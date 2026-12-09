@@ -136,7 +136,9 @@ def test_a_close_ends_its_subpath_and_the_next_starts_where_it_began():
 def test_a_visible_draw_of_an_unregistered_colour_is_refused():
     box = (0.0, 0.0, 1.0, 1.0)
     red = {"colour": "red", "opacity": 1.0, "box": box}
-    with pytest.raises(ValueError, match="not registered"):
+    with pytest.raises(ValueError, match="does not register"):
         evaluated.quantities([red, {"colour": None, "opacity": 1.0, "box": box}], [{"colour": "red"}])
+    with pytest.raises(ValueError, match="does not register"):  # a colour of the palette, not of this scene
+        evaluated.quantities([red, {"colour": "green", "opacity": 1.0, "box": box}], [{"colour": "red"}])
     (got,) = evaluated.quantities([red, red, {"colour": None, "opacity": 0.0, "box": box}], [{"colour": "red"}])
     assert got["draws"] == 2 and got["width"] == 1.0

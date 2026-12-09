@@ -126,10 +126,11 @@ def draws(pld_ir: str, package: Path, frame: int) -> list[dict]:
 def quantities(found: list[dict], registered: list[dict]) -> list[dict | None]:
     """Each registered quantity's box over the draws of a frame, None where nothing wears
     it: the union of the draws of its colour, inside its window when it has one, with how
-    many draws that is. A visible draw of a colour that is not registered is refused, as
-    the generator refuses one in Manim's scene: it could cover what is measured."""
-    if any(d["colour"] is None and d["opacity"] > 0 and d["box"] is not None for d in found):
-        raise ValueError("a visible draw wears a colour that is not registered")
+    many draws that is. A visible draw of a colour the scene does not register is refused,
+    as the generator refuses one in Manim's scene: it could cover what is measured."""
+    worn = {q["colour"] for q in registered}
+    if any(d["colour"] not in worn and d["opacity"] > 0 and d["box"] is not None for d in found):
+        raise ValueError("a visible draw wears a colour the scene does not register")
     out = []
     for q in registered:
         members = []
