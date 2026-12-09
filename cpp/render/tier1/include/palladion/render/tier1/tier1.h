@@ -124,6 +124,13 @@ struct Limits {
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
   std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)
   std::uint64_t mesh_cache_bytes = 512ull << 20;  // meshes kept past their frames up to this (a Prepared pins its own)
+  // Tests only (K6.e), for the first frame's recordings (its later ones start at 0): each node
+  // allocation counter starts at test_counter_seed, as if that many allocations had been asked for,
+  // and the low word of its refusal count at test_refused_seed, as if that many had been refused; a
+  // test reaches the counter's 32-bit wrap and the refusal count's carry with seeds near 2^32 and no
+  // 4 billion fragments.
+  std::uint32_t test_counter_seed = 0;
+  std::uint32_t test_refused_seed = 0;
 };
 
 // A frame's Tier-1 work after prepare: what record() uploads and draws. Opaque to callers. It pins
@@ -140,6 +147,8 @@ struct Usage {
   std::uint64_t nodes = 0;            // the most nodes one band of one step asked for
   std::uint64_t unresolved = 0;       // the most unresolved pixels of one step
   std::uint32_t max_layers = 0;       // the most layers composited at one sample
+  std::uint64_t issued = 0;           // the most nodes one node counter issued (from where it started)
+  std::uint64_t refused = 0;          // the allocations the node counters refused, summed (as their words read)
   bool overflow = false;              // a pool was too small: the frame is not exact and is recorded again
 };
 
@@ -147,7 +156,9 @@ class Tier1Pass {
  public:
   // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
   // in flight. Throws std::runtime_error when the device lacks what the pass needs (4x samples,
-  // 32-wide subgroups) or refuses a pipeline.
+  // 32-wide subgroups) or refuses a pipeline; Refused (TIER1_POOL_EXHAUSTED) when one storage binding
+  // (Limits::binding_limit, else the device's) holds not even the node pool's sentinel (one node; one
+  // per tile stripe) or, for abuf_px_cs, the list heads (4 bytes a pixel).
   // `evaluator`: the expression pre-pass's, from the resolved preset (FD8, FD11), for KernelGeometry.
   Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {},
             std::string_view variant = kAbufPxCs, expr::Evaluator evaluator = expr::Evaluator::Tape);

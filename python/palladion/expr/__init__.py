@@ -22,8 +22,10 @@ constant evaluator behind `float()` applies the same rules.
 
 The float/bool escape rule (root I1): `float()`, `int()` and `bool()` succeed on a
 constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a value
-that varies with time or a runtime input, before the script can branch on it.
-`==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
+that varies with time or a runtime input, before the script can branch on it;
+`format()`, `round()` and `complex()` follow the same rule, and `math.trunc()` stays
+symbolic like `math.floor()`. A layer above the core can give such a refusal a more
+specific code (`add_escape_case`); it never refuses a constant. `==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
 """
 
 from __future__ import annotations
@@ -47,7 +49,7 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read",
+    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -119,6 +121,15 @@ class Expr:
         object.__setattr__(self, name, value)
 
     def __repr__(self) -> str:
+        return self._render(None, None)
+
+    def _render(self, depth: int | None, budget: list[int] | None) -> str:
+        """The expression as text; when given, `depth` levels of it and `budget[0]`
+        nodes in all, the rest as "…"."""
+        if budget is not None:
+            if budget[0] <= 0:
+                return "…"
+            budget[0] -= 1
         name = _OP_NAMES[self.op]
         if self.op == Op.Const:
             return repr(self.value)
@@ -126,31 +137,51 @@ class Expr:
             return f"{name}({self.index})"
         if self.op == Op.LoopIndex:
             return "loop_index"
-        if self.op == Op.Loop:
-            m = len(self.args) // 2
-            return f"Loop({self.index}, init={self.args[:m]!r}, update={self.args[m:]!r})"
-        if self.op == Op.LoopResult:
-            return f"LoopResult({self.args[0]!r}, {self.index})"
         if self.op == Op.Time:
             return "time"
         if self.op == Op.Read:
             return f"read({self.owner!r})"
-        return f"{name}({', '.join(map(repr, self.args))})"
+        if depth is not None and depth <= 0:
+            return "…"
+        sub = None if depth is None else depth - 1
+        args = []
+        for a in self.args:
+            if budget is not None and budget[0] <= 0:
+                args.append("…")
+                break
+            args.append(a._render(sub, budget))
+        if self.op == Op.Loop:
+            m = min(len(self.args) // 2, len(args))
+            return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
+        if self.op == Op.LoopResult:
+            return f"LoopResult({args[0] if args else '…'}, {self.index})"
+        return f"{name}({', '.join(args)})"
+
+    def _shown(self) -> str:
+        """The expression as a refusal shows it: bounded, so a deep or widely shared
+        graph still gets its diagnostic."""
+        text = self._render(6, [60])
+        return text if len(text) <= 300 else text[:299] + "…"
 
     # -- the escape rule -------------------------------------------------
-    def _concrete(self, what: str) -> float:
-        if self.has_time:
+    def _concrete(self, what: str, hint: str = "") -> float:
+        if self.has_time or self.has_runtime_input:  # a Read leaf sets has_time
             file, line = call_site()
-            raise DiagnosticError("TIME_VARYING_READ", f"{what} of a value that varies with time ({self!r}).", file, line)
-        if self.has_runtime_input:
-            file, line = call_site()
-            raise DiagnosticError("RUNTIME_INPUT_READ", f"{what} of a value that depends on a runtime input ({self!r}).",
+            for code, (applies, reads, reactive) in _ESCAPES.items():
+                if applies(self):
+                    raise DiagnosticError(code, f"{what} of a value that {reads} ({self._shown()}): {reactive}.{hint}",
+                                          file, line)
+            code, varies = (("TIME_VARYING_READ", "varies with time") if self.has_time else
+                            ("RUNTIME_INPUT_READ", "depends on a runtime input"))
+            reactive = _REACTIVE_FORMS.get(what, _REACTIVE_GENERIC)
+            raise DiagnosticError(code, f"{what} of a value that {varies} ({self._shown()}): {reactive}.{hint}",
                                   file, line)
         if self.has_param:
-            raise TypeError(f"{what} of an expression of a domain parameter ({self!r}): it has no single value")
+            raise TypeError(f"{what} of an expression of a domain parameter ({self._shown()}): "
+                            f"it has no single value.{hint}")
         if self.has_loop:
             raise TypeError(f"{what} of an expression of a loop variable: it differs per iteration "
-                            "(use where() instead of a Python if)")
+                            f"(use where() instead of a Python if).{hint}")
         return _evaluate(self)
 
     def __float__(self) -> float:
@@ -168,6 +199,20 @@ class Expr:
     def __bool__(self) -> bool:
         return bool(self._concrete("bool()"))
 
+    def __format__(self, spec: str) -> str:
+        # f"{e}" is format(e, ""): it formats the value, as for a float.
+        v = self._concrete("format()", " (`{e!r}` or `{e!s}` prints the expression itself)")
+        return format(bool(v) if self.type == Type.Bool else float(v), spec)
+
+    def __round__(self, ndigits=None):
+        v = float(self._concrete("round()"))
+        return round(v) if ndigits is None else round(v, ndigits)
+
+    def __complex__(self) -> complex:
+        return complex(float(self._concrete("complex()")))
+
+    def __trunc__(self): return where(self < 0, ceil(self), floor(self))
+
     # -- arithmetic ----------------------------------------------------------
     def __add__(self, o): return _binary(Op.Add, self, o)
     def __radd__(self, o): return _binary(Op.Add, o, self)
@@ -184,6 +229,12 @@ class Expr:
     def __abs__(self): return _unary(Op.Abs, self)
     def __floor__(self): return _unary(Op.Floor, self)
     def __ceil__(self): return _unary(Op.Ceil, self)
+    def __mod__(self, o): return mod(self, o)
+    def __rmod__(self, o): return mod(o, self)
+    def __floordiv__(self, o): return floor_divide(self, o)
+    def __rfloordiv__(self, o): return floor_divide(o, self)
+    def __divmod__(self, o): return floor_divide(self, o), mod(self, o)
+    def __rdivmod__(self, o): return floor_divide(o, self), mod(o, self)
     def __lt__(self, o): return _compare(Op.Lt, self, o)
     def __le__(self, o): return _compare(Op.Le, self, o)
     def __gt__(self, o): return _compare(Op.Lt, o, self)
@@ -215,7 +266,7 @@ class Expr:
             raise TypeError(f"numpy.{ufunc.__name__} ({method}) has no ExprIR form; traced ufuncs: "
                             f"{', '.join(sorted(u.__name__ for u in UFUNCS))}")
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
-            return np.vectorize(fn, otypes=[object])(*inputs)
+            return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
         return fn(*inputs)
 
     def __array_function__(self, func, types, args, kwargs):
@@ -227,6 +278,60 @@ class Expr:
 
 
 _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
+
+# The sentence a conversion's refusal ends with, by conversion (set_reactive_form).
+_CONVERSIONS = ("float()", "int()", "an integer use", "bool()", "format()", "round()", "complex()")
+_REACTIVE_GENERIC = "keep it an expression (attach it to a property, or use where() for a choice)"
+_REACTIVE_FORMS: dict[str, str] = {}
+
+
+def set_reactive_form(what: str, text: str) -> None:
+    """The sentence the core's refusal of conversion `what` (one of `_CONVERSIONS`:
+    "float()", "format()", "round()"...) ends with: the reactive form a layer above
+    the core offers for it (the SDK's own classes, which the core cannot name).
+    Without one, the refusal ends with a generic sentence. Setting it again replaces it."""
+    if what not in _CONVERSIONS:
+        raise ValueError(f"{what!r} is not a conversion the escape rule refuses ({', '.join(_CONVERSIONS)})")
+    _REACTIVE_FORMS[what] = str(text)
+
+
+# Registered escape cases by code, in registration order (add_escape_case).
+_ESCAPES: dict[str, tuple[Callable[[Expr], bool], str, str]] = {}
+
+
+def add_escape_case(code: str, applies: Callable[[Expr], bool], reads: str, reactive: str) -> None:
+    """Give the escape rule's refusal a more specific code: a concrete read (`float()`,
+    `bool()`, `format()`...) of an expression for which `applies(e)` is true raises
+    `DiagnosticError(code, "<what> of a value that <reads> (<e>): <reactive>.")`.
+
+    Cases are checked in registration order, before the core's own two, and only when
+    the core refuses anyway (the expression has a Time, Read or RuntimeInput leaf): a
+    constant is never refused, and its read never calls `applies`. `applies` runs
+    inside `float()` and the like, so it neither raises nor reads a concrete value
+    (walk the expression with `leaves()`). Registering a code again replaces its case
+    in place. `code` must be in the diagnostics registry."""
+    from palladion.ir.diagnostics import registry
+    if code not in registry():
+        raise ValueError(f"{code!r} is not in the diagnostics registry (cpp/ir/diagnostics/)")
+    if not callable(applies):
+        raise TypeError(f"applies is a function of an Expr, not {type(applies).__name__}")
+    _ESCAPES[code] = (applies, str(reads), str(reactive))
+
+
+def leaves(e: Expr):
+    """The leaves `e` reads (nodes without arguments: time, params, runtime inputs,
+    reads, loop variables, constants), each distinct leaf once, in order of first
+    appearance. An expression is a shared graph: walking it as a tree is exponential
+    on repeated subexpressions."""
+    seen, stack = set(), [lift(e)]
+    while stack:
+        x = stack.pop()
+        if id(x) in seen:
+            continue
+        seen.add(id(x))
+        if not x.args:
+            yield x
+        stack.extend(reversed(x.args))
 
 def const(v: float) -> Expr:
     """A constant (its exact bits: -0.0 and NaN payloads are kept)."""
@@ -318,6 +423,53 @@ def minimum(a, b) -> Expr: return _binary(Op.Min, a, b)
 def maximum(a, b) -> Expr: return _binary(Op.Max, a, b)
 
 
+def mod(a, b) -> Expr:
+    """`a % b` as Python computes it on floats, which is NumPy's np.mod: the result has
+    the sign of `b` (ExprIR's Mod): fmod, exact where a and b share a sign, plus b rounded
+    once where they differ (-1e-20 % 1.0 is 1.0). A zero divisor gives NaN, as
+    NumPy's does: `float(c % 0.0)` of a constant is NaN where Python's float raises
+    ZeroDivisionError, a deliberate difference (the renderer has no exception to raise)."""
+    return _binary(Op.Mod, a, b)
+
+
+def floor_divide(a, b) -> Expr:
+    """`a // b` as Python computes it on floats (CPython's float_floor_div, NumPy's
+    npy_divmod), built from Mod and existing ops so a constant gives Python's answer bit
+    for bit (`1.0 // 0.1` is 9.0, where floor(1.0 / 0.1) is 10.0). A zero divisor gives
+    a / b (+-inf, or NaN), as NumPy's does, where Python's float raises
+    ZeroDivisionError; a NaN result's sign bit is not specified.
+
+    Where |a / b| < 2^49 and b is finite, Python's answer is the floor Q of the real
+    quotient (its roundings stay below half a unit there), a zero signed as a / b: Q is
+    floor(a / b), less 1 where a / b rounded up to that integer (then fmod is nonzero and
+    the remainder is more than half a period from zero). That form keeps an enclosure
+    exact between multiples, so a plot of `x // 3` has its steps. Elsewhere it is
+    CPython's own steps: the quotient (a - fmod(a, b)) / b, less 1 where fmod's sign is
+    not b's, snapped to the nearest integer (halves down)."""
+    a, b = _f64(a), _f64(b)
+    q = a / b
+    signed_zero = where(1.0 / q < 0, -0.0, 0.0)  # copysign(0, a / b): 1 / q has q's sign
+    # Near: the floor of the real quotient.
+    q0 = floor(q)
+    m = mod(a, b)
+    rounded_up = logical_and(eq(q, q0), abs(b) < 2.0 * abs(m))
+    near = where(rounded_up, q0 - 1.0, q0)
+    near = where(eq(near, 0.0), signed_zero, near)
+    # Far: CPython's float_floor_div.
+    f = mod(abs(a), abs(b))  # fmod(|a|, |b|): Mod with no sign step
+    fm = where(a < 0, -f, f)  # fmod(a, b), exact (its zero's sign is not read)
+    step = logical_and(logical_not(eq(fm, 0.0)), where(b < 0, logical_not(fm < 0), fm < 0))
+    div = (a - fm) / b
+    div = where(step, div - 1.0, div)
+    fl = floor(div)
+    snapped = where(0.5 < div - fl, fl + 1.0, fl)
+    far = where(eq(b, 0.0), q, where(eq(div, 0.0), signed_zero, snapped))
+    # 0 b is 0 exactly where b is finite, NaN where not: no infinite constant (f32's error
+    # bound would have none, and the expression with it), and one occurrence of b, so an
+    # enclosure decides it (b - b over a box would hold nonzero values).
+    return where(logical_and(abs(q) < 2.0 ** 49, eq(0.0 * b, 0.0)), near, far)
+
+
 def where(cond, if_true, if_false) -> Expr:
     """`if_true` where `cond` holds, else `if_false` (ExprIR's Select)."""
     t, f = lift(if_true), lift(if_false)
@@ -352,6 +504,9 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.arctan2: arctan2, np.sinh: sinh, np.cosh: cosh, np.tanh: tanh, np.exp: exp, np.log: log,
     np.sqrt: sqrt, np.floor: floor, np.ceil: ceil, np.minimum: minimum, np.maximum: maximum,
     np.square: _square,
+    np.remainder: mod,  # np.mod is np.remainder; np.fmod (C's sign) is not traced
+    np.floor_divide: floor_divide,
+    np.divmod: lambda a, b: (floor_divide(a, b), mod(a, b)),  # divmod(np.float64(5), x) dispatches here
     np.less: lambda a, b: _compare(Op.Lt, a, b),
     np.less_equal: lambda a, b: _compare(Op.Le, a, b),
     np.greater: lambda a, b: _compare(Op.Lt, b, a),
@@ -506,6 +661,18 @@ def _max(a, b):
     return a if a > b or (a == b and not np.signbit(a)) else b
 
 
+# The table's Mod (cpp/eval expr_ops mod_natural): C's fmod, exact, then the sign of b.
+def _mod(a, b):
+    a, b = _f(a), _f(b)
+    m = np.fmod(a, b)
+    if m != 0:  # NaN included, as in C
+        if (b < 0) != (m < 0):
+            m = m + b
+    else:
+        m = np.copysign(_f(0.0), b)
+    return m
+
+
 def _libm() -> dict[int, Callable]:
     """The C library's functions, which the table's value rules call: NumPy's own
     vector paths differ from them in corners (x86 np.power gives NaN for (-inf, 0.5)
@@ -533,7 +700,7 @@ _EVAL = {
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
-    Op.Or: lambda a, b: _f(a != 0 or b != 0),
+    Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
 }
 
 

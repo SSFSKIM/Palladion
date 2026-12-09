@@ -85,6 +85,7 @@ class ExprOp(object):
     Loop = 37
     LoopResult = 38
     Read = 39
+    Mod = 40
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -3652,9 +3653,13 @@ def SpringEnd(builder):
 # The property follows an expression of the clip's progress and of the state at its
 # start (C3 AD7): Param 0 is the clip's linear progress in [0, 1], and Params 1..n
 # the n components of the property's current value on the absolute layer, exactly
-# what a FromCurrent gives (Baked.resolved_from names it). Read leaves marked
-# captured are taken at the clip's start. Absolute only. The end value is the
-# expression at progress 1 with the same captured values, held as a Tween's is.
+# what a FromCurrent gives (Baked.resolved_from names it). Param n+1 is the time
+# since the clip's start (C3 AD13): (t - start) in integer Flicks, then one division
+# by 705,600,000 into seconds, as ExprClip's Param 0, so a whole-frame shift keeps
+# it bit-identical. Read leaves marked captured are taken at the clip's start.
+# Absolute only. The end value is the expression at progress 1 with the same
+# captured values, and Param n+1 at the clip's length in seconds, held as a Tween's
+# is. An expression reading Param n+1 is time-varying.
 class ProgressClip(object):
     __slots__ = ['_tab']
 
@@ -3832,8 +3837,21 @@ class Clip(object):
             return obj
         return None
 
+    # When true, the clip does not hold: from its end the property takes what it would
+    # take if the clip were absent (an earlier clip's hold or the base; on the additive
+    # layer, nothing added), and a released clip is never a predecessor (a FromCurrent,
+    # a Spring's start, and a ProgressClip's state parameters resolve past
+    # it). Spans are half-open, so at its end the clip is already absent, for evaluation,
+    # captures and left-limit reads alike. A zero-length released clip is refused.
+    # Clip
+    def Release(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ClipStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def ClipAddInterval(builder, interval):
     builder.PrependUint32Slot(0, interval, 0)
@@ -3852,6 +3870,9 @@ def ClipAddContent(builder, content):
 
 def ClipAddProvenance(builder, provenance):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(provenance), 0)
+
+def ClipAddRelease(builder, release):
+    builder.PrependBoolSlot(6, release, 0)
 
 def ClipEnd(builder):
     return builder.EndObject()
