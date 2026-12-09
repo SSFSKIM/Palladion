@@ -514,7 +514,7 @@ def test_a_system_nologin_is_never_replaced_or_removed(box, tmp_path):
 def test_a_pause_call_from_an_interrupted_tick_keeps_the_fence(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
-    box.paths.pausing.touch()  # the call went out; the tick died before recording it
+    box.paths.pausing.write_text(BOOT + "\n")  # the call went out; the tick died before recording it
     os.utime(box.paths.pausing, (T0, T0))
     now = T0 + 30
     fw = FakeFence()
@@ -586,7 +586,7 @@ def test_an_empty_or_late_system_nologin_is_not_replaced(tmp_path):
 def test_a_pause_marker_from_an_earlier_boot_is_discarded(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": "old-boot", "last_activity": T0}))
-    box.paths.pausing.touch()
+    box.paths.pausing.write_text("old-boot\n")
     what, fw = tick(box, box.paths.pausing.stat().st_mtime + 60)
     assert not what.startswith("pausing") and not box.paths.pausing.exists()
 
@@ -602,3 +602,13 @@ def test_nothing_queries_the_gpu_while_the_measurement_lock_is_held(box):
     assert tick(box, T0 + 7200, gpu=forbidden)[0] == "busy: measurement lock held (GPU not sampled)"
     st = l4agent.status(box.paths, T0, gpu=forbidden)
     assert st["busy"] == ["measurement lock held (GPU not sampled)"]
+
+
+def test_a_pause_call_on_a_boot_whose_clock_was_never_saved_keeps_the_fence(box):
+    box.paths.state.mkdir()  # no clock.json: the first tick of this boot called the pause and died
+    box.paths.pausing.write_text(BOOT + "\n")
+    os.utime(box.paths.pausing, (T0, T0))
+    fw = FakeFence()
+    fw.closed = True
+    what, fw = tick(box, T0 + 30, fw=fw)
+    assert what == "pausing" and fw.closed and box.paths.pausing.exists()

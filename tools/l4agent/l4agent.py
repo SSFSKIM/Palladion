@@ -580,7 +580,8 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     bid = boot_id(paths)
     if clock.get("boot_id") != bid:  # a fresh boot (a resume): the clock starts at boot
         clock = {"boot_id": bid, "last_activity": max(boot_time(paths), 0) or now}
-        paths.pausing.unlink(missing_ok=True)  # an earlier boot's pause call: that pause happened
+        if read(paths.pausing).strip() != bid:  # an earlier boot's pause call: that pause happened
+            paths.pausing.unlink(missing_ok=True)
     elif clock.get("pause_requested_at") and now - clock.get("last_tick", now) > TICK_GAP_S:
         # A resume that kept memory: a tick runs at all, so the pause is over. The clock starts now.
         event(paths, now, f"resumed after a {int(now - clock['last_tick'])} s gap (memory kept); fence removed")
@@ -593,7 +594,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     if not clock.get("pause_requested_at") and paths.pausing.exists():
         # A tick was cut off after calling the pause and before recording it: the call may yet take effect.
         age = now - paths.pausing.stat().st_mtime
-        this_boot = paths.pausing.stat().st_mtime >= boot_time(paths)
+        this_boot = read(paths.pausing).strip() == bid  # the marker names the boot that made the call
         if 0 <= age < FENCE_MAX_S and this_boot and not clock.get("resumed_gap"):
             clock["pause_requested_at"] = paths.pausing.stat().st_mtime
             clock["settle_s"] = UNKNOWN_SETTLE_S
@@ -681,7 +682,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         event(paths, later, f"pause cancelled: {why}")
         return "pause cancelled: " + why
     fingerprint(paths, later)
-    paths.pausing.touch()
+    paths.pausing.write_text(bid + "\n")
     outcome, msg = provider_pause(paths, run)
     if outcome == "failed":
         fence.open()
