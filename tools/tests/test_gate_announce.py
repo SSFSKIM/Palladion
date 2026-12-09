@@ -502,3 +502,30 @@ def test_hold_takes_its_options_before_the_command(checkout, tmp_path):
                         "sleep 30; echo", "--timed"], cwd=checkout, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 1 and "timed out after 0.02 min" in r.stdout, r.stdout + r.stderr
     assert not path.exists()
+
+
+def test_idle_seen_only_after_the_deadline_still_refuses(slot_env):
+    gate, path = slot_env
+    path.parent.mkdir()
+    spec = {"announce_file": str(path), "slots": 1, "foreign_job": "Runner.Worker", "foreign_wait_min": 1}
+    start = at("2026-12-08T03:10:00")
+    clock = SlotClock(start, foreign_until=start + timedelta(seconds=90 + 59))
+
+    def slow_probe(pattern):  # each look takes 5 s, so the last one returns past the deadline
+        busy = clock.foreign(pattern)
+        clock.t += timedelta(seconds=5)
+        return busy
+
+    with gate.holding_slot(spec, [timed_entry()], "r1", lambda s: None, now=clock.now, sleep=clock.sleep,
+                           foreign=slow_probe) as held:
+        assert held.get("refused")
+
+
+def test_a_drop_in_path_that_cannot_be_read_does_not_stop_an_untimed_node(slot_env, tmp_path):
+    gate, _ = slot_env
+    d = tmp_path / "is-a-directory"
+    d.mkdir()
+    clock = SlotClock(at("2026-12-08T03:10:00"))
+    with gate.holding_slot({"announce_file": str(d), "slots": 1}, [timed_entry(timed=False)], "r1", lambda s: None,
+                           now=clock.now, sleep=clock.sleep, foreign=clock.foreign) as held:
+        assert held == {}

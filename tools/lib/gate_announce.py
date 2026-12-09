@@ -52,7 +52,7 @@ def carries(path: str, reason: str, now: datetime) -> bool:
     try:
         with open(os.path.expanduser(path)) as f:
             parts = f.read().split(" ", 2)
-    except FileNotFoundError:
+    except OSError:  # missing or unreadable: nothing of ours to reuse
         return False
     if parts[2:] != [reason + "\n"]:
         return False

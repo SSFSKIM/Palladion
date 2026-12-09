@@ -533,13 +533,15 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
                     while (busy := foreign(pattern)) and now() < end:
                         sleep(max(0.0, min(FOREIGN_POLL_S, (end - now()).total_seconds())))
                     held["foreign_wait_s"] = round((now() - t0).total_seconds())
-                    if busy:  # still there at the deadline, whatever happens after it
+                    if busy or now() > end:  # idle not seen by the deadline: whatever happens after it
                         held["refused"] = (f"a foreign job ({pattern}) held this machine for "
                                            f"{ceiling.total_seconds() / 60:.0f} min; no measurement was taken")
                     else:
                         say(f"timed node: the foreign job ended after {held['foreign_wait_s']} s; starting")
             except OSError as e:
                 held["refused"] = f"could not read the process list: {e}; nothing was measured"
+            if timed and not held.get("refused") and not ann.published:  # a refresh failed while it waited
+                held["refused"] = f"the run's line could not be kept in {spec['announce_file']}; nothing was measured"
             ann.deadline = now() + timeouts  # the node's own bound, from when it starts
         yield held
         if ann is not None:
