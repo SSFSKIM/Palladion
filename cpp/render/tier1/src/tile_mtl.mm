@@ -64,7 +64,7 @@ const char* kMsl = R"msl(
 #define TILE_STRIPES 64u
 #define TILE_NODE_WORDS 5u
 #define TILE_MAX_WALK 4096u
-#define TILE_LOCAL 8
+#define TILE_LOCAL 16  // K6.d (measurement only)
 #define TILE_NO_DRAW 0xFFFFFFFFu
 
 // vsMesh's outputs, matched by their user() names.
@@ -276,7 +276,7 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     outOW.write(ow, p);
     outS.write(float4(sm, 0.0f), p);
     outEdge.write(uint4(edge), p);
-    outEntity.write(uint4(front0 != TILE_NO_DRAW ? entities[tileEntitySlot_0(front0, &kc)] : 0u), p);
+    // K6.d C+: no entity
 }
 )msl";
 

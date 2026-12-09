@@ -70,6 +70,33 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
         }
         return layers;
     }
+    {   // K6.d H (measurement only): past kReg, one insertion pass into 16 entries before repeated selection
+        Frag local[16];
+        int m = 0;
+        bool over = false;
+        cur = head;
+        for (int guard = 0; guard < kMaxWalk && cur != 0; ++guard) {
+            Frag f;
+            uint next;
+            bool mine = readNode(cur, s, f, next);
+            cur = next;
+            if (!mine) continue;
+            if (m == 16) { over = true; break; }
+            int j = m;
+            while (j > 0 && inFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
+            local[j] = f;
+            ++m;
+        }
+        if (!over) {
+            if (cur != 0) { cut = true; return 0; }
+            for (int k = 0; k < m; ++k) {
+                if (k > 0 && sameKey(local[k], local[k - 1])) continue;
+                under(acc, local[k]);
+                ++layers;
+            }
+            return layers;
+        }
+    }
     Frag last;
     last.z = 2.0; last.id = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
     for (int layer = 0; layer < kMaxWalk; ++layer) {
@@ -118,7 +145,6 @@ void csResolve(uint3 gid : SV_GroupID) {
     float3 sm;
     bool differ;
     combineSamples(WaveReadLaneAt(w, b), WaveReadLaneAt(w, b + 1), WaveReadLaneAt(w, b + 2), WaveReadLaneAt(w, b + 3), ow, sm, differ);
-    uint front0 = WaveReadLaneAt(acc.front, b);
 
     uint edge = 0;
     if (differ) {
@@ -140,7 +166,6 @@ void csResolve(uint3 gid : SV_GroupID) {
         gRes.outOW[p] = ow;
         gRes.outS[p] = float4(sm, 0.0);
         gRes.outEdge[p] = edge;
-        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u;
-        gRes.outDepth[p] = loadMS(gRes.opaqueDepth, p, 0);
+        // K6.d C+: no entity, no depth
     }
 }
