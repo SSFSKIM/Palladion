@@ -44,11 +44,13 @@
 // 2^-1068); a cut such a parameter misplaces beyond the grown box is not drawn, and one
 // inside it holds the bounds below. No half extent exceeds about 2^256
 // (curve_clip_half_extents: a frame float32 holds, a stroke the snapshot can emit), so
-// nothing the cut is solved on overflows: of a segment that reaches the cut one end is
-// not far, its image within 2^48 half extents (about 2^304), and its difference from any
-// finite image, or the box's edge's, rounds to at most the largest double (whose half
-// spacing is 2^970). A box near 2^1023 would let that difference overflow, and the
-// bounds below fail there.
+// the ends' difference a cut is solved on does not overflow: of a segment that reaches
+// the cut one end is not far, its image within 2^48 half extents (about 2^304), and its
+// difference from any finite image, or the box's edge's, rounds to at most the largest
+// double (whose half spacing is 2^970). (A crossing's parameter can still overflow, on
+// an edge the chord barely moves across, as above; such a crossing is not the one cut.)
+// A box near 2^1023 would let the ends' difference overflow, and the bounds below fail
+// there.
 //
 // Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
 // warp endpoints, bounds, layout): only the frame's drawing does. Within a frame, a
