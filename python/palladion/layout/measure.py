@@ -240,13 +240,12 @@ def _grid_align(v) -> str:
 _IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 
-def _base(node: Node, pid: int, unset: tuple) -> tuple:
-    """A property's constant base value; `unset` where it is absent or varies: the stage
-    measures only the constant part, and a value that varies acts as a clip does."""
-    v = node._props.get(pid)
-    if v is None:
-        return unset
-    out = tuple(fold(c) for c in v)
+def _base(node: Node, prop: str, unset: tuple) -> tuple:
+    """A property's constant base value (`Node.base`: authored, never evaluated); `unset`
+    where it varies or is FROM_CURRENT: the stage measures only the constant part, and a
+    value that varies acts as a clip does."""
+    v = node.base(prop)
+    out = tuple(fold(c) for c in (v if isinstance(v, tuple) else (v,)))
     return out if all(isinstance(c, float) for c in out) else unset
 
 
@@ -255,14 +254,14 @@ def measured_linear(node: Node) -> tuple[tuple[float, float, float], ...]:
     (cpp/daemon/jobs/src/layout_items.cpp, `Items::transform` without the translation),
     as the rows of a 3x3 matrix. A rotation is normalized as the evaluator's is; one of
     no finite length is the identity."""
-    x, y, z, w = _base(node, fb.PropertyId.Rotation, (0.0, 0.0, 0.0, 1.0))
+    x, y, z, w = _base(node, "rotation", (0.0, 0.0, 0.0, 1.0))
     norm = math.sqrt(x * x + y * y + z * z + w * w)
     if math.isfinite(norm) and norm > 0:
         x, y, z, w = x / norm, y / norm, z / norm, w / norm
     else:
         x, y, z, w = 0.0, 0.0, 0.0, 1.0
-    (a,) = _base(node, fb.PropertyId.Angle, (0.0,))
-    s = _base(node, fb.PropertyId.Scale, (1.0, 1.0, 1.0))
+    (a,) = _base(node, "angle", (0.0,))
+    s = _base(node, "scale", (1.0, 1.0, 1.0))
     r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
          (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
          (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
