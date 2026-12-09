@@ -351,16 +351,133 @@ def test_an_introduction_placed_at_the_back_keeps_the_back() -> None:
     assert (hs[-1] if hs else h0) < (xs[-1] if xs else x0)
 
 
-def test_a_clean_up_of_a_node_drawn_inside_an_owner_is_refused() -> None:
+def test_a_clean_up_of_a_node_drawn_inside_an_owner_leaves_it_in_its_owners_place() -> None:
+    # A named difference: Manim's `scene.add(part)` draws it again on top of everything;
+    # here it keeps its owner's place, and nothing moves.
     from palladion.geometry import Square
 
     a, b, c = Square(key="a"), Square(key="b"), Square(key="c")
     w = M.InWorld(M.VGroup(a, b), key="w")
     s = TL.Scene(fps=30)
     s.add(w, c)
-    s.timeline = TL.Sequential(TL.Wait(1), CleanUp(a, "front"))
-    with pytest.raises(NotImplementedError, match=r"'a'.*'w'"):
-        s.to_wire()
+    s.timeline = TL.Sequential(TL.Wait(1), CleanUp(a, "front"), TL.Wait(1))
+    model = Model(s.to_wire())
+    assert all(model.clips(model.node(k), P.ZIndex) == [] for k in ("a", "b", "c", "w"))
+
+
+class FadeLike(Animation):
+    """Stands for V5's FadeTransform (`morph/fade.py`): the source leaves, the target comes
+    on at the end, and the clean-up re-adds the target there."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, target, run_time=1, **kw)
+        self.source, self.target = source, target
+
+    def introduces_at_end(self):
+        return [(self.target, None)]
+
+    def places_at_end(self):
+        return [(self.target, "front")]
+
+    def removes(self):
+        return [self.source]
+
+
+class MatchingLike(FadeLike):
+    """Stands for V5's TransformMatchingShapes (`morph/matching.py`): the same hooks."""
+
+
+def _no_z_clips(model) -> bool:
+    return all(not model.clips(i, P.ZIndex) for i in range(model.comp.NodesLength()))
+
+
+def _fake_tex():
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    return using_measure_provider(FakeStructures())
+
+
+MORPHS = [FadeLike, MatchingLike]
+
+
+@pytest.mark.parametrize("Morph", MORPHS)
+def test_fade_a_shape_into_a_part_of_an_equation_not_on_screen(Morph) -> None:
+    from palladion.geometry import Square
+    from palladion.tex import MathTex
+
+    with _fake_tex():
+        a, c = Square(key="a"), Square(key="c")
+        eq = MathTex("a", "+", "b", key="eq")
+        s = TL.Scene(fps=30)
+        s.add(a, c)
+        s.timeline = TL.Sequential(Morph(a, eq[2]), TL.Wait(1))
+        assert _no_z_clips(Model(s.to_wire()))
+
+
+@pytest.mark.parametrize("Morph", MORPHS)
+def test_fade_a_shape_into_a_part_of_an_equation_on_screen(Morph) -> None:
+    from palladion.geometry import Square
+    from palladion.tex import MathTex
+
+    with _fake_tex():
+        a, c = Square(key="a"), Square(key="c")
+        eq = MathTex("a", "+", "b", key="eq")
+        s = TL.Scene(fps=30)
+        s.add(eq, a, c)
+        s.timeline = TL.Sequential(Morph(a, eq[2]), TL.Wait(1))
+        model = Model(s.to_wire())
+    assert _no_z_clips(model) and root_order(s)[:1] == ["eq"]  # the part keeps the equation's place
+
+
+@pytest.mark.parametrize("Morph", MORPHS)
+def test_fade_a_shape_into_an_axis_of_axes_on_screen(Morph) -> None:
+    from palladion.geometry import Square
+    from palladion.plot import Axes
+
+    ax = Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
+    a, c = Square(key="a"), Square(key="c")
+    s = TL.Scene(fps=30)
+    s.add(ax, a, c)
+    s.timeline = TL.Sequential(Morph(a, ax.get_x_axis()), TL.Wait(1))
+    assert _no_z_clips(Model(s.to_wire()))
+
+
+@pytest.mark.parametrize("Morph", MORPHS)
+def test_fade_a_shape_into_an_item_of_a_row_on_screen(Morph) -> None:
+    from palladion.geometry import Square
+    from palladion.layout import Flex
+
+    x, y = Square(key="x"), Square(key="y")
+    row = Flex(x, y, key="row")
+    a, c = Square(key="a"), Square(key="c")
+    s = TL.Scene(fps=30)
+    s.add(row, a, c)
+    s.timeline = TL.Sequential(Morph(a, y), TL.Wait(1))
+    assert _no_z_clips(Model(s.to_wire()))
+
+
+@pytest.mark.parametrize("Morph", MORPHS)
+def test_fade_a_shape_into_a_member_of_a_world_card_on_screen(Morph) -> None:
+    from palladion.geometry import Square
+
+    x, y = Square(key="x"), Square(key="y")
+    w = M.InWorld(M.VGroup(x, y), key="w")
+    a, c = Square(key="a"), Square(key="c")
+    s = TL.Scene(fps=30)
+    s.add(w, a, c)
+    s.timeline = TL.Sequential(Morph(a, y), TL.Wait(1))
+    assert _no_z_clips(Model(s.to_wire()))
+
+
+def test_a_clean_up_of_a_node_taken_off_screen_before_places_nothing() -> None:
+    from palladion.geometry import Square
+
+    a, c = Square(key="a"), Square(key="c")
+    s = TL.Scene(fps=30)
+    s.add(a, c)
+    s.timeline = TL.Sequential(Hide(a), CleanUp(a, "front"), TL.Wait(1))
+    assert _no_z_clips(Model(s.to_wire()))
 
 
 def test_a_successions_own_clean_up_places_at_its_end() -> None:

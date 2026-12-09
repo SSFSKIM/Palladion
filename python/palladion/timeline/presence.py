@@ -307,6 +307,13 @@ class PresenceMixin:
                 verdicts[id(top)] = self._on_screen(id(top) in self.present, changes_of.get(id(top), []))
             return verdicts[id(top)][key]
 
+        def on_screen_at(top: Node, item: Item, order: int) -> bool:
+            """Whether `top` is on screen at `item`'s end, before what the item does there:
+            asked as an introduction there would be, apart from the node's own verdicts."""
+            probe = ("in", item, "end", order)
+            got = self._on_screen(id(top) in self.present, changes_of.get(id(top), []) + [probe])
+            return got[(id(item), "end", order)]
+
         def inside(item: Item, group) -> bool:
             while item is not None:
                 if item is group:
@@ -353,17 +360,17 @@ class PresenceMixin:
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
                     place_again(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+            at_end = None
             for h, how in of(item, "places_at_end"):  # a clean-up's `scene.add` of a node on screen
+                if at_end is None:  # what the item brings on at its end
+                    at_end = {id(n) for h2, _ in of(item, "introduces_at_end")
+                              for n in family_nodes([h2], type(item).__name__)}
                 for n in family_nodes([h], type(item).__name__):
                     if n.parent is not None and n.parent is not self.core.root:
-                        top = n
-                        while top.parent is not None and top.parent is not self.core.root:
-                            top = top.parent
-                        raise NotImplementedError(
-                            f"{type(item).__name__} at {item.site[0]}:{item.site[1]} places {_name(n)} again at its "
-                            f"end, which is drawn inside {_name(top)}: paint order is kept among the scene's own "
-                            f"objects, so it would move all of {_name(top)}, or nothing within it. Animate "
-                            f"{_name(top)} as a whole, or take the object out of it first")
+                        continue  # drawn inside an owner: it keeps the owner's place (a named difference)
+                    if id(n) not in at_end and not on_screen_at(n, item, end_order):
+                        continue  # off screen there: nothing to place again
+                    # one the item brings on there folds into its introduction (`place_again`)
                     place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
         # Which nodes keep their own visibility: an introduced top node, a removed node,
