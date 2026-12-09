@@ -43,7 +43,8 @@ bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool
 /// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused
 /// at build. With a dash length the count is the source's (its chord before the trim, so a
 /// reveal does not recount), and one above 2^20 draws no dash: empty verbs, as complete as the
-/// source, so the frame is drawn. A general pattern that would make more than 2^20 dashes on
+/// source, so the frame is drawn; that holds for a path with no curve too, whose moves are
+/// otherwise left as they are. A general pattern that would make more than 2^20 dashes on
 /// the frame's path gives a path marked incomplete, which no snapshot draws.
 /// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
 /// recognizes it by identity on the next step.

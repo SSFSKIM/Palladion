@@ -510,6 +510,18 @@ TEST(DashLength, ACountAboveTheLimitDrawsNoDashAndTheFrameIsDrawn) {
   EXPECT_FALSE(frame->empty());
   EXPECT_TRUE(d.items().empty()) << messages(d);
 
+  // A path with no curve has a chord too: moves closed where they stand, two apart, are past
+  // the limit and draw nothing, where a dash length that counts few leaves them as they are.
+  // One move alone has no chord, so it counts two and is left.
+  const auto dots = path_data({V::MoveTo, V::Close, V::MoveTo, V::Close}, {0, 0, 2, 0});
+  const EvaluatedPath no_dots = drawn(dots, by_length(0x1p-21));
+  EXPECT_TRUE(no_dots.verbs.empty());
+  EXPECT_TRUE(no_dots.points.empty());
+  EXPECT_TRUE(no_dots.complete);
+  expect_same(drawn(dots, by_length(0.5)), drawn(dots, by_count(2)));
+  EXPECT_EQ(drawn(dots, by_length(0.5)).verbs, (std::vector<std::uint8_t>{0, 4, 0, 4}));
+  EXPECT_EQ(drawn(path_data({V::MoveTo}, {3, 4}), by_length(0x1p-21)).verbs, (std::vector<std::uint8_t>{0}));
+
   // A source that is not the curve (its sampling ran out) stays so: its count is not the curve's.
   PathOpsPrep ops;
   ops.any = ops.dash = true;

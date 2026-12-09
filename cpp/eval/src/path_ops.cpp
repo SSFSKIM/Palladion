@@ -115,18 +115,20 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     return out;
   }
   const curve::Spline spline = curve::Spline::of(path);
-  if (spline.size() == 0) {
-    *out = source;
-    return out;
-  }
   curve::ManimDash manim = ops.manim_dash;
   if (recount) {
     // Manim's DashedLine: from the chord of the path the dashes are laid on, whatever the
     // trim shows of it. Past the limit of manim_dashes no dash is drawn, and the path is as
-    // complete as its source: the frame is drawn without it, not refused.
+    // complete as its source: the frame is drawn without it, not refused. Before anything
+    // of the path is drawn: one with no curve (moves, each closed where it stands) has a
+    // chord too.
     const std::optional<std::uint32_t> count = curve::manim_dash_count(spline, ops.dash_length, manim.ratio);
     if (!count) return out;
     manim.count = *count;
+  }
+  if (spline.size() == 0) {  // no curve to dash: the source's dots, as they are
+    *out = source;
+    return out;
   }
   std::optional<curve::Span> span;
   const bool need_lengths = ops.mode == curve::TrimMode::ArcLength || !ops.manim || ops.manim_dash.equal_lengths;
