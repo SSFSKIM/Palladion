@@ -20,7 +20,7 @@ from palladion.core import Path as CorePath
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
-from palladion.mobject import CurvesAsSubmobjects, ValueTracker, Vector, VGroup, VMobject, point
+from palladion.mobject import CurvesAsSubmobjects, InWorld, ValueTracker, Vector, VGroup, VMobject, point
 from palladion.theme import DL, DOWN, DR, LEFT, ORIGIN, OUT, RIGHT, UL, UP, UR
 
 V = fb.PathVerb
@@ -356,6 +356,11 @@ def test_a_refused_append_leaves_the_path_as_it_was() -> None:
     with pytest.raises(TypeError, match="captured"):
         p.add_points_as_corners([(captured, 0, 0)])
     assert np.array_equal(p.points, [RIGHT]) and p.has_new_path_started()
+    q = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT])
+    q.node.scale = (2.0, 1.0, 1.0)  # a node transform, folded only by an edit that is made
+    with pytest.raises(TypeError, match="captured"):
+        q.add_points_as_corners([(captured, 0, 0)])
+    assert tuple(q.node.scale) == (2.0, 1.0, 1.0)
 
 
 def test_a_refused_appended_path_leaves_the_path_as_it_was() -> None:
@@ -574,3 +579,36 @@ def test_a_refused_transform_writes_no_style() -> None:
     assert np.array_equal(p.points, before)
     p.scale(ValueTracker(2.0).value, scale_stroke=True)  # a live factor scales the stroke too
     assert isinstance(p.get_stroke_width(), X.Expr)
+
+
+# -- review round 4 (9712fbd5) ----------------------------------------------------------------
+
+def test_an_appended_circle_drawn_through_an_owner_keeps_its_close() -> None:
+    c = circle(R)
+    InWorld(c).shift(2 * UP)  # appending bakes the owner's transform into the points
+    d = VMobject(expression_points=True)
+    d.append_vectorized_mobject(c)
+    assert list(d.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+
+
+def test_reads_agree_with_the_verbs_under_a_node_translation_set_directly() -> None:
+    c = circle(R)
+    c.node.translation = (0.0, 2.0, 0.0)
+    assert list(c.node.verbs)[-1] == V.Close and c.is_closed()
+    c.close_path()
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+
+
+def test_the_smoother_keeps_its_own_closure_predicate_through_an_expression_scale() -> None:
+    # ends 5e-7 apart: the same for the verbs (1e-6), not for Manim's smoother (1e-8 + 1e-5 a)
+    corners = [ORIGIN, UP, RIGHT, (5e-7, 0, 0)]
+    e = VMobject(expression_points=True).set_points_as_corners(corners).scale(R, about_point=ORIGIN).make_smooth()
+    ref = VMobject().set_points_as_corners(corners).scale(1.0, about_point=ORIGIN).make_smooth()
+    assert np.allclose(at(e.points, radius(1.0)), ref.points)
+
+
+def test_new_points_give_the_same_verbs_on_a_reused_path_and_a_fresh_one() -> None:
+    points = circle(R).points  # equal expressions are one object: the same values as below
+    reused = circle(R)._set_points(points)
+    fresh = VMobject(expression_points=True)._set_points(points)
+    assert list(reused.node.verbs) == list(fresh.node.verbs)

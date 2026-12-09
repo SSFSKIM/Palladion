@@ -36,8 +36,10 @@ equal points to equal points, so where it maps a pair of points that are the sam
 values as one: a circle built from numbers and scaled by an expression still closes,
 though its seam now differs by 1e-16 times an expression. An alias names values, not
 indices, so it follows the anchors that keep those values (a reversal, a repeat, a
-subcurve, an inserted curve) and means nothing once they are rewritten; numbers are
-always decided afresh. Reading `points` gives the array (an object
+subcurve, an inserted curve, an appended path) and is dropped when the points are set
+anew, so a path's structure never depends on what it held before; numbers are always
+decided afresh. The smoother keeps Manim's own closure predicate, with aliases learned
+under that predicate (`_alias_closed`). Reading `points` gives the array (an object
 `Vector` on an expression path); assigning it is a Manim idiom (`MANIM_IDIOM`, compat/).
 
 **How a class declares itself (Z4).** A shape class subclasses `VMobject`, passes its
@@ -100,6 +102,16 @@ def _same(p0, p1, dims: int, atol: float, rtol: float = 1.0e-5, alias: frozenset
     return True
 
 
+def _interleave(anchors1, handles1, handles2, anchors2) -> np.ndarray:
+    """Manim's `set_anchors_and_handles` array: four points per curve."""
+    assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
+    arrays = [np.asarray(a) for a in (anchors1, handles1, handles2, anchors2)]
+    points = np.empty((4 * len(anchors1), 3), dtype=object if any(_objects(a) for a in arrays) else float)
+    for index, array in enumerate(arrays):
+        points[index::4] = array
+    return points
+
+
 def _mixes_z(L) -> bool:
     """Whether a linear map's x or y takes anything from z."""
     return any(isinstance(fold(L[i, 2]), Expr) or fold(L[i, 2]) != 0 for i in (0, 1))
@@ -134,6 +146,7 @@ class VMobject(VectorFamily, Mobject):
         self.expression_points = exprs
         self._pts = np.zeros((0, 3), dtype=object if exprs else float)
         self._alias: frozenset = frozenset()  # pairs of values known as one (module docstring)
+        self._alias_closed: frozenset = frozenset()  # the same, under the smoother's closure predicate
         fill_opacity = theme.fill_opacity if fill_opacity is None else fill_opacity
         stroke_opacity = theme.stroke_opacity if stroke_opacity is None else stroke_opacity
         stroke_width = theme.stroke_width if stroke_width is None else stroke_width
@@ -345,17 +358,26 @@ class VMobject(VectorFamily, Mobject):
             return point(list(p)) if p.dtype == object else static(np.array(p, dtype=float))
         return point(list(_stack(to_scene(self, [(p.reshape(1, 3), T)]))[0]))
 
-    def _set_points(self, points) -> VMobject:
+    def _set_points(self, points, keep: bool = False) -> VMobject:
         """Numbers, or numbers and `Expr`s on an expression path (the shape's own Manim
-        arithmetic gives either)."""
+        arithmetic gives either). New points drop the aliases; `keep` is for points made
+        from the path's own as they read (reversed, repeated, appended to, subdivided),
+        which keep the values the aliases name: the node's transform is folded first, so
+        those values are the path's own."""
+        if keep:
+            self._admit(points)  # refused before the fold writes anything
+            self._fold()
         self._points = points
+        if not keep:
+            self._alias = self._alias_closed = frozenset()
         self._lower_to_node()
         return self
 
     def _append_points(self, new_points) -> VMobject:
         new_points = self._admit(new_points)  # refused before anything changes
         points = self._points
-        return self._set_points(np.concatenate([np.asarray(points), new_points]) if len(points) else new_points)
+        return self._set_points(np.concatenate([np.asarray(points), new_points]) if len(points) else new_points,
+                                keep=True)
 
     def _clear_points(self) -> None:
         self._set_points(np.zeros((0, 3)))
@@ -419,31 +441,49 @@ class VMobject(VectorFamily, Mobject):
                           else _same(P[i1], P[i2 - 1], 2, tol, alias=alias))
         return spans, closes
 
-    def _learn(self, new: np.ndarray, mixes_z: bool) -> None:
-        """Before `new`, an affine image of the path's own points index for index, replaces
-        them: each pair of points the structure compares (a curve's end and the next one's
-        start, a subpath's ends; a new path's lone start is none) that is the same now (in
-        3D, or in the plane when the map keeps z out of x and y) maps to components that
-        are the same; those no rule could decide (not two numbers, not one object) become
-        aliases. Numbers are left to be decided afresh."""
+    def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
+        """For `new`, an affine image of the path's own points index for index: each pair of
+        points the structure compares (a curve's end and the next one's start, a subpath's
+        ends; a new path's lone start is none) that is the same now (in 3D, or in the plane
+        when the map keeps z out of x and y) maps to components that are the same; those no
+        rule could decide (not two numbers, not one object) are the aliases it gives, under
+        the structure's rule and, for a subpath's ends, under the smoother's."""
         P = self._pts
         if P.dtype != object or len(P) < 4:
-            return
-        tol, alias = self.tolerance_for_point_equality, self._alias
+            return set(), set()
+        tol, alias, closed = self.tolerance_for_point_equality, self._alias, self._alias_closed
         n = len(P) - len(P) % 4
+        spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
         pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)[0]}
-        pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in self._subpath_spans()}
-        learned = set()
-        for a, b in pairs:
-            dims = 3 if _same(P[a], P[b], 3, tol, alias=alias) else (
-                2 if not mixes_z and _same(P[a], P[b], 2, tol, alias=alias) else 0)
+        pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
+
+        def undecided(a: int, b: int, dims: int) -> set:
+            out = set()
             for d in range(dims):
                 x, y = fold(new[a][d]), fold(new[b][d])
                 if x is not y and (isinstance(x, Expr) or isinstance(y, Expr)):
-                    learned.add(frozenset((x, y)))
-        if learned:
-            self._alias = alias | learned
+                    out.add(frozenset((x, y)))
+            return out
+
+        draw, smooth = set(), set()
+        for a, b in pairs:
+            dims = 3 if _same(P[a], P[b], 3, tol, alias=alias) else (
+                2 if not mixes_z and _same(P[a], P[b], 2, tol, alias=alias) else 0)
+            draw |= undecided(a, b, dims)
+        for i1, i2 in spans:
+            a, b = i1, i1 + 4 * ((i2 - i1) // 4) - 1
+            if mm.is_closed(np.array([P[a], P[b]], dtype=object), closed):
+                smooth |= undecided(a, b, 3)
+        return draw, smooth
+
+    def _learn(self, new: np.ndarray, mixes_z: bool) -> None:
+        """Records the aliases `new` (an affine image of the own points) gives."""
+        draw, smooth = self._learned(new, mixes_z)
+        if draw:
+            self._alias = self._alias | draw
+        if smooth:
+            self._alias_closed = self._alias_closed | smooth
 
     def _map_points(self, new, mixes_z: bool = True) -> None:
         """Points that are an affine image of the path's own, index for index."""
@@ -572,10 +612,10 @@ class VMobject(VectorFamily, Mobject):
         self._lower_to_node()
 
     def _repeat_points(self, count: int) -> None:
-        self._set_points(np.concatenate([self._points] * count))
+        self._set_points(np.concatenate([self._points] * count), keep=True)
 
     def _reverse_points(self) -> None:
-        self._set_points(self._points[::-1])
+        self._set_points(self._points[::-1], keep=True)
 
     def _local_points(self, anchors: bool) -> np.ndarray:
         """The path's points in its node's own coordinates (what the engine draws under the
@@ -593,12 +633,7 @@ class VMobject(VectorFamily, Mobject):
 
     # -- building points (Manim's names) ------------------------------------------------
     def set_anchors_and_handles(self, anchors1, handles1, handles2, anchors2) -> VMobject:
-        assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
-        arrays = [np.asarray(a) for a in (anchors1, handles1, handles2, anchors2)]
-        points = np.empty((4 * len(anchors1), 3), dtype=object if any(_objects(a) for a in arrays) else float)
-        for index, array in enumerate(arrays):
-            points[index::4] = array
-        return self._set_points(points)
+        return self._set_points(_interleave(anchors1, handles1, handles2, anchors2))
 
     def start_new_path(self, point) -> VMobject:
         point = self._local(point)
@@ -665,7 +700,9 @@ class VMobject(VectorFamily, Mobject):
         return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
-        return self.consider_points_equals(self._points[0], self._points[-1])
+        """Manim's, on the path's own points (the values its aliases name; the node's
+        transform maps equal points to equal points)."""
+        return self.consider_points_equals(self._pts[0], self._pts[-1])
 
     def close_path(self) -> None:
         """Manim's, with the subpath's start taken in the path's own frame (not through the
@@ -693,7 +730,7 @@ class VMobject(VectorFamily, Mobject):
             new_points[i::4] = mm.interpolate(start_corners, end_corners, t)
         # Manim drops a new path's lone start first; here the whole result is admitted at
         # once, so a refused corner leaves the path as it was.
-        return self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new_points)]))
+        return self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new_points)]), keep=True)
 
     def _started(self) -> np.ndarray:
         """The points without a new path's lone start (which the next curve repeats)."""
@@ -709,6 +746,7 @@ class VMobject(VectorFamily, Mobject):
         return self
 
     def _change_anchor_mode_own(self, mode: str) -> None:
+        self._fold()  # the anchors as the path holds them, the values its aliases name
         new = []
         P = self._points
         for i1, i2 in self._subpath_spans():
@@ -717,7 +755,7 @@ class VMobject(VectorFamily, Mobject):
             if anchors.dtype == object:
                 anchors = anchors.view(Vector)
             if mode == "smooth":  # Manim's own closure predicate, expression pairs by identity or alias
-                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors, alias=self._alias)
+                h1, h2 = mm.get_smooth_cubic_bezier_handle_points(anchors, alias=self._alias_closed)
             else:
                 a1, a2 = anchors[:-1], anchors[1:]
                 h1 = mm.interpolate(a1, a2, 1.0 / 3)
@@ -726,7 +764,7 @@ class VMobject(VectorFamily, Mobject):
             new_subpath[1::4] = h1
             new_subpath[2::4] = h2
             new.append(new_subpath)
-        self._set_points(np.concatenate(new) if new else np.zeros((0, 3)))
+        self._set_points(np.concatenate(new) if new else np.zeros((0, 3)), keep=True)
 
     def add_subpath(self, points) -> VMobject:
         assert len(points) % 4 == 0
@@ -739,16 +777,20 @@ class VMobject(VectorFamily, Mobject):
             new = vectorized_mobject._points
         else:  # the other path where it is drawn, in this one's coordinates
             new = self._local_array(vectorized_mobject.points)
-        # admitted whole, so a refused path leaves this one as it was; its aliases come with its values
-        self._set_points(np.concatenate([np.asarray(self._started()), np.asarray(new)]))
-        self._alias = self._alias | getattr(vectorized_mobject, "_alias", frozenset())
-        self._lower_to_node()
+        # admitted whole, so a refused path leaves this one as it was; its aliases come with its
+        # values, through the map that took its own points to `new`
+        draw, smooth = vectorized_mobject._learned(np.asarray(new), mixes_z=True)
+        points = np.concatenate([np.asarray(self._started()), np.asarray(new)])
+        self._admit(points)  # refused before the aliases change
+        self._alias = self._alias | vectorized_mobject._alias | draw
+        self._alias_closed = self._alias_closed | vectorized_mobject._alias_closed | smooth
+        self._set_points(points, keep=True)
 
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:
             return
         a1, h1, h2, a2 = [self._points[i::4] for i in range(4)]
-        self.set_anchors_and_handles(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
+        self._set_points(_interleave(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2), keep=True)
 
     # -- reading points (Manim's names) -------------------------------------------------
     def consider_points_equals(self, p0, p1) -> bool:
@@ -796,7 +838,7 @@ class VMobject(VectorFamily, Mobject):
     def _subpath_spans(self) -> list:
         """Manim's subpaths of the path's own points, as (start, end) index pairs: split
         where a curve does not start where the last ended (3D)."""
-        P = self._points
+        P = self._pts  # the path's own points, whose values the aliases name
         split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
         bounds = [0, *split, len(P)]
         return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
@@ -955,7 +997,7 @@ class VMobject(VectorFamily, Mobject):
         new_points = self.insert_n_curves_to_point_list(n, self._points)
         if new_path_point is not None:
             new_points = np.concatenate([new_points, [new_path_point]])
-        return self._set_points(new_points)
+        return self._set_points(new_points, keep=True)
 
     def insert_n_curves_to_point_list(self, n: int, points) -> np.ndarray:
         if len(points) == 1:
@@ -967,9 +1009,13 @@ class VMobject(VectorFamily, Mobject):
     def _become_partial(self, vmobject: VMobject, a: float, b: float) -> VMobject:
         """Manim's `pointwise_become_partial`: the part of `vmobject` from proportion `a`
         to `b` of its curves. Internal: the public name is a Manim idiom (compat/)."""
+        aliases = vmobject._alias, vmobject._alias_closed
         if a <= 0 and b >= 1:
+            draw, smooth = vmobject._learned(np.asarray(vmobject._points), mixes_z=True)
+            aliases = aliases[0] | draw, aliases[1] | smooth
             self._T = vmobject._T
-            return self._set_points(vmobject._points)
+            self._alias, self._alias_closed = self._alias | aliases[0], self._alias_closed | aliases[1]
+            return self._set_points(vmobject._points, keep=True)
         num_curves = vmobject.get_num_curves()
         if num_curves == 0:
             return self
@@ -984,7 +1030,8 @@ class VMobject(VectorFamily, Mobject):
             points[4:-4] = vp[4 * (lower_index + 1):4 * upper_index]
             points[-4:] = mm.partial_bezier_points(vp[4 * upper_index:4 * (upper_index + 1)], 0, upper_residue)
         self._T = vmobject._T
-        return self._set_points(points)
+        self._alias, self._alias_closed = self._alias | aliases[0], self._alias_closed | aliases[1]
+        return self._set_points(points, keep=True)
 
     def get_subcurve(self, a: float, b: float) -> VMobject:
         if self.is_closed() and a > b:
@@ -1007,7 +1054,7 @@ class VMobject(VectorFamily, Mobject):
         return mm.shoelace_direction(self._numbers(self._points[::4], "get_direction"))
 
     def reverse_direction(self) -> VMobject:
-        return self._set_points(self._points[::-1])
+        return self._set_points(self._points[::-1], keep=True)
 
     def force_direction(self, target_direction: str) -> VMobject:
         if target_direction not in ("CW", "CCW"):
