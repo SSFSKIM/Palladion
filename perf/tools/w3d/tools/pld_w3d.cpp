@@ -64,6 +64,8 @@ struct Args {
   std::vector<uint32_t> png_frames = {0, 60};
   bool entity = false, validation = false, profile = true;
   uint32_t passes = 0;  // FrameOptions::passes
+  uint32_t first = 0, stride = 1;  // K6.d experiments: frames first + k * stride
+  bool per_frame = false;          // K6.d experiments: one line per frame on stderr
 };
 
 [[noreturn]] void usage(const std::string& why) {
@@ -123,7 +125,10 @@ Args parse(int argc, char** argv) {
         if (!found) usage("unknown pass " + name);
         p = q + 1;
       }
-    } else if (k == "--no-profile") a.profile = false;
+    } else if (k == "--first") a.first = uint32_t(std::stoul(value()));
+    else if (k == "--stride") a.stride = uint32_t(std::stoul(value()));
+    else if (k == "--per-frame") a.per_frame = true;
+    else if (k == "--no-profile") a.profile = false;
     else if (k == "--entity") a.entity = true;
     else if (k == "--validation") a.validation = true;
     else usage("unknown argument " + k);
@@ -169,7 +174,7 @@ int main(int argc, char** argv) try {
 
   const auto t_build = clock::now();
   w3d::Options wo;
-  wo.frames = a.frames;
+  wo.frames = a.first + (a.frames - 1) * a.stride + 1;
   wo.steps = a.steps;
   std::unique_ptr<w3d::Workload> work;
   std::vector<std::vector<uint8_t>> snapshots;
@@ -189,7 +194,7 @@ int main(int argc, char** argv) try {
     res = &fixture.resources;
   } else if (a.fixture.empty()) {
     work = std::make_unique<w3d::Workload>(wo);
-    for (uint32_t f = 0; f < a.frames; ++f) snapshots.push_back(work->snapshot(f));
+    for (uint32_t f = 0; f < a.frames; ++f) snapshots.push_back(work->snapshot(a.first + f * a.stride));
     preset = work->preset(a.width, a.height, a.view);
     res = &work->resources();
   } else {
@@ -271,6 +276,17 @@ int main(int argc, char** argv) try {
   const rhi::SyncCounters sync1 = dev->syncCounters();
   auto per_frame = [&](uint64_t a1, uint64_t a0) { return double(a1 - a0) / a.frames; };
 
+  if (a.per_frame)
+    for (uint32_t f = 0; f < a.frames; ++f) {
+      const fr::FrameStats& s = stats[f];
+      std::fprintf(stderr, "{\"frame\": %u, \"gpu_ms\": %.4f, \"nodes\": %llu, \"layers\": %u, \"unresolved\": %llu, \"renders\": %u",
+                   a.first + f * a.stride, s.gpu_time == fr::GpuTime::Measured ? double(s.gpu_ns) * 1e-6 : -1.0, (unsigned long long)s.nodes,
+                   s.max_layers, (unsigned long long)s.unresolved, unsigned(s.renders));
+      for (size_t i = 0; i < fr::kPassCount; ++i)
+        if (s.passes[i].measured && !s.passes[i].missing)
+          std::fprintf(stderr, ", \"%s\": %.4f", std::string(fr::pass_name(fr::Pass(i))).c_str(), double(s.passes[i].ns) * 1e-6);
+      std::fprintf(stderr, "}\n");
+    }
   std::vector<double> gpu, cpu;
   std::vector<std::vector<double>> pass_ms(fr::kPassCount);
   std::vector<uint64_t> pass_measured(fr::kPassCount), pass_missing(fr::kPassCount);

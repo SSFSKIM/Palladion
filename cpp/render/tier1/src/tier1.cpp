@@ -8,6 +8,8 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <stdexcept>
@@ -368,6 +370,9 @@ struct Tier1Pass::Impl {
     bool seeded = false;  // its node counters start at the seeds (Limits::test_counter_seed; only in a test)
     std::vector<BindGroup*> groups;
     Readback rb;
+    // K6.d experiments only (PLD_K6D_DIAG): each step's heads and nodes, copied after its resolve.
+    std::vector<std::pair<Buffer*, Buffer*>> diag;
+    uint32_t diag_used = 0;
   };
   std::vector<Slot> slot;
 
@@ -527,7 +532,7 @@ struct Tier1Pass::Impl {
       opaque_color = texture(Format::RGBA16Float, 4, ms, "tier1.opaque.color");
       opaque_draw = texture(Format::R32Uint, 4, ms, "tier1.opaque.draw");
       depth = texture(Format::Depth32Float, 4, ms, "tier1.opaque.depth");
-      heads = buffer(uint64_t(width) * height * 4, kBufStorage | kBufCopyDst, "tier1.heads");
+      heads = buffer(uint64_t(width) * height * 4, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.heads");
       build_counter = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.build.counter");
     }
     const uint32_t y10u = kTexStorage | kTexSampled | kTexCopySrc;
@@ -539,7 +544,7 @@ struct Tier1Pass::Impl {
     y10.width = width;
     y10.height = height;
     resolve_counters = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.resolve.counters");
-    nodes = buffer(node_cap * node_bytes, kBufStorage, "tier1.nodes");
+    nodes = buffer(node_cap * node_bytes, kBufStorage | kBufCopySrc, "tier1.nodes");
     store = buffer(store_cap * kStoreBytesPerPixel, kBufStorage | kBufCopySrc, "y10.store");
     y10.store = store;
   }
@@ -1060,6 +1065,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   const uint64_t node_words = I.tile ? detail::kTileStripes * detail::kTileStripeStride / 4 : 3;
   I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands * node_words + 3) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
   S.rb.words.clear();
+  S.diag_used = 0;
 }
 
 const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepared& p, uint32_t step, PassTimer* timer) {
@@ -1184,6 +1190,14 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     c->end();
     if (timer) timer->end(enc, Phase::Resolve);
   }
+  if (std::getenv("PLD_K6D_DIAG") && bands == 1) {
+    if (S.diag.size() <= step) S.diag.resize(step + 1);
+    I.ensure(S.diag[step].first, uint64_t(I.width) * I.height * 4, kBufReadback | kBufCopyDst, "k6d.heads");
+    I.ensure(S.diag[step].second, I.node_cap * I.node_bytes, kBufReadback | kBufCopyDst, "k6d.nodes");
+    enc.copyBufferToBuffer(I.heads, 0, S.diag[step].first, 0, uint64_t(I.width) * I.height * 4);
+    enc.copyBufferToBuffer(I.nodes, 0, S.diag[step].second, 0, I.node_cap * I.node_bytes);
+    S.diag_used = step + 1;
+  }
   enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Impl::Readback::Unresolved);
   S.rb.words.push_back(Impl::Readback::Layers);
@@ -1217,6 +1231,41 @@ Usage Tier1Pass::check(uint32_t s) {
     if (S.rb.words[i] == Impl::Readback::Cut && w[i] != 0)
       refuse(ir::code("TIER1_LAYERS_EXCEEDED"), "a pixel's transparency list holds more than 4096 fragments, more than the resolve walks");
   }
+  if (S.diag_used) {
+    // K6.d experiments: S3's diagLists (renderer/transp_native.cpp at 516e22b) on the same lists, as counts.
+    std::vector<uint64_t> issued_by_step;
+    for (size_t i = 0; i < S.rb.words.size(); ++i)
+      if (S.rb.words[i] == Impl::Readback::Nodes) issued_by_step.push_back(w[i]);
+    for (uint32_t k = 0; k < S.diag_used && k < issued_by_step.size(); ++k) {
+      const uint32_t* heads = static_cast<const uint32_t*>(I.dev.mapRead(S.diag[k].first));
+      const uint32_t* nodes = static_cast<const uint32_t*>(I.dev.mapRead(S.diag[k].second));
+      if (!heads || !nodes) continue;
+      const uint64_t used = std::min<uint64_t>(issued_by_step[k], I.node_cap - 1);
+      std::map<uint32_t, uint64_t> list_len, sample_len;
+      uint64_t seen = 0, partial = 0;
+      std::vector<uint32_t> list;
+      for (uint64_t c = 0; c < uint64_t(I.width) * I.height; ++c) {
+        list.clear();
+        for (uint32_t n = heads[c]; n && n <= used && list.size() < 4096; n = nodes[uint64_t(n) * 8]) list.push_back(n);
+        list_len[uint32_t(list.size())]++;
+        for (int smp = 0; smp < 4; ++smp) {
+          uint32_t mine = 0;
+          for (uint32_t n : list) mine += (nodes[uint64_t(n) * 8 + 7] >> smp) & 1u;
+          sample_len[mine]++;
+        }
+        for (uint32_t n : list) {
+          ++seen;
+          if ((nodes[uint64_t(n) * 8 + 7] & 0xF) != 0xF) ++partial;
+        }
+      }
+      std::string line = "K6D_DIAG side=production step=" + std::to_string(k) + " issued=" + std::to_string(used) + " seen=" + std::to_string(seen) +
+                         " partial=" + std::to_string(partial) + " listlen=";
+      for (auto& [n, v] : list_len) line += std::to_string(n) + ":" + std::to_string(v) + ",";
+      line += " samplelen=";
+      for (auto& [n, v] : sample_len) line += std::to_string(n) + ":" + std::to_string(v) + ",";
+      std::fprintf(stderr, "%s\n", line.c_str());
+    }
+  }
   // The node pool ran out wherever a counter refused an allocation (node 0 is never allocated, so a
   // band asking for n nodes needs a capacity above n, and refuses one otherwise); the store holds at
   // most its capacity in pixels, judged against the capacity this slot's frame was recorded with
@@ -1239,7 +1288,7 @@ Usage Tier1Pass::check(uint32_t s) {
     }
     I.dev.destroy(I.nodes);
     I.nodes = nullptr;
-    I.nodes = I.buffer(I.node_cap * I.node_bytes, kBufStorage, "tier1.nodes");
+    I.nodes = I.buffer(I.node_cap * I.node_bytes, kBufStorage | kBufCopySrc, "tier1.nodes");
   }
   if (store_over && u.unresolved > I.store_cap) {
     const uint64_t most = I.limit / kStoreBytesPerPixel;
