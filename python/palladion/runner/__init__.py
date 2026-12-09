@@ -280,6 +280,7 @@ class Runner:
     forward: Runner | None = None
     peer: Runner | None = None
     handed: int = 0  # how many of the client lines a run's report has taken (`take_lines`)
+    provider: DaemonMeasure | None = None  # the default measure provider's, the one made over its client
     # Held while a line is recorded and while a run attaches or detaches: a line from another
     # thread's measurement lands in exactly one run's report.
     _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -601,7 +602,8 @@ def exit_on_diagnostic(error: Exception, scenes: list) -> NoReturn:
     try:
         flags, script_path, out = _invocation(None, None)
     except SystemExit as e:  # a usage error, reported: run stops there too, before writing anything
-        print(f"palladion: {error}", file=sys.stderr)
+        if e.code:  # not `--help`, whose text is the whole answer
+            print(f"palladion: {error}", file=sys.stderr)
         _exit(e.code)
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(_size(flags.size))})
@@ -672,8 +674,8 @@ def default_measure_provider() -> DaemonMeasure:
             "(a .py file; not -m, -c, standard input, a REPL or a console script), so the daemon's provider "
             "has no project to measure for: run the scene as `python3 scene.py`, or set one with "
             "palladion.mobject.set_measure_provider(provider)")
-    if _measuring is not None:  # made before, and the slot emptied since: the same client, the same build
-        return DaemonMeasure(_measuring.connect)
+    if _measuring is not None:  # made before, and the slot emptied since: the same client, build and lock
+        return _measuring.provider
     try:
         flags, script_path, out = _invocation(None, script, strict=False)
     except FlagError as e:
@@ -683,8 +685,9 @@ def default_measure_provider() -> DaemonMeasure:
             "set a provider with palladion.mobject.set_measure_provider(provider)") from e
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent),
                     label="measure provider")
+    runner.provider = DaemonMeasure(runner.connect)
     _measuring = runner
-    return DaemonMeasure(runner.connect)
+    return runner.provider
 
 
 def _measure_failed(runner: Runner, e: Exception) -> int:

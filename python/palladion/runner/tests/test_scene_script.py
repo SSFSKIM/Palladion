@@ -207,6 +207,9 @@ def test_a_scene_script_with_a_bad_flag_that_measures_still_ends_with_the_usage_
     assert p.returncode == runner.EXIT_USAGE, p.stderr
     assert "usage:" in p.stderr and "--size takes WxH" in p.stderr, p.stderr
     assert not (tmp_path / "scene.out").exists(), "a usage error writes nothing"
+    p = python([str(script), "--help"], tmp_path)  # run's help, and nothing about the refused measurement
+    assert p.returncode == 0 and "usage:" in p.stdout, (p.stdout, p.stderr)
+    assert "palladion:" not in p.stderr and "measure" not in p.stderr, p.stderr
 
 
 REPORTS = MEASURES.replace("""    def connect(self):
@@ -249,4 +252,4 @@ def test_the_default_provider_is_made_once_per_process(tmp_path, monkeypatch) ->
     first = runner.default_measure_provider()  # the one lookup: a second would find the script gone
     monkeypatch.setattr(runner, "scene_script", lambda: file)
     second = runner.default_measure_provider()
-    assert first._connect.__self__ is second._connect.__self__ is runner._measuring
+    assert second is first and first._connect.__self__ is runner._measuring  # one lock over the one client
