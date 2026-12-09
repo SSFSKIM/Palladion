@@ -335,6 +335,22 @@ def test_the_builder_hands_a_containers_posed_calls_to_it() -> None:
     assert not any(m is new for m in box.submobjects)  # the compile failed: the adoption is undone
 
 
+class RefusingContainer(StubContainer):
+    def _layout_presence(self, name, args, kwargs):
+        if name == "remove":
+            raise ValueError("not a member")
+        return super()._layout_presence(name, args, kwargs)
+
+
+def test_a_posed_call_refused_at_the_authors_line_is_not_recorded() -> None:
+    old, new = square(), square(at=(2.0, 0.0))
+    box = RefusingContainer(old)
+    anim = box.animate.add(new)
+    with pytest.raises(ValueError, match="not a member"):
+        anim.remove(square())
+    assert [c[0] for c in anim._calls] == ["add"] and [c[0] for c in anim._layout_calls] == ["add"]
+
+
 class LayoutStub(PosedContainer, M.LayoutOwner):
     """A layout container (its slots are translations) whose pose is written."""
 

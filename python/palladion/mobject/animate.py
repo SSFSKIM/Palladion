@@ -109,9 +109,9 @@ class AnimationBuilder(Animation):
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
+                self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
-                self._pose_members(name, args, kwargs)
                 return self
 
             self._sealed = True
@@ -260,6 +260,8 @@ class AnimationBuilder(Animation):
         members as they were, to be adopted again next time."""
         if self._adopted is None:
             return
+        # Through `_set_members`, which a container overrides to undo what its adoption wrote
+        # on the items (V8's layout settings): keep this path, or give the undo its own hook.
         self.mobjects[0]._set_members(self.__dict__.pop("_members_before"))
         self._adopted = None
 
