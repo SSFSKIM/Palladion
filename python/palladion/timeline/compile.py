@@ -33,6 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
+from palladion import expr as X
 from palladion.core import FROM_CURRENT, Node
 from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
@@ -52,6 +53,40 @@ class _Rollback(BaseException):
     def __init__(self, wire: bytes):
         super().__init__()
         self.wire = wire
+
+
+@dataclass(frozen=True, eq=False)
+class Clock:
+    """What an animation's own clips (`Animation._write_clips`) run on (C3 AD5,
+    `Compiler.clock`): `interval`, whose linear progress p runs from 0 to 1, and the
+    animation's window there, `start` to `end`, exact fractions of that progress. An
+    animation on a clock of its own has the window (0, 1). A lagged group's member runs on
+    the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
+    what it captures is captured there, and its progress is Manim's member alpha.
+    `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
+    a tween of `morph_progress`; its `Morph` node is made `during=clock.interval`)."""
+
+    interval: T.Interval
+    start: Fraction = Fraction(0)
+    end: Fraction = Fraction(1)
+
+    def progress(self, p):
+        """The animation's linear progress at the clock's progress `p` (an expression or a
+        number): Manim's `clip((p - start) / (end - start), 0, 1)`; a window of no length
+        is 0 before its start and 1 from it, as Manim's group finishes a member of no run
+        time once begun."""
+        if (self.start, self.end) == (0, 1):
+            return p
+        from palladion import expr as X
+
+        s, e = float(self.start), float(self.end)
+        if isinstance(p, X.Expr):
+            if e == s:
+                return X.where(p >= s, 1.0, 0.0)
+            return X.minimum(X.maximum((p - s) / (e - s), 0.0), 1.0)
+        if e == s:
+            return 1.0 if p >= s else 0.0
+        return min(max((p - s) / (e - s), 0.0), 1.0)
 
 
 @dataclass
@@ -103,6 +138,7 @@ class Compiler(PresenceMixin):
         self.instant_ivs: dict[int, object] = {}  # intervals of length 0: their start is their end
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
+        self.absolute_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves of its absolute clips
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
         self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
@@ -222,6 +258,9 @@ class Compiler(PresenceMixin):
         self.runs = 0  # runs of members finishing at one frame, numbered for the compile
         self.member_clips: list = []  # (member, its own interval): a lagged group's member that writes its own clips
         self.member_span: dict[int, tuple] = {}  # member id -> (first frame, end frame, the group's frames)
+        self.member_clock: dict[int, Clock] = {}  # member id -> the outermost lagged group's clock, its window
+        self.member_group: dict[int, AnimationGroup] = {}  # member id -> the outermost lagged group holding it
+        self.clock_writes: list = []  # (node, property, member, its group): a clip on a lagged group's clock
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
         iv = self.item(root)
         root = played(root)
@@ -236,6 +275,7 @@ class Compiler(PresenceMixin):
         self._assign_during()
         self._hooks("_plan")
         self.emit_leaves()
+        self._check_clocked()
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
@@ -403,7 +443,8 @@ class Compiler(PresenceMixin):
         offset, rounded to a frame, and each member that writes clips of its own a beat from
         its start to its end on the group's clock (its run time in whole frames, which the
         group's own beat then is; a uniform linear retiming scales the windows): its
-        `_write_clips` written there, its changes still composed into the group's clip."""
+        `_write_clips` written there, its changes still composed into the group's clip. Its
+        clock (`clock`) is the group's, its window its exact start and end there."""
         found = g._branches()
         retimed = Fraction(g.run_time) != Fraction(g.max_end_time)
         if not g._linear() or (retimed and any(isinstance(a, Succession) for a, _, _ in found)):
@@ -438,6 +479,9 @@ class Compiler(PresenceMixin):
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
             self.member_span[id(a)] = (b0, b1, N)
+            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M) if M
+                                        else Clock(iv, Fraction(0), Fraction(0)))
+            self.member_group[id(a)] = g
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
 
@@ -641,17 +685,20 @@ class Compiler(PresenceMixin):
             return False
         item = self.current
         suspenders = self._suspenders(node)
+        # A clip on its lagged group's clock (`clock`) covers the group's whole window.
+        clock = self.member_clock.get(id(item))
+        spans = self._spans(item) or (clock is not None and interval is clock.interval)
         if id(node) in self._suspended_ids(item):  # it suspends the node itself
             ids = self._suspender_ids(node)
             groups = [x for x in self._ancestors(item) if id(x) in ids]
-            if groups and not self._spans(item):
+            if groups and not spans:
                 self._refuse_uncovered(node, prop, item, groups[0])
         else:  # a writer that does not suspend: only inside a suspension proved to span it
             overlapping = [o for o in suspenders if o is not item and not self._before(o, item)
                            and not self._before(item, o)]
             if not overlapping:
                 return None  # Manim's updater runs after the animation's frame: the expression keeps it
-            if not self._spans(item) or not all(self._holds(o, item) for o in overlapping):
+            if not spans or not all(self._holds(o, item) for o in overlapping):
                 self._refuse_uncovered(node, prop, item, overlapping[0])
         return None if id(interval) in self.brief else True
 
@@ -788,14 +835,23 @@ class Compiler(PresenceMixin):
         self._clip_written(node, c.prop, c.by, None if release else (lambda cur: fn(1.0, *cur)))
 
     def tween(self, node: Node, prop: str, **kw):
-        """A tween on `node` for the animation being compiled, at its author's line."""
+        """A tween on `node` for the animation being compiled, at its author's line.
+        `during` is an interval or a `Clock`: on a clock, the tween is written over its
+        interval, its rate given the animation's progress there (`Clock.progress`)."""
+        if isinstance(kw["during"], Clock):
+            clock = kw["during"]
+            rate = kw.get("rate")
+            self._on_clock(clock, node, prop, [*_values(kw.get("start")), *_values(kw.get("to")),
+                                               *([] if rate is None else _values(rate(X.param(0))))])
+            kw["during"], kw["rate"] = clock.interval, _rate_on(clock, rate)
         if _draws_nothing(node):
             return None
         self._touch(node)
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
-        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
+        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
+                    additive=bool(kw.get("additive")))
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         self._clip_written(node, prop, (), None if release or kw.get("additive")
                            else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
@@ -820,7 +876,13 @@ class Compiler(PresenceMixin):
         the animation being compiled, at its author's line: recorded as `tween` and
         `spring` record theirs, released where it suspends followed geometry, nothing
         written over an interval of no frames. A node with no geometry is refused, naming
-        the animation."""
+        the animation. `during` is an interval or a `Clock`: on a clock, the warp is
+        written over its interval (the points captured at its start) and `fn` is given
+        the animation's progress there (`Clock.progress`)."""
+        if isinstance(during, Clock):
+            clock, during = during, during.interval
+            self._on_clock(clock, node, "geometry", _values(fn(X.param(0), X.param(1), X.param(2))))
+            fn = _on(clock, fn)
         if not hasattr(node, "warp"):
             raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
         if _draws_nothing(node):
@@ -833,6 +895,44 @@ class Compiler(PresenceMixin):
         clip = self._exprs(node.warp(fn, during=during, release=release, site=self.current.site, **kw))
         self._clip_written(node, "geometry", (), None)
         return clip
+
+    def _on_clock(self, clock: Clock, node: Node, prop: str, exprs) -> None:
+        """Refuses what a clip on a lagged group's clock cannot show. A clip whose window
+        is not the whole clock reading live state (a read not captured, the scene's time,
+        among `exprs`): Manim holds what the member wrote outside its window, which a clip
+        over the group's interval evaluating its reads at every instant cannot read back,
+        as a group's change refuses (`AnimationGroup._holds`). A member's clip on its
+        group's clock is recorded, to be checked against every other clip of the property
+        once all are written (`_check_clocked`)."""
+        from .composition import _reads_live
+
+        item = self.current
+        if (clock.start, clock.end) != (0, 1) and _reads_live(exprs):
+            raise NotImplementedError(
+                f"{type(item).__name__} writes {_name(node)}'s {prop} on its lagged group's clock from state it reads "
+                "live, and Manim holds what a member wrote outside its window (before it, what it wrote at the "
+                "group's start; after, what it wrote last), which a clip over the group's interval cannot read back: "
+                "read the value captured (`node.read(prop, component, captured=True)`, its value at the group's "
+                "start), or give the member the group's whole window, or put it beside the group in a Parallel")
+        if id(item) in self.member_group and clock.interval is not self.intervals.get(id(item)):
+            self.clock_writes.append((node, prop, item, self.member_group[id(item)]))
+
+    def _check_clocked(self) -> None:
+        """Refuses an absolute clip of a property that overlaps a member's clip of it on its
+        lagged group's clock, which covers the group's whole interval whatever the member's
+        window: a sibling member's, the group's own (its members' changes), another clip of
+        the member's, or a writer the tree does not order against the group. The engine
+        holds one absolute clip of a property at a time (PROPERTY_CONFLICT)."""
+        for node, prop, m, g in self.clock_writes:
+            writers = self.absolute_writers.get((id(node), prop), [])
+            mine = sum(1 for w in writers if w is m)
+            for w in [m] * (mine - 1) + [w for w in writers if w is not m]:
+                if w is m or not (self._before(w, g) or self._before(g, w)):
+                    raise NotImplementedError(
+                        f"{type(m).__name__} writes {_name(node)}'s {prop} on its lagged group's clock, a clip over "
+                        f"the group's whole interval whatever its window, and {type(w).__name__} writes it too while "
+                        "that interval lasts, where the engine holds one clip of a property at a time: play them one "
+                        "after the other in a Succession or a Sequential, so each has its own interval")
 
     def _assign_during(self) -> None:
         """Each animation's own interval (`Animation.during`), before any is asked anything."""
@@ -867,6 +967,15 @@ class Compiler(PresenceMixin):
         alone (see `_before`): what an animation's check orders two items by. Both are
         items of this timeline."""
         return self._before(a, b)
+
+    def clock(self, item: Item) -> Clock:
+        """The clock `item`'s own clips run on (`Clock`): for a member of a lagged group
+        that writes clips of its own (its `_write_clips` is handed its own interval), the
+        outermost group's, with the member's exact window on it; else `item`'s own
+        interval, with the window (0, 1). Pass it as `during` to `warp` and `tween`, and
+        make a node that captures at its start (a `Morph`) `during=clock.interval`."""
+        got = self.member_clock.get(id(item))
+        return got if got is not None else Clock(self.intervals[id(item)])
 
     def may_change_during(self, node: Node, item: Item) -> bool:
         """Whether `node` may change while `item` plays, decided from the tree before any
@@ -999,13 +1108,16 @@ class Compiler(PresenceMixin):
                 enrolled[id(node)] = (node, list(node._clips))
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
-               chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = ()) -> None:
+               chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = (),
+               additive: bool = False) -> None:
         """Who writes a node's property, who turns a node and who stretches it: a stretch
         along the scene's axes of a node another animation turns is a shear, which its
         transform cannot hold. A clip on a read-only handle's node by any item but its
         owner is refused here (`handle.read_only`)."""
         self._refuse_read_only(node, prop, by or (self.current,))
         self.leaf_writers.setdefault((id(node), prop), []).append(self.current)
+        if not additive:
+            self.absolute_writers.setdefault((id(node), prop), []).append(self.current)
         self.authors.setdefault((id(node), prop), []).extend(by or (self.current,))
         if prop in ("angle", "rotation"):
             self.turners.setdefault(id(node), []).append(self.current)
@@ -1298,6 +1410,29 @@ class Compiler(PresenceMixin):
         self.current = None
 
 
+def _values(v) -> list:
+    """The expressions among a clip's values (an expression, or components of one)."""
+    from palladion import expr as X
+
+    if isinstance(v, (tuple, list)):
+        return [x for x in v if isinstance(x, X.Expr)]
+    return [v] if isinstance(v, X.Expr) else []
+
+
+def _on(clock: Clock, fn):
+    """`fn(p, x, y)` of the animation's progress, as a map of `clock`'s progress."""
+    if (clock.start, clock.end) == (0, 1):
+        return fn
+    return lambda p, x, y: fn(clock.progress(p), x, y)
+
+
+def _rate_on(clock: Clock, rate):
+    """A tween's rate of the animation's progress (None: linear), as a rate of `clock`'s."""
+    if (clock.start, clock.end) == (0, 1):
+        return rate
+    return clock.progress if rate is None else (lambda p: rate(clock.progress(p)))
+
+
 def _draws_nothing(node: Node) -> bool:
     """Whether `node` draws nothing and holds nothing at any instant: a path of no control
     points (its points are fixed at build; a clip never adds one) with no children (a
@@ -1465,5 +1600,5 @@ def _seconds_of(v) -> float:
     return float(v)
 
 
-__all__ = ["Compiler", "wire"]
+__all__ = ["Clock", "Compiler", "wire"]
 _ = FROM_CURRENT, Hold
