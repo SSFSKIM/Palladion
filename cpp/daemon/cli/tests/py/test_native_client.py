@@ -205,15 +205,14 @@ elif mode == "flood":  # a Welcome, then Queued frames as fast as it can, for ev
             conn.sendall(blob)
     except OSError:
         pass  # the client closed
-elif mode == "at-expiry":  # a Welcome, silence, then at the test's word (argv: a directory) what
-    # its `send` file says, written while the client waits at the stop's expiry: "more" fills
-    # the client's side past its drain bound; "partial" is the first bytes of a frame.
-    gate = sys.argv[4]
+elif mode == "at-expiry":  # a Welcome, silence, then at the test's word (its `send` file in the
+    # directory argv[4]), while the client waits at the stop's expiry, what argv[5] names:
+    # "more" fills the client's side past its drain bound; "partial" is the first bytes of a frame.
+    gate, what = sys.argv[4], sys.argv[5]
     conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
     conn.sendall(welcome(build_id, os.getpid()))
     while not os.path.exists(os.path.join(gate, "send")):
         time.sleep(0.001)
-    what = open(os.path.join(gate, "send")).read().strip()
     data = queued() * (128000 // len(queued()) + 1) if what == "more" else queued()[:5]
     conn.setblocking(False)  # what fits now, never a wait: the client is not reading
     sent = 0
@@ -829,13 +828,18 @@ def test_what_is_waiting_when_the_stop_expires_is_named_and_kills_nothing(rt, se
     # waiting (the drain's bound reached) or part of a frame, never a scheduler's choice.
     gate = rt.dir / f"gate-{send}"
     gate.mkdir()
-    with StopFake(rt, "at-expiry", str(gate)) as fake:
+    with StopFake(rt, "at-expiry", str(gate), send) as fake:
         p = Probe(rt, "stop", 0.3, sock=fake.path, at_stop_expiry=gate)
-        k3.wait_for((gate / "expired").exists, "the stop's budget to run out")
-        (gate / "send").write_text(send)
-        k3.wait_for((gate / "sent").exists, "the fake to write")
-        sent = int((gate / "sent").read_text())
-        assert sent > 64 << 10 if send == "more" else sent == 5, f"the fake could write only {sent} bytes"
+        try:
+            k3.wait_for((gate / "expired").exists, "the stop's budget to run out")
+            (gate / "send").touch()
+            k3.wait_for((gate / "sent").exists, "the fake to write")
+            sent = int((gate / "sent").read_text())
+            assert sent > 64 << 10 if send == "more" else sent == 5, f"the fake could write only {sent} bytes"
+        except BaseException:
+            p.proc.kill()  # held at the barrier, it would wait for `drain` for ever
+            p.proc.wait()
+            raise
         (gate / "drain").touch()
         r = p.result(timeout=30)
         assert r["kind"] == "DaemonError" and text in r["error"] and "nothing was killed" in r["error"], r
