@@ -24,8 +24,8 @@ as Manim does and holds the map at progress 1 after the clip.
   (`VMobject.apply_function` calls `Mobject.apply_function` without them); any other
   key is Manim's `TypeError`.
 
-A `Homotopy` cannot be a member of a lagged group yet (`AnimationGroup`, `LaggedStart`):
-the kernel's compile of a group has no warp of its own.
+As a member of a lagged group (`AnimationGroup`, `LaggedStart`) its warps span the
+member's own interval, which the compile places at its lag (`Animation._write_clips`).
 """
 
 from __future__ import annotations
@@ -82,19 +82,22 @@ class Homotopy(ManimAnimation):
             raise TypeError(f"{what}: apply_function_kwargs are VMobject.apply_function's keywords "
                             f"({', '.join(_APPLY_FUNCTION_KWARGS)}), not {', '.join(unknown)}")
 
-    def _prepare(self) -> None:
-        # Manim's drawn members, in its order: the units a lag staggers.
-        self._nodes = [m.node for m in self.mobject.family_members_with_points()]
+    # Manim's handles after the map: carried with their anchors (`VMobject.apply_function`),
+    # or recomputed by `make_smooth` (`SmoothedVectorizedHomotopy`).
+    _smooth_handles = False
 
-    def emit(self, compiler, interval) -> None:
-        if "_nodes" not in self.__dict__:  # a kernel that does not ask `_prepare` at the hand-over
-            self._prepare()
-        n = len(self._nodes)
-        for i, node in enumerate(self._nodes):
+    def _set_up(self):
+        # Manim's drawn members, in its order: the units a lag staggers.
+        return [m.node for m in self.mobject.family_members_with_points()]
+
+    def _write_clips(self, compiler, interval) -> None:
+        nodes = self._ready()
+        n = len(nodes)
+        for i, node in enumerate(nodes):
             def fn(p, x, y, i=i):  # the traced map, its time the member's alpha
                 return _bind(self._map, {0: x, 1: y, 2: self.alpha(p, i, n)})
 
-            _warp(compiler, node, fn, interval)
+            compiler.warp(node, fn, during=interval, smooth_handles=self._smooth_handles)
 
 
 def _bind(roots, params: dict) -> tuple:
@@ -114,24 +117,6 @@ def _bind(roots, params: dict) -> tuple:
             args = tuple(done[id(a)] if isinstance(a, X.Expr) else a for a in e.args)
             done[id(e)] = e if args == e.args else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
     return tuple(done[id(r)] for r in roots)
-
-
-def _warp(compiler, node, fn, interval) -> None:
-    """A warp clip of `node` for the animation being compiled, at its author's line, with
-    the compile's record of who writes what (V3's compiler has no `warp` of its own yet;
-    its `tween` and `spring` keep the same record)."""
-    own = getattr(compiler, "warp", None)
-    if own is not None:
-        own(node, fn, during=interval)
-        return
-    if not hasattr(node, "warp"):
-        raise TypeError(f"{type(compiler.current).__name__}: a {node.type_name} node has no geometry to warp")
-    compiler._touch(node)
-    compiler._wrote(node, "geometry")
-    release = compiler.released(node, "geometry", interval)
-    if release is None:  # an interval of no frames
-        return
-    compiler._exprs(node.warp(fn, during=interval, release=release, site=compiler.current.site))
 
 
 __all__ = ["Homotopy"]
