@@ -40,14 +40,21 @@ Z = X.param(3)
 def bind(roots, params: dict) -> tuple:
     """`roots` with domain parameter `i` replaced by `params[i]`, all at once (a parameter
     not in `params` stays)."""
+    return replace(roots, lambda e: X.lift(params[e.index]) if e.op == X.Op.Param and e.index in params else None)
+
+
+def replace(roots, leaf) -> tuple:
+    """`roots` with each node `e` for which `leaf(e)` is not None replaced by it, all at
+    once."""
     done: dict[int, X.Expr] = {}
     stack = [(r, False) for r in roots]
     while stack:
         e, ready = stack.pop()
         if id(e) in done:
             continue
-        if e.op == X.Op.Param and e.index in params:
-            done[id(e)] = X.lift(params[e.index])
+        got = leaf(e)
+        if got is not None:
+            done[id(e)] = got
         elif not ready:
             stack.append((e, True))
             stack.extend((a, False) for a in e.args if isinstance(a, X.Expr) and id(a) not in done)
@@ -73,6 +80,34 @@ def zero(e) -> bool:
     return False
 
 
+def neutral(e):
+    """`e` with its neutral operations taken off: `a + 0`, `0 + a`, `a - 0`, `a * 1`,
+    `1 * a`, `a / 1`, `--a` (what numpy's arithmetic on a point leaves, `p + RIGHT`'s z)."""
+    while isinstance(e, X.Expr):
+        op, args = e.op, e.args
+        if op == X.Op.Add and _const(args[1], 0.0):
+            e = args[0]
+        elif op == X.Op.Add and _const(args[0], 0.0):
+            e = args[1]
+        elif op == X.Op.Sub and _const(args[1], 0.0):
+            e = args[0]
+        elif op == X.Op.Mul and _const(args[1], 1.0):
+            e = args[0]
+        elif op == X.Op.Mul and _const(args[0], 1.0):
+            e = args[1]
+        elif op == X.Op.Div and _const(args[1], 1.0):
+            e = args[0]
+        elif op == X.Op.Neg and args[0].op == X.Op.Neg:
+            e = args[0].args[0]
+        else:
+            return e
+    return e
+
+
+def _const(e, v: float) -> bool:
+    return isinstance(e, X.Expr) and e.op == X.Op.Const and e.value == v
+
+
 def keeps_z(z_out, what: str, kind: str = "its function", *, velocity: bool = False) -> bool:
     """Refuses `z'` (a velocity's z with `velocity`) that is not 0 by its form at `z = 0`
     (it would move z); returns whether it keeps z only on the plane z = 0: `z'` not `z`
@@ -82,7 +117,7 @@ def keeps_z(z_out, what: str, kind: str = "its function", *, velocity: bool = Fa
     if not zero(at0):
         raise NotImplementedError(f"{what}: {kind} moves z (z' = {at0!r} at z = 0); a node's warp maps the two "
                                   "coordinates of its plane: keep z")
-    return not zero(z_out) if velocity else z_out is not Z
+    return not zero(z_out) if velocity else neutral(z_out) is not Z
 
 
 def own_depth(member):
@@ -139,6 +174,15 @@ def check_depth(animation, compiler, what: str, kind: str, *, reads_z: bool, pla
     if not (reads_z or plane_only):
         return
     for m in animation.mobject.family_members_with_points():
+        if reads_z and not turns_in_plane(compiler, m.node, animation):
+            earlier = [w for w in compiler.writers(m.node, "geometry")
+                       if w is not animation and not compiler.before(animation, w)]
+            if earlier:
+                raise NotImplementedError(
+                    f"{what}: {kind} reads z, and {type(earlier[0]).__name__} warps {m!r} before it on a node that "
+                    "is, or may be, turned out of the plane: the engine keeps a warped point in the node's plane, "
+                    "where Manim keeps its z, so the depth read here is not Manim's; turn the node about z alone, "
+                    "or write the map without z")
         if reads_z and own_depth(m) not in (0.0, None) and not turns_in_plane(compiler, m.node, animation):
             raise NotImplementedError(
                 f"{what}: {kind} reads z, and {m!r}'s points lie at a depth of their own ({own_depth(m)}) on a node "
@@ -151,6 +195,29 @@ def check_depth(animation, compiler, what: str, kind: str, *, reads_z: bool, pla
                 "starts (a depth, a turn out of the plane, or a place the compile does not know): Manim would move "
                 "its points in z, which a node's warp cannot; give the map z' = z (a velocity with z 0), or play it "
                 "on a shape on the plane")
+
+
+def live_reads(roots) -> list:
+    """The Read leaves of `roots` not captured, and the scene's time, each once."""
+    out, seen, stack = [], set(), list(roots)
+    while stack:
+        e = stack.pop()
+        if not isinstance(e, X.Expr) or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if e.op == X.Op.Time or (e.op == X.Op.Read and not e.owner.captured):
+            out.append(e)
+        stack.extend(e.args)
+    return out
+
+
+def captured(roots) -> tuple:
+    """`roots` with each live read taken at the clip's start (`captured=True`); the
+    scene's time, which no capture holds, stays."""
+    from dataclasses import replace as copied
+
+    return replace(roots, lambda e: X.read(copied(e.owner, captured=True))
+                   if e.op == X.Op.Read and not e.owner.captured else None)
 
 
 def reads(roots, index: int) -> bool:
@@ -231,5 +298,5 @@ def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
     return member_smooths(receiver, what)
 
 
-__all__ = ["Z", "bind", "check_depth", "depth", "keeps_z", "member_smooths", "on_plane", "own_depth", "point_map",
-           "reads", "receiver_smooths", "turns_in_plane", "zero"]
+__all__ = ["Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths", "neutral",
+           "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "replace", "turns_in_plane", "zero"]

@@ -21,6 +21,9 @@ handles equal Manim's interpolation of each handle between the subject and the t
   and holds each point's z. A function that reads `z` reads the point's depth as the clip
   starts; one whose z' is not z itself (a matrix that scales z) is refused on a member
   not known to lie on z = 0 when it starts (`_warp.py`).
+- **The target is made once**, at the start, as Manim's `begin` makes it: a value the
+  function reads (a tracker) is taken then, its live read captured at the clip's start;
+  one that reads the scene's time is refused.
 - **Numbers stay expressions**: `path_arc`, `about_point`, the matrix and the arc axis's
   `z` may be expressions. What planarity reads must be 0 by its form: the axis's `x` and
   `y`, and the matrix's `z` row (`(0, 0, 1)`, or `(0, 0, m)` about a point at `z = 0`).
@@ -58,7 +61,7 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import Z, bind, check_depth, keeps_z, point_map, reads, receiver_smooths, zero
+from ._warp import Z, bind, captured, check_depth, keeps_z, live_reads, point_map, reads, receiver_smooths, zero
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -192,7 +195,10 @@ class _PointwiseWarp(ManimAnimation):
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
         self.path_arc, self.path_arc_axis = _number(path_arc, what, "path_arc"), path_arc_axis
-        self._sign = _arc_sign(path_arc_axis, what)
+        straight = not isinstance(self.path_arc, X.Expr) and abs(self.path_arc) < STRAIGHT_PATH_THRESHOLD
+        # Manim's path_along_arc returns the straight path below the threshold before it
+        # reads the axis.
+        self._sign = 1.0 if straight else _arc_sign(path_arc_axis, what)
 
     def _set_up(self):
         # Manim's drawn members, in its order: the units a lag staggers. A member that
@@ -215,7 +221,13 @@ class _PointwiseWarp(ManimAnimation):
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()
-        path = path_map(self._image, self.path_arc, self._sign)
+        # Manim makes the target once, at `begin`: what the function reads is taken then.
+        if any(e.op == X.Op.Time for e in live_reads(self._image)):
+            raise NotImplementedError(f"{type(self).__name__}: its function reads the scene's time, and Manim makes "
+                                      "its target once, when the animation starts: read a value captured then, or "
+                                      "warp with a Homotopy, whose map Manim applies at every frame")
+        image = captured(self._image)
+        path = path_map(image, self.path_arc, self._sign)
         n = len(members)
         for i, member in enumerate(members):
             def fn(p, x, y, i=i, member=member):  # the traced path, its progress the member's alpha
