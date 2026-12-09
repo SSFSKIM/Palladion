@@ -509,3 +509,68 @@ def test_a_captured_operand_is_refused_before_a_zero_coordinate_hides_it() -> No
     with pytest.raises(TypeError, match="captured"):
         p.stretch(ValueTracker(2.0).node.read("value", 0, captured=True), 0, about_point=RIGHT)
     assert tuple(p.node.translation) == (0.0, 0.0, 0.0)
+
+
+# -- review round 3 (c9a83a1c): each reader decides from the points as they are ----------------
+
+def _both(build):
+    """`build(VMobject)` on an expression path and on a constant one."""
+    return build(lambda: VMobject(expression_points=True)), build(lambda: VMobject())
+
+
+@pytest.mark.parametrize("build", [
+    # a near seam (5 apart at 1e6, within Manim's 1e-5) opened by a shift toward the origin
+    lambda mk: mk().set_points_as_corners([(1e6, 0, 0), (1000001, 2, 0), (1000005, 0, 0)]).shift((-1e6, 0, 0)),
+    # two curves meeting in the plane but 2 apart in z, turned about y
+    lambda mk: (lambda p: (p.add_cubic_bezier_curve(ORIGIN, UP, UP, RIGHT),
+                           p.add_cubic_bezier_curve((1, 0, 2), UP, UP, (2, 0, 2)),
+                           p.scale(1, about_point=ORIGIN), p.rotate(math.pi / 2, UP, about_point=ORIGIN))[-1])(mk()),
+    # a new path's lone start is no join
+    lambda mk: mk().set_points_as_corners([ORIGIN, RIGHT]).start_new_path(ORIGIN).scale(1, about_point=ORIGIN),
+    # the smoother keeps Manim's own closure predicate
+    lambda mk: mk().set_points_as_corners([(-1, 0, 0), UP, RIGHT, (-1, 0, 0)]).scale(1, about_point=ORIGIN)
+    .make_smooth(),
+], ids=["shifted_near_seam", "z_apart", "pending_start", "smoothing"])
+def test_numbers_are_decided_afresh_as_on_a_constant_path(build) -> None:
+    e, c = _both(build)
+    assert list(e.node.verbs) == list(c.node.verbs)
+    assert len(e.get_subpaths()) == len(c.get_subpaths())
+    assert np.allclose(np.asarray(e.points, dtype=float), c.points)
+
+
+@pytest.mark.parametrize("edit", [
+    lambda c: c.reverse_direction(),
+    lambda c: c.repeat(1),
+    lambda c: c.scale_handle_to_anchor_distances(1),
+    lambda c: c.insert_n_curves(1),
+    lambda c: c.get_subcurve(0, 1),
+    lambda c: c.start_new_path(UP * 3).add_line_to(UP * 4) or c,
+], ids=["reverse_direction", "repeat", "scale_handles", "insert_n_curves", "get_subcurve", "append_subpath"])
+def test_a_circle_of_an_expression_radius_stays_closed_where_its_anchors_stay(edit) -> None:
+    out = edit(circle(R))
+    verbs = list(out.node.verbs)
+    assert verbs[0] == V.MoveTo and V.Close in verbs  # the circle's subpath, closed
+    assert set(verbs[1:verbs.index(V.Close)]) == {V.CubicTo} and verbs.index(V.Close) >= 9
+
+
+def test_put_start_and_end_on_refuses_a_captured_end_before_moving_anything() -> None:
+    captured = ValueTracker(1.0).node.read("value", 0, captured=True)
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT])
+    before = np.array(p.points)
+    with pytest.raises(TypeError, match="captured"):
+        p.put_start_and_end_on(point([0, 0, captured]), point([2, 1, captured]))
+    assert np.array_equal(p.points, before) and tuple(p.node.translation) == (0.0, 0.0, 0.0)
+
+
+def test_a_refused_transform_writes_no_style() -> None:
+    captured = ValueTracker(1.0).node.read("value", 0, captured=True)
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP])
+    sheen, width, before = np.array(p.sheen_direction), p.get_stroke_width(), np.array(p.points)
+    with pytest.raises(TypeError, match="captured"):
+        p.rotate(0.4, about_point=point([captured, 0, 0]))
+    with pytest.raises(TypeError, match="captured"):
+        p.scale(captured, scale_stroke=True)
+    assert np.array_equal(p.sheen_direction, sheen) and p.get_stroke_width() == width
+    assert np.array_equal(p.points, before)
+    p.scale(ValueTracker(2.0).value, scale_stroke=True)  # a live factor scales the stroke too
+    assert isinstance(p.get_stroke_width(), X.Expr)

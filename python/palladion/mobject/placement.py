@@ -523,6 +523,10 @@ class Placement:
         return self
 
     def put_start_and_end_on(self, start, end) -> Placement:
+        for m in self._carriers():  # every operand checked before the first of its edits writes
+            check = getattr(m, "_refuse_captured_operands", None)
+            if check is not None:
+                check(as_point(start, "start"), as_point(end, "end"))
         curr_start, curr_end = self.get_start_and_end()
         ends = [as_point(curr_start, "put_start_and_end_on"), as_point(curr_end, "put_start_and_end_on"),
                 as_point(start, "start"), as_point(end, "end")]  # a number stays one; an Expr makes a Vector
