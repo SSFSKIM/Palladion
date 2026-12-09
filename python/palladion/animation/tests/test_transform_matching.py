@@ -47,7 +47,7 @@ def _candidates(objs, anim) -> list[list]:
     # the morphs: the common keys' pairs first (one Transform), then the mismatches' (another)
     slots = anim._morph._slots if morphed else []
     starts = [i for i, (j, _) in enumerate(slots) if j == 0]
-    morphs = [keys[s:e] for s, e in zip(starts, [*starts[1:], len(keys)], strict=True)]
+    morphs = [keys[s:e] for s, e in zip(starts, [*starts[1:], len(keys)][:len(starts)], strict=True)]
     out = []
     for a in inner:
         if isinstance(a, (FadeIn, FadeOut)):
