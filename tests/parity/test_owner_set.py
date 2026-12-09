@@ -163,10 +163,19 @@ def test_processor_time_of_a_helper_that_has_exited_counts(tmp_path, monkeypatch
 def test_a_stopped_run_is_charged_its_reaped_helpers_and_the_ones_still_running(tmp_path, monkeypatch):
     """A run the clock stops has reaped some helpers (the kernel's account holds those)
     and left others running (the last look holds those): together they can be past the
-    processor bound when neither is."""
-    monkeypatch.setattr(owner_set, "processor_seconds", lambda group: (0.0, 0.9))
-    code = "import subprocess, sys, time; subprocess.run([sys.executable, '-c', %r]); time.sleep(30)" % (SPIN % 0.3)
-    late, _, budget = attend(tmp_path, code, 1.0, 3.0, monkeypatch)
+    processor bound when neither is. The clock runs out here once the helper is reaped."""
+    budget = {"processor": 1.0, "deadline": time.monotonic() + 60}
+
+    def look(group):
+        if (tmp_path / "reaped").exists():
+            budget["deadline"] = time.monotonic() - 1
+        return 0.0, 0.9
+
+    monkeypatch.setattr(owner_set, "PROBE", 0.1)
+    monkeypatch.setattr(owner_set, "processor_seconds", look)
+    code = ("import pathlib, subprocess, sys, time; subprocess.run([sys.executable, '-c', %r]); "
+            "pathlib.Path('reaped').touch(); time.sleep(60)" % (SPIN % 0.3))
+    late, _ = owner_set.attend([PY, "-c", code], None, tmp_path, tmp_path / "log", budget)
     assert late == "time bound" and budget["processor"] < 0
 
 
@@ -180,26 +189,38 @@ def test_a_run_that_ends_while_it_is_looked_at_keeps_its_verdict(tmp_path, monke
     assert (late, code) == (None, 0)
 
 
-def test_the_live_count_tells_the_leader_from_its_helpers(tmp_path):
-    import os
-    import subprocess
+def test_a_run_seen_past_the_processor_bound_is_judged_even_if_it_then_ends(tmp_path, monkeypatch):
+    def slow_look(group):  # a helper past the bound, which the run does not wait for before it ends
+        time.sleep(1.0)
+        return 0.0, 99.0
 
-    code = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); time.sleep(30)" % (SPIN % 30)
-    child = subprocess.Popen([PY, "-c", code], start_new_session=True)
-    try:
-        time.sleep(2.5)
-        own, helpers = owner_set.processor_seconds(child.pid)
-        assert own < 1.0 < helpers
-    finally:
-        os.killpg(child.pid, 9)
-        child.wait()
+    monkeypatch.setattr(owner_set, "processor_seconds", slow_look)
+    late, _, _ = attend(tmp_path, "import time; time.sleep(0.6)", 30.0, 30.0, monkeypatch, probe=0.4)
+    assert late == "time bound"
+
+
+def test_the_live_count_tells_the_leader_from_its_helpers(monkeypatch):
+    listing = "  10    10   0:01.50\n  11    10   1:02.00\n  12    99   5:00.00\n  13    10 1-00:00:01\n"
+    monkeypatch.setattr(owner_set.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": listing}))
+    assert owner_set.processor_seconds(10) == (1.5, 62.0 + 86401.0)
 
 
 def test_a_run_is_not_started_once_a_bound_is_spent(tmp_path, monkeypatch):
     spent = {"processor": 0.0, "deadline": time.monotonic() + 30}
     assert owner_set.attend([PY, "-c", "pass"], None, tmp_path, tmp_path / "log", spent)[0] == "time bound"
     over = {"processor": 30.0, "deadline": time.monotonic() - 1}
-    assert owner_set.attend([PY, "-c", "pass"], None, tmp_path, tmp_path / "log", over)[0] == owner_set.BUSY
+    assert owner_set.attend([PY, "-c", "pass"], None, tmp_path, tmp_path / "late.log", over)[0] == owner_set.BUSY
+    assert (tmp_path / "late.log").read_bytes() == b""  # its caller reads the log of every run
+
+
+def test_a_scene_whose_clock_ran_out_between_two_runs_is_set_aside(tmp_path):
+    """The next run is not started, and that is the clock's stop, not a failure."""
+    box = tmp_path / "box"
+    box.mkdir()
+    over = {"processor": 30.0, "deadline": time.monotonic() - 1}
+    got = owner_set.run("raster", tmp_path, box, box / "work", box / "media", "a_module", "AScene",
+                        box / "raster.json", over, tmp_path / "raster.log", request={})
+    assert got == owner_set.BUSY
 
 
 # ---- the walk: what is set aside is run again before the walk's stop is decided

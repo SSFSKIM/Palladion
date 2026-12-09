@@ -198,6 +198,7 @@ def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
     with what the helpers still running at the last look had used (a stopped run never
     reaps those). Processor time past the bound comes first: a run past both bounds was
     judged. A run that ends by itself keeps its verdict whatever the clock says."""
+    open(log, "wb").close()  # a run refused here has an empty log, as one that printed nothing
     if budget["processor"] <= 0:
         return "time bound", -1
     if time.monotonic() > budget["deadline"]:
@@ -226,7 +227,7 @@ def attend(cmd, env, cwd, log, budget) -> tuple[str | None, int]:
         pass
     if late:
         _, status, used = os.wait4(child.pid, 0)
-        if os.WIFEXITED(status):  # it ended by itself while it was being looked at: a verdict
+        if late == BUSY and os.WIFEXITED(status):  # it ended by itself while it was looked at: a verdict
             late = None
     child.returncode = os.waitstatus_to_exitcode(status)
     budget["processor"] -= used.ru_utime + used.ru_stime + (helpers if late else 0.0)
@@ -252,8 +253,11 @@ def run(mode, scratch, box, work, media, module, cls, out, budget, log, request=
         req.write_text(json.dumps(request))
         cmd.append(str(req))
     late, code = attend(cmd, env, box, log, budget)
-    r = subprocess.CompletedProcess(cmd, code, "", log.read_text(errors="replace"))
-    log.write_text(r.stderr[-20000:])  # a failure is told apart on all of it; the tail is kept
+    with open(log, "rb") as f:  # a failure is told apart on all of stderr; otherwise its tail is enough
+        if late or code == 0:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 20000))
+        r = subprocess.CompletedProcess(cmd, code, "", f.read().decode(errors="replace"))
+    log.write_text(r.stderr[-20000:])
     if late:
         return late
     if r.returncode != 0:
