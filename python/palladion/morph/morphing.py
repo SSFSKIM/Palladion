@@ -237,7 +237,7 @@ class Morphing(ManimAnimation):
         return ()
 
     def introduces_at_end(self):
-        return [(self._arriving(), self._stand())]
+        return [] if self.remover else [(self._arriving(), self._stand())]
 
     def removes(self):
         return [self._stand()]

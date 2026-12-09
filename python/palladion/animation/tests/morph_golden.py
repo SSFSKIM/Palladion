@@ -38,11 +38,14 @@ def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golde
 
 
 def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=None, first: int = 1,
-            gone=()) -> tuple:
+            gone=(), after=None, stays=()) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the
     program's objects. `timeline`, given the objects and the animation, builds another
     timeline in which the play starts at frame `first`; `gone` names handles that must
-    be off screen from the play's start on (a replaced source)."""
+    be off screen from the play's start on (a replaced source), `stays` handles on screen
+    throughout; `after` names on this side what is compared with the case's `after`
+    (where Manim's `Transform` leaves its source wearing the target's shape and here the
+    target takes its place)."""
     if objs is None:
         objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
     anim = objs[case["play"]]
@@ -50,12 +53,13 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
     assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
     assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
     fps, frames = case["fps"], case["frames"]
-    arrived = [m for n in case["after"] for m in golden.resolve(objs, n).family_members_with_points()]
+    arrived = [m for n in (case["after"] if after is None else after)
+               for m in golden.resolve(objs, n).family_members_with_points()]
     for i, m in enumerate(arrived):
         m.node.key = m.node.key or f"after{i}"
-    for name in gone:
+    for name in (*gone, *stays):
         for i, m in enumerate(golden.resolve(objs, name).family_members_with_points()):
-            m.node.key = m.node.key or f"{name}.gone{i}"
+            m.node.key = m.node.key or f"{name}.{i}"
     anim.key = "play"
     scene = Scene(fps=fps)
     scene.add(*[objs[n] for n in case["add"]])
@@ -85,4 +89,7 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
     for name in gone:
         for m in golden.resolve(objs, name).family_members_with_points():
             assert all(not ev.visible(m.node.key, first + k) for k in range(frames + 1)), f"{name}: on screen"
+    for name in stays:
+        for m in golden.resolve(objs, name).family_members_with_points():
+            assert all(ev.visible(m.node.key, first + k) for k in range(-1, frames + 1)), f"{name}: off screen"
     return ev, objs

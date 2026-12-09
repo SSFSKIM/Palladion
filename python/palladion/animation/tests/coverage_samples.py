@@ -43,3 +43,8 @@ SAMPLES.update({  # V5's morph and warp pilots
     "ReplacementTransform": lambda cls: cls(_path(), _path()),
     "Homotopy": lambda cls: cls(lambda x, y, z, t: (x + t * y, y, z), _path()),
 })
+SAMPLES.update({  # V5 M3's morphs
+    "TransformFromCopy": lambda cls: cls(_path(), _path()),
+    "ClockwiseTransform": lambda cls: cls(_path(), _path()),
+    "CounterclockwiseTransform": lambda cls: cls(_path(), _path()),
+})
