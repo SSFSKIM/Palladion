@@ -28,20 +28,25 @@ target's, which draws the same); the pieces are `FadeTransformPieces`'s.
 
 **Keys** (AD8) are Manim's, of the base state (`shape_key`, which a `key_map` is written
 with; Manim's `get_mobject_key` and `get_mobject_parts`, hooks a subclass overrides, are
-its idioms): computed from the points Python holds for
-a shape when the hand-over runs, so a member moved, turned or warped by a clip before
-the transform keys as it was authored, where Manim keys the points as they then are. A
-member whose points Python does not hold (a glyph of an equation, an expression path)
-has no key here: the producer's shape signature it would be keyed by is not reported
-yet (`palladion.tex.structure`, `Item.shape`), so it is refused, naming that.
+its idioms): computed from the points Python holds for a shape when the hand-over runs,
+so a member moved, turned or warped by a clip before the transform keys as it was
+authored, where Manim keys the points as they then are. A member whose points Python
+does not hold as numbers (an expression path) has no key: it pairs only by `key_map`,
+which names it by its handle (a handle there names a keyed member's key too), and is
+refused unpaired. A glyph of a typeset object is keyed by the build's outline signature,
+which the daemon's `measure` does not return yet (K3.g, K9): it is refused, naming that.
 
 Named differences: Manim takes the keys in the iteration order of a set of hashes, which
 changes with `PYTHONHASHSEED`; here they are taken in the order their first member
 appears in the source (then the target), which changes only the paint order among the
 morphs and, under a `lag_ratio`, their lag. A `key_map` entry whose source key the two
 sides share draws as a fade-transform of pieces: Manim's `Transform` of that key is
-overridden by the later `FadeTransformPieces` of the same members each frame. Refused: a
-`path_arc` where members fade out (Manim's `FadeOut` carries them along the arc).
+overridden by the later `FadeTransformPieces` of the same members each frame. A
+`Transform` with nothing on one side grows (or shrinks) the other's members from points
+at the origin, Manim's null form (`family.py`). Refused: a `path_arc` where members fade
+out (Manim's `FadeOut` is a `Transform`, which carries them along the arc toward what is
+left of the target; the fade's move is the kernel view's translation, which runs
+straight).
 """
 
 from __future__ import annotations
@@ -50,14 +55,15 @@ import numpy as np
 
 from palladion.animation._base import ManimAnimation
 from palladion.compat import idioms
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.animation.fading import FadeIn, FadeOut
 from palladion.rate import linear, smooth
-from palladion.theme.constants import ORIGIN, OUT
+from palladion.theme.constants import ORIGIN
 from palladion.timeline.animation import _handles_only
 
 from .fade import FadeTransformPieces
 from .family import align, group, tree
-from .morphing import Morphing
+from .morphing import Morphing, child_key
 
 _MEMBER_KEYWORDS = ("run_time", "rate_func", "lag_ratio", "path_arc", "path_arc_axis", "reverse_rate_function")
 
@@ -73,7 +79,7 @@ def shape_key(mobject):
         family = mobject.family_members_with_points()
         points = np.concatenate([np.asarray(m.points, dtype=float).reshape(-1, 3) for m in family])
         anchors = np.concatenate([np.asarray(m.get_anchors(), dtype=float).reshape(-1, 3) for m in family])
-    except (TypeError, ValueError, AttributeError):
+    except (TypeError, ValueError, AttributeError, DiagnosticError):  # points that are not numbers here
         return None
     c = (anchors.min(axis=0) + anchors.max(axis=0)) / 2
     shift = -c  # center(): every point of the family += -centre
@@ -145,27 +151,48 @@ class TransformMatchingShapes(ManimAnimation):
 
     # -- the hand-over ---------------------------------------------------------------
     def _shape_map(self, mobject) -> dict:
+        """Manim's `get_shape_map`: each member with points under its shape key, or, for a
+        member whose points Python does not hold, under itself (`_Unkeyed`), which only a
+        `key_map` entry naming it pairs. A glyph is refused here."""
+        from palladion.core import Glyph
+
         out: dict = {}
         for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
-            k = shape_key(part)  # Manim's get_mobject_key
-            if k is None:
+            if isinstance(part.node, Glyph):
                 raise NotImplementedError(
-                    f"{type(self).__name__}: {part!r} has no shape key here: its points are not numbers Python holds "
-                    "(a glyph's outline is the producer's, whose shape signature is not reported yet; an expression "
-                    "path's points vary). Pair it with ReplacementTransform, or use TransformMatchingTex for an "
-                    "equation")
-            out.setdefault(k, []).append(part)
+                    f"{type(self).__name__}: {part!r} is a glyph of a typeset object, whose shape key is the build's "
+                    "outline signature, which the daemon's `measure` does not return yet (K3.g, K9): pair the "
+                    "equation's parts with TransformMatchingTex, or with ReplacementTransform")
+            k = shape_key(part)  # Manim's get_mobject_key
+            out.setdefault(_Unkeyed(part) if k is None else k, []).append(part)
         return out
 
-    def _set_up(self):
-        from palladion.mobject import VGroup
+    def _map_key(self, k, shapes: dict):
+        """A `key_map` key as the shape maps hold it: a shape key, or a member named by its
+        handle (its shape key, or itself where it has none)."""
+        from palladion.mobject.handle import Mobject
 
+        if not isinstance(k, Mobject):
+            return k
+        own = shape_key(k)
+        return _Unkeyed(k) if own is None or _Unkeyed(k) in shapes else own
+
+    def _set_up(self):
+        what = type(self).__name__
         source, target = self._shape_map(self.mobject), self._shape_map(self.target_mobject)
         km_source, km_target = [], []
-        for k1, k2 in self.key_map.items():
+        for k1, k2 in self.key_map.items():  # an explicit pairing first: it may name a member with no key
+            k1, k2 = self._map_key(k1, source), self._map_key(k2, target)
             if k1 in source and k2 in target:
                 km_source.append(source.pop(k1))
                 km_target.append(target.pop(k2))
+        for shapes in (source, target):
+            lone = next((k.handle for k in shapes if isinstance(k, _Unkeyed)), None)
+            if lone is not None:
+                raise NotImplementedError(
+                    f"{what}: {lone!r} has no shape key: its points are not numbers Python holds (an expression "
+                    "path's vary). Pair it in key_map by its handle (key_map={source_part: target_part}), or morph "
+                    "it with ReplacementTransform")
         common = [k for k in source if k in target]
         left_s = [k for k in source if k not in target]
         left_t = [k for k in target if k not in source]
@@ -177,18 +204,14 @@ class TransformMatchingShapes(ManimAnimation):
             fades.append(("pieces", [source[k] for k in left_s], [target[k] for k in left_t]))
         else:
             fades.append(("fade", [p for k in left_s for p in source[k]], [p for k in left_t for p in target[k]]))
-        # the morphs: each Transform's families aligned, its pairs lagged among themselves
-        what = type(self).__name__
+        # the morphs: each Transform's families aligned (an empty side grows Manim's points
+        # at the origin), its pairs lagged among themselves
         ends, slots, moved = [], [], []
         for ks, kt in morphs:
             if not ks and not kt:
                 continue
             src = group(*[group(*[tree(p) for p in source[k]]) for k in ks])
             tgt = group(*[group(*[tree(p) for p in target[k]]) for k in kt])
-            if not src.kids or not tgt.kids:  # Manim: an empty group facing parts grows them from the origin
-                raise NotImplementedError(f"{what}: transform_mismatches with nothing left on one side grows or "
-                                          "shrinks the other side's members to the origin in Manim, which is not "
-                                          "available: leave transform_mismatches off")
             pairs = align(src, tgt, what)
             ends += pairs
             slots += [(i, len(pairs)) for i in range(len(pairs))]
@@ -197,29 +220,31 @@ class TransformMatchingShapes(ManimAnimation):
         m = self._morph
         m.key, m.site = self.key, self.site
         if ends:
-            m._ends, m._slots, m._from = ends, slots, VGroup(*moved)
+            m._ends, m._slots, m._from = ends, slots, _collection(*moved)
             m._prepare()
         if km_source:
-            inner.append(FadeTransformPieces(VGroup(*[VGroup(*g) for g in km_source]),
-                                             VGroup(*[VGroup(*g) for g in km_target]), **self._for(None)))
+            inner.append(FadeTransformPieces(_collection(*[_collection(*g) for g in km_source]),
+                                             _collection(*[_collection(*g) for g in km_target]), **self._for(None)))
         for kind, out_parts, in_parts in fades:
             if kind == "pieces":
                 if out_parts or in_parts:
-                    inner.append(FadeTransformPieces(VGroup(*[VGroup(*g) for g in out_parts]),
-                                                     VGroup(*[VGroup(*g) for g in in_parts]), **self._for(None)))
+                    inner.append(FadeTransformPieces(_collection(*[_collection(*g) for g in out_parts]),
+                                                     _collection(*[_collection(*g) for g in in_parts]), **self._for(None)))
                 continue
             if out_parts:
-                if self._member.get("path_arc", 0):
+                if m._arc:
                     raise NotImplementedError(
                         f"{what}: a path_arc carries the members that fade out along an arc toward what is left of "
-                        "the target (Manim's FadeOut is a Transform), which the fade's straight move does not draw: "
-                        "give no path_arc, or transform_mismatches=True")
-                toward = VGroup(*in_parts) if in_parts else ORIGIN
-                inner.append(FadeOut(VGroup(*out_parts), target_position=toward, **self._for(None)))
+                        "the target (Manim's FadeOut is a Transform: a move along an arc), and the fade's move is the "
+                        "kernel view's translation, which runs straight: give no path_arc, or transform_mismatches="
+                        "True (which morphs them along the arc)")
+                toward = _collection(*in_parts) if in_parts else ORIGIN
+                inner.append(FadeOut(_collection(*out_parts), target_position=toward, **self._for(None)))
             if in_parts:
-                inner.append(FadeIn(VGroup(*in_parts), **self._for(None)))
-        for a in inner:
+                inner.append(FadeIn(_collection(*in_parts), **self._for(None)))
+        for j, a in enumerate(inner):
             a.site = self.site
+            a.key = child_key(self.key, f"part.{j}")
             a._prepare()
         return (bool(ends), inner)
 
@@ -233,13 +258,10 @@ class TransformMatchingShapes(ManimAnimation):
         return [(stand, self._morph._from)] if stand is not None else []
 
     def introduces(self):
-        _, inner = self._parts()
-        out = []
+        stand, inner = self._parts()
+        out = list(self._morph._point_group()) if stand is not None else []
         for a in inner:
-            if isinstance(a, FadeIn):
-                out.append(a.mobject)
-            elif isinstance(a, FadeTransformPieces):
-                out.append(a.target_mobject)
+            out.extend(a.introduces())
         return out
 
     def places(self):
@@ -247,17 +269,19 @@ class TransformMatchingShapes(ManimAnimation):
         stand, inner = self._parts()
         out = [(stand, "front")] if stand is not None else []
         for a in inner:
-            out.append((a.mobject, "front"))
-            if isinstance(a, FadeTransformPieces):
-                out.append((a.target_mobject, "front"))
+            out.extend(a.places() if isinstance(a, FadeTransformPieces) else [(a.mobject, "front")])
         return out
 
     def introduces_at_end(self):
         return [(self.target_mobject, None)]  # Manim's clean-up adds the target at the top
 
     def removes(self):
-        stand, _ = self._parts()
-        return [*([stand] if stand is not None else []), self.mobject]
+        stand, inner = self._parts()
+        out = [stand, *self._morph._point_group()] if stand is not None else []
+        for a in inner:
+            if isinstance(a, FadeTransformPieces):  # its copy of the target's pieces
+                out.extend(a._copies())
+        return [*out, self.mobject]
 
     def _handles(self) -> list:
         return [self.mobject, self.target_mobject, *self._morph._handles()[2:]]
@@ -266,7 +290,7 @@ class TransformMatchingShapes(ManimAnimation):
     def _write_clips(self, compiler, interval) -> None:
         morphed, _ = self._ready()
         if morphed:
-            self._morph._write_clips(compiler, interval)
+            self._morph._write_clips_as(compiler, interval, self)
 
     def changes(self):
         morphed, inner = self._ready()
@@ -279,6 +303,29 @@ class TransformMatchingShapes(ManimAnimation):
         morphed, _ = self._ready()
         if morphed:
             self._morph._check_as(compiler, self)
+
+
+def _collection(*members):
+    """Manim's `group_type()` of the members: a `VGroup` where each is a vectorized
+    path, else a `Group`."""
+    from palladion.mobject import Group, VGroup, VMobject
+
+    return (VGroup if all(isinstance(m, VMobject) for m in members) else Group)(*members)
+
+
+class _Unkeyed:
+    """The key of a member with no shape key: the member itself (by identity)."""
+
+    __slots__ = ("handle",)
+
+    def __init__(self, handle):
+        self.handle = handle
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, _Unkeyed) and other.handle is self.handle
+
+    def __hash__(self) -> int:
+        return id(self.handle)
 
 
 # Manim's hooks a subclass overrides (`get_mobject_parts`, `get_mobject_key`) raise their

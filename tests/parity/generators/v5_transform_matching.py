@@ -68,6 +68,8 @@ CASES = [
     case("a lag and an arc, given to the members, the mismatches morphing", SOURCE + TARGET,
          {"lag_ratio": 0.2, "path_arc": 1.0, "transform_mismatches": True}),
     case("a lag given to the members, the rest fading", SOURCE + TARGET, {"lag_ratio": 0.5}),
+    case("transform_mismatches with nothing left in the target: the rest shrink to the origin",
+         SOURCE + TARGET[:-1] + [["new", "b", "VGroup", "$t0", "$t1"]], {"transform_mismatches": True}),
     dict(name="a key_map: the square fade-transforms onto the pentagon", frames=15, play="f", add=["a"], after=["b"],
          group=True, extra={"key_mapped": key_mapped}, steps=SOURCE + TARGET + [["new", "f", "key_mapped", "$a", "$b"]]),
 ]

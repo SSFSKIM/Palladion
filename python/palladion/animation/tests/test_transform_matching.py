@@ -60,10 +60,10 @@ def _candidates(objs, anim) -> list[list]:
     for a in inner:
         if isinstance(a, (FadeIn, FadeOut)):
             out.append([m.node.key for m in a.mobject.family_members_with_points()])
-        elif isinstance(a, FadeTransformPieces):
+        elif isinstance(a, FadeTransformPieces):  # the target's pieces drawn by the play's copy of them
             got = []
-            for own in (a.mobject, a.target_mobject):
-                other = a.target_mobject if own is a.mobject else a.mobject
+            for own in (a.mobject, a._copy):
+                other = a._copy if own is a.mobject else a.mobject
                 xs, ys = list(own.submobjects), list(other.submobjects)
                 aligned = _family(_distribute([(m, False) for m in xs], max(0, len(ys) - len(xs))))
                 got += [None if f else h.node.key for h, f in aligned if h._has_own_points()]
@@ -148,16 +148,106 @@ def test_an_arc_with_members_fading_out_is_refused() -> None:
         scene.to_wire()
 
 
-def test_a_member_whose_points_python_does_not_hold_is_refused() -> None:
+def _expression_path(scene):
+    """A path whose points are expressions (one follows a runtime input): Python holds
+    no numbers for its shape, so it has no shape key."""
+    from palladion import RIGHT, UP
+    from palladion.mobject import VMobject, point
+
+    r = scene.core.runtime_input("r", 1.0, min=0.5, max=2.0)
+    return VMobject(expression_points=True).set_points_as_corners([point([r, 0, 0]), UP, RIGHT])
+
+
+def test_a_member_with_no_shape_key_is_refused_unless_key_map_pairs_it() -> None:
+    """AD8: a shape whose base points are expressions has no key and pairs only by
+    `key_map`, which names it by its handle; unpaired, it is refused."""
+    from palladion import Square, TransformMatchingShapes, Triangle, VGroup
+    from palladion.morph.matching import _Unkeyed
+
+    scene = Scene(fps=30)
+    a = VGroup(Square())
+    scene.add(a)
+    scene.timeline = Sequential(TransformMatchingShapes(a, VGroup(_expression_path(scene))))
+    with pytest.raises(NotImplementedError, match=r"has no shape key: .*Pair it in key_map by its handle"):
+        scene.to_wire()
+    scene = Scene(fps=30)
+    square, triangle = Square(), Triangle()
+    a, b = VGroup(square, triangle), VGroup(Square(2.0), _expression_path(scene))
+    t = TransformMatchingShapes(a, b, key_map={triangle: b[1]})
+    scene.add(a)
+    scene.timeline = Sequential(t)
+    scene.to_wire()
+    morphed, inner = t._ready()
+    assert morphed and [type(x).__name__ for x in inner] == ["FadeTransformPieces"]
+    assert [m for g in inner[0].mobject.submobjects for m in g.submobjects] == [triangle]
+    assert _Unkeyed(b[1]) == _Unkeyed(b[1]) and _Unkeyed(b[1]) != _Unkeyed(square)
+
+
+def test_a_key_map_by_handle_of_a_keyed_member_names_its_key() -> None:
+    """A handle in `key_map` names the key of the member it is (Manim's map is of keys):
+    the same package as the key itself."""
+    from palladion import Circle, Group, RegularPolygon, Square, TransformMatchingShapes, Triangle
+    from palladion.morph.matching import shape_key
+
+    def wire(by_handle: bool) -> bytes:
+        s, t = Square(), Triangle()
+        a, b = Group(s, t), Group(Circle(), RegularPolygon(5))
+        for i, m in enumerate((s, t, *b.submobjects)):
+            m.node.key = f"m{i}"
+        km = {s: b[1]} if by_handle else {shape_key(s): shape_key(b[1])}
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(TransformMatchingShapes(a, b, key_map=km, key="t"))
+        return scene.to_wire()
+
+    assert wire(True) == wire(False)
+
+
+def test_a_glyph_is_refused_naming_the_signature_the_build_does_not_return_yet() -> None:
     from palladion import Group, Square, TransformMatchingShapes
-    from palladion.core import Path
-    from palladion.ir import schema_fb as fb
+    from palladion.core import Glyph
     from palladion.mobject import Mobject
 
-    wrapped = Mobject(Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [[0.0, 0.0], [1.0, 0.0]]))
+    glyph = Mobject(Glyph((0, 1)))
     scene = Scene(fps=30)
     a = Group(Square())
     scene.add(a)
-    scene.timeline = Sequential(TransformMatchingShapes(a, Group(wrapped)))
-    with pytest.raises(NotImplementedError, match="shape signature is not reported yet"):
+    scene.timeline = Sequential(TransformMatchingShapes(a, Group(glyph)))
+    with pytest.raises(NotImplementedError, match=r"glyph of a typeset object.*`measure` does not return yet"):
         scene.to_wire()
+
+
+def _signed(source: str):
+    """A structure for `source` (one item per character, 0.5 em apart) whose items carry
+    a shape signature, as the daemon's `measure` will report it: one per character."""
+    from palladion.tex.structure import Item, Structure, SyntaxNode
+
+    syntax = [SyntaxNode(None, 0, len(source), "ScopeRoot")]
+    items = []
+    for i, ch in enumerate(source):
+        syntax.append(SyntaxNode(0, i, i + 1, "Char"))
+        items.append(Item(source=(i, i + 1), node=i + 1, ink=(0.5 * i + 0.05, 0.0, 0.5 * i + 0.45, 0.6),
+                          origin=(0.5 * i, 0.0), glyph=ord(ch), font="Fake", shape=ch.encode()))
+    return Structure(tuple(items), tuple(syntax))
+
+
+@pytest.mark.xfail(strict=True, raises=NotImplementedError,
+                   reason="a glyph's shape key is the build's outline signature, which only the daemon's `measure` "
+                          "returns (K3.g through K9); until TransformMatchingShapes keys a glyph by `Item.shape`, an "
+                          "equation's glyphs are refused. This turns on when it does.")
+def test_equations_pair_their_glyphs_by_the_signature_measure_returns() -> None:
+    """Two equations whose structure reports each item's shape signature: the glyphs of
+    one signature morph into each other (`x` into `x`, `y` into `y`), the rest fade."""
+    from palladion import MathTex, TransformMatchingShapes
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.structure import RecordedStructure
+
+    with using_measure_provider(RecordedStructure({"x+y": _signed("x+y"), "y-x": _signed("y-x")})):
+        a, b = MathTex("x+y"), MathTex("y-x")
+        scene = Scene(fps=30)
+        scene.add(a)
+        t = TransformMatchingShapes(a, b)
+        scene.timeline = Sequential(t)
+        scene.to_wire()
+    morphed, _ = t._ready()
+    assert morphed and len(t._morph._ready()) == 2
