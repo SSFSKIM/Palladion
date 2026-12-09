@@ -1357,13 +1357,15 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   if (!object.baked) object.baked = std::make_unique<S::BakedT>();
   object.baked->layout = std::move(boxes);
   if (!poses.empty()) object.baked->layout_travel = std::move(travel);
-  // The re-set texts' results replace the typeset stage's (typeset_call.h), after the stage's last
-  // read of the package's view, which object() invalidated.
+  // The re-set texts' results replace the typeset stage's in one batch (typeset_call.h: one read of
+  // the package and one mutable pass, whatever the count; where it refuses, naming the first text
+  // it cannot write, no result changes and the build fails), after the stage's last read of the
+  // package's view, which object() invalidated.
+  std::vector<detail::TypesetRewrite> rewrites;
+  rewrites.reserve(reset.size());
   for (const std::uint32_t i : reset)
-    if (!detail::rewrite_typeset_result(build, i, setting[i] == layout::Setting::Leaf ? *arena.r : *alone.r,
-                                        *content[i], units[i], d))
-      ok = false;
-  return ok;
+    rewrites.push_back({i, setting[i] == layout::Setting::Leaf ? arena.r : alone.r, content[i], units[i]});
+  return detail::rewrite_typeset_results(build, rewrites, d);
 }
 
 }  // namespace palladion::daemon::jobs
