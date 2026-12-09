@@ -416,8 +416,8 @@ class Succession(AnimationGroup):
                 raise NotImplementedError(
                     f"{type(self).__name__}(lag_ratio={self.lag_ratio}): its rate function stops short of a member, "
                     "which Manim never begins while it plays and finishes at its end. Write it as "
-                    "Sequential(Succession(<the members it reaches>, lag_ratio=..., rate_func=<its rate scaled to their "
-                    "time>, run_time=<its run time>), Succession(<the rest>, run_time=0))")
+                    "Sequential(Succession(<the members it reaches>, lag_ratio=..., rate_func=<its rate scaled to "
+                    "their time>, run_time=<its run time>), Succession(<the rest>, run_time=0))")
             while lo < hi:  # the first frame at or past the member's end
                 mid = (lo + hi) // 2
                 if float(rate(mid / N)) * M >= e:

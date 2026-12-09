@@ -430,29 +430,35 @@ def played(item):
     or the stand-in of what it stands for, followed through a stand-in that stands for
     another. Within a compile each wrapper has one stand-in."""
     seen = 0
+    cache = _STAND_INS.get()
     while isinstance(item, Item):
-        held = item._stands_for()
-        if held is None:
-            return item
-        cache = _STAND_INS.get()
         got = cache.get(id(item)) if cache is not None else None
         if got is None:
-            stand = _copy.copy(held)
-            if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
-                stand.length = item.length
-                stand.rate_func = item._stand_in_rate()
-            stand._at, stand._until = item._at, item._until
-            stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
-            stand.site = item.site
-            got = (item, stand)  # the wrapper kept alive with it: its id names it for the compile
+            held = item._stands_for()
+            got = (item, None if held is None else _stand_in(item, held))  # the wrapper kept alive with it
             if cache is not None:
                 cache[id(item)] = got
+        if got[1] is None:
+            return item
         item = got[1]
         seen += 1
         if seen > 64:
             raise ValueError(f"{type(got[0]).__name__} stands for an item that stands for it again: a wrapper "
                              "holds what it plays, never itself")
     return item
+
+
+def _stand_in(item, held):
+    """A copy of `held` in `item`'s place: its length, anchors, key and line, and the rate
+    function it gives (`Item._stand_in_rate`)."""
+    stand = _copy.copy(held)
+    if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
+        stand.length = item.length
+        stand.rate_func = item._stand_in_rate()
+    stand._at, stand._until = item._at, item._until
+    stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
+    stand.site = item.site
+    return stand
 
 
 def _handles_only(mobjects, what: str) -> None:

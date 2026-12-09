@@ -743,7 +743,7 @@ ROWS = (
         'classification-classes.txt:272'),
     Row('UpdateFromFunc', 'animations', 'updaters as animations', 'general', '`always`, or a `.live` read', 'raise',
         'top', 'call', 'V3',
-        "a function run on the object every frame: the property it sets is written as an expression of what it reads. For example: write what the function sets as a read of what it reads, `dot.always.move_to(sq)` for `UpdateFromFunc(dot, lambda m: m.move_to(sq.get_center()))`, or `dot.move_to(sq.live.get_center())`; it follows from the line it is written, for the rest of the scene (Manim's stops with the animation)",
+        "a function run on the object every frame: the property it sets is written as an expression of what it reads. For example: `dot.always.move_to(sq)` for `UpdateFromFunc(dot, lambda m: m.move_to(sq.get_center()))`, or `dot.move_to(sq.live.get_center())`; it follows from the line it is written, for the rest of the scene (Manim's stops with the animation)",
         'classification-classes.txt:274'),
     Row('UpdateFromAlphaFunc', 'animations', 'updaters as animations', 'general', 'expr', 'raise',
         'top', 'call', 'V3',

@@ -147,10 +147,11 @@ class AnimationBuilder(Animation):
                     name = type(w).__name__ + (f" {w.key!r}" if w.key is not None else "")
                     by = f" by {name}" + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
                 owner = getattr(n, _owner_attr(), None)
+                inside = repr(owner) if owner is not None else n.type_name
                 raise NotImplementedError(
-                    f"`.animate` edits {v._real!r} inside {owner if owner is not None else n.type_name!r}, collapsed to "
-                    f"a scale of 0{by} before it: through that map the edit has no measure in the member's "
-                    "coordinates. Edit the member before the collapse, or edit the owner")
+                    f"`.animate` edits {v._real!r} inside {inside}, collapsed to a scale of 0{by} before it: "
+                    "through that map the edit has no measure in the member's coordinates. Edit the member before "
+                    "the collapse, or edit the owner")
 
     # -- Manim's builder -----------------------------------------------------------------
     def __call__(self, **kwargs) -> AnimationBuilder:

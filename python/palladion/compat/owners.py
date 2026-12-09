@@ -226,8 +226,8 @@ EXAMPLES = {
         "a LaTeX template belongs to one equation here: `MathTex(..., engine=\"tex\")` with its template (V6); "
         "in-process typesetting takes its fonts and macros from the theme"),
     ("animations", "updaters as animations", "UpdateFromFunc"): (
-        "write what the function sets as a read of what it reads, `dot.always.move_to(sq)` for "
-        "`UpdateFromFunc(dot, lambda m: m.move_to(sq.get_center()))`, or `dot.move_to(sq.live.get_center())`; "
+        "`dot.always.move_to(sq)` for `UpdateFromFunc(dot, lambda m: m.move_to(sq.get_center()))`, or "
+        "`dot.move_to(sq.live.get_center())`; "
         "it follows from the line it is written, for the rest of the scene (Manim's stops with the animation)"),
     ("animations", "updaters as animations", "MaintainPositionRelativeTo"): (
         "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
