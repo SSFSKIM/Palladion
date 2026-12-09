@@ -567,12 +567,10 @@ class PresenceMixin:
         def v(x):
             return value[x] if len(on) > 1 else value[x][0]
 
-        merged: dict[tuple, _Event] = {}
-        # what ends before what begins, but at an interval of length 0 (members finishing at
-        # one frame, in member order) the timeline's order
-        for ev in sorted(evs, key=lambda e: (e.which == "start" or id(e.interval) in self.instant_ivs, e.order)):
-            key = self.canonical(ev)
-            merged[key] = ev
+        buckets: dict[tuple, list] = {}
+        for ev in sorted(evs, key=lambda e: e.order):
+            buckets.setdefault(self.canonical(ev), []).append(ev)
+        merged = {key: max(at, key=lambda e, at=at: self._presence_rank(e, at)) for key, at in buckets.items()}
         f = self.core.frame
         for key, ev in merged.items():
             self.current = ev.item
@@ -585,6 +583,20 @@ class PresenceMixin:
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
         self.current = None
+
+    def _presence_rank(self, ev: _Event, at: list) -> tuple:
+        """Where `ev` comes among the writes `at` that one instant merges (the last one
+        holds): what ends before what begins, but at an interval of length 0 (members
+        finishing at one frame) the timeline's order; and a group's cleanup of a member
+        (Manim's `clean_up_from_scene` when the play ends, `end_iv` not the member's own)
+        after every introduction and finish there of the members of the group it cleans."""
+        group = self.item_of.get(id(ev.interval)) if ev.which == "end" else None
+        if group is not None and group is not ev.item and self.intervals.get(id(ev.item)) is not ev.interval:
+            inside = [x.order for x in at if x is not ev and id(x.interval) in self.instant_ivs
+                      and (x.item is group or self._holds(group, x.item))]
+            if inside:
+                return (True, max(inside), 1, ev.order)
+        return (ev.which == "start" or id(ev.interval) in self.instant_ivs, ev.order, 0, 0)
 
     def canonical(self, ev: _Event) -> tuple:
         """The instant the tree places `ev` at (`_canonical`), one name for the start and

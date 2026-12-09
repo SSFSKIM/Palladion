@@ -1086,3 +1086,60 @@ def test_introductions_folded_on_one_frame_are_one_step(pld_ir) -> None:
     model = Model(s.to_wire())
     assert len(model.clips(model.node("a"), P.Visible)) == 1  # one step on screen, at the play's end
 
+
+
+def test_a_folded_finish_that_reads_what_a_later_one_moves_is_refused() -> None:
+    # the engine captures a step of no length after every step at its instant: Manim's b,
+    # begun before a moves, goes to 0.5 (pinned, 0.20.1)
+    from .test_animate import square
+
+    a, b = square(at=(0.0, 0.0)), square(at=(0.0, 2.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b)
+    s.timeline = TL.Succession(TL.Wait(1), b.animate.move_to(a), a.animate.shift(C.RIGHT), lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 2 .*reads .*member 3"):
+        s.to_wire()
+
+
+class OpacityFromX(Animation):
+    """Ends with its subject's opacity at another node's x, read when it starts: a finish
+    that reads, where its value does not."""
+
+    def __init__(self, mob, other, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+        self.other = other
+
+    def changes(self):
+        x = self.other.node.read("translation", 0, captured=True)
+        return [Change(n, "opacity", lambda p, cur: cur, finish=lambda cur: (x,)) for n in self.subjects()]
+
+
+def test_a_folded_finish_that_reads_captured_state_is_checked_on_its_finish() -> None:
+    from .test_animate import square
+
+    a, b = square(), square(at=(0.0, 2.0))
+    s = TL.Scene(fps=10)
+    s.add(a, b)
+    s.timeline = TL.Succession(TL.Wait(1), a.animate.shift(C.RIGHT), OpacityFromX(b, a), lag_ratio=0)
+    with pytest.raises(NotImplementedError, match=r"member 3 .*reads .*member 2"):
+        s.to_wire()
+
+
+def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_ir) -> None:
+    """Manim's Succession cleans its members up when the play ends, after every finish:
+    a FadeIn then a remover at one frame leave the object off screen (pinned with FadeOut,
+    Manim 0.20.1)."""
+    from palladion.animation import FadeIn
+
+    from .test_animate import square
+
+    a = square()
+    a.node.key = "a"
+    s = TL.Scene(fps=10)
+    ms = [TL.Wait(1, key="w"), FadeIn(a, key="in"), Hide(a, key="out")]
+    s.timeline = TL.Succession(*ms, lag_ratio=0)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    model = Model(s.to_wire())
+    steps = model.clips(model.node("a"), P.Visible)
+    assert [c.end for c in steps] == [(0.0,)]  # one step at the play's end, off
