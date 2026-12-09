@@ -80,7 +80,7 @@ Interval random_box(std::mt19937_64& rng, double lo, double hi) {
 TEST(Intervals, EachOperationContainsItsSampledValues) {
   std::mt19937_64 rng(20261206);
   for (const OpRow& row : op_table()) {
-    if (row.flags & (kLeaf | kLoop)) continue;
+    if (row.flags & (kLeaf | kLoop | kResource)) continue;  // Sampled: sampled_test's own
     Builder b;
     const E u = b.param(0), v = b.param(1), w = b.param(2);
     E out;
@@ -154,8 +154,8 @@ class RandomExprs {
                                         ExprOp::Acos, ExprOp::Atan, ExprOp::Sinh, ExprOp::Cosh, ExprOp::Tanh,
                                         ExprOp::Exp,  ExprOp::Log,  ExprOp::Sqrt, ExprOp::Abs,  ExprOp::Floor,
                                         ExprOp::Ceil};
-    static constexpr ExprOp kBinary[] = {ExprOp::Add, ExprOp::Sub,   ExprOp::Mul, ExprOp::Div,
-                                         ExprOp::Pow, ExprOp::Atan2, ExprOp::Min, ExprOp::Max};
+    static constexpr ExprOp kBinary[] = {ExprOp::Add, ExprOp::Sub,   ExprOp::Mul, ExprOp::Div, ExprOp::Pow,
+                                         ExprOp::Atan2, ExprOp::Min, ExprOp::Max, ExprOp::Mod};
     switch (rng_() % 9) {
       case 0: return select(condition(depth - 1), number(depth - 1), number(depth - 1));
       case 1:
@@ -434,6 +434,60 @@ TEST(Intervals, DiscontinuityMarks) {
   EXPECT_TRUE(over(sqrt(x), -1, 1).may_be_nan);
   EXPECT_TRUE(over(sqrt(x), -2, -1).empty());
   EXPECT_FALSE(over(sqrt(x), 0, 1).may_be_nan);
+}
+
+/// Mod's enclosure is exact (the end values) where the box holds no multiple of the
+/// divisor, and the period's hull, marked may_jump, where it may cross one.
+TEST(Intervals, ModIsExactBetweenMultiples) {
+  Builder b;
+  const E x = b.param(0);
+  auto mod = [&](E a, E d) { return b.op(ExprOp::Mod, a, d); };
+  auto exact = [](const Interval& r, double lo, double hi) {
+    return r.lo == lo && r.hi == hi && !r.may_jump && !r.may_be_nan;
+  };
+  EXPECT_TRUE(exact(over(mod(x, b.constant(0.7)), 0.1, 0.6), 0.1, 0.6));
+  const Interval across = over(mod(x, b.constant(0.7)), 0.6, 0.8);
+  EXPECT_TRUE(across.may_jump && across.lo == 0 && across.hi == 0.7);
+  EXPECT_TRUE(exact(over(mod(x, b.constant(-1)), 1.25, 1.75), -0.75, -0.25));  // a negative divisor
+  EXPECT_TRUE(over(mod(x, b.constant(-1)), 0.75, 1.25).may_jump);
+  EXPECT_TRUE(exact(over(mod(x, b.constant(1)), -0.0, 0.5), 0, 0.5));   // ends at a multiple, from its side
+  EXPECT_TRUE(over(mod(x, b.constant(1)), -0.5, -0.0).may_jump);         // reaches zero from below: 0.5 .. 1, then 0
+  EXPECT_TRUE(exact(over(mod(x, b.constant(-1)), -0.5, 0.0), -0.5, 0));  // the other side, for b < 0
+  EXPECT_TRUE(exact(over(mod(x, b.constant(1)), 0x1p48 + 0.25, 0x1p48 + 0.5), 0.25, 0.5));  // a large quotient
+  EXPECT_TRUE(exact(over(mod(x, b.constant(3)), 0x3p51 + 1, 0x3p51 + 2), 1, 2));  // near 2^53, exact
+  EXPECT_TRUE(over(mod(x, b.constant(0.5)), 0x1p52, 0x1p52 + 4).may_jump);  // past 2^53: a period
+  // Opposite signs: fmod + b rounds to b itself, which the enclosure holds.
+  EXPECT_TRUE(over(mod(x, b.constant(1)), -1e-20, -1e-21).contains(1.0));
+  EXPECT_TRUE(over(mod(x, b.constant(1)), -1e-20, 0.5).contains(1.0));
+  EXPECT_TRUE(over(mod(x, b.constant(-1)), 1e-21, 1e-20).contains(-1.0));
+  // Across a multiple that ends the box on the dividend's negative side: Python's
+  // remainder jumps from near b to 0 at -2 (fmod's -0.25 .. -0 does not).
+  const Interval wrap = over(mod(x, b.constant(2)), -2.25, -2);
+  EXPECT_TRUE(wrap.may_jump && wrap.contains(1.75) && wrap.contains(0));
+  // An infinite divisor: the dividend where the signs agree, the divisor where not.
+  EXPECT_TRUE(exact(over(mod(x, b.constant(INFINITY)), 1, 2), 1, 2));
+  EXPECT_TRUE(over(mod(x, b.constant(INFINITY)), -2, -1).is_point());
+  EXPECT_TRUE(over(mod(x, b.constant(INFINITY)), -1, 1).may_jump);
+  // A zero dividend over a divisor that keeps one sign is zero.
+  EXPECT_TRUE(exact(over(mod(b.constant(0), x + 1.0), 1, 2), 0, 0));
+  // A varying divisor: 3 mod x = 3 - x while x is in (1.5, 3].
+  EXPECT_TRUE(exact(over(mod(b.constant(3), x), 1.6, 2.9), 3 - 2.9, 3 - 1.6));
+  EXPECT_TRUE(over(mod(b.constant(3), x), 1.4, 1.6).may_jump);
+  const Interval zero = over(mod(b.constant(1), x), -0.1, 0.1);  // the divisor reaches zero
+  EXPECT_TRUE(zero.may_jump && zero.may_be_nan && zero.lo == -0.1 && zero.hi == 0.1);
+  // The derivative: the dividend's, and -k for a varying divisor (3 - x has slope -1).
+  std::string error;
+  const E y = mod(b.constant(3), x), z = mod(3.0 * x, b.constant(0.7));
+  const std::uint32_t out[2] = {y.id, z.id};
+  auto p = Program::compile(b.graph, out, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<IntervalDual> iv(2);
+  const Interval box[1] = {Interval::of(1.55, 1.6)};  // 3x in [4.65, 4.8], between 6 and 7 periods
+  p->evaluate(Box{Interval::point(0), {}, box}, iv);
+  EXPECT_EQ(iv[0].d.lo, -1);
+  EXPECT_EQ(iv[0].d.hi, -1);
+  EXPECT_EQ(iv[1].d.lo, 3);
+  EXPECT_EQ(iv[1].d.hi, 3);
 }
 
 TEST(Intervals, TimeAndRuntimeInputsAreRanges) {

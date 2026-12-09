@@ -38,6 +38,9 @@ _CONTAINERS = ("FlexContainer", "GridContainer")
 
 class Owner(Mobject):
     RIGID = True
+    # Set by an owner whose members stay where they were drawn as they come and go (a
+    # Manim mobject's points are absolute): it converts them in `_members_moving`.
+    KEEPS_MEMBERS_PLACED = False
 
     def __init__(self, node: Node, *members: Mobject):
         super().__init__(node)
@@ -63,6 +66,23 @@ class Owner(Mobject):
         evaluates its own geometry, owner by owner up the chain; not for a vector edit (a
         shift). An owner whose members cannot be read yet raises here, so the refusal
         comes before a member asks for what it cannot have (a typeset member's ink)."""
+
+    def _members_moving(self, entering: list, leaving: list):
+        """Called by a settlement that changes which nodes this owner's node holds
+        directly, however it came (this owner's members, a collection among them, or an
+        owner above), after the settlement is validated and before any link changes, so
+        `to_scene`, `owner_of` and `_member_groups` read the tree as it was. `entering` is
+        `(handle, from_owner)` and `leaving` `(handle, to_owner)`, the other owner None
+        for the scene's root, detached, or not yet placed; a reorder alone does not call
+        it. Owners are asked outermost first.
+
+        It may edit the moving handles' own geometry (not `follow` or `settle`) and returns
+        None or an undo; raising aborts the settlement, undoing the hooks already run, and
+        nothing changes. For an owner that `KEEPS_MEMBERS_PLACED`, a node moving between
+        two such owners is converted once, by the owner it leaves, into the coordinates of
+        the owner it goes to; the owner it enters converts only one coming from an owner
+        that does not keep its members placed."""
+        return None
 
     def _member_linear(self, member: Mobject) -> np.ndarray:
         """The linear part of `_member_groups` for `member`, read through it: what a

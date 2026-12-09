@@ -218,6 +218,51 @@ enum FlexDirection : ubyte { Row = 0, Column = 1 }
 enum FlexAlign : ubyte { Start = 0, Center = 1, End = 2, Stretch = 3, Baseline = 4 }
 enum FlexJustify : ubyte { Start = 0, Center = 1, End = 2, SpaceBetween = 3, SpaceAround = 4, SpaceEvenly = 5 }
 
+/// An item's own alignment in its container (C3 V8); Auto takes the container's.
+enum ItemAlign : ubyte { Auto = 0, Start = 1, Center = 2, End = 3, Stretch = 4, Baseline = 5 }
+
+/// How a grid track is sized (CSS grid-template-columns and -rows).
+enum TrackSizing : ubyte { Auto = 0, Fixed = 1, Fraction = 2, MinContent = 3, MaxContent = 4 }
+
+/// A grid track. `value` is frame units for Fixed (finite, >= 0) and fr for Fraction
+/// (finite, > 0); unread otherwise.
+table GridTrack {
+  sizing:TrackSizing (id: 0);
+  value:double (id: 1);
+}
+
+/// What a child of a flex or grid container states as an item of it (C3 V8). Absent:
+/// the defaults. Read only when the node's parent is a container.
+table LayoutItem {
+  /// Whether the item takes part in the layout. An item out of the flow has no slot:
+  /// it gets no LayoutBox at such a pose, so its last box stays in force (its first,
+  /// if none came before). Independent of Visible: a hidden item in the flow keeps
+  /// its slot (C3 AD5).
+  in_flow:bool = true (id: 0);
+  /// The flow orders items by `order`, then by node order (CSS `order`).
+  order:int (id: 1);
+  grow:double (id: 2);                 // CSS flex-grow; finite, >= 0
+  /// CSS flex-shrink; finite, >= 0. The default is 0, where CSS has 1: an item keeps
+  /// its size unless told.
+  shrink:double (id: 3);
+  basis:Value (id: 5, baked_sink);     // CSS flex-basis, frame units; absent is auto
+  align_self:ItemAlign (id: 6);        // the cross axis (flex), the block axis (grid)
+  justify_self:ItemAlign (id: 7);      // grid: the inline axis
+  /// Grid placement: a name of the container's `areas`, else the lines below; with
+  /// all unset the item is placed automatically, row-major. A name is a letter or
+  /// `_`, then letters, digits, `_` and `-` (ASCII).
+  area:string (id: 8);
+  column:uint (id: 9);                 // 1-based start line; 0 is auto
+  row:uint (id: 10);
+  column_span:uint = 1 (id: 11);       // tracks covered from the start line; >= 1
+  row_span:uint = 1 (id: 12);          // >= 1
+  /// The item's own border box, frame units; absent is its content's size. A Text
+  /// wraps at its width. Refused on an item that is itself a container, which has
+  /// its own.
+  width:Value (id: 14, baked_sink);
+  height:Value (id: 16, baked_sink);
+}
+
 /// A flex container; its children are its items, laid out at key poses at build.
 table FlexContainer {
   direction:FlexDirection (id: 0);
@@ -226,6 +271,10 @@ table FlexContainer {
   justify:FlexJustify (id: 3);
   gap:Value (id: 5, baked_sink);      // frame units; layout is baked
   padding:Value (id: 7, baked_sink);  // frame units
+  /// The container's border box, frame units; absent sizes that axis to the items.
+  /// With a size on its main axis `wrap` wraps.
+  width:Value (id: 9, baked_sink);
+  height:Value (id: 11, baked_sink);
 }
 
 /// A grid container, children placed row-major.
@@ -234,6 +283,22 @@ table GridContainer {
   rows:uint (id: 1);
   column_gap:Value (id: 3, baked_sink);
   row_gap:Value (id: 5, baked_sink);
+  width:Value (id: 7, baked_sink);    // as FlexContainer's
+  height:Value (id: 9, baked_sink);
+  padding:Value (id: 11, baked_sink); // frame units
+  /// The tracks. Absent or empty `column_tracks`: `columns` tracks of Auto. Absent or
+  /// empty `row_tracks`: `rows` tracks of Auto. Tracks that are present are the
+  /// stated tracks of their axis, and its count (`columns`, `rows`) is unread. An item
+  /// placed, or an area named, beyond the stated tracks of an axis adds tracks of Auto
+  /// there (CSS's implicit tracks).
+  column_tracks:[GridTrack] (id: 12);
+  row_tracks:[GridTrack] (id: 13);
+  /// CSS grid-template-areas, one string per row ("title title", "eq note"): names
+  /// (as LayoutItem.area) and `.` separated by spaces, every row with the same
+  /// number of cells, every name one rectangle. The build refuses anything else.
+  areas:[string] (id: 14);
+  align:FlexAlign (id: 15);           // CSS align-items; Start
+  justify_items:FlexAlign (id: 16);   // CSS justify-items; Start
 }
 
 /// A surface traced to ExprIR: point (x, y, z) of Param 0 = u and Param 1 = v.
@@ -328,6 +393,8 @@ table Node {
   properties:[Property] (id: 8);
   provenance:Provenance (id: 9, non_semantic);
   label:string (id: 10, non_semantic);
+  /// What the node states as an item of its parent container (C3 V8).
+  layout_item:LayoutItem (id: 11);
 }
 
 // ---------------------------------------------------------------- time
@@ -453,6 +520,13 @@ table Clip {
   blend:ClipBlend (id: 2);
   content:ClipContent (id: 4);
   provenance:Provenance (id: 5, non_semantic);
+  /// When true, the clip does not hold: from its end the property takes what it would
+  /// take if the clip were absent (an earlier clip's hold or the base; on the additive
+  /// layer, nothing added), and a released clip is never a predecessor (a FromCurrent,
+  /// a Spring's start, and a ProgressClip's state parameters resolve past
+  /// it). Spans are half-open, so at its end the clip is already absent, for evaluation,
+  /// captures and left-limit reads alike. A zero-length released clip is refused.
+  release:bool (id: 6);
 }
 
 /// The clips of one (node, property), over the property's base value.
@@ -475,6 +549,43 @@ table NarrationClip {
   key:string (id: 3, non_semantic);
 }
 
+// ---------------------------------------------------------------- layout poses
+
+union LayoutState { FlexContainer, GridContainer, LayoutItem }
+
+/// One assignment of a pose: on `node`, the members of `state` named in `fields` take
+/// the values `state` gives them, and every other member keeps the value in force.
+/// `fields` holds field ids of `state`'s table, strictly ascending; a Value member is
+/// named by its value's id (FlexContainer.gap is 5), and such a member named with no
+/// value in `state` becomes absent (a `width` back to sizing to the items). `node` is
+/// the pose's container, with a state of its own kind, or one of its children, with
+/// a LayoutItem. `state` holds no member that `fields` does not name (an unnamed
+/// scalar at its default is unread; a named one is assigned its default), so every
+/// value in it is one the set assigns.
+table LayoutSet {
+  node:uint (id: 0);
+  state:LayoutState (id: 2);
+  fields:[ushort] (id: 3);
+}
+
+/// A declared key pose of a container, and its span (C3 AD11, contract Z6). From the
+/// solved end E of `interval` on, the container's layout is its layout before E with
+/// `sets` applied; poses apply in the order of E, and at one E in this vector's order.
+/// When `interval` has positive length [S, E) it is the pose's span: each node the
+/// pose moves (one whose origin at E differs from what it would be with this pose
+/// left unapplied) travels to its slot of pose E over it, as Baked.layout_travel
+/// records. An interval of zero length is a pose that steps. A span adds nothing to
+/// the timing solve.
+table LayoutPose {
+  container:uint (id: 0);
+  interval:uint (id: 1);
+  /// The span's rate function: an ExprGraph node of Param 0 = linear progress in
+  /// [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
+  rate:uint = 4294967295 (id: 2, baked_sink);
+  sets:[LayoutSet] (id: 3);
+  provenance:Provenance (id: 4, non_semantic);
+}
+
 // ---------------------------------------------------------------- package
 
 table Composition {
@@ -491,6 +602,8 @@ table Composition {
   narrations:[NarrationClip] (id: 7);
   /// What the scene's Read leaves read (C3 AD6), by their `index`.
   reads:[Read] (id: 8);
+  /// The declared layout poses and their spans (C3 Z6).
+  layout_poses:[LayoutPose] (id: 9);
 }
 
 /// A run-time input (root I2): a slider the player sets; never baked.
@@ -600,6 +713,24 @@ table MorphBake {
   data:ResourceRef (id: 1);
 }
 
+/// A node's travel between layout slots over a declared span (C3 Z6). At a time t
+/// with `start` <= frame(t) < `until`, the node's layout origin is
+///   from + (to - from) * rate(p),   p = (t - t(start)) / (t(end) - t(start)),
+/// evaluated at t itself (every shutter step), in place of its box's origin. `start`,
+/// `end` and `until` are frames, start < until <= end: `end` is the span's pose, and
+/// `until` is where a span that ends later takes the node over, from where this one
+/// had carried it. A node's travels are sorted by `start` and disjoint in
+/// [start, until). `rate` is the span's rate function, as Tween.rate; `none` is linear.
+table LayoutTravel {
+  node:uint (id: 0);
+  start:long (id: 1);
+  end:long (id: 2);
+  until:long (id: 3);
+  from:Vec2 (id: 4);
+  to:Vec2 (id: 5);
+  rate:uint = 4294967295 (id: 6, baked_sink);
+}
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -608,6 +739,7 @@ table Baked {
   typeset:[TypesetResult] (id: 3);
   layout:[LayoutBox] (id: 4);
   morphs:[MorphBake] (id: 5);        // by node
+  layout_travel:[LayoutTravel] (id: 6);  // by node, then start
 }
 
 table BuildInfo {
