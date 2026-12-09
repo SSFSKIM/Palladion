@@ -421,6 +421,8 @@ class Pass {
   // ulps of each edge (the footprint's outward rounding) and the spread of that node's points box
   // over the Flick (its motion). The range evaluator gives a footprint no inner bound, so this is
   // the witness in its place: a gap at the clearance, or within rounding of it, is not a hit.
+  // Limit: the spread bounds a translating box's motion; a turning hull within one Flick may be
+  // called in the way when it is only unproven (this words a refusal; it never accepts a candidate).
   // Nothing, with the diagnostics, where the range evaluator refuses.
   std::optional<bool> meets(const Avoider& a, const Piece& p, std::int64_t t, std::uint32_t o) {
     ir::Diagnostics why;
