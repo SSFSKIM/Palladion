@@ -87,23 +87,6 @@ struct Digits {
 /// Choice = floor(t * 20): digit k over frames 3k to 3k + 2 at 60 frames a second.
 E stepping(Package& s) { return floor(s.b.time() * 20.0); }
 
-/// The build's stages in its order, the stand-in typesetting `eq` from `ts` after validation (the
-/// daemon's typeset stage), so the bakes see the package typeset. Nothing on a refusal, with the
-/// diagnostics in `d`.
-std::unique_ptr<Built> build_in_order(Package& s, std::uint32_t eq, const Typeset& ts, ir::Diagnostics& d) {
-  const std::vector<std::uint8_t> wire = s.wire();
-  auto pb = ir::PackageBuild::from_wire(wire, d);
-  if (!pb || !ir::validate_stage(*pb, d) || !typeset_stage(*pb, eq, ts, glyph_children(*pb)[eq], d) ||
-      !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) || !ir::bake_stage(*pb, d) || !ir::entity_stage(*pb, d))
-    return nullptr;
-  auto built = pb->finish(d);
-  if (!built) return nullptr;
-  auto out = std::make_unique<Built>();
-  out->file = std::move(built->file);
-  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
-  return out->container ? std::move(out) : nullptr;
-}
-
 // ------------------------------------------------------------------ what the build refuses
 
 TEST(GlyphChoiceEval, AConstantChoiceThatReadsAWorldIsRefusedOnceTheBuildHasIt) {
@@ -122,7 +105,7 @@ TEST(GlyphChoiceEval, AConstantChoiceThatReadsAWorldIsRefusedOnceTheBuildHasIt) 
       slot.s.base(slot.glyph(), P::Choice, constant({x}));
     }
     ir::Diagnostics d;
-    const bool built = build_in_order(slot.s, slot.eq, ts, d) != nullptr;
+    const bool built = build_typeset(slot.s, {slot.eq}, ts, d) != nullptr;
     EXPECT_EQ(built, d.items().empty()) << messages(d);
     return d;
   };
@@ -142,7 +125,7 @@ TEST(GlyphChoiceEval, AConstantChoiceThatReadsAWorldIsRefusedOnceTheBuildHasIt) 
   slot.s.base(g, P::Translation, constant({2, 0, 0}));
   slot.s.base(slot.glyph(), P::Choice, expr({read(slot.s, g, C::World, 12).id}));
   ir::Diagnostics d;
-  const auto b = build_in_order(slot.s, slot.eq, ts, d);
+  const auto b = build_typeset(slot.s, {slot.eq}, ts, d);
   ASSERT_TRUE(b) << messages(d);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);

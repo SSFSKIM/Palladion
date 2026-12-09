@@ -126,12 +126,12 @@ std::unique_ptr<Built> build_typeset(Package& s, const std::vector<std::uint32_t
                                      GlyphBinding binding) {
   const auto wire = s.wire();  // the build keeps spans into it until finish
   auto pb = ir::PackageBuild::from_wire(wire, d);
-  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
-      !ir::bake_stage(*pb, d))
-    return nullptr;
+  // Typeset after validation, as the daemon's build orders it: the bakes see the package typeset.
+  if (!pb || !ir::validate_stage(*pb, d)) return nullptr;
   const auto children = glyph_children(*pb);
   for (auto node : nodes)
     if (!typeset_stage(*pb, node, ts, children[node], d, binding)) return nullptr;
+  if (!ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) || !ir::bake_stage(*pb, d)) return nullptr;
   if (before_entities) before_entities(*pb);
   if (!ir::entity_stage(*pb, d)) return nullptr;
   auto built = pb->finish(d);
