@@ -622,5 +622,45 @@ TEST(Warp, ApplyWarpOnATransform) {
   EXPECT_FALSE(apply_warp(partial, kIdentity, map, false).complete);
 }
 
+
+TEST(Warp, ACurveCapturedOutsideTheClipBoxAndWarpedInIsDrawn) {
+  // C3 V7: a SampledCurve 1e5 units right of the view (beyond the curve clip's box of
+  // 2^7 frames), warped back by 1e5. The capture sees it whole (the clip runs in the
+  // display pass only, after the warp), so the warp draws it in the frame.
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip});
+  const auto line = s.sampled(0, 0, 1, 2, {1e5, 0, 1e5 + 2, 1});
+  warp(s, line, clip, s.b.param(1) - 1e5, s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(5));
+  const auto& g = geometry(sc, line);
+  ASSERT_FALSE(g.verbs.empty());
+  for (std::size_t k = 0; k < g.points.size(); k += 2) EXPECT_LE(std::abs(g.points[k]), 3.0) << k;
+}
+
+TEST(Warp, AWarpedCurveIsNotClipped) {
+  // C3 V7 (curve_clip.h): a warp writes cubics, which the curve clip passes as they are,
+  // so a curve warped far out of the box reaches the renderer whole.
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip});
+  const auto line = s.sampled(0, 0, 1, 2, {0, 0, 1, 0});
+  warp(s, line, clip, s.b.param(1) * (s.b.param(0) * 1e9 + 1.0), s.b.param(2));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(9));
+  const auto& g = geometry(sc, line);
+  EXPECT_EQ(g.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::CubicTo)}));
+  double reach = 0;
+  for (std::size_t k = 0; k < g.points.size(); k += 2) reach = std::max(reach, std::abs(g.points[k]));
+  EXPECT_EQ(reach, 0.9e9 + 1.0);
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

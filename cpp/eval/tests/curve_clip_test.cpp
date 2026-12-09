@@ -1028,7 +1028,7 @@ TEST(CurveClip, AReturnedPathIsTheCallersOwnANaNIncluded) {
   // (curve_clip.h). The other half of the claim is the snapshot's writer, which leaves out
   // a segment touching a point float32 does not hold (frame_snapshot.cpp `geometry()`;
   // TheSnapshotLeavesOutASegmentFloat32CannotHold), and no producer writes a NaN to the
-  // clip (PlotsReachTheClipWithFinitePointsOnly).
+  // clip (ASampledPlotReachesTheClipWithFinitePointsOnly).
   const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {nan, 0}}, {V::LineTo, {1, 1}}});
@@ -1059,12 +1059,12 @@ TEST(CurveClip, TheSnapshotLeavesOutASegmentFloat32CannotHold) {
   }
 }
 
-TEST(CurveClip, PlotsReachTheClipWithFinitePointsOnly) {
+TEST(CurveClip, ASampledPlotReachesTheClipWithFinitePointsOnly) {
   // What can bring a point that is not finite to the clip, by source (curve_clip.h): a
   // ParametricCurve's sampling and a SampledCurve's resource are both written through
-  // PolylineWriter (scene.cpp), which drops such a point and starts a new run; a WarpClip
-  // is refused on this branch (validate.cpp, "not evaluated yet"); a morph is never
-  // clipped (scene.cpp clips_curve's sources).
+  // PolylineWriter (scene.cpp), which drops such a point and starts a new run; a morph is
+  // never clipped (scene.cpp clips_curve's sources). A warp can
+  // (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
   Package s;
   const E t = s.b.param(0);
   const auto traced = s.curve(0, t, sqrt(t), -1, 1);  // NaN for t < 0
@@ -1081,19 +1081,49 @@ TEST(CurveClip, PlotsReachTheClipWithFinitePointsOnly) {
     for (double v : path.points) EXPECT_TRUE(std::isfinite(v)) << node;
   }
   EXPECT_EQ(sc.nodes[sampled].geometry.path->points, (std::vector<double>{0, 0, 1, 1, 3, 0.5}));
-  Package w;
-  const E u = w.b.param(0);
-  const auto plot = w.curve(0, u, u, -1, 1);
-  w.t().root = w.frames(10);
-  S::WarpClipT wc;
-  wc.map = std::make_unique<S::ExprRefT>();
-  wc.map->outputs = {w.b.param(1).id, w.b.param(2).id};
-  S::ClipContentUnion content;
-  content.Set(std::move(wc));
-  w.clip(plot, P::Geometry, 0, std::move(content));
-  ir::Diagnostics d;
-  EXPECT_FALSE(ir::build_package(w.wire(), d));
-  EXPECT_NE(messages(d).find("a WarpClip is not evaluated yet"), std::string::npos) << messages(d);
+}
+
+TEST(CurveClip, AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot) {
+  // A warp (path_ops.cpp apply_warp) writes what its map gives, a point that is not finite
+  // included: a warped plot is the one producer that can bring such a point to the clip.
+  // The map x' = sqrt(x - 1/2) sends local x = 0 to NaN. Two plots: one whose polyline is
+  // a lone point and a segment (warped: a lone MoveTo and a cubic, which the clip passes
+  // whole, as a path with a verb other than MoveTo and LineTo), and one of lone points
+  // only (warped: MoveTos alone, whose finite points lie in the box, so the clip returns
+  // it whole, its NaN included). The snapshot's writer leaves out what float32 does not
+  // hold: every float the snapshot holds is finite.
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip});
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto with_segment = s.sampled(0, 0, 1, 2, {0, 0, nan, 1, 1, 1, 2, 2});  // M(0,0), M(1,1) L(2,2)
+  const auto lone_only = s.sampled(0, 0, 1, 2, {0, 0, nan, 1, 1, 1});           // M(0,0), M(1,1)
+  for (std::uint32_t node : {with_segment, lone_only}) {
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {sqrt(s.b.param(1) - 0.5).id, s.b.param(2).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(w));
+    s.clip(node, P::Geometry, clip, std::move(u));
+  }
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t frame = 5;
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+  for (std::uint32_t node : {with_segment, lone_only}) {
+    const auto& g = *sc.nodes[node].geometry.path;
+    EXPECT_TRUE(std::any_of(g.points.begin(), g.points.end(), [](double v) { return std::isnan(v); })) << node;
+  }
+  const auto& lone = *sc.nodes[lone_only].geometry.path;
+  EXPECT_EQ(lone.verbs, verbs({V::MoveTo, V::MoveTo}));
+  const auto bytes = snapshot_of(*e, frame);
+  const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_GE(draws.size(), 1u);
+  for (std::uint32_t i = 0; i < draws.size(); ++i)
+    if (const auto* g = draws.Get(i)->geometry_as_InlinePath())
+      for (const auto* pt : *g->points()) EXPECT_TRUE(std::isfinite(pt->x()) && std::isfinite(pt->y())) << i;
 }
 
 /// A property's failures over the sweep: how many, and the worst with its input.

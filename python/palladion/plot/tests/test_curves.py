@@ -17,6 +17,7 @@ from palladion.core import SampledCurve, Tracker
 from palladion.geometry import DashedLine, Dot, Line
 from palladion.mobject import Mobject, RecordedBoxes, Vector, using_measure_provider
 from palladion.plot import Axes, FunctionGraph, ImplicitFunction, ParametricCurve, ParametricFunction
+from palladion.tex.structure import Item, RecordedStructure, Structure, SyntaxNode
 from palladion.theme.colors import BLUE, GREEN
 from palladion.theme.constants import DEFAULT_DASH_LENGTH
 from palladion.theme.default import current_theme
@@ -204,9 +205,12 @@ def test_what_waits_for_another_child_says_so() -> None:
 def test_a_graph_label_with_a_dot_carries_it_at_the_point() -> None:
     ax = Axes()
     g = ax.plot(np.sin)
-    with using_measure_provider(BOXES):
+    # V6's MathTex reads its structure when its submobjects are read: one glyph, recorded.
+    g_structure = Structure((Item(source=(0, 1), node=1, ink=(-0.3, -0.35, 0.3, 0.35)),),
+                            (SyntaxNode(None, 0, 1, "ScopeRoot"), SyntaxNode(0, 0, 1, "Char")))
+    with using_measure_provider(RecordedStructure({"g": g_structure})):
         label = ax.get_graph_label(g, "g", x_val=2.0, direction=(0.0, 1.0, 0.0), dot=True)
-    assert isinstance(label.dot, Dot) and label.dot in label.submobjects
+        assert isinstance(label.dot, Dot) and label.dot in label.submobjects
     np.testing.assert_allclose(label.dot.get_center(), ax.i2gp(2.0, g), atol=1e-12)
 
 

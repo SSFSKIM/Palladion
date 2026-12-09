@@ -96,13 +96,17 @@
 // an incomplete path, and one with a verb other than MoveTo and LineTo, of which nothing
 // is promised (an incomplete path holding 1e39 is returned with it). The snapshot's
 // writer leaves out a segment touching a point float32 does not hold
-// (frame_snapshot.cpp `geometry()`; TheSnapshotLeavesOutASegmentFloat32CannotHold). No
-// producer writes a point that is not finite in binary64 to the clip today: a
+// (frame_snapshot.cpp `geometry()`; TheSnapshotLeavesOutASegmentFloat32CannotHold). A
 // ParametricCurve's sampling and a SampledCurve's resource are written through
-// scene.cpp's PolylineWriter, which drops such a point (scene_test.cpp
-// ASampledCurveEvaluatesFromItsResource, PlotsReachTheClipWithFinitePointsOnly); it
-// passes a finite point float32 cannot hold, which the clip then does not write; a
-// WarpClip is refused at validation on this branch; a morph is never clipped.
+// scene.cpp's PolylineWriter, which drops a point that is not finite in binary64
+// (scene_test.cpp ASampledCurveEvaluatesFromItsResource,
+// ASampledPlotReachesTheClipWithFinitePointsOnly); it passes a finite point float32
+// cannot hold, which the clip then does not write. A warp writes what its map gives, a
+// point that is not finite included: as cubics, which the clip passes whole, and a lone
+// point as a MoveTo alone, so a warped plot of lone points only reaches the clip as
+// MoveTos and, with its finite points in the box, is returned whole, its NaN included;
+// the writer leaves such a point out (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
+// A morph is never clipped.
 //
 // Domain: a segment is drawn when neither end is extreme, at least one end is not far,
 // both ends and their images are finite doubles, its local ends differ by less than a
@@ -160,7 +164,8 @@
 // Open polylines only (MoveTo and LineTo): a path with any other verb passes as it is,
 // and a filled region is clipped where it is built (python/palladion/plot/graphing.py).
 // A warp writes its result as cubics (path_ops.h apply_warp), so a warped curve is not
-// clipped: it reaches the renderer whole, as it did before the clip. Nothing refuses
+// clipped (one of lone points only, MoveTos alone, is): it reaches the renderer whole,
+// as it did before the clip. Nothing refuses
 // it: through the CPU mirror a warped 1/x on default axes, its cubics reaching 2.3e8
 // units, draws (V7 M2's report). Clipping cubic outlines (warped and filled plots,
 // expression paths) is on the Phase 1 backlog (issue #2).
