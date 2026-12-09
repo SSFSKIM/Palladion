@@ -59,7 +59,7 @@ ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # has its handles rebound to the chain's views, `_Views._make`).
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_style", "_background", "_pts", "_points",
                               "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
-                              "_turned", "_members_seen", "_made_from"))
+                              "_turned", "_members_seen", "_made_from", "_on_demand"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -415,7 +415,8 @@ class _Views:
         v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False)
         self.views[id(real)] = v
         members = _members_as_they_stand(real)
-        v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)))
+        v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)),
+                          _on_demand=_declares_on_demand(real))
         self._bind(v, real, d, {})
         return v
 
@@ -504,7 +505,7 @@ class _View:
 
             with settling():
                 real._resolve_for_view()
-        if _declares_on_demand(real):
+        if d["_on_demand"]:
             d["_vs"]._catch_up(self)
         return d["_submobjects"]
 
