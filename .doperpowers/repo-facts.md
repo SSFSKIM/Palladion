@@ -212,37 +212,46 @@ requirements and never relaxes a plan.
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
 
-## The L4 pauses itself
+## The L4 on demand
 
-Armed 2026-12-09. This section stands until the hold's branch lands `tools/l4`, whose verbs
-replace the raw commands below.
-
-- The L4 pauses itself after 20 minutes in which nothing of ours used it. The first
-  `ssh palladion-l4` after that resumes it: the command waits about a minute and then runs. A login
-  refused while the machine is going down shows a "palladion-l4 is pausing" line or a bare
-  connection close. Rerun it a minute later.
-- Before a gate run with jobs there, make the first contact a plain `ssh palladion-l4 true` and let
-  it return. The gate does not yet bring the machine up itself, so a run whose first sync meets a
-  paused machine can fail on its own time limit. Once a run is going it counts as use.
-- Before a `premerge`, the lander keeps it up with a hold sized to the run's deadline:
-  `ssh palladion-l4 'python3 /opt/palladion-l4/l4agent.py hold add --until $(( $(date +%s) + 4*3600 )) --reason "premerge <branch>" --by lander'`.
-  This prints the hold's id. After the merge, release it with
-  `ssh palladion-l4 python3 /opt/palladion-l4/l4agent.py hold release <id>`. A hold nobody releases
-  ends at its `--until`, at most 12 hours ahead. On a paused machine the same command resumes it
-  first.
-- What counts as use: an open ssh session and anything running inside it, the measurement lock
-  while it is held, a hold, GPU utilisation, and detached work under `~/c1`, under a gate run's
-  directory, or on the GPU. Anything else that is detached (a tmux or screen server, `nohup sleep`,
-  a process run as root) counts only while it uses CPU. When it sits idle, the machine pauses under
-  it and the process is gone.
-- A pause is a reboot. After a resume, `/run` is empty and `/tmp` probably is too. palladiond and
-  the compiler-cache server start cold; the cache itself is kept. The machine may come back on
-  other hardware and at a new address; the alias follows on this Mac. Its ssh host keys are kept
-  across a resume (the key files were untouched by the armed resume of 2026-12-09), so a host-key
-  error for `palladion-l4` means something is wrong. Never override it (no `ssh-keygen -R`, no
-  `StrictHostKeyChecking=no`); stop and report it.
-- Timings across a pause are not comparable. Compare a before-and-after pair only when both halves
-  carry the same `cat /proc/sys/kernel/random/boot_id`.
+- The L4 is rented by the hour, so it pauses itself when nothing of ours needs it and comes back
+  when something does. `ssh palladion-l4` (so `tools/on l4`, the gate and its artifact fetches)
+  finds it running, or waits while it resumes: a delay of minutes, never a failure the pause caused.
+  A login refused while the machine is going down shows a "palladion-l4 is pausing" line or a bare
+  connection close; rerun it a minute later (the gate's first contact does so on its own).
+  A resumed machine is checked before anyone reaches it. A different GPU, driver, Vulkan version or
+  disk, or a lost blob or compiler cache, is refused with the difference named, until
+  `tools/l4 accept --reason R` takes it as the new baseline. Checkouts and dependency installs come and
+  go with sessions' work: one missing since the pause is logged, not refused.
+- "In use" is decided on the machine by its idle agent (`tools/l4agent/l4agent.py`). It counts:
+  - a logged-in ssh session;
+  - the measurement lock (`~/locks/measure`) while held;
+  - an unexpired hold. A gate run with jobs there keeps one (`gate run <id>`) from before its
+    first sync to its end; a run killed outright leaves it to lapse within 25 minutes;
+  - GPU utilisation;
+  - detached work of a checkout or a gate run, or on the GPU, for its lifetime; any other
+    detached process of ours (a tmux or screen server, `nohup sleep`, a process run as root) only
+    while it uses CPU. When it sits idle, the machine pauses under it and the process is gone.
+  It pauses after 20 idle minutes (the machine-local config sets the figure).
+- Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
+  `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
+  `tools/l4 release <id>` ends it early. `tools/l4 status` shows what keeps it up, the holds, and
+  any failed pause. `tools/l4 pause` lets it pause as soon as nothing is in use.
+- A resume may land on other hardware, so a timing comparison never spans one:
+  - `tools/l4 token` prints the uptime token (the kernel's boot id).
+  - A timed run records the token beside its figures.
+  - A before-and-after pair is valid only when both halves carry the same token.
+- The L4's ssh host keys are kept across a resume, so a host-key error for `palladion-l4` means
+  something is wrong. Never override it (no `ssh-keygen -R`, no `StrictHostKeyChecking=no`): a paused
+  machine's address passes to other customers, so the error may mean the alias points at a
+  stranger's machine. Stop and report it.
+- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address). `/tmp` is
+  probably empty too, and palladiond and the compiler-cache server start cold; the cache itself is
+  kept.
+- The client probes port 22 with a bare TCP connection before each ssh, so the L4's sshd and
+  fail2ban must not count a connection that closes before authentication as a failed login.
+  fail2ban's `normal` mode does not; its `aggressive` and `ddos` modes, and sshd's
+  `PerSourcePenalties` (OpenSSH 9.8 and later), would ban the client.
 
 ## Public repository
 

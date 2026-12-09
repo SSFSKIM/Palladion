@@ -22,6 +22,12 @@
 #                  only reads the process list
 #   foreign_wait_min  how long a timed node waits for that (default 45); past it
 #                  the node fails and nothing is measured
+#   hold_dir       a directory under ~ on the machine where its idle agent reads holds
+#                  (tools/l4agent: ~/locks/l4-holds). While a run has jobs on the
+#                  machine, the client keeps a hold there that reaches 25 min ahead,
+#                  rewritten every 5 min and removed at the run's end; a run killed
+#                  outright leaves one that lapses within 25 min. The gate writes only
+#                  where the agent's installer made the directory, and only its run's file
 #   min_free_gb    free space the machine's home disk needs before a run starts its
 #                  jobs there: a cold `release` plus `sanitize` build of one
 #                  checkout, with headroom (the run fails fast below it). Measured
@@ -64,6 +70,7 @@ local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"
 slots = 2
 min_free_gb = 10
+hold_dir = "~/locks/l4-holds"
 
 [host.l4]
 description = "the NVIDIA L4 (Vulkan, NVENC)"
@@ -71,6 +78,7 @@ ssh = "palladion-l4"
 status = "premerge (l4)"
 slots = 2
 min_free_gb = 20
+hold_dir = "~/locks/l4-holds"
 
 [host.cross]
 description = "cross-host comparisons over other hosts' artifacts: the L4"
@@ -78,3 +86,4 @@ ssh = "palladion-l4"
 status = "premerge (cross)"
 slots = 2
 min_free_gb = 20
+hold_dir = "~/locks/l4-holds"
