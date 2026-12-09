@@ -299,7 +299,14 @@ struct GpuResolve::Impl {
     // every wide tile is in one of the two lists, so a declared resource is always written.
     std::vector<BindGroup*> declared(S.groups.begin(), S.groups.begin() + n);
     if (entity) declared.push_back(S.entity_group);
-    ComputePass* pass = enc.beginComputePass({declared, "tier0.resolve"});
+    // Race-free in this pass (rhi.h, raceFreeBuffers): each dispatch writes the overlay records and entity words of
+    // its own wide tiles' pixels and reads neither buffer. A step's wide tiles are split between its simple and
+    // complex lists by one bit (strips.cpp), so no tile is in both; step i writes records from i*W*H (out_base) to
+    // (i+1)*W*H, so steps never meet; only step 0's dispatches write the entity buffer.
+    Buffer* const race_free[] = {S.overlay, S.entity};
+    ComputePassDesc cd{declared, "tier0.resolve"};
+    cd.raceFreeBuffers = std::span<Buffer* const>(race_free, entity ? 2 : 1);
+    ComputePass* pass = enc.beginComputePass(cd);
     if (!pass) throw std::runtime_error("tier0: the device refused the resolve pass");
     for (uint32_t i = 0; i < n; ++i) {
       const StripBuffer& sb = *steps[i];

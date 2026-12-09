@@ -44,6 +44,22 @@ def _measured(make):
     return run
 
 
+def _structured(make):
+    """`make` run under a provider that also answers a source's structure, as one inked
+    item: a class placed (`Title`) or split into items (`BulletedList`) at construction
+    asks for it."""
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    class OneItem(RecordedStructure):
+        def structure(self, request):
+            return Structure((Item((0, len(request.source.encode())), None, (0.0, 0.0, 1.0, 1.0)),))
+
+    def run(*args):
+        with using_measure_provider(OneItem({})):
+            return make(*args)
+    return run
+
+
 def _arrow_tip(cls):
     """Manim's ArrowTip is an abstract base: it refuses construction, and its concrete tip constructs."""
     tip = palladion.ArrowTriangleTip
@@ -58,6 +74,10 @@ SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
     "MathTex": lambda cls: cls("x"),
+    "SingleStringMathTex": lambda cls: cls("x"),
+    "Tex": lambda cls: cls("x"),
+    "Title": _structured(lambda cls: cls("x")),
+    "BulletedList": _structured(lambda cls: cls("x")),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     # V4's geometry
     "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),
@@ -118,6 +138,9 @@ ARGUMENTS = {
     "d_value": lambda: 1.0, "rate_func": lambda: palladion.linear, "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
     "opacity": lambda: 0.5, "color": lambda: palladion.RED, "index": lambda: 0, "cap_style": lambda: "round",
     "function": lambda: (lambda p: p), "matrix": lambda: np.identity(3),
+    # A TeX string the sample equation does not hold: the call finds nothing, as Manim's
+    # does, and asks no measure provider for structure (this file sets none).
+    "tex": lambda: "y", "texs_to_color_map": lambda: {"y": palladion.RED},
     "length": lambda: 2.0, "mob": _path,
     **dict.fromkeys(["A", "p1"], lambda: np.array((1.0, 0.0, 0.0))),
     **dict.fromkeys(["B", "p2"], lambda: np.array((0.0, 0.0, 0.0))),
@@ -131,6 +154,7 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "class:MathTex.index_of_part": lambda m: m(m.__self__[0]),
     "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
     "class:Brace.get_tex": _measured(lambda m: m("x")),
     "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
@@ -224,7 +248,6 @@ def _op(row):
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
-            ("Mobject", "add_background_rectangle"): "V4",
             ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",

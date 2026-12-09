@@ -51,6 +51,40 @@ pub(crate) const TEXT_FAMILY: &str = "Palladion Text";
 /// Every request is typeset at this size, so 1 em = 10 pt (Manim's reference size).
 pub(crate) const EM_PT: f64 = 10.0;
 
+/// How Text and `\text{}` set a character that Unicode decomposes to a raised or
+/// lowered form of its base (C3's choice, K3.f): Typst's synthesized `super` and `sub`
+/// at Palladion Math's script size and shifts, read from its MATH table
+/// (ScriptPercentScaleDown, SuperscriptShiftUp, SubscriptShiftDown), in em of the
+/// surrounding text (Typst 0.15.1 resolves a script's `size` and `baseline` against the
+/// text outside it, so they hold inside an equation's scripts as well).
+pub(crate) struct ScriptShift {
+    pub size: f64,
+    pub up: f64,
+    pub down: f64,
+}
+
+pub(crate) fn script_shift() -> &'static ScriptShift {
+    static S: OnceLock<ScriptShift> = OnceLock::new();
+    S.get_or_init(|| {
+        let face = ttf_parser::Face::parse(FACES[0].bytes, 0).expect("Palladion Math parses");
+        let upm = f64::from(face.units_per_em());
+        let c = face.tables().math.and_then(|m| m.constants).expect("Palladion Math has MATH constants");
+        ScriptShift {
+            size: f64::from(c.script_percent_scale_down()) / 100.0,
+            up: f64::from(c.superscript_shift_up().value) / upm,
+            down: f64::from(c.subscript_shift_down().value) / upm,
+        }
+    })
+}
+
+/// Whether a linked face (the text face, or the math face text falls back to) has a
+/// glyph for `c`; the text face's four styles cover the same characters.
+pub(crate) fn covered(c: char) -> bool {
+    static FACES_PARSED: OnceLock<Vec<ttf_parser::Face<'static>>> = OnceLock::new();
+    let faces = FACES_PARSED.get_or_init(|| FACES[..2].iter().map(|f| ttf_parser::Face::parse(f.bytes, 0).expect("a linked face parses")).collect());
+    faces.iter().any(|f| f.glyph_index(c).is_some())
+}
+
 macro_rules! spec_file {
     ($p:literal) => {
         ($p, include_str!(concat!("../mitex-specs/", $p)))
@@ -154,6 +188,8 @@ impl Shared {
         for f in NATIVE {
             prelude.push_str(&format!("#let pldn{f} = math.{f}\n"));
         }
+        // the calls mitex's \not and \boxed make, written by the emitter at the call site
+        prelude.push_str("#let pldncancel = math.cancel\n#let pldnbox = std.box\n");
         // the row struts of emitter.rs (TeX's \strut, and its \arraystretch-1.2 form)
         prelude.push_str("#let pldnstrut() = std.box(height: 1.2em, baseline: 0.36em)\n");
         prelude.push_str("#let pldnarraystrut() = std.box(height: 1.44em, baseline: 0.432em)\n");

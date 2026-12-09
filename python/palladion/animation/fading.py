@@ -2,7 +2,8 @@
 Manim's full `FadeIn` on this).
 
 Puts its subjects on screen at its start and tweens each one's opacity from 0 to its
-base opacity under the rate function (Manim's default, `smooth`).
+base opacity under the rate function (Manim's default, `smooth`): each outermost
+one's, since a node's opacity multiplies its subtree's.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ class FadeIn(Animation):
 
     def changes(self) -> list[Change]:
         out = []
-        for n in self.subjects():
+        for n in self.outermost_subjects():  # opacity multiplies down the tree: once per subtree
             base = n.base("opacity")
             out.append(Change(n, "opacity", lambda p, cur, base=base: (base * self.alpha(p),),
                               tween=(0.0, base, self.rate_func)))
