@@ -41,7 +41,7 @@ from fractions import Fraction
 import numpy as np
 
 from palladion import expr as X
-from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.core.timing import FLICKS_PER_SECOND, to_flicks
 from palladion.rate import linear
 
 from ._base import ManimAnimation
@@ -97,7 +97,7 @@ class PhaseFlow(ManimAnimation):
         frame = compiler.core.frame  # Flicks per frame
         fps = Fraction(FLICKS_PER_SECOND, frame)
         n = len(np.arange(0, self.run_time, 1 / float(fps)))
-        if Fraction(self.run_time) * FLICKS_PER_SECOND != n * frame:
+        if to_flicks(self.run_time) != n * frame:  # the clip's length as the kernel rounds it
             raise ValueError(f"{type(self).__name__}: a run time of {self.run_time} s is not whole frames at "
                              f"{fps} fps; Manim's steps are its frames: give a run time of whole frames")
         return n
