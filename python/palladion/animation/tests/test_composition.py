@@ -1,9 +1,9 @@
 """What the kernel builds for the group timings Manim leaves to its frame sampling (C3
-AD5; V3's groups, `timeline/composition.py`), registered beside Manim's frames (golden
+AD5; V3's groups, `timeline/composition.py`), registered against Manim's frames (golden
 `v5_composition`): a group rate function that turns back or stops short of a member,
-and a `Succession` whose lag ratio is not 1. Where the two agree the golden is compared
-in evaluation of the built package; where they differ, the test pins what the kernel
-does and measures Manim's frames, and its docstring states the difference.
+and a `Succession` whose lag ratio is not 1. Each built case is compared in evaluation
+of the built package; the one the kernel refuses (a `Succession` whose rate function
+turns back) pins the refusal.
 
 Members animate different objects (a recorded move of `a`, a turn of `b`, a recorded
 move of `c`, half a second each), so Manim's whole-object writes and the kernel's
@@ -75,37 +75,27 @@ def test_a_succession_whose_rate_turns_back_is_refused() -> None:
         build(case)
 
 
-def test_a_succession_whose_rate_stops_short_is_refused_where_manim_has_the_lagged_groups_frames() -> None:
+def test_a_succession_whose_rate_stops_short_equals_manim(pld_ir, tmp_path) -> None:
     """Manim never begins a member its rate function does not reach (`c`; `b` gets half
     way), and `finish()` then plays every member to its end, so the frame after the play
-    shows all three finished. These are exactly the frames of the `AnimationGroup` with
-    `lag_ratio=1` and the same rate function, which the kernel builds and which equal
-    Manim's (`test_a_lagged_groups_rate_...`). The kernel refuses the `Succession`, and its
-    message's rewrite, dropping the members never reached, would leave `c` where it
-    started on that last frame, 1.5 units from where Manim's `finish()` puts it."""
+    shows all three finished: the kernel builds that stopped-short Succession on Manim's
+    model, and it equals Manim's frames."""
     case = CASES["Succession whose rate function stops short of a member"]
-    group = CASES["AnimationGroup whose rate function stops short of a member"]
-    for i in range(len(case["watch"])):
-        assert np.array_equal(golden.decode(case["points"][i]), golden.decode(group["points"][i]))
     m = moved(case)
-    assert np.all(m["c"][:-1] == 0) and m["c"][-1] == pytest.approx(1.5)
-    with pytest.raises(NotImplementedError, match=r"its rate function stops short of a member.*drop the members it "
-                                                  r"never reaches"):
-        build(case)
+    assert np.all(m["c"][:-1] == 0) and m["c"][-1] == pytest.approx(1.5)  # the case shows the finish
+    golden.compare(case, pld_ir, tmp_path)
 
 
-def test_a_succession_with_a_lag_ratio_other_than_1_is_refused() -> None:
+def test_a_succession_with_a_lag_ratio_other_than_1_equals_manim(pld_ir, tmp_path) -> None:
     """Manim's `Succession(lag_ratio=0.5)` keeps one member active at a time: the next
     begins only when the one before has ended (not at its own lagged start), and then at
     the progress its lagged start gives it, so each later member jumps on its first frame
     to half way (`b` by 0.567 units, `c` by 0.876) and the whole runs the lagged total
-    (1 s, not 1.5). The kernel refuses it at the constructor."""
+    (1 s, not 1.5). The kernel builds it on that model, and it equals Manim's frames."""
     case = CASES["Succession with a lag ratio of one half"]
     assert case["run_time"] == 1.0
     m = moved(case)
     first_b, first_c = np.argmax(m["b"] > 0), np.argmax(m["c"] > 0)
     assert (first_b, first_c) == (15, 23)  # a ends at 0.5 s; b at 0.75 s, crossed at frame 23 (0.767 s)
     assert m["b"][first_b] == pytest.approx(0.567, abs=1e-3) and m["c"][first_c] == pytest.approx(0.876, abs=1e-3)
-    with pytest.raises(NotImplementedError, match=r"Succession\(lag_ratio=0.5\): members that overlap are left to "
-                                                  r"Manim's frame sampling, which V5 registers"):
-        build(case)
+    golden.compare(case, pld_ir, tmp_path)

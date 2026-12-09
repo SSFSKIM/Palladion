@@ -169,22 +169,20 @@ def test_the_spring_number_is_keyed_from_the_animation(pld_ir, tmp_path) -> None
 
 
 @pytest.mark.parametrize("node_first", [True, False], ids=["node, then collection", "collection, then node"])
-def test_a_node_spring_and_a_collection_spring_on_one_node_do_not_build(node_first, pld_ir, tmp_path) -> None:
-    """A limitation of the engine, registered: the collection's form puts a read on each
-    member's translation track, and the build refuses a spring on a track whose values
-    read another node (`cpp/eval/src/validate.cpp`, `refuse_spring_reads`), in either
-    order. Spring the collection both times instead (the next test)."""
+def test_a_node_spring_and_a_collection_spring_on_one_node_are_refused(node_first) -> None:
+    """A limitation of the engine, refused at the spring's check: the collection's form
+    puts a read on each member's translation track, and the build bakes a spring only on
+    a track whose values read no other node (`cpp/eval/src/validate.cpp`,
+    `refuse_spring_reads`), in either order. Spring the collection both times instead
+    (the next test)."""
     a, b = Square(key="a").shift((-2.0, 0, 0)), Triangle(key="b").shift((2.0, 0, 0))
     scene = Scene(fps=30)
     scene.add(VGroup(a, b))
     one, both = SpringTo(a, (0.0, 1.0), **SPRING), SpringTo(VGroup(a, b), TARGET, **SPRING)
     scene.timeline = Sequential(one, both) if node_first else Sequential(both, one)
-    p = built(pld_ir, scene, tmp_path)
-    assert p.returncode == 1
-    error = json.loads(p.stderr.strip().splitlines()[0])
-    assert error["code"] == "SCHEMA_MEMBER_UNIMPLEMENTED"
-    assert error["message"].endswith("a spring on a track whose values read another node is not baked yet "
-                                     "(C3 V1, M4)")
+    with pytest.raises(NotImplementedError, match=r"Square 'a' is sprung alone \(the SpringTo at .*\) and moved by a "
+                                                  r"collection's spring .*Spring it as a collection both times"):
+        scene.to_wire()
 
 
 def test_springing_the_collection_both_times_builds_and_starts_where_the_first_left(pld_ir, tmp_path) -> None:
@@ -257,5 +255,28 @@ def test_a_single_node_under_an_owner_is_refused_naming_the_collection() -> None
     scene.add(box)
     scene.timeline = Sequential(SpringTo(a, TARGET, **SPRING))
     with pytest.raises(NotImplementedError, match=r"SpringTo of .*drawn inside an owner.*SpringTo\(VGroup\(m\), "
-                                                  r"target\)"):
+                                                  r"target\)` with a target of constant numbers"):
+        scene.to_wire()
+
+
+@pytest.mark.parametrize("owner_moves", ["beside", "after"])
+def test_a_member_under_an_owner_that_may_move_during_the_spring_is_refused(owner_moves, pld_ir, tmp_path) -> None:
+    """The member moves in its owner's coordinates as they stand when the spring starts:
+    an owner turned beside the spring would carry the centre away from the target, and is
+    refused when the spring is planned; turned after the spring, it builds."""
+    from palladion.timeline import Parallel
+
+    a, b, box = _owned_pair()
+    group = VGroup(a, b)
+    scene = Scene(fps=30)
+    scene.add(box, b)
+    spring, turn = SpringTo(group, TARGET, **SPRING), box.animate(run_time=1.0).rotate(0.5)
+    if owner_moves == "beside":
+        scene.timeline = Parallel(spring, turn)
+        with pytest.raises(NotImplementedError, match=r"SpringTo at .* whose member is drawn inside Owned, which may "
+                                                      r"move while it plays.*Move the owner before or after the "
+                                                      r"spring, or take the member out of the owner"):
+            scene.to_wire()
+    else:
+        scene.timeline = Sequential(spring, turn)
         scene.to_wire()

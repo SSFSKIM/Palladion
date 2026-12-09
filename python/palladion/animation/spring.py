@@ -24,16 +24,20 @@ constant numbers there (a product with a target that moves is not a spring towar
 the tracker is keyed `<key>.spring` when the animation is keyed.
 
 A node that a collection's spring moves cannot also be sprung alone in the same scene:
-the build refuses a spring on a translation track that reads another node. Spring it as
-a collection both times (`SpringTo(VGroup(a), ...)`), which starts from where the
-earlier spring left it and, like every spring here, from rest.
+the build bakes a spring only on a translation track that reads no other node, and a
+collection's clip reads its number. That is refused once the clips are written
+(`_check`). Spring it as a collection both times (`SpringTo(VGroup(a), ...)`), which
+starts from where the earlier spring left it and, like every spring here, from rest.
 
 A member drawn inside an owner moves through its owner's frame, as the direct forms do
 (`_direct.Frame`): its clip adds the displacement taken into the owner's coordinates as
-they stand when the spring starts. A handle that is one such node is refused: its
-translation is in its owner's coordinates, and a spring's target is baked without
-reads, so the target cannot be taken there; the collection of it
-(`SpringTo(VGroup(m), ...)`) brings its centre to the target.
+they stand when the spring starts. Where the owner (or one above it) may move while the
+spring plays (`compiler.may_change_during`), its motion would be added on top and the
+centre would not arrive at the target: that is refused when the spring is planned
+(`_plan`). A handle that is one such node is refused: its translation is in its owner's
+coordinates, and a spring's target is baked without reads, so the target cannot be
+taken there; the collection of it, with a target of constant numbers, brings its centre
+to the target.
 
 The family, the frames and the centre are set up at the hand-over (`_base.HandOver`),
 not when the spring is written: a family is live.
@@ -72,11 +76,14 @@ class SpringTo(HandOver, Animation):
         if h.node is not None and len(family_nodes([h], "SpringTo")) == 1:
             ((node, _, _, frame),) = D.placed(h, "SpringTo")
             if frame is not D.ROOT:
+                from palladion.mobject.vmobject import VMobject
+
+                group = "VGroup" if isinstance(h, VMobject) else "Group"
                 raise NotImplementedError(
                     f"SpringTo of {h!r}{where}, a node drawn inside an owner: its translation is in the owner's "
                     "coordinates, and a spring's target is baked without reads, so a target in the scene's cannot be "
-                    "taken there. Spring the collection of it, `SpringTo(VGroup(m), target)`, which brings its "
-                    "centre to the target, or spring the owner")
+                    f"taken there. Spring the collection of it, `SpringTo({group}(m), target)` with a target of "
+                    "constant numbers, which brings its centre to the target, or spring the owner")
             return {}
         if not all(isinstance(c, numbers.Real) for c in self.target):
             raise NotImplementedError(
@@ -90,6 +97,37 @@ class SpringTo(HandOver, Animation):
         chain = h.animate
         chain.site = self.site
         return {"centre": D.captured_point(chain, h, C.ORIGIN), "nodes": [(n, f) for n, _, _, f in nodes]}
+
+    def _plan(self, compiler) -> None:
+        """A collection's member drawn inside an owner that may move while the spring
+        plays is refused: its clip adds the displacement in the owner's coordinates as
+        they stand when the spring starts, and the owner's motion would be added on top."""
+        for node, frame in (self._ready() or {}).get("nodes", ()):
+            if frame is not D.ROOT and compiler.may_change_during(node.parent, self):
+                raise NotImplementedError(
+                    f"SpringTo at {self.site[0]}:{self.site[1]} moves {self.mobjects[0]!r}, whose member is drawn "
+                    f"inside {node.parent.type_name}, which may move while it plays: the member moves in its owner's "
+                    "coordinates as they stand when the spring starts, so the owner's motion would carry the centre "
+                    "away from the target. Move the owner before or after the spring, or take the member out of the "
+                    "owner")
+
+    def _check(self, compiler) -> None:
+        """A node sprung alone and moved by a collection's spring in one scene is refused:
+        the build bakes a spring only on a track that reads no other node, and the
+        collection's clip reads its number."""
+        made = self._ready()
+        nodes = [self.mobjects[0].node] if not made else [n for n, _ in made["nodes"]]
+        for node in nodes:
+            for w in compiler.writers(node, "translation"):
+                if w is self or not isinstance(w, SpringTo) or bool(w._ready()) == bool(made):
+                    continue
+                alone, collection = (self, w) if not made else (w, self)
+                raise NotImplementedError(
+                    f"{node.type_name}" + (f" {node.key!r}" if node.key else "") + f" is sprung alone (the SpringTo at "
+                    f"{alone.site[0]}:{alone.site[1]}) and moved by a collection's spring (the SpringTo at "
+                    f"{collection.site[0]}:{collection.site[1]}), whose clip reads that spring's number: the build "
+                    "bakes a spring only on a track that reads no other node. Spring it as a collection both times "
+                    "(`SpringTo(VGroup(a), ...)`), which starts from where the earlier spring left it")
 
     def emit(self, compiler, interval) -> None:
         made = self._ready()

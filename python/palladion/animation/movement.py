@@ -7,7 +7,7 @@ centre, every frame, to the path's point at the rate function of progress
 it is at that frame. Here that is a clip of each carrier node's translation: its value
 at the start, plus the path's point less the subject's centre captured at the start
 (AD7). The point is Manim's walk over the path's curves by their length table, as an
-expression of progress (`_proportion.py`). Under a rate function that leaves [0, 1]
+expression of progress (`palladion.mobject.proportion`). Under a rate function that leaves [0, 1]
 (`wiggle`, `running_start`) the point holds the nearer end of the path, where Manim's
 `point_from_proportion` raises; a number outside [0, 1] given to `point_from_proportion`
 itself still raises.
@@ -34,32 +34,33 @@ runs.
 - **Live.** Where the path may move during the move (an animation of it, or of an
   owner, beside the move), it is read through its node's world transform at each
   instant (AD6), with the length table under that transform: a move, turn, scale or
-  stretch gives Manim's point at that frame. A move the compile has not planned is read
-  so too, as built only where the path's node is the scene's child.
+  stretch gives Manim's point at that frame.
 - In the captured and live readings, a proportion exactly on a boundary between
   subpaths apart may take either side: Manim's table is of points it edited in place,
   which no order of operations here reproduces bit for bit.
 - A path off the scene cannot be moved, and is read as built.
 - The path is walked whole. The move is accepted only where the path's visible range is
   all of it for the whole move: beside a change of that range (a `Create` of the path in
-  parallel, an `Uncreate` before) the compile refuses it with `WALKS_WHOLE_PATH`
-  (`_reads_whole` names the path; the check is the compile's and is not in the kernel
-  yet, so today such a move walks the whole path). A path morphed or warped beside the
-  move is walked as built in the same way.
+  parallel), or after one that leaves it partial (an `Uncreate` before), the move is
+  refused with `WALKS_WHOLE_PATH` once the clips are written (`_check`). A path morphed
+  or warped beside the move is walked as built in the same way.
 - A path animated after the follower in one `AnimationGroup` is read at the frame;
   Manim, which interpolates a group's members in order, reads it one frame late.
 
 **What the subject follows.** Like Manim's class (`suspend_mobject_updating=False`) it
 suspends nothing. Manim runs an updater after the frame's interpolation, so a subject's
 position that follows something (an updater setting it outright) stays with what it
-follows, during the move and after it; the design's rule is that such a move writes no
-clip on that property. The kernel does not apply that rule yet (V3's compile): today
-the move's clip holds the position, during the move and after it.
+follows, during the move and after it: the compile writes no clip of a move that
+suspends nothing on such a property (V3's rule).
+
+**A follower drawn inside an owner** moves through the owner's coordinates as they stand
+when the move starts (`_direct.Frame`). Where the owner (or one above it) may move
+during the move (`compiler.may_change_during`), the owner's motion would carry the
+follower off the path: that is refused when the move is planned (`_plan`), naming the
+rewrite.
 """
 
 from __future__ import annotations
-
-import math
 
 import numpy as np
 
@@ -67,13 +68,13 @@ from palladion import expr as X
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
+from palladion.mobject.handle import family_nodes
+from palladion.mobject.proportion import curve_lengths, point_at, sample_curve
+
 from . import _direct as D
 from ._base import ManimAnimation
-from ._proportion import curve_lengths, point_at, sample_curve
 
-
-# What the compile raises for a move beside a change of its path's visible range (the
-# check is the compile's: `_reads_whole`).
+# What the move's check raises beside a change of its path's visible range (`_check`).
 WALKS_WHOLE_PATH = ("MoveAlongPath walks the whole of its path, and this path's visible range changes while the "
                     "object moves along it: Manim walks the part of the path drawn so far, so the object trails the "
                     "drawn end. Move along a copy of the path (`MoveAlongPath(mob, path.copy())`), which Manim "
@@ -93,19 +94,37 @@ class MoveAlongPath(ManimAnimation):
     def _handles(self) -> list:
         return [*self.mobjects, self.path]
 
-    def _reads_whole(self):
-        """The path this move walks whole: the compile refuses the move where that path's
-        visible range changes during it (`WALKS_WHOLE_PATH`)."""
-        return self.path
-
     def _plan(self, compiler) -> None:
         """Before the compile emits anything: whether the path's transform, or an
         ancestor's, may change while the move runs (`compiler.may_change_during`), which
         decides between reading the path where it stands at the move's start and reading
-        it at each instant; and the path as built, taken while no clip is on it."""
-        _local_curves(self.path, type(self).__name__)
+        it at each instant; and the path as built, taken while no clip is on it. A
+        follower drawn inside an owner that may move during the move is refused."""
+        name = type(self).__name__
+        _local_curves(self.path, name)
+        for node, frame in self._ready()["nodes"]:
+            if frame is not D.ROOT and compiler.may_change_during(node.parent, self):
+                raise NotImplementedError(
+                    f"{name} at {self.site[0]}:{self.site[1]} moves {self.mobjects[0]!r}, drawn inside "
+                    f"{node.parent.type_name}, which may move while it plays: the follower moves in its owner's "
+                    "coordinates as they stand when the move starts, so the owner's motion would carry it off the "
+                    "path. Move the owner before or after the move, or take the follower out of the owner")
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
         self._as_built = _as_built(self.path)
+
+    def _check(self, compiler) -> None:
+        """After the clips are written: the path's visible range is the whole of it for the
+        whole move (`WALKS_WHOLE_PATH`): no writer of its trim beside the move, and the
+        trim it holds when the move starts is [0, 1]."""
+        for node in family_nodes([self.path], type(self).__name__):
+            for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
+                if not hasattr(node, prop):
+                    continue
+                for w in compiler.writers(node, prop):
+                    if w is not self and not compiler.before(w, self) and not compiler.before(self, w):
+                        raise NotImplementedError(f"{WALKS_WHOLE_PATH} ({type(w).__name__} beside it)")
+                if compiler.held(node, prop, at=self) != (whole,):
+                    raise NotImplementedError(f"{WALKS_WHOLE_PATH} (its {prop} when the move starts is not {whole})")
 
     def _set_up(self) -> dict:
         """At the hand-over: the nodes the move carries, each with the frame it is drawn
@@ -118,9 +137,7 @@ class MoveAlongPath(ManimAnimation):
 
     def changes(self) -> list[Change]:
         made = self._ready()
-        # unplanned (a compile that does not plan), the path is read at each instant
-        point = _path_point(self.path, type(self).__name__, getattr(self, "_path_moves", True),
-                            getattr(self, "_as_built", None))
+        point = _path_point(self.path, type(self).__name__, self._path_moves, self._as_built)
         centre, rate = made["centre"], self.rate_func
         out = []
         for node, frame in made["nodes"]:
@@ -142,8 +159,7 @@ def _path_point(path, name: str, moves: bool, as_built):
     transform, captured at the move's start where nothing moves the path during the move
     (`moves` false) and at each instant otherwise, and as built wherever every node from
     the path's up to the scene stands at its base transform. `as_built` is what `_plan`
-    took; unplanned, the path as built is taken here from its node's base, for a node
-    that is the scene's child."""
+    took."""
     from palladion.mobject.membership import _is_root
 
     curves = _local_curves(path, name)
@@ -154,9 +170,6 @@ def _path_point(path, name: str, moves: bool, as_built):
         curves, off = path._scene_curves()
         return _built(np.asarray(curves, dtype=float), off)
     node, captured = path.node, not moves
-    if as_built is None:
-        base = _base_transform(node)
-        as_built = None if base is None else (_placed(curves, base), [(node, base)])
     W = [[node.read_world(4 * col + row, captured=captured) for col in range(4)] for row in range(3)]
     lengths = _lengths_under(curves, W)
     built = None if as_built is None else _built(as_built[0], (None, None, None))
@@ -194,14 +207,10 @@ def _as_built(path):
     read through its world transform alone: off the scene, where a translation or a
     transform is an expression, or where a layout container places it at build (its slot
     is not a node's property, and the handle cannot read where it is)."""
-    from palladion.mobject.membership import _is_root, owner_of
-    from palladion.mobject.owner import LayoutOwner
+    from palladion.mobject.membership import _is_root, placed_by_layout
 
-    h = path
-    while (o := owner_of(h)) is not None:
-        if isinstance(o, LayoutOwner):
-            return None
-        h = o
+    if placed_by_layout(path):
+        return None
     chain, n = [], path.node
     while n is not None and not _is_root(n):
         base = _base_values(n)
@@ -229,14 +238,6 @@ def _built(curves: np.ndarray, off: tuple):
     return at
 
 
-def _base_transform(node):
-    """The base transform of a node that is the scene's child (`_base_values`); else
-    None (an owner moves it too)."""
-    from palladion.mobject.membership import _is_root
-
-    return _base_values(node) if _is_root(node.parent) else None
-
-
 def _base_values(node):
     """The node's base transform, `{property: numbers}`, where every component is a
     number; else None (a component follows an expression)."""
@@ -250,23 +251,6 @@ def _base_values(node):
             return None
         out[prop] = [float(v) for v in values]
     return out
-
-
-def _placed(local: np.ndarray, base: dict) -> np.ndarray:
-    """The path's points under its node's base transform, with the arithmetic of the
-    handle's own read (`VMobject._view`), so they are the points the handle holds."""
-    from palladion.mobject.frame import quaternion_matrix
-
-    A = local
-    rotation, angle, scale = tuple(base["rotation"]), base["angle"][0], tuple(base["scale"])
-    if not (rotation == (0.0, 0.0, 0.0, 1.0) and angle == 0 and scale == (1, 1, 1)):
-        c, s = math.cos(angle), math.sin(angle)
-        Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-        A = A @ ((quaternion_matrix(rotation) @ Rz) * np.array(scale)).T
-    t = np.array(base["translation"])
-    if t.any():
-        A = A + t
-    return A
 
 
 def _at_base(chain: list, captured: bool):

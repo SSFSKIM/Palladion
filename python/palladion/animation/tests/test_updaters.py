@@ -71,9 +71,6 @@ def test_the_manim_class_raises_its_idiom(name) -> None:
                             lambda step, v: None)
 
 
-@pytest.mark.xfail(strict=True, reason="V3's idiom rows for UpdateFromFunc and MaintainPositionRelativeTo "
-                                       "(compat/table.py) describe the form without naming `always` or `.live`, "
-                                       "which V5's execution file says they name")
 @pytest.mark.parametrize("name", [FOLLOW, OFFSET])
 def test_the_idiom_names_always_and_the_expression_form(name) -> None:
     case = CASES[name]

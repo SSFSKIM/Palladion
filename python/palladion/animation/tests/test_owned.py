@@ -34,17 +34,6 @@ def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_pat
     golden.compare(case, pld_ir, tmp_path, extra={"speedinfo": speedinfo})
 
 
-MOVES = [c for c in CASES if c["name"].startswith("MoveAlongPath")]
-
-
-@pytest.mark.parametrize("case", MOVES, ids=[c["name"] for c in MOVES])
-def test_a_move_along_a_path_equals_manim_planned_as_the_compile_will_plan_it(case, pld_ir, tmp_path) -> None:
-    """Nothing moves the path during the move: the compile's plan (a stand-in for it
-    here) reads it once, at the move's start; the case above reads it at each instant,
-    as an unplanned move does."""
-    golden.compare(case, pld_ir, tmp_path, compiler=golden.Planner(False))
-
-
 # -- a part of an equation: Manim's formula on the part's points, as the model evaluates them ----
 FRAMES = range(0, 31)
 
@@ -325,3 +314,26 @@ def test_wiggle_of_a_member_under_axes(fake) -> None:
     tip = ax.x_axis.tip
     r = run([ax], [ax, tip], Wiggle(tip, scale_value=1.5, rotation_angle=0.3, n_wiggles=2, run_time=1))
     agrees(r, [tip], _wiggled)
+
+
+@pytest.mark.parametrize("order", ["beside", "before", "after"])
+def test_a_move_along_a_path_of_a_member_whose_owner_may_move_during_it_is_refused(order) -> None:
+    """The follower moves in its owner's coordinates as they stand when the move starts:
+    an owner that moves beside the move would carry it off the path, and is refused when
+    the move is planned; moved before or after it, the move builds."""
+    from palladion import Line, MoveAlongPath
+    from palladion.timeline import Parallel
+
+    def make(a, b, box):
+        move, turn = MoveAlongPath(a, Line((-1.0, -1.5, 0.0), (2.0, 1.0, 0.0))), box.animate.rotate(0.5)
+        return {"beside": Parallel(move, turn), "before": Sequential(turn, move),
+                "after": Sequential(move, turn)}[order]
+
+    scene = _member_scene(make)
+    if order == "beside":
+        with pytest.raises(NotImplementedError, match=r"MoveAlongPath at .* moves <.*>, drawn inside Owned, which may "
+                                                      r"move while it plays.*Move the owner before or after the move, "
+                                                      r"or take the follower out of the owner"):
+            scene.to_wire()
+    else:
+        scene.to_wire()

@@ -94,7 +94,8 @@ def _placed(mob, at):
 
 
 class Planner:
-    """A stand-in for the compile's planning query (`Animation._plan(compiler)`): it
+    """A stand-in for the compile's planning query, for a test that asks an animation's
+    `_plan(compiler)` itself (the compile asks it of every animation it plays): it
     answers `may_change_during(node, item)` with `answer`, whatever is asked."""
 
     def __init__(self, answer: bool):
@@ -102,18 +103,6 @@ class Planner:
 
     def may_change_during(self, node, item) -> bool:
         return self.answer
-
-
-def plan(item, compiler) -> None:
-    """Calls `_plan(compiler)` on every item of the tree under `item` that has one, as the
-    compile does before it emits anything."""
-    stack = [item]
-    while stack:
-        it = stack.pop()
-        if hasattr(it, "_plan"):
-            it._plan(compiler)
-        stack.extend(getattr(it, "items", ()))
-        stack.extend(getattr(it, "animations", ()))
 
 
 def _follower(tracker):
@@ -246,11 +235,10 @@ def resolve(objs: dict, name: str):
     return obj
 
 
-def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=None, extra: dict | None = None,
+def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict | None = None,
             steps: list | None = None, drawn_during: dict | None = None, keys: dict | None = None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
-    of the recorded members' nodes, for what a test asserts beyond the golden. With
-    `compiler` (a `Planner`), the played tree is planned with it first (`plan`). `extra`
+    of the recorded members' nodes, for what a test asserts beyond the golden. `extra`
     adds names to the program's namespace (those its generator gave Manim's); `steps`
     replaces the program on this side, for a Manim program whose rewrite here is another
     (an idiom's), naming the same objects and playing one animation.
@@ -293,8 +281,6 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
     played = anim if len(names) == 1 else Parallel(*[objs[n] for n in names])
     again = [Add(*[objs[n] for n in case["add_after"]])] if case.get("add_after") else []
     scene.timeline = Sequential(Wait(1 / fps), played, *again, Wait(1 / fps))
-    if compiler is not None:
-        plan(played, compiler)
     ev = Evaluated(pld_ir, scene, tmp)
     assert ev.spans["play"] == (1, 1 + frames), ev.spans
     style = decode(case["style"])
