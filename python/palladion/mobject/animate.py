@@ -355,10 +355,12 @@ class AnimationBuilder(Animation):
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
         screen from the pose (`_presence`), not from frame 0, unless the scene already
-        had them on screen (`on_scene`, ids of the handles `scene.add` put there). A
-        grouping owner the adoption made (a layout's item group over a collection) whose
-        members were all on screen is on screen too: it draws nothing of its own, and
-        absent it would hide them until the pose."""
+        had them on screen (`on_scene`, ids of the handles `scene.add` put there). It is
+        judged node by node, and a handle that draws nothing of its own never hides a
+        member that was on screen: a new collection with no node is never structure, and
+        a new grouping owner (a layout's item group) is structure, its whole subtree off
+        until the pose as one item, only when nothing it holds was on screen; otherwise
+        each member it holds has its own presence."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -371,17 +373,21 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        new = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
-        on, grew = set(on_scene), True
-        while grew:  # a group over groups that are on screen is too
-            grew = False
-            for h in new:
-                if id(h) not in on and h.node is not None and h._owns_members() and not h.RIGID:
-                    below = reachable([h])[1:]
-                    if below and all(id(m) in on for m in below):
-                        on.add(id(h))
-                        grew = True
-        self._adopted = [h for h in new if id(h) not in on]
+        holds_on: dict[int, bool] = {}
+
+        def grouping(h) -> bool:
+            return h._owns_members() and not h.RIGID
+
+        def any_on(h) -> bool:  # whether a handle at or below `h` that draws was on screen, memoized
+            got = holds_on.get(id(h))
+            if got is None:
+                holds_on[id(h)] = False  # a cycle adds nothing
+                got = holds_on[id(h)] = (h.node is not None and not grouping(h) and id(h) in on_scene) or \
+                    any(any_on(m) for m in h._placed_members())
+            return got
+
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene
+                         and h.node is not None and not (grouping(h) and any_on(h))]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
 

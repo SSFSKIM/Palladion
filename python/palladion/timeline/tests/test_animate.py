@@ -755,17 +755,87 @@ def test_a_collection_on_screen_joined_on_animate_under_a_new_group_stays_drawn(
         assert model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible), k
 
 
-def test_a_new_group_over_a_collection_not_on_screen_is_on_from_the_pose() -> None:
-    old, a = square(), square(at=(2.0, 0.0))
-    old.node.key, a.node.key = "old", "a"
-    t = M.VGroup(a)
+def _joined(on: str, timeline_before=()):
+    """`box.animate.add(VGroup(a, b))` after a Wait, with the scene holding the box and
+    the members named in `on`: the model, and the group the container made."""
+    old, a, b = square(), square(at=(2.0, 0.0)), square(at=(3.0, 0.0))
+    old.node.key, a.node.key, b.node.key = "old", "a", "b"
     box = WrappingContainer(old)
     s = TL.Scene(fps=30)
-    s.add(box)
-    s.timeline = TL.Sequential(TL.Wait(1), box.animate.add(t))
+    s.add(box, *[m for k, m in (("a", a), ("b", b)) if k in on])
+    t = M.VGroup(a, b)
+    s.timeline = TL.Sequential(*timeline_before, TL.Wait(1), box.animate.add(t))
+    return Model(s.to_wire()), (a, b)
+
+
+def _drawn_throughout(model, k) -> bool:
+    i = model.node(k)
+    return model.base.get((i, P.Visible), (1.0,)) == (1.0,) and not model.clips(i, P.Visible)
+
+
+def _on_from_the_pose(model, k) -> bool:
+    i = model.node(k)
+    return model.base[(i, P.Visible)] == (0.0,) and [c.end for c in model.clips(i, P.Visible)] == [(1.0,)]
+
+
+def test_members_on_screen_joined_in_a_new_collection_stay_drawn() -> None:
+    # The collection is new and has no node: it draws nothing, so it hides none of them.
+    model, _ = _joined("ab")
+    assert all(_drawn_throughout(model, k) for k in ("item", "a", "b"))
+
+
+def test_a_member_on_screen_beside_a_new_one_stays_drawn_and_the_new_one_waits_for_the_pose() -> None:
+    model, _ = _joined("a")
+    assert _drawn_throughout(model, "item") and _drawn_throughout(model, "a")
+    assert _on_from_the_pose(model, "b")
+
+
+def test_nested_groups_are_judged_once_each() -> None:
+    # Fifty grouping owners nested over one member on screen: each is judged once, from
+    # what it holds, not by walking everything below it again for each.
+    from palladion.core import Group
+
+    calls = []
+
+    class Counted(M.Owner):
+        RIGID = False
+
+        def _placed_members(self) -> list:
+            calls.append(self)
+            return super()._placed_members()
+
+    leaf = square()
+    top = leaf
+    for k in range(50):
+        top = Counted(Group(type_name="Nest", key=f"n{k}"), top)
+    box = PosedContainer(square())
+    anim = box.animate.add(top)
+    calls.clear()  # what building them asked
+    anim._adopt(frozenset({id(leaf)}))
+    assert anim._adopted == [] and len(calls) <= 6 * 50
+
+
+def test_a_member_taken_off_earlier_keeps_its_own_presence_in_the_collection_on_screen() -> None:
+    class FadeOut(TL.Animation):
+        def removes(self):
+            return list(self.mobjects)
+
+    old, a, b = square(), square(at=(2.0, 0.0)), square(at=(3.0, 0.0))
+    old.node.key, a.node.key, b.node.key = "old", "a", "b"
+    box = WrappingContainer(old)
+    t = M.VGroup(a, b)
+    s = TL.Scene(fps=30)
+    s.add(box, t)
+    s.timeline = TL.Sequential(FadeOut(a), TL.Wait(1), box.animate.add(t))
     model = Model(s.to_wire())
-    i = model.node("item")
-    assert model.base[(i, P.Visible)] == (0.0,) and [c.end for c in model.clips(i, P.Visible)] == [(1.0,)]
+    assert _drawn_throughout(model, "item") and _drawn_throughout(model, "b")
+    i = model.node("a")  # off at its FadeOut, on again at the pose that adds it
+    assert (i, P.Visible) not in model.base and [c.end for c in model.clips(i, P.Visible)] == [(0.0,), (1.0,)]
+
+
+def test_a_group_over_members_none_on_screen_brings_them_on_at_the_pose() -> None:
+    model, _ = _joined("")  # the group comes on as one item, with all it holds
+    assert all(_on_from_the_pose(model, k) for k in ("item", "a", "b"))
 
 
 def test_an_earlier_introduction_of_the_container_leaves_out_what_it_adopts_later() -> None:
