@@ -14,6 +14,7 @@ using namespace palladion::rhi;
 
 size_t commandBuffersHeld(Device&);
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
-bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>);
+double committedAt(Device&, SubmitSerial);
+bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);
 
 }  // namespace battery::metal_hooks

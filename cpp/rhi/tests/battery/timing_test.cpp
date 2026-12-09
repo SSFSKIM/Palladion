@@ -158,6 +158,8 @@ protected:
 #ifdef __APPLE__
         if (gate) gate->open();
 #endif
+        // Read once all of it has completed: a submission's check may wait for those after it (rhi.h, readTimestamps).
+        dev().wait(s.back());
         std::vector<Stamps> out;
         for (SubmitSerial x : s) out.push_back(stamps(x));
         return out;
@@ -182,6 +184,15 @@ protected:
     Texture* target_ = nullptr;
     std::map<uint32_t, BindGroup*> groups_, renderGroups_;
 };
+
+// Reads s's timestamps; entries whose check waits for later submissions (kTimestampNotYet) are read again once `last`,
+// the newest submission, has completed.
+bool readSettled(Device& d, SubmitSerial s, std::span<uint64_t> out, SubmitSerial last) {
+    if (d.readTimestamps(s, out)) return true;
+    if (std::find(out.begin(), out.end(), Device::kTimestampNotYet) == out.end()) return false;
+    d.wait(last);
+    return d.readTimestamps(s, out);
+}
 
 uint64_t least(const std::vector<uint64_t>& v) { return *std::min_element(v.begin(), v.end()); }
 uint64_t median(std::vector<uint64_t> v) {
@@ -326,10 +337,11 @@ TEST_F(Timing, TimestampEntriesAreReusedWithOthersInFlight) {
     std::deque<std::pair<SubmitSerial, uint32_t>> inFlight;
     auto drain = [&] {
         const auto [s, count] = inFlight.front();
+        const SubmitSerial last = inFlight.back().first;
         inFlight.pop_front();
         dev().wait(s);
         std::vector<uint64_t> ts(count);
-        ASSERT_TRUE(dev().readTimestamps(s, ts));
+        ASSERT_TRUE(readSettled(dev(), s, ts, last));
         for (uint32_t i = 0; i < count; ++i) ASSERT_TRUE(ts[i] && (i == 0 || ts[i] >= ts[i - 1])) << "timestamp " << i;
     };
     for (int k = 0; k < 200; ++k) {
@@ -356,8 +368,9 @@ TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     constexpr uint32_t kAtLeast = 17 * 256;  // 4352
     const uint32_t submissions = (kAtLeast + cap - 1) / cap;
     Buffer* uploaded = buffer(256, kBufStorage | kBufCopyDst, "uploaded");
-    size_t high = 0;
-    auto heldWithinCap = [&](const char* where, uint32_t k) -> ::testing::AssertionResult {
+    [[maybe_unused]] size_t high = 0;
+    auto heldWithinCap = [&]([[maybe_unused]] const char* where,
+                             [[maybe_unused]] uint32_t k) -> ::testing::AssertionResult {
 #ifdef __APPLE__
         if (dev().caps().backend == Backend::Metal) {
             const size_t held = metal_hooks::commandBuffersHeld(dev());
@@ -372,10 +385,11 @@ TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     std::deque<SubmitSerial> inFlight;
     std::vector<uint64_t> ts(cap);
     auto readOldest = [&]() -> ::testing::AssertionResult {
-        const SubmitSerial s = inFlight.front();
+        const SubmitSerial s = inFlight.front(), last = inFlight.back();
         inFlight.pop_front();
         dev().wait(s);
-        if (!dev().readTimestamps(s, ts)) return ::testing::AssertionFailure() << "submission " << s << " not read";
+        if (!readSettled(dev(), s, ts, last))
+            return ::testing::AssertionFailure() << "submission " << s << " not read";
         if (!ts[0] || !std::is_sorted(ts.begin(), ts.end()))
             return ::testing::AssertionFailure() << "submission " << s << " read out of order";
         return ::testing::AssertionSuccess();
@@ -451,13 +465,13 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
         std::vector<Piece> pieces;
         std::array<bool, 3> refused;
     };
-    // Pieces: those timestamps 0, 1 and 2 ended, then the submission's last command buffer, behind which the next
-    // submission starts (in commit order), so the last timestamp's bracket across the boundary is the last piece's.
+    // Pieces: those timestamps 0, 1 and 2 ended, then the submission's last command buffer. These times are all before
+    // the submission's commit, so within 2 s of it: only its own pieces are checked (rhi.h at writeTimestamp).
     const Shown shown[] = {
         {"in order", {{1, 2}, {2.5, 3}, {3.5, 4}, {4.5, 5}}, {false, false, false}},
         {"each starting as the one before ends", {{1, 2}, {2, 3}, {3, 4}, {4, 5}}, {false, false, false}},
         {"the third starting before the second ends", {{1, 2}, {2.5, 3.5}, {3, 4}, {4.5, 5}}, {false, true, false}},
-        {"the last starting before the third ends: the boundary to the next submission",
+        {"its last command buffer starting before the third ends",
          {{1, 2}, {2.5, 3}, {3.5, 4.5}, {4, 5}},
          {false, false, true}},
         {"starts out of commit order: a later piece's starts first", {{1, 2}, {2.5, 3}, {4, 5}, {2.8, 3.5}},
@@ -479,6 +493,77 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
         EXPECT_EQ(nd->messages.size(), before) << nd->messages.back();
         EXPECT_EQ(d.errorCount(), 0u) << "a refused timestamp counted as an error";
     }
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
+// A submission's last timestamp is checked against the work committed after it (rhi.h at writeTimestamp), shown with
+// injected times on a submission whose last timestamp was written 5 s after its commit (past the 2 s within which
+// nothing later needs checking): with nothing committed after it, its timestamps are good once its own feedback is in;
+// with a submission committed after it (one without timestamps), that one's start counts, and until its feedback is
+// in the entries read kTimestampNotYet. No case counts an error.
+TEST(TimestampBracket, ASubmissionsLastTimestampIsCheckedAgainstTheWorkCommittedAfterIt) {
+#ifdef __APPLE__
+    std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
+    if (!nd) GTEST_SKIP() << "Metal only, with timestamps";
+    Device& d = *nd->dev;
+    using Piece = std::pair<double, double>;
+    // A submission with two timestamps and, with `next`, one without, committed while the first is held on the queue
+    // (so before the first was seen to complete).
+    auto submissions = [&](bool next) {
+        QueueGate gate(d);
+        gate.close();
+        CommandEncoder* enc = d.beginCommands();
+        EXPECT_EQ(enc->writeTimestamp(), 0u);
+        EXPECT_EQ(enc->writeTimestamp(), 1u);
+        const SubmitSerial s = d.submit(enc);
+        const SubmitSerial t = next ? d.submit(d.beginCommands()) : 0;
+        gate.open();
+        d.wait(next ? t : s);
+        return std::pair{s, t};
+    };
+    // Its pieces: timestamp 0's, timestamp 1's (a long one, ending 5 s after the commit), its last command buffer's.
+    auto slow = [&](SubmitSerial s) {
+        const double c = metal_hooks::committedAt(d, s);
+        return std::vector<Piece>{{c + 0.1, c + 0.2}, {c + 0.3, c + 5.0}, {c + 5.0, c + 5.1}};
+    };
+    std::array<uint64_t, 2> ts{};
+    {
+        SCOPED_TRACE("nothing committed after it");
+        const auto [s, t] = submissions(false);
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, s, slow(s)));
+        EXPECT_TRUE(d.readTimestamps(s, ts));
+        EXPECT_TRUE(ts[0] && ts[1] && ts[1] != Device::kTimestampNotYet);
+    }
+    {
+        SCOPED_TRACE("a submission without timestamps started inside the last bracket");
+        const auto [s, t] = submissions(true);
+        const double c = metal_hooks::committedAt(d, s);
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, s, slow(s)));
+        const Piece early[] = {{c + 4.0, c + 4.1}};
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, t, early));
+        EXPECT_FALSE(d.readTimestamps(s, ts));
+        EXPECT_TRUE(ts[0] && ts[0] != Device::kTimestampNotYet) << "timestamp 0's bracket held";
+        EXPECT_EQ(ts[1], 0u) << "timestamp 1's bracket broke";
+    }
+    {
+        SCOPED_TRACE("a submission committed after it whose feedback is not in");
+        const auto [s, t] = submissions(true);
+        const double c = metal_hooks::committedAt(d, s);
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, s, slow(s)));
+        const Piece unknown[] = {{0, 0}};
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, t, unknown, false));
+        EXPECT_FALSE(d.readTimestamps(s, ts));
+        EXPECT_EQ(ts[0], Device::kTimestampNotYet);
+        EXPECT_EQ(ts[1], Device::kTimestampNotYet);
+        const Piece after[] = {{c + 5.2, c + 5.3}};
+        ASSERT_TRUE(metal_hooks::setPieceTimes(d, t, after));
+        EXPECT_TRUE(d.readTimestamps(s, ts)) << "once it is in, and started after the long work";
+        EXPECT_TRUE(ts[0] && ts[1] && ts[0] != Device::kTimestampNotYet && ts[1] != Device::kTimestampNotYet);
+    }
+    EXPECT_EQ(d.errorCount(), 0u);
+    EXPECT_TRUE(nd->messages.empty()) << nd->messages.front();
 #else
     GTEST_SKIP() << "Metal only";
 #endif
@@ -631,9 +716,8 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
 }
 
 // Across submissions: the first ends [timestamp 0, the long work, timestamp 1], the next is [work, timestamps]. The
-// next submission's work starts when the wait after timestamp 1 times out, as the first submission's own last command
-// buffer does (a queue starts its command buffers in commit order), so timestamp 1 is refused by the first's feedback
-// alone.
+// next submission's work starts when the wait after timestamp 1 times out, before the long work ends, so timestamp 1
+// is refused by the next submission's start (and maybe by the first's own last command buffer's as well).
 TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutAtTheEndOfItsSubmissionIsRefused) {
     if (!hangTestsOn()) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
 #ifdef __APPLE__
@@ -665,9 +749,6 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutAtTheEndOfItsSubmissionIsRefused)
     EXPECT_FALSE(read);
     if (L.gpuError()) return;
     EXPECT_LT(q[0].first, p[1].second) << "the next submission did not start before the long work ended";
-    EXPECT_LT(p[2].first, p[1].second) << "the submission's own last command buffer did not start before the long "
-                                          "work ended";
-    EXPECT_LE(p[2].first, q[0].first) << "the next submission started before the first's last command buffer";
     EXPECT_NE(ts[0], 0u) << "a timestamp whose bracket held was refused";
     EXPECT_EQ(errors, 0u) << "a refused timestamp counted as an error";
 #else

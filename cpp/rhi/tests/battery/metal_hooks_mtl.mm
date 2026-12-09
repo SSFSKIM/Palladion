@@ -6,8 +6,9 @@ namespace battery::metal_hooks {
 
 size_t commandBuffersHeld(Device& d) { return metal::test::commandBuffersHeld(d); }
 std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) { return metal::test::pieceTimes(d, s); }
-bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> t) {
-    return metal::test::setPieceTimes(d, s, t);
+double committedAt(Device& d, SubmitSerial s) { return metal::test::committedAt(d, s); }
+bool setPieceTimes(Device& d, SubmitSerial s, std::span<const std::pair<double, double>> t, bool arrived) {
+    return metal::test::setPieceTimes(d, s, t, arrived);
 }
 
 }  // namespace battery::metal_hooks

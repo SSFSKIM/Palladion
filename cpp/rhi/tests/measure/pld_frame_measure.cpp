@@ -173,16 +173,31 @@ int main(int argc, char** argv) {
                     if (stamp) e->writeTimestamp();
                     return dev.submit(e);
                 };
+                // The pairs not read yet, oldest first: a pair whose check waits for the submissions after it
+                // (rhi.h, readTimestamps: kTimestampNotYet) is read again at the next frame, and once all are done.
+                std::deque<std::pair<rhi::SubmitSerial, rhi::SubmitSerial>> unread;
+                auto readPairs = [&](bool allDone) {
+                    while (!unread.empty()) {
+                        uint64_t a = 0, b = 0;
+                        const bool ra = dev.readTimestamps(unread.front().first, {&a, 1});
+                        const bool rb = dev.readTimestamps(unread.front().second, {&b, 1});
+                        if (ra && rb && b >= a)
+                            pairNs.push_back(b - a);
+                        else if (!allDone && (a == rhi::Device::kTimestampNotYet || b == rhi::Device::kTimestampNotYet))
+                            break;
+                        else
+                            ++pairDropped;
+                        unread.pop_front();
+                    }
+                };
                 auto finishOne = [&](std::deque<InFlight>& q) {
                     out = r.finish(q.front().t);
                     if (framePair) dev.wait(q.front().after);  // both arms, in the same place
                     if (framePair && stamp && out.stats.renders > 1) {
                         ++pairDropped;
                     } else if (framePair && stamp) {
-                        uint64_t a = 0, b = 0;
-                        if (dev.readTimestamps(q.front().before, {&a, 1}) &&
-                            dev.readTimestamps(q.front().after, {&b, 1}) && b >= a)
-                            pairNs.push_back(b - a);
+                        unread.emplace_back(q.front().before, q.front().after);
+                        readPairs(false);
                     }
                     q.pop_front();
                 };
@@ -198,6 +213,7 @@ int main(int argc, char** argv) {
                     inFlight.push_back(f);
                 }
                 while (!inFlight.empty()) finishOne(inFlight);
+                readPairs(true);
                 wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() /
                          reps;
                 stagedPerFrame = stagedSubmissionsPerFrame(u0, dev.syncCounters(), double(reps));

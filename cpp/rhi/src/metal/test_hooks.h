@@ -23,11 +23,13 @@ void failArgumentTables(Device&, uint32_t n);
 // theirs inside submit and give it back there).
 size_t commandBuffersHeld(Device&);
 
-// A completed submission's command buffers' GPU start and end times (seconds), a piece per timestamp plus the last, as
-// readTimestamps' bracket check reads them (empty for a submission without timestamps, or whose times expired).
-// setPieceTimes replaces them, as many as there are (false otherwise), so the check can be shown times the GPU does
-// not produce on demand.
+// A tracked submission's commits' GPU start and end (host time, seconds): for one with timestamps a piece per timestamp
+// and the last, for another its one commit (empty when it is not tracked: the bracket check, settleBrackets).
+// committedAt is its first commit's host time. setPieceTimes replaces the times, as many as there are (false
+// otherwise), as arrived or not yet arrived, and has the submissions up to it checked again at the next read, so the
+// check can be shown times the GPU does not produce on demand.
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
-bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>);
+double committedAt(Device&, SubmitSerial);
+bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);
 
 }  // namespace palladion::rhi::metal::test

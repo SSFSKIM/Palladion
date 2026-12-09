@@ -51,8 +51,7 @@ timeout = 90
 # rhi-battery, whose script unsets the variable and excludes them): a command
 # buffer kept busy past Metal's release of a queued wait (about 4 s), with a
 # timestamp after it, inside a submission and at its end, which readTimestamps
-# must refuse without counting an error (rhi.h at writeTimestamp); the second
-# also checks that a queue starts its command buffers in commit order. Each
+# must refuse without counting an error (rhi.h at writeTimestamp). Each
 # busies the GPU for over 5 s, so they run on the mini only, in a slot C1
 # gives. Without validation; the manifest's gpu-hang.* lines record the
 # machine, the OS build and the release measured.

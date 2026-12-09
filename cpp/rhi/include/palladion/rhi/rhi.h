@@ -539,10 +539,14 @@ public:
     // that. writeTimestamp's ordering is the one queued wait in the backend. A timestamp whose bracket the time-out
     // broke (the next command buffer started on the GPU before the previous one ended, by their commit feedback) is
     // refused by readTimestamps, never returned.
-    // A submission's last timestamp is checked against the submission's own last command buffer, which holds GPU work
-    // for it: the next submission starts no earlier, assuming a queue starts its command buffers in commit order
-    // (rhi-gpu-hang checks this on the mini). A timestamp whose check needs a GPU time Metal did not report is refused
-    // as well.
+    // What a timestamp is checked against: every command buffer committed after it, of its own submission and of the
+    // submissions committed before its own was seen to complete, with timestamps or without, each by the GPU start in
+    // its commit feedback. A submission's last timestamp is checked like any other: with nothing committed after the
+    // submission it is good once the submission's own feedback is in; with a submission committed after it, that
+    // submission's start counts, timestamps or none. When a submission's last timestamp was written within 2 s of its
+    // first commit, no queued wait of its can have timed out by then (none was seen to release before 3.9 s), so no
+    // later submission is needed for the check; past that, readTimestamps reports the entries kTimestampNotYet until
+    // those submissions have completed. A timestamp whose check needs a GPU time Metal did not report is refused.
     // Measured cost:
     //   whole frame, a pair around each frame (pld-frame-measure --pipelined N --frame-pair, against the same with
     //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the
@@ -749,13 +753,16 @@ public:
     virtual const void* mapRead(Buffer*) = 0;
     // The timestamps the submission's encoder wrote, in nanoseconds on one GPU clock, indexed as writeTimestamp
     // returned them. Only after completed(serial): otherwise false and an error. A submission's timestamps stay
-    // readable until 256 later submissions have completed. 0 is never a timestamp: an entry not read reads 0. True
-    // when every entry was read. False otherwise, in two cases: with an error counted (not completed, no timestamps,
-    // expired, a backend fault), every entry reads 0; with none, the submission's timestamps were read but some were
-    // refused (on Metal, those whose bracket a queued wait's time-out broke: writeTimestamp), and those read 0 while
-    // every other entry holds its good figure. A refused timestamp is neither the caller's error nor the device's,
-    // so errorCount does not move: a pass that ran past the time-out rendered right, and only its timing is lost.
+    // readable until 256 later submissions have completed. Neither 0 nor kTimestampNotYet is ever a timestamp. True
+    // when every entry was read. False otherwise, in two cases. With an error counted (not completed, no timestamps,
+    // expired, a backend fault) every entry reads 0. With none, every entry that is not a good figure reads 0 when it
+    // is refused for good (on Metal, its bracket a queued wait's time-out broke: writeTimestamp), or kTimestampNotYet
+    // when its check waits for a later submission to complete (on Metal only, past 2 s: writeTimestamp); read it again
+    // then, and after Device::wait on the device's last submission no entry reads kTimestampNotYet. A refused
+    // timestamp is neither the caller's error nor the device's, so errorCount does not move: a pass that ran past the
+    // time-out rendered right, and only its timing is lost.
     virtual bool readTimestamps(SubmitSerial, std::span<uint64_t> outNanoseconds) = 0;
+    static constexpr uint64_t kTimestampNotYet = ~0ull;
 
     // Validation, device and interface-rule errors seen so far. A conformance run requires 0.
     virtual uint32_t errorCount() = 0;
