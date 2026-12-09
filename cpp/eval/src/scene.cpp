@@ -468,6 +468,12 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
+  /// Node i's path resource as the source of its path operations (NodePrep::ops_source).
+  void ops_on_resource(std::uint32_t i) {
+    NodePrep& p = e_.nodes[i];
+    p.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*p.path_data));
+    e_.ops_on_resources.push_back(i);  // nodes are prepared in order
+  }
   bool tracks();
   bool clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32_t>& preds, std::uint32_t node,
                  S::PropertyId property);
@@ -775,12 +781,7 @@ bool Preparer::geometry(std::uint32_t i) {
         for (const S::Property* prop : *props)
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
       if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
-      if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) {
-        // Trimmed or dashed: drawn inline from the resource's points (C3 V2).
-        const auto bytes = e_.container->resource(path.source_as_PathResource()->data()->index());
-        p.geometry = {NodeGeometry::Kind::Path, {},
-                      std::make_shared<EvaluatedPath>(evaluated_path(*flatbuffers::GetRoot<S::PathData>(bytes.data())))};
-      }
+      if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) ops_on_resource(i);
       return true;
     }
     case S::NodeKind::Glyph: {
@@ -794,6 +795,14 @@ bool Preparer::geometry(std::uint32_t i) {
       p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
       p.local_bounds = path_data_bounds(*data);
       p.path_data = data;
+      // Its trim, by proportion of curves, as a Path2D resource's (C3 AD8); a glyph has no dash.
+      const bool tracked = path_ops_tracked_.count(i) != 0;
+      bool declared = tracked;
+      if (const auto* props = n.properties())
+        for (const S::Property* prop : *props)
+          declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
+      if (declared && !prepare_path_ops(PathOpsSpec{}, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
+      if (p.ops.any) ops_on_resource(i);
       return true;
     }
     case S::NodeKind::Text:
@@ -1519,9 +1528,18 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
-  if (ops && p.ops.any && n.geometry.path) {  // C3 V2: trim and dash, before bounds are taken
-    n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
-    local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+  if (ops && p.ops.any) {  // C3 V2: trim and dash, before bounds are taken
+    if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
+      // A resource (a Path2D's, a Glyph's outline): itself, by its hash, where the operations
+      // are the identity; else its points cut, inline.
+      if (!draws_as_source(p.ops, n)) {
+        n.geometry = {NodeGeometry::Kind::Path, {}, apply_path_ops(p.ops, p.ops_source, n)};
+        local_bounds = path_bounds(*n.geometry.path);
+      }
+    } else if (n.geometry.path) {
+      n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
+      local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+    }
   }
   n.bounds = world_bounds(local_bounds, n.world);
 }

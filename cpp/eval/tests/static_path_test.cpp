@@ -14,6 +14,7 @@
 
 #include "../src/scene_impl.h"
 #include "palladion/ir/hash.h"
+#include "hand_glyphs.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -240,6 +241,35 @@ TEST(StaticPath, ExpressionPaths) {
   const double low[1] = {0.25}, high[1] = {0.75};
   same_as_reference("expr-paths-low", *built, low);
   same_as_reference("expr-paths-high", *built, high);
+}
+
+TEST(StaticPath, ACreateOnAGlyphAndAPath) {
+  // Trimmed resources (C3 AD8), drawn by hash only where every step is at the whole range: a
+  // Create (TrimEnd 0 to 1 under Manim's smooth) on a path and, lagged, on each glyph of an
+  // equation; an Uncreate from a frame's start (its first step at exactly [0, 1]); a static
+  // partial trim; and a path placed by a box read of a revealing glyph.
+  Package s;
+  Spans span{s, {}};
+  const auto h = three_items(s, true);
+  const std::uint32_t rate = manim_smooth(s.b, s.b.param(0)).id;
+  const auto p = s.path(0, unit_square());
+  s.base(p, P::StrokeWidth, constant({0.05}));
+  s.tween(p, P::TrimEnd, span(2, 12), constant({0}), constant({1}), S::ClipMode::Absolute, 0, rate);
+  for (std::int64_t k = 0; k < 3; ++k)
+    s.tween(h.glyphs[std::size_t(k)], P::TrimEnd, span(4 + 3 * k, 8), constant({0}), constant({1}),
+            S::ClipMode::Absolute, 0, rate);
+  const auto gone = s.path(0, unit_square());
+  s.tween(gone, P::TrimEnd, span(20, 6), constant({1}), constant({0}));
+  const auto partial = s.path(0, unit_square());
+  s.base(partial, P::TrimStart, constant({0.2}));
+  s.base(partial, P::TrimEnd, constant({0.6}));
+  const auto follower = s.path(0, unit_square());
+  s.base(follower, P::Translation,
+         expr({read(s, h.glyphs[1], C::PointsBox, 3).id, s.b.constant(1).id, s.b.constant(0).id}));
+  span.finish(30);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  same_as_reference("trimmed-resources", *built);
 }
 
 TEST(StaticPath, ThreeDContentAndAnInWorldCard) {

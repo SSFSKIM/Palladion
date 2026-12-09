@@ -16,9 +16,11 @@
 // - 2D draws, in paint order (siblings by z_index, ties in node order; a node before
 //   its children): a fill when its alpha is above zero, then a stroke when its width
 //   and alpha are. A stroke draw holds NonZero whatever the path's rule; a fill keeps
-//   the path's. A path resource of the package (a Path2D's, or typeset outlines) goes
-//   out as PathGeometry, by its hash; a path evaluated for the frame (a curve) inline,
-//   its verbs kept.
+//   the path's. A path resource of the package (a Path2D's, a Glyph's outline, or typeset
+//   outlines) goes out as PathGeometry, by its hash; a path evaluated for the frame (a curve,
+//   or a resource trimmed or dashed) inline, its verbs kept. A resource under path operations
+//   goes out by its hash only when they are the identity at every shutter step of the frame
+//   (path_ops.h draws_as_source), else inline at every step, cut or not.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
@@ -123,6 +125,11 @@ class Realizer {
       const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
+    // A resource under path operations goes out by its hash only when every step draws it so.
+    for (std::uint32_t i : e.ops_on_resources)
+      if (std::any_of(scenes_.begin(), scenes_.end(),
+                      [&](const EvaluatedScene& sc) { return sc.nodes[i].geometry.kind == NodeGeometry::Kind::Path; }))
+        inline_.push_back(i);
   }
 
   /// The curves a draw of run() read while they were incomplete: (node, Flicks).
@@ -171,16 +178,20 @@ class Realizer {
     }
   }
 
-  /// The node's geometry as a snapshot union, or nothing when it has none to draw.
-  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n) const {
+  /// Node i's geometry as a snapshot union, or nothing when it has none to draw.
+  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i) const {
     S::Geometry2DUnion u;
+    const EvaluatedPath* path = n.geometry.kind == NodeGeometry::Kind::Path ? n.geometry.path.get() : nullptr;
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
-      S::PathGeometryT g;
-      g.path = std::make_unique<S::Hash256>(hash256(n.geometry.resource));
-      u.Set(std::move(g));
-      return u;
+      if (!std::binary_search(inline_.begin(), inline_.end(), i)) {
+        S::PathGeometryT g;
+        g.path = std::make_unique<S::Hash256>(hash256(n.geometry.resource));
+        u.Set(std::move(g));
+        return u;
+      }
+      path = prep(i).ops_source.get();  // another step of the frame draws it cut: inline here too
     }
-    if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
+    if (!path) return std::nullopt;
     // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
     // cannot hold, as with a non-finite one, is left out and ends the run; the next
     // segment starts a new one where the pen is: at the left-out segment's end when
@@ -195,7 +206,7 @@ class Realizer {
     // the closed subpath stays one run with its one break where the segment was: a fill
     // closes each run, and two would fill a region the path does not bound.
     S::InlinePathT g;
-    const EvaluatedPath& p = *n.geometry.path;
+    const EvaluatedPath& p = *path;
     bool open = false;
     bool run_is_sub = false;  // the open run starts at `sub`
     bool dropped = false;     // a segment of the current subpath was left out
@@ -317,7 +328,7 @@ class Realizer {
       unresolved_.emplace_back(i, time);
       return;
     }
-    const auto geom = geometry(n);
+    const auto geom = geometry(n, i);
     if (!geom) return;
     const std::array<double, 6> a = affine2(transform);
     float m[6];
@@ -567,6 +578,7 @@ class Realizer {
   std::vector<EvaluatedScene> scenes_;
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
+  std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
 };
 
 std::atomic<bool> g_static_path{true};
