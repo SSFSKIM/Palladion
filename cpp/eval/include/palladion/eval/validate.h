@@ -80,8 +80,8 @@ std::vector<std::string> baked_sink_fields();
 // C3's schema members (C3 AD6-AD9) reach the engine milestone by milestone; until a
 // member is evaluated, the validation stage refuses every use of it by
 // SCHEMA_MEMBER_UNIMPLEMENTED, naming it, so a package that uses one never renders
-// wrong. validate_expressions refuses V1's members that way. V2's members (trim, dash
-// and warps; morphs; glyph nodes) are evaluated: it calls their checks (check_path_ops,
+// wrong. V1's members are all evaluated now, and so are V2's (trim, dash and warps;
+// morphs; glyph nodes): validate_expressions calls V2's checks (check_path_ops,
 // check_morphs, check_glyph_nodes in their own headers).
 
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.

@@ -36,6 +36,16 @@ bool is_closed(const Spline& spline) {
   return allclose(p0[0], p1[0]) && allclose(p0[1], p1[1]);
 }
 
+std::optional<std::uint32_t> manim_dash_count(const Spline& spline, double dash_length, double ratio) {
+  const auto p0 = spline.first_point(), p1 = spline.last_point();
+  const double dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+  const double chord = std::sqrt(dx * dx + dy * dy);
+  const double count = std::ceil((chord / dash_length) * ratio);
+  if (count > double(kMaxDashes)) return std::nullopt;
+  if (!(count >= 2)) return 2;  // below two, or not a number
+  return std::uint32_t(count);
+}
+
 std::vector<Dash> manim_dashes(const Spline& spline, const ArcLengths* lengths, const ManimDash& d) {
   std::vector<Dash> out;
   const std::uint32_t n = d.count;

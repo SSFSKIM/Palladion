@@ -4,6 +4,7 @@ and `dash_offset`, so what is checked here is what the goldens cannot see."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import palladion.geometry as G
@@ -131,3 +132,53 @@ def test_a_role_key_never_takes_a_key_kept_from_the_source() -> None:
     m = G.DashedVMobject(src, key="d")
     keys = [x.key for x in m.get_family()[1:]]
     assert len(keys) == len(set(keys)) == 2 and "d.tip" in keys and m.tip.key == "d.tip2"
+
+
+def test_a_dash_length_on_the_node_counts_the_dashes_from_the_chord_as_the_engine_does() -> None:
+    line = G.DashedLine((0, 0, 0), (3, 0, 0))
+    line.node.dash = Dash(dash_length=0.5)  # count 15 is not read: max(2, ceil(3 / 0.5 * 0.5)) = 3
+    assert len(line.get_dash_pieces()) == 3
+    line.node.dash = Dash(dash_length=0.5, ratio=0.0)  # below two
+    assert len(line.get_dash_pieces()) == 2
+    line.node.dash = Dash(dash_length=2.0**-40)  # past the engine's limit: none drawn
+    assert line.get_dash_pieces() == []
+
+
+def test_a_dashed_line_whose_ends_vary_gives_the_engine_its_dash_length() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    line = G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0), dash_length=0.4, dashed_ratio=0.6)
+    assert (line.node.dash.dash_length, line.node.dash.ratio) == (0.4, 0.6)
+    assert G.DashedLine((0, 0, 0), (3, 0, 0), dash_length=0.4).node.dash.dash_length == 0.0  # built as before
+    with pytest.raises(DiagnosticError, match="points vary") as e:
+        line.get_dash_pieces()
+    assert e.value.code == "TIME_VARYING_READ" and e.value.file == __file__
+    with pytest.raises(ValueError, match="above 0"):
+        G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0), dash_length=0.0)
+
+
+def test_the_count_reads_the_ends_of_the_path_the_engine_is_given() -> None:
+    from palladion.core import Path
+
+    # Ends within the closing tolerance: the path is emitted closed, so its chord is 0 (two dashes).
+    near = G.DashedLine((0, 0, 0), (8e-7, 0, 0))
+    near.node.dash = Dash(dash_length=1e-7)
+    assert isinstance(near.node, Path) and len(near.get_dash_pieces()) == 2
+    # A trailing start with no curve is not emitted: the count is the line's.
+    line = G.DashedLine((0, 0, 0), (3, 0, 0))
+    line.start_new_path((10, 0, 0))
+    line.node.dash = Dash(dash_length=0.5)
+    assert len(line.get_dash_pieces()) == 3
+
+
+def test_the_dash_proportions_are_those_the_pieces_are_cut_at() -> None:
+    from palladion.mobject import manim_math as mm
+
+    circle = G.DashedVMobject(G.Circle(), num_dashes=7, dash_offset=0.6)
+    spans = circle.get_dash_proportions()
+    assert len(spans) == 7 and any(a > b for a, b in spans)  # one runs across the start
+    line = G.DashedLine((0, 0, 0), (3, 1, 0))
+    pts = np.asarray(line.points)
+    for (a, b), piece in zip(line.get_dash_proportions(), line.get_dash_pieces(), strict=True):
+        np.testing.assert_allclose(piece[0], mm.bezier(pts[:4])(a), atol=1e-12)
+        np.testing.assert_allclose(piece[-1], mm.bezier(pts[:4])(b), atol=1e-12)

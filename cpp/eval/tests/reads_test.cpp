@@ -139,6 +139,26 @@ TEST(Reads, PaintThatReadsAChildsPlaceIsNoCycle) {
   EXPECT_DOUBLE_EQ(sc.nodes[child].opacity, 0.25);  // the child inherits it
 }
 
+TEST(Reads, AStrokeScaleThatReadsAChildsPlaceIsTakenBeforeThePaint) {
+  // A group's stroke scale from its child's world x: the group's paint waits for the
+  // value, which waits for the child's transform, so the child inherits the value.
+  Package s;
+  const auto g = s.group();
+  const auto child = s.path(g, unit_square());
+  s.base(child, P::Translation, constant({0.25, 0, 0}));
+  s.base(child, P::StrokeWidth, constant({0.5}));
+  s.t().root = s.frames(10);
+  s.base(g, P::StrokeScale, expr({read(s, child, C::World, 12).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_EQ(sc.nodes[g].stroke_scale, 0.25);
+  EXPECT_EQ(sc.nodes[child].stroke_scale, 0.25);
+  EXPECT_EQ(stroke_width(sc.nodes[child]), 0.125);
+}
+
 TEST(Reads, AStrokeWidthFromItsOwnBoxIsNoCycle) {
   // A path's stroke width from its own points box: its points do not use its width.
   Package s;
@@ -208,6 +228,45 @@ TEST(Reads, BothBindingTimesCarryThroughReads) {
   EXPECT_TRUE(facts[world.id].has_time);
   EXPECT_FALSE(facts[fixed.id].has_time);
   EXPECT_FALSE(plain[tracked.id].has_time);
+}
+
+TEST(Reads, AWorldOrBoxReadUnderATravelVariesWithTime) {
+  // A plain group (no container) holds `sq`, which has a child; a travel places `sq`.
+  // Reads of its world, its child's world and the group's points box vary with time;
+  // without the travel none does.
+  for (const bool travels : {true, false}) {
+    Package u;
+    const auto g = u.group();
+    const auto sq = u.path(g, unit_square());
+    const auto child = u.path(sq, unit_square());
+    u.t().root = u.frames(10);
+    const E world = read(u, sq, C::World, 12);
+    const E under = read(u, child, C::World, 12);
+    const E box = read(u, g, C::PointsBox, 3);
+    u.base(u.group(), P::Opacity, expr({(world + under + box).id}));
+    u.pkg->baked = std::make_unique<S::BakedT>();
+    if (travels) {
+      auto row = std::make_unique<S::LayoutTravelT>();
+      row->node = sq;
+      row->start = 2;
+      row->end = 8;
+      row->until = 8;
+      row->from = std::make_unique<S::Vec2>(0, 0);
+      row->to = std::make_unique<S::Vec2>(1, 0);
+      u.pkg->baked->layout_travel.push_back(std::move(row));
+    }
+    const S::ScenePackage& pkg = u.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, 0, err);
+    ASSERT_FALSE(plain.empty()) << err;
+    ir::Diagnostics d;
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    EXPECT_EQ((*through)[world.id].has_time, travels);
+    EXPECT_EQ((*through)[under.id].has_time, travels);
+    EXPECT_EQ((*through)[box.id].has_time, travels);
+  }
 }
 
 TEST(Reads, WorldAndBoxReadsSeeTheAncestorsLayoutOrigin) {

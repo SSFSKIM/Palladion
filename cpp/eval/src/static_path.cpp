@@ -84,6 +84,14 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
         };
         if (pose(span.t0) != pose(span.t1)) return true;
       }
+      if (!p.travels.empty()) {  // a travel moves the node over every frame of its [start, until)
+        if (span.all()) return true;
+        const std::int64_t f0 = e.grid.frame_at(span.t0), f1 = e.grid.frame_at(span.t1);
+        // The first travel that ends after f0 (sorted and disjoint: their ends ascend too).
+        auto tr = std::upper_bound(p.travels.begin(), p.travels.end(), f0,
+                                   [](std::int64_t f, const NodePrep::Travel& x) { return f < x.until; });
+        if (tr != p.travels.end() && tr->start <= f1) return true;
+      }
       return false;
     }
     case Kind::Paint:
@@ -118,8 +126,9 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       v.paint = out;
       return out;
     case Kind::Geometry:
-      // Path operations read the node's properties (path_ops.h): all of them, then.
-      return out || v.transform || (p.ops.any ? v.properties != 0 : v.any(kGeometryProps));
+      // Path operations read TrimStart, TrimEnd and DashOffset (path_ops.h apply_path_ops,
+      // draws_as_source), all in kGeometryProps.
+      return out || v.transform || v.any(kGeometryProps);
   }
   return true;
 }

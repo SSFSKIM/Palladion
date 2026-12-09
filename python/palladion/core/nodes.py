@@ -459,12 +459,16 @@ TRIM_MODES = {"proportion": fb.TrimMode.Proportion, "arc_length": fb.TrimMode.Ar
 class Dash:
     """A dash pattern (package.fbs Dash): with `pattern` empty, Manim's
     DashedVMobject (`count` dashes, `ratio` of each period dashed, equal arc lengths
-    when `equal_lengths`); else on and off lengths in turn, in local units."""
+    when `equal_lengths`); else on and off lengths in turn, in local units. With
+    `pattern` empty and `dash_length` > 0, Manim's DashedLine: the count is taken
+    again at each instant from the distance between the path's first and last points,
+    max(2, ceil(distance / dash_length * ratio)), and `count` is not read."""
 
     count: int = 15
     ratio: float = 0.5
     equal_lengths: bool = True
     pattern: tuple[float, ...] = ()
+    dash_length: float = 0.0
 
     def __post_init__(self):
         # Held as a tuple, so a Dash is immutable whatever sequence was given and a

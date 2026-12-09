@@ -42,6 +42,14 @@ struct Dash {
 // within numpy.allclose(first, last, atol=1e-6).
 bool is_closed(const Spline& spline);
 
+// Manim's DashedLine count (Line.get_length and DashedLine._calculate_num_dashes):
+// max(2, ceil((L / dash_length) * ratio)) in float64, in that order, L the chord from the path's
+// first point to its last (Spline::first_point and last_point: of an arced line too, and 0 for
+// a path that closes), sqrt(dx·dx + dy·dy). Total: a count that is not a number (a ratio of 0
+// against a quotient that overflowed) is 2, as one below 2 is. A count above 2^20, the limit of
+// manim_dashes, is none: compared as a float64, before any conversion.
+std::optional<std::uint32_t> manim_dash_count(const Spline& spline, double dash_length, double ratio);
+
 // The dashes of a spline with at least one curve. `lengths` is read with equal_lengths (Manim)
 // and always for a general pattern. A non-finite offset is 0. Throws std::invalid_argument for a
 // non-finite ratio or a negative or non-finite length, std::length_error past 2^20 dashes.

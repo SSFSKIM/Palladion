@@ -276,7 +276,6 @@ def one(member: str) -> Scene:
 
 
 @pytest.mark.parametrize("member,named", [
-    ("stroke_scale", "stroke_scale"),
     ("Glyph", "Glyph"), ("glyph_warp", "Glyph"),  # a warp is evaluated; the glyph it maps waits for its binding
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
@@ -288,8 +287,8 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start", "join",
-                                    "ExprPath", "WarpClip", "Morph"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "stroke_scale", "ProgressClip", "dash", "trim_start",
+                                    "join", "ExprPath", "WarpClip", "Morph"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
@@ -454,3 +453,23 @@ def test_an_expression_path_whose_verbs_and_points_disagree_is_refused_in_python
         assert list(ExprPath(one, [(0, 0)]).verbs) == [V.MoveTo]
     with pytest.raises(ValueError, match="PathVerb values"):
         ExprPath(True, [(0, 0)])
+
+
+def test_a_stroke_scale_multiplies_the_stroke_width_of_its_subtree(tmp_path: FsPath) -> None:
+    def make(width: float, *scales: float) -> Scene:
+        s = Scene(fps=30)
+        s.timeline = s.beat(0.1)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = width
+        inner = Group(a)
+        outer = Group(inner)
+        for node, scale in zip((outer, inner), scales):
+            node.stroke_scale = scale
+        s.add(outer)
+        return s
+
+    plain = keys_of(tmp_path, make(1.5), "plain")
+    # Its keys are those of the width the scales' product gives, and a scale of 1 is no scale.
+    assert keys_of(tmp_path, make(0.25, 2.0, 3.0), "scaled") == plain
+    assert keys_of(tmp_path, make(1.5, 1.0, 1.0), "ones") == plain
+    assert set(keys_of(tmp_path, make(1.5, 2.0), "outer")).isdisjoint(plain)

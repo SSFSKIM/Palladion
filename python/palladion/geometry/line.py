@@ -19,7 +19,8 @@ drawn about the first line's start, finite (an arc that may be a whole circle), 
 dot at that point where the mark's centre gives it no direction. Refused: a line met at a mobject's
 boundary where an end varies (`get_boundary_point` reads numbers), a `buff` on a
 curved line (`path_arc`) where it or the ends vary (its partial curves are as many as
-they decide), and a `DashedLine` whose ends vary (how many dashes it has; `dashed.py`).
+they decide), and a read of the dashes of a `DashedLine` whose ends vary (`dashed.py`):
+such a line is built, and the engine counts its dashes at each instant.
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
-from palladion.expr import Expr
+from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
@@ -36,7 +37,7 @@ from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
 
-from ._params import _refuse, classified, refuse_varying
+from ._params import classified, refuse_varying
 from ._space import angle_of_vector, line_intersection, norm, normalize, pick, turn, unit, varies
 from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject, _choose
 from .dashed import _Dashed
@@ -210,9 +211,11 @@ class DashedLine(_Dashed, Line):
     """A line drawn in dashes of about `dash_length`, `dashed_ratio` of it dashed: Manim's
     count, `max(2, ceil(length / dash_length · dashed_ratio))`, the length being the chord
     from its first point to its last, which Manim takes anew each time the line is built
-    (so a line redrawn between moving points recounts). The
-    engine draws the dashes (`dashed.py`); the reads Manim answers from its first and last
-    submobject (a dash, or a tip added later) are Manim's."""
+    (so a line redrawn between moving points recounts). A line whose ends are numbers
+    takes the count when it is built; one whose ends vary gives the engine its dash length
+    (`Dash.dash_length`), and the engine takes the count at each instant by the same rule.
+    The engine draws the dashes (`dashed.py`); the reads Manim answers from its first and
+    last submobject (a dash, or a tip added later) are Manim's."""
 
     @classified(
         structural={"dash_length": "the dash length the engine counts the dashes by",
@@ -224,18 +227,22 @@ class DashedLine(_Dashed, Line):
         self.dash_length = dash_length
         self.dashed_ratio = dashed_ratio
         super().__init__(*args, **kwargs)
-        self._set_dash(self._calculate_num_dashes(), dashed_ratio, 0.0, True)
+        length = self.get_length()
+        if varies(length):
+            # Ends that vary: the engine counts the dashes at each instant from the chord of
+            # the path before any trim (so `Create` does not recount), given the dash length.
+            if not (np.isfinite(float(dash_length)) and float(dash_length) > 0):
+                raise ValueError(f"DashedLine's dash_length is {dash_length}: a line whose ends vary is counted "
+                                 "by a dash length above 0")
+            self.node.dash = Dash(count=2, ratio=float(dashed_ratio), equal_lengths=True,
+                                  dash_length=float(dash_length))  # `count` is unread with a dash length
+            self.node.dash_offset = 0.0
+        else:
+            self._set_dash(self._calculate_num_dashes(), dashed_ratio, 0.0, True)
 
     def _calculate_num_dashes(self) -> int:
-        length = self.get_length()
-        if isinstance(length, Expr) and (length.has_time or length.has_runtime_input or length.has_param
-                                         or length.has_loop):
-            # Ends that vary: the engine recounts each instant from the chord of the path
-            # before any trim (so `Create` does not recount), given `Dash.dash_length`
-            # (approved, id 4; not with a pattern). Until the field is on this base the
-            # count is refused; then this is where it is emitted.
-            _refuse(type(self).__name__, "length", "how many dashes it has", length)
-        return max(2, int(np.ceil((float(length) / self.dash_length) * self.dashed_ratio)))
+        """Manim's count of a line whose ends are numbers."""
+        return max(2, int(np.ceil((float(self.get_length()) / self.dash_length) * self.dashed_ratio)))
 
     def _first(self):
         """Manim's first submobject: its first dash (None with no dashes)."""

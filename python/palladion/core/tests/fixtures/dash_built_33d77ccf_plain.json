@@ -1,0 +1,385 @@
+{
+ "_type": "ScenePackage",
+ "frame_rate": {
+  "num": 30,
+  "den": 1
+ },
+ "composition": {
+  "_type": "Composition",
+  "nodes": [
+   {
+    "_type": "Node",
+    "id": 12764539333181761511,
+    "parent": -1,
+    "type_name": "Scene",
+    "kind": {
+     "type": "Group",
+     "value": {
+      "_type": "Group"
+     }
+    },
+    "embedding": 0,
+    "domain": 0,
+    "provenance": {
+     "_type": "Provenance",
+     "file": "dash_fixture.py",
+     "line": 1
+    }
+   },
+   {
+    "_type": "Node",
+    "id": 12246574467319737068,
+    "parent": 0,
+    "key": "g",
+    "type_name": "Group",
+    "kind": {
+     "type": "Group",
+     "value": {
+      "_type": "Group"
+     }
+    },
+    "embedding": 0,
+    "domain": 0,
+    "provenance": {
+     "_type": "Provenance",
+     "file": "dash_fixture.py",
+     "line": 1
+    }
+   },
+   {
+    "_type": "Node",
+    "id": 4696075401529095481,
+    "parent": 1,
+    "key": "line",
+    "type_name": "Path",
+    "kind": {
+     "type": "Path2D",
+     "value": {
+      "_type": "Path2D",
+      "source": {
+       "type": "PathResource",
+       "value": {
+        "_type": "PathResource",
+        "data": {
+         "index": 0
+        }
+       }
+      },
+      "fill_rule": 0,
+      "join": 0,
+      "cap": 0,
+      "miter_limit": "f64:4010000000000000",
+      "trim_mode": 0
+     }
+    },
+    "embedding": 0,
+    "domain": 0,
+    "properties": [
+     {
+      "_type": "Property",
+      "id": 26,
+      "value": {
+       "type": "Constant",
+       "value": {
+        "_type": "Constant",
+        "values": [
+         "f64:3fe8000000000000"
+        ]
+       }
+      }
+     }
+    ],
+    "provenance": {
+     "_type": "Provenance",
+     "file": "dash_fixture.py",
+     "line": 1
+    }
+   },
+   {
+    "_type": "Node",
+    "id": 1900136350138126318,
+    "parent": 1,
+    "key": "ring",
+    "type_name": "Path",
+    "kind": {
+     "type": "Path2D",
+     "value": {
+      "_type": "Path2D",
+      "source": {
+       "type": "PathResource",
+       "value": {
+        "_type": "PathResource",
+        "data": {
+         "index": 1
+        }
+       }
+      },
+      "fill_rule": 0,
+      "join": 0,
+      "cap": 0,
+      "miter_limit": "f64:4010000000000000",
+      "trim_mode": 0
+     }
+    },
+    "embedding": 0,
+    "domain": 0,
+    "provenance": {
+     "_type": "Provenance",
+     "file": "dash_fixture.py",
+     "line": 1
+    }
+   }
+  ],
+  "expr": {
+   "_type": "ExprGraph"
+  },
+  "tracks": [
+   {
+    "_type": "Track",
+    "node": 2,
+    "property": 27,
+    "clips": [
+     {
+      "_type": "Clip",
+      "interval": 0,
+      "mode": 0,
+      "blend": 0,
+      "content": {
+       "type": "Tween",
+       "value": {
+        "_type": "Tween",
+        "from": {
+         "type": "FromCurrent",
+         "value": {
+          "_type": "FromCurrent"
+         }
+        },
+        "to": {
+         "type": "Constant",
+         "value": {
+          "_type": "Constant",
+          "values": [
+           "f64:3ff0000000000000"
+          ]
+         }
+        },
+        "rate": 4294967295
+       }
+      },
+      "provenance": {
+       "_type": "Provenance",
+       "file": "dash_fixture.py",
+       "line": 1
+      },
+      "release": false
+     }
+    ]
+   }
+  ],
+  "timing": {
+   "_type": "Timing",
+   "intervals": [
+    {
+     "_type": "Interval",
+     "min": 705600000,
+     "preferred": 705600000,
+     "max": 705600000,
+     "weight": "f64:3ff0000000000000",
+     "group": 0,
+     "node": -1,
+     "provenance": {
+      "_type": "Provenance",
+      "file": "dash_fixture.py",
+      "line": 1
+     }
+    },
+    {
+     "_type": "Interval",
+     "min": 0,
+     "preferred": 0,
+     "max": 9223372036854775807,
+     "weight": "f64:0000000000000000",
+     "group": 1,
+     "children": [
+      0
+     ],
+     "node": -1,
+     "provenance": {
+      "_type": "Provenance",
+      "file": "dash_fixture.py",
+      "line": 1
+     }
+    }
+   ],
+   "root": 1
+  },
+  "background": {
+   "x": "f64:0000000000000000",
+   "y": "f64:0000000000000000",
+   "z": "f64:0000000000000000"
+  },
+  "frame_size": {
+   "x": "f64:402c71c71c71c71c",
+   "y": "f64:4020000000000000"
+  }
+ },
+ "resources": [
+  {
+   "_type": "ResourceEntry",
+   "hash": {
+    "bytes": [
+     153,
+     57,
+     190,
+     224,
+     40,
+     168,
+     1,
+     143,
+     2,
+     139,
+     20,
+     243,
+     38,
+     62,
+     187,
+     191,
+     122,
+     3,
+     179,
+     151,
+     97,
+     119,
+     68,
+     31,
+     145,
+     70,
+     118,
+     135,
+     80,
+     78,
+     232,
+     203
+    ]
+   },
+   "size": 72
+  },
+  {
+   "_type": "ResourceEntry",
+   "hash": {
+    "bytes": [
+     182,
+     89,
+     114,
+     119,
+     233,
+     171,
+     218,
+     195,
+     152,
+     239,
+     109,
+     114,
+     225,
+     205,
+     43,
+     169,
+     183,
+     203,
+     36,
+     33,
+     103,
+     23,
+     208,
+     227,
+     85,
+     20,
+     71,
+     243,
+     21,
+     68,
+     105,
+     153
+    ]
+   },
+   "size": 112
+  }
+ ],
+ "entities": [
+  {
+   "_type": "Entity",
+   "node": 0,
+   "node_id": 0,
+   "sub_element": -1
+  },
+  {
+   "_type": "Entity",
+   "node": 0,
+   "node_id": 12764539333181761511,
+   "sub_element": -1,
+   "provenance": {
+    "_type": "Provenance",
+    "file": "dash_fixture.py",
+    "line": 1
+   }
+  },
+  {
+   "_type": "Entity",
+   "node": 1,
+   "node_id": 12246574467319737068,
+   "sub_element": -1,
+   "provenance": {
+    "_type": "Provenance",
+    "file": "dash_fixture.py",
+    "line": 1
+   }
+  },
+  {
+   "_type": "Entity",
+   "node": 2,
+   "node_id": 4696075401529095481,
+   "sub_element": -1,
+   "provenance": {
+    "_type": "Provenance",
+    "file": "dash_fixture.py",
+    "line": 1
+   }
+  },
+  {
+   "_type": "Entity",
+   "node": 3,
+   "node_id": 1900136350138126318,
+   "sub_element": -1,
+   "provenance": {
+    "_type": "Provenance",
+    "file": "dash_fixture.py",
+    "line": 1
+   }
+  }
+ ],
+ "baked": {
+  "_type": "Baked",
+  "solved": [
+   {
+    "start": 0,
+    "end": 30
+   },
+   {
+    "start": 0,
+    "end": 30
+   }
+  ],
+  "resolved_from": [
+   {
+    "_type": "ResolvedFrom",
+    "track": 0,
+    "clip": 0,
+    "predecessor": -1
+   }
+  ]
+ },
+ "build_info": {
+  "_type": "BuildInfo",
+  "sdk": "palladion-sdk/0"
+ }
+}

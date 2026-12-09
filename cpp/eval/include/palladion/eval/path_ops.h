@@ -14,11 +14,20 @@
 
 namespace palladion::eval {
 
-/// The validation stage: a trim mode and a dash pattern's numbers. A WarpClip's shape, and
+/// The validation stage: a trim mode and a dash's numbers (a pattern's lengths, Manim's ratio
+/// and count, and a dash length: not negative, finite, and not beside a pattern). A WarpClip's shape, and
 /// that its node has control points of its own, is check_tracks' (tracks.h).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// What a Path2D and its node declare of trim and dash, read once.
+/// What a node's kind declares of its path operations: a Path2D's trim mode and dash, read from
+/// it (the Path2D overload of prepare_path_ops); a Glyph's outline is trimmed by proportion of
+/// curves and has no dash (C3 AD8, package.fbs TrimStart).
+struct PathOpsSpec {
+  curve::TrimMode mode = curve::TrimMode::Proportion;
+  const schema::Dash* dash = nullptr;
+};
+
+/// What a node declares of trim and dash, read once.
 struct PathOpsPrep {
   /// False when the path is drawn as its source: no dash, and TrimStart and TrimEnd neither
   /// set nor tracked (`tracked` covers TrimStart, TrimEnd and DashOffset).
@@ -27,20 +36,33 @@ struct PathOpsPrep {
   bool dash = false;
   bool manim = true;  // Manim's DashedVMobject, else the general pattern
   curve::ManimDash manim_dash;
+  /// Above 0, Manim's DashedLine: `manim_dash.count` is not read, and the count is taken anew
+  /// from each source path (curve::manim_dash_count).
+  double dash_length = 0;
   std::vector<double> pattern;
   /// The last path drawn, kept for a source and values that repeat (a static or held trim).
   struct Cache;
   std::shared_ptr<Cache> cache;
 };
+bool prepare_path_ops(const PathOpsSpec& spec, const schema::Node& node, bool tracked, PathOpsPrep& out,
+                      const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
+/// A Path2D's: its dash checked (PACKAGE_INVALID), then the spec of its trim mode and dash.
 bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
+/// Whether `node` draws as its source at this instant: no path operation, or no dash and a range
+/// [TrimStart, TrimEnd] with TrimStart <= 0 and TrimEnd >= 1 (a NaN end is never that).
+/// apply_path_ops then returns the source itself, and a path resource is drawn by its hash.
+bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node);
 /// The path to draw, from `source` (local units, verbs kept) and `node`'s TrimStart,
 /// TrimEnd and DashOffset; empty verbs draw nothing, and an empty range (reversed or NaN) or a
-/// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused at build; a general pattern
-/// that would make more than 2^20 dashes on the frame's path gives a path marked incomplete,
-/// which no snapshot draws.
+/// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused
+/// at build. With a dash length the count is the source's (its chord before the trim, so a
+/// reveal does not recount), and one above 2^20 draws no dash: empty verbs, as complete as the
+/// source, so the frame is drawn; that holds for a path with no curve too, whose moves are
+/// otherwise left as they are. A general pattern that would make more than 2^20 dashes on
+/// the frame's path gives a path marked incomplete, which no snapshot draws.
 /// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
-/// recognizes it by identity on the next step.
+/// recognizes it by identity on the next step. Where draws_as_source holds, `source` itself.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& source,
                                                     const EvaluatedNode& node);

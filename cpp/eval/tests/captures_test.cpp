@@ -4,7 +4,8 @@
 // clip's start, captured before activation; steps that capture one another refused;
 // a shard starting late in a chain of captured clips; end values that agree between
 // evaluation, preparation and a spring; released clips (Clip.release), absent from
-// their ends; the states of an instant before activation (evaluate_in).
+// their ends; a clip's once-per-clip values asked (clip_memo); the states of an
+// instant before activation (evaluate_in).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -1037,6 +1038,145 @@ void release(Package& s, std::uint32_t node, P property, std::uint32_t clip) {
   s.track(node, property).clips[clip]->release = true;
 }
 
+TEST(Captures, AClipsOnceValuesAreWhatAFrameStateGives) {
+  // A tracker tweened (0, 0) -> (4, 0) over frames 0 to 10. `b` moves from where it is
+  // to the tracker's x over 10 to 20 (a from_current() tween that reads: its start and
+  // end are memos), then is released over 20 to 30 (its end reads too: a memo no frame needs). `c`'s opacity follows the
+  // tracker's x captured at frame 5.
+  Package s;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto t = s.add(std::move(k), 0, "Tracker");
+  const auto first = s.frames(10), second = s.frames(10), third = s.frames(10), lead = s.frames(5),
+             held = s.frames(10);
+  s.t().root = s.par({s.seq({first, second, third}), s.seq({lead, held})});
+  s.base(t, P::Value, constant({0, 0}));
+  s.tween(t, P::Value, first, constant({0, 0}), constant({4, 0}));
+  const auto b = s.group();
+  s.base(b, P::Translation, constant({1, 2, 0}));
+  s.tween(b, P::Translation, second, from_current(),
+          expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.tween(b, P::Translation, third, constant({0, 0, 0}),
+          expr({read(s, t, C::Property, 1, P::Value).id, s.b.constant(1).id, s.b.constant(0).id}));
+  release(s, b, P::Translation, 1);
+  const auto c = s.path(0, unit_square());
+  progress(s, c, P::Opacity, held, {captured(s, t, C::Property, 0, P::Value) * 0.25});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t f = s.frame;
+  ir::Diagnostics none;  // nothing is refused here
+  // Composition.tracks: the tracker's (0), b's (1), c's (2).
+  auto state = [&](std::int64_t at, InstantState st, std::uint32_t node, P p) {
+    ir::Diagnostics d;
+    const EvaluatedScene sc = e->evaluate_in(at, st, d);
+    EXPECT_TRUE(d.items().empty()) << messages(d);
+    const auto& v = sc.nodes[node][p];
+    return std::vector<double>(v.begin(), v.begin() + (p == P::Translation ? 3 : 2));
+  };
+  const auto start = e->clip_memo({Memo::Kind::Start, 1, 0}, none);
+  ASSERT_TRUE(start);
+  EXPECT_EQ(start->values, state(10 * f, InstantState::StepsApplied, b, P::Translation));
+  EXPECT_EQ(start->values, (std::vector<double>{1, 2, 0}));
+  const auto end = e->clip_memo({Memo::Kind::End, 1, 0}, none);
+  ASSERT_TRUE(end);
+  EXPECT_EQ(end->values, state(20 * f, InstantState::LeftLimit, b, P::Translation));
+  EXPECT_EQ(end->values, (std::vector<double>{4, 0, 0}));
+  const auto tracker_end = e->clip_memo({Memo::Kind::End, 0, 0}, none);
+  ASSERT_TRUE(tracker_end);
+  EXPECT_EQ(tracker_end->values, state(10 * f, InstantState::LeftLimit, t, P::Value));
+  const auto capture = e->clip_memo({Memo::Kind::Capture, 2, 0}, none);
+  ASSERT_TRUE(capture);
+  EXPECT_EQ(capture->values, (std::vector<double>{state(5 * f, InstantState::StepsApplied, t, P::Value)[0]}));
+  EXPECT_EQ(capture->values, (std::vector<double>{2}));
+  EXPECT_EQ(capture->geometry, nullptr);
+  // The frame uses the same value: c's opacity is the captured x / 4.
+  EXPECT_EQ(e->evaluate(8 * f).nodes[c][P::Opacity][0], 0.5);
+  // What no frame state needs, nothing: a released clip's end, a start of a clip that
+  // does not start from the current value, a capture of a clip that captures nothing,
+  // and what does not exist.
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 1}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Start, 0, 0}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Capture, 1, 0}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 3, 0}, none));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 2}, none));
+  EXPECT_TRUE(none.items().empty()) << messages(none);
+}
+
+TEST(Captures, AStepAClipRunningAcrossItHidesIsNeededByNoFrame) {
+  // b's opacity tweens 0 -> 1 over frames 0 to 10; a step at 5, inside it, sets it to
+  // the tracker's x; another at 12, after it, to twice that. The tween runs across the
+  // first in every state of frame 5 and outranks it once ended: no frame needs that
+  // step's end. The second holds from 12.
+  Package s;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto t = s.add(std::move(k), 0, "Tracker");
+  const auto tween = s.frames(10), early = s.elastic(0), late = s.elastic(0);
+  s.t().root = s.par({tween, s.seq({s.frames(5), early}), s.seq({s.frames(12), late}), s.frames(20)});
+  s.base(t, P::Value, constant({3, 0}));
+  const auto b = s.group();
+  s.tween(b, P::Opacity, tween, constant({0}), constant({1}));
+  const E x = read(s, t, C::Property, 0, P::Value);
+  s.tween(b, P::Opacity, early, constant({0}), expr({x.id}));
+  s.tween(b, P::Opacity, late, constant({0}), expr({(x * 2.0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics none;
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 0, 1}, none));
+  const auto held = e->clip_memo({Memo::Kind::End, 0, 2}, none);
+  ASSERT_TRUE(held);
+  EXPECT_EQ(held->values, (std::vector<double>{6}));
+  EXPECT_EQ(e->evaluate(15 * s.frame).nodes[b][P::Opacity][0], 6);
+  EXPECT_TRUE(e->clip_memo({Memo::Kind::End, 0, 0}, none));  // the tween's end holds from 10 to 12
+  EXPECT_TRUE(none.items().empty()) << messages(none);
+}
+
+TEST(Captures, AStepARunningClipHidesIsNeededOnceItsReleaseExposesIt) {
+  // b's opacity tweens 0 -> 1 over frames 0 to 10, released; a step at 5 sets it to
+  // the tracker's x. At 10 the tween leaves without holding its end, and the step,
+  // the latest writer, holds. With a second step at 7, that one holds at 10 instead,
+  // and no frame needs the first's end.
+  for (const bool second : {false, true}) {
+    Package s;
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto t = s.add(std::move(k), 0, "Tracker");
+    const auto tween = s.frames(10), early = s.elastic(0), later = s.elastic(0);
+    s.t().root = s.par({tween, s.seq({s.frames(5), early}), s.seq({s.frames(7), later}), s.frames(20)});
+    s.base(t, P::Value, constant({3, 0}));
+    const auto b = s.group();
+    s.tween(b, P::Opacity, tween, constant({0}), constant({1}));
+    release(s, b, P::Opacity, 0);
+    const E x = read(s, t, C::Property, 0, P::Value);
+    s.tween(b, P::Opacity, early, constant({0}), expr({x.id}));
+    if (second) s.tween(b, P::Opacity, later, constant({0}), expr({(x * 2.0).id}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    ir::Diagnostics none;
+    const auto step = e->clip_memo({Memo::Kind::End, 0, 1}, none);
+    const double shown = e->evaluate(12 * s.frame).nodes[b][P::Opacity][0];
+    if (second) {
+      EXPECT_FALSE(step);
+      EXPECT_EQ(shown, 6);
+      const auto held = e->clip_memo({Memo::Kind::End, 0, 2}, none);
+      ASSERT_TRUE(held);
+      EXPECT_EQ(held->values, (std::vector<double>{6}));
+    } else {
+      ASSERT_TRUE(step);
+      EXPECT_EQ(step->values, (std::vector<double>{3}));
+      EXPECT_EQ(shown, 3);
+    }
+    EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 0, 0}, none));  // released
+    EXPECT_TRUE(none.items().empty()) << messages(none);
+  }
+}
+
 TEST(Release, AnAbsoluteClipReturnsToTheBaseOrTheEarlierHold) {
   for (bool released : {true, false}) {
     // a follows an expression of time; b holds an earlier clip's end. Each moves to 1
@@ -1491,7 +1631,7 @@ bool same_scene(const EvaluatedScene& x, const EvaluatedScene& y) {
   for (std::size_t n = 0; n < x.nodes.size(); ++n) {
     const EvaluatedNode &p = x.nodes[n], &q = y.nodes[n];
     if (p.properties != q.properties || p.world != q.world || p.local != q.local || p.visible != q.visible ||
-        p.opacity != q.opacity)
+        p.opacity != q.opacity || p.stroke_scale != q.stroke_scale)
       return false;
   }
   return true;
