@@ -315,9 +315,9 @@ class Table(KeyedGroup):
 
     def scale(self, scale_factor, **kwargs):
         """Manim's: the buffs scale with the table, so a cell measured later fits it."""
+        super().scale(scale_factor, **kwargs)  # a refused scale leaves the buffs as they were
         self.h_buff *= scale_factor
         self.v_buff *= scale_factor
-        super().scale(scale_factor, **kwargs)
         return self
 
 

@@ -31,6 +31,10 @@ _gspec = importlib.util.spec_from_file_location("v6_golden_boxes", Path(__file__
                                                 "tests" / "golden_boxes.py")
 GB = importlib.util.module_from_spec(_gspec)
 _gspec.loader.exec_module(GB)
+_cspec = importlib.util.spec_from_file_location("v6_tex_conftest", Path(__file__).resolve().parents[2] / "tex" /
+                                                "tests" / "conftest.py")
+TC = importlib.util.module_from_spec(_cspec)  # the tex tests' fake structures, for an equation's glyphs
+_cspec.loader.exec_module(TC)
 
 
 @pytest.fixture(autouse=True)
@@ -102,6 +106,21 @@ def test_add_background_to_entries_refused_by_one_entry_leaves_every_entry_as_it
     with pytest.raises(NotImplementedError):
         kept.add_background_to_entries()
     assert first.background_rectangle is rect and list(first._submobjects) == [rect]
+
+
+def test_a_refused_scale_leaves_the_buffers_as_they_were() -> None:
+    from palladion.theme import ORIGIN, PI
+
+    with using_measure_provider(TC.FakeStructures()):
+        t = MathTable([["O"]])
+        width = t.get_cell((1, 1)).width
+        glyph = t.get_entries()[0][0][0]
+        glyph.rotate(PI / 4, about_point=ORIGIN)
+        with pytest.raises(NotImplementedError, match="not by a quarter turn"):
+            t.scale(2)  # the default pivot reads the turned glyph
+        assert (t.h_buff, t.v_buff) == (1.3, 0.8)
+        glyph.rotate(-PI / 4, about_point=ORIGIN)
+        assert t.get_cell((1, 1)).width == pytest.approx(width, abs=1e-9)
 
 
 def test_a_converter_is_given_the_entry_key_only_when_it_takes_one() -> None:

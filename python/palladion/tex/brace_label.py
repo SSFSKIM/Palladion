@@ -83,8 +83,9 @@ class BraceLabel(KeyedGroup):
             obj = self.get_group_class()(*obj)
         frame = MembersFrame(self.submobjects)
         if frame.scene:
-            self.brace = Brace(obj, self.brace_direction, **kwargs)
-            self.brace.put_at_tip(self.label)
+            brace = Brace(obj, self.brace_direction, **kwargs)
+            brace.put_at_tip(self.label)  # a refused placement keeps the brace it had
+            self.brace = brace
             return self
         brace = Brace(frame.copy_in(obj), self.brace_direction, **kwargs)
         self._put_at_tip(frame, brace, self.label)

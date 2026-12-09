@@ -343,6 +343,23 @@ def test_set_value_after_a_digit_is_turned_keeps_the_edge_of_its_box_corners(fak
     assert d._own_box()[0] == pytest.approx(left, abs=1e-12)
 
 
+def test_a_refused_set_value_leaves_an_issued_list_as_it_was(fake) -> None:
+    """The change of the tree refuses after a selection held beside the number selected
+    in the new value: the list taken from it holds the restored value's members."""
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+
+    d = Integer(12)
+    s = d.select_tex("2")
+    items = s.submobjects
+    d.add(Square())
+    InWorld(d, s).rotate(PI / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):  # the Square, dropped through the turned owner
+        d.set_value(34)
+    assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
+    assert len(items) == 1 and items == [d[1][0]] and len(s) == 1
+
+
 def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:
     from palladion.expr import time
     label = MathTex("x")
@@ -550,5 +567,5 @@ def test_resolved_follows_the_value(fake) -> None:
     s = d.select_tex("2")
     assert len(s) == 1 and s.resolved
     d.set_value(21)
-    assert not s.resolved
-    assert len(s) == 1 and s.resolved
+    assert s.resolved  # set_value selects again at once, so a list taken from it follows
+    assert len(s) == 1 and list(s) == [d[0][0]]

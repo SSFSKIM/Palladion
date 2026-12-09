@@ -311,12 +311,18 @@ class DecimalNumber(SingleStringMathTex):
         except BaseException:
             _restore(saved)
             self._fresh_revision(old, old + 2)
+            self._select_again()  # one that selected in the refused value selects in the restored one
             raise
+        self._select_again()
+        return self
+
+    def _select_again(self) -> None:
+        """Every live selection by a query resolves in the source as it is now, so a list
+        taken from its `submobjects` holds what it selects."""
         for ref in list(self._registry().refs.values()):
             sel = ref()
-            if sel is not None and sel._requery is not None and "_members_view" in sel.__dict__:
-                sel._submobjects  # selects again now, so a list taken from its submobjects follows
-        return self
+            if sel is not None and sel._requery is not None:
+                sel._submobjects
 
     def _fresh_revision(self, old: int, fresh: int) -> None:
         """A revision number is never reused: the restored source takes a fresh one, so a

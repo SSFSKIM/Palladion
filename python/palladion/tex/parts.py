@@ -104,7 +104,7 @@ class TexGlyph(VectorFamily, Mobject):
             return []
         eq = self._equation
         if not self.item.rule:  # a rule's ink box is its outline: its turned corners are its extent
-            refuse_turned(self, frame_of(self).M, f"{type(eq).__name__} {eq.node.source!r}")
+            refuse_turned(self, frame_of(self).M, lambda: f"{type(eq).__name__} {eq.node.source!r}")
         return self._local_groups()
 
     def _has_own_points(self) -> bool:

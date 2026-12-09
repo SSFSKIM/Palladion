@@ -150,6 +150,18 @@ def test_add_background_to_entries_refused_by_one_entry_leaves_every_entry_as_it
     assert not hasattr(a, "background_rectangle") and not hasattr(b, "background_rectangle")
 
 
+def test_a_refused_shift_brace_keeps_the_brace_it_had(fake) -> None:
+    from palladion.theme import ORIGIN, PI
+
+    s = Square()
+    b = BraceLabel(s, "O")
+    brace = b.brace
+    b.label[0][0].rotate(PI / 4, about_point=ORIGIN)
+    with pytest.raises(NotImplementedError, match="not by a quarter turn"):
+        b.shift_brace(s.copy().shift(3 * RIGHT))
+    assert b.brace is brace and b.brace in b.submobjects
+
+
 def test_each_replaced_label_has_its_own_key(boxes) -> None:
     b = BraceLabel(Square(), "x", key="B")
     first = b.label
