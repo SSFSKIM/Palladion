@@ -492,15 +492,19 @@ class _Joined:
 in_control = False  # whether `run` has started in this process: the exit hook stands aside
 
 
-def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
+def exit_on_diagnostic(error: Exception, scenes: list) -> NoReturn:
     """Ends a scene script that raised `error` at module level, before it called `run`, as
-    `run` ends a build with that diagnostic (called by the exit hook `import palladion`
-    installs, which decides that it applies). `<out>` is run's, from the same command line;
-    `requests.json` is written first, for the scenes made so far (`_Joined`); then the
-    diagnostic and `report.json`. The status is the unbound one for a speech length read
-    before its speech was materialized, else the error one; a manifest the project cannot
-    have, or a `--blob-root` that would bind the speech differently, is run's usage status.
-    Does not return."""
+    `run` ends a build that met it (called by the exit hook `import palladion` installs, which
+    decides that it applies). `error` is a diagnostic, or a typeset node's refused measurement
+    (`TypesetMeasureError`). `<out>` is run's, from the same command line; `requests.json` is
+    written first, for the scenes made so far (`_Joined`); then the error and `report.json`.
+    A diagnostic's status is the unbound one for a speech length read before its speech was
+    materialized, else the error one; a refused measurement's is `_measure_failed`'s, as at the
+    hand-over (the daemon's status for a daemon that could not be started, reached or read).
+    A manifest the project cannot have, or a `--blob-root` that would bind the speech
+    differently, is run's usage status. Does not return."""
+    from palladion.mobject.typeset import TypesetMeasureError
+
     try:
         flags, script_path, out = _invocation(None, None)
     except SystemExit as e:  # a usage error, reported: run stops there too, before writing anything
@@ -508,18 +512,25 @@ def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
         _exit(e.code)
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(_size(flags.size))})
-    status = EXIT_UNBOUND if error.code == "UNMATERIALIZED_SPEECH_DURATION" else EXIT_ERROR
+    measured = isinstance(error, TypesetMeasureError)
+    unbound = not measured and error.code == "UNMATERIALIZED_SPEECH_DURATION"
+    status = EXIT_UNBOUND if unbound else EXIT_ERROR
+    refused = False  # the manifest refused: run's usage status, whatever the error
     out.mkdir(parents=True, exist_ok=True)
     joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
     try:
         _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False)
     except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
-        status = e.status
+        status, refused = e.status, True
     except _materializer_error() as e:
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["requests_error"] = str(e)
-        status = EXIT_USAGE
-    _report_diagnostic(runner, error)
+        status, refused = EXIT_USAGE, True
+    if measured:
+        classified = _measure_failed(runner, error)
+        status = status if refused else classified
+    else:
+        _report_diagnostic(runner, error)
     _finish(runner, status)
     _exit(status)
 

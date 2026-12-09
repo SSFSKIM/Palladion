@@ -4,9 +4,10 @@ Importable from the source tree with no build step: tools/env puts `python/` and
 `python/palladion_materializer/src` on PYTHONPATH.
 
 Importing the package installs an exit hook (`sys.excepthook`, in front of the one already
-there). It ends a scene script that raised a diagnostic at module level, before it reached
-`palladion.run`, as the run ends a build with that diagnostic: `requests.json` first, then the
-diagnostic at its `file:line` and the run's exit status (`palladion.runner.exit_on_diagnostic`).
+there). It ends a scene script that raised a diagnostic, or a typeset node's refused
+measurement, at module level, before it reached `palladion.run`, as the run ends a build that
+met it: `requests.json` first, then the error at its `file:line` and the run's exit status
+(`palladion.runner.exit_on_diagnostic`).
 Every other exception, and any exception of a process whose `__main__` is not the script
 `sys.argv[0]` names, holds no live scene, or is already inside `run`, goes to the earlier hook unchanged.
 """
@@ -62,13 +63,14 @@ def _escaped_main(tb) -> bool:
 def _install_exit_hook() -> None:
     from palladion.core import scene as _core
     from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.typeset import TypesetMeasureError
     from palladion.timeline import scene as _timeline
 
     previous = _sys.excepthook
 
     def excepthook(kind, error, tb):
         runner = _sys.modules.get("palladion.runner")
-        if isinstance(error, DiagnosticError) and not getattr(runner, "in_control", False):
+        if isinstance(error, (DiagnosticError, TypesetMeasureError)) and not getattr(runner, "in_control", False):
             # The scenes still alive, each registered at the end of its __init__.
             scenes = [*_timeline.scenes(), *_core.scenes()]
             if scenes and _escaped_main(tb):
