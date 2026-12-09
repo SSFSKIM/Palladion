@@ -106,6 +106,25 @@ def using_measure_provider(provider: MeasureProvider):
 _CONTAINERS = (fb.NodeKind.FlexContainer, fb.NodeKind.GridContainer)
 
 
+def refuse_turned(handle, M: np.ndarray, what: str) -> None:
+    """Refuses a read of the extent of ink given as an upright box, mapped by `M` in
+    `handle`'s frame (a typeset's whole ink, or one glyph's). Manim reduces the glyphs'
+    outline points; the provider gives the upright ink box. Its corners give the
+    glyphs' extremes along each scene axis exactly when each axis reads one of the
+    box's two axes (a quarter turn, a flip, a turn about an axis in its plane), and not
+    after any other turn, where a corner sticks out past every glyph: such a read is
+    refused, not answered with the corners. `what` names the thing in the message (a
+    typeset: its class and source)."""
+    A = scene_linear(handle)
+    C = (M if A is None else A @ M)[:, :2]
+    tol = 1e-12 * float(np.max(np.abs(C)))
+    if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
+        raise NotImplementedError(
+            f"{what} is turned, not by a quarter turn, so its extent is that of its glyphs' outlines, which the "
+            "measure provider does not give yet (only the upright ink box): place and measure it before turning "
+            "it, and turn it about an explicit about_point")
+
+
 class Typeset(VectorFamily, Mobject):
     """The base of `MathTex` and `Text` while each is one node (until V2's glyph nodes)."""
 
@@ -229,19 +248,7 @@ class Typeset(VectorFamily, Mobject):
         return f.map_groups([(corners, (None, None, None))])
 
     def _refuse_turned(self, M: np.ndarray) -> None:
-        """Manim reduces the glyphs' outline points; the provider gives the upright ink
-        box. Its corners give the glyphs' extremes along each scene axis exactly when
-        each axis reads one of the box's two axes (a quarter turn, a flip, a turn about
-        an axis in its plane), and not after any other turn, where a corner sticks out
-        past every glyph: such a read is refused, not answered with the corners."""
-        A = scene_linear(self)
-        C = (M if A is None else A @ M)[:, :2]
-        tol = 1e-12 * float(np.max(np.abs(C)))
-        if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
-            raise NotImplementedError(
-                f"{type(self).__name__} {self.node.source!r} is turned, not by a quarter turn, so its extent is "
-                "that of its glyphs' outlines, which the measure provider does not give yet (only the upright "
-                "ink box): place and measure it before turning it, and turn it about an explicit about_point")
+        refuse_turned(self, M, f"{type(self).__name__} {self.node.source!r}")
 
     def _shift_own(self, v) -> None:
         self._edit(np.identity(3), None, v)
@@ -313,4 +320,4 @@ class Typeset(VectorFamily, Mobject):
 
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",
-           "using_measure_provider", "Typeset"]
+           "using_measure_provider", "Typeset", "refuse_turned"]
