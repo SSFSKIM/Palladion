@@ -207,6 +207,9 @@ public:
     };
     int tableRead(bool ran, Settling settling = Settling::Confirmed);
     bool tableDeclared = false;  // the last tableRead declared the table's uses
+    // Metal: the compute stage's settlings of the table still kept (GroupBase::tableSettle), and whether it is synced.
+    size_t tablePending() const { return table.tableSettle[2].size(); }
+    bool tableSynced() const { return table.tableSynced & kStageCompute; }
     int idleNativeCopySource();  // an empty native pass declaring the colour texture a copy source
     int clearOther();            // a render pass that clears the other colour texture and draws nothing
     int copyColor(int b);        // the colour texture copied into buffer b
@@ -1580,30 +1583,48 @@ TEST(SyncTables, AMetalTableSettledByASubmissionNotYetSucceededIsDeclaredAgain) 
         }
 }
 
-TEST(SyncTables, APipelineAheadOfTheOutcomesConfirmsTheFirstSuccess) {
-    // Metal: compute writes the table's buffer; then submission after submission reads it through the table, the host
-    // seeing each complete (and succeed) `lag` submissions behind. The first `lag` readers declare the table (no
-    // settling is known to have succeeded); once the first settling is, no later reader declares it again, though the
-    // latest are still pending then. A lag beyond the pending settlings kept (eight) included: the oldest is kept.
-    for (const auto [readers, lag] : {std::pair{6, 2}, std::pair{12, 10}}) {
-        Recording r(kMetal, 0);
-        r.begin(false);
-        r.computeWrite(1);
-        r.submit();
-        std::vector<int> events;  // the readers' submissions
-        std::vector<bool> declared, want;
-        for (int k = 0; k < readers; ++k) {
-            if (k >= lag) r.observe(events[k - lag]);
+TEST(SyncTables, APipelineAheadOfTheOutcomesConfirmsTheFirstSuccessToArrive) {
+    // Metal: compute writes the table's buffer; then reader after reader, each in a submission of its own, reads it
+    // through the table, the host seeing each submission's outcome `lag` submissions behind; some of the first `lag`
+    // readers' submissions fail. The rule, at every lag from 1 to 24 and every failure pattern:
+    // - the stage is synced exactly when the first reader whose submission succeeded has its outcome seen (it is the
+    //   first success to arrive), so a reader declares the table until then and never after;
+    // - it is never synced on a failed submission (a failure seen first changes nothing);
+    // - the settlings kept are never more than the submissions whose outcome is not yet seen, the one being recorded
+    //   included (lag);
+    // - the checker finds every read ordered and made visible.
+    for (int lag = 1; lag <= 24; ++lag) {
+        const int mid = lag / 2, last = lag - 1;
+        std::vector<std::set<int>> patterns = {{}, {0}, {mid}, {last}, {0, mid, last}};
+        std::set<int> half, all;
+        for (int j = 0; j < lag; ++j) (j <= mid ? half : all).insert(j), all.insert(j);
+        patterns.push_back(half);  // the oldest ones, past any fixed number of them kept
+        patterns.push_back(all);   // every one in flight when the first outcome arrives
+        for (const std::set<int>& fails : patterns) {
+            int first = 0;  // the first reader whose submission succeeds
+            while (fails.count(first)) ++first;
+            const int readers = 2 * lag + 3;
+            std::string where = "lag " + std::to_string(lag) + ", failing";
+            for (int j : fails) where += " " + std::to_string(j);
+            Recording r(kMetal, 0);
             r.begin(false);
-            r.tableRead(true);
-            declared.push_back(r.tableDeclared);
-            want.push_back(k < lag);
+            r.computeWrite(1);
             r.submit();
-            events.push_back(int(r.recorded().events.size()) - 1);
+            std::vector<int> events;  // the readers' submissions
+            for (int k = 0; k < readers; ++k) {
+                if (k >= lag) r.observe(events[k - lag]);  // readers up to k - lag have their outcome seen
+                r.begin(false);
+                r.tableRead(true);
+                const bool confirmed = k >= first + lag;
+                ASSERT_EQ(r.tableDeclared, !confirmed) << where << ", reader " << k;
+                ASSERT_EQ(r.tableSynced(), confirmed) << where << ", reader " << k;
+                ASSERT_LE(r.tablePending(), size_t(lag)) << where << ", reader " << k;
+                r.submit(fails.count(k) != 0);
+                events.push_back(int(r.recorded().events.size()) - 1);
+            }
+            const std::vector<sc::Violation> v = sc::check(r.recorded());
+            ASSERT_TRUE(v.empty()) << where << ": " << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
         }
-        EXPECT_EQ(declared, want) << "outcomes " << lag << " behind";
-        const std::vector<sc::Violation> v = sc::check(r.recorded());
-        EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
     }
 }
 

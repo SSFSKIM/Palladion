@@ -369,8 +369,9 @@ struct TableSettle {
 // What is known of a submitted serial's outcome, without waiting.
 enum class SettleOutcome : uint8_t { Pending, Succeeded, Failed };
 // Each stage of `groups`' tables with a settling submission known to have succeeded becomes synced; the settlings
-// known to have failed are dropped. Every settling submitted and still pending is kept (a few, bounded), so a
-// pipeline that records ahead of the outcomes confirms the first success as soon as it is known.
+// known to have failed are dropped. Every settling submitted and still pending is kept (as many as the submissions in
+// flight that settled the table), so a pipeline that records ahead of the outcomes confirms the first success as soon
+// as it is known.
 void confirmTables(std::span<BindGroup* const>, const std::function<SettleOutcome(SubmitSerial)>& outcome);
 // The dependency that settles the tables for the `shaderStages` not yet covered in `cmd` (created when one is
 // needed), and marks those stages settled in it. After appendGroupUses with the same `cmd`, once the pass is admitted.
