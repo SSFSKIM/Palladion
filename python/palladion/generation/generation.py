@@ -132,9 +132,11 @@ class _Generated:
 
         spec = self.request["spec"]
         model = caps.DEFAULT[(spec["provider"], spec["model"])]
-        # The declared output size of the wanted tier, as C6's plate states it: never the
-        # delivered media's, so nothing moves when an asset binds or a final replaces a draft.
-        self.size = caps.output_size(model, spec, caps.effective_rendition(model, self.request, self.request["tier"]))
+        # The final rendition's declared output size, whatever the tier: a draft is the same
+        # request rendered smaller, scaled to it, so nothing moves when an asset binds, when a
+        # final replaces a bound draft, or when the author switches tier. Never the delivered
+        # media's size.
+        self.size = caps.output_size(model, spec, caps.effective_rendition(model, self.request, "final"))
         entry, self.malformed = read_lock_entry(self.scene, self.asset_id, self.request["kind"])
         if self.malformed is not None:
             self.status, self.entry = _Malformed(self.malformed), None
@@ -176,8 +178,8 @@ class _Generated:
 class GeneratedImage(_Generated):
     """A generated image declared by `Scene.image`: a handle, not a drawn node.
 
-    Carries `.request`, `.status` (C6's binding status), `.bound`, `.size` (the declared
-    output size, always), `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's
+    Carries `.request`, `.status` (C6's binding status), `.bound`, `.size` (the final
+    rendition's declared output size, whatever the tier and whether or not bound), `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's
     placeholder) when not."""
 
     def __init__(self, scene, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,

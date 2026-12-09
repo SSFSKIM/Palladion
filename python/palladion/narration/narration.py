@@ -195,7 +195,11 @@ def read_lock_entry(scene, asset_id: str, kind: str | None = None):
             raise
         return None, named(f"{e.where}: {e.message}" if e.where else e.message)  # the field the validator names
     if kind is not None and entry is not None and entry["kind"] != kind:
-        return None, named(f"a {entry['kind']} entry where the scene declares a {kind} request")
+        def an(word: str) -> str:
+            return f"{'an' if word[:1] in 'aeiou' else 'a'} {word}"
+
+        return None, named(f"the id holds {an(entry['kind'])} entry and the script declares {an(kind)} request: "
+                           "remove the entry or declare the request under another id")
     return entry, None
 
 

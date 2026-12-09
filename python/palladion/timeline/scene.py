@@ -333,6 +333,8 @@ class Scene:
         not stop the build. `references` are images of this scene or blob ids
         ("sha256:..."), each a `reference` input. `quality` (low, medium or high) is the
         final rendition's; the draft's is C6's. C6's validator refuses a request at this line.
+        `.size` is the final rendition's declared size at either tier, so nothing moves when
+        the author switches tier or an asset binds.
 
         The spec written is the request's identity, so the rule that writes it is frozen:
         changing it later marks every asset bound under it stale. `aspect` is always written,
@@ -358,8 +360,9 @@ class Scene:
         C6's placeholder plate and does not stop the build. `references` are images or blob
         ids (`reference` inputs), `reference_video` a video of this scene or a blob id; C6's
         validator checks the combination at this line. `resolution` ("720p" or "1080p") is
-        the final rendition's. First- and last-frame conditioning (`first=`, `last=`) come
-        with the frame descriptor.
+        the final rendition's; `.size` is that final size at either tier, so nothing moves
+        when the author switches tier or an asset binds. First- and last-frame conditioning
+        (`first=`, `last=`) come with the frame descriptor.
 
         The spec written is the request's identity, so the rule that writes it is frozen:
         changing it later marks every asset bound under it stale. `aspect` and `audio` are

@@ -214,7 +214,7 @@ def test_requests_are_every_kind_in_declaration_order_and_ids_are_unique_across_
 
 
 # -- binding ----------------------------------------------------------------------------------
-def test_an_unbound_asset_carries_its_plate_and_its_declared_size(scene, store) -> None:
+def test_an_unbound_asset_carries_its_plate_and_the_final_declared_size(scene, store) -> None:
     img = scene.image("gen/sky", "a nebula", model=IMAGE_MODEL)
     vid = scene.video("gen/clip", "push in", duration_s=5)
     final = scene.video("gen/final", "push in", duration_s=5, tier="final")
@@ -222,8 +222,9 @@ def test_an_unbound_asset_carries_its_plate_and_its_declared_size(scene, store) 
         assert h.status.status == "PLACEHOLDER" and not h.bound
         assert h.entry is None and h.blob is None and h.media is None
         assert h.plate == plate(h.request, store) and store.has(h.plate.blob)
-        assert h.size == h.plate.size
-    assert img.size == (1536, 864) and vid.size == (854, 480) and final.size == (1920, 1080)
+        assert h.size == plate({**h.request, "tier": "final"}, store).size  # the final's, at either tier
+    assert img.size == (1536, 864) and vid.size == (1920, 1080) and final.size == (1920, 1080)
+    assert vid.plate.size == (854, 480)  # the draft plate is the draft's; layout reads .size
     assert vid.plate.duration_flicks == 5 * FLICKS
     scene.to_wire()  # an unbound image or video does not stop the build
     assert scene.unbound == []
@@ -341,6 +342,8 @@ def test_a_malformed_entry_is_refused_at_the_hand_over(scene, store, tmp_path, t
         scene.to_wire()
     assert e.value.code == "LOCK_INVALID" and "scene.lock/assets/gen/sky.json" in str(e.value)
     assert str(tmp_path) not in str(e.value)
+    if "speech" in str(e.value):
+        assert "holds a speech entry and the script declares an image request" in str(e.value)
 
 
 # -- the video's leaf -----------------------------------------------------------------------
