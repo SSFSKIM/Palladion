@@ -28,6 +28,7 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
+from ._warp import bind, zero
 from .movement_warp import Homotopy, traced
 
 
@@ -56,9 +57,13 @@ class SmoothedVectorizedHomotopy(Homotopy):
     _smooth_handles = True
 
 
-def _wave(t, wave_func, ripples: int):
+def _wave(t, wave, ripples: int):
     """Manim's `ApplyWave.wave` (indication.py) of an expression `t`: its branches on the
-    phase as a choice, operation for operation."""
+    phase as a choice, operation for operation. `wave` is the traced `wave_func` (of param
+    0), bound at each argument: the author's function runs once."""
+    def wave_func(u):
+        return bind((wave,), {0: u})[0]
+
     t = 1 - t
     phases = ripples * 2
     phase = X.floor(t * phases)
@@ -72,10 +77,34 @@ def _wave(t, wave_func, ripples: int):
     return X.where((t >= 1) | (t <= 0), 0.0, value)
 
 
+def _unit(direction, what: str) -> tuple:
+    """Manim's `normalize(direction)` in the plane: numbers as numpy computes them, else
+    expressions (a zero direction nudges nothing); a z that is not 0 is refused."""
+    d = list(np.asarray(direction, dtype=object).reshape(-1))
+    if len(d) != 3:
+        raise ValueError(f"{what}: direction is a vector of 3 numbers, not {direction!r}")
+    if not zero(d[2]):
+        raise NotImplementedError(f"{what}: a direction out of the plane ({direction!r}) moves z; a node's warp maps "
+                                  "the two coordinates of its plane")
+    if not any(isinstance(c, X.Expr) for c in d):
+        v = np.asarray(d, dtype=float)
+        norm = np.linalg.norm(v)
+        u = v / norm if norm > 0 else np.zeros(3)
+        return float(u[0]), float(u[1])
+    norm = X.sqrt(d[0] * d[0] + d[1] * d[1])
+    return X.where(norm > 0, d[0] / norm, 0.0), X.where(norm > 0, d[1] / norm, 0.0)
+
+
 class ApplyWave(Homotopy):
     """Sends a wave through `mobject` along `direction`, distorting it on the way: each
     point is nudged by up to `amplitude`, over `time_width` of the subject's width, in
-    `ripples` ripples shaped by `wave_func`."""
+    `ripples` ripples shaped by `wave_func`.
+
+    A difference from Manim: the subject's left and right are read when the animation
+    starts, where Manim reads them in the constructor (`indication.py:412`). A script
+    constructs it just before its play, so the two agree unless the subject moves between
+    the two instants (an `ApplyWave` built before a `Succession` whose earlier member moves
+    it)."""
 
     def __init__(self, mobject, direction=(0.0, 1.0, 0.0), amplitude: float = 0.2, wave_func=smooth,
                  time_width: float = 1, ripples: int = 1, run_time: float = 2, *, rate_func=smooth,
@@ -86,18 +115,13 @@ class ApplyWave(Homotopy):
         ManimAnimation.__init__(self, mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                                 reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                                 suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
-        d = np.asarray(direction, dtype=float).reshape(-1)
-        if d.shape != (3,):
-            raise ValueError(f"{what}: direction is a vector of 3 numbers, not {direction!r}")
-        norm = np.linalg.norm(d)  # Manim's normalize: a zero direction nudges nothing
-        self.vect = amplitude * (d / norm if norm > 0 else np.zeros(3))
-        if self.vect[2] != 0:
-            raise NotImplementedError(f"{what}: a direction out of the plane ({tuple(d)}) moves z; a node's warp maps "
-                                      "the two coordinates of its plane")
+        ux, uy = _unit(direction, what)
+        self.vect = (amplitude * ux, amplitude * uy, 0.0)
         if isinstance(ripples, bool) or not isinstance(ripples, (int, np.integer)) or ripples < 1:
-            raise ValueError(f"{what}: ripples is a whole number of at least 1, not {ripples!r}")
+            raise ValueError(f"{what}: ripples is a whole number of at least 1 (the wave's phases are a choice "
+                             f"among them), not {ripples!r}")
         try:
-            X.lift(wave_func(X.param(0)))
+            self._wave = X.lift(wave_func(X.param(0)))
         except Exception as e:
             raise TypeError(f"{what}: its wave_func cannot be traced into the warp's map, so it is refused rather "
                             f"than sampled: {str(e).rstrip('.')}. A rate function of palladion.rate traces") from e
@@ -115,7 +139,7 @@ class ApplyWave(Homotopy):
             lower = upper - tw
             relative_x = (x - x_min) / (x_max - x_min)
             wave_phase = (relative_x - lower) / (upper - lower)
-            w = _wave(wave_phase, self.wave_func, self.ripples)
+            w = _wave(wave_phase, self._wave, self.ripples)
             return (x + w * vect[0], y + w * vect[1], z)
 
         return homotopy
@@ -125,7 +149,7 @@ class ApplyWave(Homotopy):
 
         start = at_start(self.mobject)  # the width as it stands when the animation starts
         self.homotopy = self._homotopy((start.get_left()[0], start.get_right()[0]))
-        self._map = traced(self.homotopy, type(self).__name__)[:2]
+        self._map = traced(self.homotopy, type(self).__name__)
         return super()._set_up()
 
 

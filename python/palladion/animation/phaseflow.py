@@ -24,7 +24,11 @@ continuously, so the shutter steps inside a frame see the motion.
   build constant, Manim's frame count. An elastic length is refused at the author's line,
   one that is not whole frames at the compile.
 - **A function that cannot be traced** is refused with the tracer's reason (its form would
-  be a stepped bake of the points, AD13); one that moves z is refused.
+  be a stepped bake of the points, AD13); one that moves z is refused, and one that reads
+  z reads the point's depth as the clip starts (`_warp.py`).
+- **Handles**: a member that smooths after applying functions has its handles smoothed
+  after the map (the warp's `smooth_handles`), which equals Manim's smoothing after every
+  step, as a smoothing reads only the anchors; a handle factor other than 0.01 is refused.
 - Manim's `suspend_mobject_updating=False` and `rate_func=linear` are the defaults; the
   rate function is applied to the play's progress as Manim's `interpolate_mobject` applies
   it, so `lag_ratio` and `reverse_rate_function` change nothing, as there.
@@ -41,18 +45,18 @@ from palladion.core.timing import FLICKS_PER_SECOND
 from palladion.rate import linear
 
 from ._base import ManimAnimation
-from .movement_warp import _bind
-from .pointwise import _zero
+from ._warp import Z, bind, depth, keeps_z, member_smooths, reads
 
 _X, _Y = X.param(0), X.param(1)
 
 
 def _traced_flow(function, what: str) -> tuple:
-    """`function` of a point `[x, y, 0]` as the velocity's two expressions of params 0 and 1."""
+    """`function` of a point `[x, y, z]` as the velocity's two expressions of params 0, 1
+    and the depth 3."""
     if not callable(function):
         raise TypeError(f"{what}: the function maps a point to a velocity, not {type(function).__name__}")
     try:
-        out = function(np.array([_X, _Y, 0.0], dtype=object))
+        out = function(np.array([_X, _Y, Z], dtype=object))
         out = [X.lift(o) for o in np.asarray(out, dtype=object).reshape(-1)]
     except Exception as e:  # what the tracer met: its own reason, kept as the cause
         raise TypeError(f"{what}: its function cannot be traced into the warp's map, so it is refused rather than "
@@ -61,9 +65,7 @@ def _traced_flow(function, what: str) -> tuple:
                         "argument (a branch as np.where) traces") from e
     if len(out) != 3:
         raise ValueError(f"{what}: the function gives a velocity of 3 coordinates, got {len(out)}")
-    if not _zero(out[2]):
-        raise NotImplementedError(f"{what}: its velocity moves z ({out[2]!r} at z = 0); a node's warp maps the two "
-                                  "coordinates of its plane: keep z")
+    keeps_z(out[2], what, "its velocity")
     return out[0], out[1]
 
 
@@ -86,7 +88,8 @@ class PhaseFlow(ManimAnimation):
         self._velocity = _traced_flow(function, what)
 
     def _set_up(self):
-        return [m.node for m in self.mobject.family_members_with_points()]
+        what = type(self).__name__
+        return [(m.node, member_smooths(m, what)) for m in self.mobject.family_members_with_points()]
 
     def _steps(self, compiler) -> int:
         """Manim's frame count for this run at the scene's frame rate, refused unless the
@@ -99,19 +102,23 @@ class PhaseFlow(ManimAnimation):
                              f"{fps} fps; Manim's steps are its frames: give a run time of whole frames")
         return n
 
-    def _map(self, n: int, step: float):
-        """The flow's map at the clip's progress (params 0 progress, 1 x, 2 y): the loop."""
+    def _map(self, n: int, step: float, node=None):
+        """The flow's map of `node` at the clip's progress (params 0 progress, 1 x, 2 y): the
+        loop, the velocity reading the depth of the point captured at the clip's start."""
         rt, vt, rate = self.run_time, self.virtual_time, self.rate_func
         vx, vy = self._velocity
+        deep = reads((vx, vy), 3)
 
         def alpha(k):  # Manim's progress at frame k: t_k / run_time, 1 at the end
             return X.where(k >= n, 1.0, (k * step) / rt)
 
         def fn(p, x, y):
+            z = {3: depth(node, x, y)} if deep else {}
+
             def body(k, x, y):
                 a0, a1 = alpha(k), alpha(k + 1)
                 dt = vt * (rate(X.minimum(X.maximum(p, a0), a1)) - rate(a0))
-                ux, uy = _bind((vx, vy), {0: x, 1: y})
+                ux, uy = bind((vx, vy), {0: x, 1: y, **z})
                 return x + dt * ux, y + dt * uy
 
             return X.loop(n, (x, y), body)
@@ -120,9 +127,9 @@ class PhaseFlow(ManimAnimation):
 
     def _write_clips(self, compiler, interval) -> None:
         n = self._steps(compiler)
-        fn = self._map(n, 1 / float(Fraction(FLICKS_PER_SECOND, compiler.core.frame)))
-        for node in self._ready():
-            compiler.warp(node, fn, during=interval)
+        step = 1 / float(Fraction(FLICKS_PER_SECOND, compiler.core.frame))
+        for node, smooth in self._ready():
+            compiler.warp(node, self._map(n, step, node), during=interval, smooth_handles=smooth)
 
 
 __all__ = ["PhaseFlow"]

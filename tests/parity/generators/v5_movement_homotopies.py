@@ -31,6 +31,8 @@ CIRCLE = [["new", "s", "Circle", {"radius": 1.0}], ["do", "s", "shift", [[-0.5, 
 GROUP = [["new", "a", "Square", {"side_length": 1.0}], ["do", "a", "shift", [[-1.5, 0.5, 0.0]]],
          ["new", "b", "Circle", {"radius": 0.75}], ["do", "b", "shift", [[1.0, -0.5, 0.0]]],
          ["new", "s", "VGroup", "$a", "$b"]]
+# A square with a corner at the origin.
+ORIGIN = [["new", "s", "Square", {"side_length": 1.0}], ["do", "s", "shift", [[0.5, 0.5, 0.0]]]]
 # Two subpaths in one member: smoothing keeps them apart.
 TWO = [["new", "s", "VMobject"], ["do", "s", "set_points_as_corners", [[[-1.5, 0.0, 0.0], [-0.5, 0.75, 0.0],
                                                                          [0.0, -0.25, 0.0], [-1.5, 0.0, 0.0]]]],
@@ -61,6 +63,9 @@ CASES = [
          "homotopy_swirl", {"run_time": 1, "lag_ratio": 0.5}),
     case("SmoothedVectorizedHomotopy: two subpaths, one closed, smoothed apart", 30, TWO,
          "SmoothedVectorizedHomotopy", "homotopy_bend", ONE),
+    # An anchor at the origin: a real power of 0, its exponent 0 at t = 0 (1) and positive after (0).
+    case("ComplexHomotopy: z^t with an anchor at the origin", 30, ORIGIN, "ComplexHomotopy", "fn_power", ONE),
+    case("ComplexHomotopy: z^(1+t) with an anchor at the origin", 30, ORIGIN, "ComplexHomotopy", "fn_rise", ONE),
     # Warps as members of a lagged group: each member's warp spans its own interval.
     dict(name="LaggedStart of two ComplexHomotopy", frames=45, play="f", watch=["s"], add=["s"],
          extra={**homotopies(), **warps()},

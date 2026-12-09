@@ -9,6 +9,9 @@ import pytest
 
 from palladion import (ApplyComplexFunction, ApplyMatrix, ApplyPointwiseFunction, ApplyPointwiseFunctionToCenter,
                        MatrixTransform, Square)
+from palladion import expr as X
+from palladion.animation._warp import bind
+from palladion.animation.pointwise import path_map
 from palladion.rate import smooth
 
 from . import golden
@@ -68,3 +71,50 @@ def test_paths_the_warp_cannot_take_are_refused() -> None:
         ApplyPointwiseFunction(W.bend, Square(), path_arc=1, path_arc_centers=(0, 0, 0))
     with pytest.raises(NotImplementedError, match="leaves the plane"):
         ApplyComplexFunction(W.quarter, Square(), path_arc=1, path_arc_axis=(1, 0, 0))
+
+
+def _value(e, params):
+    return X._evaluate(bind((X.lift(e),), params)[0])
+
+
+@pytest.mark.parametrize("arc", [0.0, 0.005, -0.005, 0.8, -1.2, float(np.pi), 2.5])
+@pytest.mark.parametrize("sign", [1.0, -1.0])
+def test_an_expression_path_arc_takes_manims_branches_as_conditions(arc, sign) -> None:
+    """The straight path under 0.01 and the arc of pi without its centre's offset, as the
+    path of the number does."""
+    image = W.bend(np.array([X.param(0), X.param(1), 0.0], dtype=object))[:2]
+    number, traced = path_map(image, arc, sign), path_map(image, X.param(4), X.param(5))
+    for x, y, a in ((0.3, -0.7, 0.0), (0.3, -0.7, 0.4), (-1.2, 0.5, 1.0)):
+        at = {0: x, 1: y, 2: a}
+        for n, t in zip(number, traced, strict=True):
+            assert _value(t, {**at, 4: arc, 5: sign}) == pytest.approx(_value(n, at), abs=1e-12)
+
+
+def test_numbers_stay_expressions() -> None:
+    """`path_arc`, `about_point` and the arc axis's z are kept as the expressions given."""
+    k, a = X.param(4), X.param(5)
+    s = Square()
+    assert ApplyPointwiseFunction(W.bend, s, path_arc=k).path_arc is k
+    m = ApplyMatrix([[1.0, 0.5], [0.0, 1.0]], s, about_point=(a, 0.25, 0.0))
+    assert m.about_point[0] is a
+    fx = m._image[0]  # (x - a) + 0.5 (y - 0.25) + a
+    assert _value(fx, {0: 1.0, 1: 2.0, 4: 0.0, 5: 3.0}) == pytest.approx(1.0 + 0.5 * 1.75)
+    ApplyPointwiseFunction(W.bend, s, path_arc=1.0, path_arc_axis=(0.0, 0.0, a))
+    ApplyMatrix([[1, 0, 0], [0, 1, 0], [0, 0, 1]], s, about_point=(0.0, 0.0, a))  # z kept about any z
+
+
+def test_what_planarity_reads_is_refused_unless_0_by_its_form() -> None:
+    a = X.param(5)
+    with pytest.raises(NotImplementedError, match="0 by their form"):
+        ApplyPointwiseFunction(W.bend, Square(), path_arc=1.0, path_arc_axis=(a, 0.0, 1.0))
+    with pytest.raises(NotImplementedError, match=r"moves z.*\(0, 0, m\) about a point at z = 0"):
+        ApplyMatrix([[1, 0, 0], [0, 1, 0], [0, 0, 2]], Square(), about_point=(0.0, 0.0, a))
+    with pytest.raises(NotImplementedError, match="moves z"):
+        ApplyMatrix([[1, 0, 0], [0, 1, 0], [a, 0, 1]], Square())
+
+
+def test_the_centre_moves_to_the_functions_point_its_z_included() -> None:
+    """`move_to(function(centre))`: a function that reads or moves z is Manim's move."""
+    s = Square()
+    a = ApplyPointwiseFunctionToCenter(lambda p: np.array([p[0] + 1.0, p[1], p[2] + 0.5]), s)
+    assert [float(v) for v in bind(a._image, {0: 0.0, 1: 0.0, 3: 0.0})] == [1.0, 0.0, 0.5]

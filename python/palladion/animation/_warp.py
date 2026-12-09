@@ -1,0 +1,114 @@
+"""What the warps of this package share (C3 V5, M4; AD8): the depth a traced map reads,
+the check that it keeps z, and each drawn member's handle settings.
+
+- **Depth.** A map is traced with the point's `z` as its own parameter (`Z`, param 3).
+  The engine's warp hands the map a point's two coordinates in the node's embedding; where
+  the map reads `z`, that is the point's depth there as it stood when the clip started:
+  through the node's world transform captured then (`depth`), so a node at a depth, or one
+  turned out of the plane by an earlier clip, is mapped as Manim maps its points.
+- **z kept.** A map whose `z'` is not 0 by its form at `z = 0` moves z, which a node's
+  warp cannot: refused, as the settled ruling has it.
+- **Handles.** Manim's `VMobject.apply_function` pulls each handle to
+  `pre_function_handle_to_anchor_scale_factor` of its distance (0.01), maps it, and pushes
+  it back; where the member's `make_smooth_after_applying_functions` is set it then
+  smooths the handles. The engine carries handles by 0.01 and smooths by the clip's flag:
+  `member_smooths` gives the flag and refuses another factor.
+"""
+
+from __future__ import annotations
+
+from palladion import expr as X
+
+Z = X.param(3)
+
+
+def bind(roots, params: dict) -> tuple:
+    """`roots` with domain parameter `i` replaced by `params[i]`, all at once (a parameter
+    not in `params` stays)."""
+    done: dict[int, X.Expr] = {}
+    stack = [(r, False) for r in roots]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        if e.op == X.Op.Param and e.index in params:
+            done[id(e)] = X.lift(params[e.index])
+        elif not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in e.args if isinstance(a, X.Expr) and id(a) not in done)
+        else:
+            args = tuple(done[id(a)] if isinstance(a, X.Expr) else a for a in e.args)
+            same = len(args) == len(e.args) and all(a is b for a, b in zip(args, e.args, strict=True))
+            done[id(e)] = e if same else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
+    return tuple(done[id(r)] for r in roots)
+
+
+def zero(e) -> bool:
+    """Whether `e` is 0 by its form: a constant 0, a product with one, a sum of them."""
+    if not isinstance(e, X.Expr):
+        return e == 0
+    if e.op == X.Op.Const:
+        return e.value == 0.0
+    if e.op == X.Op.Mul:
+        return zero(e.args[0]) or zero(e.args[1])
+    if e.op in (X.Op.Add, X.Op.Sub):
+        return zero(e.args[0]) and zero(e.args[1])
+    if e.op in (X.Op.Neg, X.Op.Div):
+        return zero(e.args[0])
+    return False
+
+
+def keeps_z(z_out, what: str, kind: str = "its function") -> None:
+    """Refuses `z'` that is not 0 by its form at `z = 0` (it would move z)."""
+    at0 = bind((X.lift(z_out),), {3: 0.0})[0]
+    if not zero(at0):
+        raise NotImplementedError(f"{what}: {kind} moves z (z' = {at0!r} at z = 0); a node's warp maps the two "
+                                  "coordinates of its plane: keep z")
+
+
+def reads(roots, index: int) -> bool:
+    """Whether `roots` read domain parameter `index`."""
+    seen, stack = set(), list(roots)
+    while stack:
+        e = stack.pop()
+        if id(e) in seen or not isinstance(e, X.Expr):
+            continue
+        seen.add(id(e))
+        if e.op == X.Op.Param and e.index == index:
+            return True
+        stack.extend(e.args)
+    return False
+
+
+def depth(node, x, y):
+    """The depth of the point drawn at `(x, y)` of `node`'s embedding when the clip
+    started: its plane through the captured world transform (column-major `e`), `z = e2·u
+    + e6·v + e14` at the plane's coordinates `(u, v)` of `(x, y)`."""
+    e = [node.read_world(i, captured=True) for i in (0, 1, 2, 4, 5, 6, 12, 13, 14)]
+    e0, e1, e2, e4, e5, e6, e12, e13, e14 = e
+    dx, dy = x - e12, y - e13
+    det = e0 * e5 - e4 * e1
+    u, v = (e5 * dx - e4 * dy) / det, (e0 * dy - e1 * dx) / det
+    return e2 * u + e6 * v + e14
+
+
+def point_map(roots, node, x, y, more: dict | None = None) -> tuple:
+    """`roots` (x', y' of params 0, 1, the depth 3 and what `more` binds) at the point
+    `(x, y)` of `node`: the depth bound only where the map reads it."""
+    params = {0: x, 1: y, **(more or {})}
+    if reads(roots, 3):
+        params[3] = depth(node, x, y)
+    return bind(roots, params)
+
+
+def member_smooths(member, what: str) -> bool:
+    """Whether Manim's `apply_function` smooths `member`'s handles after its map; refuses a
+    handle factor the engine does not carry by."""
+    factor = getattr(member, "pre_function_handle_to_anchor_scale_factor", 0.01)
+    if factor != 0.01:
+        raise NotImplementedError(f"{what}: {member!r} pulls its handles to {factor} of their distance before the "
+                                  "map; the warp carries them at Manim's 0.01")
+    return bool(getattr(member, "make_smooth_after_applying_functions", False))
+
+
+__all__ = ["Z", "bind", "depth", "keeps_z", "member_smooths", "point_map", "reads", "zero"]

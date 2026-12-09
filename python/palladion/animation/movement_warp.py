@@ -19,7 +19,11 @@ as Manim does and holds the map at progress 1 after the clip.
   which does not exist yet. A homotopy written with numpy's functions on its arguments,
   a branch as `np.where`, traces.
 - **A function that moves `z`** is refused: a node's warp maps the two coordinates of its
-  plane. Manim passes each point's `z`, which is 0 in the plane, and `z` is traced as 0.
+  plane. Manim passes each point's `z`: here, where the function reads it, the point's
+  depth when the clip starts, through the node's captured world transform (`_warp.py`).
+- **Handles** are Manim's for each member: carried, or smoothed after the map where the
+  member's `make_smooth_after_applying_functions` is set (the warp's `smooth_handles`); a
+  handle factor other than Manim's 0.01 is refused.
 - **`apply_function_kwargs`** are accepted and change nothing, as in the pinned release
   (`VMobject.apply_function` calls `Mobject.apply_function` without them); any other
   key is Manim's `TypeError`.
@@ -34,31 +38,30 @@ from palladion import expr as X
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
+from ._warp import Z, keeps_z, member_smooths, point_map
 
 _APPLY_FUNCTION_KWARGS = ("about_point", "about_edge")
 
 
 def traced(homotopy, what: str):
-    """`homotopy` checked to trace into a plane's map: its three outputs at `(x, y, 0, t)`
-    as expressions, `z'` the constant 0. Raises with the tracer's reason."""
+    """`homotopy` checked to trace into a plane's map: its outputs `(x', y')` at `(x, y,
+    z, t)` as expressions of params 0, 1, 3 and 2, `z'` kept. Raises with the tracer's
+    reason."""
     if not callable(homotopy):
         raise TypeError(f"{what}: the homotopy is a function (x, y, z, t) -> (x', y', z'), not "
                         f"{type(homotopy).__name__}")
     try:
-        out = homotopy(X.param(0), X.param(1), 0.0, X.param(2))
+        out = homotopy(X.param(0), X.param(1), Z, X.param(2))
         out = tuple(X.lift(o) for o in out)
     except Exception as e:  # what the tracer met: its own reason, kept as the cause
         raise TypeError(f"{what}: its homotopy cannot be traced into the warp's map, so it is refused rather than "
-                        f"sampled: {e}. The form for a function that cannot be traced is a stepped bake of the points, "
-                        "which does not exist yet; one written with numpy's functions on its arguments (a branch as "
-                        "np.where) traces") from e
+                        f"sampled: {str(e).rstrip('.')}. The form for a function that cannot be traced is a stepped "
+                        "bake of the points, which does not exist yet; one written with numpy's functions on its "
+                        "arguments (a branch as np.where) traces") from e
     if len(out) != 3:
         raise ValueError(f"{what}: a homotopy gives a point (x', y', z'), got {len(out)} component(s)")
-    z = out[2]
-    if not (z.op == X.Op.Const and z.value == 0.0):
-        raise NotImplementedError(f"{what}: its homotopy moves z (z' = {z!r} at z = 0); a node's warp maps the two "
-                                  "coordinates of its plane: keep z")
-    return out
+    keeps_z(out[2], what, "its homotopy")
+    return out[:2]
 
 
 class Homotopy(ManimAnimation):
@@ -74,7 +77,7 @@ class Homotopy(ManimAnimation):
         super().__init__(mobject, run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio,
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
-        self._map = traced(homotopy, what)[:2]  # of x, y, t: params 0, 1, 2
+        self._map = traced(homotopy, what)  # of x, y, t, z: params 0, 1, 2, 3
         self.homotopy = homotopy
         self.apply_function_kwargs = dict(apply_function_kwargs) if apply_function_kwargs is not None else {}
         unknown = sorted(set(self.apply_function_kwargs) - set(_APPLY_FUNCTION_KWARGS))
@@ -83,40 +86,26 @@ class Homotopy(ManimAnimation):
                             f"({', '.join(_APPLY_FUNCTION_KWARGS)}), not {', '.join(unknown)}")
 
     # Manim's handles after the map: carried with their anchors (`VMobject.apply_function`),
-    # or recomputed by `make_smooth` (`SmoothedVectorizedHomotopy`).
+    # or recomputed by `make_smooth` (`SmoothedVectorizedHomotopy`, or a member that smooths
+    # after applying functions).
     _smooth_handles = False
 
     def _set_up(self):
-        # Manim's drawn members, in its order: the units a lag staggers.
-        return [m.node for m in self.mobject.family_members_with_points()]
+        # Manim's drawn members, in its order (the units a lag staggers), each with whether
+        # its handles are smoothed after the map.
+        what = type(self).__name__
+        return [(m.node, self._smooth_handles or member_smooths(m, what))
+                for m in self.mobject.family_members_with_points()]
 
     def _write_clips(self, compiler, interval) -> None:
-        nodes = self._ready()
-        n = len(nodes)
-        for i, node in enumerate(nodes):
-            def fn(p, x, y, i=i):  # the traced map, its time the member's alpha
-                return _bind(self._map, {0: x, 1: y, 2: self.alpha(p, i, n)})
+        members = self._ready()
+        n = len(members)
+        for i, (node, smooth) in enumerate(members):
+            def fn(p, x, y, i=i, node=node):  # the traced map, its time the member's alpha
+                return point_map(self._map, node, x, y, {2: self.alpha(p, i, n)})
 
-            compiler.warp(node, fn, during=interval, smooth_handles=self._smooth_handles)
+            compiler.warp(node, fn, during=interval, smooth_handles=smooth)
 
-
-def _bind(roots, params: dict) -> tuple:
-    """`roots` with domain parameter `i` replaced by `params[i]`, all at once."""
-    done: dict[int, X.Expr] = {}
-    stack = [(r, False) for r in roots]
-    while stack:
-        e, ready = stack.pop()
-        if id(e) in done:
-            continue
-        if e.op == X.Op.Param:
-            done[id(e)] = X.lift(params[e.index])
-        elif not ready:
-            stack.append((e, True))
-            stack.extend((a, False) for a in e.args if isinstance(a, X.Expr) and id(a) not in done)
-        else:
-            args = tuple(done[id(a)] if isinstance(a, X.Expr) else a for a in e.args)
-            done[id(e)] = e if args == e.args else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
-    return tuple(done[id(r)] for r in roots)
 
 
 __all__ = ["Homotopy"]

@@ -5,10 +5,12 @@ Manim hands such a function `complex(x, y)` for each point and reads `.real` and
 of what it returns. Here the function is called once with a `Traced` whose parts are the
 map's parameters, and its arithmetic builds the two parts' expressions: Python's
 operators (an integer power as CPython's complex power takes it, by repeated products;
-another power in polar form, as `_Py_c_pow` does), the parts and the conjugate, and
+another power in polar form, as `_Py_c_pow` does, a zero base and a zero exponent
+included), equality as a condition on both parts, the parts and the conjugate, and
 numpy's `exp`, `log`, `sqrt`, `sin`, `cos`, `sinh`, `cosh`, `absolute`, `conjugate`,
-`real` and `imag`. What has no traced form (a comparison, `complex()` of a part,
-another numpy function) raises, naming what does.
+`real` and `imag`. What has no traced form (an order of complex values, `complex()` of
+a part, another numpy function, a Python branch on a traced condition) raises, naming what
+does.
 """
 
 from __future__ import annotations
@@ -128,10 +130,27 @@ class Traced:
             length = X.sqrt(_add(_mul(a, a), _mul(b, b))) ** c
             phase = _mul(X.arctan2(b, a), c)
             return Traced(length * X.cos(phase), length * X.sin(phase))
-        return np.exp(Traced(c, d) * np.log(self))
+        return _c_pow(self.real, self.imag, c, d)
 
     def __rpow__(self, o):
-        return np.exp(self * np.log(Traced(*_parts(o))))
+        return _c_pow(*_parts(o), self.real, self.imag)
+
+    # Equality is a condition on both parts, as `<` is on the real part: a branch on it
+    # meets the tracer's refusal, which names `where(...)`.
+    def __eq__(self, o):
+        try:
+            (a, b), (c, d) = _parts(self), _parts(o)
+        except TypeError:
+            return NotImplemented
+        return _and(_equal(a, c), _equal(b, d))
+
+    def __ne__(self, o):
+        same = self.__eq__(o)
+        if same is NotImplemented:
+            return same
+        return X.logical_not(same) if isinstance(same, X.Expr) else not same
+
+    __hash__ = None
 
     # A real value (a homotopy's time) compares and converts as its real part does: a
     # branch on it meets the tracer's own refusal, which names the traced forms.
@@ -161,6 +180,53 @@ class Traced:
             raise TypeError(f"numpy.{ufunc.__name__} has no traced form on a complex value; traced: "
                             f"{', '.join(sorted(u.__name__ for u in _UFUNCS))}")
         return fn(*inputs)
+
+
+def _equal(a, b):
+    """`a == b` of two parts: a bool of two numbers, else a traced condition."""
+    if isinstance(a, X.Expr) or isinstance(b, X.Expr):
+        return X.eq(a, b)
+    return a == b
+
+
+def _and(p, q):
+    if p is False or q is False:
+        return False
+    if p is True:
+        return q
+    if q is True:
+        return p
+    return X.logical_and(p, q)
+
+
+def _pick(cond, then: Traced, other: Traced) -> Traced:
+    """`then` where `cond`, else `other`, part by part."""
+    if cond is True:
+        return then
+    if cond is False:
+        return other
+    return Traced(X.where(cond, then.real, other.real), X.where(cond, then.imag, other.imag))
+
+
+def _c_pow(a, b, c, d) -> Traced:
+    """CPython's `_Py_c_pow` of `a + bi` to `c + di`: 1 for a zero exponent, 0 for a zero
+    base, else the polar form, `|z|^c / e^(arg z · d)` at `arg z · c + d · ln|z|`. (A zero
+    base to an exponent with an imaginary part or a negative real part, where Python
+    raises, gives 0 too.) The polar form reads its base through 1 where the base is 0, so
+    no branch evaluates a logarithm of 0."""
+    zero_base, zero_exp = _and(_equal(a, 0.0), _equal(b, 0.0)), _and(_equal(c, 0.0), _equal(d, 0.0))
+    if zero_exp is True:
+        return Traced(1.0)
+    if zero_base is True:
+        return Traced(0.0) if zero_exp is False else _pick(zero_exp, Traced(1.0), Traced(0.0))
+    if zero_base is not False:
+        a = X.where(zero_base, 1.0, a)
+    size = X.sqrt(_add(_mul(a, a), _mul(b, b)))
+    turn = X.arctan2(b, a)
+    length = X.exp(_sub(_mul(c, X.log(size)), _mul(turn, d)))
+    phase = _add(_mul(turn, c), _mul(d, X.log(size)))
+    polar = Traced(length * X.cos(phase), length * X.sin(phase))
+    return _pick(zero_exp, Traced(1.0), _pick(zero_base, Traced(0.0), polar))
 
 
 def _integer_power(z: Traced, n: int) -> Traced:

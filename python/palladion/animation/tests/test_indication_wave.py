@@ -51,3 +51,26 @@ def test_a_direction_out_of_the_plane_is_refused() -> None:
 def test_a_wave_function_that_cannot_be_traced_is_refused_with_the_reason() -> None:
     with pytest.raises(TypeError, match=r"wave_func cannot be traced.*bool\(\)"):
         ApplyWave(Square(), wave_func=lambda t: t if t < 0.5 else 1 - t)
+
+
+def test_the_wave_function_runs_once(monkeypatch) -> None:
+    calls = []
+
+    def counted(t):
+        calls.append(t)
+        return smooth(t)
+
+    w = ApplyWave(Square(), wave_func=counted, ripples=3)
+    s = Scene(fps=30)
+    s.add(w.mobject)
+    s.timeline = Sequential(w)
+    s.to_wire()
+    assert len(calls) == 1
+
+
+def test_the_direction_and_amplitude_may_be_expressions() -> None:
+    from palladion import expr as X
+
+    k = X.param(4)
+    w = ApplyWave(Square(), direction=(k, 1.0, 0.0), amplitude=k)
+    assert all(isinstance(v, X.Expr) for v in w.vect[:2])
