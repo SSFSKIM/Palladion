@@ -102,8 +102,8 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
   if (pkg.schema_version() != kSchemaVersion)
     return invalid(diagnostics, "schema version " + std::to_string(pkg.schema_version()) + ", this build reads " +
                                     std::to_string(kSchemaVersion));
-  // An enum value or union tag no member declares, or a tag without its value,
-  // verifies too: refused here, for the wire and the package alike (the evaluator's
+  // An enum value or union tag no member declares, a tag without its value, or a
+  // value under tag NONE, verifies too: refused here, for the wire and the package alike (the evaluator's
   // per-frame snapshot check is then the second to see an undeclared value).
   if (const std::string at = first_invalid_enum_or_union(object_of<schema::ScenePackage>(),
                                                          reinterpret_cast<const flatbuffers::Table&>(pkg));
