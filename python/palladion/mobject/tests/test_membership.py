@@ -186,13 +186,13 @@ def test_an_owner_reads_what_its_node_holds() -> None:
 def test_a_grouping_owner_reads_each_drawn_point_once() -> None:
     from palladion.plot import Axes
 
-    axis = Axes(tips=False).x_axis
-    base = axis.get_all_points()
+    axes = Axes(tips=False)
+    base = axes.get_all_points()
     deco = VMobject().set_points_as_corners([(5, 1, 0), (6, 1, 0), (6, 2, 0)])  # eight points
-    axis.line.add(deco)
-    pts = axis.get_all_points()
+    axes.x_axis.add(deco)
+    pts = axes.get_all_points()
     assert len(pts) == len(base) + 8
-    assert np.allclose(axis.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
+    assert np.allclose(axes.get_center_of_mass(), np.concatenate([base, deco.points]).mean(axis=0))
 
 
 @pytest.mark.parametrize("alias", ["direct", "wrapped", "doubly wrapped"])

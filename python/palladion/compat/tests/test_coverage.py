@@ -163,6 +163,17 @@ CALLS = {
     "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
     "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
     "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
+    # V7's coordinate systems
+    "class:NumberLine.n2p": lambda m: m(1.5),
+    "class:NumberLine.number_to_point": lambda m: m(1.5),
+    "class:Axes.coords_to_point": lambda m: m(1.0, 2.0),
+    "class:Axes.get_axis_labels": _measured(lambda m: m()),
+    "class:PolarPlane.add_coordinates": _measured(lambda m: m()),
+    "class:NumberLine.add_numbers": _measured(lambda m: m()),
+    "class:NumberLine.add_labels": _measured(lambda m: m({1.0: palladion.MathTex("x")})),
+    "class:NumberLine.get_labels": _measured(lambda m: m()),
+    "class:NumberLine.get_number_mobject": _measured(lambda m: m(2.0)),
+    "class:PolarPlane.get_vector": lambda m: m((1.0, 1.0)),
 }
 
 
