@@ -179,24 +179,35 @@ def test_a_stopped_run_is_charged_its_reaped_helpers_and_the_ones_still_running(
     assert late == "time bound" and budget["processor"] < 0
 
 
-def test_a_run_that_ends_while_it_is_looked_at_keeps_its_verdict(tmp_path, monkeypatch):
-    def slow_look(group):  # the run ends during the look, after the deadline
-        time.sleep(1.0)
-        return 0.0, 0.0
+WAITS = "import pathlib, time\nwhile not pathlib.Path('go').exists(): time.sleep(0.01)"
 
-    monkeypatch.setattr(owner_set, "processor_seconds", slow_look)
-    late, code, _ = attend(tmp_path, "import time; time.sleep(0.6)", 30.0, 0.3, monkeypatch, probe=0.4)
-    assert (late, code) == (None, 0)
+
+def ending_during_the_look(tmp_path, monkeypatch, seen):
+    """A run that is alive when the driver looks at it and has ended, unreaped, when the
+    look returns `seen`; by then the clock has run out too."""
+    import subprocess
+
+    budget = {"processor": 30.0, "deadline": time.monotonic() + 60}
+
+    def look(group):
+        (tmp_path / "go").touch()
+        while "Z" not in subprocess.run(["ps", "-o", "stat=", "-p", str(group)], capture_output=True, text=True).stdout:
+            time.sleep(0.01)  # until it has ended, and is still to be reaped
+        budget["deadline"] = time.monotonic() - 100
+        return seen
+
+    monkeypatch.setattr(owner_set, "PROBE", 0.1)
+    monkeypatch.setattr(owner_set, "processor_seconds", look)
+    return owner_set.attend([PY, "-c", WAITS], None, tmp_path, tmp_path / "log", budget)
+
+
+def test_a_run_that_ends_while_it_is_looked_at_keeps_its_verdict(tmp_path, monkeypatch):
+    assert ending_during_the_look(tmp_path, monkeypatch, (0.0, 0.0)) == (None, 0)
 
 
 def test_a_run_seen_past_the_processor_bound_is_judged_even_if_it_then_ends(tmp_path, monkeypatch):
-    def slow_look(group):  # a helper past the bound, which the run does not wait for before it ends
-        time.sleep(1.0)
-        return 0.0, 99.0
-
-    monkeypatch.setattr(owner_set, "processor_seconds", slow_look)
-    late, _, _ = attend(tmp_path, "import time; time.sleep(0.6)", 30.0, 30.0, monkeypatch, probe=0.4)
-    assert late == "time bound"
+    """A helper past the bound, which the run does not wait for before it ends."""
+    assert ending_during_the_look(tmp_path, monkeypatch, (0.0, 99.0))[0] == "time bound"
 
 
 def test_the_live_count_tells_the_leader_from_its_helpers(monkeypatch):
