@@ -26,7 +26,9 @@ members in the place of the source's first, brought to the top as Manim's play d
 fades are `FadeOut` and `FadeIn` of the members themselves (Manim fades a copy of the
 target's, which draws the same); the pieces are `FadeTransformPieces`'s.
 
-**Keys** (AD8) are Manim's, of the base state: computed from the points Python holds for
+**Keys** (AD8) are Manim's, of the base state (`shape_key`, which a `key_map` is written
+with; Manim's `get_mobject_key` and `get_mobject_parts`, hooks a subclass overrides, are
+its idioms): computed from the points Python holds for
 a shape when the hand-over runs, so a member moved, turned or warped by a clip before
 the transform keys as it was authored, where Manim keys the points as they then are. A
 member whose points Python does not hold (a glyph of an equation, an expression path)
@@ -47,6 +49,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.animation._base import ManimAnimation
+from palladion.compat import idioms
 from palladion.animation.fading import FadeIn, FadeOut
 from palladion.rate import linear, smooth
 from palladion.theme.constants import ORIGIN, OUT
@@ -135,14 +138,6 @@ class TransformMatchingShapes(ManimAnimation):
             out.update({k: v for k, v in self._member.items() if k in ("path_arc", "path_arc_axis")})
         return out
 
-    @staticmethod
-    def get_mobject_parts(mobject) -> list:
-        return mobject.family_members_with_points()
-
-    @staticmethod
-    def get_mobject_key(mobject):
-        return shape_key(mobject)
-
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new._morph = self._morph._copy_tree({})
@@ -151,8 +146,8 @@ class TransformMatchingShapes(ManimAnimation):
     # -- the hand-over ---------------------------------------------------------------
     def _shape_map(self, mobject) -> dict:
         out: dict = {}
-        for part in self.get_mobject_parts(mobject):
-            k = self.get_mobject_key(part)
+        for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
+            k = shape_key(part)  # Manim's get_mobject_key
             if k is None:
                 raise NotImplementedError(
                     f"{type(self).__name__}: {part!r} has no shape key here: its points are not numbers Python holds "
@@ -285,5 +280,9 @@ class TransformMatchingShapes(ManimAnimation):
         if morphed:
             self._morph._check_as(compiler, self)
 
+
+# Manim's hooks a subclass overrides (`get_mobject_parts`, `get_mobject_key`) raise their
+# idiom (compat/); a `key_map` here is written with `shape_key`.
+idioms.install(TransformMatchingShapes, "class:TransformMatchingShapes")
 
 __all__ = ["TransformMatchingShapes", "shape_key"]
