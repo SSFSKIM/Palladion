@@ -186,15 +186,17 @@ class Typeset(VectorFamily, Mobject):
 
     def _waive_centring(self) -> None:
         """Never centres the node on its ink (Manim's `should_center=False`): what
-        holds now stays, with no centring vector to take off later."""
+        holds now stays, with no centring vector to take off later; a layout's
+        uncentring leaves the waiver."""
         self._correction = None
+        self._centring_waived = True
 
     def _uncentre(self) -> None:
         """Takes off the centring of `_center_on_ink` that the translation still holds: a
         layout places an item by its ink box, so the item's translation is then its
         authored offset from its slot alone, whether or not a read centred it before.
         It reads no frame: an item never centred has nothing to take off."""
-        if "_correction" not in self.__dict__:
+        if "_correction" not in self.__dict__ or self.__dict__.get("_centring_waived"):
             return
         vector = self._correction_now()
         del self._correction

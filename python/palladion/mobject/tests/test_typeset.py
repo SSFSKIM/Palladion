@@ -374,6 +374,21 @@ def test_the_centring_mark_is_read_and_waived_through_methods(boxes) -> None:
     assert not t._centring_pending()
 
 
+def test_a_waived_centring_survives_a_layout() -> None:
+    from palladion.layout import Flex
+    from palladion.theme import RIGHT
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 3.0, 0.75))):
+        t = Text("x")
+        t._waive_centring()
+        f = Flex(t)
+        t.shift(RIGHT)
+        f.remove(t)
+        before = tuple(t.node.translation)
+        t.get_center()
+        assert tuple(t.node.translation) == before and not t._centring_pending()
+
+
 def test_an_authored_translation_equal_to_the_centring_is_kept_in_a_layout() -> None:
     # The centring is taken off only while the translation is the one the handle wrote:
     # an author's write of the same numbers is an offset of its own.
