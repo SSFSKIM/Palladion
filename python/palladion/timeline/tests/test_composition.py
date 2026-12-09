@@ -992,7 +992,8 @@ def test_member_finishes_at_one_frame_are_one_step_the_engine_takes(pld_ir, lag,
     assert p.returncode == 0, p.stderr
     if lag == 0:  # Manim's ApplyMethod at 10 fps: the first on the clock, the others finished at its end
         pl = Played(s, *(m.key for m in moves)).watch(a)
-        assert _centres(pl, a, (5, 9, 10)) == pytest.approx([(0.5, 0.0), (0.9, 0.0), (-1.0, 1.0)], abs=1e-12)
+        got = [x for c in _centres(pl, a, (5, 9, 10)) for x in c]
+        assert got == pytest.approx([0.5, 0.0, 0.9, 0.0, -1.0, 1.0], abs=1e-12)
 
 
 @pytest.mark.parametrize("kw, frames, want", [
