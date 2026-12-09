@@ -12,6 +12,7 @@ from palladion.core import Path as CorePath
 from palladion.core import Tracker
 from palladion.ir import schema_fb as fb
 from palladion.rate import linear
+from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
 
 from .test_animate import Played
@@ -837,4 +838,50 @@ def test_replacing_a_collection_with_a_node_drawn_inside_an_owner_is_refused() -
     s.add(free, owner)
     s.timeline = TL.Sequential(Replace(z, M.Group(free, child)))
     with pytest.raises(NotImplementedError, match="inside"):
+        s.to_wire()
+
+
+def half(p):
+    return 0.5 * p
+
+
+def test_a_succession_whose_rate_stops_short_plays_manims_frames() -> None:
+    """Manim's Succession under a rate function that never reaches a member: the members
+    it reaches play on its clock, the rest never begin while it plays, and its `finish()`
+    puts every member at its end. Those are the frames of `AnimationGroup(lag_ratio=1)`
+    under the same rate (Manim 0.20.1, 10 fps, measured bit-identical): pinned here."""
+    from palladion.rate import smooth
+
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(3.0, 0.0)), square(at=(-3.0, 0.0))
+    b.set_fill(opacity=0.0)
+    s = TL.Scene(fps=10)
+    s.add(a, b, c)
+    g = TL.Succession(a.animate(rate_func=smooth).shift(C.RIGHT), b.animate(rate_func=smooth).set_fill(opacity=0.7),
+                      c.animate(rate_func=smooth).shift(C.UP), rate_func=half, run_time=3, key="g")
+    s.timeline = g
+    pl = Played(s, "g").watch(a, b, c)
+
+    def x_of(h, k):
+        return pl.points(h, k).min(axis=0)[0] - pl.points(h, 0).min(axis=0)[0]
+
+    # Manim's: a's shift runs over group time [0, 1], frames 0-20 (group time 1.5 t)
+    for k, want in ((5, 0.070103716545108), (10, 0.5), (15, 0.929896283454892), (20, 1.0), (29, 1.0)):
+        assert x_of(a, k) == pytest.approx(want, abs=1e-12), k
+    for k, want in ((20, 0.0), (25, 0.049072601581576), (29, 0.2631154575786), (30, 0.7)):
+        assert pl.prop(b, P.FillOpacity, k)[0] == pytest.approx(want, abs=1e-12), k
+    dy = [pl.points(c, k).min(axis=0)[1] - pl.points(c, 0).min(axis=0)[1] for k in (29, 30)]
+    assert dy == pytest.approx([0.0, 1.0])  # never begun while it plays; at its end by finish()
+
+
+def test_a_succession_that_stops_short_with_two_members_on_one_property_is_refused() -> None:
+    from .test_animate import square
+
+    a = square()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Succession(a.animate.shift(C.RIGHT), a.animate.shift(C.UP), a.animate.shift(C.LEFT),
+                               rate_func=half, run_time=3)
+    with pytest.raises(NotImplementedError, match="Sequential"):
         s.to_wire()
