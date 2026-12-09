@@ -123,12 +123,44 @@ class Placement:
             raise Exception(f"Cannot call Mobject.{_caller()} for a Mobject with no points")
 
     # -- reads (the `read` family) -------------------------------------------------------
+    def _view_boxes(self) -> list | None:
+        """Where this handle is not a view but its family holds views (`VGroup(a.live,
+        b.live)`): each carrier's box, `(lo, hi)` per dimension, a view's as it reads it
+        (the engine's box of its node) and another's from its points, so the boundary
+        reads combine the members' boxes as Manim's group does and as `VGroup(a,
+        b).live` reads them. None where no member is a view (the points are read)."""
+        from .handle import is_view
+
+        if is_view(self):
+            return None
+        carriers = self._carriers()
+        if not any(is_view(m) for m in carriers):
+            return None
+        anchors = bool(self._BOUNDARY_ANCHORS)
+        out = []
+        for m in carriers:
+            if is_view(m):
+                out.append(m._box("anchor" if anchors else "points"))
+                continue
+            groups = [g for g in m._scene_groups(anchors) if len(g[0])]
+            if groups:
+                out.append(([lin_reduce([_end(a, off, d, True) for a, off in groups], True) for d in range(3)],
+                            [lin_reduce([_end(a, off, d, False) for a, off in groups], False) for d in range(3)]))
+        return out
+
     def get_extremum_along_dim(self, points=None, dim: int = 0, key: float = 0):
+        boxes = self._view_boxes() if points is None else None
+        if boxes is not None:
+            return _box_extremum(boxes, dim, key).value()
         groups = self._boundary_groups() if points is None else [(_point_rows(points), (None,) * 3)]
         return _extremum(groups, dim, key).value()
 
     def get_critical_point(self, direction):
         direction = _direction(direction)
+        boxes = self._view_boxes()
+        if boxes is not None:
+            return point([_box_extremum(boxes, d, direction[d]).value() for d in range(3)]) if boxes \
+                else np.zeros(3)
         groups = [g for g in self._boundary_groups() if len(g[0])]
         if not groups:
             return np.zeros(3)
@@ -945,6 +977,15 @@ def _extremum_of(values: list[Lin], key) -> Lin:
     if key == 0:
         return lin_mid(lin_reduce(values, True), lin_reduce(values, False))
     return lin_reduce(values, False)
+
+
+def _box_extremum(boxes, dim: int, key) -> Lin:
+    """The extremum along `dim` of boxes `(lo, hi)`, as a view reads its carriers'."""
+    if key < 0:
+        return lin_reduce([lo[dim] for lo, _ in boxes], True)
+    if key > 0:
+        return lin_reduce([hi[dim] for _, hi in boxes], False)
+    return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
 
 
 def _extremum(groups, dim: int, key) -> Lin:

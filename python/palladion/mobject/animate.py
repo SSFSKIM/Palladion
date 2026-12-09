@@ -635,8 +635,8 @@ class _View:
         if self._vs.builder is None:  # `mob.live`
             raise NotImplementedError(f"{_caller_name()} of {self._real!r}.live reads its points as the engine has "
                                       "them at each instant, and the engine reads a node's box, not its points: read "
-                                      "the box (get_center, get_critical_point, width), and for several handles "
-                                      "read their group's (`VGroup(a, b).live`, not a group of live views)")
+                                      "the box (get_center, get_critical_point, width); a group's box is its members' "
+                                      "(`VGroup(a.live, b.live)` or `VGroup(a, b).live`)")
         raise NotImplementedError(f"{_caller_name()} under `.animate` reads the points of {self._real!r} as they are "
                                   "when the animation starts: the engine reads their box, not the points; write it "
                                   "as an animation of its own (V5) or read the box (get_center, get_critical_point, "
@@ -1338,11 +1338,9 @@ def _lin_affine(a: Lin, k, about) -> Lin:
 
 
 def _extremum(boxes, dim: int, key) -> Lin:
-    if key < 0:
-        return lin_reduce([lo[dim] for lo, _ in boxes], True)
-    if key > 0:
-        return lin_reduce([hi[dim] for _, hi in boxes], False)
-    return lin_mid(lin_reduce([lo[dim] for lo, _ in boxes], True), lin_reduce([hi[dim] for _, hi in boxes], False))
+    from .placement import _box_extremum
+
+    return _box_extremum(boxes, dim, key)
 
 
 def scales_plainly(handle) -> bool:
