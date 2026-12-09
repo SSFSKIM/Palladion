@@ -4,8 +4,8 @@
   tools/on <host> --no-sync <command...>
   tools/on <host> --commit <sha> <command...>
 
-<host> is a gate host from ci/hosts.toml (mac, mini, linux, l4, cross) or an ssh
-alias. The worktree's files (tracked, plus untracked files that are not
+<host> is a gate host from ci/hosts.toml (mac, mini, linux, l4, cross: each reaches
+its `machine`), a machine of that file, or an ssh alias. The worktree's files (tracked, plus untracked files that are not
 ignored) are synced to ~/c1/<worktree name>/ on that machine, then the command
 runs there from that directory inside tools/env, so the machine's dependency
 install for this lock is on its paths. With --commit, the files of that commit
@@ -43,13 +43,24 @@ SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the conne
 #   (a sync that meets it exits with it too, so the gate can tell a lost machine from a failure)
 
 
-def ssh_target(host: str) -> str:
-    hosts = tomllib.loads((ROOT / "ci/hosts.toml").read_text()).get("host", {})
+def machine_spec(host: str) -> tuple[str, dict]:
+    """(ssh target, its [machine.*] keys) for a role, a machine or an ssh alias. A role
+    reaches its `machine` (never a pick: `tools/on l4` is the L4)."""
+    table = tomllib.loads((ROOT / "ci/hosts.toml").read_text())
+    hosts, machines = table.get("host", {}), table.get("machine", {})
     if host in hosts:
-        if not hosts[host].get("ssh"):
+        name = hosts[host].get("machine") or hosts[host].get("ssh")
+        if not name:
             raise SystemExit(f"tools/on: host {host!r} has no ssh machine")
-        return hosts[host]["ssh"]
-    return host
+        spec = machines.get(name, {})
+        return spec.get("ssh", name), spec
+    if host in machines:
+        return machines[host].get("ssh", host), machines[host]
+    return host, next((m for m in machines.values() if m.get("ssh") == host), {})
+
+
+def ssh_target(host: str) -> str:
+    return machine_spec(host)[0]
 
 
 def remote_dir() -> str:
@@ -61,21 +72,14 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
 # command name<TAB>working directory` for every process of this user whose working
 # directory is DIR or inside it (DIR resolved: pwd -P). Linux reads /proc, macOS lsof.
-PROCS_SH = r'''
-procs_under() {
-  local root=$1 p c
-  if [ -d /proc/self ]; then
-    for p in /proc/[0-9]*; do
-      c=$(readlink "$p/cwd" 2>/dev/null) || continue
-      case "$c/" in "$root"/*) printf 'proc\t%s\t%s\t%s\n' "${p#/proc/}" "$(cat "$p/comm" 2>/dev/null)" "$c";; esac
-    done
-  else
-    lsof -a -d cwd -u "$(id -u)" -Fpcn 2>/dev/null | awk -v root="$root/" '
-      /^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) }
-      /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "proc\t%s\t%s\t%s\n", pid, cmd, n }'
-  fi
-}
-'''
+PROCS_SH = (  # one line, so it travels inside another command's line
+    "procs_under() { local root=$1 p c; "
+    "if [ -d /proc/self ]; then for p in /proc/[0-9]*; do c=$(readlink \"$p/cwd\" 2>/dev/null) || continue; "
+    "case \"$c/\" in \"$root\"/*) printf 'proc\\t%s\\t%s\\t%s\\n' \"${p#/proc/}\" "
+    "\"$(cat \"$p/comm\" 2>/dev/null)\" \"$c\";; esac; done; "
+    "else lsof -a -d cwd -u \"$(id -u)\" -Fpcn 2>/dev/null | awk -v root=\"$root/\" "
+    "'/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) } /^n/ { n = substr($0, 2); "
+    "if (index(n \"/\", root) == 1) printf \"proc\\t%s\\t%s\\t%s\\n\", pid, cmd, n }'; fi; }\n")
 DAEMON = "palladiond"
 
 
@@ -191,7 +195,7 @@ def main(argv: list[str]) -> int:
             break
     if not rest:
         raise SystemExit("tools/on: no command")
-    target = ssh_target(host)
+    target, spec = machine_spec(host)
     if do_sync:
         own = os.environ.get(LIVE_ENV)
         fd = None
@@ -208,7 +212,10 @@ def main(argv: list[str]) -> int:
             if fd is not None:
                 os.close(fd)
     line = " ".join(rest)
-    remote = f"cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
+    # a machine whose builds share it with other lanes' takes ninja's load limit by hand too:
+    # `cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}`
+    load = f"export PALLADION_BUILD_LOAD={int(spec['build_load'])}; " if spec.get("build_load") else ""
+    remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
     return subprocess.run([*SSH, target, remote]).returncode
 
 

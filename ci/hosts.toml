@@ -1,15 +1,43 @@
-# Hosts the gate runs jobs on (C1 FD2). Owned by K0.
+# Where the gate runs jobs (C1 FD2). Owned by K0.
 #
-# A host is a role. Keys:
-#   ssh            the machine, reached through tools/on (the worktree, or with
-#                  --post the exact commit, is synced to ~/c1/<worktree>/ there)
+# A host ([host.*]) is a role: what a job's `hosts` names, what `--host` filters,
+# what $PALLADION_GATE_HOST and $PALLADION_GATE_INPUTS/<job>/<host>/ say. A machine
+# ([machine.*]) is where a role's nodes run; its name is the public alias printed in
+# records and statuses. tools/on <host> reaches the host's `machine`.
+#
+# A host's keys:
+#   machine        the machine its nodes run on (none: only ever this machine, --as)
+#   prefer         machines tried first, in order, for its untimed nodes (the pick:
+#                  once per run, each probed by one BatchMode ssh within its wake_s;
+#                  the first that answers without a prompt and has room takes the
+#                  run). Hosts naming the same machine, prefer and others share one
+#                  pick, so every node of the group runs on one machine. A run with a
+#                  timed node of the group runs it all on `machine`
+#   others         machines `tools/gate run --machine <host>=<machine>` may also name,
+#                  though the pick does not try them
+#   gpu            false: no GPU there, so the gate has ctest leave out gpu-labelled
+#                  tests ($PALLADION_CTEST_LABEL_EXCLUDE, read by the test presets)
 #   local_platform the host is this machine when the gate runs on this platform
 #                  and is given no --as (used by CI, which never reaches over ssh)
 #   ci             the GitHub-hosted runner image whose job `premerge (<host>)` runs
 #                  this host's premerge jobs; the workflow is generated from it
 #   status         the commit-status context `tools/gate run premerge --post` sets
-#                  for this host when its jobs ran on its own ssh machine
+#                  for this host when its jobs ran on their own machine; the
+#                  description says which machine
+#
+# A machine's keys:
+#   ssh            how it is reached (the worktree, or with --post the exact commit,
+#                  is synced to ~/c1/<worktree>/ there); the name by default
 #   slots          how many gate jobs from all sessions run at once on the machine
+#   wake_s         a machine that can be down (paused, powered off, a pod) is brought
+#                  up by the run's first contact, on this budget in seconds and before
+#                  its first node, never inside a node's start-up limit (default 120)
+#   build_load     its core count, for a machine where hand builds share the cores:
+#                  the gate and tools/on export it as $PALLADION_BUILD_LOAD and the
+#                  build jobs pass it to ninja (`-- -l`). Cargo's own jobs ignore it
+#   budget_gb      a machine on a shared disk, whose free space says nothing about
+#                  ours: what our own directories there may hold (measured with du;
+#                  a run needs min_free_gb of it to spare, else the pick passes over it)
 #   announce_file  a file on the machine in which a run keeps one dated line from its
 #                  first node there to its last, so the machine's other CI yields to
 #                  it (tools/lib/gate_announce.py); needs slots = 1. The gate never
@@ -34,6 +62,9 @@
 #                  cold: 5.8 GB on the mini, 6.5 GB on the L4 (which runs two
 #                  jobs at once)
 #
+# A machine that stops answering mid-run ends its remaining nodes as `lost`, not
+# failed: nothing migrates, and the run is run again (exit 75).
+#
 # The mini is shared with other projects' CI, and Palladion's jobs come first
 # there (the owner's ruling of 2026-12-08): its gate jobs run at normal priority
 # and wait for no line of the mini's quiet file (~/.local/state/ci-quiet, another
@@ -45,45 +76,64 @@
 
 [host.mac]
 description = "Apple Silicon with Metal: the mini"
-ssh = "mini"
+machine = "mini"
 status = "premerge (mac)"
-slots = 1
-min_free_gb = 15
-announce_file = "~/.local/state/ci-quiet.d/palladion"
-foreign_job = "Runner.Worker"
-foreign_wait_min = 45
 
 [host.mini]
 description = "the mini specifically (timed runs, the low-memory Mac)"
-ssh = "mini"
+machine = "mini"
 status = "premerge (mac)"
+
+[host.linux]
+description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
+machine = "palladion-l4"
+gpu = false
+local_platform = "linux-x86_64"
+ci = "ubuntu-22.04"
+
+# A Linux GPU. l40s joins `prefer` once every job on these roles has passed there
+# (the C1 session reads that run first); until then only --machine l4=l40s reaches it.
+[host.l4]
+description = "a Linux GPU: the L4 (Vulkan, NVENC), which timed nodes always use"
+machine = "palladion-l4"
+others = ["l40s"]
+status = "premerge (l4)"
+
+[host.cross]
+description = "cross-host comparisons over other hosts' artifacts, where the run's Linux GPU is"
+machine = "palladion-l4"
+others = ["l40s"]
+status = "premerge (cross)"
+
+[machine.mini]
+description = "the Mac mini (Metal), shared with other projects' CI"
 slots = 1
 min_free_gb = 15
 announce_file = "~/.local/state/ci-quiet.d/palladion"
 foreign_job = "Runner.Worker"
 foreign_wait_min = 45
 
-[host.linux]
-description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
-ssh = "palladion-l4"
-local_platform = "linux-x86_64"
-ci = "ubuntu-22.04"
+[machine.palladion-l4]
+description = "the rented NVIDIA L4, paused when idle (tools/l4)"
+slots = 2
+min_free_gb = 20
+hold_dir = "~/locks/l4-holds"
+# one first-contact attempt: above the on-demand hook's own 1500 s, as the L4 hold
+# (pull request of c1/k0-l4-hold) set it, with its retries of a turned-away login
+wake_s = 1560
+
+[machine.palladion-cpu]
+description = "the CPU build machine (16 cores, no GPU), powered off after 30 idle minutes"
 slots = 2
 min_free_gb = 10
-hold_dir = "~/locks/l4-holds"
+wake_s = 600  # it starts on an ssh and answers in about two minutes
+build_load = 16  # its cores: hand builds of every lane share them
 
-[host.l4]
-description = "the NVIDIA L4 (Vulkan, NVENC)"
-ssh = "palladion-l4"
-status = "premerge (l4)"
-slots = 2
+[machine.l40s]
+description = "an NVIDIA L40S pod on an allowance, started by the first ssh"
+# The pod sees the node's 64 cores and the node's load but is capped at 8 CPUs, so
+# no build_load: its machine.env caps the build's jobs at 8 instead.
+slots = 1
 min_free_gb = 20
-hold_dir = "~/locks/l4-holds"
-
-[host.cross]
-description = "cross-host comparisons over other hosts' artifacts: the L4"
-ssh = "palladion-l4"
-status = "premerge (cross)"
-slots = 2
-min_free_gb = 20
-hold_dir = "~/locks/l4-holds"
+wake_s = 420  # its hook's pod start (up to 300 s) and the login hop
+budget_gb = 60  # its home is on a shared export with a quota of about 100 GB

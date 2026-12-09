@@ -367,12 +367,12 @@ def test_a_remote_machine_without_the_install_fails_before_any_job(monkeypatch):
     sys.path.insert(0, str(REPO / "tools/lib"))
     import gate as gate_mod
     df = "/dev/disk 100000000 1 90000000 1% /home/x/c1\n"
-    for out, want in ((df + "install-ok\n", ""),
-                      (df, "host l4 has no dependency install for this lock (abc123): run `tools/on l4 tools/bootstrap`"),
-                      ("/dev/disk 1 1 1000 1% /x\ninstall-ok\n", "host l4 has 0 GB free, needs 20")):
+    for out, want in ((df + "install-ok\n", ("", "")),
+                      (df, ("fail", "l4 has no dependency install for this lock (abc123): run `tools/on l4 tools/bootstrap`")),
+                      ("/dev/disk 1 1 1000 1% /x\ninstall-ok\n", ("fail", "some-alias has 0 GB free, needs 20"))):
         monkeypatch.setattr(gate_mod, "bounded", lambda cmd, t, out=out: subprocess.CompletedProcess(cmd, 0, out, ""))
-        got = gate_mod.Machine("some-alias").preflight(20, "l4", "abc123")
-        assert got.startswith(want) and (want or got == ""), got
+        kind, why = gate_mod.Machine("some-alias", "some-alias").preflight(20, "l4", "abc123", reach="l4")
+        assert kind == want[0] and why.startswith(want[1]) and (want[1] or why == ""), why
 
 
 def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, tmp_path):

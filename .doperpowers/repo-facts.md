@@ -80,9 +80,22 @@ requirements and never relaxes a plan.
     recompile everything on its next build and makes older cache entries miss. Nobody needs to
     delete build directories by hand.
 - Linux builds and CPU tests run off this Mac, on the CPU build machine (`palladion-cpu`) or the L4:
-  `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
+  `tools/on l4 '<command line>'` (`tools/on` takes a host, a machine of `ci/hosts.toml` or any ssh
+  alias; a host reaches its `machine`, so `tools/on l4` is always the L4). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
+  - A sync is refused while a process still works in that checkout there (an earlier run's node, a
+    test's `palladiond`). The message names each pid and command; `--no-sync` runs beside them.
+  - On a machine whose cores hand builds share (`build_load`: `palladion-cpu`, the L4), `tools/on`
+    exports `PALLADION_BUILD_LOAD`. Build by hand with ninja's load limit:
+    `cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD}`.
+    Cargo's own jobs do not follow it.
+- `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
+  in `~/c1` that `tools/on` made (they hold `.pld-sync-manifest`) whose worktree is gone, with
+  sizes. It is a dry run by default. With `--remove` it deletes them, except:
+  - a checkout a live run or a process there still uses;
+  - one written in the last 24 hours, unless `--fresh` is given.
+  It wakes the machines it names.
 
 ## Gate
 
@@ -108,7 +121,10 @@ requirements and never relaxes a plan.
   - The mini has Apple's Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`,
     about 840 MB), so `xcrun metal` compiles there: `pld_render_tier1_tile_pixel_rate` needs it for
     its AIR step. After an Xcode update, check that `xcrun metal` still runs.
-  - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
+  - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop. It has no GPU
+    (`gpu = false`), so the gate has ctest leave out every test labelled `gpu` there through the
+    test presets (`$PALLADION_CTEST_LABEL_EXCLUDE`); a job line on `linux` may not add another
+    `-LE`, which would weaken that.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
     of the mini's quiet file (`~/.local/state/ci-quiet`).
@@ -129,14 +145,41 @@ requirements and never relaxes a plan.
     or longer than a few minutes as a gate job, or under
     `tools/gate hold mac [--timed] [--timeout MIN] -- '<command>'`. That command takes the
     mini's slot, writes and removes the run's line, and with `--timed` applies the 90 s and
-    the foreign-job wait. Nobody writes the drop-in by hand.
+    the foreign-job wait. Nobody writes the drop-in by hand. Its log and a `summary.json` are
+    kept in this Mac's runs root under the hold's run id, which is dated in UTC like every
+    run id.
   - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
     mini alone.
   - The measurement lock and the mini's one gate slot are unchanged.
-  - `l4`: the L4's GPU.
-  - `cross`: comparisons over other hosts' artifacts, on the L4.
+  - `l4`: a Linux GPU. Its `machine` is the L4; `l40s` is a second one (an L40S pod on an
+    allowance), which only `--machine l4=l40s` reaches for now. Its alias starts a pod on any
+    contact, `ssh -G l40s` included, and the pod bills until it is released; its login can ask
+    for a second factor, which nobody answers.
+  - `cross`: comparisons over other hosts' artifacts, on the run's Linux GPU machine.
+  - A host is a role and runs on a machine (`[machine.*]` in `ci/hosts.toml`). Roles with a choice
+    of machine (`prefer`, `others`) share one pick per run, made before their first node, and
+    every node of that group runs on the picked machine. The pick:
+    - takes what `tools/gate run … --machine l4=<machine>` names;
+    - otherwise, if the run has a timed node there, uses the L4, which keeps the performance
+      record;
+    - otherwise tries each `prefer` machine with one BatchMode ssh, and takes the first that
+      answers without a prompt and has room (disk, the install for the lock, a free slot);
+    - otherwise uses the role's `machine`.
+    The console line `gate: l4,cross -> <machine> (<why>)`, `summary.json`'s `picks` and each
+    node's `machine` record it. A status description says which machine ran. A `--resume`
+    keeps the pick unless that machine was lost.
+  - A machine that can be down (paused, powered off, a pod) is brought up by the run's first
+    contact, within its `wake_s`, before its first node.
+  - **A lost node is not a failure, and is run again without asking.** A machine that stops
+    answering mid-run ends its remaining nodes as `lost`. The run exits 75, and `--post` sets
+    that context to `error`, which `tools/land` refuses as it refuses a failure.
+  - `summary.json` gives each node `run_s` (its job on the machine, from its slot to its end)
+    and `wait_s` (reaching the machine, transfers, the slot and foreign-job waits); `seconds`
+    is their sum. Quote `run_s` for machine use.
+  - Before a node starts in a checkout that an earlier run's processes still work in, the gate
+    fails it, naming the pids. It stops nothing there.
   - Before a run starts jobs on a machine, the gate checks its free disk against
-    `min_free_gb`. A machine below it fails at once with `host <h> has N GB free, needs M`.
+    `min_free_gb`. A machine below it fails at once with `<machine> has N GB free, needs M`.
     Free space there before running again. In the same check, a machine without the
     dependency install for the run's lock fails at once. The message names the
     `tools/on <h> tools/bootstrap` to run.

@@ -157,9 +157,11 @@ def land(a) -> int:
         for h in a.owe:
             if h not in OWABLE:
                 raise Refused(f"--owe {h}: only {', '.join(sorted(OWABLE))} may be owed (FD2: the L4 is down)")
-            ssh = cfg.hosts.get(h, {}).get("ssh")
+            # every context whose role runs on the same machine (load_config names one per
+            # `ssh` value in a file without machine tables)
+            machine = cfg.hosts.get(h, {}).get("machine")
             owed += [spec["status"] for spec in cfg.hosts.values()
-                     if ssh and spec.get("ssh") == ssh and spec.get("status") and spec["status"] not in owed]
+                     if machine and spec.get("machine") == machine and spec.get("status") and spec["status"] not in owed]
     if not want_checks or not want_statuses:
         raise Refused("no premerge contexts are defined (ci/hosts.toml)")
     statuses, checks = commit_states(head, main_co)

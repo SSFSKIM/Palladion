@@ -1,0 +1,360 @@
+"""tools/gate across machines: roles on machines, the pick of a Linux GPU, a machine lost
+mid-run, first contact with a machine that sleeps, and the node's record. Every machine
+is this one at a home of its own (fake_remote/ssh with $FAKE_MACHINES); the driver has
+its own home too, so nothing here takes a real live lock or slot."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+from conftest import REPO, write
+
+FAKES = Path(__file__).resolve().parent / "fake_remote"
+
+HOSTS = """
+[machine.pref]
+description = "the preferred GPU machine (as l40s)"
+ssh = "pref"
+slots = 1
+min_free_gb = 0
+wake_s = 20
+
+[machine.main]
+description = "the GPU machine timed nodes use (as the L4)"
+ssh = "main"
+slots = 2
+min_free_gb = 0
+build_load = 16
+
+[machine.cpu]
+description = "a CPU machine (as palladion-cpu)"
+ssh = "cpu"
+slots = 2
+min_free_gb = 0
+wake_s = 20
+
+[host.c]
+description = "this machine"
+
+[host.lin]
+description = "Linux without a GPU"
+machine = "cpu"
+gpu = false
+
+[host.g]
+description = "a Linux GPU"
+machine = "main"
+prefer = ["pref"]
+status = "premerge (g)"
+
+[host.x]
+description = "comparisons, where the Linux GPU is"
+machine = "main"
+prefer = ["pref"]
+status = "premerge (x)"
+"""
+
+JOBS = """
+[[job]]
+name = "build"
+hosts = ["g", "lin"]
+run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt"; env | grep -E "^PALLADION_(CTEST_LABEL_EXCLUDE|BUILD_LOAD)=" > "$PALLADION_ARTIFACTS/env.txt" || true'
+
+[[job]]
+name = "gpu-test"
+hosts = ["g"]
+needs = ["build"]
+run = 'echo ran > "$PALLADION_ARTIFACTS/out.txt"'
+
+[[job]]
+name = "compare"
+hosts = ["x"]
+consumes = [{ job = "build", hosts = ["g"] }]
+run = 'cat "$PALLADION_GATE_INPUTS/build/g/machine.txt" > "$PALLADION_ARTIFACTS/seen.txt"'
+
+[[job]]
+name = "measure"
+hosts = ["g"]
+timed = true
+run = 'echo measured'
+"""
+
+
+@pytest.fixture
+def world(checkout, tmp_path):
+    write(checkout, "ci/hosts.toml", HOSTS)
+    write(checkout, "ci/jobs.d/k0.toml", JOBS)
+    machines = tmp_path / "machines"
+    driver = tmp_path / "driver"
+    driver.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
+    env.update(HOME=str(driver), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"),
+               FAKE_MACHINES=str(machines))
+    sh = lambda *a: subprocess.run([str(checkout / "tools/env"), *a], cwd=checkout, env=env,  # noqa: E731
+                                   capture_output=True, text=True, check=True).stdout.strip()
+    rel = Path(".local/share/palladion-deps") / sh("--platform") / sh("--lock-hash")
+    for m in ("pref", "main", "cpu"):
+        (machines / m / rel).mkdir(parents=True)
+        (machines / m / rel / "env.sh").write_text("")
+    return checkout, machines, env
+
+
+def gate(world, *args, extra=None, timeout=300):
+    checkout, machines, env = world
+    return subprocess.run([str(checkout / "tools/gate"), *args], cwd=checkout, env={**env, **(extra or {})},
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def run(world, tmp_path, *names, extra=None, run_dir="run"):
+    rd = tmp_path / run_dir
+    r = gate(world, "run", *names, "--as", "c", "--run-dir", str(rd), *(["--resume"] if run_dir == "resumed" else []),
+             extra=extra)
+    summary = json.loads((rd / "summary.json").read_text()) if (rd / "summary.json").exists() else None
+    return r, summary, rd
+
+
+def nodes(summary):
+    return {(n["job"], n["host"]): n for n in summary["nodes"]}
+
+
+def ssh_calls(machines, host):
+    log = machines / "ssh.log"
+    return [x for x in log.read_text().splitlines() if x.split(" ", 1)[0] == host] if log.exists() else []
+
+
+# ------------------------------------------------------------------ roles and machines
+
+def test_a_role_runs_on_its_machine_and_jobs_see_both_names(world, tmp_path):
+    r, s, rd = run(world, tmp_path, "build", "--host", "lin")
+    n = nodes(s)[("build", "lin")]
+    assert (n["status"], n["machine"]) == ("pass", "cpu"), r.stdout + r.stderr + (rd / "lin/build/log.txt").read_text()
+    assert (rd / "lin/build/artifacts/machine.txt").read_text() == "cpu\n"
+
+
+def test_a_role_without_a_gpu_excludes_gpu_tests_and_a_shared_machine_limits_its_builds(world, tmp_path):
+    r, s, rd = run(world, tmp_path, "build", "--host", "lin,g", "--machine", "g=main")
+    assert (rd / "lin/build/artifacts/env.txt").read_text() == "PALLADION_CTEST_LABEL_EXCLUDE=gpu\n", r.stdout
+    assert (rd / "g/build/artifacts/env.txt").read_text() == "PALLADION_BUILD_LOAD=16\n"
+
+
+def test_a_job_on_a_role_without_a_gpu_may_not_weaken_the_exclusion(world):
+    checkout, _, _ = world
+    write(checkout, "ci/jobs.d/k9.toml", """
+        [[job]]
+        name = "other"
+        hosts = ["lin"]
+        run = "ctest --preset release -LE slow"
+    """)
+    r = gate(world, "list")
+    assert r.returncode != 0 and "ctest's -LE" in r.stderr and "lin has no GPU" in r.stderr, r.stderr
+
+
+def test_list_shows_machines_and_where_each_role_runs(world):
+    r = gate(world, "list")
+    assert "machines:" in r.stdout and "g        a Linux GPU (main; prefers pref)" in r.stdout, r.stdout
+
+
+# ------------------------------------------------------------------ the pick
+
+def test_the_preferred_machine_takes_every_node_of_the_group_when_it_has_room(world, tmp_path):
+    checkout, machines, _ = world
+    r, s, rd = run(world, tmp_path, "gpu-test", "compare", "--host", "g,x")
+    ns = nodes(s)
+    assert {k: (n["status"], n["machine"]) for k, n in ns.items()} == {
+        ("build", "g"): ("pass", "pref"), ("gpu-test", "g"): ("pass", "pref"),
+        ("compare", "x"): ("pass", "pref")}, r.stdout + r.stderr
+    assert s["picks"] == [{"roles": ["g", "x"], "machine": "pref", "how": "probe",
+                           "reason": s["picks"][0]["reason"], "probe_s": s["picks"][0]["probe_s"]}]
+    assert "gate: g,x -> pref (" in r.stdout
+    assert ssh_calls(machines, "main") == []  # the fallback was never woken
+
+
+def test_a_preferred_machine_that_prompts_is_passed_over(world, tmp_path):
+    checkout, machines, _ = world
+    (machines / "pref.prompt").touch()
+    r, s, rd = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert nodes(s)[("gpu-test", "g")]["machine"] == "main", r.stdout + r.stderr
+    p = s["picks"][0]
+    assert (p["machine"], p["how"]) == ("main", "fallback")
+    assert "pref: not reachable without a prompt" in p["reason"] and "Permission denied" in p["reason"]
+    assert "gate: g -> main (pref: not reachable without a prompt" in r.stdout
+
+
+def test_a_preferred_machine_without_the_install_is_passed_over_naming_the_bootstrap(world, tmp_path):
+    checkout, machines, _ = world
+    for f in (machines / "pref").rglob("env.sh"):
+        f.unlink()
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert s["picks"][0]["machine"] == "main"
+    assert "no dependency install for this lock" in s["picks"][0]["reason"] and "tools/on pref tools/bootstrap" \
+        in s["picks"][0]["reason"]
+
+
+def test_a_preferred_machine_with_no_slot_free_is_passed_over(world, tmp_path):
+    checkout, machines, _ = world
+    slots = machines / "pref/.local/share/palladion-gate/slots"
+    slots.mkdir(parents=True)
+    holder = subprocess.Popen([sys.executable, "-c", f"""
+import fcntl, time
+f = open({str(slots / '0.lock')!r}, 'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(120)
+"""], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline() == "held\n"
+        r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g")
+    finally:
+        holder.kill()
+        holder.wait()
+    assert s["picks"][0]["machine"] == "main" and "pref: no slot free" in s["picks"][0]["reason"], r.stdout
+
+
+def test_a_run_with_a_timed_node_puts_the_whole_group_on_the_machine(world, tmp_path):
+    checkout, machines, _ = world
+    r, s, _ = run(world, tmp_path, "gpu-test", "measure", "--host", "g")
+    assert {n["machine"] for n in s["nodes"]} == {"main"}, r.stdout + r.stderr
+    assert s["picks"][0]["how"] == "timed"
+    assert ssh_calls(machines, "pref") == []  # not even probed
+
+
+def test_machine_names_the_pick_and_never_puts_a_timed_node_on_a_preferred_machine(world, tmp_path):
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+    assert s["picks"][0]["how"] == "named" and s["nodes"][0]["machine"] == "main"
+    r, s, _ = run(world, tmp_path, "measure", "--host", "g", "--machine", "g=pref", run_dir="run2")
+    assert r.returncode != 0 and s is None and "pref takes no timed node" in r.stderr, r.stderr
+    r = gate(world, "run", "gpu-test", "--as", "c", "--host", "g", "--machine", "g=cpu")
+    assert r.returncode != 0 and "g runs on main or pref, not cpu" in r.stderr, r.stderr
+
+
+# ------------------------------------------------------------------ a lost machine
+
+def test_a_machine_lost_mid_run_ends_its_nodes_as_lost_and_is_not_contacted_again(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        "run = 'echo ran > \"$PALLADION_ARTIFACTS/out.txt\"'",
+        "run = 'touch \"$FAKE_MACHINES/$PALLADION_GATE_MACHINE.down\"; sleep 30'"))
+    r, s, rd = run(world, tmp_path, "gpu-test", "compare", "--host", "g,x")
+    ns = nodes(s)
+    assert ns[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert ns[("gpu-test", "g")]["status"] == "lost" and "ssh exit 255" in ns[("gpu-test", "g")]["reason"]
+    assert ns[("compare", "x")]["status"] in ("lost", "pass")  # it may have run before the loss
+    assert set(s["lost"]) == {"pref"}
+    assert r.returncode == 75, r.returncode
+    assert "[LOST] gpu-test@g on pref" in r.stdout and "lost (pref:" in r.stdout and "run again" in r.stdout
+    calls = len(ssh_calls(machines, "pref"))
+    (machines / "pref.down").unlink()
+    time.sleep(1)
+    assert len(ssh_calls(machines, "pref")) == calls  # nothing after the loss
+
+
+def test_the_rest_of_a_lost_machines_nodes_are_lost_without_contact_and_consumers_skip(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
+        """run = 'touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.down"; sleep 30;"""))
+    r, s, rd = run(world, tmp_path, "gpu-test", "compare", "--host", "g,x")
+    ns = nodes(s)
+    assert ns[("build", "g")]["status"] == "lost", r.stdout + r.stderr
+    assert ns[("gpu-test", "g")]["status"] == "lost" and ns[("compare", "x")]["status"] == "lost"
+    assert "pref was lost earlier in this run" in ns[("gpu-test", "g")]["reason"]
+
+
+def test_a_fallback_machine_that_does_not_answer_is_lost_not_failed(world, tmp_path):
+    checkout, machines, _ = world
+    (machines / "main.down").touch()
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+    assert {n["status"] for n in s["nodes"]} == {"lost"}, r.stdout + r.stderr
+    assert r.returncode == 75
+
+
+def test_a_resume_after_a_loss_picks_again_and_reruns_the_group_whole(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        "run = 'echo ran > \"$PALLADION_ARTIFACTS/out.txt\"'",
+        "run = 'if [ \"$PALLADION_GATE_MACHINE\" = pref ]; then touch \"$FAKE_MACHINES/pref.down\"; sleep 30; fi'"))
+    r, s, rd = run(world, tmp_path, "gpu-test", "--host", "g")
+    assert s["lost"] and nodes(s)[("build", "g")]["machine"] == "pref"
+    rd2 = tmp_path / "resumed"
+    shutil.copytree(rd, rd2)
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
+    ns = nodes(s)
+    assert {k: (n["status"], n["machine"]) for k, n in ns.items()} == {
+        ("build", "g"): ("pass", "main"), ("gpu-test", "g"): ("pass", "main")}, r.stdout + r.stderr
+    assert s["picks"][0]["machine"] == "main" and "pref was lost" in s["picks"][0]["reason"]
+
+
+def test_a_resume_reuses_a_pick_whose_machine_was_not_lost(world, tmp_path):
+    r, s, rd = run(world, tmp_path, "build", "--host", "g")
+    assert s["picks"][0]["machine"] == "pref"
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
+    ns = nodes(s)
+    assert ns[("build", "g")]["reason"] == "resumed" and ns[("gpu-test", "g")]["machine"] == "pref", r.stdout
+
+
+# ------------------------------------------------------------------ a machine that sleeps
+
+def test_a_machine_that_wakes_slowly_is_brought_up_on_its_own_budget(world, tmp_path):
+    checkout, machines, _ = world
+    (machines / "cpu.wake").write_text("3")
+    r, s, _ = run(world, tmp_path, "build", "--host", "lin")
+    assert nodes(s)[("build", "lin")]["status"] == "pass", r.stdout + r.stderr
+    assert "gate: lin: bringing up cpu (up to 20 s)" in r.stdout
+
+
+def test_a_machine_that_does_not_wake_within_its_budget_is_lost(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/hosts.toml", HOSTS.replace("wake_s = 20\n\n[host", "wake_s = 2\n\n[host"))
+    (machines / "cpu.wake").write_text("10")
+    r, s, _ = run(world, tmp_path, "build", "--host", "lin")
+    n = nodes(s)[("build", "lin")]
+    assert n["status"] == "lost" and "did not answer within 2 s" in n["reason"], r.stdout + r.stderr
+
+
+# ------------------------------------------------------------------ orphans
+
+def test_a_checkout_an_earlier_run_still_works_in_is_refused_with_the_pids(world, tmp_path):
+    checkout, machines, _ = world
+    r, s, _ = run(world, tmp_path, "build", "--host", "lin")
+    assert nodes(s)[("build", "lin")]["status"] == "pass"
+    p = subprocess.Popen(["sleep", "60"], cwd=machines / "cpu/c1/wt")
+    try:
+        r, s, _ = run(world, tmp_path, "build", "--host", "lin", run_dir="run2")
+    finally:
+        p.kill()
+        p.wait()
+    n = nodes(s)[("build", "lin")]
+    assert n["status"] == "fail" and f"{p.pid} sleep" in n["reason"] and "still has processes" in n["reason"], n
+
+
+# ------------------------------------------------------------------ the record
+
+def test_a_nodes_record_shows_its_run_time_apart_from_its_wait(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace("run = 'echo measured'", "run = 'sleep 2'"))
+    r, s, rd = run(world, tmp_path, "measure", "--host", "g")
+    n = nodes(s)[("measure", "g")]
+    assert n["run_s"] >= 2 and n["wait_s"] > 0 and abs(n["seconds"] - n["run_s"] - n["wait_s"]) < 0.2, n
+    st = json.loads((machines / "main/.local/share/palladion-gate/runs" / s["run_id"] / "g/measure/status.json")
+                    .read_text())
+    assert st["machine"] == "main" and st["run_s"] >= 2
+    assert f"[pass] measure@g on main" in r.stdout and "(run " in r.stdout
+
+
+def test_the_posted_status_names_the_machine_and_a_lost_context_is_an_error(world):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+
+    def node(job, host, status, machine="pref", reason=""):
+        n = gate_mod.Node(job, host, [])
+        n.status, n.machine, n.reason = status, machine, reason
+        return n
+    assert gate_mod.context_state([node("a", "g", "pass"), node("b", "g", "pass")], {}) == \
+        ("success", "2 job(s) passed on pref")
+    assert gate_mod.context_state([node("a", "g", "pass"), node("b", "g", "lost"), node("c", "g", "lost")],
+                                  {"pref": "connection closed"}) == \
+        ("error", "pref stopped answering: 2 job(s) not run; run again")
+    assert gate_mod.context_state([node("a", "g", "fail"), node("b", "g", "lost")], {"pref": "x"})[0] == "failure"
