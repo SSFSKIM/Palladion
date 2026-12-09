@@ -136,23 +136,6 @@ def test_a_reveal_of_members_refuses_a_typeset_subject_before_reading_a_member(c
         assert not getattr(subject, "glyphs_declared", False)
 
 
-@pytest.mark.parametrize("cls", ["Create", "Uncreate", "DrawBorderThenFill", "Write", "ShowPassingFlash"])
-@pytest.mark.parametrize("dashed", ["DashedLine", "DashedVMobject"])
-def test_a_reveal_of_a_dashed_path_is_refused_naming_separate_dash_paths(cls, dashed) -> None:
-    """Manim reveals a dashed shape dash after dash; here its dashes are one path's
-    pattern, which the trim cuts along the whole path, gaps included (an open decision
-    of the execution file)."""
-    import palladion
-    from palladion.geometry import Circle, DashedLine, DashedVMobject
-
-    shape = DashedLine([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]) if dashed == "DashedLine" else DashedVMobject(Circle())
-    s = Scene(fps=30)
-    s.add(shape)
-    s.timeline = Sequential(getattr(palladion, cls)(shape))
-    with pytest.raises(NotImplementedError, match="a dashed path: Manim draws it dash after dash.*separate paths"):
-        s.to_wire()
-
-
 def _second_reveal(first, second_cls):
     sq = Square()
     s = Scene(fps=30)
@@ -225,8 +208,8 @@ def test_reveals_of_different_paths_side_by_side_build() -> None:
 
 
 def test_a_dashed_shape_fades_in_and_a_plain_line_is_created() -> None:
-    """The controls of the dashed refusal: a fade of the dashed shape, a reveal of an
-    undashed line."""
+    """The controls the refusals of a dashed shape's other reveals name (`test_creation_dashed.py`):
+    a fade of the dashed shape, a reveal of an undashed line."""
     from palladion.animation import FadeIn
     from palladion.geometry import DashedLine
 

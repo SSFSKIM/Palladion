@@ -250,8 +250,108 @@ def during(case: dict, frame: int) -> list:
     return [v for k, v in case["present"]["during"] if k <= frame][-1]
 
 
+def dash_slots(m) -> int:
+    """How many of Manim's drawn members a drawn member stands for: a dashed shape's
+    dashes (Manim's dashed shape has no points and holds each dash as a member), else 1."""
+    from palladion.geometry.dashed import _Dashed
+
+    return len(m.get_dash_proportions()) if isinstance(m, _Dashed) and m.node.dash is not None else 1
+
+
+def drawn_curves(points: np.ndarray, sliver: float) -> np.ndarray:
+    """A path's cubic curves (four points each) less those whose points all lie within
+    `sliver` of their first: what a butt-capped stroke of the path draws, curve by curve.
+    Manim's dash not yet drawn is one degenerate curve, and the engine draws none there."""
+    curves = np.asarray(points, dtype=float).reshape(-1, 4, 3)
+    extent = np.abs(curves - curves[:, :1]).max(axis=(1, 2)) if len(curves) else np.zeros(0)
+    return curves[extent >= sliver]
+
+
+def _sampled(curves: np.ndarray, n: int = 65) -> np.ndarray:
+    """Each curve as `n - 1` chords, (curves · (n - 1)) x 2 x 3."""
+    if not len(curves):
+        return np.zeros((0, 2, 3))
+    t = np.linspace(0.0, 1.0, n)[:, None]
+    b = np.stack([(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3], axis=1)  # n x 4 x 1
+    pts = np.einsum("nk,ckd->cnd", b[..., 0], curves)  # curves x n x 3
+    return np.stack([pts[:, :-1], pts[:, 1:]], axis=2).reshape(-1, 2, 3)
+
+
+def _farthest(a: np.ndarray, chords: np.ndarray) -> float:
+    """The largest distance from a point of `a` (m x 3) to the nearest of `chords`."""
+    if not len(a):
+        return 0.0
+    if not len(chords):
+        return float("inf")
+    p0, d = chords[:, 0], chords[:, 1] - chords[:, 0]
+    dd = np.maximum((d * d).sum(-1), 1e-300)
+    rel = a[:, None, :] - p0[None]
+    t = np.clip((rel * d[None]).sum(-1) / dd[None], 0.0, 1.0)
+    dist = np.linalg.norm(rel - t[..., None] * d[None], axis=-1)
+    return float(dist.min(axis=1).max())
+
+
+def drawn_apart(got: np.ndarray, want: np.ndarray, tol: float) -> float:
+    """How far apart two drawings of curves are, for dashes whose ends differ by up to `tol`
+    (V4's named difference): the largest distance from a point of a curve of either that
+    spans more than `2 · tol` to the other's curves (a sliver shorter than that may be
+    drawn on one side only, where the two place a dash's end on either side of the trim)."""
+    def kept(c):
+        return c[np.abs(c - c[:, :1]).max(axis=(1, 2)) >= 2 * tol] if len(c) else c
+
+    return max(_farthest(_sampled(kept(got)).reshape(-1, 3), _sampled(want)),
+               _farthest(_sampled(kept(want)).reshape(-1, 3), _sampled(got)))
+
+
+def _compare_dashed(case, ev, key, first, count, frames, style, tol, dash_tol) -> None:
+    """A dashed shape's node against Manim's `count` dashes from member `first`: at each
+    frame the curves the node draws (its dashes as the trim leaves them) equal the dashes'
+    curves in order, each less its degenerate curves, within `tol`; or, given a wider
+    `dash_tol` (V4's named difference of dashes laid by equal lengths), the two drawings
+    lie within it of each other (`drawn_apart`). Its paint is each dash's, its presence
+    theirs."""
+    if not count:  # no dash: Manim has no member to compare with
+        return
+    present = case["present"]
+    idx = range(first, first + count)
+    what = f"{case['name']}: dashes {first}..{first + count - 1}"
+    for when, frame in (("before", 0), ("after", 1 + frames)):
+        flags = {present[when][i] for i in idx}
+        assert len(flags) == 1, f"{what}: Manim's dashes differ on screen {when} the play"
+        assert ev.visible(key, frame) == flags.pop(), f"{what}: on screen {when} the play"
+    stored = [case["points"][i] for i in idx]
+    per_dash = [decode(p) if isinstance(p, dict) else [decode(q) for q in p] for p in stored]
+    for k in range(frames + 1):
+        at = f"{what}, frame {k}"
+        if k < frames:
+            flags = {during(case, k)[i] for i in idx}
+            assert len(flags) == 1 and ev.visible(key, 1 + k) == flags.pop(), f"{at}: on screen"
+        elif not present["after"][first]:
+            continue
+        want = [drawn_curves(d[k], 1e-9) for d in per_dash]
+        want = np.concatenate(want) if want else np.zeros((0, 4, 3))
+        got = drawn_curves(ev.points(key, 1 + k), 1e-9)
+        if dash_tol > tol:
+            apart = drawn_apart(got, want, dash_tol)
+            assert apart <= dash_tol, f"{at}: the drawings are {apart:.3g} apart"
+        else:
+            assert got.shape == want.shape, f"{at}: {len(got)} curves drawn, Manim's {len(want)}"
+            np.testing.assert_allclose(got, want, rtol=0, atol=tol, err_msg=at)
+        g = ev.style(key, 1 + k)
+        for i in idx:
+            m = style[k, i]
+            np.testing.assert_allclose(g[[3, 7]], m[[3, 7]], rtol=0, atol=tol, err_msg=f"{at}: opacity")
+            if m[3] > 0:
+                np.testing.assert_allclose(g[:3], m[:3], rtol=0, atol=tol, err_msg=f"{at}: fill colour")
+            if m[7] > 0 and m[8] > 0:
+                np.testing.assert_allclose(g[4:7], m[4:7], rtol=0, atol=tol, err_msg=f"{at}: stroke colour")
+            if m[7] > 0:
+                np.testing.assert_allclose(g[8], m[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
+
+
 def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict | None = None,
-            steps: list | None = None, drawn_during: dict | None = None, keys: dict | None = None) -> tuple:
+            steps: list | None = None, drawn_during: dict | None = None, keys: dict | None = None,
+            dash_tol: float | None = None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
     of the recorded members' nodes, for what a test asserts beyond the golden. `extra`
     adds names to the program's namespace (those its generator gave Manim's); `steps`
@@ -264,7 +364,11 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     presence are that node's, and its own node is off screen; before and after the play
     that node is off. A stand-in draws one member only, and is not a watched member.
     `keys` gives the program's animations named there their `key=` (a group's members,
-    whose nodes a stand-in names)."""
+    whose nodes a stand-in names).
+
+    A dashed shape stands for Manim's dashes, its members there (`dash_slots`), and is
+    compared with them together (`_compare_dashed`), within `dash_tol` (`tol` if not
+    given)."""
     objs = PROGRAMS.run(case["steps"] if steps is None else steps, Namespace(**(extra or {})), Color,
                         lambda step, v: None)
     names = [case["play"]] if isinstance(case["play"], str) else case["play"]
@@ -275,11 +379,14 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
     assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
     assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
-    units, stand_ins = [], []
+    units, stand_ins, slots = [], [], []
     for name, count in zip(case["watch"], case["members"], strict=True):
         members = resolve(objs, name).family_members_with_points()
-        assert len(members) == count, f"{name}: {len(members)} drawn members, Manim's {count}"
+        took = [dash_slots(m) for m in members]
+        assert sum(took) == count, f"{name}: {sum(took)} drawn members, Manim's {count}"
+        assert drawn_during is None or took == [1] * len(took), f"{name}: a stand-in for a dashed shape"
         units.extend(members)
+        slots.extend(took)
         drawn = (drawn_during or {}).get(name)
         assert drawn is None or len(drawn) == count, f"{name}: {len(drawn)} nodes draw it during the play, not {count}"
         assert drawn is None or all(isinstance(d, str) for d in drawn), f"{name}: a stand-in is a node's key"
@@ -300,7 +407,17 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     assert ev.spans["play"] == (1, 1 + frames), ev.spans
     style = decode(case["style"])
     present = case["present"]
-    for i, u in enumerate(units):
+    first = 0
+    for u, took in zip(units, slots, strict=True):  # Manim's members from `first` on are `u`'s
+        if getattr(u.node, "dash", None) is not None:
+            _compare_dashed(case, ev, u.node.key, first, took, frames, style, tol,
+                            tol if dash_tol is None else dash_tol)
+        first += took
+    first = 0
+    for u, took in zip(units, slots, strict=True):
+        i, first = first, first + took
+        if getattr(u.node, "dash", None) is not None:
+            continue
         own, stand_in, what = u.node.key, stand_ins[i], f"{case['name']}: member {i}"
         assert ev.visible(own, 0) == present["before"][i], f"{what}: on screen before the play"
         assert ev.visible(own, 1 + frames) == present["after"][i], f"{what}: on screen after the play"
