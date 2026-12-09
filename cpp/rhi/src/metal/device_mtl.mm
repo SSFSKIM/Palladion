@@ -992,11 +992,12 @@ public:
     CommandEncoder* beginCommands(Queue) override;
     SubmitSerial submit(CommandEncoder*) override;
     bool completed(SubmitSerial s) override { return s <= event.signaledValue; }
-    // Without waiting: s has completed, and its outcome is in and is not a failure.
-    bool succeeded(SubmitSerial s) {
-        if (!completed(s)) return false;
+    // Without waiting: s failed (as soon as that is known), or succeeded (completed, its outcome in, no failure).
+    SettleOutcome outcome(SubmitSerial s) {
+        const bool done = completed(s);
         std::lock_guard lock(feedback->mutex);
-        return feedback->reported(s) && !feedback->failed.count(s);
+        if (feedback->failed.count(s)) return SettleOutcome::Failed;
+        return done && feedback->reported(s) ? SettleOutcome::Succeeded : SettleOutcome::Pending;
     }
     void settle(SubmitSerial s) override {
         Pool pool;
@@ -2121,7 +2122,7 @@ void MtlDev::collect() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 void MtlEnc::confirmTables(std::span<BindGroup* const> groups) {
-    detail::confirmTables(groups, [this](SubmitSerial s) { return dev->succeeded(s); });
+    detail::confirmTables(groups, [this](SubmitSerial s) { return dev->outcome(s); });
 }
 Dependency MtlEnc::releaseTables(std::span<BindGroup* const> groups, uint32_t stages) {
     if (dev->oracle()) {  // a full barrier, with device visibility, before every encoder orders every earlier write

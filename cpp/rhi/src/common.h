@@ -85,9 +85,10 @@ struct GroupBase : BindGroup {
                                            // or buffer)
     bool hasTable = false;
     mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
-    // Metal: per ShaderStage bit not yet synced, the command buffer whose pass settled the table for that stage
-    // (releaseTables), while that settling is not confirmed: the stage is covered within that command buffer only.
-    mutable std::shared_ptr<TableSettle> tableSettle[3];
+    // Metal: per ShaderStage bit not yet synced, the command buffers whose passes settled the table for that stage
+    // (releaseTables) and whose outcome is not yet known, oldest first: the stage is covered within each of them,
+    // and for good once one of them is known to have succeeded (confirmTables).
+    mutable std::vector<std::shared_ptr<TableSettle>> tableSettle[3];
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -365,8 +366,12 @@ void markTables(const GroupBase&, StateOf);
 struct TableSettle {
     SubmitSerial serial = 0;  // the submission that holds the command buffer, once submitted (0 before)
 };
-// Stages of `groups`' tables whose settling submission `succeeded` (completed, not failed) become synced.
-void confirmTables(std::span<BindGroup* const>, const std::function<bool(SubmitSerial)>& succeeded);
+// What is known of a submitted serial's outcome, without waiting.
+enum class SettleOutcome : uint8_t { Pending, Succeeded, Failed };
+// Each stage of `groups`' tables with a settling submission known to have succeeded becomes synced; the settlings
+// known to have failed are dropped. Every settling submitted and still pending is kept (a few, bounded), so a
+// pipeline that records ahead of the outcomes confirms the first success as soon as it is known.
+void confirmTables(std::span<BindGroup* const>, const std::function<SettleOutcome(SubmitSerial)>& outcome);
 // The dependency that settles the tables for the `shaderStages` not yet covered in `cmd` (created when one is
 // needed), and marks those stages settled in it. After appendGroupUses with the same `cmd`, once the pass is admitted.
 Dependency releaseTables(std::span<BindGroup* const>, uint32_t shaderStages, StateOf, std::shared_ptr<TableSettle>& cmd);

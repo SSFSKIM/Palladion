@@ -454,7 +454,7 @@ uint32_t tableCovered(const GroupBase& g, const TableSettle* cmd) {
     uint32_t s = g.tableSynced;
     if (cmd)
         for (uint32_t i = 0; i < std::size(g.tableSettle); ++i)
-            if (g.tableSettle[i].get() == cmd) s |= 1u << i;
+            if (!g.tableSettle[i].empty() && g.tableSettle[i].back().get() == cmd) s |= 1u << i;  // the latest
     return s;
 }
 }  // namespace
@@ -483,15 +483,24 @@ void markTablesSynced(std::span<BindGroup* const> groups, uint32_t shaderStages)
     for (BindGroup* g : groups) static_cast<const GroupBase*>(g)->tableSynced |= shaderStages;
 }
 
-void confirmTables(std::span<BindGroup* const> groups, const std::function<bool(SubmitSerial)>& succeeded) {
+void confirmTables(std::span<BindGroup* const> groups, const std::function<SettleOutcome(SubmitSerial)>& outcome) {
     for (BindGroup* g : groups) {
         const auto* x = static_cast<const GroupBase*>(g);
         if (!x || !x->hasTable) continue;
-        for (uint32_t i = 0; i < std::size(x->tableSettle); ++i)
-            if (x->tableSettle[i] && x->tableSettle[i]->serial && succeeded(x->tableSettle[i]->serial)) {
-                x->tableSynced |= 1u << i;
-                x->tableSettle[i].reset();
+        for (uint32_t i = 0; i < std::size(x->tableSettle); ++i) {
+            auto& pending = x->tableSettle[i];
+            size_t kept = 0;
+            for (size_t k = 0; k < pending.size(); ++k) {
+                const SettleOutcome o = pending[k]->serial ? outcome(pending[k]->serial) : SettleOutcome::Pending;
+                if (o == SettleOutcome::Succeeded) {
+                    x->tableSynced |= 1u << i;
+                    kept = 0;
+                    break;
+                }
+                if (o == SettleOutcome::Pending) pending[kept++] = std::move(pending[k]);
             }
+            pending.resize(kept);
+        }
     }
 }
 
@@ -504,8 +513,15 @@ Dependency releaseTables(std::span<BindGroup* const> groups, uint32_t shaderStag
         const uint32_t unsynced = shaderStages & ~tableCovered(*x, cmd.get());
         if (!unsynced) continue;
         if (!cmd) cmd = std::make_shared<TableSettle>();
+        // Bounded: past it the oldest is forgotten, which only delays the confirmation (a later settling of the
+        // same table confirms it as well). Frames in flight keep it to a few.
+        constexpr size_t kPendingSettlings = 8;
         for (uint32_t i = 0; i < std::size(x->tableSettle); ++i)
-            if (unsynced >> i & 1) x->tableSettle[i] = cmd;
+            if (unsynced >> i & 1) {
+                auto& pending = x->tableSettle[i];
+                if (pending.size() == kPendingSettlings) pending.erase(pending.begin());
+                pending.push_back(cmd);
+            }
         for (const GroupResource& r : x->resources) {
             const uint32_t stages = shaderUseStages(r.visibility & unsynced);
             if (!r.table || !stages || (!r.texture && !r.buffer)) continue;

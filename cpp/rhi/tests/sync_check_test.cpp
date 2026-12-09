@@ -848,7 +848,11 @@ int Recording::tableSample(bool declaredUse) {
 int Recording::tableRead(bool ran, Settling settling) {
     BindGroup* groups[] = {&table};
     if (!vk)
-        confirmTables(groups, [&](SubmitSerial s) { return s <= completed && !failedSerials.count(s); });
+        confirmTables(groups, [&](SubmitSerial s) {
+            return s > completed            ? SettleOutcome::Pending
+                   : failedSerials.count(s) ? SettleOutcome::Failed
+                                            : SettleOutcome::Succeeded;
+        });
     std::vector<Use> uses;
     appendGroupUses(uses, table, kStageCompute, vk ? nullptr : open->settle.get());
     Part p{uses.empty() ? declared(&buf[1], kUseComputeShader, kAccShaderRead, false) : uses[0], 1,
@@ -1574,6 +1578,30 @@ TEST(SyncTables, AMetalTableSettledByASubmissionNotYetSucceededIsDeclaredAgain) 
             EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << listing;
             EXPECT_EQ(declared, fails || !seen) << "seen " << seen << ", fails " << fails;
         }
+}
+
+TEST(SyncTables, APipelineAheadOfTheOutcomesConfirmsTheFirstSuccess) {
+    // Metal: compute writes the table's buffer; then submission after submission reads it through the table, the host
+    // seeing each complete (and succeed) two submissions behind. The first readers declare the table (no settling is
+    // known to have succeeded); once the first settling is, no later reader declares it again, though the latest
+    // settling is still pending then.
+    Recording r(kMetal, 0);
+    r.begin(false);
+    r.computeWrite(1);
+    r.submit();
+    std::vector<int> events;  // the readers' submissions
+    std::vector<bool> declared;
+    for (int k = 0; k < 6; ++k) {
+        if (k >= 2) r.observe(events[k - 2]);
+        r.begin(false);
+        r.tableRead(true);
+        declared.push_back(r.tableDeclared);
+        r.submit();
+        events.push_back(int(r.recorded().events.size()) - 1);
+    }
+    EXPECT_EQ(declared, (std::vector<bool>{true, true, false, false, false, false}));
+    const std::vector<sc::Violation> v = sc::check(r.recorded());
+    EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
 }
 
 TEST(SyncTransitions, KsFrameCycleIsOrderedWithOrWithoutWorkBetweenItsChanges) {
