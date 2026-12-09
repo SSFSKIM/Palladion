@@ -1432,16 +1432,30 @@ std::shared_ptr<const EvaluatedPath> scaled_curve(Make make, double t0, double t
   return e->evaluate(0).nodes[plot].geometry.path;
 }
 
-/// The chords of `p` whose two ends lie within `limit` of the origin in both
-/// coordinates, each as a run of its own.
-EvaluatedPath chords_within(const EvaluatedPath& p, double limit) {
+/// The part of each chord of `p` that lies in the box |x| <= hx, |y| <= hy, each as a
+/// run of its own: a chord that crosses the box's edge is cut there, by the parameter
+/// along the chord, so its far end's coordinates take no part in the measure.
+EvaluatedPath chords_in_box(const EvaluatedPath& p, double hx, double hy) {
   EvaluatedPath out;
   for (std::size_t i = 1; i < p.verbs.size(); ++i) {
     if (p.verbs[i] != std::uint8_t(V::LineTo)) continue;
-    const double* a = &p.points[2 * i - 2];
-    if (std::max({std::abs(a[0]), std::abs(a[1]), std::abs(a[2]), std::abs(a[3])}) > limit) continue;
+    const double x0 = p.points[2 * i - 2], y0 = p.points[2 * i - 1], x1 = p.points[2 * i], y1 = p.points[2 * i + 1];
+    double lo = 0, hi = 1;
+    bool kept = true;
+    const double ps[4] = {-(x1 - x0), x1 - x0, -(y1 - y0), y1 - y0}, qs[4] = {x0 + hx, hx - x0, y0 + hy, hy - y0};
+    for (int k = 0; k < 4 && kept; ++k) {
+      if (ps[k] == 0) {
+        kept = qs[k] >= 0;
+      } else if (const double r = qs[k] / ps[k]; ps[k] < 0) {
+        lo = std::max(lo, r);
+      } else {
+        hi = std::min(hi, r);
+      }
+    }
+    if (!kept || lo > hi) continue;
     out.verbs.insert(out.verbs.end(), {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)});
-    out.points.insert(out.points.end(), a, a + 4);
+    out.points.insert(out.points.end(), {x0 + lo * (x1 - x0), y0 + lo * (y1 - y0), x0 + hi * (x1 - x0),
+                                         y0 + hi * (y1 - y0)});
   }
   return out;
 }
@@ -1451,11 +1465,12 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
   // tolerance; a zoom shrinks the tolerance in local units, so the bisection goes as
   // deep as that needs. tan t, 1/t and t tan t, each at four zooms (a scale on a
   // parent group): complete, every point on the curve, and the curve within the local
-  // tolerance of its polyline. The last is measured on the chords that lie within
-  // 2^7 frame heights of the view's centre (what is drawn once the curve clip is in):
-  // beside a pole the polyline reaches |y| ~ 1e9, where neighbouring doubles are
-  // farther apart than the tolerance at a zoom of 1000 (1.2e-7 local units), so
-  // `stray`'s own probes cannot resolve the bound there.
+  // tolerance of its polyline. The last is measured on what of each chord lies in the
+  // box of 2^7 frames each way about the view's centre (what the curve clip leaves
+  // drawn), a chord that crosses the box's edge by its part inside: beside a pole the
+  // polyline reaches |y| ~ 1e9, where neighbouring doubles are farther apart than the
+  // tolerance at a zoom of 1000 (1.2e-7 local units), so `stray`'s own probes cannot
+  // resolve the bound there.
   struct Case {
     const char* name;
     double t0, t1;
@@ -1475,7 +1490,7 @@ TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
       for (std::size_t k = 0; k < path->verbs.size(); ++k)
         EXPECT_EQ(path->points[2 * k + 1], c.f(path->points[2 * k])) << c.name << " x" << scale;
       const double tolerance = 8 * 0x1p-16 / scale;
-      const EvaluatedPath drawn = chords_within(*path, 128 * 8 / scale);
+      const EvaluatedPath drawn = chords_in_box(*path, 128 * (8.0 * 16 / 9) / scale, 128 * 8 / scale);
       EXPECT_GT(drawn.verbs.size(), 100u) << c.name << " x" << scale;
       EXPECT_LE(stray(drawn, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
           << c.name << " x" << scale;
