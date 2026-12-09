@@ -300,18 +300,29 @@ class Brace(VMobject):
 
     def _rounded_direction(self) -> np.ndarray:
         """Manim's `np.round(get_direction())`, which picks the side of a mobject put at
-        the tip, so it is a number. Where the direction is an expression, it is still one
-        while the brace keeps the shape it was built with along an axis; otherwise it is
-        refused, naming the form that follows the tip."""
-        d = self.get_direction()
-        if not isinstance(d, Vector) or d.dtype != object:
-            return np.round(d)
-        from palladion.mobject.membership import owner_of
-        from palladion.mobject.vmobject import _identity
+        the tip, so it is a number. Where only a translation varies it is the direction read
+        without it, unless a component is within 1e-9 of a half, where the translation's own
+        rounding decides Manim's side. Where the direction is an expression, it is the axis a
+        standard brace (Brace's own template) was built along while it keeps that shape, with
+        no owner. Otherwise it is refused, naming the form that follows the tip. Parity ends
+        where the coordinates no longer resolve the cusp's depth (a brace about 1e16 wide)."""
+        tip, center = self.get_tip(), self.get_center()
+        vect = tip - center
+        if not isinstance(vect, Vector) or vect.dtype != object:
+            return np.round(vect / np.linalg.norm(vect))
+        translated = self._translated_direction(tip, center)
+        if translated is not None:
+            d = translated / np.linalg.norm(translated)
+            if not np.any(np.abs(np.abs(d) - 0.5) < 1e-9):
+                return np.round(d)
+        else:
+            from palladion.mobject.membership import owner_of
+            from palladion.mobject.vmobject import _identity
 
-        if (self._built_axis is not None and self._pts is self._built_pts and _identity(self.node)
-                and not self._submobjects and owner_of(self) is None):
-            return self._built_axis.copy()
+            if (self._built_axis is not None and self._pts is self._built_pts and _identity(self.node)
+                    and not self._submobjects and owner_of(self) is None
+                    and type(self).generate_points is Brace.generate_points):
+                return self._built_axis.copy()
         raise TypeError(f"{type(self).__name__}.put_at_tip: the brace's direction varies here, and its rounding "
                         "decides which side of the mobject meets the tip, which is fixed when the scene is written; "
                         "use `put_at_tip(mob, use_next_to=False)`, which follows the tip along the direction")
@@ -366,6 +377,7 @@ class Brace(VMobject):
         local = VMobject()
         local._set_points(self._pts)
         return self._pts[28] - np.asarray(local.get_center(), dtype=float)
+
 
 class BraceBetweenPoints(Brace):
     """A brace as long as the segment from `point_1` to `point_2`; with no `direction`, on

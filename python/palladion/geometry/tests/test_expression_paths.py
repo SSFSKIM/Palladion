@@ -254,3 +254,20 @@ def test_where_the_direction_varies_the_rounded_placement_refuses_and_the_direct
     for at in (0.5, 1.5):
         got, expected = _placed(make, False, at)
         np.testing.assert_allclose(got, expected, atol=1e-9)
+
+
+def test_the_rounded_side_refuses_where_a_translation_would_decide_it() -> None:
+    # A side of exactly a half: the numeric brace rounds it by the translation's own last bits.
+    tilted = G.Brace(G.Square()).rotate(np.pi / 3, axis=(1.0, 0.0, 0.0), about_point=(0.0, 0.0, 0.0))
+    with pytest.raises(TypeError, match="use_next_to=False"):
+        tilted.shift((0, V, 0)).put_at_tip(G.Square(side_length=0.3))
+
+
+def test_the_built_axis_is_only_a_standard_braces() -> None:
+    class Sheared(G.Brace):
+        def generate_points(self) -> None:
+            super().generate_points()
+            self.apply_matrix([[1, 3], [0, 1]])
+
+    with pytest.raises(TypeError, match="use_next_to=False"):
+        Sheared(G.Square(side_length=1 + V)).put_at_tip(G.Square(side_length=0.3))
