@@ -654,6 +654,10 @@ bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value
   const EvaluatedPath& p = geometry(e->evaluate(0), i);
 
   // The evaluator's dashes, one subpath each, as Manim holds a dash: four points a curve.
+  // Every coordinate is a number before any is filtered or compared: a difference from one
+  // that is not would not show as a difference.
+  const bool got_finite = std::all_of(p.points.begin(), p.points.end(), [](double v) { return std::isfinite(v); });
+  EXPECT_TRUE(got_finite) << "an evaluated coordinate is not finite";
   std::vector<std::vector<double>> got;
   curve::PathD one;
   std::size_t at = 0;
@@ -671,15 +675,19 @@ bool dashed_line_equals_manims(const json_lite::Value& c, const json_lite::Value
   flush();
   // Manim's, one entry each: x, y, z a point, on the plane.
   std::vector<std::vector<double>> want;
+  bool want_finite = true;
   for (const json_lite::Value& dash : c["shapes"]["m"]["list"][0]["dashes"]["list"].a) {
     const std::vector<double> xyz = f64le(dash);
     EXPECT_EQ(xyz.size() % 12, 0u);
     std::vector<double>& xy = want.emplace_back();
     for (std::size_t k = 0; k + 3 <= xyz.size(); k += 3) {
+      want_finite = want_finite && std::isfinite(xyz[k]) && std::isfinite(xyz[k + 1]);
       xy.insert(xy.end(), {xyz[k], xyz[k + 1]});
       EXPECT_EQ(xyz[k + 2], 0);
     }
   }
+  EXPECT_TRUE(want_finite) << "a coordinate of the golden is not finite";
+  if (!got_finite || !want_finite) return true;
 
   // As many dashes as Manim made, one for one: a dash Manim holds with no points (one of no
   // length, at a ratio of 0 or past the path's end) is a dash here with no extent. Only
