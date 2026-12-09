@@ -213,23 +213,44 @@ def test_what_has_no_expression_form_is_refused_naming_why(build, says) -> None:
         build()
 
 
+def _placed(make, use_next_to: bool, at: float):
+    """The centre of a mark put at the tip of `make(V)` read at `at`, and of one put at the tip of
+    the numeric `make(at)`."""
+    mark, expected = G.Square(side_length=0.3), G.Square(side_length=0.3)
+    make(V).put_at_tip(mark, use_next_to=use_next_to)
+    make(at).put_at_tip(expected, use_next_to=use_next_to)
+    with bound(at):
+        return np.asarray(mark.get_center(), dtype=float), np.asarray(expected.get_center(), dtype=float)
+
+
 @pytest.mark.parametrize("make", [
     lambda r: G.Brace(G.Square(), buff=0.2 + r),
+    lambda r: G.Brace(G.Square().shift((r, 0, 0))),
     lambda r: G.Brace(G.Square().shift((r, 0, 0)), direction=(1.0, 1.0, 0.0)),
+    lambda r: G.Brace(G.Square(side_length=1 + r)),
     lambda r: G.Brace(G.Square(side_length=1 + r), direction=(1.0, 0.0, 0.0)),
-], ids=["buff varies", "target moved, diagonal", "target resized"])
+    lambda r: G.Brace(G.Square(), buff=0.2).shift((r, 0, 0)),
+], ids=["buff varies", "target moved", "target moved, diagonal", "target resized", "resized, right",
+        "numeric brace moved"])
 @pytest.mark.parametrize("use_next_to", [True, False])
-def test_a_brace_whose_points_vary_puts_a_mobject_at_its_tip_as_the_numeric_brace_does(make, use_next_to) -> None:
-    brace, numeric = make(V), make(0.0)
-    np.testing.assert_allclose(brace.get_direction(), numeric.get_direction(), atol=1e-12)
-    mark, expected = G.Square(side_length=0.3), G.Square(side_length=0.3)
-    brace.put_at_tip(mark, use_next_to=use_next_to)
-    numeric.put_at_tip(expected, use_next_to=use_next_to)
-    with bound(0.0):
-        np.testing.assert_allclose(np.asarray(mark.get_center(), dtype=float), expected.get_center(), atol=1e-12)
+def test_a_brace_whose_place_or_size_varies_puts_a_mobject_at_its_tip_as_the_numeric_brace_does(make, use_next_to):
+    for at in (0.5, 1.5):
+        got, expected = _placed(make, use_next_to, at)
+        np.testing.assert_allclose(got, expected, atol=1e-12)
 
 
-def test_a_brace_turned_by_a_segment_that_varies_has_no_one_direction() -> None:
-    brace = G.BraceBetweenPoints((0, 0, 0), (2 + X.time(), 1, 0))
-    with pytest.raises(TypeError, match="no one value"):
-        brace.get_direction()
+@pytest.mark.parametrize("make", [
+    lambda r: G.Brace(G.Square(side_length=1 + r), direction=(1.0, 2.0, 0.0)),
+    lambda r: G.Brace(G.Square(side_length=1 + r)).rotate(np.pi / 2),
+    lambda r: G.Brace(G.Square(side_length=1 + r)).scale(-1),
+    lambda r: G.BraceBetweenPoints((0, 0, 0), (2 + r, 1, 0)),
+], ids=["oblique, resized", "resized, then turned", "resized, then flipped", "between points that vary"])
+def test_where_the_direction_varies_the_rounded_placement_refuses_and_the_direct_one_follows(make) -> None:
+    brace, mark = make(V), G.Square(side_length=0.3)
+    before = np.array(mark.get_center(), dtype=float)
+    with pytest.raises(TypeError, match="use_next_to=False"):
+        brace.put_at_tip(mark)
+    np.testing.assert_array_equal(np.asarray(mark.get_center(), dtype=float), before)  # refused before it moved
+    for at in (0.5, 1.5):
+        got, expected = _placed(make, False, at)
+        np.testing.assert_allclose(got, expected, atol=1e-9)
