@@ -63,8 +63,7 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
         [ForceUnroll] for (int j = 0; j < kReg; ++j) if (j == pos) a[j] = f;
         ++n;
     }
-    if (!overflow) {
-        if (cur != 0) { cut = true; return 0; }
+    if (!overflow) {  // K6.d E4c: no cut detection
         [ForceUnroll] for (int k = 0; k < kReg; ++k) {
             if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
         }
@@ -86,7 +85,6 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
             if (!inFront(last, f) || (layer > 0 && sameKey(f, last))) continue;
             if (!found || inFront(f, best)) { best = f; found = true; }
         }
-        if (cur != 0) { cut = true; return layers; }
         if (!found) break;
         under(acc, best);
         ++layers;
@@ -109,7 +107,6 @@ void csResolve(uint3 gid : SV_GroupID) {
     Acc acc = emptyAcc();
     bool cut;
     uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
-    if (cut) gRes.counters[2].max(1u);
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
     float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
     uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step.background.rgb);
