@@ -3,7 +3,7 @@ time, lit and seen at an angle, for about nine seconds.
 
     python3 examples/expr_surface/scene.py --all --out <dir>
 
-The surface is z = A e^(-r^2/4) cos(3r - 2.4t) over a disc of radius 2.4, traced to ExprIR
+The surface is z = A e^(-r^2/4) cos(3 sqrt(r^2 + 1/4) - 2.4t) over a disc of radius 2.4, traced to ExprIR
 with `time()` among its leaves: the frame's leaf values change at every shutter step, so the
 snapshot holds them per step (collapsed when equal), and the preset's expression evaluator
 draws it (`tape` in preview, `kernel` in master-1080p). Its amplitude A grows from zero
@@ -31,6 +31,7 @@ from palladion.expr import exp, cos, minimum, sqrt, time  # noqa: E402
 RISE = 2.0      # seconds over which the amplitude grows to its full height
 HOLD = 9.0      # the scene's length in seconds
 RADIUS = 2.4
+ROUND = 0.25    # r^2 + ROUND under the cosine's square root
 
 
 def facing(back, up=(0.0, 0.0, 1.0)) -> tuple[float, float, float, float]:
@@ -53,8 +54,10 @@ def ripple(s, a):
     x, y = s * np.cos(a), s * np.sin(a)
     t = time()
     amplitude = 0.75 * minimum(t / RISE, 1.0)
-    r = sqrt(x * x + y * y + 1e-9)
-    return (x, y, amplitude * exp(-r * r / 4.0) * cos(3.0 * r - 2.4 * t))
+    r2 = x * x + y * y
+    rounded = sqrt(r2 + ROUND)  # r, rounded at the pole: a crest born at the centre is a smooth cap, not a cone
+    # with a pinhole crater (r alone gives both, and they read as mesh faults)
+    return (x, y, amplitude * exp(-r2 / 4.0) * cos(3.0 * rounded - 2.4 * t))
 
 
 scene = Scene(fps=60)
@@ -66,8 +69,8 @@ surface.node.double_sided = True
 
 title = Text("A surface that is a function of time", font_size=36, key="title")
 title.node.translation = (0.0, 3.45, 0.0)
-equation = MathTex(r"z = A(t)\, e^{-r^2/4} \cos(3r - 2.4\,t)", font_size=34, key="equation")
-equation.node.translation = (0.0, -3.4, 0.0)
+equation = MathTex(r"z = A(t)\, e^{-r^2/4} \cos\!\big(3\sqrt{r^2 + \tfrac14} - 2.4\,t\big)", font_size=34, key="equation")
+equation.node.translation = (-1.2, -3.45, 0.0)
 note = Text("ExprIR, evaluated on the GPU", font_size=22, color=GREY_B, key="note")
 note.node.translation = (4.7, -3.6, 0.0)
 

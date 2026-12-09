@@ -20,15 +20,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
 
 import palladion  # noqa: E402
-from palladion import (GREY_A, GREY_C, GREY_D, ORANGE, TEAL_C, Dot, FadeIn, Line, MathTex, Parallel,  # noqa: E402
+from palladion import (GREY_A, GREY_C, GREY_D, LEFT, ORANGE, TEAL_C, Dot, FadeIn, Line, MathTex, Parallel,  # noqa: E402
                        Scene, Sequential, Text, ValueTracker, VMobject, Wait)
 from palladion.expr import sqrt  # noqa: E402
 from palladion.mobject import point  # noqa: E402
 
-S = 0.9                               # scene units per unit of the graph
-O = np.array([-3.2, -1.2, 0.0])       # where the graph's origin sits on screen
+S = 1.05                              # scene units per unit of the graph
+O = np.array([-3.0, -1.0, 0.0])       # where the graph's origin sits on screen
 X_RANGE, Y_RANGE = (-3, 5), (-2, 4)   # the axes, in the graph's units
-HALF = 2.2                            # the curve spans vertex +- HALF
+HALF = 2.0                            # the curve spans vertex +- HALF
 CORNERS = 120                         # corners of the curve
 TANGENT = 0.95                        # half the tangent segment's length, on screen
 
@@ -59,14 +59,17 @@ ticks = ([Line(screen(x, -0.08), screen(x, 0.08), color=GREY_C, stroke_width=2, 
           for x in range(X_RANGE[0], X_RANGE[1] + 1) if x]
          + [Line(screen(-0.08, y), screen(0.08, y), color=GREY_C, stroke_width=2, key=f"ytick{y}")
             for y in range(Y_RANGE[0], Y_RANGE[1] + 1) if y])
-two = placed(MathTex("2", font_size=26, color=GREY_C, key="two"), screen(2, -0.45))
-minus_one = placed(MathTex("-1", font_size=26, color=GREY_C, key="minus_one"), screen(-0.5, -1))
+two = placed(MathTex("2", font_size=30, color=GREY_C, key="two"), screen(2, -0.45))
+minus_one = placed(MathTex("-1", font_size=30, color=GREY_C, key="minus_one"), screen(-0.5, -1))
 title = placed(Text("Shift, lift, stretch", font_size=36, key="title"), (4.3, 3.2, 0.0))
 
 # The equation column, one line per step.
 steps = [r"y = x^2", r"y = (x - 2)^2", r"y = (x - 2)^2 - 1", r"y = \tfrac{1}{2}(x - 2)^2 - 1"]
 equations = [placed(MathTex(tex, font_size=34, color=TEAL_C if i == len(steps) - 1 else GREY_A, key=f"step{i}"),
-                    (4.3, 2.0 - 0.95 * i, 0.0)) for i, tex in enumerate(steps)]
+                    (3.4, 2.0 - 0.95 * i, 0.0)) for i, tex in enumerate(steps)]
+title.align_to(equations[0], LEFT)
+for line in equations[1:]:  # every line begins "y =": left edges aligned put the equals signs in a column
+    line.align_to(equations[0], LEFT)
 vertex_label = placed(MathTex("(2, -1)", font_size=28, color=ORANGE, key="vertex_label"), screen(2, -1.65))
 
 # The moving picture: the curve, its parent's ghost, the vertex and the rider with its tangent.
@@ -92,8 +95,8 @@ scene.timeline = Sequential(
     Parallel(k.animate(run_time=1.0, key="lift").set_value(-1.0), FadeIn(equations[2], run_time=0.6, key="lift_in")),
     Parallel(a.animate(run_time=1.0, key="stretch").set_value(0.5),
              FadeIn(equations[3], vertex_label, drop, tangent, rider, run_time=0.6, key="stretch_in")),
-    u.animate(run_time=1.0, key="ride_out").set_value(2.1),
-    u.animate(run_time=1.6, key="ride_back").set_value(-2.1),
+    u.animate(run_time=1.0, key="ride_out").set_value(1.9),
+    u.animate(run_time=1.6, key="ride_back").set_value(-1.9),
     Wait(0.6, key="rest"),
 )
 
