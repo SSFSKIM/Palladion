@@ -340,3 +340,17 @@ def test_an_item_asks_for_members_at_the_hand_over() -> None:
     s.timeline = TL.Sequential(r)
     s.to_wire()
     assert eq.glyphs_declared and r.glyphs == eq.declare_glyphs()
+
+
+def test_a_views_member_list_follows_the_members_it_declares() -> None:
+    from palladion.mobject.handle import Mobject
+    from palladion.tex import SingleStringMathTex, TexGlyph
+
+    eq = SingleStringMathTex("ab")
+    v = eq.live
+    members = Mobject.submobjects.fget(v)  # bound before the glyphs are declared: none yet
+    assert members == []
+    eq.declare_glyphs()
+    assert Mobject.submobjects.fget(v) is members
+    assert [type(m._real) for m in members] == [TexGlyph, TexGlyph]
+

@@ -599,3 +599,26 @@ def test_a_long_succession_finds_its_hand_offs_without_a_table_of_its_frames() -
     assert peak < 50e6
     t = model.comp.Timing()
     assert t.Intervals(model.labels.index("w0")).Preferred() == 6_000_000 * 705_600_000 // 60
+
+
+def test_restructuring_reads_the_kernels_members_not_a_classs_declaring_list() -> None:
+    class Declaring(M.Group):
+        """A class whose public `submobjects` declares on demand (as a lazy equation's
+        does, asking a provider): the scene's own walks read the kernel's list."""
+
+        @property
+        def submobjects(self):
+            raise RuntimeError("declares its members: asks a provider")
+
+        @submobjects.setter
+        def submobjects(self, value):
+            M.Group.submobjects.fset(self, value)
+
+    a, b, c, d = (subject(k) for k in ("a", "b", "c", "d"))
+    s = TL.Scene(fps=30)
+    s.add(Declaring(a, b, c), d)
+    s.remove(a)  # the collection dissolves into its other members, in its place
+    assert root_order(s) == ["b", "c", "d"]
+    s.add_foreground_mobjects(Declaring(b, c))
+    s.bring_to_back(c)
+    assert root_order(s) == ["c", "d", "b"]

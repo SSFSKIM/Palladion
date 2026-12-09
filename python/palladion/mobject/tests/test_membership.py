@@ -504,3 +504,121 @@ def test_members_now_reads_what_is_there_without_declaring() -> None:
         glyphs = eq.declare_glyphs()
         assert members_now(eq) == list(eq._parts) and members_now(eq[0]) == [glyphs[0]]
         assert members_now(sel) == [] and not sel.resolved
+
+
+def test_adding_a_family_restructures_what_the_scene_holds_as_manims_add() -> None:
+    a, b, c = (VMobject().set_points_as_corners([ORIGIN, RIGHT]) for _ in range(3))
+    s = Scene()
+    s.add(a)
+    g = VGroup(a, b)
+    s.add(g)
+    g.remove(a)  # Manim now draws only b: the earlier standalone a went with g's family
+    s._hand_over()
+    assert s.root.children == [b.node]
+    h = VGroup(b, c)
+    s.add(h, a)  # a collection on the scene holding a new handle is dissolved into its others
+    s._hand_over()
+    assert s.root.children == [b.node, c.node, a.node]
+    g.add(a)  # g was dissolved: its later members are not the scene's
+    h.remove(b)
+    s._hand_over()
+    assert s.root.children == [c.node, a.node]
+
+
+def _path():
+    return VMobject().set_points_as_corners([ORIGIN, RIGHT])
+
+
+def test_an_item_assignment_into_submobjects_is_a_membership_change() -> None:
+    a, b, c = _path(), _path(), _path()
+    g = VGroup(a, b)
+    s = Scene()
+    s.add(g)
+    members = g.submobjects
+    members[0] = c
+    assert g.submobjects == [c, b] and members == [c, b]
+    assert id(g) not in a._parents and id(g) in c._parents
+    s._hand_over()
+    assert s.root.children == [c.node, b.node]
+    del g.submobjects[0]
+    g.submobjects += [a]
+    assert g.submobjects == [b, a]
+
+
+def test_an_append_into_an_owners_submobjects_reaches_its_node() -> None:
+    a, b = _path(), _path()
+    w = InWorld(a)
+    w.submobjects.append(b)
+    assert b.node.parent is w.node and w.node.children == [a.node, b.node]
+    w.submobjects.pop(0)
+    assert a.node.parent is None and w.node.children == [b.node]
+
+
+def test_a_refused_in_place_edit_changes_neither_the_handle_nor_the_list(monkeypatch) -> None:
+    from palladion.mobject import Group
+
+    a, b = _path(), _path()
+    g = VGroup(a)
+    members = g.submobjects
+    with pytest.raises(TypeError, match="Only values of type VMobject"):
+        members.append(Group())
+    assert members == [a] and g.submobjects == [a]
+    outer = InWorld(a)
+    with pytest.raises(ValueError, match="cycle"):
+        a.submobjects.append(outer)  # an owner may not hold itself
+    assert a.submobjects == [] and outer.submobjects == [a]
+
+    def guard(self):  # a refusal in the membership path (as the timeline's edit guard will be)
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(VGroup, "_members_changed", guard)
+    members = g.submobjects
+    with pytest.raises(RuntimeError, match="refused"):
+        members[0] = b
+    assert members == [a] and g.submobjects == [a] and id(g) not in b._parents
+
+
+def test_a_kept_reference_to_submobjects_reads_the_current_members() -> None:
+    # Manim's submobjects is one list: an edit through one reference shows in another.
+    import copy
+    import pickle
+
+    a, b, c = _path(), _path(), _path()
+    g = VGroup(a)
+    members = g.submobjects
+    g.submobjects.append(b)
+    members.append(c)
+    assert g.submobjects == [a, b, c] and members == [a, b, c] and members is g.submobjects
+    g.remove(b)
+    assert members == [a, c]  # a method's change too
+    k = g.copy()
+    assert k.submobjects is not members and members == [a, c] and len(k.submobjects) == 2
+    k.submobjects.append(_path())
+    assert members == [a, c] and len(k.submobjects) == 3
+    assert type(copy.copy(members)) is list and type(pickle.loads(pickle.dumps(g)).submobjects) is not list
+
+
+def test_an_indexed_read_of_submobjects_does_not_copy_the_members() -> None:
+    g = VGroup(*(_path() for _ in range(50)))
+    assert g.submobjects is g.submobjects  # one list per handle, not a copy per read
+
+
+def test_the_membership_hook_reads_the_members_it_settles() -> None:
+    # A subclass's hook reads `submobjects` as the new members; one it refuses leaves the
+    # view and the members as they were.
+    class One(VGroup):
+        def _members_changed(self) -> None:
+            if len(self.submobjects) > 1:
+                raise ValueError("one member")
+            super()._members_changed()
+
+    a, b = _path(), _path()
+    g = One(a)
+    members = g.submobjects
+    with pytest.raises(ValueError, match="one member"):
+        g.add(b)
+    assert g.submobjects == [a] and members == [a] and g._submobjects == [a] and id(g) not in b._parents
+    h = One()
+    with pytest.raises(ValueError, match="one member"):
+        h.add(a, b)  # the view is made inside the hook
+    assert h.submobjects == [] and h._submobjects == []

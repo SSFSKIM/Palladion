@@ -283,6 +283,23 @@ class Animation(Item):
 
         return family_nodes(self.mobjects, type(self).__name__)
 
+    def outermost_subjects(self):
+        """The subjects no other subject holds (through settled node ancestry): what a clip
+        of a property a node's subtree inherits (opacity) goes on, so a child selected
+        beside its parent is not given the property twice. Placement walks geometry
+        apart from this."""
+        nodes = self.subjects()
+        ids = {id(n) for n in nodes}
+
+        def held(n) -> bool:
+            p = n.parent
+            while p is not None:
+                if id(p) in ids:
+                    return True
+                p = p.parent
+            return False
+
+        return [n for n in nodes if not held(n)]
     def alpha(self, p, index: int = 0, count: int = 1):
         """Manim's progress of member `index` of `count` at linear progress `p`: the rate
         function of `p · ((count - 1) · lag_ratio + 1) - index · lag_ratio`

@@ -1605,3 +1605,64 @@ def test_a_container_that_cannot_be_rebuilt_holding_members_is_refused() -> None
     with pytest.raises(NotImplementedError, match="Frozen"):
         h.animate.move_first()
     np.testing.assert_array_equal(icon.points, before)
+
+
+def test_a_view_binds_its_own_member_list_after_the_handle_bound_its() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    g = M.VGroup(a, b)
+    assert len(g.submobjects) == 2  # the group's bound list, made now
+    members = g.live.submobjects
+    assert [m._real for m in members] == [a, b] and all(m is not h for m, h in zip(members, (a, b), strict=True))
+    with pytest.raises(TypeError, match="live"):
+        members.append(square())  # a view's list is the view's: its edits are refused as the view's
+    anim = g.animate.fade_to(RED, 0.5)
+    assert {(id(c.node), c.prop) for c in anim.changes()} >= {(id(a.node), "fill_color"), (id(b.node), "fill_color")}
+    assert g.submobjects == [a, b]
+
+
+def test_a_surfaces_fill_is_animated_on_its_material() -> None:
+    from palladion.three_d import ParametricSurface
+    from palladion.theme.colors import srgb_to_linear
+
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s.set_fill(opacity=0.6)
+    targets = {c.prop: c.tween[1] for c in s.animate.set_fill(RED, opacity=0.2).changes()}
+    assert targets == {"base_color": pytest.approx(srgb_to_linear(RED)), "opacity": 0.2}
+    assert repr(s.live.get_fill_opacity()) == repr(s.node.read("opacity", 0))  # the node's, not the style's
+    blend = {c.prop: c.tween[1] for c in s.animate.set_color(BLUE).fade_to(RED, 0.5).changes()}
+    assert set(blend) == {"base_color"}
+    with pytest.raises(NotImplementedError, match="colour"):
+        s.animate.fade_to(RED, 0.5)  # its colour at the start is a linear read: refused, not left out
+    with pytest.raises(NotImplementedError, match="mesh lines"):
+        s.animate.set_stroke(width=2)
+
+
+def test_a_wrapped_node_without_paint_refuses_an_animated_paint() -> None:
+    from palladion.core import Group as CoreGroup
+
+    w = M.Mobject(CoreGroup())
+    with pytest.raises(NotImplementedError, match="paint the shapes"):
+        w.set_fill(RED)
+    with pytest.raises(NotImplementedError, match="paint the shapes"):
+        w.animate.set_fill(RED)
+
+
+def test_a_views_z_index_is_the_nodes() -> None:
+    s = square()
+    s.z_index = 7
+    assert s.z_index == 7 and s.live.z_index == 7 and s.animate._views.view(s).z_index == 7
+    g = M.VGroup(s)
+    g.z_index = 3  # a collection has no node: its own
+    assert g.live.z_index == 3
+
+
+def test_a_surfaces_fade_from_a_clear_fill_blends_from_its_stroke_as_the_static_call() -> None:
+    from palladion.three_d import ParametricSurface
+
+    def chain(m):
+        return m.set_fill(BLUE, opacity=0).set_stroke(WHITE, width=0).fade_to(RED, 0.5).set_opacity(1)
+
+    static = chain(ParametricSurface(lambda u, v: (u, v, 0)))
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    got = {c.prop: c.tween[1] for c in chain(s.animate).changes()}
+    assert np.allclose(got["base_color"], static.node.base_color)
