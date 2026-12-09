@@ -203,6 +203,52 @@ TEST(Dash, CircleDashesHaveEqualArcLengths) {
   }
 }
 
+// Manim's DashedLine count: max(2, ceil((chord / dash_length) * ratio)), in that order.
+TEST(Dash, ManimsDashedLineCountIsFromTheChord) {
+  const auto count = [](const PathD& p, double length, double ratio) {
+    return manim_dash_count(Spline::of(p), length, ratio);
+  };
+  const auto line = [](double x, double y) { return polyline({{0, 0}, {x, y}}); };
+  // On a count change exactly: (2 / 0.5) * 0.5 is 2, and the next length up is past it.
+  EXPECT_EQ(count(line(2, 0), 0.5, 0.5), 2u);
+  EXPECT_EQ(count(line(std::nextafter(2.0, 3.0), 0), 0.5, 0.5), 3u);
+  EXPECT_EQ(count(line(3, 0), 0.5, 0.5), 3u);
+  EXPECT_EQ(count(line(1.8, 2.4), 0.5, 0.5), 3u);  // a chord of 3 that its squares sum to exactly
+  EXPECT_EQ(count(line(5.5, 0), 0.5, 0.5), 6u);
+  // The order: (1.5 / 0.3) * 0.8 is 4 exactly; 1.5 * 0.8 / 0.3 and 1.5 / (0.3 / 0.8) are above it.
+  EXPECT_EQ(count(line(1.5, 0), 0.3, 0.8), 4u);
+  EXPECT_GT(1.5 * 0.8 / 0.3, 4.0);
+  EXPECT_GT(1.5 / (0.3 / 0.8), 4.0);
+  // The chord, not the arc: a cubic bowed far from its ends' line counts as the line does.
+  PathD bowed;
+  bowed.verbs = {std::uint8_t(Verb::Move), std::uint8_t(Verb::Cubic)};
+  bowed.points = {0, 0, 0, 4, 3, 4, 3, 0};
+  EXPECT_GT(ArcLengths(Spline::of(bowed)).total(), 6);
+  EXPECT_EQ(count(bowed, 0.5, 0.5), 3u);
+  // From the path's first point to its last: across subpaths, and to a trailing move's point.
+  PathD two = polyline({{0, 0}, {1, 0}});
+  const PathD second = polyline({{0, 1}, {4, 0}});
+  two.verbs.insert(two.verbs.end(), second.verbs.begin(), second.verbs.end());
+  two.points.insert(two.points.end(), second.points.begin(), second.points.end());
+  EXPECT_EQ(count(two, 0.5, 0.5), 4u);
+  PathD moved_on = line(1, 0);
+  moved_on.verbs.push_back(std::uint8_t(Verb::Move));
+  moved_on.points.insert(moved_on.points.end(), {6, 0});
+  EXPECT_EQ(count(moved_on, 0.5, 0.5), 6u);
+  // Never below two: ends that coincide, a path that closes, a ratio of zero or below.
+  EXPECT_EQ(count(polyline({{0, 0}, {3, 0}, {0, 0}}), 0.5, 0.5), 2u);
+  EXPECT_EQ(count(polyline({{0, 0}, {3, 0}, {3, 4}}, true), 0.5, 0.5), 2u);
+  EXPECT_EQ(count(line(0.1, 0), 0.5, 0.5), 2u);
+  EXPECT_EQ(count(line(9, 0), 0.5, 0.0), 2u);
+  EXPECT_EQ(count(line(9, 0), 0.5, -0.5), 2u);
+  // The limit of manim_dashes: 2^20 is a count, and anything above it is none.
+  EXPECT_EQ(count(line(1, 0), 0x1p-21, 0.5), 1u << 20);
+  EXPECT_EQ(count(line(1 + 0x1p-20, 0), 0x1p-21, 0.5), std::nullopt);
+  EXPECT_EQ(count(line(1, 0), 0x1p-1074, 0.5), std::nullopt);  // the quotient overflows
+  EXPECT_EQ(count(line(1, 0), 0x1p-1074, 0.0), 2u);            // and times zero is no number: two
+  EXPECT_EQ(count(line(0x1p600, 0), 0.5, 0.5), std::nullopt);  // the chord's square overflows
+}
+
 TEST(Dash, TrimCutsWhatTheDashesLeave) {
   const PathD p = polyline({{0, 0}, {10, 0}});
   const Spline s = Spline::of(p);
