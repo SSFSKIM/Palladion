@@ -325,6 +325,11 @@ class Flex(_Container):
     `sort`'s key runs once in Python on base values; and a read is the base layout's,
     whatever poses the timeline declares (the timed place is `item.live`'s).
 
+    A named limit, CSS's own: a text stretched (`align="stretch"`) in a wrapping column
+    keeps the height of the lines it was measured on at the column's width when another
+    item of its flex line is wider than the column, which leaves a gap below it; give it
+    a `width`, or an alignment other than stretch.
+
     Stricter than before V8 for today's keywords: `wrap` is a bool (no truthy value), and a
     length (`gap`, `padding`) is one number or expression, never `FROM_CURRENT`."""
 
@@ -343,6 +348,12 @@ class Grid(_Container):
     `justify` (the items in their cells), and its own `width` and `height`. An item is
     placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
+
+    A named limit: until the layout library's fix lands, a column `Flex` justified in its
+    cell (the grid's or its own `justify` other than `"stretch"`), in a track of a length
+    narrower than the longest word of a text it stretches, is laid out as wide as that
+    word but keeps the height the text has at the track's width; `justify="stretch"`, a
+    `width` on the text, or a track at least that wide avoids it.
 
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
     or the tracks as a list or tuple (`2.0` and `"2"` are refused), and a length
