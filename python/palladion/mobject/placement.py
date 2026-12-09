@@ -537,6 +537,10 @@ class Placement:
         return self
 
     def put_start_and_end_on(self, start, end) -> Placement:
+        from .handle import is_view
+
+        if is_view(self):  # under `.animate` (a subclass delegating here): the view's own form
+            return self._kernel_put_start_and_end_on(start, end)
         for m in self._carriers():  # every operand checked before the first of its edits writes
             check = getattr(m, "_refuse_captured_operands", None)
             if check is not None:

@@ -1888,3 +1888,49 @@ def test_a_subclass_of_line_keeps_its_own_put_start_and_end_on_and_set_angle() -
     for chain in (ln.animate.put_start_and_end_on(C.DOWN, C.UP), ln.animate.set_angle(1.0)):
         assert {c.prop for c in chain.changes()} == {"translation"}  # its own method's shift, recorded
     assert calls == [("ends", True), ("angle", True)]
+
+
+def test_a_subclass_set_angle_that_delegates_to_lines_reaches_the_views_form() -> None:
+    from palladion.geometry import Line
+
+    calls = []
+
+    class Logged(Line):
+        def set_angle(self, angle, about_point=None):
+            calls.append(angle)
+            return super().set_angle(angle, about_point)
+
+        def put_start_and_end_on(self, start, end):
+            calls.append("ends")
+            return super().put_start_and_end_on(start, end)
+
+    plain, logged = Line(C.LEFT, C.RIGHT), Logged(C.LEFT, C.RIGHT)
+    for make in (lambda ln: ln.animate.set_angle(1.0), lambda ln: ln.animate.put_start_and_end_on(C.DOWN, C.UP)):
+        assert {c.prop for c in make(logged).changes()} == {c.prop for c in make(plain).changes()}
+    assert calls == [1.0, "ends"]
+
+
+def test_an_edited_copy_of_a_chain_leaves_the_originals_record_of_ends() -> None:
+    from .test_compile_hooks import Bend
+
+    ln = _geometry_line(C.LEFT, C.RIGHT)
+    original = ln.animate
+    original.copy().put_start_and_end_on(C.DOWN, C.UP)  # an edited copy, never played
+    original.shift(C.UP)
+    s = TL.Scene(fps=30)
+    s.add(ln)
+    s.timeline = TL.Sequential(Bend(ln), original)
+    s.to_wire()  # the original reads no ends: a warp before it is fine
+
+
+def test_an_arrows_set_angle_after_a_warp_of_its_tip_is_refused() -> None:
+    from palladion.geometry import Arrow
+
+    from .test_compile_hooks import Bend
+
+    arrow = Arrow(C.LEFT, C.RIGHT)
+    s = TL.Scene(fps=30)
+    s.add(arrow)
+    s.timeline = TL.Sequential(Bend(arrow.tip), arrow.animate.set_angle(1.0))
+    with pytest.raises(NotImplementedError, match="geometry"):
+        s.to_wire()

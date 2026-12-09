@@ -107,7 +107,7 @@ class AnimationBuilder(Animation):
         under its node's transform captured at the start: refused where a writer of the
         node's geometry (a warp) is not proved to come after this chain, since the points
         it moved are not where the read looks."""
-        for node in self._ends_nodes:
+        for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
                 if w is not self and not compiler.before(self, w):
                     where = f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else ""
@@ -207,6 +207,7 @@ class AnimationBuilder(Animation):
         views mapped to their copies, so an edit of the copy leaves this one, and a later
         change of an argument the author passed reaches neither."""
         new = super()._copy_tree(made)
+        new._ends_nodes = list(self._ends_nodes)  # its own record: an edit of the copy leaves this one's
         old = self._views
         vs = _Views(captured=old.captured, builder=new)
         fresh = {id(v): object.__new__(type(v)) for v in old.views.values()}
@@ -475,7 +476,17 @@ class _Views:
         v.__dict__.update(_submobjects=[self.view(m) for m in members], _members_seen=tuple(map(id, members)),
                           _on_demand=_declares_on_demand(real))
         self._bind(v, real, d, {})
+        self._seal(v)
         return v
+
+    def _seal(self, v) -> None:
+        """A read-only view's style and background stroke as it reads them, in records that
+        refuse any write (`set_background_stroke` writes there, not through `_set_paint`)."""
+        if self.builder is not None:
+            return
+        for k in ("_style", "_background"):
+            if k in v.__dict__ and not isinstance(v.__dict__[k], _RefusingDict):
+                v.__dict__[k] = _RefusingDict(v, v.__dict__[k])
 
     def _bind(self, v, real, d: dict, made: dict) -> None:
         """The view's attributes from the real handle's `d`, each handle in them as its
@@ -500,6 +511,7 @@ class _Views:
         v._set_member_views([self.view(m) for m in members])
         v.__dict__["_members_seen"] = tuple(map(id, members))
         self._bind(v, real, dict(real.__dict__), v.__dict__["_made_from"])
+        self._seal(v)
         for h in real._taken_with():  # views made of its parts before it declared: what it set on them
             w = self.views.get(id(h))
             if w is not None and w is not v and w.__dict__.get("_on_demand"):
@@ -773,6 +785,9 @@ class _View:
         local = getattr(self._real, "_local_points", None)
         if local is None or not self._vs.reading_ends:
             return self._point_groups(anchors)
+        builder = self._vs.builder
+        if builder is not None and self._real.node is not None:  # every node whose points the ends read (a tip)
+            builder._ends_nodes.append(self._real.node)
         if not self._real.get_num_points():
             return []
         for ov in self._owner_views():
@@ -814,6 +829,11 @@ class _View:
         own = _overridden(self, "put_start_and_end_on")
         if own is not None:  # a subclass's own method: run on the view, as any other method
             return own(self, start, end)
+        return self._kernel_put_start_and_end_on(start, end)
+
+    def _kernel_put_start_and_end_on(self, start, end):
+        """The view's form itself, which `Line`'s and `Placement`'s methods reach on a view
+        (a subclass's override delegating to them with `super()`)."""
         a1, b1 = as_point(start, "start"), as_point(end, "end")
         dz = fold(add(b1[2], -a1[2]))
         if is_expr(dz) or dz != 0:
@@ -844,9 +864,6 @@ class _View:
                                       "that will carry it is a ReplacementTransform to a copy put on the new ends, "
                                       "which is not available yet (it arrives with the morphs)")
         a0, b0 = self._captured_ends()
-        builder = self._vs.builder
-        if builder is not None and real.node is not None:
-            builder._ends_nodes.append(real.node)
         for m in self._carriers():
             m._ops.append(("ends", tuple(a0), tuple(b0), tuple(a1), tuple(b1), next(_SEQ)))
         return self
@@ -873,6 +890,10 @@ class _View:
         own = _overridden(self, "set_angle")
         if own is not None:  # a subclass's own method: run on the view, as any other method
             return own(self, angle, about_point) if about_point is not None else own(self, angle)
+        return self._kernel_set_angle(angle, about_point)
+
+    def _kernel_set_angle(self, angle, about_point=None):
+        """The view's form itself, which `Line.set_angle` reaches on a view."""
         start, end = self._captured_ends()
         about = as_point(start if about_point is None else about_point, "about_point")
         v = [add(e, -s) for s, e in zip(start, end, strict=True)]
@@ -1226,7 +1247,7 @@ class _LiveView(_View):
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
-    put_start_and_end_on = set_angle = _refuse
+    put_start_and_end_on = set_angle = _kernel_put_start_and_end_on = _kernel_set_angle = _refuse
 
     def _set_paint(self, name: str, value) -> None:
         self._refuse()
@@ -1279,8 +1300,8 @@ class _Refusing(list):
 
 
 class _RefusingDict(dict):
-    def __init__(self, view):
-        super().__init__()
+    def __init__(self, view, items=()):
+        super().__init__(items)
         self._view = view
 
     def _no(self, *_args, **_kwargs):
