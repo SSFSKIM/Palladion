@@ -14,6 +14,7 @@ import os
 import struct
 import re
 import sys
+import weakref
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from typing import NamedTuple
@@ -41,6 +42,17 @@ class Blob(NamedTuple):
     sha256: str
     size: int
     role: str
+
+
+# The scenes this process made, for the exit hook `import palladion` installs: weak references,
+# so a dropped scene leaves; appended as `__init__`'s last statement, so a scene whose
+# construction raised is not here.
+_made: list = []
+
+
+def scenes() -> list:
+    """The live scenes this process made, in the order they were made (not exported)."""
+    return [s for s in (r() for r in _made) if s is not None]
 
 
 class Scene:
@@ -71,6 +83,7 @@ class Scene:
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
+        _made.append(weakref.ref(self, _made.remove))
 
     @property
     def frame_rate(self) -> Fraction:
