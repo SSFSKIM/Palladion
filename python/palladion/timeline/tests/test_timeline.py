@@ -311,9 +311,6 @@ def test_a_pin_never_changes_the_item_it_follows(pld_ir) -> None:
     assert got["S2"] == (0, 30) and got["S"] == (30, 60) and got["F"] == (90, 120)
 
 
-@pytest.mark.xfail(strict=True, reason="the solve measures a Parallel's hold from its named child, fixed by preferred "
-                                       "ends: a follower that outlasts it trades the Parallel's hold against the hold "
-                                       "before the pin (the solver question of V3's M3 report)")
 def test_a_follower_that_outlasts_its_branch_leaves_the_source_stretched_to_its_pin(pld_ir) -> None:
     # (b): the spring should stretch to the pin at 5 s (150 frames); the solve gives 135.
     s = Scene(fps=30)
