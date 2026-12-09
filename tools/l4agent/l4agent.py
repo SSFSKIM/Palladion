@@ -26,9 +26,10 @@ Python >= 3.10 (the image's python3).
   - GPU utilisation above zero;
   - a process outside any session (re-parented, detached) that is ours (a regular
     user's, not the per-user systemd) and used CPU since the previous tick. Such a
-    process under ~/c1, a gate run, or holding the GPU counts while it works; an idle
-    one (palladiond warming the GPU until its own idle exit, the sccache server, a
-    stray test leftover) does not keep the machine up for the hour it may linger.
+    process under ~/c1, a gate run, or holding the GPU counts for its lifetime; any
+    other counts only while it works, so an idle one (palladiond warming the GPU until
+    its own idle exit, the sccache server, a stray test leftover) does not keep the
+    machine up for the hour it may linger.
     Processes inside a live session are covered by the session.
 
 A pause that races new work is made harmless: before pausing, the agent writes /run/nologin (sshd's
@@ -59,9 +60,9 @@ IDLE_S = 20 * 60          # pause after this long with nothing in use (config.js
 GRACE_S = 5               # fence up, waiting for logins under way to show as sessions
 MAX_HOLD_S = 12 * 3600    # a hold may not reach further than this (config.json "max_hold_s")
 REQUEST_TTL_S = 5 * 60    # a pause request lapses after this
-PAUSE_SETTLE_S = 10 * 60  # a pause the provider accepted but that has not happened by then failed
-UNKNOWN_SETTLE_S = 3 * 60 # a pause whose outcome is unknown keeps ssh fenced this long before reopening
-TICK_GAP_S = 5 * 60       # a longer silence between ticks means the machine was paused and is back
+PAUSE_SETTLE_S = 10 * 60  # a pause accepted, or of unknown outcome, that has not happened by then failed;
+                          # the fence stands that long either way, since a pause taken takes minutes
+SWEEP_AFTER_S = 3600      # an expired hold is deleted only this long after it expired: a writer may renew it
 DRAIN_S = 30              # how long the fenced machine waits for logins already under way to land
 DECISIONS_MAX = 20_000_000  # bytes of decisions.jsonl before it rotates to decisions.jsonl.1
 BACKOFF_S = (5 * 60, 10 * 60, 20 * 60, 40 * 60, 60 * 60)
@@ -79,7 +80,7 @@ class Paths:
     "idle_s" and "max_hold_s". Every path is injectable so the tests run on staged trees."""
 
     def __init__(self, home: str | None = None, state: str = "/var/lib/palladion-l4",
-                 proc: str = "/proc", etc: str = "/etc/palladion-l4"):
+                 proc: str = "/proc", etc: str = "/etc/palladion-l4", run: str = "/run"):
         self.etc = Path(etc)
         conf = load_json(self.etc / "config.json", {})
         self.idle_s = float(conf.get("idle_s", IDLE_S))
@@ -97,6 +98,8 @@ class Paths:
         self.decisions = self.state / "decisions.jsonl"
         self.pausing = self.state / "pausing"  # exists while a pause call is in flight (the unit reads its age)
         self.verified = self.state / "verified.json"
+        # The retry deadline, also kept where a full state disk cannot stop it being written (tmpfs).
+        self.run_backoff = Path(run) / "palladion-l4-retry"
         self.blob_store = Path(conf.get("blob_store") or self.home / ".local/share/palladion/blobs")
         self.pause_cmd = self.etc / "pause"      # executable; exit 0 = the provider accepted the pause
         self.expect = self.etc / "expect.json"   # pinned GPU, driver, Vulkan
@@ -307,12 +310,14 @@ def holds(paths: Paths, now: float) -> list[dict]:
 
 
 def sweep_holds(paths: Paths, now: float) -> None:
-    """Removes expired holds (by their effective expiry) and files that are not holds."""
+    """Removes holds that expired over SWEEP_AFTER_S ago (by their effective expiry) and files that are not holds.
+    A hold just expired is left alone: its writer may be replacing it with a renewal at this moment, and
+    deleting the pathname would delete the renewal. holds() already ignores it for use."""
     if paths.holds.is_symlink() or not paths.holds.is_dir():
         return
     for f in paths.holds.glob("*.json"):
         h = load_hold(f, paths.max_hold_s)
-        if not h or h["until"] <= now:
+        if not h or not (h["until"] > now - SWEEP_AFTER_S):  # NaN included: it is no hold, so it goes
             try:
                 f.unlink()
             except OSError:
@@ -596,40 +601,35 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         clock = {"boot_id": bid, "last_activity": max(boot_time(paths), 0) or now}
         if read(paths.pausing).strip() != bid:  # an earlier boot's pause call: that pause happened
             paths.pausing.unlink(missing_ok=True)
-    elif clock.get("pause_requested_at") and now - clock.get("last_tick", now) > TICK_GAP_S:
-        # A resume that kept memory: a tick runs at all, so the pause is over. The clock starts now.
-        event(paths, now, f"resumed after a {int(now - clock['last_tick'])} s gap (memory kept); fence removed")
-        for k in ("pause_requested_at", "settle_s"):
-            clock.pop(k, None)
-        clock["last_activity"] = now
-        clock["resumed_gap"] = True
-    clock["last_tick"] = now
+        req = load_json(paths.request, None)  # a request belongs to the boot it was made on
+        if req is not None and not (isinstance(req, dict) and req.get("at", 0) >= boot_time(paths)):
+            paths.request.unlink(missing_ok=True)
+    # A resume is a real boot (measured), so the same boot id means no pause has happened, however late
+    # this tick runs: a recorded pause keeps its fence until it settles.
     sweep_holds(paths, now)
     if not clock.get("pause_requested_at") and paths.pausing.exists():
         # A tick was cut off after calling the pause and before recording it: the call may yet take effect.
         age = now - paths.pausing.stat().st_mtime
         this_boot = read(paths.pausing).strip() == bid  # the marker names the boot that made the call
-        if 0 <= age < FENCE_MAX_S and this_boot and not clock.get("resumed_gap"):
+        if 0 <= age < FENCE_MAX_S and this_boot:
             clock["pause_requested_at"] = paths.pausing.stat().st_mtime
-            clock["settle_s"] = UNKNOWN_SETTLE_S
+            clock["unknown"] = True
             event(paths, now, "found a pause call in flight from an interrupted tick; the fence stays")
-    clock.pop("resumed_gap", None)
     if not clock.get("pause_requested_at"):
         fence.open()  # nothing is in flight: no fence may stand
         paths.pausing.unlink(missing_ok=True)
 
     if clock.get("pause_requested_at"):  # a pause was accepted (or may have been); we are going down
-        settle = clock.get("settle_s", PAUSE_SETTLE_S)
-        if now - clock["pause_requested_at"] < settle:
+        if now - clock["pause_requested_at"] < PAUSE_SETTLE_S:
             write_json(paths.clock, clock)
             return "pausing"
         fence.open()
         paths.pausing.unlink(missing_ok=True)
-        how = "was accepted" if settle == PAUSE_SETTLE_S else "had an unknown outcome"
+        how = "had an unknown outcome" if clock.get("unknown") else "was accepted"
         fail(paths, clock, now, f"a pause that {how} {int(now - clock['pause_requested_at'])} s ago "
                                 f"has not happened; logins are open again")
         clock.pop("pause_requested_at", None)
-        clock.pop("settle_s", None)
+        clock.pop("unknown", None)
         clock["last_activity"] = now
         write_json(paths.clock, clock)
         return "pause did not happen"
@@ -649,8 +649,10 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     if idle < paths.idle_s and not req:
         write_json(paths.clock, clock)
         return f"idle {int(idle)} s"
-    if clock.get("next_attempt", 0) > now and not req:
+    if clock.get("next_attempt", 0) > now:  # a request skips the idle wait, never the failure backoff
         write_json(paths.clock, clock)
+        return "idle; waiting to retry the pause"
+    if run_retry_deadline(paths) > now:  # a failure whose backoff the state disk could not keep
         return "idle; waiting to retry the pause"
 
     if not paths.pause_cmd.exists():  # observing only: no pause command installed yet
@@ -660,7 +662,10 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         write_json(paths.clock, clock)
         return "idle; would pause (observing)"
 
-    # Pause, harmlessly against a racing caller.
+    # Pause, harmlessly against a racing caller. Logins under way when the fence goes up may still land: a
+    # login can pass PAM's account check just before the fence is linked and still be pre-auth when looked
+    # at, so the handshakes seen before AND right after publication are drained (a slow one defers this try).
+    early = {(p.pid, p.start) for p in preauth(procs_fn())}
     try:
         fence.close(idle)
     except FileExistsError as e:
@@ -670,8 +675,58 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         fail(paths, clock, now, f"could not write the login fence: {e}")
         write_json(paths.clock, clock)
         return "pause failed"
-    # Logins under way when the fence went up may still land: wait for those (and only those) to finish.
-    early = {(p.pid, p.start) for p in preauth(procs_fn())}
+    try:
+        early |= {(p.pid, p.start) for p in preauth(procs_fn())}
+        ready = _prepare_pause(paths, clock, bid, procs_fn, early, sleep, clock_fn, gpu, seen)
+    except Exception as e:  # nothing was sent: no fence may stand, and the next tick must not re-fence at once
+        fence.open()
+        paths.pausing.unlink(missing_ok=True)
+        t = clock_fn()
+        fail(paths, clock, t, f"the pause was not sent: {type(e).__name__}: {e}")
+        save_after_failure(paths, clock)
+        return "pause failed"
+    later, why, handshakes_only = ready
+    if why:
+        fence.open()
+        if not handshakes_only:  # real work: the idle clock restarts (an unfinished handshake may be a scanner's)
+            clock["last_activity"] = later
+            clock.pop("would_pause_at", None)
+            write_json(paths.clock, clock)
+        else:  # the clock is kept, but a handshake that never ends must not raise the fence every minute
+            clock["next_attempt"] = later + BACKOFF_S[0]
+            save_after_failure(paths, clock)
+        event(paths, later, f"pause cancelled: {why}")
+        return "pause cancelled: " + why
+    outcome, msg = provider_pause(paths, run)
+    returned = clock_fn()  # the settle runs from here: an accepted pause takes effect after the call returns
+    if outcome == "failed":
+        fence.open()
+        paths.pausing.unlink(missing_ok=True)
+        fail(paths, clock, returned, f"the pause command failed: {msg or 'no output'}")
+        save_after_failure(paths, clock)
+        return "pause failed"
+    paths.request.unlink(missing_ok=True)
+    if outcome == "unknown":  # it may yet happen: keep the fence a while rather than admit work it would cut
+        clock["pause_requested_at"] = returned
+        clock["unknown"] = True
+        write_json(paths.clock, clock)
+        event(paths, returned, f"pause outcome unknown ({msg or 'no output'}); logins stay closed for "
+                            f"{PAUSE_SETTLE_S} s")
+        return "pause outcome unknown"
+    clock["pause_requested_at"] = returned
+    clock.pop("failures", None)
+    clock.pop("next_attempt", None)
+    write_json(paths.clock, clock)
+    event(paths, later, f"pause requested after {int(later - clock['last_activity'])} s idle"
+                        + (f" (asked by {req.get('by')})" if req else ""))
+    return "paused"
+
+
+def _prepare_pause(paths: Paths, clock: dict, bid: str, procs_fn, early: set, sleep, clock_fn, gpu,
+                   seen: list) -> tuple[float, str, bool]:
+    """With the fence up: drain the logins that were under way before it, recheck use, take the fingerprint,
+    then make one last cheap check (processes, the measurement lock, holds; no GPU query) so nothing slow
+    sits between it and the call, and write the in-flight marker. Returns (time, why not, only handshakes)."""
     sleep(GRACE_S)
     waited = 0
     procs = procs_fn()
@@ -686,39 +741,18 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     later = clock_fn()
     again = busy(paths, later, clock, procs=procs, gpu=gpu)
     pending = len(unfinished(procs))
-    why = "; ".join(again + ([f"{pending} ssh handshake(s) still unfinished"] if pending else []))
     seen.extend(again)
-    if why:
-        fence.open()
-        # This attempt is given up; the idle clock is kept (an unfinished handshake may be a scanner's),
-        # and real work restarts it at the next tick, which sees it.
-        write_json(paths.clock, clock)
-        event(paths, later, f"pause cancelled: {why}")
-        return "pause cancelled: " + why
+    if again or pending:
+        return later, "; ".join(again + ([f"{pending} ssh handshake(s) still unfinished"] if pending else [])), \
+            not again
     fingerprint(paths, later)
+    final = clock_fn()  # the fingerprint may have taken a while: a restart of the idle clock is from now
+    last = busy(paths, final, clock, procs=procs_fn(), gpu=lambda: "")
+    seen.extend(last)
+    if last:
+        return final, "; ".join(last), False
     paths.pausing.write_text(bid + "\n")
-    outcome, msg = provider_pause(paths, run)
-    if outcome == "failed":
-        fence.open()
-        paths.pausing.unlink(missing_ok=True)
-        fail(paths, clock, later, f"the pause command failed: {msg or 'no output'}")
-        write_json(paths.clock, clock)
-        return "pause failed"
-    paths.request.unlink(missing_ok=True)
-    if outcome == "unknown":  # it may yet happen: keep the fence a while rather than admit work it would cut
-        clock["pause_requested_at"] = later
-        clock["settle_s"] = UNKNOWN_SETTLE_S
-        write_json(paths.clock, clock)
-        event(paths, later, f"pause outcome unknown ({msg or 'no output'}); logins stay closed for "
-                            f"{UNKNOWN_SETTLE_S} s")
-        return "pause outcome unknown"
-    clock["pause_requested_at"] = later
-    clock.pop("failures", None)
-    clock.pop("next_attempt", None)
-    write_json(paths.clock, clock)
-    event(paths, later, f"pause requested after {int(later - clock['last_activity'])} s idle"
-                        + (f" (asked by {req.get('by')})" if req else ""))
-    return "paused"
+    return later, "", False
 
 
 def provider_pause(paths: Paths, run=subprocess.run) -> tuple[str, str]:
@@ -789,6 +823,28 @@ def summary(paths: Paths, since: float = 0) -> dict:
                 kinds[k] = kinds.get(k, 0) + 1
     return {"from": first, "to": last, "ticks": sum(whats.values()), "outcomes": whats,
             "pause_episodes": episodes, "reasons_by_ticks": dict(sorted(kinds.items(), key=lambda kv: -kv[1]))}
+
+
+def run_retry_deadline(paths: Paths) -> float:
+    try:
+        return float(read(paths.run_backoff).strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def save_after_failure(paths: Paths, clock: dict) -> None:
+    """Keep a failed attempt's backoff: in the clock, and when that cannot be written (a full state disk)
+    under /run, so the next tick does not raise the fence again at once."""
+    try:
+        write_json(paths.clock, clock)
+        return
+    except OSError:
+        pass
+    try:
+        paths.run_backoff.parent.mkdir(parents=True, exist_ok=True)
+        paths.run_backoff.write_text(f"{clock.get('next_attempt', 0)}\n")
+    except OSError:
+        pass
 
 
 def fail(paths: Paths, clock: dict, now: float, msg: str) -> None:

@@ -79,7 +79,7 @@ requirements and never relaxes a plan.
   - `PALLADION_BUILD_EPOCH` in `cmake/Palladion.cmake`, when raised, makes every build directory
     recompile everything on its next build and makes older cache entries miss. Nobody needs to
     delete build directories by hand.
-- Linux builds and CPU tests run off this Mac, on the CPU build machine or the L4:
+- Linux builds and CPU tests run off this Mac, on the CPU build machine (`palladion-cpu`) or the L4:
   `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
@@ -212,7 +212,8 @@ requirements and never relaxes a plan.
   - an unexpired hold. A gate run with jobs there keeps one (`gate run <id>`) from before its
     first sync to its end; a run killed outright leaves it to lapse within 25 minutes;
   - GPU utilisation;
-  - a detached process of ours that is using CPU.
+  - detached work of a checkout or a gate run, or on the GPU, for its lifetime; any other
+    detached process of ours while it uses CPU.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
 - Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
   `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
@@ -236,5 +237,5 @@ requirements and never relaxes a plan.
 - No session approves a fork's workflow run. A fork controls its own copy of the
   workflow, and an approval gives it the hosted runners' compute.
 - Nothing the gate posts, and nothing a workflow prints or uploads, carries a machine's
-  hostname or address (beyond the aliases `mini` and `palladion-l4`), a token, an account
+  hostname or address (beyond the aliases `mini`, `palladion-l4`, `l40s` and `palladion-cpu`), a token, an account
   identifier or the environment.

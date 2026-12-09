@@ -89,7 +89,7 @@ bool own_varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span) 
     case Kind::Paint:
       return false;
     case Kind::Geometry: {
-      if ((p.curve && p.curve_time) || (p.surface && p.surface_time)) return true;
+      if ((p.curve && p.curve_time) || (p.surface && p.surface_time) || p.expr_path_time) return true;
       const std::int32_t w = p.track[std::size_t(S::PropertyId::Geometry)];
       return w >= 0 && clips_vary(e.static_plan.tracks[std::size_t(w)], span);
     }
