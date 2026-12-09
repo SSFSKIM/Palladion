@@ -220,6 +220,11 @@ const std::string kMovesNothing =
     "with it, so nothing travels over the span and what changes there steps at its end. Give it no span, or check "
     "which pose of that end makes the change";
 
+// How the absorbed-span warning says which span wins at a frame.
+const std::string kWins =
+    " (at a frame inside several spans the one that ends last governs, then the one that starts first, then the "
+    "first declared)";
+
 // Ten frames, the span of twenty, ten more: at 10 fps the span is [10, 30). Returns the span.
 std::uint32_t ten_span_ten(et::Package& p) {
   const std::uint32_t before = p.frames(10), span = p.frames(20), after = p.frames(10);
@@ -344,8 +349,8 @@ TEST(LayoutTravel, TwoPosesOfOneEndAssigningOneMemberAreRefused) {
                         ? both + " the same value: the change is stated twice, and with either pose left out the "
                                  "other still makes it, so neither one's span could move anything: state it once, "
                                  "in one of the two poses"
-                        : both + " different values, so the first of the two could never be seen: give them one "
-                                 "value, or end them at different times");
+                        : both + " different values, so the first of the two could never be seen: keep the "
+                                 "assignment in one of the two poses, or end them at different times");
     EXPECT_EQ(d.items()[0].line, 41u) << "located at the second pose";
   }
 }
@@ -373,11 +378,11 @@ TEST(LayoutTravel, APoseInsideALongerSpanIsAbsorbedAndWarned) {
   expect_travels(*x, r.items[2], {{0, 60, 60, 1, 0, 2, 0}});
   const auto w = messages_of(d, "LAYOUT_SPAN_ABSORBED");
   ASSERT_EQ(w.size(), 1u) << et::messages(d);
-  EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[1] (scene.py:41): its span, frames 20 to 40, lies inside "
-                  "the span of the layout pose Composition.layout_poses[0] (scene.py:40), frames 0 to 60, which "
-                  "ends later and governs the nodes this pose moves through it: they travel over that span to slots "
-                  "that include this pose, and this span shows nothing of its own. End it after the other one, or "
-                  "give it no span");
+  EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[1] (scene.py:41): its span, frames 20 to 40, governs "
+                  "none of the nodes this pose moves: over its frames they are governed by the span of the layout "
+                  "pose Composition.layout_poses[0] (scene.py:40), frames 0 to 60" + kWins +
+                  ", and travel over it to slots that include this pose, so this span shows nothing of its own. End "
+                  "it after the other one, or give it no span");
   EXPECT_FALSE(d.has_errors());
   EXPECT_EQ(d.items().size(), 1u);
 }
@@ -795,8 +800,9 @@ TEST(LayoutTravel, ATextOutOfTheFlowIsComparedWithItsOneLineSetting) {
     const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
     ASSERT_EQ(m.size(), 1u) << et::messages(d);
     EXPECT_TRUE(has(m[0], "it is out of its container's flow at frame 0, where it is drawn on one line, and the "
-                          "layout sets it on other lines at frame 30, where it is given a width of 3, and a text "
-                          "has one setting in a scene (one TypesetResult)"))
+                          "layout sets it on other lines at frame 30, where it is given a width of 3 (the layout pose "
+                          "Composition.layout_poses[0] (scene.py:40) puts it in the flow), and a text has one "
+                          "setting in a scene (one TypesetResult)"))
         << m[0];
   }
 }
@@ -819,7 +825,8 @@ TEST(LayoutTravel, ATurnedTextOutOfTheFlowIsComparedWithItsOneLineSetting) {
   const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
   ASSERT_EQ(m.size(), 1u) << et::messages(d);
   EXPECT_TRUE(has(m[0], "it is out of its container's flow at frame 0, where it is drawn on one line, and the layout "
-                        "sets it on other lines at frame 30, where its own LayoutItem.width is 3, and a text has one "
+                        "sets it on other lines at frame 30, where its own LayoutItem.width is 3 (the layout pose "
+                        "Composition.layout_poses[0] (scene.py:40) puts it in the flow), and a text has one "
                         "setting in a scene (one TypesetResult)"))
       << m[0];
 }
@@ -901,12 +908,37 @@ TEST(LayoutTravel, AnAbsorbedSpanNamesEverySpanThatGoverns) {
   const auto w = messages_of(d, "LAYOUT_SPAN_ABSORBED");
   ASSERT_EQ(w.size(), 1u) << et::messages(d);
   EXPECT_EQ(d.items().size(), 1u) << et::messages(d);
-  EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[2] (scene.py:42): its span, frames 20 to 40, lies inside "
-                  "the spans of the layout pose Composition.layout_poses[0] (scene.py:40), frames 0 to 60, and of "
-                  "the layout pose Composition.layout_poses[1] (scene.py:41), frames 0 to 60, which end later and "
-                  "govern, between them, every node this pose moves: they travel over those spans to slots that "
-                  "include this pose, and this span shows nothing of its own. End it after the others, or give it "
-                  "no span");
+  EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[2] (scene.py:42): its span, frames 20 to 40, governs "
+                  "none of the nodes this pose moves: over its frames they are governed by the spans of the layout "
+                  "pose Composition.layout_poses[0] (scene.py:40), frames 0 to 60, and of the layout pose "
+                  "Composition.layout_poses[1] (scene.py:41), frames 0 to 60" + kWins +
+                  ", and travel over them to slots that include this pose, so this span shows nothing of its own. "
+                  "End it after the others, or give it no span");
+}
+
+// The spans that govern an absorbed span's frames, not only the one it began in: [10, 30) begins
+// inside [0, 40), and [20, 60) takes over from that one at 20, so both govern its frames.
+TEST(LayoutTravel, AnAbsorbedSpanNamesTheSpansThatTakeOverInsideIt) {
+  et::Package p(10);
+  const Row r = row(p, 3);
+  const std::uint32_t a = p.frames(40), lead_b = p.frames(10), b = p.frames(20), lead_c = p.frames(20),
+                      c = p.frames(40);
+  p.t().root = p.par({a, p.seq({lead_b, b}), p.seq({lead_c, c})});
+  set_gap(pose(p, r.node, a), r.node, 1);
+  set_gap(pose(p, r.node, b), r.node, 1.5);
+  set_gap(pose(p, r.node, c), r.node, 2);
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  const auto w = messages_of(d, "LAYOUT_SPAN_ABSORBED");
+  ASSERT_EQ(w.size(), 1u) << et::messages(d);
+  EXPECT_EQ(d.items().size(), 1u) << et::messages(d);
+  EXPECT_EQ(w[0], "the layout pose Composition.layout_poses[1] (scene.py:41): its span, frames 10 to 30, governs "
+                  "none of the nodes this pose moves: over its frames they are governed by the spans of the layout "
+                  "pose Composition.layout_poses[0] (scene.py:40), frames 0 to 40, and of the layout pose "
+                  "Composition.layout_poses[2] (scene.py:42), frames 20 to 60" + kWins +
+                  ", and travel over them to slots that include this pose, so this span shows nothing of its own. "
+                  "End it after the others, or give it no span");
 }
 
 // A container that departs inside a departed one: an outer column (an inner column of two squares,

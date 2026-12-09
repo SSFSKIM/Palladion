@@ -215,12 +215,13 @@
 // one it held before E (an item that joins at E for the first time has none, sits at its first box
 // through the span, and does not travel; one that leaves keeps its last slot and has no box at E).
 // Overlapping spans are settled per node (layout_poses.h's `governing`): a span that begins inside
-// one that ends later is absorbed for that node (its pose still shapes the destination), and one
+// one that wins over it (ends later; at an equal end, starts first or is declared first) is absorbed
+// for that node (its pose still shapes the destination), and one
 // that begins inside one that ends earlier takes over at its start from the point the other had
 // reached, the other's rate evaluated there through the stage's one expression graph (a point that
 // is not finite is refused, naming that pose and the frame: LAYOUT_UNSUPPORTED). A span that moves no
 // node is warned of, naming its pose (LAYOUT_SPAN_MOVES_NOTHING); one that governs none of the nodes
-// its pose moves, naming it and the spans that govern them (LAYOUT_SPAN_ABSORBED). A pose whose
+// its pose moves, naming it and the spans that govern them over its frames (LAYOUT_SPAN_ABSORBED). A pose whose
 // interval has zero length steps. A counterfactual tree is never on screen: no box of it is written,
 // and no text set in it is compared or kept (a turned text whose width there is one no state on
 // screen gives it is set at that width in the second call only for its extent there).
@@ -328,6 +329,7 @@ struct Layout {
   std::vector<std::uint32_t> roots;              // containers no container's flow holds, node order
   std::vector<Member> member;
   std::vector<int> width_pose;                   // the pose that set an item's width, -1 for its own
+  std::vector<int> flow_pose;                    // the pose that set an item's in_flow, -1 for its own
   std::vector<float> leaf_em;                    // a typeset leaf's PLD_TS_NODE_SCALE
   std::vector<Size> sizes;
   // A counterfactual's own extent of a turned text whose width there is one no state on screen
@@ -487,8 +489,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
               t.equal ? both + " the same value: the change is stated twice, and with either pose left out the other "
                                "still makes it, so neither one's span could move anything: state it once, in one of "
                                "the two poses"
-                      : both + " different values, so the first of the two could never be seen: give them one "
-                               "value, or end them at different times");
+                      : both + " different values, so the first of the two could never be seen: keep the "
+                               "assignment in one of the two poses, or end them at different times");
       ok = false;
     }
   if (!ok) return false;
@@ -538,6 +540,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     L.product.assign(nc, 1);
     L.member.resize(ni);
     L.width_pose.assign(ni, -1);
+    L.flow_pose.assign(ni, -1);
     L.leaf_em.assign(ni, 0);
     auto size = [&](S::Value type, const void* value, std::uint32_t node, const char* member) -> Input {
       const Input in = input(type, value, node, member);
@@ -619,6 +622,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       m.column_span = I(S::LayoutItem::VT_COLUMN_SPAN).column_span();
       m.row_span = I(S::LayoutItem::VT_ROW_SPAN).row_span();
       L.width_pose[ii] = src[i].item[lp::field(S::LayoutItem::VT_WIDTH)].pose;
+      L.flow_pose[ii] = src[i].item[lp::field(S::LayoutItem::VT_IN_FLOW)].pose;
     }
     // A container's items in the flow, in the flow's order: by `order`, then node order.
     for (std::size_t ci = 0; ci < nc; ++ci) {
@@ -1015,6 +1019,25 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     if (counterfactual[k] >= 0) check_sizes(states[std::size_t(counterfactual[k])], pose_at(poses[k].end));
   if (!ok) return false;
 
+  // The one-setting refusal of a re-set text drawn out of its container's flow at frame `out` (on one
+  // line) and set on other lines in it at frame `in`, where `given` says its width; naming the poses
+  // that take it out (`out_pose`), set that width (`width_pose`) and put it in (`in_pose`).
+  const auto out_of_flow = [&](std::uint32_t node, std::int64_t out, int out_pose, std::int64_t in,
+                               const std::string& given, int width_pose, int in_pose) {
+    std::string by;
+    if (width_pose >= 0)
+      by = pose_name(std::uint32_t(width_pose)) + (width_pose == in_pose ? " sets it and puts it in the flow" : " sets it");
+    if (in_pose >= 0 && in_pose != width_pose)
+      by += (by.empty() ? "" : " and ") + pose_name(std::uint32_t(in_pose)) + " puts it in the flow";
+    at_node(d, pkg, node,
+            "it is out of its container's flow at frame " + std::to_string(out) +
+                (out_pose >= 0 ? " (" + pose_name(std::uint32_t(out_pose)) + " takes it out)" : std::string()) +
+                ", where it is drawn on one line, and the layout sets it on other lines at frame " +
+                std::to_string(in) + ", where " + given + (by.empty() ? std::string() : " (" + by + ")") +
+                ", and a text has one setting in a scene (one TypesetResult): its wrapping cannot change inside one "
+                "scene yet (C3 V8): keep it in the flow, or keep its width where its lines stay the same");
+  };
+
   // A turned, stretched or mirrored text that states a width is set alone at it, along its own
   // axis, before the layout's request is composed (that setting's extent is its size there): one
   // more counted call, made only in a build that holds such a text, one batch for all of them, one
@@ -1030,6 +1053,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       double width;
       int pose;     // the pose that set the width, -1 for its own
       bool out = false;  // out of its container's flow there: drawn as set, on one line
+      int flow = -1;     // the pose that put it in the flow there, or took it out
       int state = -1;    // a counterfactual's width: its extent is that state's, never compared or kept
     };
     std::vector<Asked> asked;
@@ -1069,7 +1093,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           q.wrap_width = wrap;
         }
         batch.push_back(q);
-        asked.push_back({i, p, bool(v), v.value_or(0), out ? -1 : L.width_pose[ii], out});
+        asked.push_back({i, p, bool(v), v.value_or(0), out ? -1 : L.width_pose[ii], out, L.flow_pose[ii]});
       }
       if (!ok) continue;
       // A counterfactual that gives it a width no state on screen does is laid out with its extent at
@@ -1089,7 +1113,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           q.wrap_width = wrap;
         }
         batch.push_back(q);
-        asked.push_back({i, p, bool(v), v.value_or(0), -1, false, counterfactual[k]});
+        asked.push_back({i, p, bool(v), v.value_or(0), -1, false, -1, counterfactual[k]});
       }
     }
     if (!ok) return false;
@@ -1133,14 +1157,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           };
           if (f.out || x.out) {
             const Asked &o = f.out ? f : x, &w = f.out ? x : f;
-            at_node(d, pkg, x.node,
-                    "it is out of its container's flow at frame " + std::to_string(frames_at[o.p]) +
-                        ", where it is drawn on one line, and the layout sets it on other lines at frame " +
-                        std::to_string(frames_at[w.p]) + ", where its own LayoutItem.width is " + width(w) +
-                        (w.pose >= 0 ? " (" + pose_name(std::uint32_t(w.pose)) + " sets it)" : std::string()) +
-                        ", and a text has one setting in a scene (one TypesetResult): its wrapping cannot change "
-                        "inside one scene yet (C3 V8): keep it in the flow, or keep its width where its lines stay "
-                        "the same");
+            out_of_flow(x.node, frames_at[o.p], o.flow, frames_at[w.p], "its own LayoutItem.width is " + width(w),
+                        w.pose, w.flow);
             unsettled[x.node] = true;
             ok = false;
             continue;
@@ -1717,13 +1735,10 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           &ir::code("TYPESET_INTERNAL");
       ok = false;
     } else if (content[i] != nullptr && !unsettled[i] && !layout::same_setting(*content[i], *b.content)) {
-      at_node(d, pkg, i,
-              "it is out of its container's flow at frame " + std::to_string(frames_at[t.p]) +
-                  ", where it is drawn on one line, and the layout sets it on other lines at frame " +
-                  std::to_string(frames_at[trees[first_tree[i]].p]) + ", where it is given a width of " +
-                  exact(first_width[i]) +
-                  ", and a text has one setting in a scene (one TypesetResult): its wrapping cannot change inside "
-                  "one scene yet (C3 V8): keep it in the flow, or keep its width where its lines stay the same");
+      const Tree& in = trees[first_tree[i]];
+      const std::size_t ii = std::size_t(item_of[i]);
+      out_of_flow(i, frames_at[t.p], states[t.state].flow_pose[ii], frames_at[in.p],
+                  "it is given a width of " + exact(first_width[i]), -1, states[in.state].flow_pose[ii]);
       unsettled[i] = true;
       ok = false;
     }
@@ -1801,15 +1816,18 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       return r;
     };
     std::vector<std::size_t> absorbed_count(poses.size(), 0);
-    std::vector<std::set<std::uint32_t>> absorbed_by(poses.size());  // the poses whose spans govern instead
+    std::vector<std::set<std::uint32_t>> absorbed_by(poses.size());  // the poses whose spans govern its frames
     for (std::uint32_t n = 0; n < count; ++n) {
       if (spans[n].empty()) continue;
       std::vector<lp::Absorbed> absorbed;
       const std::vector<lp::Governing> gov = lp::governing(spans[n], absorbed);
+      // An absorbed span's frames are governed by the stretches that meet them (one span that takes
+      // over from another inside them governs there too).
       for (const lp::Absorbed& a : absorbed) {
-        const std::uint32_t k = spans[n][a.span].pose;
-        ++absorbed_count[k];
-        absorbed_by[k].insert(spans[n][a.by].pose);
+        const lp::Span& x = spans[n][a.span];
+        ++absorbed_count[x.pose];
+        for (const lp::Governing& g : gov)
+          if (g.start < x.end && g.until > x.start) absorbed_by[x.pose].insert(spans[n][g.span].pose);
       }
       for (const lp::Travel& x : lp::travels(slots[n], spans[n], gov, reached)) {
         // A take-over's point is where the span cut short had carried the node, from its rate.
@@ -1858,11 +1876,11 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           by += std::string(m == 0 ? "of " : m + 1 == governs.size() ? ", and of " : ", of ") + pose_name(governs[m]) +
                 ", " + span_of(governs[m]);
         at_pose(k, ir::code("LAYOUT_SPAN_ABSORBED"), poses[k].node,
-                pose_name(k) + ": its span, " + span_of(k) + ", lies inside the span" + (one ? " " : "s ") + by +
-                    (one ? ", which ends later and governs the nodes this pose moves through it"
-                         : ", which end later and govern, between them, every node this pose moves") +
-                    ": they travel over " + (one ? "that span" : "those spans") +
-                    " to slots that include this pose, and this span shows nothing of its own. End it after " +
+                pose_name(k) + ": its span, " + span_of(k) + ", governs none of the nodes this pose moves: over its "
+                    "frames they are governed by the span" + (one ? " " : "s ") + by +
+                    " (at a frame inside several spans the one that ends last governs, then the one that starts "
+                    "first, then the first declared), and travel over " + (one ? "it" : "them") +
+                    " to slots that include this pose, so this span shows nothing of its own. End it after " +
                     (one ? "the other one" : "the others") + ", or give it no span");
       }
     }

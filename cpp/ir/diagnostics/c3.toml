@@ -63,12 +63,12 @@ fix = "Write each row of areas as names and '.' cells, every row naming every co
 [LAYOUT_POSE_CONFLICT]
 severity = "error"
 summary = "Two declared layout poses that end at the same instant both assign one member of one node: at one end a member is assigned by at most one pose. With different values the first of the two could never be seen; with equal ones the change is stated twice, and neither pose's span could move anything."
-fix = "State each member's change at an end in one pose: with different values give the two poses one value or end them at different times, with equal ones keep the change in one of them; the message names both poses and the member."
+fix = "Keep the member's assignment at that end in one of the two poses, or end the poses at different times; the message names both poses and the member."
 
 [LAYOUT_SPAN_ABSORBED]
 severity = "warning"
-summary = "A layout pose's span begins inside the spans of other poses that end later and, between them, govern every node this pose moves, so it governs none of them: they travel over the longer spans to slots that include this pose, and this span shows nothing of its own."
-fix = "End the pose after the others, or give it no span; the message names its span and the spans that govern."
+summary = "A layout pose's span governs none of the nodes its pose moves: for each of them it begins inside a span that wins over it (at a frame inside several spans the one that ends last governs, then the one that starts first, then the first declared), and over its frames the nodes travel over the spans that govern them to slots that include this pose, so this span shows nothing of its own."
+fix = "End the pose after the spans that govern, or give it no span; the message names its span and every span that governs over its frames."
 
 [LAYOUT_SPAN_MOVES_NOTHING]
 severity = "warning"
