@@ -248,3 +248,68 @@ def test_a_member_that_warps_is_refused_where_the_group_remaps_its_time() -> Non
     s.timeline = TL.LaggedStart(Bend(a), Bend(b), lag_ratio=0.5, rate_func=lambda t: t * t)
     with pytest.raises(NotImplementedError, match="linear rate"):
         s.to_wire()
+
+
+class Eased(Animation):
+    """Tweens a path's `trim_end` to 0 under `rate_func`, as a Change's tween (`via="change"`)
+    or through `compiler.tween`."""
+
+    def __init__(self, mob, via: str, **kw):
+        super().__init__(mob, **kw)
+        self.via = via
+
+    def changes(self):
+        from palladion.core import FROM_CURRENT
+
+        if self.via != "change":
+            return []
+        return [Change(self.mobject.node, "trim_end", lambda p, cur: (cur[0] * (1 - self.rate_func(p)),),
+                       tween=(FROM_CURRENT, (0.0,), self.rate_func))]
+
+    def emit(self, compiler, interval) -> None:
+        super().emit(compiler, interval)
+        if self.via == "compiler":
+            compiler.tween(self.mobject.node, "trim_end", to=(0.0,), during=interval, rate=self.rate_func)
+
+
+@pytest.mark.parametrize("via", ["change", "compiler"])
+def test_held_is_where_an_eased_tween_ends(via) -> None:
+    a = path("a")
+    seen: dict = {}
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(Eased(a, via, rate_func=lambda p: p / 2), TrimTo(a, 0.9, seen))
+    s.to_wire()
+    assert seen[0.9] == (0.5,)  # the engine holds the tween at its rate's end: halfway
+
+
+class Direct(Animation):
+    """Writes a clip on the node itself, beside the compiler."""
+
+    def emit(self, compiler, interval) -> None:
+        self.mobject.node.tween("trim_end", to=0.2, during=interval)
+
+
+def test_held_is_none_beside_a_clip_the_compiler_did_not_write() -> None:
+    a = path("a")
+    seen: dict = {}
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(Direct(a), TrimTo(a, 0.5, seen), TrimTo(a, 0.7, seen))
+    s.to_wire()
+    assert seen[0.5] is None and seen[0.7] is None
+
+
+def test_writers_lists_only_what_was_written() -> None:
+    class Steady(TrimTo):
+        suspend_mobject_updating = False  # on a followed property it writes nothing
+
+    a = path("a")
+    t = M.ValueTracker(0.7)
+    a.node.trim_end = t.value  # follows the tracker
+    seen: dict = {}
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(Steady(a, 0.2, seen))
+    s.to_wire()
+    assert seen["writers"] == []

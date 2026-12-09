@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from palladion.core import FROM_CURRENT, Node
-from palladion.core.nodes import Tracked
+from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
@@ -592,17 +592,17 @@ class Compiler(PresenceMixin):
         where it suspends a followed property."""
         node = c.node
         self._touch(node)
-        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
-                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         release = self.released(node, c.prop, interval)
         if release is None:
             return
+        self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
+                    planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
-            self._clip_written(node, c.prop, c.by, None if release else (lambda cur, end=end: end))
+            self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate))
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -624,20 +624,21 @@ class Compiler(PresenceMixin):
     def tween(self, node: Node, prop: str, **kw):
         """A tween on `node` for the animation being compiled, at its author's line."""
         self._touch(node)
-        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
+        self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")))
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
-        self._clip_written(node, prop, (), None if release or kw.get("additive") else (lambda cur: clip.end))
+        self._clip_written(node, prop, (), None if release or kw.get("additive")
+                           else _tween_end(clip.start, clip.end, kw.get("rate")))
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
         self._touch(node)
-        self._wrote(node, prop)
         release = self.released(node, prop, kw["during"])
         if release is None:
             return None
+        self._wrote(node, prop)
         clip = self._exprs(node.spring(prop, site=self.current.site, release=release, **kw))
         self._clip_written(node, prop, (), None)  # where a spring settles is the build's
         return clip
@@ -651,10 +652,10 @@ class Compiler(PresenceMixin):
         if not hasattr(node, "warp"):
             raise TypeError(f"{type(self.current).__name__}: a {node.type_name} node has no geometry to warp")
         self._touch(node)
-        self._wrote(node, "geometry")
         release = self.released(node, "geometry", during)
         if release is None:
             return None
+        self._wrote(node, "geometry")
         clip = self._exprs(node.warp(fn, during=during, release=release, site=self.current.site, **kw))
         self._clip_written(node, "geometry", (), None)
         return clip
@@ -747,12 +748,11 @@ class Compiler(PresenceMixin):
         before `at` starts, in that order. None when that is not a number known at compile:
         an expression, a clip the tree does not order against `at` or against another one
         before it, a clip whose end is not a number (a spring, an additive tween, a value
-        reading the engine's state), or clips on the property when this compile wrote none
-        there (one written on the node directly, beside the compiler's, is not seen).
+        reading the engine's state), or a clip on the property this compile did not write.
         `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if not recs and isinstance(getattr(node, prop), Tracked):  # clips this compile did not write
+        if sum(1 for c in node._clips if c.prop is p) != len(recs):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
@@ -970,6 +970,23 @@ def _about_out(q) -> bool:
         q = q.tolist()
     return (isinstance(q, (tuple, list)) and len(q) == 4
             and all(isinstance(c, (int, float)) and c == 0 for c in q[:2]))
+
+
+def _tween_end(start, end, rate):
+    """`end(current)` of a tween clip: where the engine holds it, its value at its rate's end,
+    `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value)."""
+    def at_end(cur):
+        r = 1.0 if rate is None else _numbers(rate(1.0), 1)
+        if r is None:
+            raise TypeError("a rate whose end is not a number at compile")
+        r = r[0]
+        s = cur if isinstance(start, FromCurrent) else start
+        s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
+        if r == 1.0:
+            return e
+        return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
+
+    return at_end
 
 
 def _numbers(v, components: int) -> tuple[float, ...] | None:
