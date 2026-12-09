@@ -34,9 +34,12 @@ the rate inside a frame moves nothing that Manim's frames do not.
 - **A function that cannot be traced** is refused with the tracer's reason (its form would
   be a stepped bake of the points, AD13); one that moves z is refused, and one that reads
   z reads the point's depth as the clip starts (`_warp.py`).
-- **Handles**: a member that smooths after applying functions has its handles smoothed
-  after the map (the warp's `smooth_handles`), which equals Manim's smoothing after every
-  step, as a smoothing reads only the anchors; a handle factor other than 0.01 is refused.
+- **Handles** follow the subject's settings, for its whole family, as Manim applies each
+  step to the subject (`_warp.receiver_smooths`): where it smooths after applying
+  functions, every member's handles are smoothed after the map (the warp's
+  `smooth_handles`), which equals Manim's smoothing after every step, as a smoothing reads
+  only the anchors. A handle factor other than 0.01 is refused, and so is a subject that is
+  not a `VMobject` (a `Group`, whose handles Manim maps as points).
 - Manim's `suspend_mobject_updating=False` and `rate_func=linear` are the defaults; the
   rate function is applied to the play's progress as Manim's `interpolate_mobject` applies
   it, so `lag_ratio` and `reverse_rate_function` change nothing, as there.
@@ -53,7 +56,7 @@ from palladion.core.timing import FLICKS_PER_SECOND, to_flicks
 from palladion.rate import linear
 
 from ._base import ManimAnimation
-from ._warp import Z, bind, depth, keeps_z, member_smooths, reads
+from ._warp import Z, bind, depth, keeps_z, reads, receiver_smooths
 
 _X, _Y = X.param(0), X.param(1)
 
@@ -96,8 +99,8 @@ class PhaseFlow(ManimAnimation):
         self._velocity = _traced_flow(function, what)
 
     def _set_up(self):
-        what = type(self).__name__
-        return [(m.node, member_smooths(m, what)) for m in self.mobject.family_members_with_points()]
+        smooth = receiver_smooths(self.mobject, type(self).__name__)
+        return [(m.node, smooth) for m in self.mobject.family_members_with_points()]
 
     def _steps(self, compiler) -> int:
         """Manim's frame count for this run at the scene's frame rate, refused unless the

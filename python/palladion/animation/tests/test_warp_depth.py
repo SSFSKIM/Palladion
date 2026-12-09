@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from palladion import ApplyPointwiseFunction, ComplexHomotopy, Homotopy, PhaseFlow, Square
+from palladion import (ApplyMatrix, ApplyPointwiseFunction, ComplexHomotopy, Group, Homotopy, PhaseFlow, Square,
+                       VGroup)
 from palladion.timeline import Scene, Sequential
 from palladion.timeline import compile as kernel
 
@@ -62,3 +63,53 @@ def test_a_handle_factor_other_than_manims_is_refused(make, monkeypatch) -> None
     s.pre_function_handle_to_anchor_scale_factor = 0.001
     with pytest.raises(NotImplementedError, match=r"0\.001 of their distance.*0\.01"):
         _smoothing(make(s), monkeypatch)
+
+
+def _family(parent: dict, child: dict, n: int = 1):
+    """A VGroup of `n` squares, the group's settings `parent`, each square's `child`."""
+    squares = [square_with(**child).shift((2.0 * i, 0.0, 0.0)) for i in range(n)]
+    g = VGroup(*squares)
+    for k, v in parent.items():
+        setattr(g, k, v)
+    return g
+
+
+def square_with(**attrs):
+    s = Square()
+    for k, v in attrs.items():
+        setattr(s, k, v)
+    return s
+
+
+SMOOTH, PLAIN = {"make_smooth_after_applying_functions": True}, {"make_smooth_after_applying_functions": False}
+
+
+def test_a_flow_and_a_transform_read_the_subjects_settings_a_homotopy_each_members(monkeypatch) -> None:
+    """Manim's `PhaseFlow` and pointwise transforms call `apply_function` on the subject,
+    whose settings reach its whole family; `Homotopy` calls it on each member."""
+    assert _smoothing(Homotopy(H.bend, _family(PLAIN, SMOOTH), run_time=1), monkeypatch) == [True]
+    assert _smoothing(PhaseFlow(W.current, _family(PLAIN, SMOOTH)), monkeypatch) == [False]
+    _smoothing(ApplyPointwiseFunction(W.bend, _family(PLAIN, SMOOTH), run_time=1), monkeypatch)  # builds
+    assert _smoothing(Homotopy(H.bend, _family(SMOOTH, PLAIN, 2), run_time=1), monkeypatch) == [False, False]
+    assert _smoothing(PhaseFlow(W.current, _family(SMOOTH, PLAIN, 2)), monkeypatch) == [True, True]
+    with pytest.raises(NotImplementedError, match="make_smooth_after_applying_functions.*ReplacementTransform"):
+        _smoothing(ApplyPointwiseFunction(W.bend, _family(SMOOTH, PLAIN), run_time=1), monkeypatch)
+
+
+def test_the_handle_factor_is_the_receivers(monkeypatch) -> None:
+    coarse, fine = {"pre_function_handle_to_anchor_scale_factor": 0.001}, {}
+    with pytest.raises(NotImplementedError, match=r"0\.001 of their distance"):
+        _smoothing(PhaseFlow(W.current, _family(coarse, fine)), monkeypatch)
+    _smoothing(Homotopy(H.bend, _family(coarse, fine), run_time=1), monkeypatch)
+    with pytest.raises(NotImplementedError, match=r"0\.001 of their distance"):
+        _smoothing(Homotopy(H.bend, _family(fine, coarse), run_time=1), monkeypatch)
+    _smoothing(PhaseFlow(W.current, _family(fine, coarse)), monkeypatch)
+
+
+def test_a_subject_that_is_not_a_vmobject_is_refused_unless_the_map_is_affine(monkeypatch) -> None:
+    with pytest.raises(NotImplementedError, match="not a VMobject.*VGroup"):
+        _smoothing(PhaseFlow(W.current, Group(Square())), monkeypatch)
+    with pytest.raises(NotImplementedError, match="not a VMobject.*VGroup"):
+        _smoothing(ApplyPointwiseFunction(W.bend, Group(Square()), run_time=1), monkeypatch)
+    assert _smoothing(ApplyMatrix([[1.0, 0.5], [0.0, 1.0]], Group(Square()), run_time=1), monkeypatch) == [False]
+    assert _smoothing(PhaseFlow(W.current, VGroup(Square())), monkeypatch) == [False]

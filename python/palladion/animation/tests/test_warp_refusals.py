@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from palladion import (ApplyComplexFunction, ApplyMatrix, ApplyPointwiseFunction, ApplyPointwiseFunctionToCenter,
-                       ApplyWave, ComplexHomotopy, Homotopy, PhaseFlow, ReplacementTransform, Square)
+                       ApplyWave, ComplexHomotopy, Group, Homotopy, PhaseFlow, ReplacementTransform, Square, VGroup)
 from palladion import expr as X
 from palladion.timeline import AnimationGroup, LaggedStart, Scene, Sequential, Wait
 
@@ -31,6 +31,14 @@ def square(**attrs):
     for k, v in attrs.items():
         setattr(s, k, v)
     return s
+
+
+def vgroup(**attrs):
+    """A VGroup of one square, the group's settings `attrs`."""
+    g = VGroup(Square())
+    for k, v in attrs.items():
+        setattr(g, k, v)
+    return g
 
 
 def smoothed():
@@ -61,6 +69,16 @@ ROWS = [
     # _warp.py: member_smooths
     ("handle factor", lambda: Homotopy(H.bend, square(pre_function_handle_to_anchor_scale_factor=0.001), **ONE),
      lambda: Homotopy(H.bend, square(pre_function_handle_to_anchor_scale_factor=0.01), **ONE),
+     NotImplementedError, r"0\.001 of their distance"),
+    # _warp.py: receiver_smooths, the settings of the subject a flow or a transform maps
+    ("receiver: a Group under PhaseFlow", lambda: PhaseFlow(W.current, Group(Square())),
+     lambda: PhaseFlow(W.current, VGroup(Square())), NotImplementedError, "not a VMobject.*VGroup"),
+    ("receiver: a Group under a map that is not affine",
+     lambda: ApplyPointwiseFunction(W.bend, Group(Square()), **ONE),
+     lambda: ApplyMatrix([[1.0, 0.5], [0.0, 1.0]], Group(Square()), **ONE), NotImplementedError,
+     "not a VMobject.*VGroup"),
+    ("receiver: a handle factor", lambda: PhaseFlow(W.current, vgroup(pre_function_handle_to_anchor_scale_factor=0.001)),
+     lambda: PhaseFlow(W.current, VGroup(square(pre_function_handle_to_anchor_scale_factor=0.001))),
      NotImplementedError, r"0\.001 of their distance"),
     # movement_warp.py
     ("Homotopy: not callable", lambda: Homotopy("shear", Square()), lambda: Homotopy(H.shear, Square(), **ONE),
@@ -106,7 +124,8 @@ ROWS = [
     # pointwise.py
     ("ApplyPointwiseFunction: not callable", lambda: ApplyPointwiseFunction(None, Square()),
      lambda: ApplyPointwiseFunction(W.bend, Square(), **ONE), TypeError, "maps a point to a point"),
-    ("ApplyPointwiseFunction: a Python branch", lambda: ApplyPointwiseFunction(lambda p: p if p[0] > 0 else -p, Square()),
+    ("ApplyPointwiseFunction: a Python branch",
+     lambda: ApplyPointwiseFunction(lambda p: p if p[0] > 0 else -p, Square()),
      lambda: ApplyPointwiseFunction(lambda p: np.array([np.where(p[0] > 0, p[0], -p[0]), p[1], p[2]]), Square(),
                                     **ONE), TypeError,
      r"cannot be traced.*bool\(\).*ReplacementTransform"),

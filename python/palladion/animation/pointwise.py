@@ -21,12 +21,15 @@ handles equal Manim's interpolation of each handle between the subject and the t
 - **Numbers stay expressions**: `path_arc`, `about_point`, the matrix and the arc axis's
   `z` may be expressions. What planarity reads must be 0 by its form: the axis's `x` and
   `y`, and the matrix's `z` row (`(0, 0, 1)`, or `(0, 0, m)` about a point at `z = 0`).
-- **Handles** are carried with their anchors, as `VMobject.apply_function` carries them.
-  A member that smooths after applying functions (`make_smooth_after_applying_functions`,
-  a plotted graph's default) is refused: Manim moves its handles toward the smoothed
-  target's, which no map of each point gives; the same frames come from
-  `ReplacementTransform(subject, subject.copy().apply_function(f))`. A handle factor other
-  than Manim's 0.01 is refused.
+- **Handles** are carried with their anchors, as `VMobject.apply_function` carries them;
+  the settings are the subject's, for its whole family, as Manim applies the function to
+  the subject (`_warp.receiver_smooths`). A subject that smooths after applying functions
+  (`make_smooth_after_applying_functions`, a plotted graph's default) is refused: Manim
+  moves its family's handles toward the smoothed target's, which no map of each point
+  gives; the same frames come from `ReplacementTransform(subject,
+  subject.copy().apply_function(f))`. A handle factor other than Manim's 0.01 is refused,
+  and so is a subject that is not a `VMobject` (a `Group`, whose handles Manim maps as
+  points) unless the map is affine (`ApplyMatrix`).
 - **`ApplyComplexFunction` moves points straight unless `path_arc` is given**, as the
   pinned release does: its `_init_path_func` (which would take the arc from the
   function's value at 1) is never called there (`transform.py:694`; `Transform` sets its
@@ -52,7 +55,7 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import Z, bind, keeps_z, member_smooths, point_map, zero
+from ._warp import Z, bind, keeps_z, point_map, receiver_smooths, zero
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -184,15 +187,15 @@ class _PointwiseWarp(ManimAnimation):
         # Manim's drawn members, in its order: the units a lag staggers. A member that
         # smooths its handles after a function is refused (the module's docstring).
         what = type(self).__name__
-        members = self.mobject.family_members_with_points()
-        for m in members:
-            if member_smooths(m, what):
-                raise NotImplementedError(
-                    f"{what}: {m!r} smooths its handles after applying a function "
-                    "(make_smooth_after_applying_functions), so Manim moves them toward the smoothed target's, which "
-                    "no map of each point gives; the same frames come from ReplacementTransform(subject, "
-                    "subject.copy().apply_function(f))")
-        return [m.node for m in members]
+        if receiver_smooths(self.mobject, what, affine=self._affine):
+            raise NotImplementedError(
+                f"{what}: {self.mobject!r} smooths its handles after applying a function "
+                "(make_smooth_after_applying_functions), so Manim moves its family's handles toward the smoothed "
+                "target's, which no map of each point gives; the same frames come from ReplacementTransform(subject, "
+                "subject.copy().apply_function(f))")
+        return [m.node for m in self.mobject.family_members_with_points()]
+
+    _affine = False  # whether every map of the class is affine (`receiver_smooths`)
 
     def _write_clips(self, compiler, interval) -> None:
         nodes = self._ready()
@@ -233,6 +236,8 @@ class ApplyComplexFunction(_PointwiseWarp):
 
 class ApplyMatrix(ApplyPointwiseFunction):
     """Applies `matrix` (2x2 or 3x3) to `mobject` about `about_point`; a shear included."""
+
+    _affine = True
 
     def __init__(self, matrix, mobject, about_point=(0.0, 0.0, 0.0), **kwargs):
         what = type(self).__name__

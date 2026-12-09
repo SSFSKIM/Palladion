@@ -10,9 +10,13 @@ the check that it keeps z, and each drawn member's handle settings.
   warp cannot: refused, as the settled ruling has it.
 - **Handles.** Manim's `VMobject.apply_function` pulls each handle to
   `pre_function_handle_to_anchor_scale_factor` of its distance (0.01), maps it, and pushes
-  it back; where the member's `make_smooth_after_applying_functions` is set it then
-  smooths the handles. The engine carries handles by 0.01 and smooths by the clip's flag:
-  `member_smooths` gives the flag and refuses another factor.
+  it back; where `make_smooth_after_applying_functions` is set it then smooths the
+  handles. Both settings are the receiver's, for its whole family: a `Homotopy` applies
+  the function to each member (`member_smooths`), a transform or a flow to the subject
+  (`receiver_smooths`). A receiver that is not a `VMobject` (a `Group`) maps handles as
+  points (`Mobject.apply_function`), which equals carrying them only for an affine map.
+  The engine carries handles by 0.01 and smooths by the clip's flag; another factor is
+  refused.
 """
 
 from __future__ import annotations
@@ -111,4 +115,17 @@ def member_smooths(member, what: str) -> bool:
     return bool(getattr(member, "make_smooth_after_applying_functions", False))
 
 
-__all__ = ["Z", "bind", "depth", "keeps_z", "member_smooths", "point_map", "reads", "zero"]
+def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
+    """Whether Manim's `receiver.apply_function` smooths the handles of `receiver`'s whole
+    family after the map; refuses a receiver whose handles the engine would not carry as
+    Manim does (the module's docstring)."""
+    if not hasattr(receiver, "make_smooth_after_applying_functions"):
+        if affine:
+            return False
+        raise NotImplementedError(f"{what}: {receiver!r} is not a VMobject, so Manim's apply_function maps its "
+                                  "members' handles as points, where the warp carries each with its anchor (the two "
+                                  "agree for an affine map only): give the members in a VGroup")
+    return member_smooths(receiver, what)
+
+
+__all__ = ["Z", "bind", "depth", "keeps_z", "member_smooths", "point_map", "reads", "receiver_smooths", "zero"]
