@@ -460,7 +460,7 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
         out = []
         for p in req.get("apt", []):
             r = subprocess.run(["dpkg-query", "-W", "-f=${Status} ${Version}", p], capture_output=True, text=True)
-            if "install ok installed" not in r.stdout:
+            if " ok installed" not in r.stdout:  # "hold ok installed" is installed too
                 out.append(p)
         return out
 
@@ -477,10 +477,13 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
                 continue
             add_source(src, sudo)
             retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
+        # stop before apt installs what a name without a package of its own matches
+        if none := uninstallable(miss):
+            raise SystemExit("bootstrap: no configured source offers " + ", ".join(none) +
+                             " (see apt_sources in deps.lock)")
         retrying(lambda: run([*sudo, "apt-get", "install", "-y", "-q", *miss]), "the Ubuntu package archive")
         if still := missing_pkgs():
-            raise SystemExit("bootstrap: these packages are still not installed: " + ", ".join(still) +
-                             " (no source configured offers them; see apt_sources in deps.lock)")
+            raise SystemExit("bootstrap: these packages are still not installed: " + ", ".join(still))
     for p in req.get("apt", []):
         r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
         found.append((f"apt:{p}", r.stdout.strip() or "missing"))

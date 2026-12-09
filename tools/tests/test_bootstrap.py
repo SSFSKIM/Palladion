@@ -193,12 +193,28 @@ def test_a_source_the_configured_ones_make_needless_is_not_added(monkeypatch):
     assert apt.ran[-1] == ["apt-get", "install", "-y", "-q", "clang-20", "g++-14"]
 
 
-def test_a_package_still_missing_after_the_install_stops_bootstrap(monkeypatch):
+def test_a_package_no_source_offers_stops_bootstrap_before_any_install(monkeypatch):
+    """The PPA turns out not to offer `g++-14`: apt is never asked to install its pattern matches."""
     apt = FakeApt(offered=set())
-    apt.add_source = lambda src, sudo: None  # the sources offer nothing after all
-    monkeypatch.setattr(FakeApt, "PATTERN_MATCHES", {"g++-14": ["clang-14"], "clang-20": ["clang-20-doc"]})
-    with pytest.raises(SystemExit, match="still not installed: clang-20, g\\+\\+-14"):
+    added = apt.add_source
+    apt.add_source = lambda src, sudo: added(src, sudo) if src.get("name") == "llvm-20" else None
+    with pytest.raises(SystemExit, match="no configured source offers g\\+\\+-14"):
         ensure_with(monkeypatch, apt)
+    assert not any("install" in c for c in apt.ran) and not apt.installed
+
+
+def test_a_held_package_counts_as_installed(monkeypatch):
+    apt = FakeApt(offered={"clang-20", "g++-14"})
+    apt.installed = {"clang-20", "g++-14"}
+    real = apt.subprocess_run
+    def held(cmd, **k):
+        r = real(cmd, **k)
+        if cmd[:2] == ["dpkg-query", "-W"] and cmd[-1] == "g++-14":
+            r.stdout = r.stdout.replace("install ok", "hold ok")
+        return r
+    apt.subprocess_run = held
+    ensure_with(monkeypatch, apt)
+    assert not apt.ran  # nothing to install, nothing refused
 
 
 def test_a_name_apt_reads_as_a_pattern_has_no_candidate_of_its_own():
