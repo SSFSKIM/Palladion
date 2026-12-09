@@ -45,31 +45,44 @@ def _scene(*adds):
     return scene
 
 
-def test_one_path_unread_builds_the_pilots_package(pld_ir, tmp_path) -> None:
+def _pilot():
+    """The pilot's form (`pilot_transform.py`), its code compiled as a module of the
+    package, as the pilot's was: its frames are the library's, so every call site the
+    build records is the author's, as with the class under test."""
+    import os
+
+    from palladion import expr as X
+
+    path = os.path.join(os.path.dirname(__file__), "pilot_transform.py")
+    with open(path, encoding="utf-8") as f:
+        code = compile(f.read(), os.path.join(X._PKG, "morph", "_pilot_oracle.py"), "exec")
+    ns = {"__name__": "palladion.morph._pilot_oracle"}
+    exec(code, ns)  # noqa: S102 (a file of this repository's tests)
+    return ns["PilotReplacementTransform"]
+
+
+def test_one_path_unread_builds_the_pilots_package_byte_for_byte(pld_ir, tmp_path) -> None:
     """A scene that never reads `t.morph` builds what the pilot's form built at identical
-    authoring (its oracle, `pilot_transform.py`): the same package, its IR hash and its
-    package hash (the content, byte for byte; the provenance beside it names the
-    oracle's own file where the animation's machinery writes a clip)."""
-    import json
+    authoring and provenance: the wire and the built package, byte for byte."""
     import subprocess
 
     from palladion import Circle, ReplacementTransform, Square
     from palladion.timeline import Sequential, Wait
 
-    from .pilot_transform import PilotReplacementTransform
-
-    def built(cls, name: str) -> dict:
+    def built(cls, name: str) -> tuple[bytes, bytes]:
         a, b = Square(), Circle()
         a.node.key, b.node.key = "a", "b"
         scene = _scene(a)
         scene.timeline = Sequential(Wait(1 / 30), cls(a, b, key="m", run_time=0.5), Wait(1 / 30))
-        (tmp_path / f"{name}.wire").write_bytes(scene.to_wire())
-        out = subprocess.run([pld_ir, "build", str(tmp_path / f"{name}.wire"), "-o", str(tmp_path / f"{name}.pldn")],
-                             check=True, capture_output=True, text=True)
-        return json.loads(out.stdout)
+        wire = scene.to_wire()
+        (tmp_path / f"{name}.wire").write_bytes(wire)
+        subprocess.run([pld_ir, "build", str(tmp_path / f"{name}.wire"), "-o", str(tmp_path / f"{name}.pldn")],
+                       check=True, capture_output=True)
+        return wire, (tmp_path / f"{name}.pldn").read_bytes()
 
-    pilot, now = built(PilotReplacementTransform, "pilot"), built(ReplacementTransform, "now")
-    assert now["ir_hash"] == pilot["ir_hash"] and now["package_hash"] == pilot["package_hash"], (now, pilot)
+    pilot, now = built(_pilot(), "pilot"), built(ReplacementTransform, "now")
+    assert now[0] == pilot[0], "the wire differs from the pilot's"
+    assert now[1] == pilot[1], "the built package differs from the pilot's"
 
 
 def test_one_path_unread_is_one_morph_node_and_read_is_a_group_over_it() -> None:
@@ -159,18 +172,32 @@ def test_the_morph_handle_as_a_morphs_endpoint_is_refused() -> None:
         scene.to_wire()
 
 
-def test_a_spring_reading_the_morph_handle_is_refused_by_the_build(pld_ir, tmp_path) -> None:
-    from palladion import Circle, Dot, ReplacementTransform, Square, SpringTo
+def test_a_spring_reading_the_morph_handle_is_refused_by_the_build_and_one_beside_it_builds(pld_ir, tmp_path) -> None:
+    """The build bakes a spring before a morph, so a spring that reads the morph handle is
+    refused at the author's line; a spring beside the morph that reads nothing of it
+    builds."""
+    import sys
+
+    from palladion import RIGHT, Circle, Dot, ReplacementTransform, Square, SpringTo
     from palladion.timeline import Parallel, Sequential
 
     a, dot = Square(), Dot()
     rt = ReplacementTransform(a, Circle())
+    spring = SpringTo(dot, rt.morph.live.get_center(), stiffness=100.0, damping=10.0)
+    line = sys._getframe().f_lineno - 1
     scene = _scene(a, dot)
-    scene.timeline = Sequential(Parallel(rt, SpringTo(dot, rt.morph.live.get_center(), stiffness=100.0, damping=10.0)))
+    scene.timeline = Sequential(Parallel(rt, spring))
     built = _build(pld_ir, scene, tmp_path)
     assert built.returncode != 0 and "BAKE_INPUT_UNAVAILABLE" in built.stderr, built.stderr
-    assert re.search(r'test_transform_follow\.py","line":\d+', built.stderr), built.stderr  # the author's line
-
+    sites = re.findall(r'"file":"([^"]*)","line":(\d+)', built.stderr)
+    assert (__file__, str(line)) in sites, (line, sites)  # the author's call, at its line
+    a, dot = Square(), Dot()
+    dot.node.key = "dot"
+    scene = _scene(a, dot)
+    scene.timeline = Sequential(Parallel(ReplacementTransform(a, Circle(), key="m"),
+                                         SpringTo(dot, RIGHT, stiffness=100.0, damping=10.0)))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path, name="beside")
+    assert ev.visible("m.morph", 15) and ev.visible("dot", 15)
 
 
 def test_both_named_differences_in_one_case(pld_ir, tmp_path) -> None:
