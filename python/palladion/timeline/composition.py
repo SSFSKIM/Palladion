@@ -30,7 +30,7 @@ from fractions import Fraction
 from palladion import expr as X
 from palladion.rate import linear
 
-from .animation import Animation, Change
+from .animation import Animation, Change, played
 
 DEFAULT_LAGGED_START_LAG_RATIO = 0.05
 
@@ -115,8 +115,27 @@ class AnimationGroup(Animation):
     def _handles(self) -> list:
         return [m for a in self.animations for m in a._handles()]
 
+    def _played(self) -> list:
+        """The members as the compile plays them (`played`: a wrapper's stand-in)."""
+        return [played(a) for a in self.animations]
+
     def _groupable(self) -> bool:
-        return all(a._groupable() for a in self.animations if not isinstance(a, Succession))
+        return all(a._groupable() for a in self._played() if not isinstance(a, Succession))
+
+    def _suspends_nodes(self) -> list:
+        """The whole group's nodes (Manim's `AnimationGroup.begin` suspends its group):
+        the families of the members' handles, or with `group=` that group and each
+        member's own; with suspension off, the members' own. A `Succession` among the
+        members at any depth is left out: its members are their own leaves, each
+        suspending from its start to its hand-off."""
+        from palladion.mobject.handle import family_nodes
+
+        own = [n for a in self._played() if not isinstance(a, Succession) for n in a._suspends_nodes()]
+        if not self.suspend_mobject_updating:
+            return own
+        if self.group is not None:
+            return own + family_nodes([self.group], type(self).__name__)
+        return family_nodes(_unsequenced(self), type(self).__name__)
 
     def _branches(self) -> list:
         """Every member this group plays on an interval of its own, through nested lagged
@@ -128,7 +147,7 @@ class AnimationGroup(Animation):
         windows; a Succession inside one is refused (it runs at its own length). Nothing
         here may drop one."""
         out = []
-        for (start, end), a in zip(self.timings, self.animations, strict=True):
+        for (start, end), a in zip(self.timings, self._played(), strict=True):
             if isinstance(a, Succession):
                 out.append((a, start, end))
                 continue
@@ -167,7 +186,8 @@ class AnimationGroup(Animation):
         """The members' changes composed, per node and property, as a function of the
         group's progress. A `Succession` among the members makes intervals of its own,
         which the compile places; its changes are its own clips."""
-        for a in self.animations:
+        members = self._played()
+        for a in members:
             if isinstance(a, Succession):
                 continue
             if not a._groupable():
@@ -176,7 +196,7 @@ class AnimationGroup(Animation):
                                 "Parallel")
         writers: dict[tuple, list] = {}
         order: list[tuple] = []
-        for k, a in enumerate(self.animations):
+        for k, a in enumerate(members):
             if isinstance(a, Succession):
                 continue
             for c in a.changes():
@@ -192,7 +212,7 @@ class AnimationGroup(Animation):
             node, prop = ws[0][1].node, ws[0][1].prop
             for k, c in ws:
                 self._holds(k, c)
-            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (self.animations[k],))))
+            by = tuple(dict.fromkeys(m for k, c in ws for m in (c.by or (members[k],))))
             out.append(Change(node, prop, self._composed(ws), finish=_finish_of(ws[-1][1]),
                               stretches=any(c.stretches for _, c in ws), from_scene=any(c.from_scene for _, c in ws),
                               deepens=any(c.deepens for _, c in ws),
@@ -459,6 +479,16 @@ def _reads_live(exprs) -> bool:
 
 
 __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEFAULT_LAGGED_START_LAG_RATIO"]
+
+
+def _unsequenced(g: AnimationGroup) -> list:
+    """The handles a group's members animate, less those of a Succession at any depth."""
+    out = []
+    for a in g._played():
+        if isinstance(a, Succession):
+            continue
+        out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a.mobjects)
+    return out
 
 
 def _one_chain_of(ws) -> object:

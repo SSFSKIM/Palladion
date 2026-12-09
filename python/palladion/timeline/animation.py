@@ -40,6 +40,7 @@ lagged group.
 
 from __future__ import annotations
 
+import contextvars
 import copy as _copy
 import functools
 import math
@@ -161,6 +162,24 @@ class Item:
     def _handles(self) -> list:
         """The handles this item names (for the scene's tree and BASE_EDIT_AFTER_TIMELINE)."""
         return []
+
+    # -- an item that stands for what it holds ------------------------------------------
+    def _stands_for(self) -> Item | None:
+        """The item the compile plays in this one's place, or None (this item is itself):
+        a wrapper that plays an animation or group it holds answers it (a speed change of
+        a `Succession`). The compile and presence then treat this item as a stand-in, a
+        copy of the answer with this item's length, anchors, key and line, and its rate
+        function replaced by `_stand_in_rate()`: its intervals, members, presence,
+        suspension and hooks are the stand-in's (this item is asked no hook), and a pin
+        to this item's start or end is one to the stand-in's (`played`). Whatever the
+        answer holds the scene must reach through this item (`animations`), so the
+        hand-over prepares it. Asked at each compile; None by default."""
+        return None
+
+    def _stand_in_rate(self):
+        """The rate function what this item stands for plays with in its place
+        (`_stands_for`): this item's own by default."""
+        return getattr(self, "rate_func", None)
 
     def _taken(self) -> None:
         """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
@@ -385,12 +404,55 @@ class Animation(Item):
     def _handles(self) -> list:
         return list(self.mobjects)
 
+    def _suspends_nodes(self) -> list:
+        """The nodes whose followed properties this animation suspends while it plays
+        (Manim's `suspend_mobject_updating`, AD7): its subjects' families' when it suspends
+        updating, else none. A group answers for its members (`AnimationGroup`); a wrapper
+        that plays what it holds answers with what it holds (or stands for it,
+        `_stands_for`). The compile adds what the nodes draw."""
+        return list(self.subjects()) if self.suspend_mobject_updating else []
+
     def _groupable(self) -> bool:
         """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""
         return type(self).emit is Animation.emit
 
 
 Animation._original__init__ = Animation.__init__
+
+
+# The stand-ins of the compile running now (`played`): one per wrapper for the whole
+# compile, so every part of it sees one item; None outside a compile.
+_STAND_INS: contextvars.ContextVar = contextvars.ContextVar("stand_ins", default=None)
+
+
+def played(item):
+    """The item the compile plays in `item`'s place (`Item._stands_for`): `item` itself,
+    or the stand-in of what it stands for, followed through a stand-in that stands for
+    another. Within a compile each wrapper has one stand-in."""
+    seen = 0
+    while isinstance(item, Item):
+        held = item._stands_for()
+        if held is None:
+            return item
+        cache = _STAND_INS.get()
+        got = cache.get(id(item)) if cache is not None else None
+        if got is None:
+            stand = _copy.copy(held)
+            if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
+                stand.length = item.length
+                stand.rate_func = item._stand_in_rate()
+            stand._at, stand._until = item._at, item._until
+            stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
+            stand.site = item.site
+            got = (item, stand)  # the wrapper kept alive with it: its id names it for the compile
+            if cache is not None:
+                cache[id(item)] = got
+        item = got[1]
+        seen += 1
+        if seen > 64:
+            raise ValueError(f"{type(got[0]).__name__} stands for an item that stands for it again: a wrapper "
+                             "holds what it plays, never itself")
+    return item
 
 
 def _handles_only(mobjects, what: str) -> None:
@@ -465,4 +527,4 @@ class Parallel(_Group):
     """Starts its items together; it ends with the one of the latest preferred end."""
 
 
-__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel"]
+__all__ = ["Item", "Animation", "Change", "TimePoint", "Wait", "Hold", "Sequential", "Parallel", "played"]

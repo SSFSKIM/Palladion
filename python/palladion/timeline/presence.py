@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from palladion.core import Node
 from palladion.core import timing as T
 
-from .animation import Item, Parallel, Sequential
+from .animation import Item, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
 
 
@@ -82,6 +82,7 @@ class PresenceMixin:
         `clean_up_from_scene` run."""
         from palladion.narration.narration import Narration
 
+        item = played(item)
         if isinstance(item, (Sequential, Parallel)):
             for c in item.items:
                 self._walk_presence(c, cleanup)
@@ -112,7 +113,7 @@ class PresenceMixin:
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among
         them makes its own intervals."""
-        for a in g.animations:
+        for a in g._played():
             if isinstance(a, Succession):
                 self._walk_presence(a, end_iv)
             elif isinstance(a, AnimationGroup):
