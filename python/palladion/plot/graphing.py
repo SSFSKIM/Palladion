@@ -9,14 +9,36 @@ MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operatio
 **Values** (C3 AD3). `input_to_graph_point(x, graph)` of a traced graph is the graph's
 function at `x`, so an `x` that reads a tracker gives a point that follows it.
 
-**Regions are clipped as the curve is.** An area or a Riemann rectangle is a closed
-path; where the graph runs past the box the engine clips a plot to (2^8 frames about the
+**Constant regions are clipped as the curve is.** An area or a Riemann rectangle is a
+closed path; where the graph runs past the box the engine clips a plot to (2^8 frames about the
 frame's centre, `functions.py`), the region's polygon is clipped to that box at build
 (Sutherland–Hodgman), so its edges keep their slopes. The box is taken about the scene's
 origin when the region is made: a region moved afterwards by more than about a thousand
-units is not cut again. A region whose bounds or function read a tracker needs a path
-whose points are expressions (an ExprPath), which the engine does not evaluate yet (V1's
-expression paths): until then it raises, naming that.
+units is not cut again.
+
+**A region whose bounds or graph read a value that varies** is a `MovingRegion`
+(`regions.py`): one closed polygon whose vertices are expressions, evaluated by the engine
+at each frame, not clipped, placed at its box at the base values. Three differences from
+Manim, named:
+
+- *The edge is a second approximation of the drawn graph.* The area's edge is the
+  graph's function at n + 1 fixed fractions of the moving interval, x_i = a + (i/n)(b - a),
+  joined by straight lines, while the graph is drawn from the engine's own sampling: the
+  two agree within the chord error, not exactly. (Manim's area takes the graph's own
+  points.)
+- *The vertex count is fixed at build,* where Manim's polygon grows with its interval:
+  n = ceil(w / step), w the widest interval the region can take (b - a for bounds that
+  are numbers, else the graph's range, else the x axis's) and step the graph's sample
+  step, so a narrower interval is denser than Manim's. A count that would pass 4096 is
+  built at 4096, and its edge is then coarser than Manim's.
+- *A pole inside the interval* leaves its vertex out (the engine's rule for expression
+  paths), and the fill closes across the pole's two neighbours, where Manim's polygon runs
+  out along the pole and back.
+
+Riemann rectangles of a moving graph keep their count and each x (the range and dx are
+numbers); each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
+whose height follows the graph, coloured by the sign of its height as Manim colours it
+(a fill colour that is an expression).
 
 **An area's colours.** Manim's default `get_area` colours (BLUE, GREEN), and any list of
 colours, are a gradient across the one shape, which the package does not paint yet: the
@@ -26,8 +48,11 @@ difference closes with the gradient paint.
 
 from __future__ import annotations
 
+from functools import reduce
+
 import numpy as np
 
+from palladion import expr as X
 from palladion.geometry.line import DashedLine
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
@@ -37,6 +62,7 @@ from palladion.theme.default import current_theme
 
 from ._values import constant, contains_expr, varies
 from .functions import ImplicitFunction, ParametricFunction
+from .regions import MovingRegion
 
 _BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
 _TRACED_DIFFERENCE = 1e-2  # half the width of a traced derivative's central difference
@@ -115,13 +141,37 @@ def _midpoint_colour(colours) -> Color:
     return Color(tuple(mm.interpolate_color(rgbs[i], rgbs[i + 1], a - i)))
 
 
-def _numbers_only(values, what: str) -> None:
-    graphs = [v for v in values if isinstance(v, ParametricFunction)]
-    numbers = [v for v in values if v is not None and not isinstance(v, ParametricFunction)]
-    if varies(numbers) or any(g._varies() for g in graphs):
-        raise NotImplementedError(f"{what} whose bounds or function read a value that varies is a path whose points "
-                                  "are expressions (an ExprPath), which the engine does not evaluate yet: it lands "
-                                  "with V1's expression paths (C3 AD6); until then give it numbers")
+_REGION_VERTICES_MAX = 4096  # a moving area's edge vertices at most (module docstring)
+
+
+def _moving(*graphs) -> bool:
+    """Whether a graph among `graphs` reads a value that varies."""
+    return any(isinstance(g, ParametricFunction) and g._varies() for g in graphs)
+
+
+def _traced(f, x, what: str):
+    """`f(x)` for an `x` that may be an expression: refused, naming why, where `f` needs a number."""
+    try:
+        return f(x)
+    except Exception as e:  # noqa: BLE001 -- the function's own failure on an expression
+        if not contains_expr(x):
+            raise
+        raise TypeError(f"{what}: a bound or a graph varies, so the graph's function is traced at moving inputs, and "
+                        f"it needs a number ({type(e).__name__}: {e}): write it with numpy's functions so it "
+                        "traces") from e
+
+
+def _number_or_expr(v):
+    """A number (numpy's included) as a float, an expression as itself: numpy's numbers
+    compare with an expression elementwise, as arrays."""
+    return v if isinstance(v, X.Expr) else float(v)
+
+
+def _ordered(a, b, take_min: bool):
+    """min or max of two values that may be expressions."""
+    if not (isinstance(a, X.Expr) or isinstance(b, X.Expr)):
+        return min(a, b) if take_min else max(a, b)
+    return (X.minimum if take_min else X.maximum)(a, b)
 
 
 class GraphMethods:
@@ -256,10 +306,15 @@ class GraphMethods:
             raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
                             "needs a fixed step: give dx a number, not a value that varies")
         dx = constant(dx)
-        _numbers_only([*([] if x_range is None else list(x_range)[:2]), graph, bounded_graph],
-                      "get_riemann_rectangles")  # before any comparison of the ends
+        if varies([] if x_range is None else list(x_range)[:2]):  # before any comparison of the ends
+            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                            "needs a fixed range: give x_range numbers, not values that vary")
         if x_range is not None:
             x_range = [constant(v) for v in list(x_range)[:2]]
+        elif varies([(g.t_min, g.t_max) for g in (graph, bounded_graph) if g is not None]):
+            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                            "needs a fixed range, and a graph's range varies: give x_range numbers")
+        moving = _moving(graph, bounded_graph)  # the count and each x fixed, the heights following the graph
         if x_range is None:
             if bounded_graph is None:
                 x_range = [graph.t_min, graph.t_max]
@@ -280,6 +335,11 @@ class GraphMethods:
                 sample_input = x + 0.5 * dx
             else:
                 raise ValueError("Invalid input sample type")
+            if moving:
+                rectangles.add(self._moving_rectangle(graph, bounded_graph, x, sample_input, width_scale_factor * dx,
+                                                      color, show_signed_area, blend, stroke_color, stroke_width,
+                                                      fill_opacity))
+                continue
             graph_point = self.input_to_graph_point(sample_input, graph)
             if bounded_graph is None:
                 y_point = self._origin_shift(self.y_range)
@@ -302,18 +362,52 @@ class GraphMethods:
                            stroke_width=stroke_width)
         return rectangles
 
+    def _moving_rectangle(self, graph, bounded_graph, x, sample_input, width, color, show_signed_area, blend,
+                          stroke_color, stroke_width, fill_opacity) -> MovingRegion:
+        """One rectangle of a moving graph: Manim's `Rectangle` over the box of its three
+        corners, its vertices in Rectangle's order (UR, UL, DL, DR), its fill (and, blended,
+        its stroke) inverted where the graph is below the base, as Manim's is."""
+        what = "get_riemann_rectangles"
+        y_point = (self._origin_shift(self.y_range) if bounded_graph is None
+                   else _traced(bounded_graph.underlying_function, x, what))
+        y_graph = _traced(graph.underlying_function, sample_input, what)
+        corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width, y_point),
+                   _traced(graph.function, sample_input, what)]
+        lo = [reduce(lambda u, v: _ordered(u, v, True), [c[d] for c in corners]) for d in (0, 1)]
+        hi = [reduce(lambda u, v: _ordered(u, v, False), [c[d] for c in corners]) for d in (0, 1)]
+        rect = MovingRegion([(hi[0], hi[1]), (lo[0], hi[1]), (lo[0], lo[1]), (hi[0], lo[1])], type_name="Rectangle")
+        color, by_sign = Color(color), None
+        if show_signed_area:
+            below = _number_or_expr(y_graph) < _number_or_expr(y_point)
+            if isinstance(below, X.Expr):  # the colour by the height's sign: an expression per sRGB component
+                by_sign = tuple(X.where(below, float(i), float(c))
+                                for i, c in zip(invert_color(color), color[:3], strict=True))
+            elif below:
+                color = invert_color(color)
+        if blend:
+            stroke_color = color
+        rect.set_style(fill_color=color, fill_opacity=fill_opacity, stroke_color=stroke_color,
+                       stroke_width=stroke_width)
+        if by_sign is not None:
+            rect.node.fill_color = by_sign
+            if blend:
+                rect.node.stroke_color = by_sign
+        return rect
+
     def get_area(self, graph, x_range=None, color=(BLUE, GREEN), opacity: float = 0.3, bounded_graph=None,
                  **kwargs):
         """Manim's: the region under `graph` over `x_range`, or between it and
-        `bounded_graph`, clipped to the box (module docstring); a list of colours is
-        drawn as the middle of its gradient."""
+        `bounded_graph`, clipped to the box; where a bound or a graph varies, a
+        `MovingRegion` (module docstring). A list of colours is drawn as the middle of its
+        gradient."""
         from palladion.geometry import Polygon
 
         if x_range is None:
             a, b = graph.t_min, graph.t_max
         else:
             a, b = x_range
-        _numbers_only((a, b, graph, bounded_graph), "get_area")
+        if varies((a, b)) or _moving(graph, bounded_graph):
+            return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
         a, b = constant(a), constant(b)
         if bounded_graph is not None:
             if bounded_graph.t_min > b:
@@ -336,6 +430,44 @@ class GraphMethods:
         # A region the box leaves nothing of is a path with no points, styled as asked.
         region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
         return region.set_opacity(opacity).set_color(color)
+
+    def _moving_area(self, graph, a, b, color, opacity, bounded_graph, **kwargs) -> MovingRegion:
+        """get_area where a bound or a graph varies: one closed polygon, the graph's function
+        at fixed fractions of the interval, closed along the axis or back along
+        `bounded_graph` at the same fractions (module docstring: the edge, the count, a
+        pole). Not clipped."""
+        what = "get_area"
+        for g in (graph, bounded_graph):
+            if g is not None and not isinstance(g, ParametricFunction):
+                raise TypeError(f"{what}: a bound or a graph varies, so the region is traced from the graphs' "
+                                f"functions, and {type(g).__name__} has none: give a plotted graph")
+        n = self._region_count(graph, a, b)
+        if bounded_graph is not None:  # Manim's interval: the bounds within the bounded graph's range
+            lo, hi = constant(bounded_graph.t_min), constant(bounded_graph.t_max)
+            if constant(b) is not None and lo is not None and lo > constant(b):
+                raise ValueError(f"Ranges not matching: {bounded_graph.t_min} < {b}")
+            if constant(a) is not None and hi is not None and hi < constant(a):
+                raise ValueError(f"Ranges not matching: {bounded_graph.t_max} > {a}")
+            a, b = _ordered(a, bounded_graph.t_min, False), _ordered(b, bounded_graph.t_max, True)
+        xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
+        edge = [_traced(graph.function, x, what) for x in xs]
+        if bounded_graph is None:
+            points = [self.c2p(a), *edge, self.c2p(b)]
+        else:
+            points = edge + [_traced(bounded_graph.function, x, what) for x in reversed(xs)]
+        if _colour_sequence(color):
+            color = _midpoint_colour(color)
+        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+
+    def _region_count(self, graph, a, b) -> int:
+        """A moving area's edge intervals: Manim's density, one per sample step of the graph,
+        over the widest interval the region can take (module docstring), at most 4096."""
+        step = abs(constant(graph.t_step))
+        for lo, hi in ((a, b), (graph.t_min, graph.t_max), self.x_range[:2]):
+            lo, hi = constant(lo), constant(hi)
+            if lo is not None and hi is not None:
+                return max(1, min(_REGION_VERTICES_MAX, int(np.ceil(abs(hi - lo) / step))))
+        raise AssertionError("the x axis's range is numbers")
 
     def angle_of_tangent(self, x, graph, dx: float = 1e-8):
         from palladion.geometry._space import angle_of_vector

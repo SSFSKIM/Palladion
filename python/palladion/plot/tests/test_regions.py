@@ -1,0 +1,263 @@
+"""Regions that follow a value (C3 V7, the M2 follow-up): an area or Riemann rectangles
+whose bounds or graph read a tracker are closed expression paths the engine evaluates
+(`regions.py`). In Python: the polygon, its count and its colour by sign, against Manim's
+numbers where they meet; placement at the base values; point reads refused. Through
+`pld-ir`: every realized vertex and colour equals Python's value of the same expression
+at float32, at three settings of the trackers; a plain `next_to` places once and a live
+one follows; a trim draws the outline's first part."""
+
+from __future__ import annotations
+
+import math
+import struct
+
+import numpy as np
+import pytest
+
+from palladion.core import ExprPath, Tracker
+from palladion.geometry import Dot
+from palladion.ir.schema_fb import PathVerb as V
+from palladion.mobject import Mobject, VGroup
+from palladion.plot import Axes
+from palladion.plot.regions import MovingRegion, at_base
+from palladion.theme.colors import BLUE, GREEN
+from palladion.timeline import Scene
+
+RIGHT = np.array([1.0, 0.0, 0.0])
+SETTINGS = ((-1.0, 2.0, 1.5), (0.5, 3.0, -2.0), (-3.0, -0.25, 0.75))  # (a, b, k)
+
+
+def _trackers(a: float, b: float, k: float) -> list[Tracker]:
+    out = []
+    for name, v in (("a", a), ("b", b), ("k", k)):
+        t = Tracker(key=name)
+        t.value = (v, 0.0)
+        out.append(t)
+    return out
+
+
+def _regions(a: float, b: float, k: float):
+    """The trackers, the axes, a moving graph `k sin x`, and the three regions on it."""
+    ts = _trackers(a, b, k)
+    ra, rb, rk = (t.read("value") for t in ts)
+    ax = Axes(key="axes")
+    g = ax.plot(lambda x: rk * np.sin(x), key="g")
+    bounded = ax.plot(lambda x: 0.5 * np.cos(x) - 0.2 * rk, key="h")
+    area = ax.get_area(g, x_range=(ra, rb), key="area")
+    between = ax.get_area(g, x_range=(ra, rb), bounded_graph=bounded, key="between")
+    rects = ax.get_riemann_rectangles(g, x_range=(-2, 2), dx=0.5)
+    return ts, ax, g, area, between, rects
+
+
+def _f32(v: float) -> float:
+    return struct.unpack("f", struct.pack("f", v))[0]
+
+
+def _hex(h: str) -> float:
+    return struct.unpack(">f", bytes.fromhex(h.split(":")[1]))[0]
+
+
+# -- in Python --------------------------------------------------------------------------
+def test_a_moving_area_is_one_closed_polygon_along_the_graph() -> None:
+    a, b, k = SETTINGS[0]
+    ts, ax, g, area, between, _ = _regions(a, b, k)
+    for region in (area, between):
+        assert isinstance(region, MovingRegion) and isinstance(region.node, ExprPath)
+        verbs = list(region.node.verbs)
+        assert verbs[0] == V.MoveTo and verbs[-1] == V.Close and set(verbs[1:-1]) == {V.LineTo}
+    # The bounds move, so the count is the graph's range over its sample step (Manim's density).
+    n = math.ceil((g.t_max - g.t_min) / g.t_step)
+    pts = area._base_points()
+    assert len(pts) == n + 3  # the axis below a, the edge's n + 1 vertices, the axis below b
+    xs = [a + (i / n) * (b - a) for i in range(n + 1)]
+    xs[-1] = b
+    edge = np.array([ax.c2p(x, k * math.sin(x)) for x in xs])
+    np.testing.assert_allclose(pts[1:-1], edge, atol=1e-12)
+    np.testing.assert_allclose(pts[[0, -1]], [ax.c2p(a), ax.c2p(b)], atol=1e-12)
+    # Between two graphs: the edge, then the other graph back at the same fractions, over
+    # the bounds within the other graph's range (Manim's interval).
+    lower = np.array([ax.c2p(x, 0.5 * math.cos(x) - 0.2 * k) for x in reversed(xs)])
+    np.testing.assert_allclose(between._base_points(), np.vstack([edge, lower]), atol=1e-12)
+
+
+def test_the_count_is_fixed_at_build_from_the_widest_interval() -> None:
+    k = Tracker().read("value")
+    ax = Axes()
+    g = ax.plot(lambda x: k * np.sin(x))
+    # Bounds that are numbers: Manim's count over them.
+    assert len(ax.get_area(g, x_range=(0, 2))._vertices) == math.ceil(2 / g.t_step) + 3
+    # Past 4096 the count is 4096 (the module docstring names the coarser edge).
+    fine = ax.plot(lambda x: k * x * x, x_range=(0, 1, 1e-7))
+    assert len(ax.get_area(fine, x_range=(0, 1))._vertices) == 4096 + 3
+
+
+def test_moving_riemann_rectangles_are_manims_at_the_base_values() -> None:
+    for k in (1.5, -2.0):
+        t = Tracker()
+        t.value = (k, 0.0)
+        ax = Axes()
+        moving = ax.get_riemann_rectangles(ax.plot(lambda x: t.read("value") * np.sin(x)), x_range=(-2, 2), dx=0.5,
+                                           blend=True)
+        manim = ax.get_riemann_rectangles(ax.plot(lambda x: k * np.sin(x)), x_range=(-2, 2), dx=0.5, blend=True)
+        assert len(moving) == len(manim) == 8
+        for m, c in zip(moving, manim, strict=True):
+            assert isinstance(m, MovingRegion) and len(m.node.verbs) == 5
+            # Rectangle's corners in its order (UR, UL, DL, DR), the box of Manim's corners.
+            np.testing.assert_allclose(m._base_points(), c.get_vertices(), atol=1e-12)
+            for paint in ("fill_color", "stroke_color"):  # inverted below the axis, blended into the stroke
+                np.testing.assert_allclose(np.asarray(m._get_paint(paint), dtype=float)[:3],
+                                           np.asarray(c._get_paint(paint), dtype=float)[:3], atol=1e-12)
+            assert m.get_fill_opacity() == c.get_fill_opacity() and m.get_stroke_width() == c.get_stroke_width()
+
+
+def test_a_range_that_varies_has_no_fixed_count_of_rectangles() -> None:
+    ax = Axes()
+    end = Tracker().read("value")
+    g = ax.plot(np.sin, x_range=(0, end))
+    for make in (lambda: ax.get_riemann_rectangles(g, bounded_graph=ax.plot(np.cos)),
+                 lambda: ax.get_riemann_rectangles(ax.plot(np.cos), bounded_graph=g),
+                 lambda: ax.get_riemann_rectangles(ax.plot(np.cos), x_range=(0, end))):
+        with pytest.raises(TypeError, match="fixed range"):
+            make()
+
+
+def test_placement_reads_the_box_at_the_base_values() -> None:
+    a, b, k = SETTINGS[1]
+    _, ax, _, area, _, rects = _regions(a, b, k)
+    pts = area._base_points()
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    np.testing.assert_allclose(area.get_center(), (lo + hi) / 2, atol=1e-12)
+    np.testing.assert_allclose((area.width, area.height), (hi - lo)[:2], atol=1e-12)
+    dot = Dot().next_to(area, RIGHT)
+    np.testing.assert_allclose(dot.get_left()[0], hi[0] + 0.25, atol=1e-12)  # MED_SMALL_BUFF
+    np.testing.assert_allclose(dot.get_center()[1], (lo[1] + hi[1]) / 2, atol=1e-12)
+    group = VGroup(*rects).shift(RIGHT)  # through its owners, as points are
+    np.testing.assert_allclose(group.get_right()[0], ax.c2p(2.0005, 0)[0] + 1.0, atol=1e-12)
+    # The points themselves are the engine's: refused, naming the live box.
+    for read in (lambda: area.points, lambda: area.get_all_points(), lambda: area.point_from_proportion(0.5)):
+        with pytest.raises(TypeError, match=r"\.live"):
+            read()
+    assert all(c.op is not None for c in area.live.get_right())  # expressions of the engine's box
+
+
+def test_a_colour_by_sign_reads_as_its_value_at_the_base_values() -> None:
+    t = Tracker()
+    t.value = (1.0, 0.0)
+    ax = Axes()
+    rects = ax.get_riemann_rectangles(ax.plot(lambda x: t.read("value") * x), x_range=(-1, 1), dx=1, color=BLUE)
+    assert any(not isinstance(c, float) for c in rects[0].node.base("fill_color"))
+    inverted = tuple(1 - c for c in np.asarray(BLUE, dtype=float)[:3])
+    np.testing.assert_allclose(np.asarray(rects[0].get_fill_color(), dtype=float)[:3], inverted, atol=1e-12)
+    np.testing.assert_allclose(np.asarray(rects[1].get_fill_color(), dtype=float)[:3],
+                               np.asarray(BLUE, dtype=float)[:3], atol=1e-12)
+    t.value = (-1.0, 0.0)  # the base value as it is when read
+    np.testing.assert_allclose(np.asarray(rects[0].get_fill_color(), dtype=float)[:3],
+                               np.asarray(BLUE, dtype=float)[:3], atol=1e-12)
+
+
+def test_an_area_given_colours_moving_is_the_middle_of_their_gradient() -> None:
+    k = Tracker().read("value")
+    ax = Axes()
+    area = ax.get_area(ax.plot(lambda x: k * x), x_range=(0, 1), color=[BLUE, GREEN])
+    manim = [0.4294117647058823, 0.7627450980392156, 0.6352941176470588]
+    np.testing.assert_allclose(np.asarray(area.get_fill_color(), dtype=float)[:3], manim, atol=1e-12)
+    assert area.get_fill_opacity() == 0.3
+
+
+def test_a_graph_that_needs_a_number_is_refused_at_moving_bounds() -> None:
+    ax = Axes()
+    g = ax.plot(lambda x: math.sin(x))  # sampled at build
+    with pytest.raises(TypeError, match="numpy"):
+        ax.get_area(g, x_range=(0, Tracker().read("value")))
+
+
+# -- through the engine -------------------------------------------------------------------
+def _fills(snap, step: int = 0) -> list:
+    """The fill draws of inline paths, in draw order: (points, verbs, draw)."""
+    out = []
+    for d in snap["overlay"]["steps"][step]["draws"]:
+        g = d["geometry"]
+        if g["type"] == "InlinePath" and "paint" in d and "stroke" not in d:
+            pts = np.array([[_hex(p["x"]), _hex(p["y"])] for p in g["value"]["points"]])
+            out.append((pts, list(g["value"]["verbs"]), d))
+    return out
+
+
+def _colour(draw) -> list:
+    c = draw["paint"]["value"]["color"]
+    return [_hex(c[k]) for k in "xyz"]
+
+
+def _exact(engine: np.ndarray, python) -> None:
+    want = np.vectorize(_f32)(np.asarray(python, dtype=float))
+    assert engine.shape == want.shape
+    assert np.array_equal(engine, want), np.max(np.abs(engine - want))
+
+
+def test_the_engine_draws_each_region_as_python_evaluates_it(pld_ir_build) -> None:
+    for a, b, k in SETTINGS:
+        for which in range(3):  # the area, the area between two graphs, the rectangles
+            ts, _, _, *regions = _regions(a, b, k)
+            region = regions[which]
+            s = Scene(fps=30)
+            s.add(*(Mobject(t) for t in ts), region)
+            p = pld_ir_build(s)
+            assert p.returncode == 0, p.stderr
+            fills = _fills(pld_ir_build.snapshot_json(0))
+            shapes = list(region) if isinstance(region, VGroup) else [region]
+            assert len(fills) == len(shapes)
+            for shape, (pts, verbs, draw) in zip(shapes, fills, strict=True):
+                assert verbs == list(shape.node.verbs)
+                _exact(pts, shape._base_points()[:, :2])  # the trackers' bases are the setting
+                _exact(np.array(_colour(draw)), np.asarray(shape.get_fill_color(), dtype=float)[:3])
+
+
+def test_next_to_places_once_and_a_live_read_follows(pld_ir_build) -> None:
+    from palladion import timeline as TL
+    from palladion.mobject import ValueTracker
+
+    b = ValueTracker(2.0)
+    ax = Axes()
+    area = ax.get_area(ax.plot(lambda x: 1.5 * np.sin(x)), x_range=(-1, b.get_value()), key="area")
+    placed = Dot(key="placed").next_to(area, RIGHT)
+    follows = Dot(key="follows")
+    follows.always.next_to(area, RIGHT)
+    s = Scene(fps=30)
+    s.add(b, area, placed, follows)
+    move = b.animate.set_value(3.0)
+    move.key = "move"
+    s.timeline = TL.Sequential(move)
+    p = pld_ir_build(s)
+    assert p.returncode == 0, p.stderr
+
+    def frame(n: int):
+        snap = pld_ir_build.snapshot_json(n)
+        right = max(pts[:, 0].max() for pts, _, _ in _fills(snap) if len(pts) > 20)  # the area's edge
+        dots = sorted((_hex(d["transform"]["m"][4]), d["entity"]) for d in snap["overlay"]["steps"][0]["draws"]
+                      if d["geometry"]["type"] != "InlinePath" or len(d["geometry"]["value"]["points"]) < 20)
+        return right, dots
+
+    right0, dots0 = frame(0)
+    right1, dots1 = frame(30)  # the end of the move
+    assert right1 - right0 == pytest.approx(ax.c2p(3.0)[0] - ax.c2p(2.0)[0], abs=1e-5)
+    x0, x1 = dict((e, x) for x, e in dots0), dict((e, x) for x, e in dots1)
+    moved = {e: x1[e] - x0[e] for e in x0}
+    assert sorted(moved.values()) == pytest.approx([0.0, right1 - right0], abs=1e-5)
+
+
+def test_a_trim_draws_the_first_part_of_the_outline(pld_ir_build) -> None:
+    a, b, k = SETTINGS[0]
+    ts, _, _, area, _, _ = _regions(a, b, k)
+    area.node.trim_start, area.node.trim_end = 0.0, 0.5  # what Create draws half way
+    s = Scene(fps=30)
+    s.add(*(Mobject(t) for t in ts), area)
+    p = pld_ir_build(s)
+    assert p.returncode == 0, p.stderr
+    (pts, verbs, _), = _fills(pld_ir_build.snapshot_json(0))
+    closed = area._base_points()[:, :2]
+    closed = np.vstack([closed, closed[:1]])  # the closing segment counts
+    half = (len(closed) - 1) / 2  # half the segments, by count (proportion)
+    i = int(half)
+    assert V.Close not in verbs and len(pts) == i + 2
+    _exact(pts[: i + 1], closed[: i + 1])
+    np.testing.assert_allclose(pts[-1], closed[i] + (half - i) * (closed[i + 1] - closed[i]), atol=1e-6)
