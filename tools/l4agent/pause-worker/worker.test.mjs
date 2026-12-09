@@ -59,7 +59,7 @@ test("a relay deployed without a real token or name refuses everything", async (
   assert.equal(calls.length, 0);
 });
 
-test("not exactly one running instance is 409; a provider failure is 502; neither carries the provider's words", async () => {
+test("not exactly one running instance is 409; a failed lookup (nothing sent) is 503; a failed pause call 502; none carries the provider's words", async () => {
   provider([{ ...RUNNING, status: "Paused" }]);
   assert.equal((await worker.fetch(req("/pause"), ENV)).status, 409);
   provider([RUNNING, RUNNING]);
@@ -68,8 +68,18 @@ test("not exactly one running instance is 409; a provider failure is 502; neithe
   const r = await worker.fetch(req("/pause"), ENV);
   assert.equal(r.status, 502);
   assert.equal(await r.text(), "");
-  provider([RUNNING], { listOk: false });
-  assert.equal((await worker.fetch(req("/pause"), ENV)).status, 502);
+  let calls = provider([RUNNING], { listOk: false });
+  assert.equal((await worker.fetch(req("/pause"), ENV)).status, 503);
+  assert.equal(calls.length, 1); // the lookup only: no pause was sent
+  globalThis.fetch = async () => { throw new TypeError("network down"); };
+  assert.equal((await worker.fetch(req("/pause"), ENV)).status, 503);
+  calls = provider([RUNNING]);
+  const list = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (!url.endsWith("users/fetch")) throw new TypeError("connection reset mid-call");
+    return list(url, init);
+  };
+  assert.equal((await worker.fetch(req("/pause"), ENV)).status, 502); // it may have reached the provider
 });
 
 test("check proves the lookup and pauses nothing", async () => {

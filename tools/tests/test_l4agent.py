@@ -167,7 +167,7 @@ def test_holds_expire_on_their_own_and_are_bounded(box):
     for until, reason in ((T0 - 1, "x"), (T0 + l4agent.MAX_HOLD_S + 1, "x"), (T0 + 60, " ")):
         with pytest.raises(SystemExit):
             l4agent.add_hold(box.paths, T0, until, reason, "k0")
-    l4agent.sweep_holds(box.paths, T0 + 3600)
+    l4agent.sweep_holds(box.paths, T0 + 3600 + l4agent.SWEEP_AFTER_S)
     assert list(box.paths.holds.glob("*.json")) == []
 
 
@@ -193,7 +193,7 @@ def test_a_fresh_boot_starts_the_clock_at_boot(box):
     assert what.startswith("idle 60")
 
 
-def test_a_caller_racing_the_pause_cancels_it_and_the_clock_is_kept(box):
+def test_a_caller_racing_the_pause_cancels_it_and_the_clock_restarts(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     now = T0 + l4agent.IDLE_S
@@ -203,7 +203,7 @@ def test_a_caller_racing_the_pause_cancels_it_and_the_clock_is_kept(box):
 
     what, fw = tick(box, now, during_grace=login)
     assert what == "pause cancelled: 1 ssh session(s)" and not fw.closed and box.pause_calls() == 0
-    assert box.clock()["last_activity"] == T0
+    assert box.clock()["last_activity"] == now + l4agent.GRACE_S
     assert tick(box, now + 60)[0].startswith("busy") and box.clock()["last_activity"] == now + 60
 
 
@@ -568,16 +568,16 @@ def test_a_hold_that_is_not_a_regular_file_is_ignored(box):
     l4agent.sweep_holds(box.paths, T0)
 
 
-def test_a_resume_that_kept_memory_drops_the_fence_on_its_first_tick(box):
+def test_a_late_tick_on_the_same_boot_is_no_resume_the_fence_waits_for_the_settle(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
-    what, fw = tick(box, T0 + l4agent.IDLE_S)
+    now = T0 + l4agent.IDLE_S
+    what, fw = tick(box, now)
     assert what == "paused" and fw.closed
-    assert tick(box, T0 + l4agent.IDLE_S + 60, fw=fw)[0] == "pausing"
-    later = T0 + l4agent.IDLE_S + 3600  # same boot id, an hour of silence: it was paused and is back
-    what, fw = tick(box, later, fw=fw)
-    assert what.startswith("idle 0") and not fw.closed and not box.paths.pausing.exists()
-    assert "memory kept" in box.paths.events.read_text()
+    what, fw = tick(box, now + 301, fw=fw)  # the timer ran late: a resume would have been a new boot
+    assert what == "pausing" and fw.closed and box.paths.pausing.exists()
+    what, fw = tick(box, now + l4agent.GRACE_S + l4agent.PAUSE_SETTLE_S, fw=fw)
+    assert what == "pause did not happen" and not fw.closed and not box.paths.pausing.exists()
 
 
 def test_an_empty_or_late_system_nologin_is_not_replaced(tmp_path):
@@ -658,7 +658,7 @@ def test_a_hold_without_a_real_expiry_neither_keeps_the_machine_up_nor_lingers(b
     assert not f.exists()
 
 
-def test_a_slow_pause_call_is_not_mistaken_for_a_resume(box):
+def test_a_slow_pause_call_keeps_the_fence(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     now = T0 + l4agent.IDLE_S
@@ -680,3 +680,95 @@ def test_an_unknown_outcome_keeps_the_fence_as_long_as_an_accepted_pause(box):
     what, fw = minute_ticks(box, now, now + 5 + l4agent.PAUSE_SETTLE_S, fw)  # pausing at every tick before
     assert what == "pause did not happen" and not fw.closed
     assert "had an unknown outcome" in box.paths.events.read_text()
+
+
+# ------------------------------------------------------------------ the armed paths (review before Window 2)
+
+def idle_box(box):
+    box.paths.state.mkdir(exist_ok=True)
+    box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
+    return T0 + l4agent.IDLE_S
+
+
+def test_the_settle_runs_from_when_the_pause_command_returned(box):
+    now = idle_box(box)
+    times = iter([now + 35, now + 35 + 120])  # after the drain; after a call that took 2 min
+    what = l4agent.tick(box.paths, now, fence=FakeFence(), gpu=no_gpu, sleep=lambda _s: None,
+                        clock_fn=lambda: next(times))
+    assert what == "paused" and box.clock()["pause_requested_at"] == now + 155
+
+
+def test_a_failure_before_the_pause_call_reopens_logins_and_backs_off(box, monkeypatch):
+    now = idle_box(box)
+
+    def full_disk(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(l4agent, "fingerprint", full_disk)
+    what, fw = tick(box, now)
+    assert what == "pause failed" and not fw.closed and box.pause_calls() == 0
+    assert not box.paths.pausing.exists() and "No space left" in box.clock()["failures"][0]["error"]
+    what, fw = tick(box, now + 60, fw=fw)
+    assert what == "idle; waiting to retry the pause" and not fw.closed and box.pause_calls() == 0
+
+
+def test_work_that_starts_while_the_fingerprint_is_taken_cancels_the_pause(box, monkeypatch):
+    now = idle_box(box)
+    real = l4agent.fingerprint
+
+    def slow_fingerprint(paths, t, **k):
+        l4agent.add_hold(paths, t, t + 3600, "a gate run's first sync", "gate")  # lands meanwhile
+        return real(paths, t, **k)
+
+    monkeypatch.setattr(l4agent, "fingerprint", slow_fingerprint)
+    what, fw = tick(box, now)
+    assert what.startswith("pause cancelled: hold ") and box.pause_calls() == 0 and not fw.closed
+    assert not box.paths.pausing.exists() and box.clock()["last_activity"] == now + l4agent.GRACE_S
+
+
+def test_a_hold_renewed_as_it_expires_is_not_swept(box):
+    hid = l4agent.add_hold(box.paths, T0, T0 + 600, "a gate run", "gate")
+    l4agent.sweep_holds(box.paths, T0 + 900)  # expired 5 min ago: left for its writer to renew
+    assert (box.paths.holds / f"{hid}.json").exists() and l4agent.holds(box.paths, T0 + 900) == []
+    l4agent.sweep_holds(box.paths, T0 + 600 + 3601)
+    assert not (box.paths.holds / f"{hid}.json").exists()
+
+
+def test_real_work_found_at_the_recheck_restarts_the_idle_clock(box):
+    now = idle_box(box)
+
+    def login(fw):
+        box.proc(40, "sshd", "sshd: dev@notty")
+
+    what, fw = tick(box, now, during_grace=login)
+    assert what == "pause cancelled: 1 ssh session(s)" and box.clock()["last_activity"] == now + l4agent.GRACE_S
+    box.gone(40)  # it finished before the next tick
+    assert tick(box, now + 60)[0].startswith("idle ")
+
+
+def test_a_connection_that_arrives_after_the_fence_never_vetoes_the_pause(box):
+    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", uid=0)
+    now = idle_box(box)
+
+    class ArrivingFence(FakeFence):
+        def close(self, idle_s):
+            super().close(idle_s)
+            box.proc(90, "sshd", "sshd: [accepted]", uid=0, ppid=80)  # right behind the fence, and slow
+
+    fw = ArrivingFence()
+    what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: now + 5)
+    assert what == "paused" and fw.closed
+
+
+def test_a_pause_request_does_not_skip_the_failure_backoff(box):
+    now = idle_box(box)
+    box.pause_rc(1, "relay: refused")
+    l4agent.write_json(box.paths.request, {"at": now - 10, "by": "k0"})
+    assert tick(box, now)[0] == "pause failed"
+    assert tick(box, now + 60)[0] == "idle; waiting to retry the pause" and box.pause_calls() == 1
+
+
+def test_a_pause_request_from_before_a_boot_is_dropped(box):
+    l4agent.write_json(box.paths.request, {"at": T0 - 3600 + 30, "by": "k0"})  # made just before the pause
+    what, _ = tick(box, T0 - 3600 + 60)  # the resumed boot's first tick, a minute after boot
+    assert what.startswith("idle 60") and not box.paths.request.exists() and box.pause_calls() == 0

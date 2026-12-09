@@ -4,7 +4,8 @@
 // Contract:
 //   POST /pause   with "Authorization: Bearer <token>"  -> pauses the one Running instance named
 //                 env.INSTANCE_NAME; 204 when the provider accepted, 409 when no single such
-//                 instance is Running, 502 when the provider failed.
+//                 instance is Running, 503 when the lookup failed (no pause was sent), 502 when the
+//                 pause call failed or broke off (it may have been taken).
 //   POST /check   same token -> 204 when exactly one instance has that name, 404 otherwise
 //                 (proves the lookup without pausing).
 //   Anything else (method, path, a missing or wrong token) -> a bare 404.
@@ -44,7 +45,12 @@ function succeeded(body) {
 }
 
 async function provider(env, method, url) {
-  const r = await fetch(url, { method, headers: { Authorization: `Bearer ${env.PROVIDER_KEY}` } });
+  let r;
+  try {
+    r = await fetch(url, { method, headers: { Authorization: `Bearer ${env.PROVIDER_KEY}` } });
+  } catch {
+    return null; // the network: the caller decides whether the call may have landed
+  }
   if (!r.ok) return null;
   try {
     return await r.json();
@@ -73,7 +79,7 @@ export default {
       return bare(404);
     }
     const hits = await named(env);
-    if (hits === null) return bare(502);
+    if (hits === null) return bare(503); // the lookup failed: nothing was sent
     if (path === "/check") return bare(hits.length === 1 ? 204 : 404);
     if (hits.length !== 1 || hits[0].status !== "Running") return bare(409);
     const res = await provider(env, "POST", pauseEndpoint(hits[0]));
