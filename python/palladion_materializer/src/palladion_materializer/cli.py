@@ -44,6 +44,12 @@ def _scene_args(p: argparse.ArgumentParser, manifest: bool = False) -> None:
         p.add_argument("--manifest", required=True, help="the build's request manifest (requests.json)")
 
 
+def _package_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--package", help="a built .pldn: the closure is exactly the blobs it names (palladion blobs)")
+    p.add_argument("--palladion", help="the native palladion binary (default $PALLADION_CLI, else the repository's "
+                                       "release build)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="palladion-materializer", description=__doc__.splitlines()[0])
     p.add_argument("--home", help="state directory (default $PALLADION_HOME)")
@@ -113,13 +119,25 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("id")
     b.add_argument("--ttl", type=int, default=3600)
 
+    s = sub.add_parser("run", help="take a scene script to locked speech and a closed package (root I2's order)")
+    s.add_argument("script", help="the scene script; its lock directory is <script stem>.lock beside it")
+    s.add_argument("--out", help="the build's output directory (default <script stem>.out beside the script)")
+    s.add_argument("--python", help="the interpreter of the scene script (default $PALLADION_PYTHON, else the first "
+                                    "python3 on PATH outside this tool's environment)")
+    s.add_argument("--palladion", help="the native palladion binary (default $PALLADION_CLI, else the repository's "
+                                       "release build)")
+    s.add_argument("--conditioning-preset", default="master-1080p",
+                   help="the render preset conditioning frames are rendered under (default master-1080p)")
+
     s = sub.add_parser("closure", help="the blobs a render reads")
     cs = s.add_subparsers(dest="closure_cmd", required=True)
     c = cs.add_parser("export")
     _scene_args(c)
+    _package_args(c)
     c.add_argument("out")
     c = cs.add_parser("push")
     _scene_args(c)
+    _package_args(c)
 
     s = sub.add_parser("import", help="put a file from outside the project into the store and the lockfile")
     _scene_args(s)
@@ -175,6 +193,8 @@ def run(argv: list[str] | None = None) -> int:
 
 
 def _command(args: argparse.Namespace, m: Materializer) -> int:
+    if args.cmd == "run":
+        return _run(args, m)
     if args.cmd == "plan":
         items = m.plan(load_manifest(args.manifest, m.capabilities), _lock_dir(args))
         _out(args, items, "\n".join(
@@ -230,10 +250,16 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         ))
         return 0
     if args.cmd == "closure":
-        if args.closure_cmd == "export":
-            ids = m.closure_export(_lock_dir(args), args.out)
+        if args.package:
+            if args.lock_dir or args.scene:
+                raise UsageError("closure takes a package or a scene, not both")
+            ids = _package_ids(args, m)
         else:
-            ids = m.closure_push(_lock_dir(args))
+            ids = m.closure_ids(_lock_dir(args))
+        if args.closure_cmd == "export":
+            ids = m.closure_export(ids, args.out)
+        else:
+            ids = m.closure_push(ids)
         _out(args, ids, "\n".join(ids))
         return 0
     if args.cmd == "import":
@@ -249,6 +275,45 @@ def _command(args: argparse.Namespace, m: Materializer) -> int:
         _out(args, {"removed": str(p)}, f"removed {p}")
         return 0
     raise AssertionError(args.cmd)
+
+
+def _engine_env(args: argparse.Namespace, m: Materializer) -> dict:
+    """The environment of an engine command or a scene build: the store this invocation uses."""
+    env = dict(os.environ)
+    env["PALLADION_HOME"] = str(m.home)
+    env["PALLADION_BLOB_ROOT"] = str(m.store.root)
+    return env
+
+
+def _package_ids(args: argparse.Namespace, m: Materializer) -> list[str]:
+    from .engine import package_blobs, palladion_cli
+
+    cli = palladion_cli(args.package, args.palladion)
+    return sorted({b["id"] for b in package_blobs(cli, os.path.abspath(args.package), _engine_env(args, m))})
+
+
+def _run(args: argparse.Namespace, m: Materializer) -> int:
+    from .engine import PackageFrames, ScriptBuilder, palladion_cli, script_python
+    from .formats.lockfile import lock_dir_for
+    from .orchestrate import run
+
+    script = Path(os.path.realpath(args.script))
+    if not script.is_file():
+        raise UsageError(f"no scene script at {args.script}")
+    out = Path(args.out).resolve() if args.out else script.with_name(f"{script.stem}.out")
+    env = _engine_env(args, m)
+    builder = ScriptBuilder(script, out, script_python(args.python), env)
+
+    def frames(package: Path) -> PackageFrames:
+        return PackageFrames(palladion_cli(script, args.palladion), package, args.conditioning_preset, env)
+
+    log = run(builder, m, lock_dir_for(script), frames=frames)
+    from .formats.jsonio import dump_bytes
+
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "materialize.json").write_bytes(dump_bytes(log.as_json()))
+    _out(args, log.as_json(), "\n".join(log.lines()))
+    return 0 if log.ok else 1
 
 
 def _blob(args: argparse.Namespace, store: BlobStore, remote: Any, env: dict) -> int:

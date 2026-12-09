@@ -6,6 +6,7 @@ import copy
 import hashlib
 import io
 import json
+from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -41,13 +42,31 @@ class FakeFrameSource:
 
 
 class FakeBuilder:
-    """Returns a sequence of manifests, one per build (the scene script run each time)."""
+    """A scene script run as the runner runs it (``python/palladion/runner``), without the engine.
 
-    def __init__(self, *manifests):
-        self.manifests = [copy.deepcopy(m) for m in manifests]
+    ``script(bound)`` returns the requests it declares and whether it reached ``palladion.run``;
+    ``bound(id)`` says whether the lock directory has an entry for the id. A build that reached
+    ``run`` with every speech request bound exits 0; otherwise 4, the exit hook's report (a
+    ``diagnostic``) when it stopped before ``run``.
+    """
+
+    def __init__(self, script, lock_dir, project="demo", scene="riemann"):
+        self.script, self.lock_dir, self.project, self.scene = script, Path(lock_dir), project, scene
         self.builds = 0
 
     def build(self):
-        m = self.manifests[min(self.builds, len(self.manifests) - 1)]
+        from palladion_materializer.engine import Build
+
         self.builds += 1
-        return copy.deepcopy(m)
+        bound = lambda rid: (self.lock_dir / "assets" / f"{rid}.json").is_file()  # noqa: E731
+        requests, reached = self.script(bound)
+        unbound = [r["id"] for r in requests if r["kind"] == "speech" and not bound(r["id"])]
+        report = {"requests": {"ids": [r["id"] for r in requests]}}
+        if unbound:
+            report["unbound"] = unbound
+        if not reached:
+            report["diagnostic"] = {"code": "UNMATERIALIZED_SPEECH_DURATION"}
+        status = 0 if reached and not unbound else 4
+        doc = {"format": "palladion.requests/1", "project": self.project, "scene": self.scene,
+               "requests": copy.deepcopy(requests)}
+        return Build(status, doc, report)

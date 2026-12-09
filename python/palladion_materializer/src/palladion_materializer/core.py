@@ -41,6 +41,7 @@ from .codes import (
     APPROVAL_HASH_MISMATCH,
     ATTEMPT_CAP_EXCEEDED,
     LOCK_WRITE_PENDING,
+    PROJECT_MISMATCH,
     STALE_CONDITIONING,
     UNKNOWN_PENDING_RECONCILE,
     MaterializerError,
@@ -54,6 +55,7 @@ from .formats import capabilities as caps
 from .formats.jsonio import dump_bytes
 from .formats.lockfile import LockDirectory, validate_entry
 from .formats.manifest import request_hash, request_identity, sha256_id, submission_hash, validate_manifest
+from .formats.project import PROJECT_FILE, project_of_directory
 from .formats.status import LOCKED as S_LOCKED
 from .formats.status import REJECTED as S_REJECTED
 from .formats.status import STALE as S_STALE
@@ -568,6 +570,40 @@ class Materializer:
             report.walked.append(Outcome(w.asset, "blocked" if note else w.kind + "ed", message=note))
         return report
 
+    # --- the project rule ------------------------------------------------------------
+
+    def scope(self, project: str, scene: str, lock_dir: str | os.PathLike[str], *, record: bool = True) -> None:
+        """C6-D6's project rule for a lock directory this invocation would write, before any
+        reservation or lock write: the ``palladion.json`` above it names ``project``
+        (``PROJECT_NOT_FOUND`` otherwise), its ``lock.json``, when present, names ``project``
+        and ``scene``, and it is the one lock directory the ledger knows for ``(project,
+        scene)``, compared relative to the project root, so that checkouts of one project
+        share it and a second place inside one is refused (``PROJECT_MISMATCH``). With
+        ``record``, the first lock directory of a scene is remembered."""
+        path = Path(os.path.realpath(lock_dir))
+        found = project_of_directory(path.parent)
+        if found.id != project:
+            raise MaterializerError(
+                PROJECT_MISMATCH,
+                f"the manifest is for project {project}, but {found.root / PROJECT_FILE} names {found.id}; the "
+                "project file is the truth: build the scene again to write its manifest", str(path))
+        lock = LockDirectory(path)
+        if lock.header_path.is_file():
+            header = lock.header()
+            if (header["project"], header["scene"]) != (project, scene):
+                raise MaterializerError(
+                    PROJECT_MISMATCH,
+                    f"lock directory is for {header['project']}/{header['scene']}, not {project}/{scene}",
+                    str(lock.header_path))
+        rel = path.relative_to(found.root).as_posix()
+        known = self.ledger.scene_lock(project, scene, rel, record=record)
+        if known != rel:
+            raise MaterializerError(
+                PROJECT_MISMATCH,
+                f"scene {scene} of project {project} already has its lock directory at {known} under the project "
+                f"root {found.root}; {rel} would be a second one, and the two would pay for one asset twice. Scene "
+                "script stems are unique within a project", str(path))
+
     # --- materialize --------------------------------------------------------------
 
     def _validate(self, manifest: Mapping[str, Any]) -> dict:
@@ -678,8 +714,9 @@ class Materializer:
         known = {r["id"] for r in manifest["requests"]}
         if ids and ids - known:
             raise UsageError(f"not in the manifest: {', '.join(sorted(ids - known))}")
-        report = self.walk()
         project, scene = manifest["project"], manifest["scene"]
+        self.scope(project, scene, lock_dir)
+        report = self.walk()
         lock = LockDirectory.create(lock_dir, project, scene)
         for request in topo_order(manifest):
             if (ids is not None and request["id"] not in ids) or (kinds is not None and request["kind"] not in kinds):
@@ -726,6 +763,7 @@ class Materializer:
     def plan(self, manifest: Mapping[str, Any], lock_dir: str | os.PathLike[str]) -> list[dict]:
         """Status of each request and what a run would do, with no side effect."""
         manifest = self._validate(manifest)
+        self.scope(manifest["project"], manifest["scene"], lock_dir, record=False)
         lock = LockDirectory(lock_dir)
         exists = lock.header_path.is_file()
         out = []
@@ -793,6 +831,7 @@ class Materializer:
         self.walk()
         lock = LockDirectory(lock_dir)
         row = self._attempt_with_blob(asset, blob, lock, (L.DELIVERED, L.LOCKED))
+        self.scope(row.project, row.scene, lock_dir)
         current, base = lock.snapshot_asset(asset) if lock.header_path.is_file() else (None, None)
         if row.state == L.LOCKED:  # adoption into this checkout, unless it already binds this blob
             if current is not None and current["blob"] == blob:
@@ -901,6 +940,7 @@ class Materializer:
         request = self._request(manifest, asset)
         if request["kind"] == "speech":
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")
+        self.scope(manifest["project"], manifest["scene"], lock_dir)
         lock = LockDirectory(lock_dir)
         st = self.status(request, lock)
         if st.status != S_STALE:
@@ -946,13 +986,15 @@ class Materializer:
     # --- closure, imports, lock maintenance ------------------------------------------
 
     def closure_ids(self, lock_dir: str | os.PathLike[str]) -> list[str]:
-        """Before a package exists: each lock entry's blob and every import (C6-D8)."""
+        """Before a package exists: each lock entry's blob and every import (C6-D8). From a
+        package, the closure is the blobs it names (``engine.package_blobs``)."""
         lock = LockDirectory(lock_dir).load()
         return sorted({e["blob"] for e in lock.assets.values()} | {e["blob"] for e in lock.imports.values()})
 
-    def closure_export(self, lock_dir: str | os.PathLike[str], out: str | os.PathLike[str]) -> list[str]:
-        """Write the closure in the local layout plus ``MANIFEST.sha256`` (``shasum -a 256 -c`` format)."""
-        ids = self.closure_ids(lock_dir)
+    def closure_export(self, ids: Iterable[str], out: str | os.PathLike[str]) -> list[str]:
+        """Write the blobs ``ids`` in the local layout plus ``MANIFEST.sha256`` (``shasum -a 256 -c``
+        format), each hashed in full on the way."""
+        ids = sorted(set(ids))
         if self.remote is not None:
             hydrate(self.store, self.remote, ids)
         out = Path(out)
@@ -967,10 +1009,10 @@ class Materializer:
         write_atomic(out / "MANIFEST.sha256", "".join(lines).encode())
         return ids
 
-    def closure_push(self, lock_dir: str | os.PathLike[str]) -> list[str]:
+    def closure_push(self, ids: Iterable[str]) -> list[str]:
         if self.remote is None:
             raise UsageError("no blob remote is configured")
-        return push(self.store, self.remote, self.closure_ids(lock_dir))
+        return push(self.store, self.remote, sorted(set(ids)))
 
     def import_file(self, path: str | os.PathLike[str], lock_dir: str | os.PathLike[str], by: str, name: str | None = None) -> tuple[str, dict]:
         """Put a file from outside the project, push it, then write ``imports/<name>.json`` (C6-D8).

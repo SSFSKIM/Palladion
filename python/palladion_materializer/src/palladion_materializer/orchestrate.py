@@ -1,62 +1,178 @@
-"""The materialization order of root I2 through two ports (advisory note; faked until M4).
+"""The materialization order of root I2 for one scene script (C6-D11; the note "Orchestration
+and its two ports").
 
-The builder port runs the scene script and returns its request manifest; the frame
-source port (``conditioning.FrameSource``) renders conditioning frames. Steps 4–6
-happen inside the daemon's package build between the second build and step 7, so
-this driver runs steps 1–3, 7 and 8:
+``run`` drives the build loop through the builder port (``engine.ScriptBuilder`` against
+``C1``'s runner, a fake in tests):
 
-1. first build → manifest; the speech set ``(id, request_hash)`` is recorded;
-2. speech is materialized (and locked on delivery, C6-D1); the second build starts
-   only when every speech request is bound in this checkout, since its timing reads
-   the locked words;
-3. second build; a changed speech set fails with ``SPEECH_REQUEST_DRIFT``;
-7. conditioning frames are rendered, frozen and checked (inside ``materialize``);
-8. image and video generation.
+1. build; the manifest lists the speech the script declared, and the build exits with the
+   unbound status (4) while the lock directory does not bind it;
+2. on that status, materialize the manifest's speech (locked on delivery, C6-D1) and
+3. build again, until a build succeeds (0). Steps 4-6 happen inside that build's package.
+
+Every build's speech set is checked against what earlier builds of the run declared before
+anything is spent (``SpeechDrift``, ``SPEECH_REQUEST_DRIFT``). A script that reads a
+narration's length at module level stops there, and the exit hook writes a partial manifest;
+such a script needs one build per place it reads a length, so additions before the first
+complete build are how it proceeds, and a request a partial manifest held that the complete
+build does not is reported as materialized and not used, with its cost.
+
+The loop stops, naming the ids, when a build reports unbound a request this run's speech
+step found or made locked (the script reads another lock directory or blob store than the
+materializer writes), and with nothing spent on any other failing status. After the
+successful build, 7 and 8: conditioning frames are rendered from its package through the
+frame-source port and image and video requests are materialized.
 """
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Protocol
+from pathlib import Path
+from typing import Any, Callable, Protocol
 
-from .core import Materializer, Outcome, Report
-from .formats.drift import check_speech_drift, speech_requests
+from .codes import MaterializerError
+from .conditioning import FrameSource
+from .core import Materializer, Outcome
+from .engine import EXIT_OK, EXIT_UNBOUND, Build
+from .formats.drift import SpeechDrift, speech_requests
 from .formats.lockfile import LockDirectory
-from .formats.status import LOCKED
+from .formats.manifest import validate_manifest
+
+# Outcomes of the speech step after which the request is bound in this checkout.
+_BOUND = frozenset({"locked", "adopted"})
 
 
 class Builder(Protocol):
-    """The builder port: ``C1``'s builder from M4 on."""
+    """The builder port: one run of the scene script per call."""
 
-    def build(self) -> Mapping[str, Any]: ...
+    def build(self) -> Build: ...
 
 
 @dataclass
 class RunLog:
-    steps: list[str] = field(default_factory=list)
-    speech: Report | None = None
-    generation: Report | None = None
-    stopped: list[Outcome] = field(default_factory=list)  # why the run stopped before the second build
+    """What a run did, in order. ``steps`` are JSON objects; ``ok`` is whether it ended with a
+    closed package and nothing left to do or to decide."""
+
+    steps: list[dict] = field(default_factory=list)
+    ok: bool = False
+    package: str | None = None
+    stopped: str | None = None  # why the run stopped short
+    code: str | None = None  # the diagnostic code that stopped it (SPEECH_REQUEST_DRIFT)
+    ids: list[str] = field(default_factory=list)  # the ids that stopped it
+    outcomes: list[Outcome] = field(default_factory=list)  # the outcomes that stopped it
+    unused: list[dict] = field(default_factory=list)  # materialized and not used, with their cost
+
+    def step(self, kind: str, **fields: Any) -> dict:
+        s = {"step": kind, **fields}
+        self.steps.append(s)
+        return s
+
+    def stop(self, why: str, ids: list[str] = (), outcomes: list[Outcome] = ()) -> "RunLog":
+        self.stopped, self.ids, self.outcomes = why, sorted(ids), list(outcomes)
+        self.step("stop", reason=why, ids=self.ids, outcomes=[o.as_json() for o in self.outcomes])
+        return self
+
+    @property
+    def builds(self) -> list[dict]:
+        return [s for s in self.steps if s["step"] == "build"]
+
+    def as_json(self) -> dict:
+        return {"format": "palladion.materializer-run/0", "ok": self.ok, "package": self.package,
+                "stopped": self.stopped, "code": self.code, "ids": self.ids, "unused": self.unused, "steps": self.steps}
+
+    def lines(self) -> list[str]:
+        out = []
+        for s in self.steps:
+            k = s["step"]
+            if k == "build":
+                state = "complete" if s["complete"] else "partial"
+                out.append(f"build {s['n']}: status {s['status']}, {state} manifest, speech "
+                           f"{', '.join(s['speech']) or 'none'}"
+                           + (f"; unbound {', '.join(s['unbound'])}" if s["unbound"] else ""))
+            elif k in ("speech", "generation"):
+                for o in s["outcomes"]:
+                    out.append(f"{k}: {o['asset']} {o['outcome']}" + (f" {o['code']}" if o.get("code") else "")
+                               + (f" ({o['message']})" if o.get("message") else ""))
+                if not s["outcomes"]:
+                    out.append(f"{k}: nothing to do")
+            elif k == "unused":
+                cost = s["cost"]
+                out.append(f"unused: {s['id']} was materialized for a scene the script made and did not run"
+                           + (f"; it cost {cost['amount']} {cost['unit']}" if cost else ""))
+            elif k == "stop":
+                out.append(f"stopped: {s['reason']}" + (f" ({', '.join(s['ids'])})" if s["ids"] else ""))
+            elif k == "done":
+                out.append(f"done: {s['package']}")
+        return out
 
 
-def run(builder: Builder, materializer: Materializer, lock_dir: str | os.PathLike[str]) -> RunLog:
+def run(
+    builder: Builder,
+    materializer: Materializer,
+    lock_dir: str | os.PathLike[str],
+    *,
+    frames: Callable[[Path], FrameSource] | None = None,
+) -> RunLog:
+    """Take a scene script to locked speech and a closed package, then steps 7 and 8.
+
+    ``frames`` makes the frame source over the successful build's package; without it a
+    render conditioning source waits. A drift stops the run with ``code``
+    ``SPEECH_REQUEST_DRIFT`` and the differing ids, before anything is spent on them.
+    """
     log = RunLog()
-    first = builder.build()
-    recorded = speech_requests(first)
-    log.steps.append("1 build")
-    log.speech = materializer.materialize(first, lock_dir, kinds=["speech"])
-    log.steps.append("2 speech")
+    drift = SpeechDrift()
+    bound_here: dict[str, Outcome] = {}  # ids this run's speech steps found or made bound
+    while True:
+        b = builder.build()
+        current = speech_requests(validate_manifest(b.manifest, materializer.capabilities)) if b.manifest else {}
+        log.step("build", n=len(log.builds) + 1, status=b.status, complete=b.complete, speech=sorted(current),
+                 unbound=b.unbound, **({"output": b.output} if b.status not in (EXIT_OK, EXIT_UNBOUND) else {}))
+        if b.status not in (EXIT_OK, EXIT_UNBOUND):
+            return log.stop(f"build {len(log.builds)} exited with status {b.status}; nothing was spent on it")
+        if b.status == EXIT_UNBOUND and b.manifest is None:
+            return log.stop(f"build {len(log.builds)} reported unbound speech but wrote no requests.json")
+        try:
+            drift.check(current, complete=b.complete)
+        except MaterializerError as e:
+            log.code = e.code
+            return log.stop(f"{e.code}: {e.message}", list(e.ids))
+        if b.status == EXIT_OK:
+            break
+        stuck = [i for i in b.unbound if i in bound_here]
+        if stuck:
+            return log.stop("the build reports unbound what this run's speech step bound: the script reads another "
+                            "lock directory or blob store than the materializer writes", stuck)
+        if not b.unbound:
+            return log.stop(f"build {len(log.builds)} exited with the unbound status naming no request")
+        rep = materializer.materialize(b.manifest, lock_dir, kinds=["speech"])
+        log.step("speech", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
+        open_ = [o for o in rep.outcomes if o.outcome not in _BOUND]
+        if open_:
+            return log.stop("speech is not bound: a later run, or a person, has to act first",
+                            [o.asset for o in open_], open_)
+        bound_here.update({o.asset: o for o in rep.outcomes})
+
+    log.package = str(b.package) if b.package is not None else None
     lock = LockDirectory(lock_dir)
-    by_id = {o.asset: o for o in log.speech.outcomes}
-    for request in first["requests"]:
-        if request["kind"] == "speech" and materializer.status(request, lock).status != LOCKED:
-            log.stopped.append(by_id.get(request["id"]) or Outcome(request["id"], "unbound"))
-    if log.stopped:
-        return log
-    second = builder.build()
-    check_speech_drift(recorded, second)
-    log.steps.append("3 build")
-    log.generation = materializer.materialize(second, lock_dir, kinds=["image", "video"])
-    log.steps.append("7-8 conditioning and generation")
+    for rid in drift.unused():
+        entry = lock.read_asset(rid) if lock.header_path.is_file() else None
+        o = bound_here.get(rid)
+        item = {"id": rid, "cost": entry["provenance"]["cost"] if entry else None,
+                "attempt": entry["provenance"]["client_request_id"] if entry else None,
+                "paid_this_run": bool(o and o.attempt)}
+        log.unused.append(item)
+        log.step("unused", **item)
+
+    generation = [r for r in (b.manifest or {}).get("requests", []) if r["kind"] in ("image", "video")]
+    if generation:
+        # A frame source of this build's package alone: a new one for every run's last build.
+        if frames is not None:
+            materializer.conditioner.frame_source = frames(b.package) if b.package is not None else None
+        rep = materializer.materialize(b.manifest, lock_dir, kinds=["image", "video"])
+        log.step("generation", outcomes=[o.as_json() for o in rep.outcomes], walked=[o.as_json() for o in rep.walked])
+        waiting = [o for o in rep.outcomes if o.code or o.outcome not in ("locked", "adopted", "candidate")]
+        if waiting:
+            return log.stop("generation is not done", [o.asset for o in waiting], waiting)
+    log.step("done", package=log.package)
+    log.ok = True
     return log

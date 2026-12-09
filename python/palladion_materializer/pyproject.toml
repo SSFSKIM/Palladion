@@ -37,5 +37,6 @@ testpaths = ["tests"]
 addopts = ["-m", "not real", "--strict-markers"]
 markers = [
     "real: makes real provider or cloud calls that may spend; opt in with -m real",
+    "own_project: the test places its own palladion.json files (conftest writes none in tmp_path)",
 ]
 filterwarnings = ["error"]
