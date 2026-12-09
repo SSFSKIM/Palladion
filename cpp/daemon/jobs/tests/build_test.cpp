@@ -5,8 +5,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <span>
@@ -414,6 +416,115 @@ TEST(BlobStage, ACorruptBlobOfTheRightSizeStopsTheBuild) {
   s.put(digest_of(kOther), kOther);
   ir::Diagnostics ok;
   EXPECT_TRUE(jobs::build_package(p.wire(), ok, {.threads = 0, .blob_root = s.root})) << et::messages(ok);
+}
+
+// C6-D8's memo of blob digests. The tests move the memo's clock an hour on instead of waiting
+// for the files they write to be a second old.
+struct OldFiles {
+  OldFiles() { jobs::detail::set_blob_clock_offset(std::chrono::hours(1)); }
+  ~OldFiles() { jobs::detail::set_blob_clock_offset({}); }
+};
+
+et::Package with_narration() {
+  et::Package p;
+  p.path(0, et::unit_square());
+  p.t().root = p.seq({p.frames(1)});
+  name_blob(p, digest_of(kNarration), kNarration.size(), "narration");
+  return p;
+}
+
+// Builds `p` against the store; `hashed` is the blob files the build read.
+bool build_counting(et::Package& p, const Store& s, ir::Diagnostics& d, std::uint64_t& hashed) {
+  const std::uint64_t before = jobs::blob_hashes();
+  const bool ok = jobs::build_package(p.wire(), d, {.threads = 0, .blob_root = s.root}).has_value();
+  hashed = jobs::blob_hashes() - before;
+  return ok;
+}
+
+TEST(BlobMemo, AnUnchangedOldBlobIsHashedOnce) {
+  OldFiles old;
+  Store s;
+  s.put(digest_of(kNarration), kNarration);
+  et::Package p = with_narration();
+  for (const std::uint64_t expected : {1u, 0u}) {
+    ir::Diagnostics d;
+    std::uint64_t hashed = 0;
+    EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
+    EXPECT_EQ(hashed, expected);
+  }
+}
+
+// A blob used within a second of being written is not remembered (git's racy-clean rule).
+TEST(BlobMemo, AYoungBlobIsHashedOnEveryBuild) {
+  Store s;
+  s.put(digest_of(kNarration), kNarration);
+  et::Package p = with_narration();
+  for (int i = 0; i < 2; ++i) {
+    ir::Diagnostics d;
+    std::uint64_t hashed = 0;
+    EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
+    EXPECT_EQ(hashed, 1u);
+  }
+}
+
+// Other bytes of the same size at the path, by rename (another inode) or written in place (a
+// new modification and change time), are hashed again and refused.
+TEST(BlobMemo, ABlobReplacedOrModifiedIsHashedAgainAndRefused) {
+  OldFiles old;
+  Store s;
+  const auto path = jobs::blob_path(s.root, "sha256:" + palladion::curve::to_hex(digest_of(kNarration)));
+  const std::vector<std::function<void()>> changes = {
+      [&] {
+        const auto tmp = s.root / "tmp" / "blob";
+        std::filesystem::create_directories(tmp.parent_path());
+        std::ofstream(tmp, std::ios::binary) << "vOice";
+        std::filesystem::rename(tmp, path);
+      },
+      [&] {
+        std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(1);
+        f << 'O';
+      },
+  };
+  for (const auto& change : changes) {
+    s.put(digest_of(kNarration), kNarration);
+    et::Package p = with_narration();
+    std::uint64_t hashed = 0;
+    for (int i = 0; i < 2; ++i) {
+      ir::Diagnostics d;
+      EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
+    }
+    EXPECT_EQ(hashed, 0u);  // remembered
+    change();
+    ASSERT_EQ(std::filesystem::file_size(path), kNarration.size());
+    ir::Diagnostics d;
+    EXPECT_FALSE(build_counting(p, s, d, hashed));
+    EXPECT_EQ(hashed, 1u);
+    EXPECT_TRUE(d.contains("LOCK_BLOB_MISMATCH")) << et::messages(d);
+    EXPECT_NE(et::messages(d).find("hashes to sha256:"), std::string::npos) << et::messages(d);
+  }
+}
+
+// The memo holds a digest, not a verdict: a corrupt blob it remembers is refused on every
+// build without being read, and the blob restored builds.
+TEST(BlobMemo, ARememberedCorruptBlobIsRefusedWithoutBeingRead) {
+  OldFiles old;
+  Store s;
+  s.put(digest_of(kNarration), "vOice");
+  et::Package p = with_narration();
+  for (const std::uint64_t expected : {1u, 0u}) {
+    ir::Diagnostics d;
+    std::uint64_t hashed = 0;
+    EXPECT_FALSE(build_counting(p, s, d, hashed));
+    EXPECT_EQ(hashed, expected);
+    EXPECT_TRUE(d.contains("LOCK_BLOB_MISMATCH")) << et::messages(d);
+    EXPECT_NE(et::messages(d).find("hashes to sha256:"), std::string::npos) << et::messages(d);
+  }
+  s.put(digest_of(kNarration), kNarration);
+  ir::Diagnostics d;
+  std::uint64_t hashed = 0;
+  EXPECT_TRUE(build_counting(p, s, d, hashed)) << et::messages(d);
+  EXPECT_EQ(hashed, 1u);
 }
 
 }  // namespace
