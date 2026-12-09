@@ -28,7 +28,8 @@ def follower(mob):
 EXTRA = {"follower": follower}
 
 # The followed square, and its move: a shift and a scale, linear, in one second.
-SQUARE = [["new", "sq", "Square", {"side_length": 1.0, "fill_opacity": 0.5}], ["do", "sq", "shift", [[-2.0, -1.0, 0.0]]],
+SQUARE = [["new", "sq", "Square", {"side_length": 1.0, "fill_opacity": 0.5}],
+          ["do", "sq", "shift", [[-2.0, -1.0, 0.0]]],
           ["new", "lin", "rate_linear"]]
 MOVE = [["let", "sb", "sq", "animate", [], {"rate_func": "$lin"}], ["let", "s1", "sb", "shift", [[3.0, 1.0, 0.0]]],
         ["let", "mv", "s1", "scale", [0.5]]]

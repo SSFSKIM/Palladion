@@ -24,10 +24,12 @@ EXTRA = {"rate_not_quite_there": lambda: manim.rate_functions.not_quite_there}
 
 # Three members on different objects, half a second each: a recorded move of `a`, a turn
 # of `b`, a recorded move of `c`.
-OBJECTS = [["new", "a", "Square", {"side_length": 1.0, "fill_opacity": 1.0}], ["do", "a", "shift", [[-2.0, 0.5, 0.0]]],
+OBJECTS = [["new", "a", "Square", {"side_length": 1.0, "fill_opacity": 1.0}],
+           ["do", "a", "shift", [[-2.0, 0.5, 0.0]]],
            ["new", "b", "Triangle"], ["do", "b", "shift", [[1.5, -1.0, 0.0]]],
            ["new", "c", "Square", {"side_length": 0.5}], ["do", "c", "shift", [[0.0, 2.0, 0.0]]]]
-MEMBERS = OBJECTS + [["let", "ab", "a", "animate", [], {"run_time": 0.5}], ["let", "ma", "ab", "shift", [[1.0, 1.0, 0.0]]],
+MEMBERS = OBJECTS + [["let", "ab", "a", "animate", [], {"run_time": 0.5}],
+                     ["let", "ma", "ab", "shift", [[1.0, 1.0, 0.0]]],
                      ["new", "rb", "Rotate", "$b", {"angle": 1.0, "run_time": 0.5}],
                      ["let", "cb", "c", "animate", [], {"run_time": 0.5}], ["let", "mc", "cb", "shift", [[0.0, -1.5, 0.0]]]]
 THERE_AND_BACK = [["new", "tb", "rate_there_and_back"]]
@@ -42,7 +44,8 @@ def case(name, frames, steps):
 
 CASES = [
     case("AnimationGroup under a lag whose rate function turns back", 30,
-         THERE_AND_BACK + [["new", "g", "AnimationGroup", "$ma", "$rb", "$mc", {"lag_ratio": 0.5, "rate_func": "$tb"}]]),
+         THERE_AND_BACK + [["new", "g", "AnimationGroup", "$ma", "$rb", "$mc",
+                            {"lag_ratio": 0.5, "rate_func": "$tb"}]]),
     case("AnimationGroup whose rate function stops short of a member", 45,
          HALF + [["new", "g", "AnimationGroup", "$ma", "$rb", "$mc", {"lag_ratio": 1, "rate_func": "$half"}]]),
     case("Succession whose rate function turns back", 45,

@@ -86,7 +86,8 @@ def _remap(rate_func, total: float, segments: list[tuple]):
 
     def function(t, curr_time, init_speed, final_speed, dur, prevnode):
         x = (total * t - curr_time) / dur
-        return ((final_speed**2 - init_speed**2) * (x * x) / 4 + init_speed * x) * dur + prevnode
+        modified = (final_speed**2 - init_speed**2) * (x * x) / 4 + init_speed * x  # Manim's `speed_modifier`
+        return modified * dur + prevnode
 
     def remapped(t):
         x = rate_func(t)
@@ -128,8 +129,8 @@ class ChangeSpeed(ManimAnimation):
                              "is the held animation's scaled: give it a fixed run_time")
         if _intervals_of_its_own(anim):
             raise NotImplementedError(
-                f"ChangeSpeed of a {type(anim).__name__} is not available: a Succession (here or among its members) "
-                "makes intervals of its own, which the compile builds from the item's type, so a ChangeSpeed, one "
+                f"ChangeSpeed({type(anim).__name__}(...), ...) is not available: a Succession (here or among its "
+                "members) makes intervals of its own, which the compile builds from the item's type, so a ChangeSpeed, one "
                 "leaf, cannot give it the remapped clock (the kernel would need an item to stand for the group it "
                 "holds, with that group's rate function replaced); change the speed of each member instead")
         if not anim._groupable():

@@ -58,10 +58,12 @@ def test_a_succession_whose_rate_turns_back_is_refused() -> None:
     """Manim moves a `Succession` on only forward (`interpolate` advances the active member
     while the group's time is past its end), so when the time turns back the members
     finished before it stay at their ends, and the member active at the turn runs back
-    with the time, here to its start (`c`, whose rate function clamps there; a member with
-    a linear rate would run past its start), then jumps to its end at `finish()`. The
-    kernel refuses the case; the hand-offs of a rate function that decreases are not on
-    the frame grid of one Sequential."""
+    with the time to its start and holds there (`c`: a progress below 0 is clamped by
+    Manim's rate functions, which are `unit_interval`'s), then jumps to its end at
+    `finish()`. Which member is active at the turn depends on whether a frame samples the
+    peak: one that does finishes the last member, and nothing runs back. The kernel
+    refuses the case; the hand-offs of a rate function that decreases are not on the
+    frame grid of one Sequential."""
     case = CASES["Succession whose rate function turns back"]
     m = moved(case)
     turn = case["frames"] // 2  # there_and_back turns at half the run

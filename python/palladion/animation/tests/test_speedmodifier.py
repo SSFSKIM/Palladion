@@ -57,9 +57,11 @@ def test_add_updater_is_refused_naming_the_step_forms() -> None:
 
 def test_a_held_succession_is_refused_naming_what_the_kernel_lacks() -> None:
     a, b = Square(), Circle()
-    with pytest.raises(NotImplementedError, match=r"ChangeSpeed of a Succession.*intervals of its own"):
+    with pytest.raises(NotImplementedError, match=r"ChangeSpeed\(Succession\(\.\.\.\), \.\.\.\) is not available.*"
+                                                  r"intervals of its own"):
         ChangeSpeed(Succession(Rotate(a), Rotate(b)), {0.5: 0.5})
-    with pytest.raises(NotImplementedError, match=r"ChangeSpeed of a AnimationGroup.*intervals of its own"):
+    with pytest.raises(NotImplementedError, match=r"ChangeSpeed\(AnimationGroup\(\.\.\.\), \.\.\.\).*intervals of its "
+                                                  r"own"):
         ChangeSpeed(AnimationGroup(Rotate(a), Succession(Rotate(b), Rotate(a))), {0.5: 0.5})
 
 
