@@ -141,22 +141,17 @@ class PhaseFlow(ManimAnimation):
     def _frames(self, compiler):
         """`(n, alpha)`: the frames Manim steps this flow at, the clock's (`Clock.frames`),
         and its progress at frame k, `clock.progress(k / n)` (an expression of k; 1 from frame
-        n, its finish). Refused where the clock's length is not whole frames (a run time
-        that is not, or one solved at build), and on a lagged group's clock where the
-        group's run time is not: the kernel rounds that clock to whole frames, where Manim
-        steps at k / (its run time · fps)."""
+        n, its finish). Refused where the clock has no whole frames (`Clock.frames` is None):
+        a run time that is not whole frames, one solved at build, or a lagged group's
+        whose run time is not, where Manim steps at k / (the group's run time · fps)."""
         frame, what = compiler.core.frame, type(self).__name__
         fps = Fraction(FLICKS_PER_SECOND, frame)
         clock = compiler.clock(self)
         n = clock.frames
         if n is None:
-            raise ValueError(f"{what}: a run time of {self.run_time} s is not whole frames at {fps} fps; Manim's "
-                             "steps are its frames: give a run time of whole frames")
-        group = compiler.member_group.get(id(self))
-        if group is not None and to_flicks(group.run_time) != n * frame:
-            raise ValueError(f"{what}: its {type(group).__name__}'s run time of {group.run_time} s is not whole frames "
-                             f"at {fps} fps; Manim steps a member at the group's frames: give the group a run time "
-                             "of whole frames")
+            raise ValueError(f"{what}: a run time of {self.run_time} s, or that of the lagged group that steps it, is "
+                             f"not whole frames at {fps} fps; Manim's steps are its frames: give the flow, and any "
+                             "group that lags it, a run time of whole frames")
         return n, lambda k: X.where(k >= n, 1.0, clock.progress(k / n))
 
     def _map(self, n: int, alpha, member=None):
