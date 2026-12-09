@@ -675,9 +675,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (setting[i] != layout::Setting::StatedWidth) continue;
       const detail::TypesetAsk& a = asks[std::size_t(ask_of[i])];
       const std::size_t ii = std::size_t(item_of[i]), ci = std::size_t(container_of[std::uint32_t(parent_of(i))]);
-      const auto in_flow = [&](const Layout& L) {
-        return std::find(L.flow[ci].begin(), L.flow[ci].end(), i) != L.flow[ci].end();
-      };
+      const auto in_flow = [&](const Layout& L) { return L.member[ii].in_flow; };  // L.flow[ci] holds it
       std::set<std::optional<double>> seen;
       for (std::size_t p = 0; p < frames_at.size(); ++p) {
         const Layout& L = states[state_at(p)];
@@ -971,6 +969,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   constexpr int kAsLeft = -2;
   std::vector<int> in_force(count, -1);
   std::vector<std::size_t> decided_p(count, 0), decided_state(count, std::numeric_limits<std::size_t>::max());
+  std::vector<std::vector<int>> gathered(count);  // a root's swept-input slots in gathered_state
+  std::vector<std::size_t> gathered_state(count, std::numeric_limits<std::size_t>::max());
   // Per spanned pose: where the nodes it can move are without it at its end, as the entries
   // [begin, end) of trees (one per root its counterfactual lays out those nodes in: a counterfactual
   // tree, or a real one where the request is that tree's), and the nodes with a box at its end in
@@ -1033,8 +1033,13 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
     for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
       if (L.nested[ci]) in_force[container_nodes[ci]] = -1;
     for (const std::uint32_t root : L.roots) {
-      std::vector<int> slots;
-      gather(L, root, slots, gather);
+      // A root's swept inputs depend on its state only: gathered once per root and state.
+      if (gathered_state[root] != st) {
+        gathered[root].clear();
+        gather(L, root, gathered[root], gather);
+        gathered_state[root] = st;
+      }
+      const std::vector<int>& slots = gathered[root];
       const bool fresh = in_force[root] == -1;
       if (!fresh && decided_state[root] == st && std::none_of(slots.begin(), slots.end(), [&](int s) {
             return values[p][std::size_t(s)] != values[decided_p[root]][std::size_t(s)];
@@ -1051,7 +1056,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       t.p = p;
       t.state = st;
       t.root = root;
-      t.slots = std::move(slots);
+      t.slots = slots;
       compose(L, p, root, t.draft);
       t.sig = signature(t.draft, 0, t.draft.size(), false);
       if (in_force[root] >= 0 && trees[std::size_t(in_force[root])].sig == t.sig) continue;
@@ -1111,7 +1116,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       if (shown(L) && texts_of(L).leaf_em[ii] > 0) em = texts_of(L).leaf_em[ii];
     for (std::size_t p = 0; p < frames_at.size(); ++p) {
       const Layout& L = states[state_at(p)];
-      if (std::find(L.flow[ci].begin(), L.flow[ci].end(), i) != L.flow[ci].end()) continue;
+      if (L.member[ii].in_flow) continue;  // in L.flow[ci]
       const layout::Values constant = [](const Input& in) { return in.constant; };
       Tree t;
       t.p = p;
