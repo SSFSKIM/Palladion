@@ -1,26 +1,406 @@
-"""Flex and grid containers, laid out at build (C3 AD11, AD12; V8 owns layout).
+"""Flex and grid containers, laid out at build (C3 AD3, AD11, AD12; V8 owns layout).
 
 A container owns its items (a layout owner): its node is the core container and
-theirs are its children. Gaps and padding are in units.
+theirs are its children. Gaps, padding and sizes are in units.
+
+**Members.** The constructor's keywords are the container's own members:
+`Flex(direction, wrap, align, justify, gap, padding, width, height)`;
+`Grid(columns, rows, column_gap, row_gap, width, height, padding, areas, align,
+justify)`, where `columns=` and `rows=` take a count or the tracks (`"auto"`, a length,
+`"1fr"`, `"min"`, `"max"`), `areas` one string per row as CSS's grid-template-areas,
+and `justify` aligns the items in their cells (CSS justify-items). `width` and `height`
+absent size the container to its items. `layout(**members)` sets them later;
+`layout(item, **members)` sets an item's (`grow`, `shrink`, `basis`, `align`, `justify`,
+`area`, `column`, `row`, `column_span`, `row_span`, `width`, `height`, `in_flow`).
+
+**The flow is the family.** The items are laid out in the order of the members; Manim's
+family methods edit it (`add`, `insert`, `remove`, `add_to_back`, `sort`, `invert`,
+`shuffle`), with `reorder(*items)`, which names every item of the flow once in its new
+order. `layout(item, in_flow=False)` takes an item out of the flow: it has no slot, stays
+a member and keeps its place among them, and `in_flow=True` puts it back there. The
+methods act on the flow (`relayout.Flow`, the one model a pose uses too): `insert`'s index
+counts the items in the flow; `reorder`, `sort`, `invert` and `shuffle` permute the items
+in the flow and leave one out of it at its index among the members, where `in_flow=True`
+finds it again; `add`, `add_to_back` and `insert` put their items in the flow. A named
+limit: while the container holds a member whose members are items one by one (one with no
+node of its own, a `VGroup`, or a path holding parts, which does not own its members),
+`insert`, `reorder`, `sort`, `invert` and `shuffle` are refused, on the base and on
+`.animate`, since an index or an order over the members is not one over the items; so is
+`add`, `add_to_back` or `remove` naming an item held through such a member, since naming it
+is not one edit of the members (Manim's would add it a second time, or remove nothing):
+pass that member's members to the container directly, or put them in a nested `Flex` or
+`Grid`, which is one item. A join of an item that a container inside this one owns is
+refused too: the tree keeps it there. A collection with no node is a list of items; one that
+is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace label) is refused
+as an item until it has a node of its own, since its pieces would be laid out apart: place
+it outside the container, relative to one of its items (C3 AD11). Named differences from Manim: `shuffle` takes
+a seed, default 0, so every build gives the same order where Manim draws a new one each
+run; and `sort`'s key runs once, in Python, on base values (the default reads each item's
+centre from the finished layout), on the base and on `.animate` alike.
+
+**On `.animate`** the same methods, `layout` and `reorder` are a key pose of the
+container whose span is the animation's interval and whose rate is its rate function
+(`run_time=0`: a pose that steps); chained methods are one pose, and a chain may mix them
+with property changes, which are clips as ever. The items travel from their slots to the
+new ones; nothing is a tween. The tree does not change in time: `.animate.add(x)` (and
+`insert`, `add_to_back`) makes `x` the container's child from the hand-over on (the first
+`scene.to_wire()`), out of the flow until the pose, and introduces it at the animation's
+end; `.animate.remove(x)` takes it out of the
+flow there and removes it from the screen, and it stays an item. `in_flow` changes the
+flow without presence. In one chain each item's last membership call wins, and the pose
+is the chain's net effect on the flow (`remove(a).add(a)` puts `a` back, at the end). A
+call's arguments are refused where it is written; the chain's values, and what a
+`reorder` must name given the chain before it, at the hand-over, which then changes
+nothing; what depends on the poses before it (an item that is not the container's at
+that pose, a `reorder` that is not the flow then), at the compile, and V3's builder then
+undoes the hand-over's adoption, leaving no trace of it. Order in a pose is absolute
+(`relayout.py`), and poses apply in the order written, save two in different branches of
+a `Parallel`, which the build applies in the order their spans end.
+
+**Open and finished.** A container is open inside `with Flex(...) as row:` (and
+`Grid`), where the author adds its items, and finished when that block ends; built
+without `with`, it is finished when the constructor returns. While a container is open,
+a read of a bound it places (an item's centre, width or edge, a placement against an
+item, the container's own extent, an item of a container nested in it) raises
+`UNFINISHED_LAYOUT_READ` at the author's line (AD3's guard); so does a read of anything
+in a layout tree any container of which is open, since the tree is measured whole. A
+`with` block re-entered on the same container keeps it open until the outermost one ends. A shift of an item reads
+nothing: a slot is a translation (`LayoutOwner._member_linear`).
+
+**The control.** Once finished, the same read asks the layout measurement for the
+item's whole layout tree (`measure.py`), once per state of the tree: an item's point
+groups are its own plus its slot's origin, and the container's own points are the
+corners of its solved box; the walk up the owners (`membership.to_scene`) carries them
+on through the container's transform and the owners above. A read is of the base state:
+a pose on the timeline changes what the engine draws from its time on, never what
+`row[1].get_center()` returns (the timed value is `row[1].live`'s). An item out of the
+flow has no slot, and its read is refused.
 """
 
 from __future__ import annotations
 
+import random
+import weakref
+
+import numpy as np
+
 from palladion.core import Flex as _CoreFlex
 from palladion.core import Grid as _CoreGrid
-from palladion.mobject.handle import Mobject
+from palladion.mobject import guards
+from palladion.mobject import manim_math as mm
+from palladion.mobject.frame import frame_of
+from palladion.mobject.handle import Mobject, _guard_edit
+from palladion.mobject.membership import held, members_now, owner_of
 from palladion.mobject.owner import LayoutOwner
+from palladion.rate import linear
+
+from . import measure
+from . import members as _members
+from . import reach as _reach
+from . import relayout as _relayout
+
+_CASE = guards.register(guards.Case(
+    "UNFINISHED_LAYOUT_READ", lambda component: False,  # held by the SDK: the container raises it itself
+    "is a bound placed by a container that is still open",
+    "finish the container (end its `with` block) and read it then, or express what depends on it as a live read: "
+    "`item.live` reads it through the engine, and `a.always.next_to(item, ...)` keeps `a` beside it on every frame"))
+
+# The containers whose `with` block is running, with how many of their blocks are (a
+# block re-entered on the same container keeps it open until the outermost one ends).
+_OPEN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
-class Flex(LayoutOwner):
+class _Container(LayoutOwner):
+    """What `Flex` and `Grid` share: the open state, the guard, and reads through the layout."""
+
+    def __enter__(self):
+        _OPEN[self] = _OPEN.get(self, 0) + 1
+        return self
+
+    def __exit__(self, *exc) -> bool:
+        depth = _OPEN.pop(self) - 1
+        if depth:
+            _OPEN[self] = depth
+        return False
+
+    def _hand_over(self) -> None:
+        """A hand-over starts a build: the poses the last compile declared no longer count
+        for `reach.width_reaches` (this build's compile declares its own)."""
+        super()._hand_over()
+        _reach.begin_build(self)
+
+    def _guard(self, subject: str) -> None:
+        """Raises the container guard when a container anywhere in this one's layout tree is
+        still open: the tree is measured whole, so every container in it must be finished.
+        Names this container when it is open, else the innermost open one above it, else an
+        open one below or beside it."""
+        ancestors = measure.chain(self)
+        root = ancestors[-1]
+        opened = [c for c in list(_OPEN) if measure.in_tree(c, root)]
+        if not opened:
+            return
+        c = next((a for a in ancestors if a in _OPEN), opened[0])
+        if c is self:
+            needs = f"the layout of {measure.label(c.node)}, which is still open"
+        else:
+            needs = (f"the layout of the tree {measure.label(self.node)} is in, and {measure.label(c.node)} in it "
+                     "is still open")
+        guards.raise_case(_CASE, f"reading {subject} needs {needs}: the tree is solved once the `with` block "
+                                 f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
+
+    def _box(self, node, subject: str) -> measure.LayoutBox:
+        b = measure.solve(self, subject).get(id(node))
+        if b is None:  # out of the flow, or inside a container that is
+            raise measure.out_of_flow(node, subject)
+        return b
+
+    def _members_moving(self, entering: list, leaving: list):
+        """Before a settlement links nodes under this container, however its members
+        changed (a family method, `submobjects` assigned, a held group edited): refuses a
+        collection that is one object among them, so nothing changes (`relayout.check_one_object`)."""
+        if entering:
+            for m in members_now(self):
+                _relayout.check_one_object(self, f"{_members.var(self)}'s members", m)
+        return super()._members_moving(entering, leaving)
+
+    def _member_read(self, member: Mobject) -> None:
+        """Before a read evaluates `member`'s own geometry (V3's hook, asked up the chain):
+        the guard, so a typeset item in an open container raises it before asking for its ink;
+        then the member's slot, refused when it or a container it is inside is out of the
+        flow, before its ink or the layout is asked for."""
+        subject = f"where {member!r} is"
+        self._guard(subject)
+        measure.check_flow(member.node, subject)
+
+    def _member_groups(self, member: Mobject, groups: list) -> list:
+        """A member is drawn at its slot: its groups plus the slot's origin, then through
+        this container's transform."""
+        subject = f"where {member!r} is"
+        self._guard(subject)
+        b = self._box(member.node, subject)
+        o = np.array([b.origin_x, b.origin_y, 0.0])
+        return frame_of(self).map_groups([(a + o, off) for a, off in groups])
+
+    def _point_groups(self, anchors: bool) -> list:
+        """The corners of the solved box, in this container's own coordinates (the box
+        less its origin, and for a nested one its measured scale), through its transform."""
+        subject = f"the extent of {measure.label(self.node)}"
+        self._guard(subject)
+        measure.check_flow(self.node, subject)
+        for member in held(self):  # V3's hook is the one way in to a member, the extent's included
+            if measure.flowing(member.node):  # one out of the flow is not measured
+                self._member_read(member)
+        b = self._box(self.node, subject)
+        x0, y0 = b.x0 - b.origin_x, b.y0 - b.origin_y
+        x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
+        if measure.is_container(owner_of(self)):
+            # A nested container's box is in its parent's coordinates, under the constant
+            # scale the stage measured it at (it lays one out only under a uniform one):
+            # its transform maps the corners, so take that scale out first.
+            k = measure.uniform_scale(measure.measured_linear(self.node))
+            if k is not None:
+                x0, y0, x1, y1 = x0 / k, y0 / k, x1 / k, y1 / k
+        corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
+        return frame_of(self).map_groups([(corners, (None, None, None))])
+
+    # -- the author's members (M2) ---------------------------------------------------------
+    def layout(self, item=_relayout.OMITTED, /, **members) -> _Container:
+        """`layout(**members)` sets this container's own members, the constructor's names;
+        `layout(item, **members)` sets what `item`, one of its items, states: `grow`,
+        `shrink`, `basis`, `align`, `justify` (its own alignment across and along the
+        flow), `area`, `column`, `row`, `column_span`, `row_span`, `width`, `height` (its
+        own border box; a text wraps at its width) and `in_flow`. None makes a member that
+        may be absent absent again (`width=None`: sized to the items). Returns the
+        container, so calls chain. On `.animate` the same call is a key pose."""
+        _guard_edit(self)
+        call = f"{_members.var(self)}.layout(...)"
+        if item is None:
+            raise _relayout.no_item(call, self)
+        if item is _relayout.OMITTED:
+            self.node.set_layout(**_members.container_members(self.node.TABLE, members, call, _members.var(self)))
+        else:
+            self._item(item, call)
+            _guard_edit(item)  # its own node is written: a handle the timeline has taken is not edited
+            item.node.set_layout_item(**_members.item_members(self, item, members, call))
+        return self
+
+    def _item(self, item, call: str) -> None:
+        """Refuses, naming the form to write, what is not one of this container's items."""
+        if not isinstance(item, Mobject):
+            raise TypeError(f"{call}: an item is a handle of this container, not {type(item).__name__}; "
+                            f"its own members are given without one, `{_members.var(self)}.layout(gap=...)`")
+        if item.node is None:
+            raise TypeError(f"{call}: {item!r} has no node of its own, so it is no one item: name each of its "
+                            "members, or put them in a container of their own")
+        if item.node.parent is not self.node:
+            raise ValueError(f"{call}: {_members.label(item)} is not an item of {_members.label(self)}: add it first "
+                             f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
+
+    # -- the flow: the family methods edit it (M2; `relayout.Flow`, the model a pose uses too) ----
+    def _set_flow(self, flow: _relayout.Flow) -> None:
+        """The members as `flow` orders them; an item it puts back in the flow states so."""
+        joining = [m for m in flow.seq if m.node is not None and flow.on[id(m)] and not measure.flowing(m.node)]
+        self.submobjects = flow.seq
+        for m in joining:
+            m.node.set_layout_item(in_flow=True)
+
+    def add(self, *mobjects) -> _Container:
+        """Manim's `add`: the items go to the end, in the flow."""
+        self._assert_valid_submobjects(mobjects)
+        _relayout.check_held(self, "add", f"{_members.var(self)}.add(...)", mobjects)
+        flow = _relayout.Flow.base(self)
+        flow.add(mm.remove_list_redundancies(list(mobjects)))
+        self._set_flow(flow)
+        return self
+
+    def add_to_back(self, *mobjects) -> _Container:
+        """Manim's `add_to_back`: the items go to the front, in the flow."""
+        self._assert_valid_submobjects(mobjects)
+        _relayout.check_held(self, "add_to_back", f"{_members.var(self)}.add_to_back(...)", mobjects)
+        flow = _relayout.Flow.base(self)
+        flow.add_to_back(_relayout.first_wins(mobjects))
+        self._set_flow(flow)
+        return self
+
+    def insert(self, index: int, mobject) -> None:
+        """Manim's `insert`, the index counting the items in the flow: `mobject` joins the
+        flow at that place."""
+        call = f"{_members.var(self)}.insert(...)"
+        index = _relayout.index(index, call)
+        self._assert_valid_submobjects([mobject])
+        _relayout.check_one_object(self, call, mobject)
+        _relayout.check_items(self, "insert", call, [mobject])
+        _relayout.check_held(self, "insert", call, [mobject])
+        flow = _relayout.Flow.base(self)
+        flow.insert(index, mobject)
+        self._set_flow(flow)
+
+    def remove(self, *mobjects) -> _Container:
+        """Manim's `remove`: the members named leave the container."""
+        _relayout.check_held(self, "remove", f"{_members.var(self)}.remove(...)", mobjects)
+        return super().remove(*mobjects)
+
+    def reorder(self, *members) -> _Container:
+        """Puts the items of the flow in the order given: every item in the flow named once
+        (an item out of the flow keeps its place among the members). Returns the container.
+        On `.animate` it is a key pose: the items travel to their new slots."""
+        _guard_edit(self)
+        call = f"{_members.var(self)}.reorder(...)"
+        _relayout.check_items(self, "reorder", call)
+        flow = _relayout.Flow.base(self)
+        flow.reorder(members, call)
+        self._set_flow(flow)
+        return self
+
+    def sort(self, point_to_num_func=lambda p: p[0], submob_func=None) -> _Container:
+        """Manim's `sort`, of the items in the flow (an item out of it keeps its place and is
+        not read): the key runs once, now, on base values."""
+        call = f"{_members.var(self)}.sort(...)"
+        _relayout.check_items(self, "sort", call)
+        flow = _relayout.Flow.base(self)
+        flow.sort(_relayout.sort_key(point_to_num_func, submob_func, call))
+        self._set_flow(flow)
+        return self
+
+    def invert(self, recursive: bool = False) -> None:
+        """Manim's `invert`, of the items in the flow."""
+        _relayout.check_items(self, "invert", f"{_members.var(self)}.invert(...)")
+        if recursive:
+            for m in self.submobjects:
+                m.invert(recursive=True)
+        flow = _relayout.Flow.base(self)
+        flow.invert()
+        self._set_flow(flow)
+
+    def shuffle(self, recursive: bool = False, *, seed: int = 0) -> None:
+        """Manim's `shuffle` of the items in the flow, with a seed (default 0): the same
+        order in every build, where Manim draws a new one each run. `recursive` shuffles
+        each member's members too (a container among them with the same seed; any other
+        member by its own `shuffle`, drawing from a generator seeded from this one, so the
+        seed decides the whole edit and the process's own generator is left as it was)."""
+        rng = _relayout.seeded(seed)
+        _relayout.check_items(self, "shuffle", f"{_members.var(self)}.shuffle(...)")
+        if recursive:
+            for m in self.submobjects:
+                if isinstance(m, _Container):
+                    m.shuffle(recursive=True, seed=seed)
+                else:
+                    state = random.getstate()  # Mobject.shuffle draws from the module's generator
+                    random.seed(rng.getrandbits(64))
+                    try:
+                        m.shuffle(recursive=True)
+                    finally:
+                        random.setstate(state)
+        flow = _relayout.Flow.base(self)
+        flow.shuffle(rng)
+        self._set_flow(flow)
+
+    # -- on `.animate`: one key pose per animation (M3; V3's seam) ---------------------------
+    def _layout_method(self, name: str) -> bool:
+        return name in _relayout.METHODS
+
+    def _layout_presence(self, name: str, args, kwargs) -> tuple[list, list]:
+        return _relayout.presence(self, name, args, kwargs)
+
+    def _layout_adopt(self, calls):
+        return _relayout.adopt(self, calls)
+
+    def _layout_pose(self, calls, *, interval, rate_func, site, scene) -> None:
+        sets = _relayout.plan(self, calls, scene, site)
+        still = interval.max == 0  # a pose that steps: no span, no rate
+        _relayout.declare(self, scene, sets, during=interval,
+                          rate=None if still or rate_func is linear else rate_func, site=site)
+
+
+class Flex(_Container):
+    """A row or column of items, laid out at build (CSS flexbox): `direction`, `wrap`,
+    `align`, `justify`, `gap`, `padding`, and its own `width` and `height` (absent: sized
+    to its items). Its flow is its family (the module's documentation): Manim's family
+    methods edit it, with `reorder`, and on `.animate` each is a key pose. Named
+    differences from Manim: `shuffle(seed=0)` is seeded, so every build gives one order;
+    `sort`'s key runs once in Python on base values; and a read is the base layout's,
+    whatever poses the timeline declares (the timed place is `item.live`'s).
+
+    A named limit, CSS's own: a text stretched (`align="stretch"`) in a wrapping column
+    keeps the height of the lines it was measured on at the column's width when another
+    item of its flex line is wider than the column, which leaves a gap below it; give it
+    a `width`, or an alignment other than stretch.
+
+    Stricter than before V8 for today's keywords: `wrap` is a bool (no truthy value), and a
+    length (`gap`, `padding`) is one number or expression, never `FROM_CURRENT`."""
+
     def __init__(self, *children: Mobject, direction: str = "row", wrap: bool = False, align: str = "start",
-                 justify: str = "start", gap=0.0, padding=0.0, key: str | None = None):
-        super().__init__(_CoreFlex(direction=direction, wrap=wrap, align=align,
-                                   justify=justify, gap=gap, padding=padding, key=key), *children)
+                 justify: str = "start", gap=0.0, padding=0.0, width=None, height=None, key: str | None = None):
+        members = _members.container_members("FlexContainer", dict(
+            direction=direction, wrap=wrap, align=align, justify=justify, gap=gap, padding=padding, width=width,
+            height=height), "Flex(...)", key or "flex")
+        super().__init__(_CoreFlex(key=key).set_layout(**members), *children)  # refused before it owns anything
 
 
-class Grid(LayoutOwner):
-    def __init__(self, *children: Mobject, columns: int, rows: int = 0, column_gap=0.0, row_gap=0.0,
-                 key: str | None = None):
-        super().__init__(_CoreGrid(columns=columns, rows=rows, column_gap=column_gap,
-                                   row_gap=row_gap, key=key), *children)
+class Grid(_Container):
+    """Items in cells, laid out at build (CSS grid): `columns=` and `rows=` a count or the
+    tracks (`"auto"`, a length, `"1fr"`, `"min"`, `"max"`), `column_gap`, `row_gap`,
+    `areas` (one string per row, CSS's grid-template-areas), `padding`, `align` and
+    `justify` (the items in their cells), and its own `width` and `height`. An item is
+    placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
+    and the named differences from Manim are `Flex`'s.
+
+    A named limit: until the layout library's fix lands, a column `Flex` justified in its
+    cell (the grid's or its own `justify` other than `"stretch"`), in a track of a length
+    narrower than the longest word of a text it stretches, is laid out as wide as that
+    word but keeps the height the text has at the track's width; `justify="stretch"`, a
+    `width` on the text, or a track at least that wide avoids it.
+
+    Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
+    or the tracks as a list or tuple (`2.0` and `"2"` are refused), and a length
+    (`column_gap`, `row_gap`) is one number or expression, never `FROM_CURRENT`."""
+
+    def __init__(self, *children: Mobject, columns, rows=0, column_gap=0.0, row_gap=0.0, width=None, height=None,
+                 padding=None, areas=None, align=None, justify=None, key: str | None = None):
+        given = dict(columns=columns, rows=rows, column_gap=column_gap, row_gap=row_gap, width=width, height=height,
+                     padding=padding, areas=areas)
+        given.update({k: v for k, v in (("align", align), ("justify", justify)) if v is not None})
+        members = _members.container_members("GridContainer", given, "Grid(...)", key or "grid")
+        super().__init__(_CoreGrid(columns=0, key=key).set_layout(**members), *children)
+
+

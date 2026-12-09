@@ -1626,6 +1626,13 @@ def MorphEnd(builder):
 # fraction of a period (Manim's dash_offset). With `pattern` set, on and off
 # lengths in turn, in local units of arc length, repeated along the path; DashOffset
 # shifts it by that length.
+# With `pattern` empty and `dash_length` > 0, `count` is not read: at each instant
+# the count is max(2, ceil((L / dash_length) * ratio)), in binary64 in that order, L
+# the distance between the first and last points of the path the dashes are laid
+# on, at that instant (before the trim cuts them). This is Manim's DashedLine, which
+# recounts from its get_length (the chord, for an arced line too). A count above
+# 2^20 draws no dash. 0 keeps `count`. Refused with a nonempty `pattern`, and when
+# negative or not finite.
 class Dash(object):
     __slots__ = ['_tab']
 
@@ -1696,8 +1703,15 @@ class Dash(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         return o == 0
 
+    # Dash
+    def DashLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
 def DashStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def DashAddCount(builder, count):
     builder.PrependUint32Slot(0, count, 0)
@@ -1713,6 +1727,9 @@ def DashAddPattern(builder, pattern):
 
 def DashStartPatternVector(builder, numElems):
     return builder.StartVector(8, numElems, 8)
+
+def DashAddDashLength(builder, dashLength):
+    builder.PrependFloat64Slot(4, dashLength, 0.0)
 
 def DashEnd(builder):
     return builder.EndObject()

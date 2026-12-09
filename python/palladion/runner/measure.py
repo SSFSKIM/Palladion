@@ -15,10 +15,12 @@ diagnostic for it, raised at the author's line.
 
 from __future__ import annotations
 
+import threading
+
 from palladion.client import DaemonError, Math, MeasureStatus, ProtocolError, Text
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.tex.structure import from_measure
+from palladion.glyphs.structure import from_measure
 
 # The build's code for each status of the typesetting library (cpp/daemon/jobs `code_of`).
 CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPESET_COMPILE",
@@ -27,11 +29,14 @@ CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPES
 
 
 class DaemonMeasure:
-    """`ink_box(request)`, and a math request's `structure(request)`, through `connect()`,
-    a callable returning a connected client."""
+    """`ink_box(request)`, and a math request's `structure(request)`, through `connect()`, a
+    callable returning a connected client. One measurement at a time: the client is not for use
+    from several threads at once (its replies would cross), and a scene may measure from any
+    thread."""
 
     def __init__(self, connect):
         self._connect = connect
+        self._lock = threading.Lock()
 
     def ink_box(self, request) -> tuple[float, float, float, float]:
         return self._measure(request).ink
@@ -39,7 +44,8 @@ class DaemonMeasure:
     def structure(self, request):
         """A math request's Structure (C3 AD9), converted on V6's side of the seam."""
         if request.kind != "math":
-            raise NotImplementedError(f"the structure of a {request.kind} request is C2's text mobjects'")
+            raise NotImplementedError(f"the daemon's structure of a {request.kind} request is not read yet: "
+                                      "palladion.tex.TypesetToolProvider answers it")
         return from_measure(self._measure(request, structure=True).structure)
 
     def _measure(self, request, structure: bool = False):
@@ -53,7 +59,8 @@ class DaemonMeasure:
         else:
             raise ValueError(f"a measure request is math or text, not {request.kind!r}")
         try:
-            [m] = self._connect().measure([item])
+            with self._lock:
+                [m] = self._connect().measure([item])
         except (OSError, ProtocolError) as e:  # the daemon could not be started or reached, or its reply not read
             raise DaemonError(f"measuring {request.kind} {request.source!r} through the daemon failed: {e}") from e
         if not m.ok:

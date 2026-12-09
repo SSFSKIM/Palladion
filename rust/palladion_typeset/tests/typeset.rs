@@ -2,6 +2,8 @@
 //! determinism across processes, the closed list of TeX rules (FD13) against numbers
 //! measured with LaTeX, hardening on the malformed corpus, and S2 section 8's layouts.
 //! Every string here was written for Palladion (none comes from the public corpus).
+mod common;
+use common::{corpus_tool, crate_dir};
 use std::process::Command;
 
 use palladion_typeset::{
@@ -58,10 +60,10 @@ fn provenance_is_complete_on_the_amsmath_equations() {
 
 #[test]
 fn output_is_byte_identical_across_processes() {
-    let exe = env!("CARGO_BIN_EXE_pld-typeset-corpus");
-    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/amsmath-20.txt");
+    let exe = corpus_tool();
+    let file = format!("{}/corpus/amsmath-20.txt", crate_dir());
     let run = || {
-        let out = Command::new(exe).args(["canon", file]).output().expect("runs");
+        let out = Command::new(&exe).args(["canon", file.as_str()]).output().expect("runs");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         out.stdout
     };
@@ -1181,7 +1183,7 @@ fn palladion_text_names_no_latin_modern() {
     // licence (13, 14) notices, no name record of the committed text faces names its
     // source, on either platform.
     for style in ["Regular", "Bold", "Italic", "BoldItalic"] {
-        let path = format!("{}/fonts/PalladionText-{style}.otf", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/fonts/PalladionText-{style}.otf", crate_dir());
         let bytes = std::fs::read(&path).unwrap();
         let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
         let mut checked = 0;
@@ -1204,7 +1206,7 @@ fn palladion_text_names_no_latin_modern() {
 fn palladion_math_names_no_new_computer_modern() {
     // The same for the math face: outside the copyright (0) and trademark (7) notices, no
     // name record names its source.
-    let path = format!("{}/fonts/PalladionMath-Regular.otf", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/fonts/PalladionMath-Regular.otf", crate_dir());
     let bytes = std::fs::read(&path).unwrap();
     let face = ttf_parser::Face::parse(&bytes, 0).unwrap();
     let mut checked = 0;
@@ -2196,4 +2198,257 @@ fn a_fit_content_text_leaf_holds_its_content_at_any_scale() {
     ]);
     let one = alone("word word word word word", None);
     assert_eq!(fit(&b[1]), (one.width, one.height + one.depth, one.width, one.height + one.depth));
+}
+
+#[test]
+fn a_single_line_column_settles_its_width_before_its_stretched_items() {
+    // a column whose width comes from its content and is clamped by its max-width: CSS
+    // settles that width (9 em) first, so the stretched text's height is found at 9 em, as
+    // when the column states its width; the box below starts where the text ends
+    let t = "word word word word word word word word";
+    let column = |root: &'static str| {
+        layout(vec![
+            LayoutNode { parent: None, style: root, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(text(t)), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ])
+    };
+    let bounded = column("display: flex; flex-direction: column; max-width: 9em");
+    let (bw, bh, cw, chd) = fit(&bounded[1]);
+    assert_eq!(bw, 9.0);
+    assert!(cw <= 9.0, "the text is set at the column's width: {cw}");
+    assert_eq!(bh, chd, "the box is as tall as its content");
+    let one = alone(t, None);
+    assert!(chd > one.height + one.depth + 0.5, "the text wraps at 9 em: {chd}");
+    assert_eq!(bounded[2].top, bounded[1].top + bounded[1].height);
+    assert_eq!(bounded[0].height, bounded[1].height + 1.0);
+    // unchanged: a column that states its width; the bounded one is laid out as it is
+    let stated = column("display: flex; flex-direction: column; width: 9em");
+    assert_eq!(fit(&stated[1]), (9.0, chd, cw, chd));
+    let boxes = |b: &[LayoutBox]| b.iter().map(|x| (x.left, x.top, x.width, x.height, x.content_left, x.content.clone())).collect::<Vec<_>>();
+    assert_eq!(boxes(&bounded), boxes(&stated));
+
+    // a column in a grid area that does not stretch it: its width is its fit-content in the
+    // 2-em track, the text's overflowing first word; the text is found and set at that width
+    let t = "abcdefghijklmno a b c d e f g";
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; justify-items: start; grid-template-columns: 2em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "", leaf: Some(text(t)), ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    let (bw, bh, cw, chd) = fit(&b[2]);
+    let word = alone("abcdefghijklmno", None);
+    assert_eq!(b[1].width, bw, "the text is as wide as its column");
+    assert!((bw - word.width).abs() < 1e-4, "the column is the first word's width: {bw} {}", word.width);
+    assert!((cw - bw).abs() < 1e-4, "{cw} {bw}");
+    assert_eq!(bh, chd, "the box is as tall as its content");
+    let set = alone(t, Some(bw));
+    assert_eq!(chd, set.height + set.depth, "the text set at the column's width");
+    assert!(chd < 2.0 * word.height + 1.0, "two lines, not the 2-em breaks: {chd}");
+    assert_eq!(b[3].top, b[2].top + b[2].height);
+    assert_eq!(b[1].height, b[2].height + 1.0);
+}
+
+#[test]
+fn a_stretched_item_is_at_least_its_padding_wide() {
+    // a column 10 em wide by its min-width; its stretched text's padding resolves to 6 em a
+    // side against those 10 em, so the item's border box is its 12 em of padding (the
+    // content box floors at 0, where each word is a line), not a 10-em box with a negative
+    // content box
+    let t = "a b c d";
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; min-width: 10em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "padding: 0em 60%", leaf: Some(text(t)), ..Default::default() },
+    ]);
+    assert_eq!(b[0].width, 10.0);
+    assert_eq!(b[1].width, 12.0);
+    assert_eq!(b[1].content_left, b[1].left + 6.0);
+    let (_, bh, _, chd) = fit(&b[1]);
+    let words = alone(t, Some(0.0));
+    assert_eq!(chd, words.height + words.depth, "the text set at a width of 0");
+    assert_eq!(bh, chd);
+    assert_eq!(b[0].height, bh);
+}
+
+#[test]
+fn an_item_with_an_intrinsic_width_keyword_is_measured_at_it() {
+    // a column bounded to 9 em holding a text whose width is max-content or min-content: the
+    // text is as wide as the keyword says, and its height is its setting at that width, not
+    // at the column's 9 em; the box below starts where it ends
+    let t = "word word word word word word word word";
+    for (width, wrap) in [("width: max-content", None), ("width: min-content", Some(0.0))] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; max-width: 9em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: width, leaf: Some(text(t)), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        let set = alone(t, wrap);
+        assert!((bw - set.width).abs() < 1e-4 && (cw - set.width).abs() < 1e-4, "{width}: {:?}", fit(&b[1]));
+        assert_eq!((bh, chd), (set.height + set.depth, set.height + set.depth), "{width}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{width}");
+    }
+}
+
+#[test]
+fn a_wrapping_column_in_a_column_keeps_one_line_when_probed_for_its_width() {
+    // a block with no width asks its column for a width under a min-content height probe;
+    // the wrapping column inside has no height, so its two 3-em items stay on one line, 3 em
+    // wide, in the probe as in the layout
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: block", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "display: flex; flex-direction: column; flex-wrap: wrap", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+    ]);
+    assert_eq!((b[0].width, b[1].width, b[2].width), (3.0, 3.0, 3.0));
+    assert_eq!((b[4].left, b[4].top), (b[3].left, b[3].top + 4.0));
+}
+
+#[test]
+fn a_column_measures_its_items_at_their_clamped_heights() {
+    // a wrapping column 10 em tall by its height but 5 em by its max-height: its two 4-em
+    // items wrap into two lines, 6 em wide, and the column holding it is 6 em wide too
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column", ..Default::default() },
+        LayoutNode {
+            parent: Some(0),
+            style: "display: flex; flex-direction: column; flex-wrap: wrap; height: 10em; max-height: 5em; flex-shrink: 0; align-self: flex-start",
+            ..Default::default()
+        },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (6.0, 5.0));
+    assert_eq!((b[3].left, b[3].top), (3.0, 0.0));
+    assert_eq!(b[0].width, 6.0);
+}
+
+#[test]
+fn a_keyword_width_is_clamped_before_the_item_is_measured() {
+    // a text whose width is max-content but at most 4 em, in a 10-em column: its width is 4 em,
+    // and its height is its setting at 4 em, not its one unbroken line
+    let t = "word word word word word word word word";
+    for column in ["display: flex; flex-direction: column; width: 10em", "display: flex; flex-direction: column"] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: column, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: max-content; max-width: 4em", leaf: Some(text(t)), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, _, chd) = fit(&b[1]);
+        let set = alone(t, Some(4.0));
+        assert_eq!(bw, 4.0, "{column}");
+        assert_eq!((bh, chd), (set.height + set.depth, set.height + set.depth), "{column}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{column}");
+    }
+}
+
+#[test]
+fn a_stretched_item_in_a_row_is_measured_with_the_padding_it_is_laid_out_with() {
+    // a row 10 em wide and 2 em tall stretches a wrapping column whose vertical padding is 20%
+    // of that width, 2 em a side: its content box is 0 tall, so its two 2-em items take a line
+    // each, and its width, found from its content, is those two lines
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 10em; height: 2em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; flex-wrap: wrap; padding: 20% 0em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 2em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 2em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (2.0, 4.0));
+    assert_eq!((b[2].left, b[3].left), (0.0, 1.0));
+}
+
+#[test]
+fn a_min_content_height_leaves_a_wrapping_column_on_one_line() {
+    // a grid item whose width is max-content and height min-content: Chromium keeps the
+    // unbounded wrapping column inside on one line, 3 em wide and 8 tall (taffy approximated a
+    // multi-line container's min-content main size, §9.9.1, with a line per item, and gave 6)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; width: max-content; height: min-content", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "display: flex; flex-direction: column; flex-wrap: wrap", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+    ]);
+    let size = |x: &LayoutBox| (x.width, x.height);
+    assert_eq!((size(&b[1]), size(&b[2])), ((3.0, 8.0), (3.0, 8.0)));
+    assert_eq!((b[4].left, b[4].top), (b[3].left, b[3].top + 4.0));
+    // the same where a package can state it: a grid's auto track, which measures its items
+    // under a min-content height, holding a column that holds the wrapping column; and two
+    // auto tracks in a 6-em grid, beside a 1-em box (Chromium: tracks 3 and 1, row 8)
+    let wrapping = |grid: &'static str, extra: bool| {
+        let mut n = vec![
+            LayoutNode { parent: None, style: grid, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column", ..Default::default() },
+            LayoutNode { parent: Some(1), style: "display: flex; flex-direction: column; flex-wrap: wrap", ..Default::default() },
+            LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+            LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+        ];
+        if extra {
+            n.push(LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() });
+        }
+        layout(n)
+    };
+    let b = wrapping("display: grid", false);
+    assert_eq!((b[0].width, size(&b[1]), size(&b[2])), (3.0, (3.0, 8.0), (3.0, 8.0)));
+    let b = wrapping("display: grid; grid-template-columns: auto auto; height: 6em", true);
+    assert_eq!((b[0].width, size(&b[1]), size(&b[2]), b[5].left), (4.0, (3.0, 8.0), (3.0, 8.0), 3.0));
+    assert_eq!((b[4].left, b[4].top), (b[3].left, b[3].top + 4.0));
+}
+
+#[test]
+fn a_grown_wrapping_column_is_at_least_its_one_line_tall() {
+    // a wrapping column with basis 0 grown in a 6-em column, with no height of its own:
+    // Chromium takes its automatic minimum height from its one line, 12 em, so it keeps that
+    // line, 3 em wide, and overflows the column (taffy gave it 6 em and three lines in a 3-em
+    // box); a box after it starts at 12 em
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; height: 6em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; flex-wrap: wrap; flex-basis: 0em; flex-grow: 1", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em; flex-shrink: 0", ..Default::default() },
+    ]);
+    assert_eq!((b[0].width, b[1].width, b[1].height), (3.0, 3.0, 12.0));
+    assert_eq!([b[2].left, b[3].left, b[4].left], [0.0, 0.0, 0.0]);
+    assert_eq!([b[3].top, b[4].top, b[5].top], [4.0, 8.0, 12.0]);
+}
+
+#[test]
+fn a_wrapping_column_measured_for_its_minimum_wraps_at_its_stated_height() {
+    // a wrapping column 6 em tall in a 3 × 3 column shrinks to its automatic minimum height,
+    // which a measurement of its content takes with its stated height as the limit its lines
+    // wrap at: two lines of one 4-em item each, so 4 em; it keeps both lines, the second at
+    // x = 3, and a box after it starts at 4 em (Chromium's answers)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; width: 3em; height: 3em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; flex-wrap: wrap; height: 6em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em; flex-shrink: 0", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (3.0, 4.0));
+    assert_eq!((b[3].left, b[3].top), (3.0, 0.0));
+    assert_eq!(b[4].top, 4.0);
+}
+
+#[test]
+fn a_wrapping_columns_one_line_is_as_long_as_its_bounded_items() {
+    // a wrapping column grown from basis 0 in a 3 × 6 column holds two items whose basis is 8 em
+    // but whose max-height is 4 em: its one line is 8 em long, as its items' hypothetical
+    // heights are, not 16 as their bases; the items stack and a box after it starts at 8 em
+    // (Chromium's answers)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; width: 3em; height: 6em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; flex-wrap: wrap; flex-basis: 0em; flex-grow: 1", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em; flex-basis: 8em; max-height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em; flex-basis: 8em; max-height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em; flex-shrink: 0", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (3.0, 8.0));
+    assert_eq!((b[3].left, b[3].top), (0.0, 4.0));
+    assert_eq!(b[4].top, 8.0);
 }

@@ -1,6 +1,8 @@
 //! What a math result reports about its source (contract Y6, K3.f): where a script
 //! attaches, the range of each item a text run sets, and the items no source token makes.
 //! Every string here was written for the mechanism it checks.
+mod common;
+use common::corpus_tool;
 use palladion_typeset::{Content, NONE, Output, Request, typeset_batch};
 
 fn math(tex: &str) -> Content {
@@ -355,7 +357,7 @@ fn the_tools_items_keep_a_known_node_beside_an_unknown_range() {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let cases = [r"\newcommand{\fr}[2]{\frac{#2}{#1}}\fr{a}{b}", r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}"];
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pld-typeset-corpus"))
+    let mut child = Command::new(corpus_tool())
         .arg("items")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
