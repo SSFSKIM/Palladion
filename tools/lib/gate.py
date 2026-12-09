@@ -65,6 +65,7 @@ from pathlib import Path
 
 import gate_blobs
 import gate_announce
+import on
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
@@ -324,12 +325,51 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
+ARTIFACTS = "=== artifacts: "  # then the node's artifact bytes, after its job
+ARTIFACT_CAP_MIB = 64  # a node's artifacts, the most a run copies back from a machine
+
+
+def artifacts_bytes(art: Path) -> int:
+    total = 0
+    for dirpath, _, files in os.walk(art):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def over_cap(size: int) -> str:
+    """Why a node's artifacts are not copied, or ""."""
+    if size <= ARTIFACT_CAP_MIB * 2**20:
+        return ""
+    return f"its artifacts are {size / 2**20:.1f} MiB, over the cap of {ARTIFACT_CAP_MIB} MiB, so none are copied"
+
+
 def execute_here(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
                  run_id: str) -> tuple[str, str]:
-    """Run the node's entries on this machine; return (status, reason)."""
+    """Run the node's entries on this machine, then measure its artifacts; return
+    (status, reason). Artifacts over the cap fail the node, whatever its job did."""
+    status, reason = run_entries(root, job, host, entries, d, log, run_id)
+    size = artifacts_bytes(d / "artifacts")
+    log(f"\n{ARTIFACTS}{size}\n")  # on a line of its own, whatever the job's last output was
+    if why := over_cap(size):
+        status, reason = "fail", f"{reason}; {why}" if reason else why
+        rejected = d / "artifacts.over-cap"  # out of the tree CI uploads before anything can fail
+        shutil.rmtree(rejected, ignore_errors=True)
+        os.replace(d / "artifacts", rejected)
+        shutil.rmtree(rejected, ignore_errors=True)
+        (d / "artifacts").mkdir()
+    return status, reason
+
+
+def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, log,
+                run_id: str) -> tuple[str, str]:
     art = d / "artifacts"
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
+    env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
     env.update({"PALLADION_GATE_HOST": host, "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
                 "PALLADION_GATE_RUN_ID": run_id})
     if (d / "inputs").is_dir():
@@ -546,18 +586,24 @@ class Machine:
                     or f"could not release {path} (exit {r.returncode}); its line expires on its own"
             print(f"gate: {host}: {said}", flush=True)
 
-    def space_problem(self, need_gb: float, host: str) -> str:
-        """Why the machine's home disk is too full for this run's jobs, or ""."""
+    def preflight(self, need_gb: float, host: str, lock_hash: str) -> str:
+        """Why this run's jobs cannot start on the machine, or "": its home disk is below
+        the floor, or (a remote machine) it has no dependency install for the run's lock,
+        which tools/env would only warn about while every job failed on it."""
         if self.ssh is None:  # the volume the checkout, and so its build directories, live on
-            free = shutil.disk_usage(ROOT).free
+            free, installed = shutil.disk_usage(ROOT).free, True  # CI bootstraps before the gate
         else:
-            r = bounded([*SSH, self.ssh, 'mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1'], 120)
+            r = bounded([*SSH, self.ssh, preflight_command(lock_hash)], 120)
             try:
-                free = int(r.stdout.split()[3]) * 1024
+                free = int(r.stdout.splitlines()[0].split()[3]) * 1024
             except (IndexError, ValueError):
                 return f"could not read the free space on {host}'s machine: {r.stderr.strip()}"
-        if free < need_gb * 1e9:
+            installed = "install-ok" in r.stdout.splitlines()
+        if need_gb and free < need_gb * 1e9:
             return f"host {host} has {free / 1e9:.0f} GB free, needs {need_gb:g} (ci/hosts.toml min_free_gb)"
+        if not installed:
+            return (f"host {host} has no dependency install for this lock ({lock_hash[:12]}): "
+                    f"run `tools/on {host} tools/bootstrap`")
         return ""
 
     def run_node(self, root: Path, run_dir: Path, run_id: str, node: Node, d: Path, log,
@@ -613,6 +659,7 @@ class Machine:
         if self.commit:
             cmd += ["--expect-commit", self.commit]
         cmd = [*on, "--no-sync", " ".join(shlex.quote(x) for x in cmd[len(on) + 1:])]
+        size = None  # the machine's measure of the node's artifacts, once it has printed it
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         # Reaching the machine is bounded; the job's deadline runs from its start, so other
         # runs' slots do not count against it.
@@ -628,21 +675,32 @@ class Machine:
                     killer.start()
                 elif text.startswith(NOTICE):
                     print(f"gate: {node.host}: {text[len(NOTICE):].rstrip()}", flush=True)
+                elif text.startswith(ARTIFACTS) and text[len(ARTIFACTS):].strip().isdigit():
+                    size = int(text[len(ARTIFACTS):])
                 log(text)
             rc = proc.wait()
         finally:
             startup.cancel()
             killer.cancel()
         art = d / "artifacts"
-        shutil.rmtree(art, ignore_errors=True)
-        art.mkdir(parents=True)
-        r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
-                    TRANSFER_TIMEOUT)
+        if size is None:  # the node ended before its machine measured them: nothing to fetch
+            return ("fail", f"remote exit {rc}") if rc else ("fail", "the machine did not report the artifacts' size")
+        if why := over_cap(size):  # the machine failed the node for it too
+            return "fail", why
+        try:
+            shutil.rmtree(art, ignore_errors=True)
+            art.mkdir(parents=True)
+            r = bounded(["rsync", "-a", "-e", " ".join(SSH), f"{self.ssh}:{remote}/artifacts/", f"{art}/"],
+                        TRANSFER_TIMEOUT + size / 1e6)  # as the blob sends: 1 s per MB on top
+            err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
+        except OSError as e:
+            err = str(e)
         if rc != 0:
             return "fail", f"remote exit {rc}"
-        if r.returncode:
-            log(f"(fetching artifacts from {self.ssh} failed: {r.stderr.strip()})\n")
-            return "fail", f"could not fetch the artifacts from {self.ssh}"
+        if err:
+            log(f"(fetching artifacts from {self.ssh} failed: {err})\n")
+            return "unfetched", f"its job passed; its artifacts ({size / 2**20:.1f} MiB) could not be fetched " \
+                                f"from {self.ssh}: {err[-200:]}"
         return "pass", ""
 
     @staticmethod
@@ -691,10 +749,34 @@ SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAli
 TRANSFER_TIMEOUT = 30 * 60
 
 
+def preflight_command(lock_hash: str) -> str:
+    """The remote half of Machine.preflight: the home disk's `df` line, then
+    `install-ok` when an install for the lock is published there (tools/env)."""
+    if not re.fullmatch(r"[0-9a-f]+", lock_hash):
+        raise GateError(f"bad lock hash {lock_hash!r}")
+    return ('mkdir -p "$HOME/c1" && df -Pk "$HOME/c1" | tail -1 && '
+            f'for d in "${{PALLADION_DEPS:-$HOME/.local/share/palladion-deps}}"/*/{lock_hash}; do '
+            '[ -f "$d/env.sh" ] && echo install-ok; done; true')
+
+
+IN_FLIGHT: set[int] = set()  # process groups of this run's transfers and remote nodes
+
+
+def stop_in_flight() -> None:
+    """Kill them: a stopped run must not let a sync of its go on writing after it lets
+    the worktree's checkouts go."""
+    for pgid in list(IN_FLIGHT):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedProcess:
     """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
     p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                          start_new_session=True)
+    IN_FLIGHT.add(p.pid)
     try:
         out, err = p.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
@@ -702,6 +784,8 @@ def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedP
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate()
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s: {cmd[0]}\n")
+    finally:
+        IN_FLIGHT.discard(p.pid)
 
 
 # ------------------------------------------------------------------ run
@@ -774,6 +858,8 @@ def cmd_run(a) -> int:
                     and json.loads(st.read_text()).get("selection") == selection_key(n.groups)):
                 n.status, n.reason = "pass", "resumed"
 
+    lock_hash = subprocess.run([str(ROOT / "tools/env"), "--lock-hash"], capture_output=True, text=True,
+                               check=True).stdout.strip()  # what the remote machines must have installed
     machines: dict[str, Machine] = {}
     for n in nodes.values():
         if n.host in here:
@@ -793,7 +879,7 @@ def cmd_run(a) -> int:
     order = list(nodes)
 
     def ready(n: Node) -> bool:
-        return all(nodes[d].status in ("pass", "fail", "skip") for d in n.deps)
+        return all(nodes[d].status in ("pass", "fail", "skip", "unfetched") for d in n.deps)
 
     def worker(mkey: str, m: Machine) -> None:
         try:
@@ -805,9 +891,9 @@ def cmd_run(a) -> int:
         mine_all = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
         need = max((float(cfg.hosts[n.host].get("min_free_gb", 0)) for n in mine_all), default=0)
         try:
-            why = m.space_problem(need, mine_all[0].host) if mine_all and need else ""
+            why = m.preflight(need, mine_all[0].host, lock_hash) if mine_all and (need or m.ssh) else ""
         except Exception as e:  # a probe that cannot run fails the machine's jobs, never strands them
-            why = f"could not check the free space on {mine_all[0].host}'s machine: {e!r}"
+            why = f"could not check {mine_all[0].host}'s machine: {e!r}"
         if why:  # fail fast: a build that dies of a full disk half-way reads as a defect of the change
             with cv:
                 for n in mine_all:
@@ -824,7 +910,10 @@ def cmd_run(a) -> int:
                         return
                     n = next((x for x in mine if ready(x)), None)
                     if n is not None:
-                        bad = [d for d in n.deps if nodes[d].status != "pass"]
+                        # an unfetched job's artifacts are on its machine: a job there that
+                        # needs it runs, one that consumes them from elsewhere cannot
+                        bad = [d for d in n.deps if nodes[d].status != "pass"
+                               and not (nodes[d].status == "unfetched" and d not in n.inputs)]
                         if bad:
                             n.status = "skip"
                             n.reason = "needs " + ", ".join(f"{j}@{h} ({nodes[(j, h)].status})" for j, h in bad)
@@ -856,7 +945,7 @@ def cmd_run(a) -> int:
                 cv.notify_all()
 
     def report(n: Node) -> None:
-        tag = {"pass": "pass", "fail": "FAIL", "skip": "skip"}[n.status]
+        tag = {"pass": "pass", "fail": "FAIL", "skip": "skip", "unfetched": "UNFETCHED"}[n.status]
         extra = f"  {n.reason}" if n.reason else ""
         print(f"gate: [{tag}] {n.job}@{n.host} {n.seconds:.0f}s{extra}", flush=True)
 
@@ -864,10 +953,29 @@ def cmd_run(a) -> int:
         if n.status in ("skip", "fail") or n.reason == "resumed":
             report(n)
     threads = [threading.Thread(target=worker, args=(k, m), daemon=True) for k, m in machines.items()]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    live = None
+    remote = sorted({machine_of[k] for k, n in nodes.items()  # machines with work left in this run
+                     if n.status == "pending" and machine_of[k] not in (None, "local")})
+    if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
+        holder_text = " ".join(["run", run_id, *remote])
+        live = on.take_live(holder_text, wait=False)
+        while live is None:  # a by-hand sync holds it for seconds; a run, for the whole run
+            holder = on.live_holder()
+            if holder[:1] == ["run"]:
+                raise GateError(f"run {holder[1]} is using this worktree's checkouts (~/{on.remote_dir()}); "
+                                "wait for it to end")
+            time.sleep(1)
+            live = on.take_live(holder_text, wait=False)
+        os.environ[on.LIVE_ENV] = run_id
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        if live is not None:
+            stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
+            os.close(live)
 
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "nodes": [{"job": n.job, "host": n.host, "status": n.status, "reason": n.reason,
@@ -876,14 +984,17 @@ def cmd_run(a) -> int:
     failed = [n for n in nodes.values() if n.status == "fail"]
     skipped = [n for n in nodes.values() if n.status == "skip"]
     passed = [n for n in nodes.values() if n.status == "pass"]
-    print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped; logs in {run_dir}", flush=True)
-    for n in failed:
-        print(f"gate:   FAIL {n.job}@{n.host}: {n.reason}; log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
+    unfetched = [n for n in nodes.values() if n.status == "unfetched"]
+    print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped"
+          f"{f', {len(unfetched)} unfetched' if unfetched else ''}; logs in {run_dir}", flush=True)
+    for n in failed + unfetched:
+        print(f"gate:   {'FAIL' if n.status == 'fail' else 'UNFETCHED'} {n.job}@{n.host}: {n.reason}; "
+              f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
     if not nodes:
         print("gate: nothing to run for these jobs on these hosts", flush=True)
     if a.post:
         post_statuses(cfg, nodes, hosts, here, head)
-    return 1 if failed or (skipped and a.strict) else 0
+    return 1 if failed or unfetched or (skipped and a.strict) else 0
 
 
 def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], head: str) -> None:
@@ -900,10 +1011,13 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
         if any(n.status == "fail" and n.reason.startswith("could not") for n in mine):
             print(f"gate: not posting {ctx!r}: a host was not reached", flush=True)
             continue
-        bad = sorted({n.job for n in mine if n.status != "pass"})
+        # An unfetched job passed on this commit there; only its artifacts did not come back.
+        bad = sorted({n.job for n in mine if n.status not in ("pass", "unfetched")})
+        lost = sorted({n.job for n in mine if n.status == "unfetched"})
         state = "failure" if bad else "success"
         desc = (f"failed: {', '.join(bad)}" if bad else
-                f"{len(mine)} job(s) passed" if mine else "no premerge jobs on this host")[:140]
+                f"{len(mine)} job(s) passed" if mine else "no premerge jobs on this host")
+        desc = (desc + (f"; artifacts of {', '.join(lost)} not fetched" if lost else ""))[:140]
         r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}",
                             "-f", f"state={state}", "-f", f"context={ctx}", "-f", f"description={desc}",
                             "--silent"], cwd=ROOT, capture_output=True, text=True)
@@ -983,6 +1097,8 @@ def render_workflow(cfg: Config) -> str:
             "        with:",
             "          ref: ${{ github.event.pull_request.head.sha || github.sha }}",
             *cache_steps(),
+            "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
+            "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
             "      - run: tools/bootstrap",
             f"      - run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
             " --run-dir \"$RUNNER_TEMP/gate\"",

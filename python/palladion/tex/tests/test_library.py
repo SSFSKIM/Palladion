@@ -1,0 +1,150 @@
+"""Parts and selections on the typesetting library's own structure (C3 V6 M1, AD9), through
+its tool, as the K3.f library reports it: a script attached to its nucleus, the pieces
+a command adds carrying its range, each character of a text run its own.
+
+Few tests here assert the library's raw tree or item counts: those that do are named
+so in their docstrings."""
+
+from __future__ import annotations
+
+import pytest
+
+from palladion.mobject.typeset import TypesetRequest
+from palladion.tex import BulletedList, MathTex, Tex
+from palladion.theme import RED, WHITE, Color
+
+
+def texts(eq, collection) -> list[str]:
+    src = eq.node.source.encode()
+    return [src[a:b].decode() if (a, b) != (None, None) else "" for a, b in
+            ((g.item.source or (None, None)) for g in collection)]
+
+
+def test_the_tools_structure_keys_every_item_of_the_source(tool) -> None:
+    src = r"\sqrt{x}+y_1"
+    st = tool.structure(TypesetRequest("math", src))
+    keys = st.keys()
+    assert len(set(keys)) == len(keys) == len(st.items) > 0
+    assert all(k[0] <= k[1] <= len(src.encode()) for k in keys if k[0] != 0xFFFFFFFF)
+    inks = [it.ink for it in st.items if it.ink is not None]
+    union = (min(b[0] for b in inks), min(b[1] for b in inks), max(b[2] for b in inks), max(b[3] for b in inks))
+    assert st.ink == pytest.approx(union, abs=1e-6)
+    assert tool.structure(TypesetRequest("math", "{}")).ink == (0.0, 0.0, 0.0, 0.0)  # draws nothing
+
+
+def test_an_equation_reads_the_same_before_and_after_its_glyphs_are_declared(tool) -> None:
+    eq = MathTex(r"\int_0^1 f(x)\,dx", "=", r"\frac{1}{2}")
+    centre, width, top = eq.get_center(), eq.width, eq.get_top()
+    _ = list(eq[0])
+    assert eq.glyphs_declared
+    assert eq.get_center() == pytest.approx(centre, abs=1e-6) and eq.width == pytest.approx(width, abs=1e-6)
+    assert eq.get_top() == pytest.approx(top, abs=1e-6)
+
+
+def test_parts_on_the_library(tool) -> None:
+    """Asserts item counts of the library (stable under its announced change)."""
+    assert [len(p) for p in MathTex("a^2", "+", "b^2")] == [2, 1, 2]
+    # Manim 0.20.1 gives [1, 2] here: TeX ships the bar after the second part's marker.
+    frac = MathTex(r"\frac{a", r"}{b}")
+    assert [texts(frac, p) for p in frac] == [["a", r"\frac{a }{b}"], ["b"]]
+
+
+def test_measured_cases_on_the_library(tool) -> None:
+    # The pinned release: an empty equation has no parts and no size; a bullet is 0.105604
+    # wide and white, whatever the list's colour and size.
+    assert len(MathTex("")) == 0 and MathTex("{{}}").width == 0
+    # A part seam is a token boundary (Manim compiles each of these to parts [1, 1]).
+    for eq in (MathTex(r"\pi", "x", arg_separator=""), Tex(r"$\pi", "x$"), Tex(r"$\pi$", "$x$")):
+        assert [len(p) for p in eq] == [1, 1] and eq.node.source == r"\pi x"
+    quad = MathTex("a", "b", arg_separator=r"\quad")  # the boundary follows the separator
+    assert [len(p) for p in quad] == [1, 1] and quad.node.source == r"a\quad b"
+    assert MathTex(r"\sin", "x", arg_separator="h ").node.source == r"\sinh x"
+    bullet = BulletedList("One", "Two", color=RED, height=2)[0][0]
+    assert bullet.width == pytest.approx(0.105604, abs=1e-5) and bullet.get_fill_color() == Color(WHITE)
+
+
+def test_a_term_is_found_whatever_wraps_it(tool) -> None:
+    for src in ("a x^2 + 1", "ax^2+1", "x^2"):
+        eq = MathTex(src)
+        assert texts(eq, eq.select_term("x^2")) == ["x", "2"], src
+        assert texts(eq, eq.select_term("x")) == ["x"], src
+    frac = MathTex(r"1 + \frac{a}{b}")
+    assert sorted(texts(frac, frac.select_term(r"\frac{a}{b}"))) == sorted(["a", "b", r"\frac{a}{b}"])
+
+
+def test_a_selection_by_tex_means_the_same_term_after_the_source_before_it_is_edited(tool) -> None:
+    def script(source: str):
+        eq = MathTex(source)
+        return eq, eq.get_part_by_tex("x^2")
+
+    eq1, sel1 = script("a + x^2 = 1")
+    eq2, sel2 = script(r"b + \frac{c}{2} + a + x^2 = 1")
+    assert texts(eq1, sel1) == texts(eq2, sel2) == ["x", "2"]
+    assert [g.item.glyph for g in sel1] == [g.item.glyph for g in sel2]
+    assert [g.node.source_range for g in sel1] != [g.node.source_range for g in sel2]  # keys moved; the term did not
+
+
+def test_a_scripted_term_after_a_run_is_a_node(tool) -> None:
+    eq = MathTex("a+x_i^2")
+    assert sorted(texts(eq, eq.select_term("x_i^2"))) == ["2", "i", "x"]
+
+
+def test_pmod_pieces_are_reached_by_tex(tool) -> None:
+    eq = MathTex(r"x \pmod{n}")
+    sel = eq.select_tex(r"\pmod{n}")
+    assert len(sel) == len(eq._structure.items) - 1  # every item but x
+
+
+def test_not_slash_is_reached_by_tex(tool) -> None:
+    eq = MathTex(r"\not= x")
+    assert len(eq.select_tex(r"\not=")) == 2
+
+
+def test_a_word_of_a_text_run_is_selected(tool) -> None:
+    t = Tex("Hello world")
+    assert len(t.select_tex("world")) == 5
+
+
+def test_unknown_items_ligatures_and_extensibles_on_the_library(tool) -> None:
+    """Asserts item counts of the library (as K3.f gives them, measured on its tool)."""
+    two = MathTex(r"x \pmod{a} + y \pmod{b}")  # no node but the root holds both uses
+    unknown = [g for g in two[0] if g.item.source is None]
+    assert len(unknown) == 10 and not any(g is h for h in two.select_tex(r"\pmod{a}") for g in unknown)
+    script = MathTex(r"\mathscr{A}", "+x")  # an unknown item, in the part of the glyph before it
+    assert [len(p) for p in script] == [1, 2] and script[0][0].item.source is None
+    assert list(script.get_part_by_tex(r"\mathscr{A}"))[0] is script[0][0]  # through its part
+    office = Tex("office")  # one item over its three characters: taken only whole
+    assert [texts(office, office.select_tex(s)) for s in ("ffi", "ff")] == [["ffi"], []]
+    arrow = MathTex(r"\overrightarrow{AB}")
+    assert len(arrow[0]) == 42 and len(arrow.select_tex("A")) == 1
+    typst = MathTex("typst:x")  # the source is TeX, whatever it starts with
+    assert "".join(texts(typst, typst.select_tex("typst:x"))) == "typst:x" and len(typst[0]) == 7
+    assert sorted(g.item.source for g in typst[0]) == [(i, i + 1) for i in range(7)]  # each its own byte
+
+
+def test_an_item_with_a_node_and_no_range_on_the_library(tool) -> None:
+    """Asserts item counts of the library (as K3.f gives them, measured on its tool)."""
+    eq = MathTex(r"\newcommand{\ov}[1]{\overline{#1}} a", r"+ b\ov{c}")
+    bar = next(g for g in eq.declare_glyphs() if g.item.rule)  # built by the macro: its node, no range
+    assert bar.item.source is None and bar.item.node is not None
+    # in the part of the glyph before it; a part's glyphs go in TeX's order, the bar above its letter first
+    assert [texts(eq, p) for p in eq] == [["a"], ["+", "b", "", "c"]]
+    assert (bar.node.source_range, bar.node.ordinal) == ((0xFFFFFFFF, 0xFFFFFFFF), 0)
+    assert any(g is bar for g in eq.select_term(eq.node.source))
+    assert not any(g is bar for g in eq.select_tex(eq.node.source))
+    boxed = MathTex(r"\newcommand{\bx}[1]{\boxed{#1}}\bx{x}")
+    frame = next(g for g in boxed.declare_glyphs() if g.item.rule)
+    assert frame.item.source is None
+    assert any(g is frame for g in boxed.select_term(boxed.node.source))
+    assert not any(g is frame for g in boxed.select_tex(boxed.node.source))
+
+
+def test_a_part_that_begins_with_a_script_on_the_library(tool) -> None:
+    # Manim 0.20.1 attaches each script to the empty group between parts: part centres
+    # -0.299, 0.065, 0.370, the ^i after the _W. Here both stack on the nucleus.
+    eq = MathTex("x", "_W", "^i", arg_separator="")
+    assert [len(p) for p in eq] == [1, 1, 1]
+    (x,), (w,), (i,) = (list(p) for p in eq)
+    right = x.get_right()[0]
+    assert all(0 <= g.get_left()[0] - right < 0.1 for g in (w, i))
+    assert max(w.get_left()[0], i.get_left()[0]) < min(w.get_right()[0], i.get_right()[0])

@@ -126,11 +126,16 @@ void recordConsumerErrors(uint32_t n) { run().consumerErrors += n; }
 std::unique_ptr<Device> makeDevice(DeviceOptions o) {
     o.validation = run().validation;
     o.spirvCrossMsl = run().spirvCross;
+    o.copyQueue = o.copyQueue && copyQueueWanted();
     return createDevice(run().backend, o);
+}
+bool copyQueueWanted() {
+    const char* v = std::getenv("PALLADION_COPY_QUEUE");
+    return !v || std::strcmp(v, "0") != 0;
 }
 bool requireCopyQueue() {
     const char* v = std::getenv("PALLADION_REQUIRE_COPY_QUEUE");
-    return v && std::strcmp(v, "1") == 0;
+    return v && std::strcmp(v, "1") == 0 && copyQueueWanted();
 }
 
 void recordGpuTime(const std::string& name, uint64_t ns) { run().gpuNs[name] = ns; }
@@ -348,6 +353,7 @@ bool NegativeDevice::create() {
     o.validation = run().validation;
     o.onError = [this](const char* m) { messages.emplace_back(m); };
     o.spirvCrossMsl = run().spirvCross;
+    o.copyQueue = copyQueueWanted();
     dev = createDevice(run().backend, o);
     return dev != nullptr;
 }
@@ -399,6 +405,7 @@ int main(int argc, char** argv) {
     DeviceOptions o;
     o.validation = r.validation;
     o.spirvCrossMsl = r.spirvCross;
+    o.copyQueue = copyQueueWanted();
     r.dev = createDevice(r.backend, o);
     if (r.dev) {
         const Caps& c = r.dev->caps();

@@ -24,10 +24,12 @@
 //  * Clip-space y: a negative-height viewport, so one set of matrices and one winding serve both backends.
 #include "../common.h"
 #include "palladion/rhi/vulkan/native.h"
+#include "palladion/rhi/vulkan/sync_trace.h"
 
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -37,6 +39,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <random>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -291,6 +294,7 @@ struct VkCPass final : ComputePass {
 
 struct VkEnc final : CommandEncoder {
     VkDev* dev = nullptr;
+    bool labelled = false;  // the open pass is inside its debug label (VkDev::beginPassLabel)
     uint64_t id = 0;      // also its batch (detail::derive)
     uint32_t queue = 0;   // where it runs: 0 main, 1 copy
     bool copyOnly = false;
@@ -363,6 +367,33 @@ public:
         VkPhysicalDeviceVulkan13Features f13;
     } features_{};
     PFN_vkSetDebugUtilsObjectNameEXT setObjectName = nullptr;
+    // Validation's in-pass exemption (RenderPassDesc::raceFreeBuffers): under synchronisation validation a pass that
+    // names resources is recorded inside a debug label of the backend's own namespace, "palladion-rhi/<device
+    // nonce>/<ordinal>/<pass label>" (no user label carries the nonce), unique on the device. `raceFree` keeps the
+    // buffers and image views the pass named under that label (the last kRaceFreeKept passes'), `activeLabel` the
+    // label of the pass open on each command buffer.
+    PFN_vkCmdBeginDebugUtilsLabelEXT beginLabel = nullptr;
+    PFN_vkCmdEndDebugUtilsLabelEXT endLabel = nullptr;
+    static constexpr size_t kRaceFreeKept = 4096;
+    std::mutex raceFreeMutex;
+    std::string labelPrefix;  // "palladion-rhi/<nonce>/"
+    uint64_t passOrdinal = 0;
+    std::map<std::string, std::vector<uint64_t>> raceFree;
+    std::deque<std::string> raceFreeOrder;
+    std::map<VkCommandBuffer, std::string> activeLabel;
+    std::map<std::string, uint32_t> exempted;  // per pass label: reports counted, not errors
+    // Opens a pass's label when it names resources (and validation can use it); whether it did. `bound`: every
+    // texture or view the pass binds or attaches. A named view counts only when every view of its image the pass
+    // binds is named: the layer reports a hazard on the current access's view alone, so an unnamed view of the same
+    // texels could otherwise race under a named one's report.
+    bool beginPassLabel(VkCommandBuffer cmd, const char* label, std::span<Buffer* const> buffers,
+                        std::span<Texture* const> textures, std::span<Texture* const> bound);
+    void endPassLabel(VkCommandBuffer cmd);
+    // Whether a validation report is exempt: a synchronisation hazard reported on a command buffer whose open RHI
+    // pass is the one label of the report, whose prior access lies in that same pass instance (the
+    // prior_debug_region of the layer's extra-properties section), and whose own buffer or image view is one that
+    // pass named. Counted under the pass's label when it is; anything else stays an error.
+    bool exemptReport(const VkDebugUtilsMessengerCallbackDataEXT& data);
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice dev = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memProps{};
@@ -415,6 +446,35 @@ public:
     std::deque<SubmitSerial> outstanding[kQueues];
     SubmitSerial lastSerial = 0;                // guarded by serialMutex once submitted
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
+    // Test-only (vulkan/sync_trace.h): the trace and its mutant; `traced` numbers the dependencies a mutation may
+    // change, `barrierCommands` the vkCmdPipelineBarrier2 commands, `steps` the derivation steps (sync_trace.h), since
+    // the trace was set.
+    // It is set (setSyncTrace) only while nothing records or submits; the completion thread reads it, and reports
+    // only under traceMutex, which setSyncTrace holds.
+    std::atomic<vulkan::SyncTrace*> trace{nullptr};
+    std::mutex traceMutex;
+    uint64_t traced = 0, barrierCommands = 0, steps = 0;
+    void emit(const vulkan::TraceEvent& e) {
+        std::lock_guard lock(traceMutex);
+        vulkan::SyncTrace* t = trace.load();
+        if (t && t->onEvent) t->onEvent(e);
+    }
+    // Numbers one dependency for the trace; whether it is the mutant.
+    bool mutant() {
+        vulkan::SyncTrace* t = trace.load();
+        return t && ++traced == t->mutate;
+    }
+    // Reads queue q's timeline into v (reported to the trace, as validation counts the read as a host wait).
+    VkResult counter(uint32_t q, uint64_t& v) {
+        const VkResult r = vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v);
+        if (r == VK_SUCCESS && trace.load()) {
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Query;
+            e.queue = q, e.serial = v;
+            emit(e);
+        }
+        return r;
+    }
     uint64_t batchIds = 0;  // encoders and upload batches (detail::derive)
     struct Batch {
         uint64_t id;
@@ -482,8 +542,9 @@ public:
     static VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
                                                     VkDebugUtilsMessageTypeFlagsEXT,
                                                     const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
-        if (sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
-            static_cast<VkDev*>(user)->errors.report("vulkan validation: %s", data->pMessage);
+        auto* self = static_cast<VkDev*>(user);
+        if ((sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) && !self->exemptReport(*data))
+            self->errors.report("vulkan validation: %s", data->pMessage);
         return VK_FALSE;
     }
 
@@ -644,13 +705,13 @@ public:
     bool mainCompleted(SubmitSerial s) {
         if (s <= completedSerial.load()) return true;
         uint64_t v = 0;
-        return vkGetSemaphoreCounterValue(dev, queues[0].timeline, &v) == VK_SUCCESS && s <= v;
+        return counter(0, v) == VK_SUCCESS && s <= v;
     }
     // The serial through which every submission has completed.
     SubmitSerial refreshCompleted() {
         uint64_t v[kQueues] = {};
         for (uint32_t q = 0; q < kQueues; ++q)
-            if (queues[q].timeline) vkGetSemaphoreCounterValue(dev, queues[q].timeline, &v[q]);
+            if (queues[q].timeline) counter(q, v[q]);
         std::lock_guard lock(serialMutex);
         SubmitSerial through = lastSerial;
         for (uint32_t q = 0; q < kQueues; ++q) {
@@ -658,6 +719,12 @@ public:
             if (!outstanding[q].empty()) through = std::min(through, outstanding[q].front() - 1);
         }
         SubmitSerial c = completedSerial.load();
+        if (through > c && trace.load()) {  // reported before the derivation can read it
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Observe;
+            e.serial = through;
+            emit(e);
+        }
         while (c < through && !completedSerial.compare_exchange_weak(c, through)) {}
         return std::max(c, through);
     }
@@ -798,7 +865,16 @@ bool VkDev::init(const DeviceOptions& opt) {
     if (opt.validation && !haveValidation)
         std::fprintf(stderr, "[rhi][vulkan] validation requested, but VK_LAYER_KHRONOS_validation is not found\n");
     std::vector<const char*> ilayers, iext;
-    if (validation) ilayers.push_back("VK_LAYER_KHRONOS_validation");
+    if (validation) {
+        ilayers.push_back("VK_LAYER_KHRONOS_validation");
+        // The layer's own extension, which carries its settings (below).
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, nullptr);
+        std::vector<VkExtensionProperties> lexts(n);
+        vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &n, lexts.data());
+        for (auto& x : lexts)
+            if (std::strcmp(x.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0)
+                iext.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+    }
     const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     VkInstanceCreateFlags iflags = 0;
@@ -816,12 +892,30 @@ bool VkDev::init(const DeviceOptions& opt) {
     VkValidationFeaturesEXT vf{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
     vf.enabledValidationFeatureCount = 1;
     vf.pEnabledValidationFeatures = enables;
+    // Synchronisation validation ignores what shaders access through descriptors (since layer 1.3.290) unless its
+    // shader-access heuristic is on, which takes a descriptor's whole range as accessed by every shader that uses it
+    // (K2.e; C1's ruling: on wherever synchronisation validation is).
+    // Its message properties name the prior access's debug region, which the in-pass exemption reads (exemptReport).
+    // And the layer's limit of ten reports per message id is off: exempt reports would use up the reports a real
+    // hazard of the same id needs, before the callback sees it (the error sink limits what it prints). Should
+    // configuration turn it back on, the report that says so is never exempt (exemptReport).
+    const VkBool32 on = VK_TRUE, off = VK_FALSE;
+    const VkLayerSettingEXT settings[] = {
+        {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        {"VK_LAYER_KHRONOS_validation", "syncval_message_extra_properties", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+        {"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off}};
+    VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
+    ls.settingCount = 3;
+    ls.pSettings = settings;
     VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
     mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
     mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
     mi.pfnUserCallback = onMessage;
     mi.pUserData = this;
-    if (validation) vf.pNext = debugUtils ? &mi : nullptr;
+    if (validation) {
+        vf.pNext = &ls;
+        ls.pNext = debugUtils ? &mi : nullptr;
+    }
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.flags = iflags;
     ici.pApplicationInfo = &app;
@@ -840,6 +934,17 @@ bool VkDev::init(const DeviceOptions& opt) {
         if (create) create(instance, &mi, nullptr, &messenger);
         setObjectName = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(
             vkGetInstanceProcAddr(instance, "vkSetDebugUtilsObjectNameEXT"));
+        if (validation && messenger) {
+            beginLabel = reinterpret_cast<PFN_vkCmdBeginDebugUtilsLabelEXT>(
+                vkGetInstanceProcAddr(instance, "vkCmdBeginDebugUtilsLabelEXT"));
+            endLabel = reinterpret_cast<PFN_vkCmdEndDebugUtilsLabelEXT>(
+                vkGetInstanceProcAddr(instance, "vkCmdEndDebugUtilsLabelEXT"));
+            if (!beginLabel || !endLabel) beginLabel = nullptr, endLabel = nullptr;
+            std::random_device rd;
+            char nonce[17];
+            std::snprintf(nonce, sizeof nonce, "%08x%08x", rd(), rd());
+            labelPrefix = std::string("palladion-rhi/") + nonce + "/";
+        }
     }
 
     vkEnumeratePhysicalDevices(instance, &n, nullptr);
@@ -1173,8 +1278,100 @@ bool VkDev::checkManifest(const VkPhysicalDeviceProperties& props, const VkPhysi
     return ok;
 }
 
+bool VkDev::beginPassLabel(VkCommandBuffer cmd, const char* label, std::span<Buffer* const> buffers,
+                           std::span<Texture* const> textures, std::span<Texture* const> bound) {
+    if (!beginLabel || (buffers.empty() && textures.empty())) return false;
+    std::vector<uint64_t> handles;
+    for (Buffer* b : buffers) handles.push_back(uint64_t(static_cast<VkBuf*>(b)->buffer));
+    for (Texture* t : textures) {  // the view it binds, unless the pass binds another view of its image unnamed
+        const bool alone = std::none_of(bound.begin(), bound.end(), [&](Texture* b) {
+            return rootOf(b) == rootOf(t) && std::find(textures.begin(), textures.end(), b) == textures.end();
+        });
+        if (alone) handles.push_back(uint64_t(static_cast<VkTex*>(t)->view));
+    }
+    std::string name, pass = label ? label : "";
+    // The layer joins nested regions with "::" and gives its properties a line each.
+    for (char& c : pass) c = c == ':' ? '.' : c == '\n' || c == '\r' ? ' ' : c;
+    {
+        std::lock_guard lock(raceFreeMutex);
+        name = labelPrefix + std::to_string(++passOrdinal) + "/" + pass;
+        raceFree[name] = std::move(handles);
+        raceFreeOrder.push_back(name);
+        if (raceFreeOrder.size() > kRaceFreeKept) {
+            raceFree.erase(raceFreeOrder.front());
+            raceFreeOrder.pop_front();
+        }
+        activeLabel[cmd] = name;
+    }
+    VkDebugUtilsLabelEXT l{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
+    l.pLabelName = name.c_str();
+    beginLabel(cmd, &l);
+    return true;
+}
+
+void VkDev::endPassLabel(VkCommandBuffer cmd) {
+    endLabel(cmd);
+    std::lock_guard lock(raceFreeMutex);
+    activeLabel.erase(cmd);
+}
+
+bool VkDev::exemptReport(const VkDebugUtilsMessengerCallbackDataEXT& data) {
+    if (!beginLabel || !data.pMessage || !data.pMessageIdName ||
+        std::string_view(data.pMessageIdName).rfind("SYNC-HAZARD-", 0) != 0)
+        return false;
+    // The layer's last report of an id under its message limit, which configuration (the environment, a settings
+    // file) can turn back on over ours: an error, so a run whose later reports were dropped cannot look clean.
+    if (std::string_view(data.pMessage).find("duplicate_message_limit") != std::string_view::npos) return false;
+    // The report's own label: exactly one, the backend's (no other label nests inside an RHI pass).
+    if (data.cmdBufLabelCount != 1 || !data.pCmdBufLabels[0].pLabelName) return false;
+    const std::string current = data.pCmdBufLabels[0].pLabelName;
+    if (current.rfind(labelPrefix, 0) != 0) return false;
+    // The prior access's region: the one prior_debug_region line of the last extra-properties section, which the
+    // layer appends after everything a caller's names can put in the message.
+    static constexpr std::string_view kSection = "\n[Extra properties]\n", kKey = "prior_debug_region = ";
+    const std::string_view m = data.pMessage;
+    const size_t section = m.rfind(kSection);
+    if (section == std::string_view::npos) return false;
+    std::string_view prior;
+    int priors = 0;
+    for (size_t at = section + kSection.size(); at < m.size();) {
+        const size_t end = std::min(m.find('\n', at), m.size());
+        const std::string_view line = m.substr(at, end - at);
+        if (line.rfind(kKey, 0) == 0) prior = line.substr(kKey.size()), ++priors;
+        at = end + 1;
+    }
+    if (priors != 1 || prior != current) return false;
+    // The report's command buffer, and its own resource: an image view when it has one (a descriptor's), else its one
+    // buffer or image.
+    uint64_t cmd = 0, view = 0, other = 0;
+    int cmds = 0, views = 0, others = 0;
+    for (uint32_t i = 0; i < data.objectCount; ++i) {
+        const VkDebugUtilsObjectNameInfoEXT& o = data.pObjects[i];
+        if (o.objectType == VK_OBJECT_TYPE_COMMAND_BUFFER) cmd = o.objectHandle, ++cmds;
+        if (o.objectType == VK_OBJECT_TYPE_IMAGE_VIEW) view = o.objectHandle, ++views;
+        if (o.objectType == VK_OBJECT_TYPE_BUFFER || o.objectType == VK_OBJECT_TYPE_IMAGE)
+            other = o.objectHandle, ++others;
+    }
+    const uint64_t object = views ? (views == 1 ? view : 0) : (others == 1 ? other : 0);
+    if (cmds != 1 || !object) return false;
+    std::lock_guard lock(raceFreeMutex);
+    auto active = activeLabel.find(reinterpret_cast<VkCommandBuffer>(cmd));
+    auto it = raceFree.find(current);
+    if (active == activeLabel.end() || active->second != current || it == raceFree.end() ||
+        std::find(it->second.begin(), it->second.end(), object) == it->second.end())
+        return false;
+    ++exempted[current.substr(current.find('/', labelPrefix.size()) + 1)];
+    return true;
+}
+
 VkDev::~VkDev() {
     if (dev) vkDeviceWaitIdle(dev);
+    if (!exempted.empty()) {
+        std::string counts;
+        for (auto& [label, n] : exempted) counts += (counts.empty() ? "" : ", ") + label + " " + std::to_string(n);
+        std::fprintf(stderr, "[rhi][vulkan] in-pass validation reports on resources the pass named race-free, counted "
+                             "and not errors: %s\n", counts.c_str());
+    }
     {
         std::lock_guard lock(notifyMutex);
         stopping = true;
@@ -1928,7 +2125,52 @@ VkImageMemoryBarrier2 VkDev::imageBarrier(const Transition& t) const {
     return b;
 }
 
+namespace {
+// Test-only (sync_trace.h): the accesses some stage of `stages` performs.
+VkAccessFlags2 accessesOf(VkPipelineStageFlags2 stages) {
+    if (stages & VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT) return ~VkAccessFlags2(0);
+    VkAccessFlags2 a = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT)
+        a |= VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
+    if (stages & (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT))
+        a |= VK_ACCESS_2_UNIFORM_READ_BIT | VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+             VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    if (stages & (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT))
+        a |= VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+        a |= VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_COPY_BIT) a |= VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_CLEAR_BIT) a |= VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    if (stages & VK_PIPELINE_STAGE_2_HOST_BIT) a |= VK_ACCESS_2_HOST_READ_BIT | VK_ACCESS_2_HOST_WRITE_BIT;
+    return a;
+}
+uint64_t withoutBit(uint64_t mask, int bit) {
+    for (uint64_t m = mask; m; m &= m - 1)
+        if (bit-- == 0) return mask & ~(m & ~(m - 1));
+    return mask;
+}
+// The mutant's change to one barrier entry: dropped (no stages, no access), or one bit fewer; a stage mask that loses
+// its last bit drops that side, and accesses no remaining stage performs go with it.
+template <class B>
+void mutate(B& b, const vulkan::SyncTrace& t) {
+    using M = vulkan::SyncTrace::Mask;
+    if (t.bit < 0) {
+        b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
+        b.srcAccessMask = b.dstAccessMask = 0;
+        return;
+    }
+    if (t.mask == M::SrcStages) b.srcStageMask = withoutBit(b.srcStageMask, t.bit);
+    if (t.mask == M::SrcAccess) b.srcAccessMask = withoutBit(b.srcAccessMask, t.bit);
+    if (t.mask == M::DstStages) b.dstStageMask = withoutBit(b.dstStageMask, t.bit);
+    if (t.mask == M::DstAccess) b.dstAccessMask = withoutBit(b.dstAccessMask, t.bit);
+    b.srcAccessMask &= b.srcStageMask ? accessesOf(b.srcStageMask) : 0;
+    b.dstAccessMask &= b.dstStageMask ? accessesOf(b.dstStageMask) : 0;
+}
+}  // namespace
+
 void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImageMemoryBarrier2> extraImages) {
+    const uint64_t step = trace.load() ? ++steps : 0;  // test-only: counted whether or not a barrier is recorded
     if (!d.barrier() && extraImages.empty()) return;
     const bool drop = sync == SyncMode::DropBarriers;
     std::vector<VkMemoryBarrier2> memory;
@@ -1950,6 +2192,43 @@ void VkDev::record(VkCommandBuffer cmd, const Derived& d, std::span<const VkImag
     for (const Transition& t : d.transitions) images.push_back(imageBarrier(t));
     images.insert(images.end(), extraImages.begin(), extraImages.end());
     k.layoutTransitions = images.size();  // each a full barrier on its queue: counted in layoutBarriers
+    if (vulkan::SyncTrace* t = trace.load(); t && (!memory.empty() || !images.empty())) {
+        // Test-only: each entry reported as recorded, the mutant changed first (a dropped memory barrier is left out).
+        auto masks = [](const auto& b) {
+            return std::array<uint64_t, 4>{b.srcStageMask, b.srcAccessMask, b.dstStageMask, b.dstAccessMask};
+        };
+        const uint64_t command = ++barrierCommands;
+        auto report = [&](const auto& b, const std::array<uint64_t, 4>& derived, uint64_t index, bool mutated,
+                          VkImage image, bool discard) {
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Barrier;
+            e.cmd = cmd, e.command = command, e.index = index, e.step = step, e.mutated = mutated;
+            e.srcStages = b.srcStageMask, e.srcAccess = b.srcAccessMask;
+            e.dstStages = b.dstStageMask, e.dstAccess = b.dstAccessMask;
+            e.derivedSrcStages = derived[0], e.derivedSrcAccess = derived[1];
+            e.derivedDstStages = derived[2], e.derivedDstAccess = derived[3];
+            e.image = image, e.discard = discard;
+            emit(e);
+        };
+        for (auto it = memory.begin(); it != memory.end();) {
+            const bool host = it->dstStageMask == VK_PIPELINE_STAGE_2_HOST_BIT;
+            const uint64_t index = host ? 0 : traced + 1;
+            const bool m = !host && mutant();
+            const auto derived = masks(*it);
+            if (m) mutate(*it, *t), t->applied = masks(*it) != derived;
+            report(*it, derived, index, m, VK_NULL_HANDLE, false);
+            if (m && t->bit < 0) it = memory.erase(it);
+            else ++it;
+        }
+        for (VkImageMemoryBarrier2& b : images) {
+            const uint64_t index = traced + 1;
+            const bool m = mutant();
+            const auto derived = masks(b);
+            if (m) mutate(b, *t), t->applied = masks(b) != derived;
+            report(b, derived, index, m, b.image, b.oldLayout == VK_IMAGE_LAYOUT_UNDEFINED);
+        }
+        if (memory.empty() && images.empty()) return;
+    }
     if (memory.empty() && images.empty()) return;
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     di.memoryBarrierCount = uint32_t(memory.size());
@@ -2019,6 +2298,14 @@ bool VkDev::recordUploads(CmdPool& pool) {
             Derived intra;
             intra.add(oracle() ? Dependency{kUseCopy, kAccTransferWrite, kUseCopy, kAccTransferWrite} : u.after);
             record(cmd, intra);
+        } else if (!oracle()) {
+            record(cmd, {});  // a derivation step all the same (the trace's numbering)
+        }
+        if (trace.load()) {
+            vulkan::TraceEvent e;
+            e.kind = vulkan::TraceEvent::Boundary;
+            e.cmd = cmd, e.upload = true, e.buffer = u.buffer, e.image = u.image;
+            emit(e);
         }
         if (u.buffer) {
             const VkBufferCopy r{u.stagingOffset, u.offset, u.size};
@@ -2091,13 +2378,26 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
     }
     VkSemaphoreSubmitInfo waitInfo[kQueues];
     uint32_t nWaits = 0;
+    std::vector<vulkan::TraceEvent::Wait> traceWaits;
     if (sync != SyncMode::DropQueueWaits)
         for (uint32_t p = 0; p < kQueues; ++p)
             if (p != q && value[p]) {
+                VkPipelineStageFlags2 at = vkStages(stages[p]);
+                if (vulkan::SyncTrace* t = trace.load()) {  // test-only: the mutant dropped, or one stage fewer
+                    const uint64_t index = traced + 1;
+                    const bool m = mutant();
+                    const VkPipelineStageFlags2 derived = at;
+                    if (m) {
+                        at = t->bit < 0 ? 0 : withoutBit(at, t->bit);  // none left: dropped
+                        t->applied = at != derived;
+                    }
+                    traceWaits.push_back({p, value[p], at, index, m, derived});
+                    if (!at) continue;
+                }
                 waitInfo[nWaits] = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
                 waitInfo[nWaits].semaphore = queues[p].timeline;
                 waitInfo[nWaits].value = value[p];
-                waitInfo[nWaits].stageMask = vkStages(stages[p]);
+                waitInfo[nWaits].stageMask = at;
                 ++nWaits;
             }
     SubmitSerial serial;
@@ -2105,6 +2405,14 @@ SubmitSerial VkDev::submitBatch(uint32_t q, std::span<const VkCommandBuffer> cmd
         std::lock_guard lock(serialMutex);
         serial = ++lastSerial;
         outstanding[q].push_back(serial);
+    }
+    if (trace.load()) {
+        vulkan::TraceEvent e;
+        e.kind = vulkan::TraceEvent::Submit;
+        e.queue = q, e.serial = serial;
+        e.cmds.assign(cmds.begin(), cmds.end());
+        e.waits = std::move(traceWaits);
+        emit(e);
     }
     VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     signal.semaphore = queues[q].timeline;
@@ -2134,6 +2442,7 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     if (e->rules.active()) {
         errors.report("submit with pass '%s' still open", e->rules.label());
         if (e->rendering) vkCmdEndRendering(e->cmd);
+        if (e->labelled) endPassLabel(e->cmd), e->labelled = false;
         e->rendering = false;
         e->np.open = false;
         e->rules.end();
@@ -2143,12 +2452,13 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         fullBarrier(e->cmd, kAllStages, kAllAccess, kAllStages | VK_PIPELINE_STAGE_2_HOST_BIT,
                     kAllAccess | VK_ACCESS_2_HOST_READ_BIT);
         tally([](SyncCounters& k) { ++k.barriers, ++k.fullBarriers; });
-    } else if (const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, 0, {}); d.srcStages) {
+    } else {
         // What it wrote into host-readable buffers is visible to mapRead once it completed.
         Derived host;
-        host.add(d);
-        record(e->cmd, host);
-        tally([](SyncCounters& k) { ++k.hostBarriers; });
+        const Dependency d = consume(e->hostWrites, kUseHost, kAccHostRead, false, 0, {});
+        if (d.srcStages) host.add(d);
+        record(e->cmd, host);  // a derivation step even when empty (the trace's numbering)
+        if (d.srcStages) tally([](SyncCounters& k) { ++k.hostBarriers; });
     }
     VK_CHECK(vkEndCommandBuffer(e->cmd));
 
@@ -2206,7 +2516,7 @@ void VkDev::collect() {
         QueueCtx& qc = queues[q];
         if (!qc.timeline) continue;
         uint64_t v = 0;
-        vkGetSemaphoreCounterValue(dev, qc.timeline, &v);
+        counter(q, v);
         while (!qc.pending.empty() && qc.pending.front().serial <= v) {
             Pending& p = qc.pending.front();
             if (!p.queries.empty()) {
@@ -2263,6 +2573,12 @@ bool VkEnc::barrier(const char* what) {
     uses.clear();
     mergeWaits(waits, derived.waits);
     dev->record(cmd, derived);
+    if (dev->trace.load()) {
+        vulkan::TraceEvent e;
+        e.kind = vulkan::TraceEvent::Boundary;
+        e.cmd = cmd;
+        dev->emit(e);
+    }
     return true;
 }
 
@@ -2320,6 +2636,18 @@ void VkEnc::oracleBarrier(const char* what) {
     ++dev->counters.fullBarriers;
     dev->counters.layoutTransitions += images.size();
 }
+
+namespace {
+// Every texture or view the groups bind (the in-pass exemption's, VkDev::beginPassLabel).
+std::vector<Texture*> boundTextures(std::span<BindGroup* const> groups) {
+    std::vector<Texture*> out;
+    for (BindGroup* g : groups)
+        if (g)
+            for (const GroupResource& r : static_cast<const GroupBase*>(g)->resources)
+                if (r.texture) out.push_back(r.texture);
+    return out;
+}
+}  // namespace
 
 RenderPass* VkEnc::beginRenderPass(const RenderPassDesc& d) {
     if (!outsidePass("beginRenderPass") || !passAllowed("beginRenderPass")) return nullptr;
@@ -2381,6 +2709,12 @@ RenderPass* VkEnc::beginRenderPass(const RenderPassDesc& d) {
     ri.colorAttachmentCount = uint32_t(std::min<size_t>(d.color.size(), 8));
     ri.pColorAttachments = colors;
     ri.pDepthAttachment = d.depth.texture ? &depth : nullptr;
+    if (!d.raceFreeBuffers.empty() || !d.raceFreeTextures.empty()) {
+        std::vector<Texture*> bound = boundTextures(d.bindGroups);
+        for (const ColorAttachment& c : d.color) bound.push_back(c.texture), bound.push_back(c.resolveTarget);
+        bound.push_back(d.depth.texture);
+        labelled = dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures, bound);
+    }
     vkCmdBeginRendering(cmd, &ri);
     rendering = true;
     rp.pipe = nullptr;
@@ -2406,6 +2740,9 @@ ComputePass* VkEnc::beginComputePass(const ComputePassDesc& d) {
     }
     markTablesSynced(d.bindGroups, kStageCompute);
     cp.pipe = nullptr;
+    if (!d.raceFreeBuffers.empty() || !d.raceFreeTextures.empty())
+        labelled =
+            dev->beginPassLabel(cmd, d.label, d.raceFreeBuffers, d.raceFreeTextures, boundTextures(d.bindGroups));
     return &cp;
 }
 
@@ -2601,6 +2938,7 @@ void VkRPass::end() {
         return;
     }
     vkCmdEndRendering(enc->cmd);
+    if (enc->labelled) enc->dev->endPassLabel(enc->cmd), enc->labelled = false;
     enc->rendering = false;
     enc->rules.end();
 }
@@ -2624,7 +2962,10 @@ void VkCPass::dispatch(uint32_t x, uint32_t y, uint32_t z) {
     if (!enc->rules.dispatch(enc->errors())) return;
     vkCmdDispatch(enc->cmd, x, y, z);
 }
-void VkCPass::end() { enc->rules.end(); }
+void VkCPass::end() {
+    if (enc->labelled) enc->dev->endPassLabel(enc->cmd), enc->labelled = false;
+    enc->rules.end();
+}
 
 }  // namespace
 
@@ -2651,6 +2992,24 @@ uint32_t queueFamily(Device& d) { return static_cast<VkDev&>(d).queues[0].family
 VkPipelineCache pipelineCache(Device& d) { return static_cast<VkDev&>(d).pipelineCache; }
 
 VkImage image(Texture* t) { return static_cast<VkTex*>(t)->image; }
+void setSyncTrace(Device& d, SyncTrace* t) {
+    auto& x = static_cast<VkDev&>(d);
+    std::lock_guard lock(x.traceMutex);
+    x.trace = t;
+    x.traced = x.barrierCommands = x.steps = 0;
+}
+std::vector<VkCommandBuffer> openPassLabels(Device& d) {
+    auto& x = static_cast<VkDev&>(d);
+    std::lock_guard lock(x.raceFreeMutex);
+    std::vector<VkCommandBuffer> out;
+    for (auto& [cmd, label] : x.activeLabel) out.push_back(cmd);
+    return out;
+}
+std::map<std::string, uint32_t> exemptedReports(Device& d) {
+    auto& x = static_cast<VkDev&>(d);
+    std::lock_guard lock(x.raceFreeMutex);
+    return x.exempted;
+}
 VkImageView imageView(Texture* t) { return static_cast<VkTex*>(t)->view; }
 VkImageSubresourceRange subresources(Texture* t) {
     auto* x = static_cast<VkTex*>(t);
