@@ -33,9 +33,17 @@
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
 //
-// Answers are cached by (node, range); place() clears them, and a trial origin keeps
-// its own. Not thread-safe: one
-// stage pass asks it.
+// Limits of the enclosure (accepted at the edge of f64 and f32): a function curve whose
+// expression loses precision near 2^53 is sampled here coarser than playback may draw it,
+// so what only finer chords show is missed; a trim on a segment with coordinates from
+// 2^54 on is subdivided in f64 outside the segment's hull; and the snapshot's narrowing
+// to f32 is not enclosed: at any magnitude a drawn coordinate may lie up to one f32 ulp
+// of it outside the f64 enclosure (near 1, a translation of 1 + 3 * 2^-25 is drawn at
+// 1 + 2^-23), which grows with the coordinate and passes a frame unit near 2^25.
+//
+// Answers are cached by (node, range); place() forgets those of the nodes the placed
+// one may change, and a trial origin keeps its own. Not thread-safe: one stage pass
+// asks it.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -101,6 +109,14 @@ struct RangeWork {
   std::uint64_t memo_calls = 0;
   /// Read-free clips' ends computed here, without the scene evaluator.
   std::uint64_t own_ends = 0;
+  /// Clip boundaries a range was cut at, summed over every cut (a property's pieces,
+  /// presence's): what lies inside the range asked, not the track's whole length.
+  std::uint64_t boundaries = 0;
+  /// Whole evaluated frames held now (a trimmed path's points are kept per node): 0 or 1.
+  std::uint64_t frames_held = 0;
+  /// Packages packed with place()'s rows: once per scene evaluator made after a
+  /// place(), none while no value at an instant is needed.
+  std::uint64_t repacks = 0;
 };
 
 /// A layout travel the stage writes after creation (LayoutTravel's fields): over
@@ -148,9 +164,12 @@ class RangeEvaluator {
   /// whether a node, its fill and its stroke may draw. A function curve of its parameter
   /// alone counts by chords sampled here, inflated by both sampling tolerances. A box is
   /// inflated by half the stroke's width (in frame units), the proxy for what a stroke
-  /// covers. Named limit: the snapshot draws Miter joins at limit 4, so a sharp
-  /// corner's tip can reach past half the width (up to 4 times it), as can an arrow's
-  /// tip; the caller's clearance margin stands in front of them.
+  /// covers. Named limits, which the caller's clearance margin stands in front of,
+  /// sized from the path's style (Path2D join, cap, miter_limit): a Miter join's tip
+  /// reaches up to miter_limit half widths from its corner (the authored limit, which
+  /// the snapshot copies: 4 by default, 10 in Manim's theme); a Square cap's corner up
+  /// to sqrt(2) half widths along an axis (at 45 degrees); Round and Bevel joins and
+  /// Butt and Round caps stay within the half width.
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                                      ir::Diagnostics& diagnostics) const;
 
@@ -169,6 +188,8 @@ class RangeEvaluator {
   /// already has a pose (in the package or the batch), a travel whose frames are out of
   /// order, that overlaps another of the node's or whose rate reads; a Glyph's
   /// placement is its item's and is refused.
+  /// Answers of nodes the placed node's origin cannot change stay cached; the rows are
+  /// packed only when a value at an instant is next needed (RangeWork::repacks).
   bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics,
              std::span<const PlacedTravel> travels = {});
 

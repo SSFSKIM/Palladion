@@ -19,6 +19,7 @@
 #include <sstream>
 
 #include "palladion/eval/captures.h"
+#include "palladion/eval/morph_bake.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
@@ -1667,9 +1668,19 @@ void same_answers(const RangeEvaluator& x, const RangeEvaluator& y, std::uint32_
       if (fx) {
         ASSERT_EQ(fx->size(), fy->size()) << at;
         for (std::size_t k = 0; k < fx->size(); ++k) {
+          EXPECT_EQ((*fx)[k].node, (*fy)[k].node) << at;
           EXPECT_EQ((*fx)[k].min, (*fy)[k].min) << at;
           EXPECT_EQ((*fx)[k].max, (*fy)[k].max) << at;
+          EXPECT_EQ((*fx)[k].may_jump, (*fy)[k].may_jump) << at;
         }
+      }
+      const auto vx = x.visible(n, t0, t1, dx), vy = y.visible(n, t0, t1, dy);
+      ASSERT_EQ(bool(vx), bool(vy)) << at;
+      if (vx) {
+        EXPECT_EQ(vx->may, vy->may) << at;
+        EXPECT_EQ(vx->always, vy->always) << at;
+        EXPECT_EQ(vx->may_jump, vy->may_jump) << at;
+        EXPECT_EQ(vx->may_be_nan, vy->may_be_nan) << at;
       }
     }
 }
@@ -1727,6 +1738,100 @@ TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
   same_answers(*p.r, *b.r, count, spans, "after refused batches");
   // And the scene evaluator's own values agree: c's held end is a's world x at frame 4.
   EXPECT_EQ(b.e->evaluate(20 * f).nodes[3][P::Translation][0], 6);
+}
+
+/// a and b, squares the layout stage places in turn; under a, a trimmed path; `live`
+/// follows a's world x; `once` captures a's box when its clip starts at frame 5; `cut`
+/// trims itself by a's world x (points from the evaluator); `seen` shows by b's world x;
+/// `apart` reads nothing placed. 7 nodes and the root.
+std::uint32_t forget_scene(Package& s, std::uint32_t& b) {
+  const auto a = s.path(0, unit_square());
+  const auto under = s.path(a, every_verb());
+  s.base(under, P::TrimEnd, constant({0.5}));
+  const auto live = s.group();
+  s.base(live, P::Translation, expr({(read(s, a, C::World, 12) * 0.5).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto once = s.path(0, unit_square());
+  const auto cut = s.path(0, every_verb());
+  s.base(cut, P::TrimEnd, expr({(read(s, a, C::World, 12) * 0.05 + 0.3).id}));
+  b = s.path(0, unit_square());
+  const auto seen = s.path(0, unit_square());
+  s.base(seen, P::Visible, expr({lt(s.b.constant(-3.5), read(s, b, C::World, 12)).id}));
+  const auto apart = s.path(0, unit_square());
+  const auto lead = s.frames(5), iv = s.frames(10), rest = s.frames(15);
+  s.t().root = s.seq({lead, iv, rest});
+  progress(s, once, P::Translation, iv, {captured(s, a, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  s.tween(apart, P::Translation, iv, constant({0, 0, 0}), constant({4, 1, 0}));
+  return a;
+}
+
+TEST(RangeEvaluator, PlacingKeepsOnlyAnswersThePlacedNodeCannotChange) {
+  // place() forgets the answers of what reaches the placed node and keeps the rest: with
+  // every answer cached before each place(), the answers after it are bit for bit those
+  // of a fresh evaluator on the package with the rows baked, for every node (a live
+  // read of a's world, a value taken once from a's box, a trimmed path under a and one
+  // trimmed by a's place, a presence read from b's place, a node that reads neither).
+  Package plain, zero, one, two;
+  std::uint32_t b = 0;
+  const auto a = forget_scene(plain, b);
+  for (Package* s : {&zero, &one, &two}) forget_scene(*s, b);
+  const auto a_rows = travels({{a, 13, 22, 18, 2, 2, 8, 4}}, poses({{a, 0, 5, 0}, {a, 3, 6, 1}, {a, 12, 2, 2}}));
+  const auto b_rows = [&](ir::PackageBuild& pb) {
+    travels({{b, 5, 10, 10, -3, 1, -4, 2}}, poses({{b, 0, -3, 1}}))(pb);
+  };
+  Subject p(plain), fresh0(zero), fresh1(one, a_rows), fresh2(two, [&](ir::PackageBuild& pb) {
+    a_rows(pb);
+    b_rows(pb);
+  });
+  ASSERT_TRUE(p.ok() && fresh0.ok() && fresh1.ok() && fresh2.ok());
+  const std::int64_t f = plain.frame;
+  const std::uint32_t count = 8;
+  const auto spans = {std::pair{0 * f, 5 * f}, std::pair{4 * f, 6 * f}, std::pair{5 * f, 15 * f},
+                      std::pair{11 * f, 13 * f}, std::pair{15 * f, 30 * f}, std::pair{0 * f, 30 * f},
+                      std::pair{6 * f, 6 * f + 1}};
+  same_answers(*p.r, *fresh0.r, count, spans, "before placing");  // every answer cached
+  ir::Diagnostics d;
+  const PlacedPose a_poses[3] = {{0, {5, 0}}, {3, {6, 1}}, {12, {2, 2}}};
+  const PlacedTravel a_travel[1] = {{13, 22, 18, {2, 2}, {8, 4}}};
+  ASSERT_TRUE(p.r->place(a, a_poses, d, a_travel)) << messages(d);
+  same_answers(*p.r, *fresh1.r, count, spans, "a placed");
+  const PlacedPose b_poses[1] = {{0, {-3, 1}}};
+  const PlacedTravel b_travel[1] = {{5, 10, 10, {-3, 1}, {-4, 2}}};
+  ASSERT_TRUE(p.r->place(b, b_poses, d, b_travel)) << messages(d);
+  same_answers(*p.r, *fresh2.r, count, spans, "b placed");
+  EXPECT_GE(p.r->work().repacks, 1u) << "the trimmed paths' points need the scene";
+}
+
+TEST(RangeEvaluator, PlacingPacksOnlyWhenAValueAtAnInstantIsNeeded) {
+  // Boxes and presence of plain squares need no point value: three place() calls pack
+  // nothing. A trimmed path's box needs the evaluator's frame: one pack, then none
+  // until the scene is needed after the next place().
+  Package s;
+  const auto a = s.path(0, unit_square()), c = s.path(0, unit_square());
+  const auto cut = s.path(0, every_verb());
+  s.base(cut, P::TrimEnd, constant({0.5}));
+  s.t().root = s.frames(20);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  for (std::int64_t k = 0; k < 3; ++k) {
+    const PlacedPose pose[1] = {{k, {double(k), 0}}};
+    ASSERT_TRUE(x.r->place(a, pose, d)) << messages(d);
+    ASSERT_TRUE(x.r->box(c, 0, 20 * f, d) && x.r->box(a, 0, 20 * f, d) && x.r->visible(a, 0, 20 * f, d))
+        << messages(d);
+  }
+  EXPECT_EQ(x.r->work().repacks, 0u);
+  ASSERT_TRUE(x.r->box(cut, 0, f, d)) << messages(d);
+  ASSERT_TRUE(x.r->box(cut, f, 2 * f, d)) << messages(d);
+  EXPECT_EQ(x.r->work().repacks, 1u);
+  // Placing c keeps cut's answers (cut does not reach c); a range not asked before
+  // needs the scene again, made once with c's row.
+  const PlacedPose later[1] = {{5, {9, 9}}};
+  ASSERT_TRUE(x.r->place(c, later, d)) << messages(d);
+  ASSERT_TRUE(x.r->box(cut, 0, f, d)) << messages(d);
+  EXPECT_EQ(x.r->work().repacks, 1u);
+  ASSERT_TRUE(x.r->box(cut, 2 * f, 3 * f, d)) << messages(d);
+  EXPECT_EQ(x.r->work().repacks, 2u);
 }
 
 /// p, a square the layout stage tries at candidate origins; q, outside p's subtree,
@@ -2542,6 +2647,172 @@ TEST(RangeEvaluator, EqualStepsAtOneInstantAreOneWrite) {
   Tally tally;
   t.check("equal steps", tally, {y, n, c});
   EXPECT_EQ(tally.refused, 0u);
+}
+
+TEST(RangeEvaluator, ANaNBeforeAStepIsAJump) {
+  // a's opacity is NaN (sqrt(-1), evaluated once) until a step to 1 at frame 10. Over a
+  // range across the step the enclosure holds both, and the value may jump: NaN to a
+  // number is a change, though the numbers alone ([1, 1]) are one point. Its footprint
+  // carries the jump. On one side alone no jump; NaN beside NaN is one value too.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::Opacity, expr({sqrt(s.b.constant(-1)).id}));
+  const auto b = s.path(0, unit_square());
+  s.base(b, P::Opacity, expr({sqrt(s.b.constant(-1)).id}));
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(10), step, s.frames(10)});
+  s.tween(a, P::Opacity, step, constant({1}), constant({1}));
+  s.tween(b, P::Opacity, step, constant({0}), constant({0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto across = t.r->property(a, P::Opacity, 0, 5 * f, 15 * f, d);
+  ASSERT_TRUE(across) << messages(d);
+  EXPECT_TRUE(across->may_be_nan);
+  EXPECT_TRUE(across->may_jump);
+  const auto drawn = t.r->footprint(a, 5 * f, 15 * f, d);
+  ASSERT_TRUE(drawn) << messages(d);
+  ASSERT_FALSE(drawn->empty());
+  for (const FootprintBox& x : *drawn) EXPECT_TRUE(x.may_jump);
+  const auto before = t.r->property(a, P::Opacity, 0, 0, 10 * f, d), after = t.r->property(a, P::Opacity, 0, 10 * f, 15 * f, d);
+  ASSERT_TRUE(before && after) << messages(d);
+  EXPECT_FALSE(before->may_jump);
+  EXPECT_FALSE(after->may_jump);
+  // b steps to 0: NaN beside 0, a jump as well.
+  const auto zero = t.r->property(b, P::Opacity, 0, 5 * f, 15 * f, d);
+  ASSERT_TRUE(zero) << messages(d);
+  EXPECT_TRUE(zero->may_jump);
+  Tally tally;
+  t.check("NaN before a step", tally, {a, b});
+}
+
+TEST(RangeEvaluator, ConstantTurnsAreTheEvaluatorsMatrix) {
+  // A node turned by a constant angle: its box is a point, the evaluator's own, for
+  // angles small and large; and a trim that reads such a node's world is constant, so
+  // the trimmed box is answered (not refused as varying).
+  Package s;
+  std::vector<std::uint32_t> turned;
+  for (double angle : {0.5, 1.0, 2.0, 3.0, -2.5, 100.0, 1e6, 1e-300, std::numbers::pi / 3})
+    turned.push_back(s.path(0, unit_square())), s.base(turned.back(), P::Angle, constant({angle}));
+  // A line from (0, 0) to (1, 0) turned by 0.247 rad and nothing else: its box's max y is
+  // the turn's sine itself, where a fused sincos (macOS) rounds one ulp above std::sin.
+  {
+    using V = S::PathVerb;
+    turned.push_back(s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 0, 1, 0})));
+    s.base(turned.back(), P::Angle, constant({0.247}));
+  }
+  const auto cut = s.path(0, every_verb());
+  s.base(cut, P::TrimEnd, expr({(read(s, turned[1], C::World, 0) * 0.5).id}));
+  s.t().root = s.frames(10);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  Oracle o(*t.built, *t.e);
+  const auto truth_at = [&](std::uint32_t n) { return o.box(o.at(0), n); };
+  ir::Diagnostics d;
+  for (const std::uint32_t n : turned) {
+    const auto bx = t.r->box(n, 0, 10 * f, d);
+    ASSERT_TRUE(bx) << messages(d);
+    const auto truth = truth_at(n);
+    for (std::size_t k = 0; k < 6; ++k) {
+      EXPECT_TRUE(bx->components[k].is_point()) << n << " " << k;
+      EXPECT_EQ(bx->components[k].lo, truth[k]) << n << " " << k;
+    }
+  }
+  {
+    const auto line = t.r->box(turned.back(), 0, 10 * f, d);
+    ASSERT_TRUE(line) << messages(d);
+    EXPECT_EQ(line->components[4].hi, t.e->evaluate(0).nodes[turned.back()].world[1]);  // max y: the sine
+  }
+  const auto trimmed = t.r->box(cut, 0, 10 * f, d);
+  ASSERT_TRUE(trimmed) << messages(d);
+  const auto truth = truth_at(cut);
+  for (std::size_t k = 0; k < 6; ++k) EXPECT_EQ(trimmed->components[k].lo, truth[k]) << k;
+  Tally tally;
+  t.check("constant turns", tally, {turned.begin(), turned.end()});
+}
+
+TEST(RangeEvaluator, TrimmedBoxesAtManyStartsHoldOneFrame) {
+  // A trimmed path's points come from the evaluator's frame at the range's start: asked
+  // at 40 starts, the answers are the evaluator's, and at most one whole frame is held.
+  Package s;
+  std::vector<std::uint32_t> cut;
+  const auto iv = s.frames(40);
+  s.t().root = iv;
+  for (int k = 0; k < 4; ++k) {
+    cut.push_back(s.path(0, every_verb()));
+    s.base(cut.back(), P::TrimEnd, constant({0.25 + 0.125 * k}));
+    s.tween(cut.back(), P::Translation, iv, constant({0, 0, 0}), constant({double(k), 1, 0}));
+  }
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  Oracle o(*t.built, *t.e);
+  ir::Diagnostics d;
+  for (std::int64_t k = 0; k < 40; ++k)
+    for (const std::uint32_t n : cut) {
+      const auto bx = t.r->box(n, k * f, k * f + 1, d);
+      ASSERT_TRUE(bx) << messages(d);
+      const auto truth = o.box(o.at(k * f), n);
+      for (std::size_t j = 0; j < 6; ++j) EXPECT_TRUE(bx->components[j].contains(truth[j])) << n << " " << k;
+    }
+  EXPECT_LE(t.r->work().frames_held, 1u);
+}
+
+TEST(RangeEvaluator, CuttingARangeCostsWhatItHolds) {
+  // 400 one-frame steps of Visible on a node under a group: presence over the whole
+  // range cuts it at each step once; each piece's property looks only at the steps
+  // inside it (none), not at the track's whole length again.
+  Package s;
+  const auto g = s.group();
+  const auto a = s.path(g, unit_square());
+  constexpr int kSteps = 400;
+  std::vector<std::uint32_t> ivs;
+  for (int k = 0; k < kSteps; ++k) ivs.push_back(s.frames(1));
+  s.t().root = s.seq(ivs);
+  for (int k = 0; k < kSteps; ++k) s.tween(a, P::Visible, ivs[std::size_t(k)], constant({double(k % 2)}), constant({double(k % 2)}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const std::uint64_t before = t.r->work().boundaries;
+  const auto pr = t.r->visible(a, 0, kSteps * f, d);
+  ASSERT_TRUE(pr) << messages(d);
+  EXPECT_TRUE(pr->may);
+  EXPECT_FALSE(pr->always);
+  EXPECT_LE(t.r->work().boundaries - before, std::uint64_t(2 * kSteps));
+}
+
+TEST(RangeEvaluator, AMorphsStyleIsTheBakesList) {
+  // The properties this file refuses on a Morph as its style are exactly those the
+  // evaluator takes from the bake (morph_bake.h morph_style, on a baked morph).
+  Package s;
+  const auto a = s.path(0, unit_square()), z = s.path(0, every_verb());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(5)});
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const S::Node& node = *built->container->package()->composition()->nodes()->Get(m);
+  MorphPrep prep;
+  ir::Diagnostics d;
+  ASSERT_TRUE(prepare_morph(*built->container, m, *node.kind_as_Path2D()->source_as_Morph(), prep, "Morph", d))
+      << messages(d);
+  ASSERT_TRUE(prep.data);
+  std::size_t styles = 0;
+  for (const PropertyInfo& info : properties()) {
+    std::array<double, 4> out{};
+    const bool bake = morph_style(prep, info.id, 0.5, out);
+    ir::Diagnostics q;
+    (void)r->property(m, info.id, 0, 0, s.frame, q);
+    EXPECT_EQ(bake, says(q, "BAKE_INPUT_UNAVAILABLE", {"is a Morph's style"})) << info.name << "\n" << messages(q);
+    styles += bake;
+  }
+  EXPECT_GT(styles, 0u);
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
