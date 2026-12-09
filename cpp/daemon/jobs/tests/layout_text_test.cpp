@@ -531,9 +531,10 @@ TEST(LayoutText, AnUprightTextGivenAWidthOfZeroBreaksAtEveryOpportunity) {
 }
 
 // WAITING FOR THE LAYOUT LIBRARY'S FIX (K3: a text set at exactly its own unwrapped width can
-// break again; the fix sets a text unwrapped whenever its unwrapped setting fits the wrap within a
-// small slack, the measure and the final setting through one function). Disabled until the
-// library head that holds it is merged; enable it then, and it must pass. On 07d12bf3 it fails:
+// break again; the fix's rule, the measure and the final setting through one function: a line fits
+// a wrap width it exceeds by at most 1e-4 of the text's em, or 2e-7 of the width where that is
+// more, so a text set again at a width it reported keeps its lines). Disabled until the library
+// head that holds it is merged; enable it then, and it must pass. On 07d12bf3 it fails:
 // "word word word word word" unwrapped is one line 12.042 em wide, and set in a block that wide
 // it breaks into two.
 //
@@ -570,6 +571,71 @@ TEST(LayoutText, DISABLED_AShortTextInAWideColumnStaysOnOneLine) {
         EXPECT_NEAR(bh, hd, 1e-5) << numbers;
         EXPECT_NEAR(sq.max()->y(), b.min()->y(), 1e-5) << numbers;
       }
+}
+
+// PINS A LAYOUT LIBRARY DEFECT (K3's class 3), today's numbers; when K3's patch is merged, turn
+// the Start and Center cases to the cure's numbers below and remove this paragraph.
+//
+// A grid with one Fixed column track of 2, its items justified (Start or Center, so not
+// stretched across the track), holding a column Flex that stretches a text of size 1 (a unit is
+// the text's em), then a square in the next row. The text's longest word is 7.169 wide, so the
+// column ends up 7.169 wide, wider than its track. The library sizes the row from the column laid
+// out at the track's width, where the text is four lines (3.632 tall), then lays the column out at
+// 7.169 and stretches the text to it without finding its height again: the text's box keeps the
+// 3.632, while the text set at 7.169 is two lines, 1.666 tall, and the square sits below the
+// taller row. CSS lays the column out at the width it ends up: the cure gives the column and the
+// text's box 7.169 by 1.666, and the square directly below a row 1.666 tall.
+//
+// Stretched across the track (the grid's default), or given a `width`, the text agrees with its
+// box: 2 wide, four lines 3.632 tall, its longest word overflowing the box to the right.
+TEST(LayoutText, AColumnJustifiedInANarrowerGridTrackKeepsTheHeightTheTrackGaveIt) {
+  const std::string source = "abcdefghijklmno a b c d e f g";
+  struct Case {
+    const char* name;
+    S::FlexAlign justify_items;
+    bool width;
+    std::array<double, 4> column, text, square;  // min x, max x, min y, max y
+    double content_height;
+  };
+  const Case cases[] = {
+      {"Start", S::FlexAlign::Start, false, {-1, 6.169, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
+       {-1, 1, -2.816, -0.816}, 1.666},
+      {"Center", S::FlexAlign::Center, false, {-3.5845, 3.5845, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
+       {-1, 1, -2.816, -0.816}, 1.666},
+      {"Stretch", S::FlexAlign::Stretch, false, {-1, 1, -0.816, 2.816}, {-1, 1, -1.816, 1.816},
+       {-1, 1, -2.816, -0.816}, 3.632},
+      {"Start, the text's width 2", S::FlexAlign::Start, true, {-1, 1, -0.816, 2.816}, {-1, 1, -1.816, 1.816},
+       {-1, 1, -2.816, -0.816}, 3.632},
+  };
+  auto expect_box = [](const S::LayoutBox& b, const std::array<double, 4>& want, const std::string& what) {
+    EXPECT_NEAR(b.min()->x(), want[0], 1e-5) << what;
+    EXPECT_NEAR(b.max()->x(), want[1], 1e-5) << what;
+    EXPECT_NEAR(b.min()->y(), want[2], 1e-5) << what;
+    EXPECT_NEAR(b.max()->y(), want[3], 1e-5) << what;
+  };
+  for (const Case& c : cases) {
+    et::Package p;
+    const std::uint32_t grid = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+    track(grid_of(p, grid).column_tracks, S::TrackSizing::Fixed, 2);
+    grid_of(p, grid).justify_items = c.justify_items;
+    const std::uint32_t col = jt::flex(p, grid, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    const std::uint32_t t = jt::text(p, col, source, 1);
+    if (c.width) item(p, t).width = et::constant({2});
+    const std::uint32_t square = p.path(grid, et::unit_square());
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << c.name << "\n" << et::messages(d);
+    const S::LayoutBox& b = *l->of(t).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    expect_box(*l->of(col).at(0), c.column, std::string(c.name) + ": the column");
+    expect_box(b, c.text, std::string(c.name) + ": the text's box");
+    expect_box(*l->of(square).at(0), c.square, std::string(c.name) + ": the square");
+    // The text is the leaf set at its box's width, at the box's top-left corner.
+    EXPECT_TRUE(set_alone_at(*l, t, source, 1, leaf_wrap(b, 1), false)) << c.name;
+    EXPECT_NEAR(r.width(), 7.169, 1e-5) << c.name << ": its longest word";
+    EXPECT_NEAR(r.height() + r.depth(), c.content_height, 1e-5) << c.name;
+    expect_at_top_left(b, r, 1, c.name);
+  }
 }
 
 // One package per trigger, each holding one text a width reaches; `giver` is the node that states
