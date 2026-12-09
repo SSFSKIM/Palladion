@@ -94,12 +94,13 @@ def _validate(scene, request: dict) -> None:
     from palladion_materializer.formats import validate_manifest
     from palladion_materializer.formats.manifest import FORMAT
 
-    requests = [g.request for g in scene.generated] + [request]
-    try:
+    requests = [g.request for g in scene.generated] + [request]  # the whole list so far, never one request
+    try:  # `formats.validate_requests(requests)` replaces this line once it is on main
         validate_manifest({"format": FORMAT, "project": "scene", "scene": "scene", "requests": requests})
     except MaterializerError as e:
-        here = f"$.requests[{len(requests) - 1}]"
-        where = (e.where or "").replace(here, "request")
+        where = e.where or ""
+        for here in (f"$.requests[{len(requests) - 1}]", f"$[{len(requests) - 1}]"):
+            where = where.replace(here, "request")
         file, line = call_site()
         raise RequestRefused(e.code, f"{request['id']}: {where + ': ' if where else ''}{e.message}",
                              file, line) from None
