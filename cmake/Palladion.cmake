@@ -183,15 +183,23 @@ function(pld_rust_staticlib name)
     set(tests --tests)
   endif()
   get_filename_component(crate_dir "${A_MANIFEST}" DIRECTORY)
+  set(prebuilt "${Python3_EXECUTABLE}" "${PALLADION_RUST_PREBUILT}")
+  set(args --crate-dir "${crate_dir}" --crate-name ${A_CRATE} --target-dir "${target_dir}" --profile ${profile} ${tests}
+           -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag})
   add_custom_target(${name}_cargo ALL
-    COMMAND ${CMAKE_COMMAND} -E env ${wrapper}
-            "${Python3_EXECUTABLE}" "${PALLADION_RUST_PREBUILT}" build --crate-dir "${crate_dir}" --crate-name ${A_CRATE}
-            --target-dir "${target_dir}" --profile ${profile} ${tests}
-            -- "${PALLADION_CARGO}" build --quiet --locked --manifest-path "${A_MANIFEST}" ${flag}
+    COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build ${args}
     BYPRODUCTS "${lib}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "cargo build ${A_CRATE} (${profile})"
     VERBATIM)
+  if(tests)  # a target of its own: what links the library does not wait for the tests to compile
+    add_custom_target(${name}_rust_tests ALL
+      COMMAND ${CMAKE_COMMAND} -E env ${wrapper} ${prebuilt} build-tests ${args}
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      COMMENT "cargo test --no-run ${A_CRATE}"
+      VERBATIM)
+    add_dependencies(${name}_rust_tests ${name}_cargo)
+  endif()
   add_library(${name} STATIC IMPORTED GLOBAL)
   set_target_properties(${name} PROPERTIES
     IMPORTED_LOCATION "${lib}"

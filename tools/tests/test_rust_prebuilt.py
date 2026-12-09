@@ -41,9 +41,12 @@ def crate(root: Path, lib="pub fn f() {}") -> Path:
 
 
 def build(c: Path, target: Path, tests=True) -> int:
+    """What the build does: the library's target, then (with tests) the tests' target."""
     cmd = [x if x != "MANIFEST" else str(c / "Cargo.toml") for x in CARGO]
-    return rp.main(["build", "--crate-dir", str(c), "--crate-name", "demo", "--target-dir", str(target),
-                    "--profile", "release", *(["--tests"] if tests else []), "--", *cmd])
+    args = ["--crate-dir", str(c), "--crate-name", "demo", "--target-dir", str(target), "--profile", "release",
+            *(["--tests"] if tests else []), "--", *cmd]
+    rc = rp.main(["build", *args])
+    return rc or (rp.main(["build-tests", *args]) if tests else 0)
 
 
 def cargo_runs(env) -> list[str]:
@@ -188,3 +191,61 @@ def test_ci_and_the_switch_turn_the_store_off(env, monkeypatch):
     build(c, env / "t1")
     build(c, env / "t2")
     assert len(cargo_runs(env)) == 4 and not (env / "store").exists()
+
+
+def test_an_edit_made_and_reverted_while_building_is_not_stored(env, monkeypatch):
+    c = crate(env)
+    real = rp.cargo_json
+
+    def edits_meanwhile(cmd, crate_dir, e):
+        out = real(cmd, crate_dir, e)
+        lib = c / "src/lib.rs"
+        text = lib.read_text()
+        lib.write_text(text + " ")
+        lib.write_text(text)  # the same bytes, a new modification time
+        os.utime(lib, ns=(lib.stat().st_atime_ns, lib.stat().st_mtime_ns + 10**9))
+        return out
+
+    monkeypatch.setattr(rp, "cargo_json", edits_meanwhile)
+    assert build(c, env / "t1") == 0
+    assert not (env / "store").exists() or [e for e in (env / "store").iterdir() if not e.name.startswith(".")] == []
+
+
+def test_a_repeated_hit_leaves_no_stray_links(env):
+    c = crate(env)
+    build(c, env / "t1")
+    build(c, env / "t2")
+    build(c, env / "t2")
+    assert sorted(p.name for p in (env / "t2/release").iterdir()) == ["demo-tool", "libdemo.a"]
+    entry = next(e for e in (env / "store").iterdir() if not e.name.startswith("."))
+    assert (entry / "out/libdemo.a").stat().st_nlink == 2  # the entry and t2: nothing hidden beside them
+
+
+def test_the_test_run_after_an_edit_retires_the_hit(env):
+    c = crate(env)
+    build(c, env / "t1")
+    build(c, env / "t2")
+    (c / "src/lib.rs").write_text("pub fn f() { 2; }")
+    rp.main(["test", "--crate-dir", str(c), "--target-dir", str(env / "t2"), "--", "cargo", "test"])
+    assert json.loads((env / "t2" / rp.STATE).read_text())["mode"] == "changing"
+    assert not (env / "t2/release/libdemo.a").exists()  # the hit's files left before cargo test ran
+    (c / "src/lib.rs").write_text("pub fn f() {}")
+    # reverting does not bring the old record back: the next build decides afresh
+    assert rp.main(["test", "--crate-dir", str(c), "--target-dir", str(env / "t2"), "--", "cargo", "test"]) == 0
+    assert cargo_runs(env)[-1] == "test"
+
+
+def test_the_key_follows_the_build_environment_and_cargo_config(env, monkeypatch):
+    c = crate(env)
+    k = rp.key_of(c, "release", CARGO, True)
+    monkeypatch.setenv("CARGO_PROFILE_RELEASE_OPT_LEVEL", "1")
+    assert rp.key_of(c, "release", CARGO, True) != k
+    monkeypatch.delenv("CARGO_PROFILE_RELEASE_OPT_LEVEL")
+    monkeypatch.setenv("HOST_CFLAGS", "-O0")
+    assert rp.key_of(c, "release", CARGO, True) != k
+    monkeypatch.delenv("HOST_CFLAGS")
+    monkeypatch.setenv("CARGO_BUILD_JOBS", "3")  # how, not what
+    assert rp.key_of(c, "release", CARGO, True) == k
+    (env / ".cargo").mkdir()
+    (env / ".cargo/config.toml").write_text("[profile.release]\nopt-level = 1\n")
+    assert rp.key_of(c, "release", CARGO, True) != k

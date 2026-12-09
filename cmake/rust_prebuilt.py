@@ -2,31 +2,39 @@
 """A Rust crate's outputs, kept per machine by the content that made them (cmake/Palladion.cmake,
 pld_rust_staticlib).
 
-  rust_prebuilt.py build --crate-dir D --target-dir T --profile P [--tests] -- <cargo build ...>
-  rust_prebuilt.py test  --crate-dir D --target-dir T -- <cargo test ...>
+  rust_prebuilt.py build       --crate-dir D --target-dir T --profile P [--tests] -- <cargo build ...>
+  rust_prebuilt.py build-tests --crate-dir D --target-dir T --profile P --tests -- <cargo build ...>
+  rust_prebuilt.py test        --crate-dir D --target-dir T -- <cargo test ...>
 
-`build` computes the key of what the build would make: the bytes of every file under the crate
-directory (so a dirty tree keys itself), the toolchain (`rustc -vV`, `cargo -V`, which carry the
-host triple), the profile and the cargo command, and the environment a build reads (KEY_ENV,
-CARGO_ENCODED_RUSTFLAGS carrying the build epoch).
+The key of what a build would make: the bytes of every file under the crate directory (so a dirty
+tree keys itself; symlinks followed), the toolchain the build's Cargo runs (`cargo -V`, and
+`rustc -vV` of the compiler it selects, which carries the host triple), every Cargo configuration
+file Cargo reads for the crate, the profile and the cargo command, and the environment a build
+reads (key_env: Cargo's own settings, the compiler flags carrying the build epoch, and what the
+`cc` crate reads for native code).
 
-- A hit (the store holds an entry for the key) runs no Cargo: the entry's static library, binaries
-  and, with --tests, test executables are hard-linked (or copied) to where an in-tree build puts
-  them, so the build links them and jobs find them as before.
-- A miss builds in-tree, in the build directory's own target directory, exactly as without the
-  store, then copies the outputs into a new entry for the key unless one exists by then.
+- `build`: a hit (the store holds an entry for the key) runs no Cargo: the entry's static library,
+  binaries and, with --tests, test executables are hard-linked (or copied) to where an in-tree
+  build puts them, so the build links them and jobs find them as before. A miss builds in-tree,
+  in the build directory's own target directory, exactly as without the store; without --tests
+  it then stores the outputs.
+- `build-tests` (with --tests; a target of its own, so that nothing linking the library waits
+  for the tests to compile): after a hit, nothing; after a miss, `cargo test --no-run` in-tree,
+  then the outputs and test executables are stored.
+- `test`: on a hit whose content is still the crate's, the stored test executables, run from the
+  crate directory with the variables `cargo test` sets; otherwise `cargo test` as given.
 
-An entry is never rewritten: it is assembled under a temporary name, made read-only and renamed
-into place whole; a fill that loses the race to another, or is killed, leaves no entry. A hit
-that cannot place an entry's files builds in-tree instead. Eviction renames an entry away before
-deleting it.
-
-`test` runs the crate's tests: on a hit, the entry's test executables, from the crate directory
-with the variables `cargo test` sets; otherwise `cargo test` as given.
+An entry is stored only when no input file changed while it built (sizes and modification times
+before and after, so an edit reverted meanwhile counts), and never rewritten: it is assembled
+under a temporary name, made read-only and renamed into place whole; a fill that loses the race to
+another, or is killed, leaves no entry. A hit that cannot place an entry's files builds in-tree
+instead. The target directory's record says a hit only once all of the hit's files are in place,
+and stops saying it before anything there changes. Eviction renames an entry away before deleting
+it, after checking it is the entry it measured and still unused.
 
 The store is $PALLADION_RUST_STORE (default ~/.local/share/palladion-rust-store), bounded by
-$PALLADION_RUST_STORE_GB (default STORE_GB): past that, the entries least recently used, and
-not used in the last hour, go. It is off in CI (`CI` set: every runner starts empty) and with
+$PALLADION_RUST_STORE_GB (default STORE_GB): past that, the entries least recently used, and not
+used in the last hour, go. It is off in CI (`CI` set: every runner starts empty) and with
 PALLADION_NO_RUST_STORE.
 """
 
@@ -37,6 +45,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -45,13 +54,15 @@ import sys
 import time
 from pathlib import Path
 
-FORMAT = 1  # raise when what an entry holds or what keys it changes
+FORMAT = 2  # raise when what an entry holds or what keys it changes
 STORE_GB = 5  # about ten entries: one is 461 MB on Linux, release with tests (2026-12-09)
 SKIP_DIRS = {"target", "__pycache__", ".pytest_cache"}  # never inputs to the build
-# What a build script or the compiler reads from the environment besides the command line.
-KEY_ENV = ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "RUSTDOCFLAGS", "CARGO_BUILD_TARGET", "CARGO_PROFILE_RELEASE_LTO",
-           "CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "TARGET_CC",
-           "TARGET_CFLAGS", "PKG_CONFIG_PATH")
+# The environment a build reads besides the command line: Cargo's settings (not where it puts
+# things or how many jobs it runs), the compilers' flags, and the `cc` crate's native-code inputs.
+KEY_ENV_RE = re.compile(r"(CARGO_(?!TARGET_DIR$|HOME$|BUILD_JOBS$|TERM_|MAKEFLAGS$|LOG$).*"
+                        r"|RUSTC.*|RUSTFLAGS|RUSTDOCFLAGS|(HOST_|TARGET_)?(CC|CXX|AR|CFLAGS|CXXFLAGS|ARFLAGS|LDFLAGS)(_.*)?"
+                        r"|CRATE_CC_NO_DEFAULTS|MACOSX_DEPLOYMENT_TARGET|SDKROOT|PKG_CONFIG.*)")
+KEY_ENV_IGNORED = {"RUSTC_WRAPPER"}  # sccache: the same compiler's output
 STATE = ".pld-prebuilt.json"  # in the target directory: what the last build there did
 TESTS_DIR = "pld-prebuilt-tests"  # in the target directory: a hit's test executables
 RECENT_S = 3600  # an entry used this recently is never evicted
@@ -68,13 +79,57 @@ def store_dir() -> Path | None:
 
 
 def crate_files(crate: Path):
-    for root, dirs, files in os.walk(crate):
+    seen = set()
+    for root, dirs, files in os.walk(crate, followlinks=True):
+        real = os.path.realpath(root)
+        if real in seen:  # a directory link back up the tree
+            dirs[:] = []
+            continue
+        seen.add(real)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
         for f in sorted(files):
             yield Path(root) / f
 
 
-def key_of(crate: Path, profile: str, cargo: list[str], tests: bool) -> str:
+def snapshot(crate: Path) -> dict[str, tuple]:
+    """Each input file's size and modification time, as read through links."""
+    out = {}
+    for p in crate_files(crate):
+        with contextlib.suppress(OSError):
+            st = p.stat()
+            out[p.relative_to(crate).as_posix()] = (st.st_size, st.st_mtime_ns, st.st_ino)
+    return out
+
+
+def cargo_configs(crate: Path) -> list[Path]:
+    """The configuration files Cargo reads for a build run in the crate directory."""
+    dirs = [crate, *crate.parents]
+    home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    out = []
+    for d in [*(x / ".cargo" for x in dirs), home]:
+        out += [d / n for n in ("config", "config.toml") if (d / n).is_file()]
+    return out
+
+
+def toolchain(crate: Path, cargo: str) -> bytes:
+    """The build's Cargo, and the compiler it selects (RUSTC, else the one beside a rustup
+    proxy or on PATH), each asked in the crate directory so its toolchain file applies."""
+    beside = Path(cargo).with_name("rustc")
+    rustc = os.environ.get("RUSTC") or (str(beside) if beside.is_absolute() and beside.exists() else "rustc")
+    out = b""
+    for tool in ([cargo, "-V"], [rustc, "-vV"]):
+        out += subprocess.run(tool, cwd=crate, capture_output=True, check=True).stdout
+    return out
+
+
+def key_env(env=None) -> dict[str, str]:
+    env = os.environ if env is None else env
+    return {v: env[v] for v in sorted(env) if KEY_ENV_RE.fullmatch(v) and v not in KEY_ENV_IGNORED}
+
+
+def key_of(crate: Path, profile: str, cargo: list[str], tests: bool, env: dict | None = None) -> str:
+    """`env`: the build's key environment (key_env), when the key is recomputed elsewhere (ctest)."""
+    env = key_env() if env is None else env
     h = hashlib.sha256()
 
     def add(label: str, data: bytes) -> None:
@@ -84,17 +139,15 @@ def key_of(crate: Path, profile: str, cargo: list[str], tests: bool) -> str:
     add("format", str(FORMAT).encode())
     for p in crate_files(crate):
         rel = p.relative_to(crate).as_posix()
-        if p.is_symlink():
-            add("link " + rel, os.readlink(p).encode())
-        else:
-            add(("exec " if os.access(p, os.X_OK) else "file ") + rel, p.read_bytes())
-    for tool in (["rustc", "-vV"], ["cargo", "-V"]):  # in the crate directory: its toolchain file applies
-        add(" ".join(tool), subprocess.run(tool, cwd=crate, capture_output=True, check=True).stdout)
+        add(("exec " if os.access(p, os.X_OK) else "file ") + rel, p.read_bytes())
+    for c in cargo_configs(crate):
+        add("config", c.read_bytes())
+    add("toolchain", toolchain(crate, cargo[0]))
     add("profile", profile.encode())
     add("tests", b"1" if tests else b"0")
     add("cargo", "\0".join(key_args(cargo)).encode())
-    for v in KEY_ENV:
-        add("env " + v, os.environ.get(v, "\0unset").encode())
+    for v, x in env.items():
+        add("env " + v, x.encode())
     return h.hexdigest()[:32]
 
 
@@ -143,12 +196,19 @@ def test_executables(msgs: list[dict], manifest: Path) -> list[Path]:
 
 def place(src: Path, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        if os.path.samefile(src, dst):  # placed by an earlier hit
+            return
     tmp = dst.with_name(f".{dst.name}.{secrets.token_hex(4)}")
     try:
-        os.link(src, tmp)
-    except OSError:  # another filesystem
-        shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+        try:
+            os.link(src, tmp)
+        except OSError:  # another filesystem
+            shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            tmp.unlink()
 
 
 def read_state(target: Path) -> dict:
@@ -164,13 +224,15 @@ def write_state(target: Path, state: dict) -> None:
     os.replace(tmp, target / STATE)
 
 
-def unplace(target: Path, state: dict) -> None:
-    """Take a hit's files out of the target directory before Cargo writes there."""
-    if state.get("mode") != "hit":
-        return
-    for rel in state.get("placed", []):
-        with contextlib.suppress(FileNotFoundError):
-            (target / rel).unlink()
+def retire(target: Path) -> None:
+    """Before anything in the target directory changes: it no longer holds a hit, and a hit's
+    files leave it, so Cargo writes its own and never through a link into the store."""
+    state = read_state(target)
+    write_state(target, {"mode": "changing"})
+    if state.get("mode") == "hit":
+        for rel in state.get("placed", []):
+            with contextlib.suppress(FileNotFoundError):
+                (target / rel).unlink()
 
 
 def hit(store: Path, key: str, target: Path, tests: bool, build: dict) -> bool:
@@ -179,12 +241,18 @@ def hit(store: Path, key: str, target: Path, tests: bool, build: dict) -> bool:
         manifest = json.loads((entry / "entry.json").read_text())
     except (OSError, ValueError):
         return False
-    placed = []
+    if read_state(target).get("mode") == "hit" and read_state(target).get("key") == key:
+        placed = read_state(target)["placed"]
+        if all((target / rel).is_file() for rel in placed):  # already this entry's files
+            touch_used(store, key)
+            say(f"{manifest['crate']} from the store (key {key[:12]}): no Cargo run")
+            return True
+    retire(target)
+    placed, test_rels = [], []
     try:
         for rel in manifest["outputs"]:
             place(entry / "out" / Path(rel).name, target / rel)
             placed.append(rel)
-        test_rels = []
         if tests:
             shutil.rmtree(target / TESTS_DIR, ignore_errors=True)
             for name in manifest["tests"]:
@@ -194,14 +262,20 @@ def hit(store: Path, key: str, target: Path, tests: bool, build: dict) -> bool:
                 test_rels.append(rel)
     except OSError as e:  # evicted meanwhile: build in-tree instead
         say(f"entry {key[:12]} could not be used ({e.strerror}); building")
-        unplace(target, {"mode": "hit", "placed": placed})
+        for rel in placed:
+            with contextlib.suppress(FileNotFoundError):
+                (target / rel).unlink()
         return False
-    with contextlib.suppress(OSError):
-        (store / ".used").mkdir(exist_ok=True)
-        (store / ".used" / key).touch()
+    touch_used(store, key)
     write_state(target, {"mode": "hit", "key": key, "placed": placed, "tests": test_rels, "build": build})
     say(f"{manifest['crate']} from the store (key {key[:12]}): no Cargo run")
     return True
+
+
+def touch_used(store: Path, key: str) -> None:
+    with contextlib.suppress(OSError):
+        (store / ".used").mkdir(exist_ok=True)
+        (store / ".used" / key).touch()
 
 
 def fill(store: Path, key: str, crate_name: str, target: Path, outputs: list[Path], tests: list[Path]) -> None:
@@ -246,6 +320,14 @@ def remove_tree(p: Path) -> None:
     shutil.rmtree(p, onerror=writable)
 
 
+def last_use(store: Path, e: Path) -> float:
+    used = store / ".used" / e.name
+    try:
+        return used.stat().st_mtime
+    except FileNotFoundError:
+        return e.stat().st_mtime
+
+
 def evict(store: Path, now: float | None = None) -> None:
     now = time.time() if now is None else now
     cap = float(os.environ.get("PALLADION_RUST_STORE_GB", STORE_GB)) * 1e9
@@ -256,62 +338,86 @@ def evict(store: Path, now: float | None = None) -> None:
                 remove_tree(e)
             if e.name.startswith(".") or not e.is_dir():
                 continue
-            used = store / ".used" / e.name
-            last = used.stat().st_mtime if used.exists() else e.stat().st_mtime
-            entries.append((last, e, sum(p.stat().st_size for p in e.rglob("*") if p.is_file())))
+            st = e.stat()
+            entries.append((last_use(store, e), e, (st.st_dev, st.st_ino),
+                            sum(p.stat().st_size for p in e.rglob("*") if p.is_file())))
         except FileNotFoundError:
             continue
-    total = sum(s for _, _, s in entries)
-    for last, e, size in sorted(entries, key=lambda x: x[0]):
+    total = sum(s for *_, s in entries)
+    for last, e, ident, size in sorted(entries, key=lambda x: x[0]):
         if total <= cap or now - last < RECENT_S:
             break
+        try:  # still the entry measured, and unused since
+            st = e.stat()
+            if (st.st_dev, st.st_ino) != ident or last_use(store, e) != last:
+                continue
+        except FileNotFoundError:
+            continue
         trash = store / f".tmp-evicted-{e.name}-{secrets.token_hex(3)}"
         try:
             os.rename(e, trash)  # gone whole before it is deleted
         except OSError:
             continue
         remove_tree(trash)
-        with contextlib.suppress(OSError):
-            (store / ".used" / e.name).unlink()
         total -= size
         say(f"evicted {e.name[:12]} ({size / 1e6:.0f} MB): the store is capped at {cap / 1e9:g} GB")
 
 
-def cmd_build(a, cargo: list[str]) -> int:
+def stored_if_unchanged(a, store, key, before, crate, cargo, target, outputs, tests) -> None:
+    """Store only what this build made from content that held still while it built."""
+    if store and snapshot(crate) == before and key_of(crate, a.profile, cargo, a.tests) == key:
+        fill(store, key, a.crate_name, target, outputs, tests)
+
+
+def paths(a) -> tuple[Path, Path, Path]:
     crate, target = Path(a.crate_dir).resolve(), Path(a.target_dir).resolve()
-    manifest = (crate / "Cargo.toml").resolve()
-    crate_name = a.crate_name
+    return crate, target, (crate / "Cargo.toml").resolve()
+
+
+def cmd_build(a, cargo: list[str]) -> int:
+    crate, target, manifest = paths(a)
     store = store_dir()
     target.mkdir(parents=True, exist_ok=True)
+    before = snapshot(crate) if store else {}
     key = key_of(crate, a.profile, cargo, a.tests) if store else ""
-    build = {"profile": a.profile, "cargo": cargo, "tests": a.tests}
+    build = {"profile": a.profile, "cargo": cargo, "tests": a.tests, "env": key_env()}
     if store and hit(store, key, target, a.tests, build):
         return 0
-    unplace(target, read_state(target))
+    retire(target)
     env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
-    msgs = cargo_json(cargo, crate, env)
-    outputs = built_outputs(msgs, manifest)
-    tests: list[Path] = []
-    if a.tests:
-        test_cmd = [cargo[0], "test", "--no-run", *(x for x in cargo[2:])]
-        tests = test_executables(cargo_json(test_cmd, crate, env), manifest)
-    missing = [p for p in outputs + tests if not p.is_file()]
-    if missing:
+    outputs = built_outputs(cargo_json(cargo, crate, env), manifest)
+    if missing := [p for p in outputs if not p.is_file()]:
         say("cargo did not leave " + ", ".join(map(str, missing)))
         return 1
-    write_state(target, {"mode": "built", "key": key})
-    # Stored only if the crate did not change while it built: the entry is that content's.
-    if store and key_of(crate, a.profile, cargo, a.tests) == key:
-        fill(store, key, crate_name, target, outputs, tests)
+    write_state(target, {"mode": "built", "key": key, "before": before,
+                         "outputs": [str(p) for p in outputs]})
+    if not a.tests:  # else the tests' target stores the entry, tests included
+        stored_if_unchanged(a, store, key, before, crate, cargo, target, outputs, [])
+    return 0
+
+
+def cmd_build_tests(a, cargo: list[str]) -> int:
+    crate, target, manifest = paths(a)
+    state = read_state(target)
+    if state.get("mode") == "hit":
+        return 0
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
+    tests = test_executables(cargo_json([cargo[0], "test", "--no-run", *cargo[2:]], crate, env), manifest)
+    store = store_dir()
+    if state.get("mode") == "built" and state.get("key") and store:
+        before = {k: tuple(v) for k, v in state["before"].items()}
+        stored_if_unchanged(a, store, state["key"], before, crate, cargo, target,
+                            [Path(p) for p in state["outputs"]], tests)
     return 0
 
 
 def cmd_test(a, cargo_test: list[str]) -> int:
-    crate, target = Path(a.crate_dir).resolve(), Path(a.target_dir).resolve()
+    crate, target, _ = paths(a)
     state = read_state(target)
     b = state.get("build") or {}
-    if state.get("mode") == "hit" and key_of(crate, b["profile"], b["cargo"], b["tests"]) != state["key"]:
+    if state.get("mode") == "hit" and key_of(crate, b["profile"], b["cargo"], b["tests"], b["env"]) != state["key"]:
         say("the crate changed since its build took it from the store: running cargo test")
+        retire(target)  # cargo test rebuilds in-tree: the hit's files go first
         state = {}
     if state.get("mode") != "hit":
         return subprocess.run(cargo_test, cwd=crate, env={**os.environ, "CARGO_TARGET_DIR": str(target)}).returncode
@@ -336,7 +442,7 @@ def main(argv: list[str]) -> int:
         raise SystemExit(__doc__)
     i = argv.index("--")
     ap = argparse.ArgumentParser(prog="rust_prebuilt.py")
-    ap.add_argument("cmd", choices=["build", "test"])
+    ap.add_argument("cmd", choices=["build", "build-tests", "test"])
     ap.add_argument("--crate-dir", required=True)
     ap.add_argument("--crate-name", default="")
     ap.add_argument("--target-dir", required=True)
@@ -344,7 +450,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--tests", action="store_true")
     a = ap.parse_args(argv[:i])
     rest = argv[i + 1:]
-    return cmd_build(a, rest) if a.cmd == "build" else cmd_test(a, rest)
+    return {"build": cmd_build, "build-tests": cmd_build_tests, "test": cmd_test}[a.cmd](a, rest)
 
 
 if __name__ == "__main__":
