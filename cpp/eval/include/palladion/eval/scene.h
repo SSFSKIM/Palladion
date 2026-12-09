@@ -149,6 +149,15 @@ struct EvaluatedScene {
   std::vector<char> has_read;
 };
 
+/// Whether SceneEvaluator::snapshot draws a 2D node, from its evaluated values (one
+/// definition of each test, which the snapshot calls): its inherited opacity shows,
+/// and then a fill, a stroke or both. An opacity is clamped to [0, 1] and each value
+/// rounded to f32 first, as the snapshot holds it: a value that rounds to 0 draws
+/// nothing.
+bool opacity_shows(double opacity);
+bool fill_shows(double fill_opacity);
+bool stroke_shows(double stroke_width, double stroke_opacity);
+
 /// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
 /// paragraph above).
 enum class InstantState { LeftLimit, StepsApplied };

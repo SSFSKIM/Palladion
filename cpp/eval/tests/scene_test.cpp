@@ -634,6 +634,36 @@ TEST(SceneEvaluation, AFrameNotReachingASpringNotBakedYetIsTheFrameWithoutIt) {
     }
 }
 
+TEST(SceneEvaluation, WhatASnapshotDrawsIsWhatItsTestsSay) {
+  // Clamped to [0, 1] and rounded to f32: below f32's least value is nothing.
+  EXPECT_FALSE(fill_shows(1e-46));
+  EXPECT_TRUE(fill_shows(1e-40));
+  EXPECT_FALSE(fill_shows(-1));
+  EXPECT_TRUE(fill_shows(2));
+  EXPECT_FALSE(opacity_shows(0));
+  EXPECT_FALSE(stroke_shows(1e-46, 1));
+  EXPECT_FALSE(stroke_shows(0.1, 1e-46));
+  EXPECT_TRUE(stroke_shows(0.1, 1));
+  // The snapshot follows them: a square whose fill rounds to 0 and whose stroke shows
+  // draws its stroke alone; one whose stroke width rounds to 0 draws nothing.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::FillOpacity, constant({1e-46}));
+  s.base(a, P::StrokeOpacity, constant({1}));
+  const auto b = s.path(0, unit_square());
+  s.base(b, P::StrokeWidth, constant({1e-46}));
+  s.t().root = s.frames(2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_EQ(count(draws), 1u);
+  EXPECT_NE(draws->Get(0)->stroke(), nullptr);
+  EXPECT_EQ(draws->Get(0)->entity(), a + 1);
+}
+
 TEST(SceneEvaluation, RotationTweensFollowTheShortestArcAtUnitLength) {
   // a: identity -> a half turn about Z, linear. b: a quarter turn about X from the
   // negated identity (the same rotation), so the shortest arc is the quarter turn.

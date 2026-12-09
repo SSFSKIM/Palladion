@@ -305,12 +305,14 @@ class Realizer {
   /// identity for the screen).
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
+    if (!opacity_shows(n.opacity)) return;
     const float opacity = f32(clamp01(n.opacity));
-    if (!(opacity > 0)) return;
+    const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
+    const bool strokes = stroke_shows(n[S::PropertyId::StrokeWidth][0], n[S::PropertyId::StrokeOpacity][0]);
+    if (!fills && !strokes) return;
     const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
     const float width = f32(n[S::PropertyId::StrokeWidth][0]);
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
-    if (!(fill > 0) && !(width > 0 && stroke > 0)) return;
     if (n.geometry.path && !n.geometry.path->complete) {
       unresolved_.emplace_back(i, time);
       return;
@@ -332,12 +334,12 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fill > 0) {
+    if (fills) {
       auto d = make(S::PropertyId::FillColor, fill);
       d->fill_rule = prep(i).fill_rule;
       out.push_back(std::move(d));
     }
-    if (width > 0 && stroke > 0) {
+    if (strokes) {
       auto d = make(S::PropertyId::StrokeColor, stroke);
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
@@ -596,6 +598,12 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
 }
 
 }  // namespace
+
+bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
+bool fill_shows(double fill_opacity) { return f32(clamp01(fill_opacity)) > 0; }
+bool stroke_shows(double stroke_width, double stroke_opacity) {
+  return f32(stroke_width) > 0 && f32(clamp01(stroke_opacity)) > 0;
+}
 
 void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
 
