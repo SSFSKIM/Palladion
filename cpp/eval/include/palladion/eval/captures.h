@@ -92,7 +92,9 @@ struct ClipIndex {
 
   struct Selection {
     std::int32_t active = -1, held = -1;
-    std::int32_t tie = -1;  // with no active clip, another clip held as late as `held`
+    /// With no active clip, another clip held as late as `held` that is not an equal
+    /// step of it (the clips' `equal_step`: equal steps are one write).
+    std::int32_t tie = -1;
   };
   template <class Clips, class LeftOut>
   Selection select(const Clips& clips, std::int64_t t, LeftOut&& left_out) const {
@@ -114,6 +116,7 @@ struct ClipIndex {
       }
       const auto& h = clips[std::size_t(out.held)];
       if (clips[k].end != h.end || clips[k].start != h.start) break;
+      if (h.equal_step >= 0 && clips[k].equal_step == h.equal_step) continue;
       out.tie = std::int32_t(k);
       break;
     }
@@ -129,6 +132,7 @@ class ClipGraph {
     std::int64_t start = 0, end = 0;  // solved frames, half-open
     bool absolute = true;
     bool released = false;  // Clip.release: absent from its end, so its end is never needed
+    std::int32_t equal_step = -1;  // eval/src/equal_steps.h: equal steps share an id
     schema::ClipContent kind = schema::ClipContent::NONE;
     bool from_current = false;  // starts from the current value: has a Start
     std::int32_t pred = -1;     // that value's clip, or -1 for the base value

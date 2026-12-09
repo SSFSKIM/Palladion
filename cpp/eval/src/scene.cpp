@@ -15,6 +15,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
+#include "equal_steps.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -950,6 +951,7 @@ bool Preparer::tracks() {
   const auto* tracks = comp_->tracks();
   if (tracks == nullptr) return true;
   e_.tracks.resize(tracks->size());
+  const EqualSteps equal_steps(*comp_);
   for (std::uint32_t t = 0; t < tracks->size(); ++t) {
     const S::Track& tr = *tracks->Get(t);
     const PropertyInfo* info = property_info(tr.property());
@@ -1059,6 +1061,13 @@ bool Preparer::tracks() {
         return invalid(where + ": clip " + std::to_string(it->first.second) + "'s predecessor, clip " +
                            std::to_string(it->second) + ", is released: it holds nothing to start from",
                        std::int32_t(tr.node()));
+    std::vector<std::int64_t> starts, ends;
+    for (const ClipEval& c : out.clips) {
+      starts.push_back(c.start);
+      ends.push_back(c.end);
+    }
+    const std::vector<std::int32_t> equal = equal_step_ids(equal_steps, tr, starts, ends);
+    for (std::size_t c = 0; c < out.clips.size(); ++c) out.clips[c].equal_step = equal[c];
     out.index = ClipIndex::of(out.clips);
     // Absolute clips of positive length on one track do not overlap (the build's
     // PROPERTY_CONFLICT): the selection rule (ClipIndex) holds by it.
@@ -1507,8 +1516,8 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
                                            ir::Diagnostics& diagnostics) const {
   const Impl& e = *impl_;
   const Activation activation{t, nullptr, state == InstantState::LeftLimit};
-  // A hold this state selects with a tie (ClipIndex::Selection::tie). K1.i's
-  // same-value relaxation, when it lands, applies here too.
+  // A hold this state selects with a tie (ClipIndex::Selection::tie): clips at one
+  // instant that are not equal steps of each other (equal_steps.h).
   const auto* nodes = e.pkg->composition()->nodes();
   const auto* tracks = e.pkg->composition()->tracks();
   for (std::size_t k = 0; k < e.tracks.size(); ++k) {
