@@ -494,6 +494,8 @@ class Realizer {
     Bounds local_bounds;
     std::shared_ptr<const EvaluatedPath> drawn;
   };
+  // Mutable in a const Realizer: each realize() call builds its own Realizer and runs it on one
+  // thread, so the memo is never shared between threads or outlives its frame.
   mutable std::unordered_map<std::uint32_t, Cut> cuts_;
 };
 
