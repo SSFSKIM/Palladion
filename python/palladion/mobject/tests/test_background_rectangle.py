@@ -51,3 +51,22 @@ def test_a_background_rectangle_is_placed_in_its_owners_frame() -> None:
     sq.add_background_rectangle(buff=0.5)
     rect = sq.background_rectangle
     assert np.allclose(rect.get_center(), center) and rect.width == pytest.approx(width + 1.0)
+
+
+def test_a_background_rectangle_of_a_member_moved_by_an_expression_is_placed_in_its_owners_frame() -> None:
+    # Its constant corners and the varying offset each map into the owner's frame.
+    from palladion import expr as X
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+    from palladion.theme import ORIGIN, UP
+
+    sq = Square()
+    InWorld(sq).scale(2, about_point=ORIGIN).shift(UP)
+    sq.node.translation = (X.time(), 0.0, 0.0)
+    sq.add_background_rectangle(buff=0.5)
+    rect = sq.background_rectangle
+    box = rect._pts  # its constant corners, in the owner's frame: the square's, grown by half the buff
+    assert np.allclose(box.min(axis=0), (-1.25, -1.25, 0.0)) and np.allclose(box.max(axis=0), (1.25, 1.25, 0.0))
+    x, y, z = rect.node.translation  # the square's offset, mapped in through the owner
+    assert x.has_time and (y, z) == (0.0, 0.0)
+    assert [float(c) for c in rect.get_center()[1:]] == pytest.approx([1.0, 0.0])

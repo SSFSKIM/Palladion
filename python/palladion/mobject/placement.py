@@ -677,14 +677,19 @@ class Placement:
         that now holds it (a member's points are its owner's)."""
         from palladion.geometry import BackgroundRectangle
 
-        from .membership import owner_of
+        from .frame import affine_vector
+        from .membership import scene_affine
+        from .values import point
 
         rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
-        corners = rect.points
         self.add_to_back(rect)
-        if owner_of(rect) is not None:
+        chain = scene_affine(rect)
+        if chain is not None:  # its constant points and its offset (which may vary) each map in
             try:
-                rect._set_points(rect._local_array(corners))
+                A, b = chain
+                Ai = np.linalg.inv(A)
+                rect._affine_own(lambda p: p @ Ai.T, Ai, np.zeros(3))
+                rect._shift_own(point(affine_vector(Ai, [-c for c in b], np.zeros(3))))
             except BaseException:
                 self.remove(rect)
                 raise
