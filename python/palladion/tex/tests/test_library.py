@@ -148,3 +148,68 @@ def test_a_part_that_begins_with_a_script_on_the_library(tool) -> None:
     right = x.get_right()[0]
     assert all(0 <= g.get_left()[0] - right < 0.1 for g in (w, i))
     assert max(w.get_left()[0], i.get_left()[0]) < min(w.get_right()[0], i.get_right()[0])
+
+
+# A text run that opens like a Typst list item or heading was typeset as one until K3.f, which
+# escapes the marker: each character one item with its own range, regular face, scale 1. Each
+# case's `before` is what the tool gave before K3.f: `\text{1. One}` numbers a list (items "1" and "." with
+# no range, glyphs 82 and 88); `\text{- a}` draws a generated bullet (glyph 199, no range, no
+# node) for "-"; `\text{+ a}` numbers a list; `\text{= a}` is a heading, "a" alone in the bold
+# face at 1.4 times its size; `\text{== a}` at 1.2 times; `\text{=== a}` bold at size.
+def literal(t, tail: str) -> None:
+    """`t` typesets its literal characters: one item per character that is not a space
+    (`$` delimiters aside), each with a source range, in a regular face, and the items
+    after the marker as tall as `tail` typeset alone."""
+    items = [g.item for g in t.declare_glyphs()]
+    chars = [c for s in t.tex_strings for c in s if not c.isspace() and c != "$"]
+    assert len(items) == len(chars), [it.source for it in items]
+    assert all(it.source is not None for it in items)
+    assert all("Bold" not in (it.font or "") for it in items), [it.font for it in items]
+    alone = [g.item for g in Tex(tail).declare_glyphs()]
+    heights = [it.ink[3] - it.ink[1] for it in items[-len(alone):]]
+    assert heights == pytest.approx([it.ink[3] - it.ink[1] for it in alone], abs=1e-9)
+
+
+@pytest.mark.parametrize("opening, tail, before", [
+    ("1. One", "One", "`\\text{1. One}` numbers a list: '1' and '.' carry no range"),
+    ("- a", "a", "`\\text{- a}` draws a generated bullet (glyph 199, no range, no node) for '-'"),
+    ("+ a", "a", "`\\text{+ a}` numbers a list: two generated items for '+'"),
+    ("= a", "a", "`\\text{= a}` is a heading: 'a' alone, bold, at 1.4 times"),
+    ("== a", "a", "`\\text{== a}` is a heading: 'a' alone, bold, at 1.2 times"),
+    ("=== a", "a", "`\\text{=== a}` is a heading: 'a' alone, bold, at size"),
+], ids=["numbered", "bullet", "plus", "heading-1", "heading-2", "heading-3"])
+def test_a_run_opening_with_a_marker_is_literal(tool, opening, tail, before) -> None:
+    literal(Tex(opening), tail)
+
+
+@pytest.mark.parametrize("make, tail, before", [
+    (lambda: Tex("A", "- B"), "B", "`\\text{A}\\text{- B}`: the second run opens a bullet list (glyph 199)"),
+    (lambda: Tex(r"$x$", "= B"), "B", "lowers to `x\\text{= B}`: 'B' alone, bold, at 1.4 times"),
+    (lambda: Tex(r"$x$- B"), "B", "lowers to `x\\text{- B}`: a generated bullet for '-'"),
+    (lambda: Tex("A\n- B"), "B", "`\\text{A\\n- B}`: the line after the newline is a bullet list item"),
+], ids=["second-argument", "after-math-heading", "after-math-bullet", "after-newline"])
+def test_a_marker_where_a_run_starts_mid_line_is_literal(tool, make, tail, before) -> None:
+    literal(make(), tail)
+
+
+@pytest.mark.parametrize("text, tail", [("1) a", "a"), ("* a", "a"), ("-a", "-a")])
+def test_openings_that_are_not_markers_are_literal(tool, text, tail) -> None:
+    literal(Tex(text), tail)
+
+
+# More Typst markup a text run's characters meet (the library owner's sweep; fixed by K3.f with
+# the markers). `before` is what the tool gave before K3.f.
+@pytest.mark.parametrize("text, tail, before", [
+    ("a<b", "b", "`\\text{a<b}` does not compile: `<b` opens a label"),
+    ("<a> b", "b", "`\\text{<a> b}` sets only `b`: `<a>` is a label"),
+    ("a...", ".", "`\\text{a...}` sets two items: `...` is one ellipsis glyph (280)"),
+    ("a-?b", "b", "`\\text{a-?b}` sets two items: `-?` is a soft hyphen and draws nothing"),
+], ids=["label-unspaced", "label", "ellipsis", "soft-hyphen"])
+def test_typst_markup_in_a_run_is_literal(tool, text, tail, before) -> None:
+    literal(Tex(text), tail)
+
+
+def test_a_spaced_less_than_in_a_run_is_literal(tool) -> None:
+    """`\\text{a < b}` sets its three characters, each with its own range (before K3.f the
+    `<` and `b` carried the whole run's range, not a generated item)."""
+    literal(Tex("a < b"), "b")

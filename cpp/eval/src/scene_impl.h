@@ -17,6 +17,7 @@
 
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
@@ -53,6 +54,10 @@ struct ClipMemo {
   // into its embedding then; its geometry after it.
   std::shared_ptr<const EvaluatedPath> warp_start, warp_end;
   Mat4 warp_frame{};
+  // A WarpClip whose map is fixed over the clip (ClipEval::warp_fixed): its one
+  // realization, made from the captures alone (fixed_warp).
+  std::once_flag fixed_once;
+  std::shared_ptr<const EvaluatedPath> warp_fixed;
 };
 
 struct ClipEval;
@@ -71,6 +76,7 @@ struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
   bool released = false;  // Clip.release: absent from its end (ClipIndex)
+  std::int32_t equal_step = -1;  // equal_steps.h: equal steps share an id (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;
@@ -80,6 +86,9 @@ struct ClipEval {
   // the current value's components. WarpClip (its map): progress, x, y (C3 AD7, AD8).
   std::shared_ptr<const Program> expr;
   bool smooth_handles = false;  // WarpClip
+  // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
+  // same points at every instant of the clip: realized once (fixed_warp).
+  bool warp_fixed = false;
   // Spring
   const S::BakedTrackData* baked = nullptr;
   // Fixed for the evaluator: the start of a clip that starts from the current value,
@@ -155,6 +164,10 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
+  // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
+  // not set, else at each instant in run_geometry.
+  ExprPathPrep expr_path;
+  bool expr_path_time = false;  // its points read time, themselves or through a read (K1.e)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;
@@ -299,6 +312,9 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
                                                EvaluatedScene& scene) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
+  /// hold, from its captures, with no evaluation of the scene at another instant.
+  std::shared_ptr<const EvaluatedPath> fixed_warp(const TrackEval& tr, const ClipEval& c) const;
   /// Computes `m` if it is not yet, and first everything it needs (not recursively).
   void ensure(const Memo& m) const;
   bool made(const Memo& m) const;
