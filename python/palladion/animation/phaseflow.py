@@ -107,7 +107,8 @@ class PhaseFlow(ManimAnimation):
         return [(m, smooth) for m in self.mobject.family_members_with_points()]
 
     def _check(self, compiler) -> None:
-        check_depth(self, compiler, type(self).__name__, "its velocity", plane_only=self._plane_only)
+        check_depth(self, compiler, type(self).__name__, "its velocity", reads_z=reads(self._velocity, 3),
+                    plane_only=self._plane_only)
 
     def _frames(self, compiler):
         """`(n, alpha)`: the frames Manim steps this flow at, and its progress at frame k

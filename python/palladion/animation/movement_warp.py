@@ -42,7 +42,7 @@ from palladion import expr as X
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
-from ._warp import Z, check_depth, keeps_z, member_smooths, point_map
+from ._warp import Z, check_depth, keeps_z, member_smooths, point_map, reads
 
 _APPLY_FUNCTION_KWARGS = ("about_point", "about_edge")
 
@@ -95,7 +95,8 @@ class Homotopy(ManimAnimation):
     _smooth_handles = False
 
     def _check(self, compiler) -> None:
-        check_depth(self, compiler, type(self).__name__, "its homotopy", plane_only=self._plane_only)
+        check_depth(self, compiler, type(self).__name__, "its homotopy", reads_z=reads(self._map, 3),
+                    plane_only=self._plane_only)
 
     def _set_up(self):
         # Manim's drawn members, in its order (the units a lag staggers), each with whether

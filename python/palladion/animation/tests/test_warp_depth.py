@@ -212,3 +212,52 @@ def test_the_controls_build_packages_the_engine_accepts(make, pld_ir, tmp_path) 
     _on_card(lambda s: Homotopy(H.bend, s, run_time=1), card=True, pld_ir=pld_ir, tmp=tmp_path)
     for plane in PLANE_ONLY:
         _at_depth(plane, 0.0, pld_ir=pld_ir, tmp=tmp_path)
+
+
+READS_Z = [lambda s: Homotopy(W.sink, s, run_time=1), lambda s: ApplyPointwiseFunction(W.tilt, s, run_time=1),
+           lambda s: PhaseFlow(W.seep, s)]
+READS_IDS = ["Homotopy", "ApplyPointwiseFunction", "PhaseFlow"]
+
+
+def _turned_first(make, axis, pld_ir=None, tmp=None) -> None:
+    """`make(square)` on a square whose points lie at depth 2, turned by 0.4 about `axis`
+    on the timeline first."""
+    from palladion import Rotate
+    from palladion.timeline import Wait
+
+    s = Square().shift((0.0, 0.0, 2.0))
+    scene = Scene(fps=30)
+    scene.add(s)
+    scene.timeline = Sequential(Rotate(s, 0.4, axis=axis, run_time=1 / 3), make(s), Wait(1 / 30))
+    wire = scene.to_wire()
+    if pld_ir is not None:
+        built(wire, pld_ir, tmp)
+
+
+@pytest.mark.parametrize("make", READS_Z, ids=READS_IDS)
+def test_a_map_that_reads_z_on_points_at_a_depth_turned_out_of_the_plane_is_refused(make) -> None:
+    """The engine draws and warps a node's points without their own depth: once a turn
+    brings that depth into x and y, the map would read x and y that are not Manim's. Turned
+    about z alone, it builds."""
+    with pytest.raises(NotImplementedError, match="reads z.*depth of their own.*turned out of the plane"):
+        _turned_first(make, (1.0, 0.0, 0.0))
+    _turned_first(make, (0.0, 0.0, 1.0))
+
+
+@pytest.mark.parametrize("make", READS_Z, ids=READS_IDS)
+def test_a_map_that_reads_z_on_points_at_several_depths_is_refused(make) -> None:
+    """A square turned out of the plane before the timeline has its points at several
+    depths, which a map of x and y cannot read; one whose points share a depth builds."""
+    tilted = Square().rotate(0.5, axis=(1.0, 0.0, 0.0))
+    scene = Scene(fps=30)
+    scene.add(tilted)
+    scene.timeline = Sequential(make(tilted))
+    with pytest.raises(NotImplementedError, match="reads z.*several depths"):
+        scene.to_wire()
+    _at_depth(make, 2.0)
+
+
+@pytest.mark.parametrize("make", READS_Z, ids=READS_IDS)
+def test_the_depth_controls_build_packages_the_engine_accepts(make, pld_ir, tmp_path) -> None:
+    _turned_first(make, (0.0, 0.0, 1.0), pld_ir, tmp_path)
+    _at_depth(make, 2.0, pld_ir=pld_ir, tmp=tmp_path)

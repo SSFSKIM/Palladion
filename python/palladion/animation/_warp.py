@@ -116,15 +116,36 @@ def on_plane(compiler, member, at) -> bool:
     return True
 
 
-def check_depth(animation, compiler, what: str, kind: str, *, plane_only: bool) -> None:
-    """The compile's check of a warp whose map keeps z only on the plane z = 0
-    (`plane_only`): each member lies on z = 0 when it starts. (A member's own depth is
-    Python's throughout: what writes a node's points on the timeline is a warp, which
-    holds z.)"""
-    if not plane_only:
+def turns_in_plane(compiler, node, at) -> bool:
+    """Whether `node` and every node above it are known, when `at` starts, to turn about z
+    alone (`compiler.held`): its z then stays out of the x and y it is drawn at."""
+    n = node
+    while n is not None:
+        q = compiler.held(n, "rotation", at=at)
+        if q is None or q[0] != 0 or q[1] != 0:
+            return False
+        n = n.parent
+    return True
+
+
+def check_depth(animation, compiler, what: str, kind: str, *, reads_z: bool, plane_only: bool) -> None:
+    """The compile's check of a warp whose map reads z (`reads_z`) or keeps z only on the
+    plane z = 0 (`plane_only`). Reading z, a member whose points lie at a depth of their
+    own must be known to turn about z alone: the engine draws its points without that
+    depth, so where a turn brings it into x and y the map would read another point than
+    Manim's (`depth`). Keeping z only on z = 0, each member lies there when it starts. (A
+    member's own depth is Python's throughout: what writes a node's points on the timeline
+    is a warp, which holds z.)"""
+    if not (reads_z or plane_only):
         return
     for m in animation.mobject.family_members_with_points():
-        if not on_plane(compiler, m, animation):
+        if reads_z and own_depth(m) not in (0.0, None) and not turns_in_plane(compiler, m.node, animation):
+            raise NotImplementedError(
+                f"{what}: {kind} reads z, and {m!r}'s points lie at a depth of their own ({own_depth(m)}) on a node "
+                "that is, or may be, turned out of the plane when it starts: the engine draws and warps them without "
+                "that depth, so the map would read x and y that are not Manim's; give the shape its depth by a node "
+                "that is not turned, or turn it about z alone")
+        if plane_only and not on_plane(compiler, m, animation):
             raise NotImplementedError(
                 f"{what}: {kind} keeps z only on the plane z = 0, and {m!r} is not known to lie there when it "
                 "starts (a depth, a turn out of the plane, or a place the compile does not know): Manim would move "
@@ -150,9 +171,11 @@ def depth(member, x, y, what: str):
     """The depth of the point drawn at `(x, y)` of `member`'s node's embedding when the
     clip started: the point `(u, v, w)` of the node's own coordinates, `w` its points' one
     depth (`own_depth`), through the captured world transform (column-major `e`): `z = e2·u
-    + e6·v + e10·w + e14`, `(u, v)` solved from `(x, y)`. Refused on an in-world card, whose
-    embedding is the card's own, and where the points lie at several depths (the module's
-    docstring)."""
+    + e6·v + e10·w + e14`, `(u, v)` solved from `(x, y)` by the affine the engine draws and
+    warps with, the x and y rows at `w = 0` (`path_ops.cpp`'s `apply_warp`). Where the node
+    turns its z into x or y and `w` is not 0, that `(x, y)` is not Manim's: refused in the
+    compile's check (`check_depth`). Refused on an in-world card, whose embedding is the
+    card's own, and where the points lie at several depths (the module's docstring)."""
     from palladion.core import Node
     from palladion.mobject.embed import _card_above
 
@@ -167,9 +190,9 @@ def depth(member, x, y, what: str):
     if w is None:
         raise NotImplementedError(f"{what}: its map reads z, and {member!r}'s points lie at several depths (or one "
                                   "follows a value): a map of a point's x and y cannot read each one's z")
-    e0, e1, e2, e4, e5, e6, e8, e9, e10, e12, e13, e14 = (node.read_world(i, captured=True)
-                                                          for i in (0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14))
-    dx, dy = (x - e12, y - e13) if w == 0 else (x - e12 - e8 * w, y - e13 - e9 * w)
+    e0, e1, e2, e4, e5, e6, e10, e12, e13, e14 = (node.read_world(i, captured=True)
+                                                  for i in (0, 1, 2, 4, 5, 6, 10, 12, 13, 14))
+    dx, dy = x - e12, y - e13
     det = e0 * e5 - e4 * e1
     u, v = (e5 * dx - e4 * dy) / det, (e0 * dy - e1 * dx) / det
     z = e2 * u + e6 * v + e14
@@ -209,4 +232,4 @@ def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
 
 
 __all__ = ["Z", "bind", "check_depth", "depth", "keeps_z", "member_smooths", "on_plane", "own_depth", "point_map",
-           "reads", "receiver_smooths", "zero"]
+           "reads", "receiver_smooths", "turns_in_plane", "zero"]

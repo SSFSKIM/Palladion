@@ -58,7 +58,7 @@ from palladion.rate import smooth
 
 from ._base import ManimAnimation
 from ._complex import Traced, traced_complex
-from ._warp import Z, bind, check_depth, keeps_z, point_map, receiver_smooths, zero
+from ._warp import Z, bind, check_depth, keeps_z, point_map, reads, receiver_smooths, zero
 from .recorded import Recorded
 
 # Manim's (utils/paths.py, constants.py).
@@ -210,7 +210,8 @@ class _PointwiseWarp(ManimAnimation):
     _plane_only = False  # whether the map keeps z only on z = 0 (`_warp.keeps_z`)
 
     def _check(self, compiler) -> None:
-        check_depth(self, compiler, type(self).__name__, "its function", plane_only=self._plane_only)
+        check_depth(self, compiler, type(self).__name__, "its function", reads_z=reads(self._image, 3),
+                    plane_only=self._plane_only)
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()
