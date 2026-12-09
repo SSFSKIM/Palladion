@@ -24,9 +24,10 @@ So one trim end does it, a function of progress:
 
 The spans are Manim's (`get_dash_proportions`: by proportion of curves, or with equal
 lengths mapped through its ten-chord length estimate), and the trim is by proportion of
-curves in both cases. With equal lengths the engine lays its dashes by exact arc length,
-about 1e-4 units from Manim's estimate on a curve (V4's named difference, exact on lines):
-the moving end is still Manim's, and only where a dash begins and ends differs, by that.
+curves in both cases. With equal lengths the engine lays its dashes by exact arc length
+where Manim's estimate can miss (V4's named difference: nothing on a line or a circle,
+0.035 units on one cubic whose speed varies): the moving end is still Manim's, and only
+where a dash begins and ends differs, by that.
 
 A form whose drawn dashes are not such a run is refused by name (`plan` and
 `_ByDash.check`), as is a shape whose dashes have no one place.
