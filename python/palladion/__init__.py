@@ -29,6 +29,14 @@ def run(scene, argv=None, **kw):
 
 # ------------------------------------------------------------------------- the exit hook
 
+def _interactive_stdin() -> bool:
+    """Whether CPython opens its prompt after the script (it needs a terminal on stdin, or `-i`)."""
+    try:
+        return _sys.flags.interactive or _os.isatty(0)
+    except OSError:
+        return False
+
+
 def _escaped_main(tb) -> bool:
     """Whether the traceback passes through `__main__`, and `__main__` is the file
     `sys.argv[0]` names (not `-c`, a REPL or `-i`, which goes on after the exception)."""
@@ -36,8 +44,8 @@ def _escaped_main(tb) -> bool:
     path = getattr(main, "__file__", None)
     if not path or not _sys.argv or not _sys.argv[0] or _sys.flags.inspect:
         return False
-    if _os.environ.get("PYTHONINSPECT") and not _sys.flags.ignore_environment:
-        return False  # set by the script: the prompt still follows the traceback
+    if _os.environ.get("PYTHONINSPECT") and not _sys.flags.ignore_environment and _interactive_stdin():
+        return False  # set by the script: Python's prompt still follows the traceback
     try:
         if not _os.path.samefile(path, _sys.argv[0]):
             return False

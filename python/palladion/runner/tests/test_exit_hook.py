@@ -245,3 +245,15 @@ def test_the_registry_the_hook_reads_holds_the_live_scenes(module):
     with pytest.raises(ValueError):
         module.Scene(fps=0)
     assert len(module.scenes()) == before
+
+
+def test_pythoninspect_set_by_the_script_without_a_prompt_changes_nothing(tmp_path):
+    """No terminal on stdin: Python opens no prompt, so the hook still ends the run."""
+    project(tmp_path)
+    script = script_at(tmp_path / "scene.py",
+                       NARRATING.replace("import palladion\n", "import os\nos.environ['PYTHONINSPECT'] = '1'\nimport palladion\n"))
+    p = subprocess.run([sys.executable, str(script), "--out", str(tmp_path / "out")], cwd=tmp_path,
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                       env={**os.environ, "PALLADION_BLOB_ROOT": str(tmp_path / "blobs")})
+    assert p.returncode == runner.EXIT_UNBOUND, p.stderr
+    assert (tmp_path / "out" / "requests.json").exists()
