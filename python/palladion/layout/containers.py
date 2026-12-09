@@ -40,13 +40,15 @@ new ones; nothing is a tween. The tree does not change in time: `.animate.add(x)
 `scene.to_wire()`), out of the flow until the pose, and introduces it at the animation's
 end; `.animate.remove(x)` takes it out of the
 flow there and removes it from the screen, and it stays an item. `in_flow` changes the
-flow without presence. One chain cannot both add and remove an item. A chain refused at
-the hand-over (its arguments, its values, presence, what a `reorder` must name given the
-chain before it) changes nothing; a refusal at the compile, which depends on the poses
-before it (an item that is not the container's at that pose, a `reorder` that is not the
-flow then), leaves an item the chain adopted adopted until V3's builder undoes the
-hand-over. Order in a pose is absolute (`relayout.py`), and poses apply in the order written, save two in different
-branches of a `Parallel`, which the build applies in the order their spans end.
+flow without presence. In one chain each item's last membership call wins, and the pose
+is the chain's net effect on the flow (`remove(a).add(a)` puts `a` back, at the end). A
+call's arguments are refused where it is written; the chain's values, and what a
+`reorder` must name given the chain before it, at the hand-over, which then changes
+nothing; what depends on the poses before it (an item that is not the container's at
+that pose, a `reorder` that is not the flow then), at the compile, and V3's builder then
+undoes the hand-over's adoption, leaving no trace of it. Order in a pose is absolute
+(`relayout.py`), and poses apply in the order written, save two in different branches of
+a `Parallel`, which the build applies in the order their spans end.
 
 **Open and finished.** A container is open inside `with Flex(...) as row:` (and
 `Grid`), where the author adds its items, and finished when that block ends; built
@@ -130,6 +132,11 @@ class _Container(LayoutOwner):
                      "is still open")
         guards.raise_case(_CASE, f"reading {subject} needs {needs}: the tree is solved once the `with` block "
                                  f"that builds {measure.label(c.node)} ends: {_CASE.reactive}.")
+
+    def _set_members(self, members) -> None:
+        left = [m for m in self.submobjects if not any(m is n for n in members)]
+        super()._set_members(members)
+        _relayout.released(self, left)
 
     def _box(self, node, subject: str) -> measure.LayoutBox:
         b = measure.solve(self, subject).get(id(node))
@@ -295,13 +302,7 @@ class _Container(LayoutOwner):
     def _layout_adopt(self, calls) -> None:
         _relayout.adopt(self, calls)
 
-    def _layout_pose(self, calls, *, interval, rate_func, site, scene=None) -> None:
-        if scene is None:
-            names = ".".join(f"{name}(...)" for name, _, _ in calls)
-            raise NotImplementedError(
-                f"{_members.var(self)}.animate.{names}: a layout pose is declared on the scene being compiled, and "
-                "the `.animate` builder does not hand it to the container yet (V3's seam: "
-                "`_layout_pose(..., scene=compiler.core)`); until it does, make the change before the timeline")
+    def _layout_pose(self, calls, *, interval, rate_func, site, scene) -> None:
         sets = _relayout.plan(self, calls, scene, site)
         still = interval.max == 0  # a pose that steps: no span, no rate
         _relayout.declare(self, scene, sets, during=interval,

@@ -1,23 +1,8 @@
-"""The layout tests' fixtures: the seam V3's `.animate` builder will have, and a bound narration."""
+"""The layout tests' fixtures: a bound narration."""
 
 from __future__ import annotations
 
 import pytest
-
-
-@pytest.fixture
-def seam(monkeypatch):
-    """V3's `AnimationBuilder.emit` with the scene handed to the container's pose."""
-    from palladion.mobject.animate import AnimationBuilder
-    from palladion.timeline.animation import Animation
-
-    def emit(self, compiler, interval):
-        if self._layout_calls:
-            self.mobjects[0]._layout_pose(list(self._layout_calls), interval=interval, rate_func=self.rate_func,
-                                          site=self.site, scene=compiler.core)
-        Animation.emit(self, compiler, interval)
-
-    monkeypatch.setattr(AnimationBuilder, "emit", emit)
 
 
 @pytest.fixture

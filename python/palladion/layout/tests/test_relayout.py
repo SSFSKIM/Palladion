@@ -1,11 +1,8 @@
 """A container's family methods on `.animate` (C3 V8, M3; Z6): one key pose per animation,
 declared through `Scene.layout_pose` with the animation's interval and rate; the tree does
-not change in time; order in a pose is absolute; presence follows the method.
-
-V3's builder hands the container its calls without the scene the pose is declared on;
-`seam` (conftest.py) stands for the one-line change that passes it (`scene=compiler.core`),
-so these tests show what the container emits once the seam has it. Without it the pose says what it
-needs (`test_without_the_seam_a_pose_says_what_it_needs`)."""
+not change in time; order in a pose is absolute; presence follows the method. V3's
+builder hands the container its calls, and at the compile the core scene the pose is
+declared on (`_layout_pose(..., scene=compiler.core)`)."""
 
 from __future__ import annotations
 
@@ -30,8 +27,6 @@ P = fb.PropertyId
 T = fb.TrackSizing
 FLICKS = 705_600_000
 
-
-pytestmark = pytest.mark.usefixtures("seam")
 
 
 class FadeOut(TL.Animation):
@@ -123,7 +118,8 @@ def test_a_chain_of_a_layout_method_and_a_property_change_is_one_animation() -> 
     p, model, _ = wired(row, timeline=TL.Sequential(anim))
     (pose,) = p.poses()
     assert pose.sets == {"b": {"in_flow": False}} and p.labels[pose.interval] == "both"
-    assert model.clips(model.node("a"), P.FillOpacity) and model.clips(model.node("b"), P.FillOpacity)
+    # Manim's target copy no longer holds b after the remove: the opacity is a's alone
+    assert model.clips(model.node("a"), P.FillOpacity) and not model.clips(model.node("b"), P.FillOpacity)
 
 
 # -- the tree does not change in time; presence follows the method -------------------------------
@@ -303,16 +299,30 @@ def test_an_item_that_is_not_the_containers_is_refused_naming_the_form() -> None
 
 
 @pytest.mark.parametrize("make, error, message", [
-    (lambda row, a: row.animate.layout(colour=1), ValueError, r"row\.animate\.layout\(\.\.\.\) takes direction"),
-    (lambda row, a: row.animate.layout(a, order=1), ValueError, r"not a member.*row\.reorder"),
     (lambda row, a: row.animate.invert(recursive=True), ValueError, "a pose is one container's"),
     (lambda row, a: row.animate.shuffle(True), ValueError, "a pose is one container's"),
     (lambda row, a: row.animate.shuffle(seed="x"), TypeError, "a seed is a whole number"),
     (lambda row, a: row.animate.insert(a), TypeError, r"insert\(\) missing 1 required positional argument"),
     (lambda row, a: row.animate.add(3), TypeError, "is a int: an item of a pose is a handle"),
     (lambda row, a: row.animate.layout(3, grow=1), TypeError, "is a int: an item of a pose is a handle"),
+    (lambda row, a: row.animate.layout(None, width=3), TypeError, "None is no item"),
+    (lambda row, a: row.animate.insert("1", a), TypeError, "an index is a whole number"),
 ])
-def test_a_call_a_pose_cannot_take_is_refused_at_the_hand_over(make, error, message) -> None:
+def test_a_call_a_pose_cannot_take_is_refused_where_it_is_written(make, error, message) -> None:
+    """V3's builder asks the container for a call's presence as the call is written, and
+    that binds its arguments."""
+    a = rect(key="a")
+    row = Flex(a, key="row")
+    with pytest.raises(error, match=message):
+        make(row, a)
+    assert row.submobjects == [a] and a.node.layout_item is None and row.node.width is None
+
+
+@pytest.mark.parametrize("make, error, message", [
+    (lambda row, a: row.animate.layout(colour=1), ValueError, r"row\.animate\.layout\(\.\.\.\) takes direction"),
+    (lambda row, a: row.animate.layout(a, order=1), ValueError, r"not a member.*row\.reorder"),
+])
+def test_a_value_a_pose_cannot_take_is_refused_at_the_hand_over(make, error, message) -> None:
     a = rect(key="a")
     row = Flex(a, key="row")
     s = TL.Scene(fps=30)
@@ -321,16 +331,6 @@ def test_a_call_a_pose_cannot_take_is_refused_at_the_hand_over(make, error, mess
     with pytest.raises(error, match=message):
         s.to_wire()
     assert row.submobjects == [a] and a.node.layout_item is None
-
-
-def test_without_the_seam_a_pose_says_what_it_needs(monkeypatch) -> None:
-    monkeypatch.undo()
-    row = Flex(*keyed("a"), key="row")
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Sequential(row.animate.layout(gap=1.0))
-    with pytest.raises(NotImplementedError, match=r"row\.animate\.layout\(\.\.\.\).*scene=compiler\.core"):
-        s.to_wire()
 
 
 # -- fix round 1: one working model of the flow --------------------------------------------------------
@@ -417,19 +417,44 @@ def test_a_posed_sort_of_an_item_with_no_base_slot_names_submob_func() -> None:
         s.to_wire()
 
 
-@pytest.mark.parametrize("chain, message", [
-    (lambda row, a, x: row.animate.remove(a).add(a), r"cannot both add and remove VMobject 'a'.*one change meant"),
-    (lambda row, a, x: row.animate.add(x).remove(x), r"cannot both add and remove VMobject 'x'.*one change meant"),
-])
-def test_a_chain_in_which_an_item_joins_and_leaves_is_refused(chain, message) -> None:
+def test_a_chain_that_takes_an_item_out_and_puts_it_back_has_the_net_effect() -> None:
+    """V3: in a layout chain each handle's last membership call wins, and the flow is the
+    chain's net effect, as Manim's target copy has it: out, then back at the end."""
+    a, b, c = keyed("a", "b", "c")
+    row = Flex(a, b, c, key="row")
+    anim = row.animate.remove(a).add(a)
+    assert anim.removes() == [] and anim.introduces_at_end() == [(a, None)]
+    p, model, _ = wired(row, timeline=TL.Sequential(anim))
+    assert row.submobjects == [a, b, c] and p.item("a") is None
+    (pose,) = p.poses()
+    assert pose.sets == {"a": {"in_flow": True, "order": 2}, "b": {"order": 0}, "c": {"order": 1}}
+    assert p.flow("row") == ["b", "c", "a"]
+    assert all(c.end != (0.0,) for c in model.clips(model.node("a"), P.Visible))  # on screen throughout
+
+
+def test_a_chain_that_puts_an_item_in_and_takes_it_out_has_the_net_effect() -> None:
+    """The last call is a leave: the item is out of the flow at the pose's end and off
+    screen from it; a new item is still adopted (Manim's target copy held it in between),
+    and never on screen."""
     a, b, x = keyed("a", "b", "x")
     row = Flex(a, b, key="row")
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Sequential(chain(row, a, x))
-    with pytest.raises(ValueError, match=message):
-        s.to_wire()
-    assert row.submobjects == [a, b] and x.node.layout_item is None
+    anim = row.animate.add(x).remove(x)
+    assert anim.removes() == [x] and anim.introduces_at_end() == []
+    p, model, _ = wired(row, timeline=TL.Sequential(TL.Wait(1), anim))
+    assert row.submobjects == [a, b, x] and p.item("x") == {"in_flow": False}
+    (pose,) = p.poses()
+    assert pose.sets == {"a": {"order": 0}, "b": {"order": 1}, "x": {"in_flow": False, "order": 2}}
+    assert p.flow("row") == ["a", "b"]
+    i = model.node("x")
+    assert model.base[(i, P.Visible)] == (0.0,) and all(c.end == (0.0,) for c in model.clips(i, P.Visible))
+    row = Flex(*keyed("a", "b"), key="row")  # an item already in the flow: out at the pose's end
+    a, b = row.submobjects
+    anim = row.animate.add(b).remove(b)
+    assert anim.removes() == [b] and anim.introduces_at_end() == []
+    p, model, _ = wired(row, timeline=TL.Sequential(anim))
+    assert p.poses()[0].sets == {"a": {"order": 0}, "b": {"in_flow": False, "order": 1}}
+    assert p.flow("row") == ["a"]
+    assert [c.end for c in model.clips(model.node("b"), P.Visible)][-1:] == [(0.0,)]
 
 
 @pytest.mark.parametrize("chain, message", [
@@ -437,7 +462,6 @@ def test_a_chain_in_which_an_item_joins_and_leaves_is_refused(chain, message) ->
     (lambda row, a, x: row.animate.add(x).layout(gap=(1, 2)), "1 component"),
     (lambda row, a, x: row.animate.add(x).layout(x, grow=-1), "finite and >= 0"),
     (lambda row, a, x: row.animate.layout(gap=(1, 2)).layout(gap=1), "1 component"),
-    (lambda row, a, x: row.animate.add(x).insert("1", a), "an index is a whole number"),
 ])
 def test_a_refused_chain_changes_nothing(chain, message) -> None:
     a, x = keyed("a", "x")
@@ -450,16 +474,31 @@ def test_a_refused_chain_changes_nothing(chain, message) -> None:
     assert row.submobjects == [a] and x.node.layout_item is None and x.node.parent is None
 
 
+def test_a_failed_compile_leaves_no_trace_of_the_adoption() -> None:
+    """V3's builder undoes a hand-over whose compile failed: the item is not the
+    container's, and its node carries nothing the adoption wrote, so it lays out as before
+    in another container; the next build adopts it again."""
+    a, x = keyed("a", "x")
+    x.node.set_layout_item(grow=1.0)
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.add(x), row.animate.reorder(a))  # the flow is a, x by then
+    with pytest.raises(ValueError, match="names 1 item"):
+        s.to_wire()
+    assert row.submobjects == [a] and x.node.parent is None and x.node.layout_item == {"grow": 1.0}
+    s.timeline = TL.Sequential(row.animate.add(x))
+    p = Package(s.to_wire())
+    assert p.children("row") == ["a", "x"] and p.item("x") == {"in_flow": False, "grow": 1.0}
+
+
 def test_an_explicit_none_is_no_item() -> None:
     a = rect(key="a")
     row = Flex(a, key="row")
     with pytest.raises(TypeError, match="None is no item"):
         row.layout(None, width=3)
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Sequential(row.animate.layout(None, width=3))
     with pytest.raises(TypeError, match="None is no item"):
-        s.to_wire()
+        row.animate.layout(None, width=3)
     assert row.node.width is None
 
 
@@ -609,16 +648,6 @@ def test_a_chains_arguments_are_read_once_at_the_hand_over() -> None:
     assert Package(s.to_wire()).poses()[1].sets == first
 
 
-def test_one_chain_cannot_add_and_remove_an_item_already_in_the_flow() -> None:
-    a, b = keyed("a", "b")
-    row = Flex(a, b, key="row")
-    s = TL.Scene(fps=30)
-    s.add(row)
-    s.timeline = TL.Sequential(row.animate.add(b).remove(b))
-    with pytest.raises(ValueError, match=r"one chain cannot both add and remove VMobject 'b'.*the one change meant"):
-        s.to_wire()
-
-
 def test_an_index_is_anything_python_takes_as_one() -> None:
     a, b, c, d, e = keyed("a", "b", "c", "d", "e")
     row = Flex(a, b, key="row")
@@ -678,12 +707,55 @@ def test_a_container_its_own_sort_key_captures_is_collected_with_its_scene() -> 
     assert ref() is None
 
 
-def test_a_sort_key_that_is_not_callable_is_refused_at_the_hand_over() -> None:
+def test_a_sort_key_that_is_not_callable_is_refused_where_it_is_written() -> None:
     a, x = keyed("a", "x")
     row = Flex(a, key="row")
+    with pytest.raises(TypeError, match=r"submob_func is a function of the item, not 3"):
+        row.animate.add(x).sort(submob_func=3)
+    assert row.submobjects == [a] and x.node.parent is None
+
+
+# -- V3's builder, as it binds a container (task 9) ------------------------------------------------------
+
+def test_two_animated_adds_adopt_in_the_order_written() -> None:
+    a, x, y = keyed("a", "x", "y")
+    row = Flex(a, key="row")
+    p, _, _ = wired(row, timeline=TL.Sequential(row.animate.add(x), row.animate.add(y)))
+    assert row.submobjects == [a, x, y] and p.children("row") == ["a", "x", "y"]
+    assert (p.flow("row", 1), p.flow("row")) == (["a", "x"], ["a", "x", "y"])
+
+
+def test_a_released_item_stays_out_of_its_containers_later_introduction() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = keyed("a", "b")
+    row = Flex(a, b, key="row")
+    _, model, _ = wired(row, timeline=TL.Sequential(row.animate.remove(b), FadeOut(row), TL.Wait(1), FadeIn(row)))
+    assert model.clips(model.node("a"), P.Visible)[-1].end == (1.0,)
+    assert model.clips(model.node("b"), P.Visible)[-1].end == (0.0,)
+    x = rect(key="x")  # a released nested container comes back with what it still holds
+    inner = Flex(x, key="inner")
+    outer = Flex(rect(key="o"), inner, key="outer")
+    _, model, _ = wired(outer, timeline=TL.Sequential(outer.animate.remove(inner), TL.Wait(1), FadeIn(inner)))
+    assert model.clips(model.node("x"), P.Visible)[-1].end == (1.0,)
+
+
+def test_a_release_ordered_against_the_containers_introduction_only_by_pins_is_refused() -> None:
+    from palladion.animation import FadeIn
+
+    a, b = keyed("a", "b")
+    row = Flex(a, b, key="row")
     s = TL.Scene(fps=30)
     s.add(row)
-    s.timeline = TL.Sequential(row.animate.add(x).sort(submob_func=3))
-    with pytest.raises(TypeError, match=r"submob_func is a function of the item, not 3"):
+    s.timeline = TL.Parallel(row.animate.remove(b).at(0.0), FadeIn(row).at(3.0))
+    with pytest.raises(NotImplementedError, match="write the two in a Sequential"):
         s.to_wire()
-    assert row.submobjects == [a] and x.node.parent is None
+
+
+def test_a_box_read_of_an_item_the_chain_adopts_after_the_containers_move_is_refused() -> None:
+    from palladion.theme.constants import ORIGIN, RIGHT
+
+    a, x = keyed("a", "x")
+    row = Flex(a, key="row")
+    with pytest.raises(NotImplementedError, match=r"reads the box of <VMobject key='x'> after its owner <Flex"):
+        row.animate.add(x).shift(RIGHT).next_to(ORIGIN, RIGHT, buff=0, index_of_submobject_to_align=1)

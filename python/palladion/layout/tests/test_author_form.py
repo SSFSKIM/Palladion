@@ -1,5 +1,5 @@
 """The ruled author's form (C3 V8, M3): the three scenes of the design session's ruling, as
-written, compile to wire packages (under the `seam` V3's builder will have)."""
+written, compile to wire packages through V3's `.animate` builder."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from palladion.ir import schema_fb as fb
 from palladion.layout import Flex, Grid
 from palladion.layout.measure import RecordedLayout, layout_request
 from palladion.mobject import using_measure_provider
-from palladion.rate import ease_out_back
+from palladion.rate import ease_out_back, smooth
 from palladion.theme.colors import BLUE, GREEN, RED, YELLOW
 from palladion.theme.constants import RIGHT
 from palladion.timeline.tests.wiremodel import Model
@@ -23,8 +23,6 @@ from .wire import NONE, Package
 
 P = fb.PropertyId
 T = fb.TrackSizing
-
-pytestmark = pytest.mark.usefixtures("seam")
 
 
 def test_scene_1_a_table_that_fills_row_by_row_needs_no_pose(narration) -> None:
@@ -136,14 +134,33 @@ def test_scene_2_a_row_that_re_flows() -> None:
     assert {c.end for c in model.clips(model.node("b"), P.Visible)} == {(0.0,)}  # off from the removal's end
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="V3: `.animate` of an item of a layout container (a move through its owner's transform) "
-                          "is not available yet")
 def test_scene_2_as_written_with_an_authored_shift_through_a_pose() -> None:
-    w = scene_2(shift=True).to_wire()
-    model = Model(w)
-    assert model.clips(model.node("a"), P.Translation)  # a's own clip, beside the pose, never folded into it
-    assert len(Package(w).poses()) == 7
+    """M3's acceptance fixture: `a`'s authored shift runs through the column pose's
+    boundary. On the wire it is `a`'s own translation clip over the shift's own interval,
+    in the container's coordinates (V3 converts the scene vector by the row's world map,
+    read when the shift starts), beside the poses and never folded into them: the poses are
+    exactly the scene's without the shift, and nothing else gains a track."""
+    w, w0 = scene_2(shift=True).to_wire(), scene_2(shift=False).to_wire()
+    p, p0, model, model0 = Package(w), Package(w0), Model(w), Model(w0)
+    poses = p.poses()
+    assert [q.sets for q in poses] == [q.sets for q in p0.poses()]
+    assert [seconds(p, q.interval) for q in poses] == [seconds(p0, q.interval) for q in p0.poses()]
+    a, row = model.node("a"), model.node("row")
+    tracks, tracks0 = ({(m.keys[n], k) for n, k in m.tracks} for m in (model, model0))
+    assert tracks - tracks0 == {("a", P.Translation)} and tracks0 <= tracks
+    (clip,) = model.clips(a, P.Translation)
+    assert clip.kind == "progress" and seconds(p, clip.interval) == 2.0
+    assert clip.interval not in {q.interval for q in poses}
+    column = poses[4]  # the pose the shift runs through (they start together in the Parallel)
+    assert column.sets == {"row": {"direction": fb.FlexDirection.Column}} and seconds(p, column.interval) == 1.0
+
+    def reads(node, channel, prop, comp, captured):  # the row's world map when the shift starts
+        assert (node, channel, captured) == (row, fb.ReadChannel.World, True)
+        return np.identity(4)[comp % 4, comp // 4]
+
+    for progress in (0.0, 0.25, 0.5, 1.0):  # the slot's origin is the layout's: the clip adds to what `a` has
+        np.testing.assert_allclose(model.clip_value(clip, progress, (1.0, 2.0, 0.0), reads),
+                                   (1.0 + 0.5 * smooth(progress), 2.0, 0.0), atol=1e-12)
 
 
 def test_scene_3_a_grid_with_named_areas_item_members_and_a_nested_container() -> None:

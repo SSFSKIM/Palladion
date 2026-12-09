@@ -18,9 +18,11 @@ out of the flow where it stands, and `in_flow=True` puts it back there.
   written back into the call's own keywords in an immutable form the core takes again, so
   the compile, which reads only the calls it is handed, reads what was checked. Then a member a joining call brings in becomes one of the container's items for
   the whole scene, out of the flow on the base: the tree does not change in time.
-- For presence (`presence`) `add`, `insert` and `add_to_back` introduce their item at the
-  animation's end and `remove` removes it there. One chain cannot both add and remove an
-  item (presence cannot be both): it is refused at the hand-over.
+- For presence (`presence`, asked as each call is written, so a call's arguments are
+  refused at the author's line) `add`, `insert` and `add_to_back` introduce their item at
+  the animation's end and `remove` removes it there; the builder keeps each handle's last
+  membership call of the chain, and the pose states the chain's net effect on the flow
+  (`remove(a).add(a)`: `a` back in, at the end).
 - At the compile (`plan`) the chain is one set of members per node, declared as one
   `LayoutPose` whose span is the animation's interval and whose rate is its rate function
   (`Scene.layout_pose`); nothing is a clip.
@@ -315,7 +317,6 @@ def adopt(container, calls) -> None:
     the container for the whole scene, out of the flow on the base (the pose puts it in).
     Refuses before changing anything."""
     new: list = []
-    went: dict[int, str] = {}  # id -> "joins" | "leaves": presence in this chain
     known: dict[int, tuple] = {}  # id -> (handle, in the flow), where the chain says so
     writes: list = []  # (the call's keywords, their checked form)
     items = held(container)  # its resolved direct children: a collection's members included
@@ -325,13 +326,8 @@ def adopt(container, calls) -> None:
         xs = b.get("mobjects", ())
         check_items(container, name, call, xs)
         if name in _JOINING or name == "remove":
-            way = "leaves" if name == "remove" else "joins"
-            for x in xs:
-                if went.setdefault(id(x), way) != way:
-                    raise ValueError(f"{call}: one chain cannot both add and remove {_members.label(x)}, an item of "
-                                     f"{_members.label(container)}: its presence at the animation's end cannot be "
-                                     "both; write the one change meant")
-                known[id(x)] = (x, way == "joins")
+            for x in xs:  # the last membership call of the chain wins
+                known[id(x)] = (x, name != "remove")
             if name in _JOINING:
                 new.extend(m for m in xs if not any(m is h for h in [*items, *new]))
         elif name == "reorder":
@@ -348,8 +344,25 @@ def adopt(container, calls) -> None:
         kwargs.update(checked)
     if new:
         container.add(*new)
+        wrote = _ADOPTED.setdefault(container, {})
         for m in new:
+            wrote[id(m.node)] = m.node.layout_item
             m.node.set_layout_item(in_flow=False)
+
+
+# The item members each adopted node had before the hand-over set it out of the flow, per
+# container, by id of the node (alive while it is a member): V3's builder undoes a hand-over
+# whose compile failed by setting the container's members back (`released`).
+_ADOPTED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def released(container, left) -> None:
+    """Members that left `container`: one the hand-over adopted gets back the item members
+    its node had before, so an undone adoption leaves no trace."""
+    wrote = _ADOPTED.get(container)
+    for m in left if wrote else ():
+        if m.node is not None and id(m.node) in wrote:
+            m.node.layout_item = wrote.pop(id(m.node))
 
 
 def _check_known(container, ms, known: dict, call: str) -> None:
