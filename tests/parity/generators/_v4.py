@@ -2,7 +2,8 @@
 and records what `tests/parity/v4_record.py` defines. Runs under the pinned release's
 venv, never in a test.
 
-A case is `(name, steps)`. Its golden holds the steps, `results` (each `get` step's
+A case is `(name, steps)`, or `(name, steps, extra)` whose dict `extra` is copied into
+its golden entry as it is. Its golden holds the steps, `results` (each `get` step's
 value, in order) and `shapes` (the record of every named mobject at the end), or
 `raises` (the class name of the exception Manim raised) and `raises_at` (the index of
 the step that raised, found by running ever longer prefixes) when the program fails.
@@ -34,6 +35,14 @@ def is_group(m) -> bool:
     return isinstance(m, (manim.VGroup, manim.Group))
 
 
+def dashed(m):
+    """A dashed path's dashes: Manim holds each as a submobject (its tips beside them)."""
+    if not isinstance(m, (manim.DashedLine, manim.DashedVMobject)):
+        return None
+    pieces = [s for s in m.submobjects if not isinstance(s, manim.ArrowTip)]
+    return [p.points for p in pieces], pieces, pieces[0] if pieces else m
+
+
 def is_label(m) -> bool:
     return isinstance(m, LABELS)
 
@@ -58,7 +67,7 @@ def encode(v):
     if isinstance(v, manim.ManimColor):
         return {"rgb": f64(v.to_rgb())}
     if isinstance(v, manim.Mobject):
-        return {"shape": encode(record(v, is_group, is_label))}
+        return {"shape": encode(record(v, is_group, is_label, dashed))}
     if isinstance(v, (bool, np.bool_)):
         return bool(v)
     if isinstance(v, str):
@@ -84,7 +93,8 @@ def run_cases(name: str, cases: list, generator: str, namespace: Namespace | Non
     ns = namespace or Namespace()
     out = []
     seen: set[str] = set()
-    for case_name, steps in cases:
+    for case_name, steps, *extra in cases:
+        extra = extra[0] if extra else {}
         assert case_name not in seen, case_name
         seen.add(case_name)
         results: list = []
@@ -93,10 +103,10 @@ def run_cases(name: str, cases: list, generator: str, namespace: Namespace | Non
         except Exception as e:  # noqa: BLE001 -- the golden records which, and at which step
             at = raises_at(steps, ns)
             assert at is not None and at[1] == type(e).__name__, (case_name, at, e)
-            out.append({"name": case_name, "steps": steps, "raises": type(e).__name__, "raises_at": at[0]})
+            out.append({"name": case_name, "steps": steps, "raises": type(e).__name__, "raises_at": at[0], **extra})
             continue
-        shapes = {k: encode(record(o, is_group, is_label)) for k, o in objs.items() if isinstance(o, manim.Mobject)}
-        out.append({"name": case_name, "steps": steps, "results": results, "shapes": shapes})
+        shapes = {k: encode(record(o, is_group, is_label, dashed)) for k, o in objs.items() if isinstance(o, manim.Mobject)}
+        out.append({"name": case_name, "steps": steps, "results": results, "shapes": shapes, **extra})
     return write(name, out, generator)
 
 

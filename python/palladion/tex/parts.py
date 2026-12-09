@@ -57,11 +57,23 @@ class TexGlyph(VectorFamily, Mobject):
         self._z_index = equation._z_index
         self.sheen_direction = np.array(equation.sheen_direction)
         self._background = dict(equation._background)
+        # The source it was typeset from (a number's set_value replaces it): one string,
+        # shared by every glyph of the declaration, cut only when the glyph is named.
+        self._typeset_from = node.source
 
     def __repr__(self) -> str:
         r = self.item.source
-        text = repr(self._equation.node.source.encode()[r[0]:r[1]].decode()) if r else "(no source)"
+        text = repr(self._typeset_from.encode()[r[0]:r[1]].decode()) if r else "(no source)"
         return f"<TexGlyph {self.index} {text} of {type(self._equation).__name__}>"
+
+    def _hand_over(self) -> None:
+        """A glyph its equation no longer has (replaced by a number's `set_value`) is never
+        handed over: its node would stand under an owner that is not its equation."""
+        super()._hand_over()
+        eq, glyphs = self._equation, self._equation._glyphs
+        if glyphs is None or not 0 <= self.index < len(glyphs) or glyphs[self.index] is not self:
+            raise ValueError(f"{self!r} was replaced when its {type(eq).__name__}'s value was set (set_value): "
+                             "take a part or glyph from the number after setting its value")
 
     def _em(self) -> float:
         return self._equation.node.style.font_size
@@ -116,15 +128,32 @@ class TexSelection(VGroup):
     """A collection of an equation's glyphs, resolved at the first need of its members.
 
     `find(equation)` gives the item indices it takes once the equation has its
-    structure. A part carries Manim's `tex_string`."""
+    structure. A part carries Manim's `tex_string`.
 
-    def __init__(self, equation, find, *, tex_string: str | None = None, what: str = ""):
+    **Its own paint** is a record of its own, as a Manim part's is (a group with no
+    points, made after the constructor painted the glyphs): it starts as the
+    equation's record for its selections (`SingleStringMathTex._selection_paint`: an
+    empty group's paint, then whatever was set on the whole equation since) and hears
+    every later paint set on the whole equation, whether or not its glyphs are declared
+    (`SingleStringMathTex._paint_selections`). Reading it never resolves the members.
+
+    **When the equation's source changes** (a number's `set_value`), a selection made by
+    a query (`requery`: TeX, a term) selects again in the new source, and holds nothing
+    where the new source has no match; one that cannot (a part of the old value) raises
+    naming the change. Neither applies what it took from the old source."""
+
+    def __init__(self, equation, find, *, tex_string: str | None = None, what: str = "", requery=None):
         self.node = None
         self.__dict__["_lazy"] = False
         self._init_family()
+        record = equation._selection_paint
+        self._style, self._background = dict(record._style), dict(record._background)
         equation._register(self)
         self._equation = equation
         self._find = find
+        self._requery = requery
+        self._revision = equation._revision
+        self._made_of = equation._describe()
         self.tex_string = tex_string
         self._what = what or repr(tex_string)
         self._site = call_site()
@@ -133,6 +162,14 @@ class TexSelection(VGroup):
 
     @property
     def _submobjects(self) -> list:
+        eq = self._equation
+        if self.__dict__.get("_revision", eq._revision) != eq._revision:
+            if self._requery is None:
+                raise ValueError(f"{self._what} of {type(eq).__name__} was taken when it showed {self._made_of}, and "
+                                 f"was replaced when its value was set (set_value; it shows {eq._describe()} now): "
+                                 "take a part or glyph from the number after setting its value")
+            self._find, self._revision = self._requery(eq), eq._revision
+            self.__dict__["_lazy"] = True
         if self.__dict__.get("_lazy"):
             # Declaring the equation's glyphs walks its parts, this one among them: the
             # walk resolves it in a nested call, and this call then stores the same members.
@@ -145,6 +182,7 @@ class TexSelection(VGroup):
             self._equation._register(self)
             take_with(self._equation, self)
             take_with(self, *members)  # taken while lazy: its glyphs are taken with it
+            self._sync_members_view()  # a list taken from `submobjects` holds them too
         return self.__dict__["_members"]
 
     def _taken_with(self) -> list:
@@ -166,6 +204,23 @@ class TexSelection(VGroup):
         real selection, so the view never resolves against the real equation."""
         self._submobjects
 
+    @property
+    def submobjects(self) -> list:
+        """The kernel's bound list, read after the members: after a change of the
+        equation's source it holds what the selection selects now (or the read raises).
+        One copied or loaded beside its equation, already resolved, becomes the equation's
+        selection here, so the list it hands out follows a later change of the source."""
+        self._submobjects
+        # Only the selection itself: a view of it (`.animate`, `.live`) reads its members
+        # through the kernel's descriptor, not this class's, and is no selection of the equation.
+        if type(self)._submobjects is TexSelection._submobjects:
+            self._equation._register(self)
+        return super().submobjects
+
+    @submobjects.setter
+    def submobjects(self, value) -> None:
+        VGroup.submobjects.fset(self, value)
+
     @_submobjects.setter
     def _submobjects(self, members) -> None:
         self.__dict__["_lazy"] = False
@@ -179,9 +234,15 @@ class TexSelection(VGroup):
                                 f"mobjects are one collection as VGroup(part, mobject), and a mobject drawn with the "
                                 f"equation is added to the equation itself")
 
+    def _replaced(self) -> bool:
+        """Whether it is a part of a value its number no longer shows: it selects nothing
+        and cannot select again, so it is no longer one of the equation's selections."""
+        return self._requery is None and self.__dict__.get("_revision", self._equation._revision) != self._equation._revision
+
     @property
     def resolved(self) -> bool:
-        return not self.__dict__.get("_lazy")
+        """Whether its members are taken in the equation's source as it is now."""
+        return not self.__dict__.get("_lazy") and self.__dict__.get("_revision") == self._equation._revision
 
     def get_tex_string(self) -> str | None:
         return self.tex_string

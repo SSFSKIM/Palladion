@@ -199,7 +199,10 @@ typedef struct PldTsRequest {
   PldTsStr font;       /* text: a bundled family; empty is the library's default text family */
   uint32_t weight;     /* text: CSS weight 100-900; 0 is 400 */
   float wrap_width;    /* text: wrap width in em; 0 sets the text on one line; negative or
-                          non-finite is PLD_TS_ERR_INVALID */
+                          non-finite is PLD_TS_ERR_INVALID. A line fits a wrap width it
+                          exceeds by at most 1e-4 of the text's em, or 2e-7 of the width
+                          where that is more, so a text set again at a width it reported
+                          keeps its lines. */
   const PldTsLayoutNode* nodes; /* layout: the tree, node 0 first */
   size_t node_count;
 } PldTsRequest;
@@ -207,7 +210,9 @@ typedef struct PldTsRequest {
 /* A layout node. Node 0 is the root (parent PLD_TS_NONE); every other node names an
  * earlier node as its parent; siblings are ordered as they appear. A leaf has no
  * children and points to a PLD_TS_MATH or PLD_TS_TEXT request; a text leaf wraps at
- * its solved width (its own wrap_width is not read).
+ * its solved width (its own wrap_width is not read). A line fits a wrap width it exceeds
+ * by at most 1e-4 of the text's em, or 2e-7 of the width where that is more, so a text set
+ * again at a width it reported keeps its lines.
  *
  * style holds CSS declarations, `display: grid; gap: 1.6em 0.8em`. Lengths are in em
  * (or %, auto, fr where CSS allows them); px and pt are refused. Properties:
