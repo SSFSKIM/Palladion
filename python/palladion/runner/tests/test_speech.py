@@ -1,0 +1,201 @@
+"""The project rule (C6-D6) and the two builds of C1 FD3 as C6 drives them, through the runner.
+
+A scene that has a request or a lock directory belongs to the project its script's nearest
+`palladion.json` names, through `palladion_materializer.formats.find_project`; its lock
+directory's `lock.json` is a copy checked against it. Such a run writes `requests.json`
+first; a scene with neither writes none and removes an earlier one. The speech entry is C6's
+s4-narration fixture, reused under these tests' ids; its audio is the gate's, so the store
+holds a silent stand-in of the same length, to which the entry is rebound (the build checks
+the blob's digest, so the stand-in is stored under its own).
+
+The tests that only decide what happens before the build stand a recorder in for the build
+job; the two builds themselves run through a real daemon.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from palladion import runner
+from palladion.animation import FadeIn
+from palladion.geometry import Square
+from palladion.timeline import Parallel, Scene
+from palladion_materializer.blobstore.local import BlobStore
+from palladion_materializer.formats import check_speech_drift, load_manifest, speech_requests
+from palladion_materializer.formats.speech import wav_header
+
+from .test_runner import _palladion, needs_daemon, runtime  # noqa: F401 (fixture)
+
+FIXTURE = Path(__file__).resolve().parents[3] / "palladion_materializer" / "fixtures" / "s4-narration"
+ENTRY = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())
+SPEC = {k: v for k, v in ENTRY["request"]["spec"].items() if k != "text"}
+TEXT = ENTRY["request"]["spec"]["text"]
+
+
+def standin(store: BlobStore, entry: dict = ENTRY) -> dict:
+    """`entry` rebound to a silent WAV of its length, put in `store`: the materializer's
+    delivery, stood in for (the fixture's audio is a gate blob, not git's)."""
+    media = entry["media"]
+    data = 2 * media["channels"] * media["samples"]
+    blob = store.put_bytes(wav_header(data, media["sample_rate"], media["channels"]) + bytes(data))
+    out = json.loads(json.dumps(entry))
+    out["blob"] = out["approval"]["blob"] = blob
+    return out
+
+
+def project(root: Path, pid: str = "k9-test") -> None:
+    """`root` as a repository root holding a project file (the walk stops at `.git`)."""
+    (root / ".git").mkdir(exist_ok=True)
+    (root / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": pid}))
+
+
+def lock(script: Path, *, pid: str = "k9-test", scene: str | None = None, entry: dict | None = None) -> Path:
+    d = script.with_name(script.stem + ".lock")
+    d.mkdir()
+    (d / "lock.json").write_text(json.dumps({"format": "palladion.lock/1", "project": pid,
+                                             "scene": scene or script.stem}))
+    if entry is not None:
+        (d / "assets" / "narr").mkdir(parents=True)
+        (d / "assets" / "narr" / "seams.json").write_text(json.dumps(entry))
+    return d
+
+
+def narrating(script: Path, store: BlobStore):
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = script.with_name(script.stem + ".lock"), store
+    n = s.narrate("narr/seams", TEXT, key="narration", **SPEC)
+    sq = Square(side_length=1.0, key="sq")
+    s.timeline = Parallel(n, *([FadeIn(sq).at(n.cue("signature"))] if n.bound else []))
+    return s, n
+
+
+def silent(script: Path):
+    s = Scene(fps=30)
+    s.add(Square(side_length=1.0, key="sq"))
+    return s
+
+
+@pytest.fixture
+def recorder(monkeypatch):
+    """The build job, stood in for: records each package it was asked for and succeeds."""
+    built: list[Path] = []
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: built.append(package) or True)
+    return built
+
+
+def report(out: Path) -> dict:
+    return json.loads((out / "report.json").read_text())
+
+
+def test_a_scene_that_scopes_nothing_needs_no_project_and_leaves_no_manifest(tmp_path, recorder):
+    (tmp_path / ".git").mkdir()  # a repository with no project file
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text("{}")  # left by an earlier build
+    script = tmp_path / "scene.py"
+    assert runner.run(silent(script), ["--out", str(out)], script=script) == runner.EXIT_OK
+    assert recorder and not (out / "requests.json").exists() and "requests" not in report(out)
+
+
+def test_no_project_file_stops_the_run_before_anything_else(tmp_path, recorder, monkeypatch):
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setenv("PALLADION_PROJECT", "from-the-environment")  # never read
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text("{}")
+    script = tmp_path / "scene.py"
+    s, _ = narrating(script, BlobStore(tmp_path / "blobs"))
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_USAGE
+    assert not recorder and not (out / "requests.json").exists()
+    assert "PROJECT_NOT_FOUND" in report(out)["requests_error"]
+
+
+def test_the_project_is_the_project_files_never_the_environments(tmp_path, recorder, monkeypatch):
+    project(tmp_path)
+    monkeypatch.setenv("PALLADION_PROJECT", "from-the-environment")
+    out = tmp_path / "out"
+    script = tmp_path / "scenes" / "intro.py"
+    script.parent.mkdir()
+    s, _ = narrating(script, BlobStore(tmp_path / "blobs"))
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_UNBOUND
+    m = load_manifest(out / "requests.json")
+    assert (m["project"], m["scene"]) == ("k9-test", "intro")
+
+
+@pytest.mark.parametrize("pid,scene", [("other", None), ("k9-test", "other")])
+def test_a_lock_directory_of_another_project_or_scene_is_refused(tmp_path, recorder, pid, scene):
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    lock(script, pid=pid, scene=scene)
+    out = tmp_path / "out"
+    assert runner.run(silent(script), ["--out", str(out)], script=script) == runner.EXIT_USAGE
+    assert not recorder and not (out / "requests.json").exists()
+    assert "PROJECT_MISMATCH" in report(out)["requests_error"]
+
+
+def test_a_malformed_project_file_is_refused_where_it_is_found(tmp_path, recorder):
+    project(tmp_path)  # a good one higher up is never used in its place
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    (sub / "palladion.json").write_text(json.dumps({"format": "palladion.project/1"}))
+    script = sub / "scene.py"
+    s, _ = narrating(script, BlobStore(tmp_path / "blobs"))
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_USAGE
+    error = report(out)["requests_error"]
+    assert "PROJECT_NOT_FOUND" in error and str(sub / "palladion.json") in error and not recorder
+
+
+def test_a_lock_directory_with_no_request_left_writes_an_empty_manifest(tmp_path, recorder):
+    project(tmp_path)
+    script = tmp_path / "scene.py"
+    lock(script)
+    out = tmp_path / "out"
+    assert runner.run(silent(script), ["--out", str(out)], script=script) == runner.EXIT_OK
+    m = load_manifest(out / "requests.json")
+    assert m["requests"] == [] and m["project"] == "k9-test" and recorder
+
+
+@needs_daemon
+def test_two_builds(tmp_path, runtime):  # noqa: F811
+    project(tmp_path)
+    store = BlobStore(tmp_path / "blobs")
+    script = tmp_path / "scene.py"
+    out = tmp_path / "out"
+    argv = ["--out", str(out), "--blob-root", str(store.root)]
+
+    # First build: no lock directory. The manifest is written, and the run stops with its own status.
+    s, n = narrating(script, store)
+    assert not n.bound
+    assert runner.run(s, argv, script=script) == runner.EXIT_UNBOUND
+    first = load_manifest(out / "requests.json")
+    assert [r["id"] for r in first["requests"]] == ["narr/seams"]
+    assert (first["project"], first["scene"]) == ("k9-test", "scene")
+    r = report(out)
+    assert r["unbound"] == ["narr/seams"] and not r["jobs"] and not (out / "scene.pldn").exists()
+
+    # The materializer's work, stood in for: the entry locked under this id, its audio stored.
+    entry = standin(store)
+    lock(script, entry=entry)
+
+    # Second build: bound, placed on a cue-grade word; the speech set did not drift; the
+    # package names the audio.
+    s, n = narrating(script, store)
+    assert n.bound and n.duration_flicks == ENTRY["media"]["duration_flicks"]
+    assert runner.run(s, argv, script=script) == runner.EXIT_OK
+    second = load_manifest(out / "requests.json")
+    check_speech_drift(speech_requests(first), second)  # raises SPEECH_REQUEST_DRIFT on a change
+    listed = json.loads(subprocess.run([str(_palladion), "blobs", str(out / "scene.pldn"), "--blob-root",
+                                        str(store.root)], capture_output=True, text=True, check=True).stdout)
+    assert listed["blobs"] == [{"id": entry["blob"], "size": ENTRY["size"], "role": "narration", "present": True,
+                                "stored": ENTRY["size"]}]
+
+    # The lock directory gone again: the run stops as the first time did.
+    shutil.rmtree(script.with_name("scene.lock"))
+    s, _ = narrating(script, store)
+    assert runner.run(s, argv, script=script) == runner.EXIT_UNBOUND

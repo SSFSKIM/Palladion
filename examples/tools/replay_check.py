@@ -13,8 +13,8 @@ environment with no Python on the path and no Python variables; and require
   or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
-  node key it lists at each pixel, with the scene's file and a line, and nothing drawn where
-  it lists null.
+  node key it lists at each point, with the scene's file and a line, and nothing drawn where
+  it lists null (`picks.py`).
 
     python3 examples/tools/replay_check.py --out DIR [SCENE ...]   # default: walking_skeleton
 
@@ -33,6 +33,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from picks import check as pick_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build" / "release" / "bin"
@@ -157,20 +160,11 @@ def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
     if not keys:
         fail("the replay's render keys differ from the first run's")
     picks = ROOT / "examples" / scene / "picks.json"
-    for want in json.loads(picks.read_text())["picks"] if picks.exists() else []:
-        x, y = want["at"]
-        p = subprocess.run([str(BIN / "palladion"), "pick", str(first / "scene.pldn"), "--frame", str(want["frame"]),
-                            "--at", f"{x},{y}"], cwd="/", env=bare, capture_output=True, text=True)
-        if p.returncode != 0:
-            fail(f"palladion pick exited {p.returncode}: {p.stderr.strip()[-2000:]}")
-            break
-        [got] = json.loads(p.stdout)["picked"]
-        result.setdefault("picks", []).append(got)
-        if want["key"] is None and got["entity"] != 0:
-            fail(f"frame {want['frame']} pixel {x},{y}: expected the background, got {got}")
-        elif want["key"] is not None and (got["key"] != want["key"] or not got["file"].endswith("scene.py")
-                                          or got["line"] <= 0):
-            fail(f"frame {want['frame']} pixel {x},{y}: expected {want['key']!r} at a line of scene.py, got {got}")
+    if picks.exists():
+        got, failed = pick_check(first / "scene.pldn", picks, a["width"], a["height"], bare)
+        result["picks"] = [g["got"] for g in got]
+        for f in failed:
+            fail(f)
     result.update(frames=len(a["frames"]), rendered_first=sum(f["rendered"] for f in a["frames"]),
                   rendered_replay=sum(f["rendered"] for f in b["frames"]), device=a["device"])
     return result

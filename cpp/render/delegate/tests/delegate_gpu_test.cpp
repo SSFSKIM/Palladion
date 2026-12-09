@@ -10,6 +10,7 @@
 #include <map>
 #include <random>
 
+#include "gpu_devices.h"
 #include "palladion/render/delegate/delegate.h"
 #include "skeleton_package.h"
 
@@ -20,34 +21,7 @@ namespace fr = palladion::render::frame;
 
 namespace {
 
-bool require_gpu() {
-  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
-  return v && std::string(v) == "1";
-}
-
-std::vector<rhi::Backend> backends() {
-  const char* only = std::getenv("PLD_DELEGATE_GPU_BACKENDS");
-  std::vector<rhi::Backend> out;
-  for (rhi::Backend b : rhi::builtBackends())
-    if (!only || std::string(only).find(rhi::backendName(b)) != std::string::npos) out.push_back(b);
-  return out;
-}
-
-bool required(rhi::Backend b) {
-#ifdef __APPLE__
-  return b == rhi::Backend::Metal && require_gpu();
-#else
-  return b == rhi::Backend::Vulkan && require_gpu();
-#endif
-}
-
-std::unique_ptr<rhi::Device> device(rhi::Backend b, rhi::SyncMode sync = rhi::SyncMode::Derived) {
-  rhi::DeviceOptions o;
-  o.validation = true;
-  o.sync = sync;
-  o.onError = [](const char* m) { ADD_FAILURE() << "backend error: " << m; };
-  return rhi::createDevice(b, o);
-}
+using namespace palladion::render::delegate::test;
 
 using Frames = std::map<std::int64_t, std::vector<std::uint8_t>>;
 

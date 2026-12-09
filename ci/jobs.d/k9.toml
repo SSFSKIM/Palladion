@@ -17,3 +17,15 @@ needs = ["build"]
 run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 examples/tools/replay_check.py --out "$PALLADION_ARTIFACTS/replay"'
 groups = ["premerge"]
 timeout = 20
+
+[[job]]
+# The fixture's narration audio (examples/foundation_seams: C6's s4 entry under the fixture's
+# id). The scene binds its speech only when the audio is in the host's blob store, so this
+# entry of the `examples` job has the gate put it there; the scenes themselves run in K0's
+# entry, over examples/SUPPORTED.
+name = "examples"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'true'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
