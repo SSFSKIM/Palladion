@@ -25,6 +25,14 @@
 #include "palladion/eval/resources.h"
 #include "scene_build.h"
 
+namespace palladion::eval {
+// range.cpp's test seam (range.h's friend), declared token for token as range.cpp has it.
+struct RangeProbe {
+  static std::optional<std::vector<double>> held_end(const RangeEvaluator& r, std::uint32_t track,
+                                                     std::uint32_t clip, ir::Diagnostics& d);
+};
+}  // namespace palladion::eval
+
 namespace palladion::eval::test {
 namespace {
 
@@ -303,7 +311,7 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
         const auto memo = e.clip_memo(Memo{Memo::Kind::End, k, c}, dm);
         if (!memo || memo->values.empty()) continue;
         const std::uint64_t own = r.work().own_ends;
-        const auto held = r.held_end(k, c, dr);
+        const auto held = RangeProbe::held_end(r, k, c, dr);
         if (!held) continue;
         ++tally.ends;
         tally.own_ends += r.work().own_ends - own;
@@ -2349,6 +2357,74 @@ TEST(RangeRefusals, AFunctionCurveOffScreenIsRefusedBeforeItsChords) {
   ASSERT_TRUE(t.ok());
   const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(c, 0, s.frame, d)); });
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 2)", "PlanarInWorld"})) << messages(d);
+}
+
+TEST(RangeEvaluator, AReadFreeEndThatIsAZeroIsTheEvaluatorsBitForBit) {
+  // A zero-length ExprClip's end, min(local, -local) with local 0, -local and 0 * local:
+  // zeros an interval point would give with either sign. The held ends, computed
+  // without the scene evaluator, are clip_memo's bit for bit (std::bit_cast), and so
+  // are a tween's.
+  Package s;
+  const auto a = s.path(0, unit_square()), b = s.path(0, unit_square());
+  const auto step = s.elastic(0), other = s.elastic(0);
+  s.t().root = s.seq({s.frames(3), step, s.frames(3), other, s.frames(3)});
+  {
+    S::ExprClipT ec;
+    ec.value = std::make_unique<S::ExprRefT>();
+    const E l = s.b.param(0);
+    for (const E& e : {min(l, -l), -l, l * 0.0}) ec.value->outputs.push_back(e.id);
+    S::ClipContentUnion u;
+    u.Set(std::move(ec));
+    s.clip(a, P::Translation, step, std::move(u), S::ClipMode::Absolute);
+  }
+  s.tween(b, P::Translation, other, constant({1, 2, 3}), constant({4, 5, 6}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  auto bits = [](double x) { return std::bit_cast<std::uint64_t>(x); };
+  std::size_t compared = 0;
+  for (std::uint32_t k = 0; k < 2; ++k) {
+    ir::Diagnostics dm, dr;
+    const auto memo = t.e->clip_memo(Memo{Memo::Kind::End, k, 0}, dm);
+    ASSERT_TRUE(memo) << messages(dm);
+    const auto held = RangeProbe::held_end(*t.r, k, 0, dr);
+    ASSERT_TRUE(held) << messages(dr);
+    ASSERT_EQ(held->size(), memo->values.size());
+    for (std::size_t j = 0; j < held->size(); ++j, ++compared)
+      EXPECT_EQ(bits((*held)[j]), bits(memo->values[j])) << "track " << k << " component " << j;
+  }
+  EXPECT_EQ(compared, 6u);
+  EXPECT_EQ(t.r->work().own_ends, 2u);  // both by the shortcut
+  // Playback's -local is -0: the case is exercised.
+  ir::Diagnostics dm;
+  EXPECT_TRUE(std::signbit(t.e->clip_memo(Memo{Memo::Kind::End, 0, 0}, dm)->values[1]));
+}
+
+TEST(RangeEvaluator, AFunctionCurveAtPlaybacksToleranceFloor) {
+  // A frame 2^-990 high: playback's local tolerance, 2^-1006 at unit scale, is below
+  // 2^-1000, so it samples at the floor 2^-1000 (frame units here). A flat curve's
+  // box reaches past it by both tolerances: this file's chords' (2^-1000, its own
+  // floor) and playback's (2^-1000 at stretch 1), each times a stretch of at least 1.
+  Package s;
+  const double h = 0x1p-990;
+  s.pkg->composition->frame_size = std::make_unique<S::Vec2>(h * 16 / 9, h);
+  const E u = s.b.param(0);
+  const auto flat = s.curve(0, u * h, u * 0.0, -1, 1);
+  s.base(flat, P::StrokeWidth, constant({0}));  // filled, unstroked: inflated by the slack alone
+  s.base(flat, P::FillOpacity, constant({1}));
+  const auto wave = s.curve(0, u * h, sin(u * 20.0) * (h / 2), -1, 1);
+  s.t().root = s.frames(3);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto fp = t.r->footprint(flat, 0, s.frame, d);
+  ASSERT_TRUE(fp && !fp->empty()) << messages(d);
+  for (const FootprintBox& b : *fp) {
+    EXPECT_GE(b.max[1], 0x1p-999) << b.max[1];
+    EXPECT_LE(b.min[1], -0x1p-999) << b.min[1];
+  }
+  std::size_t checks = 0;
+  realized_inside(t, wave, s.frame, 3, checks);
+  EXPECT_GT(checks, 0u);
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {

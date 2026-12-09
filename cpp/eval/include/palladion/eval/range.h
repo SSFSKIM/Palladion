@@ -170,16 +170,10 @@ class RangeEvaluator {
 
   RangeWork work() const;
 
-  /// The end value clip `clip` of Composition.tracks[`track`] holds, as answers take
-  /// it: the evaluator's own (SceneEvaluator::clip_memo), or for a read-free clip
-  /// (no live reads, no captures) computed here without it, bit for bit the same.
-  /// Refused as an answer that holds it would be.
-  std::optional<std::vector<double>> held_end(std::uint32_t track, std::uint32_t clip,
-                                              ir::Diagnostics& diagnostics) const;
-
   struct Impl;
 
  private:
+  friend struct RangeProbe;  // range_test.cpp's seam onto held ends (range.cpp), not an interface
   explicit RangeEvaluator(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
 };

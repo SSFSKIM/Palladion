@@ -32,9 +32,9 @@
 //   reaches a Spring without its bake (forwarded as the one message). A memo the
 //   evaluator gives nothing for (no frame state needs it) is refused by name.
 //   Two need no scene evaluator: a start from a constant base (its own double), and a
-//   read-free clip's end (no live reads, no captures), end_value_of on point
-//   intervals, taken where every component is a point (a rule encloses every f64
-//   result, so a point is the evaluator's value), else the memo.
+//   read-free clip's end (no live reads, no captures): end_value_of restated in f64
+//   through the same programs' point kernels and tween_value, bit for bit the
+//   evaluator's (signed zeros included), else the memo.
 // - Progress, clip-local seconds and time: one ulp outward at each end, then no
 //   further than their real values reach ([0, 1]; at or above 0).
 // - Runtime inputs: one in an expression is refused where that expression is used;
@@ -538,9 +538,8 @@ struct RangeEvaluator::Impl {
     double slack = 0;
   };
   std::optional<Chords> curve_chords(std::uint32_t node, const Mat4i& w, ir::Diagnostics& d) const;
-  /// A read-free clip's end (no live reads, no captures) from its own content on point
-  /// inputs, as end_value_of computes it: the evaluator's value where every component
-  /// comes out a point (a rule encloses every f64 result), else nothing.
+  /// A read-free clip's end (no live reads, no captures), end_value_of restated in f64
+  /// through the same point kernels: the evaluator's value bit for bit; nothing for NaN.
   std::optional<Vec4> own_end(std::uint32_t k, std::uint32_t c, const Vec4& start) const;
   std::optional<Presence> visible(std::uint32_t node, std::int64_t a, std::int64_t b, ir::Diagnostics& d) const;
   bool range_ok(std::uint32_t node, std::int64_t t0, std::int64_t t1, ir::Diagnostics& d) const {
@@ -1208,59 +1207,59 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::own_end(std::uint32_t k, std::uint32_t c, const Vec4& start) const {
-  // end_value_of (scene.cpp) on point intervals: time at the clip's end, progress 1,
-  // clip-local seconds its length, no reads.
+  // end_value_of (scene.cpp), statement for statement, in f64 through the same
+  // programs' point kernels (Program::evaluate(Point), the evaluator's own) and the
+  // same tween_value: time at the clip's end, progress 1, clip-local seconds its
+  // length, no reads. Bit for bit what clip_memo returns, signed zeros included (an
+  // interval point would not be: min(+0, -0) is the point [0, 0] whichever sign the
+  // kernel returns). A NaN is left to clip_memo.
   const RangeTrack& tr = tracks[k].eval;
   const RangeClip& ce = tr.clips[c];
   const std::uint32_t dims = tr.components;
-  if (tr.property == S::PropertyId::Rotation) return std::nullopt;  // tween_value slerps there
-  const Interval time = Interval::point(FrameGrid::seconds(ce.end));
-  Vec4i out;
+  const double time = FrameGrid::seconds(ce.end);
+  auto read = [&](const RangeValue& v, Vec4& into) {  // scene.cpp's read(v, ce.end, ...)
+    if (!v.program)
+      into = v.values;
+    else
+      v.program->evaluate(Point{time, inputs, {}, {}}, std::span<double>(into.data(), dims));
+  };
+  Vec4 out{};
   switch (ce.kind) {
     case S::ClipContent::Tween: {
-      Vec4i from, to;
-      auto value = [&](const RangeValue& v, Vec4i& into) {
-        if (v.program)
-          v.program->evaluate(Box{time, input_box, {}, {}}, std::span<Interval>(into.data(), dims));
-        else
-          into = points(v.values);
-      };
+      Vec4 from{}, to{};
       if (ce.from_current)
-        from = points(start);
+        from = start;
       else
-        value(ce.from, from);
-      value(ce.to, to);
-      Interval r = Interval::point(1);
+        read(ce.from, from);
+      read(ce.to, to);
+      double r = 1.0;
       if (ce.rate) {
-        const Interval one[1] = {Interval::point(1)};
-        ce.rate->evaluate(Box{time, input_box, one, {}}, std::span<Interval>(&r, 1));
+        const double one[1] = {1.0};
+        ce.rate->evaluate(Point{time, inputs, one, {}}, std::span<double>(&r, 1));
       }
-      for (std::uint32_t j = 0; j < dims; ++j) out[j] = add(from[j], mul(sub(to[j], from[j]), r));
+      tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
+                  std::span(out).first(dims));
       break;
     }
     case S::ClipContent::ExprClip: {
-      const Interval local[1] = {Interval::point(FrameGrid::seconds(ce.end - ce.start))};
-      ce.expr->evaluate(Box{time, input_box, local, {}}, std::span<Interval>(out.data(), dims));
+      const double local[1] = {FrameGrid::seconds(ce.end - ce.start)};
+      ce.expr->evaluate(Point{time, inputs, local, {}}, std::span<double>(out.data(), dims));
       break;
     }
     case S::ClipContent::ProgressClip: {
-      Interval p[6];
-      p[0] = Interval::point(1);
-      for (std::uint32_t j = 0; j < dims; ++j) p[1 + j] = Interval::point(start[j]);
-      p[1 + dims] = Interval::point(FrameGrid::seconds(ce.end - ce.start));
-      ce.expr->evaluate(Box{time, input_box, std::span<const Interval>(p, 2 + dims), {}},
-                        std::span<Interval>(out.data(), dims));
+      double params[6] = {1.0};
+      for (std::uint32_t j = 0; j < dims; ++j) params[1 + j] = start[j];
+      params[1 + dims] = FrameGrid::seconds(ce.end - ce.start);
+      ce.expr->evaluate(Point{time, inputs, std::span<const double>(params, 2 + dims), {}},
+                        std::span<double>(out.data(), dims));
       break;
     }
     default:
       return std::nullopt;
   }
-  Vec4 v{};
-  for (std::uint32_t j = 0; j < dims; ++j) {
-    if (!out[j].is_point() || out[j].may_be_nan) return std::nullopt;
-    v[j] = out[j].lo;
-  }
-  return v;
+  for (std::uint32_t j = 0; j < dims; ++j)
+    if (std::isnan(out[j])) return std::nullopt;
+  return out;
 }
 
 std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32_t c, ir::Diagnostics& d) const {
@@ -2058,9 +2057,14 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   //   overflowing) draws at the unscaled tolerance through an unbounded stretch: not
   //   bounded here, refused by name. Below 2^510 for tr, nothing in it overflows.
   // - Otherwise stretch >= sqrt(tr / 2) (the discriminant's root is at least 0), and
-  //   sigma <= sqrt(tr), so tolerance * sigma <= curve_tolerance * sqrt(2) (1 + 2^-40)
-  //   wherever the computed tr is within 2^-50 of the true one: wherever tr >= 2^-1000
-  //   (subnormal squares lose at most 2^-1072 in all).
+  //   sigma <= sqrt(tr), so where local >= 2^-1000, tolerance <= local and tolerance *
+  //   sigma <= curve_tolerance * sqrt(2) (1 + 2^-40) wherever the computed tr is within
+  //   2^-50 of the true one: wherever tr >= 2^-1000 (subnormal squares lose at most
+  //   2^-1072 in all).
+  // - The floor: where local < 2^-1000 (a tiny frame height, or a large stretch), the
+  //   power of two is taken of 2^-1000 itself, so tolerance = 2^-1000 > local and the
+  //   chords' distance is at most 2^-1000 * sigma <= 2^-1000 * stretch (this file's
+  //   upper bound). The slack carries both playback bounds, summed.
   // - Where tr < 2^-1000 (a scale through 0: a stretch of 0 takes the fallback too),
   //   sigma < 2^-499.9: every point drawn, and every point of this node's chords, lies
   //   within sigma * R of the translation, R a bound of the curve's local points
@@ -2089,9 +2093,10 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
                            " did not complete (an oscillation finer than the bisections reach)"),
            std::nullopt;
   // The curve lies within `mine` of a chord here (`mine` times the stretch in frame
-  // units), a drawn point within 1.5 curve tolerances of the curve, and where the
+  // units), a drawn point within 1.5 curve tolerances of the curve or, at playback's
+  // floor, 2^-1000 times the stretch; and where the
   // scale may pass near 0, within 2^-498 R of every chord point.
-  double slack = above(above(mine * stretch) + above(curve_tolerance * 1.5));
+  double slack = above(above(mine * stretch) + above(above(curve_tolerance * 1.5) + above(0x1p-1000 * stretch)));
   if (tr.lo < 0x1p-1000) {
     Interval xy[2];
     const Interval t[1] = {Interval::of(std::min(n.t_min, n.t_max), std::max(n.t_min, n.t_max))};
@@ -2382,9 +2387,16 @@ std::optional<SweptBox> RangeEvaluator::box(std::uint32_t node, std::int64_t t0,
 
 RangeWork RangeEvaluator::work() const { return impl_->work; }
 
-std::optional<std::vector<double>> RangeEvaluator::held_end(std::uint32_t track, std::uint32_t clip,
-                                                            ir::Diagnostics& d) const {
-  const Impl& e = *impl_;
+/// The test's seam (range.h's friend): a clip's end as answers take it, for the
+/// bit-for-bit comparison with clip_memo, which alone decides whether it ever holds.
+struct RangeProbe {
+  static std::optional<std::vector<double>> held_end(const RangeEvaluator& r, std::uint32_t track,
+                                                     std::uint32_t clip, ir::Diagnostics& d);
+};
+
+std::optional<std::vector<double>> RangeProbe::held_end(const RangeEvaluator& r, std::uint32_t track,
+                                                       std::uint32_t clip, ir::Diagnostics& d) {
+  const RangeEvaluator::Impl& e = *r.impl_;
   if (track >= e.tracks.size() || clip >= e.tracks[track].eval.clips.size())
     return e.invalid(d, -1, "track " + std::to_string(track) + " clip " + std::to_string(clip) + " is out of range"),
            std::nullopt;
