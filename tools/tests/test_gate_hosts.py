@@ -508,15 +508,20 @@ def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_pat
 # A daemon as a gate job leaves one: detached (a new session, parent 1), its working directory
 # in the checkout, its socket in the run's runtime directory, and re-executed through a file
 # named "exe" (palladiond's /proc/self/exe), so its command name is not its file's.
-DAEMON_LINE = ("""mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe && """
-               """(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 30; :" k0-standin --socket "$2"' _ """
-               """"$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" > /dev/null 2>&1 < /dev/null &); """)
+STANDIN = """#!/usr/bin/env bash
+# as palladiond does: detached, its socket in the run's runtime directory, re-executed through a
+# file named exe (argv[0] its own file, command name "exe"), and still running a shell's child
+mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe
+(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 30; :" k0-standin --socket "$2"' _ \\
+  "$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" > /dev/null 2>&1 < /dev/null &)
+"""
 
 
 def daemon_jobs(checkout):
+    write(checkout, "standin.sh", STANDIN)
     write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
         """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
-        "run = '" + DAEMON_LINE + """echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";"""))
+        """run = 'bash standin.sh; echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";"""))
 
 
 def daemons_in(path):
