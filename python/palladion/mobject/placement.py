@@ -440,7 +440,7 @@ class Placement:
         point_to_align = aligner.get_critical_point(np_aligned_edge - np_direction)
         # Componentwise, so an expression buff adds nothing along a direction or mask of 0 (no depth from a
         # horizontal move): `mul` keeps 0 * x = 0
-        d, mask = target_point - point_to_align, np.asarray(coor_mask)
+        d, mask = target_point - point_to_align, np.broadcast_to(np.asarray(coor_mask), (3,))  # as numpy broadcasts
         self.shift(point([mul(add(d[i], mul(np_direction[i], buff)), mask[i]) for i in range(3)]))
         return self
 

@@ -170,25 +170,34 @@ class VMobject(VectorFamily, Mobject):
     _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
 
     def _paint_members(self) -> None:
-        """Manim's `init_colors`: the path's paint as it stands reaches the members it made.
-        A paint `generate_points` gave as an expression (`self.node.fill_color = (r, 0, 0)`)
-        is copied to the members' nodes as the node stores it, never evaluated (a colour of
-        the SDK holds numbers)."""
-        stored = {k: self.node.base(k) for k in self._PAINT}
-        if any(is_expr(fold(c)) for v in stored.values() for c in (v if isinstance(v, tuple) else (v,))):
-            from .handle import guard_family
+        """Manim's `init_colors`: the path's paint as it stands reaches the members it made,
+        each by its own paint rules (the setters: a surface's fill on its material, a
+        collection's own style). A colour `generate_points` gave as an expression
+        (`self.node.fill_color = (r, 0, 0)`), which a colour of the SDK cannot hold, is
+        written as the node stores it on each member node that stores that paint, never
+        evaluated; a member that holds its colour otherwise (a surface's linear material)
+        refuses it before anything changes."""
+        from .handle import guard_family
 
+        stored = {k: self.node.base(k) for k in self._PAINT}
+        raw = {k for k in ("fill_color", "stroke_color") if any(is_expr(fold(c)) for c in stored[k])}
+        paint = {k: None if k in raw else self._get_paint(k) for k in self._PAINT}
+        if raw:
             for s in self._submobjects:
                 guard_family(s)
                 for m in s.get_family():
-                    if m._paints():
-                        for k, v in stored.items():
-                            setattr(m.node, k, v)
-            return
-        paint = {k: self._get_paint(k) for k in self._PAINT}
+                    if m._material():
+                        raise NotImplementedError(
+                            f"{type(self).__name__}: its {' and '.join(sorted(raw))} is an expression, and its member "
+                            f"{type(m).__name__}'s colour is its material's, held linear, which an expression "
+                            "colour of the path cannot become: colour that member with a colour of its own")
         for s in self._submobjects:
             s.set_fill(paint["fill_color"], paint["fill_opacity"])
             s.set_stroke(paint["stroke_color"], paint["stroke_width"], paint["stroke_opacity"])
+            for m in s.get_family() if raw else ():
+                if m._paints():
+                    for k in raw:
+                        setattr(m.node, k, stored[k])
 
     def generate_points(self) -> None:
         """Builds the points of a shape class (Manim's hook); a plain path has none."""

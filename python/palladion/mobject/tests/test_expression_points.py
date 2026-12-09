@@ -733,3 +733,76 @@ def test_a_shape_that_paints_its_path_with_an_expression_passes_it_to_its_member
 
     g = Glowing()
     assert g[0].node.base("fill_color")[0] is R  # copied as stored, never evaluated
+
+
+class _Counted:
+    """Counts the calls of a function a module calls by name."""
+
+    def __init__(self, fn):
+        self.fn, self.calls = fn, 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        return self.fn(*args, **kwargs)
+
+
+@pytest.mark.parametrize("exprs", [False, True], ids=["number path", "expression path"])
+def test_the_plane_check_does_no_per_point_python_work_where_it_need_not(monkeypatch, exprs) -> None:
+    from palladion.mobject import embed
+
+    n = 10_000
+    pts = np.zeros((n, 3))
+    pts[:, 0] = np.linspace(0, 1, n)
+    p = VMobject(expression_points=exprs).set_points_as_corners(pts)
+    InWorld(p)
+    fold, is_expr_ = _Counted(embed.fold), _Counted(embed.is_expr)
+    monkeypatch.setattr(embed, "fold", fold)
+    monkeypatch.setattr(embed, "is_expr", is_expr_)
+    if not exprs:  # a float array goes to numpy whole
+        embed.refuse_off_plane(p)
+        assert fold.calls + is_expr_.calls < 50
+    p.node.scale = (1.0, 1.0, 0.0)  # no depth reaches the plane: the depths are never collected
+    monkeypatch.setattr(type(p), "_own_depths", lambda self: pytest.fail("collected the depths of a flattened path"))
+    fold.calls = is_expr_.calls = 0
+    embed.refuse_off_plane(p)
+    assert fold.calls + is_expr_.calls < 50
+
+
+@pytest.mark.parametrize("mask", [1, [0], [1, 0, 1]])
+def test_next_to_broadcasts_its_coordinate_mask_as_manims_arithmetic(mask) -> None:
+    a = square().next_to(ORIGIN, UR, buff=0.5, coor_mask=mask)
+    full = square().next_to(ORIGIN, UR, buff=0.5)
+    m = np.broadcast_to(np.asarray(mask), (3,))
+    assert np.allclose(a.get_center(), square().get_center() + (full.get_center() - square().get_center()) * m)
+
+
+def test_a_symbolic_paint_reaches_every_member_by_its_own_paint_rules() -> None:
+    from palladion.mobject.style import STROKE_WIDTH_UNIT
+    from palladion.theme.colors import BLUE, RED, srgb_to_linear
+    from palladion.three_d import ParametricSurface
+
+    class Lit(VMobject):
+        expression_points = True
+
+        def generate_points(self) -> None:
+            self.add(ParametricSurface(lambda u, v: (u, v, 0)).set_fill(BLUE, opacity=1.0))
+            self.add(VGroup(VMobject()))
+            self.set_fill(RED, X.time(), family=False)
+
+    lit = Lit(stroke_width=0)
+    surface, group = lit[0], lit[1]
+    assert np.allclose(surface.node.base("base_color"), srgb_to_linear(RED))
+    assert repr(surface.node.base("opacity")) == repr(X.time())
+    assert group.get_fill_color() == RED and repr(group.get_fill_opacity()) == repr(X.time())
+    assert tuple(group[0].node.fill_color) == tuple(RED) and group[0].node.stroke_width == 0 * STROKE_WIDTH_UNIT
+
+    class Varying(VMobject):
+        expression_points = True
+
+        def generate_points(self) -> None:
+            self.add(VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP]))
+            self.add(ParametricSurface(lambda u, v: (u, v, 0)))
+            self.node.fill_color = (R, 0.0, 0.0)
+
+    with pytest.raises(NotImplementedError, match="ParametricSurface.*colour"):
+        Varying()  # a surface's material holds a colour linear: an expression colour is refused, not skipped

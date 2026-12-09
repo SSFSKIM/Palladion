@@ -92,16 +92,25 @@ def refuse_off_plane(handle) -> None:
         # about Z alone keeps z, whatever its angle; a flip about an axis in the plane negates it).
         # Where k is 0 the points' depths draw nothing; else each depth is classified as it is
         # stored, never read: a symbolic one that contributes varies with an expression.
+        # The depths are not collected where k is 0, go to numpy whole as a float array, and are
+        # walked one by one only on an expression path's object array.
         rzz = 1.0 if any(is_expr(fold(c)) for c in q) else float(quaternion_matrix(q)[2, 2])
         k = mul(rzz, sz)
-        depths = [fold(c) for c in np.asarray(handle._own_depths(), dtype=object).reshape(-1)]
-        numbers = np.array([float(c) for c in depths if not is_expr(c)])
         flattened = not is_expr(k) and k == 0
-        if not flattened and (any(is_expr(c) for c in depths) or (is_expr(k) and np.any(numbers))):
+        numbers, symbolic = np.zeros(0), False
+        if not flattened:
+            pz = np.asarray(handle._own_depths()).reshape(-1)
+            if pz.dtype == object:
+                depths = [fold(c) for c in pz]
+                symbolic = any(is_expr(c) for c in depths)
+                numbers = np.array([c for c in depths if not is_expr(c)], dtype=float)
+            else:
+                numbers = pz.astype(float, copy=False)
+        if symbolic or (is_expr(k) and np.any(numbers)):
             why = "its depth varies with an expression"
         else:
-            # no depth k reaches (flattened, or an expression k over depths all 0): the translation's
-            z = np.array([tz]) if flattened or is_expr(k) or not numbers.size else k * numbers + tz
+            # no depth k reaches (flattened, depths all 0, or an expression k over them): the translation's
+            z = np.array([tz]) if flattened or is_expr(k) or not np.any(numbers) else k * numbers + tz
             if not np.any(np.abs(z) > 1e-9):
                 return
             why = (f"its depth runs from {np.min(z):g} to {np.max(z):g}" if np.ptp(z) > 1e-9
