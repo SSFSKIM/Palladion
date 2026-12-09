@@ -111,28 +111,21 @@ class PhaseFlow(ManimAnimation):
                     plane_only=self._plane_only)
 
     def _frames(self, compiler):
-        """`(n, alpha)`: the frames Manim steps this flow at, and its progress at frame k
-        (an expression of k; 1 from frame n, its finish). On its own clock, its own frames
-        at the scene's rate, refused unless its run time is whole frames; on a lagged
-        group's, the outermost group's frames, `clock.progress(k / N)`, refused unless the
-        group's run time is whole frames."""
-        from palladion.timeline import AnimationGroup
-
+        """`(n, alpha)`: the frames Manim steps this flow at, the clock's (`Clock.frames`),
+        and its progress at frame k, `clock.progress(k / n)` (an expression of k; 1 from frame
+        n, its finish). Refused where the clock's length is not whole frames (a run time
+        that is not, or one solved at build), and on a lagged group's clock where the
+        group's run time is not: the kernel rounds that clock to whole frames, where Manim
+        steps at k / (its run time · fps)."""
         frame, what = compiler.core.frame, type(self).__name__
         fps = Fraction(FLICKS_PER_SECOND, frame)
         clock = compiler.clock(self)
-        span = compiler.member_span.get(id(self))
-        if span is None:
-            n = len(np.arange(0, self.run_time, 1 / float(fps)))
-            if to_flicks(self.run_time) != n * frame:  # the clip's length as the kernel rounds it
-                raise ValueError(f"{what}: a run time of {self.run_time} s is not whole frames at {fps} fps; Manim's "
-                                 "steps are its frames: give a run time of whole frames")
-            rt, step = self.run_time, 1 / float(fps)
-            return n, lambda k: X.where(k >= n, 1.0, (k * step) / rt)
-        n = span[2]  # the group's frames
-        group = next(g for g, _ in compiler.leaves
-                     if isinstance(g, AnimationGroup) and any(a is self for a, _, _ in g._branches()))
-        if to_flicks(group.run_time) != n * frame:
+        n = clock.frames
+        if n is None:
+            raise ValueError(f"{what}: a run time of {self.run_time} s is not whole frames at {fps} fps; Manim's "
+                             "steps are its frames: give a run time of whole frames")
+        group = compiler.member_group.get(id(self))
+        if group is not None and to_flicks(group.run_time) != n * frame:
             raise ValueError(f"{what}: its {type(group).__name__}'s run time of {group.run_time} s is not whole frames "
                              f"at {fps} fps; Manim steps a member at the group's frames: give the group a run time "
                              "of whole frames")
