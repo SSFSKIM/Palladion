@@ -17,10 +17,10 @@ from palladion import expr as X
 from palladion.mobject.frame import add
 
 
-def placed(anim, handle, what: str) -> list[tuple]:
+def placed(handle, what: str, lag_ratio: float = 0) -> list[tuple]:
     """`(node, index, count)` of each node a map of `handle`'s family moves: each node at
     the scene's root (or still to be put there), one drawn inside another of the family
-    moving with it. Under the animation's lag, each is a drawn member and its index is
+    moving with it. Under a lag, each is a drawn member and its index is
     the member's in Manim's order (`family_members_with_points`)."""
     from palladion.mobject.handle import family_nodes
     from palladion.mobject.membership import _is_root
@@ -40,7 +40,7 @@ def placed(anim, handle, what: str) -> list[tuple]:
                                       f"({n.parent.type_name}): a move in the scene's coordinates through its owner's "
                                       "transform is not available yet; animate the owner, or move the part before the "
                                       "timeline")
-    if not anim.lag_ratio:
+    if not lag_ratio:
         return [(n, 0, 1) for n in top]
     members = handle.family_members_with_points()
     index = {id(m.node): i for i, m in enumerate(members) if m.node is not None}

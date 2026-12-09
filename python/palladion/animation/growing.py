@@ -138,7 +138,7 @@ class SpinInFromNothing(GrowFromCenter):
         h = self.mobjects[0]
         c = D.captured_point(self.target, h, C.ORIGIN)
         theta = 0.0 if abs(self.angle) < STRAIGHT_PATH_THRESHOLD else float(self.angle)
-        for node, i, n in D.placed(self, h, type(self).__name__):
+        for node, i, n in D.placed(h, type(self).__name__, self.lag_ratio):
             def a_of(p, i=i, n=n):
                 return self.alpha(p, i, n)
 

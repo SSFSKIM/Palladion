@@ -5,6 +5,8 @@ from .fading import FadeIn, FadeOut
 from .growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
 from .rotation import Rotate
 from .spring import SpringTo
+from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 
 __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Create",
-           "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing"]
+           "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
+           "FadeToColor", "ScaleInPlace", "ShrinkToCenter", "CyclicReplace", "Swap"]
