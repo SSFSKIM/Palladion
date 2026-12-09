@@ -111,7 +111,8 @@ def _status(request: dict, entry, scene):
     """C6's binding status, its conditioning inputs checked as C6's driver checks them
     (`Conditioner.input_fresh`) for the blob and asset sources this verb takes: a changed
     reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
-    a blob not in the store) leaves the status unchecked, as the driver leaves it."""
+    a blob not in the store), or a changed image whose pixels cannot be compared here, leaves
+    the status unchecked, as the driver leaves an input it cannot read."""
     from palladion_materializer.codes import MaterializerError
     from palladion_materializer.conditioning import Conditioner, ConditioningUnavailable
     from palladion_materializer.formats import LockDirectory, binding_status
@@ -123,9 +124,9 @@ def _status(request: dict, entry, scene):
 
     def fresh(i, pin) -> bool:
         try:
-            return inner(i, pin)
-        except ImportError:  # a changed reference image, whose pixels the SDK cannot compare
-            return False     # (the materializer's image libraries): stale, still bound
+            return inner(i, pin)  # a reference video is compared by its id alone
+        except ImportError:  # a changed reference image, whose pixels need the materializer's image
+            raise ConditioningUnavailable("no image comparison here") from None  # libraries: unchecked
     try:
         return binding_status(request, entry, store, input_fresh=fresh)
     except (ConditioningUnavailable, MaterializerError):
@@ -222,7 +223,7 @@ class GeneratedImage(_Generated):
     rendition's declared output size, whatever the tier and whether or not bound),
     `.entry`, `.blob` and `.media` when bound, and `.plate` (C6's placeholder) when not."""
 
-    def __init__(self, scene, asset_id: str, prompt: str, /, *, model, aspect=None, background=None, seed=None,
+    def __init__(self, scene, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,
                  references=(), tier="draft", quality=None, attempt_cap=None, **extra):
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "aspect": _aspect(scene, aspect)}
         if background is not None:
@@ -241,15 +242,15 @@ class GeneratedImage(_Generated):
 
 class GeneratedVideo(_Generated, Animation):
     """A generated video declared by `Scene.video`: a fixed leaf of the timeline, placed
-    like any leaf (a parent, `.at`), its parent a Sequential or Parallel: an animation group
-    or a wrapper would retime it, and is refused at the compile. Its length is `duration_s`
+    like any leaf (a parent, `.at`); an animation group or a wrapper that would absorb,
+    retime or relabel it is refused at the compile. Its length is `duration_s`
     seconds rounded up to the scene's frame grid, from the declaration whether or not it is
     bound, so the solve is the same before and after; fitting the clip's own 30 fps frames
     to that slot is C7's.
     It draws nothing and writes nothing of its own into the package yet (the package's
     member for it, GeneratedClip, is being drafted). Carries what a `GeneratedImage` does."""
 
-    def __init__(self, scene, asset_id: str, prompt: str, /, *, duration_s, model=VIDEO_MODEL, aspect=None,
+    def __init__(self, scene, /, asset_id: str, prompt: str, *, duration_s, model=VIDEO_MODEL, aspect=None,
                  audio=False, seed=None, references=(), reference_video=None, tier="draft", resolution=None,
                  attempt_cap=None, **extra):
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "duration_s": duration_s,
@@ -269,22 +270,24 @@ class GeneratedVideo(_Generated, Animation):
 
     def _plan(self, compiler) -> None:
         """Refuses, at the compile, a video on another scene's timeline (its request is that
-        scene's, its length rounded on that scene's grid) and one a group would retime or
-        absorb: its length is fixed by its request, so it is a child of a Sequential or a
-        Parallel, or the whole timeline, never a member of an animation group or a wrapper."""
+        scene's, its length rounded on that scene's grid), and any composition that does not
+        build the video's own interval, under its asset id, at its declared length on the
+        grid: an animation group that absorbs or retimes it, or a wrapper that takes its
+        place under another key or length. A Sequential, a Parallel, a Succession that plays
+        it at its length, or `.at`, builds it."""
         if compiler.s is not self.scene:
             raise ValueError(f"video {self.asset_id!r} belongs to another scene: declare it with this scene's "
                              "video()")
-        place = compiler.places.get(id(self))
-        parent = place.parent if place is not None else None
-        from palladion.timeline.animation import Parallel, Sequential
+        from palladion.core.timing import to_flicks
 
-        retimed = self.length != self._declared_length  # a wrapper's stand-in takes the wrapper's length
-        if retimed or (parent is not None and not isinstance(parent, (Sequential, Parallel))):
-            held = type(parent).__name__ if parent is not None else "a wrapper"
-            raise ValueError(f"video {self.asset_id!r} is held by {held}, which would retime it or absorb it into "
-                             "its own interval; its length is fixed by its request: place it in a Sequential or "
-                             "Parallel (or with .at)")
+        iv = compiler.intervals.get(id(self))
+        want = to_flicks(self._declared_length[1])
+        if iv is None or iv.label != self.asset_id or not iv.min == iv.max == want:
+            got = ("no interval of its own" if iv is None else
+                   f"an interval {iv.label!r} of {iv.min}..{iv.max} flicks, not {self.asset_id!r} of {want}")
+            raise ValueError(f"video {self.asset_id!r} is built as {got}: its length is fixed by its request, and "
+                             "an animation group or a wrapper that absorbs, retimes or relabels it is refused; "
+                             "place it in a Sequential or Parallel (or with .at)")
 
     @property
     def duration_flicks(self) -> int:

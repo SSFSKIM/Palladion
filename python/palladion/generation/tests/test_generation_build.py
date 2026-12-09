@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 
 from palladion import runner
+from palladion.rate import linear
+from palladion.timeline.animation import Animation
 from palladion.timeline import AnimationGroup, Parallel, Scene, Sequential, Succession, Wait
 from palladion_materializer.blobstore.local import BlobStore
 from palladion_materializer.formats import load_manifest
@@ -91,7 +93,6 @@ def test_a_video_of_another_scene_is_refused_on_this_timeline(tmp_path) -> None:
 @pytest.mark.parametrize("group", [
     lambda v: AnimationGroup(v, run_time=1),
     lambda v: AnimationGroup(v, Wait(1)),
-    lambda v: Succession(Wait(1), v),
     lambda v: Sequential(AnimationGroup(v)),
 ])
 def test_a_group_that_would_retime_or_absorb_a_video_is_refused(tmp_path, group) -> None:
@@ -101,12 +102,53 @@ def test_a_group_that_would_retime_or_absorb_a_video_is_refused(tmp_path, group)
         s.to_wire()
 
 
+class _Stand(Animation):
+    """A wrapper that plays a copy of what it holds in its place (`Item._stands_for`)."""
+
+    def __init__(self, anim, *, run_time, key=None):
+        super().__init__(run_time=run_time, rate_func=linear, key=key)
+        self.anim = anim.copy()
+
+    @property
+    def animations(self) -> list:
+        return [self.anim]
+
+    def _stands_for(self):
+        return self.anim
+
+    def _hold(self, held) -> None:
+        self.anim = held
+
+
+@pytest.mark.parametrize("key, run_time", [("wrapper", 5), ("wrapper", 1), (None, 1)])
+def test_a_wrapper_that_loses_the_videos_key_or_length_is_refused(tmp_path, key, run_time) -> None:
+    s = scene(tmp_path)
+    s.timeline = Sequential(_Stand(s.video("gen/clip", "push in", duration_s=5), run_time=run_time, key=key))
+    with pytest.raises(ValueError, match="gen/clip"):
+        s.to_wire()
+
+
+def test_a_video_in_a_succession_keeps_its_own_interval(pld_ir, tmp_path) -> None:
+    s = scene(tmp_path)
+    s.timeline = Succession(Wait(1, key="before"), s.video("gen/clip", "push in", duration_s=5))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = {label: (a, b) for label, a, b in pld_ir.spans()}
+    assert got["gen/clip"] == (30, 180)
+
+
 def test_a_video_as_the_whole_timeline_or_in_nested_groups_builds(tmp_path) -> None:
     s = scene(tmp_path)
     s.timeline = s.video("gen/clip", "push in", duration_s=5)
     s.to_wire()
     s = scene(tmp_path)
     s.timeline = Parallel(Sequential(Wait(1), s.video("gen/clip", "push in", duration_s=5).at(2.0)))
+    s.to_wire()
+    s = scene(tmp_path)
+    s.timeline = Succession(Wait(1), s.video("gen/clip", "push in", duration_s=5))
+    s.to_wire()
+    s = scene(tmp_path)
+    s.timeline = Sequential(_Stand(s.video("gen/clip", "push in", duration_s=5), run_time=5))  # key and length kept
     s.to_wire()
 
 

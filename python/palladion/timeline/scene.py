@@ -325,7 +325,7 @@ class Scene:
         self._declared.append(n)
         return n
 
-    def image(self, asset_id: str, prompt: str, /, *, model, aspect=None, background=None, seed=None, references=(),
+    def image(self, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None, references=(),
               tier="draft", quality=None, attempt_cap=None, **extra):
         """Declares a generated image request (C6's `palladion.requests/1`, kind `image`,
         provider openrouter) and returns its `GeneratedImage`: a handle, not a drawn node
@@ -350,13 +350,13 @@ class Scene:
             self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
             references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra))
 
-    def video(self, asset_id: str, prompt: str, /, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
+    def video(self, /, asset_id: str, prompt: str, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
               seed=None, references=(), reference_video=None, tier="draft", resolution=None, attempt_cap=None,
               **extra):
         """Declares a generated video request (C6's `palladion.requests/1`, kind `video`,
         provider openrouter; `duration_s` whole seconds, 2 to 30) and returns its
-        `GeneratedVideo`: a timeline leaf, placed like any leaf in a Sequential or Parallel
-        (never an animation group, which would retime it), lasting `duration_s`
+        `GeneratedVideo`: a timeline leaf, placed like any leaf (an animation group or a
+        wrapper that would absorb or retime it is refused), lasting `duration_s`
         rounded up to the frame grid whether or not it is bound. An unbound one carries
         C6's placeholder plate and does not stop the build. `references` are images or blob
         ids (`reference` inputs), `reference_video` a video of this scene or a blob id; C6's

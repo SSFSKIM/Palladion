@@ -368,7 +368,7 @@ def test_the_video_leaf_lasts_its_duration_rounded_up_to_the_frame_grid(tmp_path
 
 
 # -- review fixes ---------------------------------------------------------------------------
-@pytest.mark.parametrize("extra", [{"scene": "x"}, {"asset_id": "gen/other"}, {"prompt": "again"}, {"self": 1}])
+@pytest.mark.parametrize("extra", [{"scene": "x"}, {"self": 1}, {"provider": "elsewhere"}])
 def test_any_unknown_keyword_reaches_the_spec_and_c6s_refusal(scene, extra) -> None:
     for declare in (lambda: scene.video("gen/clip", "push in", duration_s=5, **extra),
                     lambda: scene.image("gen/sky", "a nebula", model=IMAGE_MODEL, **extra)):
@@ -437,3 +437,38 @@ assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"].applies(n)
 """
     p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
+
+
+def test_the_asset_id_and_prompt_may_be_given_by_keyword(scene) -> None:
+    vid = scene.video(asset_id="gen/clip", prompt="a pan", duration_s=5)
+    img = scene.image("gen/sky", prompt="a nebula", model=IMAGE_MODEL)
+    assert (vid.asset_id, vid.request["spec"]["prompt"]) == ("gen/clip", "a pan")
+    assert (img.asset_id, img.request["spec"]["prompt"]) == ("gen/sky", "a nebula")
+
+
+def _with_text(png: bytes, text: bytes) -> bytes:
+    """`png` with a tEXt chunk after its header: other bytes, the same pixels."""
+    import struct
+    import zlib
+
+    body = b"tEXt" + text
+    chunk = struct.pack(">I", len(text)) + body + struct.pack(">I", zlib.crc32(body))
+    return png[:33] + chunk + png[33:]
+
+
+def test_a_changed_reference_image_the_sdk_cannot_compare_is_unchecked_not_stale(scene, store) -> None:
+    from palladion_materializer.pngio import pattern
+
+    png = pattern(64, 36, b"a seed of six bytes")
+    a = store.put_bytes(_with_text(png, b"Comment\x00first"))
+    b = store.put_bytes(_with_text(png, b"Comment\x00second"))
+    req = _request("image", "gen/sky", "draft", model=IMAGE_MODEL, prompt="a nebula")
+    req["conditioning"] = [{"role": "reference", "source": {"kind": "blob", "blob": a}}]
+    pin = {"role": "reference", "kind": "blob", "key": a, "blob": a, "width": 64, "height": 36}
+    _bind(scene, store, req, tier="draft", rendition={"quality": "low"}, media=IMAGE_MEDIA, pins=[pin])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the pixels are the same: never stale
+        img = scene.image("gen/sky", "a nebula", model=IMAGE_MODEL, references=(b,))
+    assert img.bound and img.status.status == "LOCKED"
+    if importlib.util.find_spec("PIL") is None:  # no comparison here: unchecked, as an unreadable input
+        assert img.status.inputs_unchecked
