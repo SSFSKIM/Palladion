@@ -103,10 +103,14 @@ CASES += [
                                                   new("m", "DashedVMobject", "$s", num_dashes=6)]),
     ("DashedVMobject of a double arrow keeps its tips", [new("s", "DoubleArrow", A, B, buff=0.0),
                                                          new("m", "DashedVMobject", "$s", dash_offset=0.5)]),
-    # A dashed shape moved is compared on lines (above): on a curve, rounding in the moved
-    # lengths can put a dash's end a hair either side of a curve's end, which changes how
-    # many curves Manim's piece holds (one of zero length), not what is drawn. A stretch of
-    # a shape dashed by equal lengths is a named difference (geometry/dashed.py).
+    # Moved by a similarity about a given point, Manim's placed dashes and dashes placed on
+    # the moved path agree (about its centre they differ: the centre of the dashes is not
+    # the centre of the path, dashed.py). A stretch of a shape dashed by equal lengths is a
+    # named difference (dashed.py); by proportion of curves the two agree.
+    ("DashedVMobject moved", [new("s", "Circle"), new("m", "DashedVMobject", "$s"),
+                              do("m", "shift", [[1.0, 1.0, 0.0]]),
+                              do("m", "rotate", [0.4], {"about_point": [0.0, 0.0, 0.0]}),
+                              do("m", "scale", [1.7], {"about_point": [0.5, -0.5, 0.0]})]),
     ("DashedVMobject of unequal lengths stretched", [
         new("s", "Circle"), new("m", "DashedVMobject", "$s", equal_lengths=False),
         do("m", "stretch", [2.0, 0])]),

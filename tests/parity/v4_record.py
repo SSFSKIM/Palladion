@@ -8,7 +8,7 @@ A shape's record is one entry per member of `get_family()`, in family order:
   (`get_subpaths`), fill and stroke colour and opacity, stroke width and `z_index`;
 - a collection (`is_group`): its class name only, since it draws nothing;
 - a dashed path (`dashed(m)` gives its dashes): its class name, the control points of
-  each dash and the paint they are drawn in, and none of Manim's dash submobjects, which
+  each dash (less its curves of no extent) and the paint they are drawn in, and none of Manim's dash submobjects, which
   Palladion does not hold (the engine draws the dashes);
 - a typeset label (`is_label`): its box (`get_center`, `width`, `height`) and its paint
   (`get_fill_color`, `get_fill_opacity`: what its glyphs are drawn in), and none of its
@@ -21,6 +21,15 @@ named, for a constructor that takes a class (`tip_shape=`).
 from __future__ import annotations
 
 import numpy as np
+
+
+def _drawn(points) -> np.ndarray:
+    """A dash's curves less those of no extent: a dash that ends a rounding error either
+    side of a curve's end holds a curve of zero length or not, by the platform's last
+    bit, and draws the same."""
+    p = np.asarray(points, dtype=float).reshape(-1, 4, 3)
+    keep = np.ptp(p, axis=1).max(axis=1) > 1e-9
+    return p[keep].reshape(-1, 3)
 
 
 def _no_dashes(m):
@@ -49,7 +58,7 @@ def member(m, is_group, is_label, dashed=_no_dashes) -> dict:
     d = dashed(m)
     if d is not None:
         dashes, _, paint = d
-        return {"class": name, "dashes": [np.asarray(p, dtype=float).reshape(-1, 3) for p in dashes],
+        return {"class": name, "dashes": [_drawn(p) for p in dashes],
                 "fill": paint.get_fill_color(), "fill_opacity": float(paint.get_fill_opacity()),
                 "stroke": paint.get_stroke_color(), "stroke_width": float(paint.get_stroke_width()),
                 "stroke_opacity": float(paint.get_stroke_opacity())}
