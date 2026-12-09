@@ -763,11 +763,28 @@ bool refuse_glyph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+namespace {
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
+                          std::vector<NodeFacts>* through_out);
+}  // namespace
+
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute);
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr);
+}
+
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
+                          std::vector<NodeFacts>& through) {
+  through.clear();
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute, &through);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
+  return validate_expressions(pkg, diagnostics, is_sink, nullptr);
+}
+
+namespace {
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
+                          std::vector<NodeFacts>* through_out) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // C3's members not evaluated yet: each refused by name (validate.h).
@@ -793,9 +810,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   }
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
-  const auto through = facts_through_reads(pkg, graph, own, diagnostics);
+  auto through = facts_through_reads(pkg, graph, own, diagnostics);
   if (!through || !read_graph(pkg, graph, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = *through;
+  if (through_out) *through_out = facts;
   bool captured = false;  // any captured read (C3 AD7): valid only where a clip's start is
   if (const auto* reads = comp->reads())
     for (const schema::Read* r : *reads) captured = captured || r->captured();
@@ -856,6 +874,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
   return ok && refuse_spring_reads(pkg, diagnostics) && laid_out;
 }
+}  // namespace
 
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {
   std::vector<BakedSink> out;

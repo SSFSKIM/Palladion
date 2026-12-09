@@ -418,6 +418,14 @@ class Preparer {
       if (o < facts_.size() && (facts_[o].has_time || facts_[o].has_read)) return true;
     return false;
   }
+  /// Whether the value reads time, itself or through a read (K1.e); taken as so when
+  /// the reads are malformed.
+  bool timed(std::span<const std::uint32_t> outputs) const {
+    if (!through_) return true;
+    for (std::uint32_t o : outputs)
+      if (o < through_->size() && (*through_)[o].has_time) return true;
+    return false;
+  }
   bool reads(std::span<const std::uint32_t> outputs) const {
     for (std::uint32_t o : outputs)
       if (o < facts_.size() && facts_[o].has_read) return true;
@@ -447,6 +455,7 @@ class Preparer {
     auto program = compile(outputs, 0, what, node);
     if (!program) return false;
     out.reads = reads(outputs);
+    out.time = timed(outputs);
     if (varies(outputs)) {
       out.program = std::move(program);
     } else {
@@ -467,6 +476,7 @@ class Preparer {
   ir::Diagnostics& d_;
   const S::Composition* comp_ = nullptr;
   std::vector<NodeFacts> facts_;
+  std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track
@@ -517,13 +527,15 @@ bool Preparer::run(std::span<const double> inputs) {
   // Expressions and track shapes: what the build's validation stage checked.
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
                                    std::uint32_t(e_.container->resources.size())};
-  if (!validate_expressions(pkg, d_) || !check_tracks(pkg, d_) ||
+  std::vector<NodeFacts> through;  // facts through reads, as validation computed them
+  if (!validate_expressions(pkg, d_, through) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
-  e_.graph = package_graph(pkg, resources);
+  e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is
   std::string error;
   facts_ = validate(e_.graph, std::uint32_t(slots), error);
   if (facts_.empty() && !e_.graph.nodes.empty()) return invalid(error);
+  if (through.size() == facts_.size()) through_ = std::move(through);  // else every value is taken as timed
 
   if (const S::Vec3* bg = comp_->background()) e_.background = {bg->x(), bg->y(), bg->z()};
   if (const S::Vec2* fs = comp_->frame_size()) e_.frame_size = {fs->x(), fs->y()};
@@ -649,6 +661,7 @@ bool Preparer::run(std::span<const double> inputs) {
   }
   if (three_d && e_.camera < 0)
     return unsupported("the scene has 3D content (a Surface or an in-world card) and no Camera; add a Camera node", -1);
+  e_.plan_static_path();
   return true;
 }
 
@@ -861,6 +874,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.t_max = c.t_max();
       p.curve = std::move(program);
       p.curve_varies = varies(outputs);
+      p.curve_time = timed(outputs);
       if (!p.curve_varies) p.samplings = std::make_shared<NodePrep::Samplings>();
       p.geometry.kind = NodeGeometry::Kind::Path;
       return true;
@@ -934,6 +948,7 @@ bool Preparer::surface(std::uint32_t i, const S::ParametricSurface& s) {
   p.surface = compile(outputs, 2, name + "'s surface", std::int32_t(i));
   if (!p.surface) return false;
   p.surface_varies = varies(outputs);
+  p.surface_time = timed(outputs);
 
   std::vector<std::uint32_t> renumbered;
   const Graph kernel = extract(e_.graph, outputs, renumbered);
@@ -1028,6 +1043,8 @@ bool Preparer::tracks() {
           ce.expr = compile(outputs, warp ? 3 : 2 + out.components, what, std::int32_t(tr.node()));
           if (!ce.expr) return false;
           ce.reads = reads(outputs);
+          ce.holds = !warp && through_ &&
+                     !progress_clip_varies(*e_.pkg, e_.graph, *through_, outputs, out.components);
           if (warp) {
             ce.smooth_handles = clip.content_as_WarpClip()->smooth_handles();
           } else {
