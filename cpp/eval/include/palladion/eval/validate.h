@@ -38,11 +38,15 @@ namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// The same with the package's resources, which bind its Sampled tables where a value is
+/// evaluated at build (a constant Choice, check_choices).
+bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                          const PackageResources& resources);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
 /// package has no composition or fails before they are computed.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through);
+                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
@@ -60,11 +64,12 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 /// with time on a glyph whose Geometry track holds a WarpClip (the clip's geometry holds after
 /// it, and belongs to one item), and when it is constant and not an integer from 0 to the number
 /// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
-/// or an expression of constants alone; one that is constant through what it reads of another
-/// node needs the scene, and is the empty choice there. validate_expressions calls it; true when
-/// it adds nothing.
+/// or an expression of constants and of Property reads of constants, transitively, its Sampled
+/// tables bound from `resources` when given. One that reads a world or a box is not (those need
+/// the layout and the typeset outlines, which come after validation), and is the empty choice
+/// where it selects nothing. validate_expressions calls it; true when it adds nothing.
 bool check_choices(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> through,
-                   ir::Diagnostics& diagnostics);
+                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the

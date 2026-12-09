@@ -377,7 +377,7 @@ bool Preparer::run(std::span<const double> inputs) {
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
                                    std::uint32_t(e_.container->resources.size())};
   std::vector<NodeFacts> through;  // facts through reads, as validation computed them
-  if (!validate_expressions(pkg, d_, through) || !check_tracks(pkg, d_) ||
+  if (!validate_expressions(pkg, d_, through, &resources) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is

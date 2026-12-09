@@ -273,7 +273,10 @@ schema::BakedT& baked(PackageBuild& build) {
 }  // namespace
 
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
-  const bool expressions = eval::validate_expressions(build.view(), diagnostics);
+  // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
+  const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
+                                     std::uint32_t(build.resource_count())};
+  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },

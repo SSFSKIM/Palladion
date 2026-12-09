@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <algorithm>
 #include <functional>
 #include <limits>
 #include <string>
@@ -11,6 +12,7 @@
 
 #include "hand_glyphs.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/validate.h"
 
 namespace palladion::eval::test {
@@ -129,6 +131,17 @@ TEST(GlyphChoice, IsRefusedOnEveryKindButAGlyph) {
     EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
     EXPECT_TRUE(has(d, "the property choice is not evaluated yet")) << messages(d);
   }
+  // Every property a node states is checked: a trim, valid on a path, does not hide its choice.
+  {
+    Package s;
+    s.t().root = s.seq({s.frames(4)});
+    const auto path = s.path(0, unit_square());
+    s.base(path, P::TrimEnd, constant({0.5}));
+    s.base(path, P::Choice, constant({0}));
+    const ir::Diagnostics d = validated(s);
+    EXPECT_TRUE(has(d, ("node " + std::to_string(path) + " (Path2D): choice selects the item a Glyph draws").c_str()))
+        << messages(d);
+  }
   // A Choice track with no clip states nothing.
   Choosing c;
   c.s.track(c.s.group(), P::Choice);
@@ -236,6 +249,149 @@ TEST(GlyphChoice, AConstantThatSelectsNoItemIsRefusedAtBuild) {
     Choosing c;
     c.s.base(c.glyph, P::Choice, expr({(c.s.slider("digit") - 7.5).id}));
     EXPECT_FALSE(has(choices(c.s), kConstant));
+  }
+}
+
+// ------------------------------------------------------------------ reads of a choice
+
+TEST(GlyphChoice, AReadOfAChoiceNamesAGlyphAndWaitsForTheEvaluator) {
+  // Of a Tracker: invalid, naming the read and the node.
+  {
+    Choosing c;
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto tracker = c.s.add(std::move(k), 0, "ValueTracker");
+    const auto other = c.s.group();
+    c.s.base(other, P::Opacity, expr({read(c.s, tracker, C::Property, 0, P::Choice).id}));
+    const ir::Diagnostics d = validated(c.s);
+    EXPECT_TRUE(has(d, ("PACKAGE_INVALID: Composition.reads[0] reads choice of node " + std::to_string(tracker) +
+                        " (Tracker)").c_str()))
+        << messages(d);
+  }
+  // Of a glyph: well formed, and a use of Choice, refused until the evaluator draws it (stage 2).
+  {
+    Choosing c;
+    const auto other = c.s.group();
+    c.s.base(other, P::Opacity, expr({read(c.s, c.glyph, C::Property, 0, P::Choice).id}));
+    const ir::Diagnostics d = validated(c.s);
+    EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
+    EXPECT_TRUE(has(d, "Composition.reads[0]: the property choice is not evaluated yet")) << messages(d);
+  }
+}
+
+// ------------------------------------------------------------------ a constant through what it reads
+
+TEST(GlyphChoice, AConstantThroughReadsOfConstantsIsCheckedAtBuild) {
+  auto tracker = [](Package& s, double value, bool set = true) {
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto t = s.add(std::move(k), 0, "ValueTracker");
+    if (set) s.base(t, P::Value, constant({value, 0}));
+    return t;
+  };
+  struct Case {
+    const char* what;
+    std::function<E(Choosing&)> choice;
+    bool refused;
+  };
+  const Case cases[] = {
+      {"a tracker at 1.5", [&](Choosing& c) { return read(c.s, tracker(c.s, 1.5), C::Property, 0, P::Value); }, true},
+      {"a tracker at 2", [&](Choosing& c) { return read(c.s, tracker(c.s, 2), C::Property, 0, P::Value); }, false},
+      {"a tracker unset (0)",
+       [&](Choosing& c) { return read(c.s, tracker(c.s, 0, false), C::Property, 0, P::Value); }, false},
+      {"a tracker at 3, past two alternates",
+       [&](Choosing& c) { return read(c.s, tracker(c.s, 3), C::Property, 0, P::Value); }, true},
+      {"a tracker whose value reads another's (1 + 0.5)",
+       [&](Choosing& c) {
+         const auto a = tracker(c.s, 1);
+         const auto b = tracker(c.s, 0, false);
+         c.s.base(b, P::Value, expr({(read(c.s, a, C::Property, 0, P::Value) + 0.5).id, c.s.b.constant(0).id}));
+         return read(c.s, b, C::Property, 0, P::Value);
+       },
+       true},
+      {"an unset rotation's w (1)",
+       [&](Choosing& c) { return read(c.s, c.s.group(), C::Property, 3, P::Rotation); }, false},
+  };
+  for (const Case& k : cases) {
+    SCOPED_TRACE(k.what);
+    Choosing c;
+    c.s.base(c.glyph, P::Choice, expr({k.choice(c).id}));
+    const ir::Diagnostics d = validated(c.s);
+    EXPECT_EQ(has(d, kConstant), k.refused) << messages(d);
+  }
+  // A tracked tracker is no constant: the empty choice where it selects nothing, no refusal.
+  {
+    Choosing c;
+    const auto t = tracker(c.s, 1.5);
+    c.s.tween(t, P::Value, c.iv, constant({0, 0}), constant({1, 0}));
+    c.s.base(c.glyph, P::Choice, expr({read(c.s, t, C::Property, 0, P::Value).id}));
+    EXPECT_FALSE(has(validated(c.s), kConstant));
+  }
+  // A world or box read is not resolved at validation (the layout and the typeset outlines come
+  // after it): not checked at build, the empty choice where it selects nothing (check_choices).
+  {
+    Choosing c;
+    const auto g = c.s.group();
+    c.s.base(g, P::Translation, constant({1.5, 0, 0}));
+    c.s.base(c.glyph, P::Choice, expr({read(c.s, g, C::World, 12, P::Translation).id}));
+    EXPECT_FALSE(has(validated(c.s), kConstant));
+  }
+}
+
+TEST(GlyphChoice, AConstantFromASampledTableIsEvaluatedWithItsResource) {
+  // Through the build (validate_stage hands validation the package's resources): the table
+  // [0, 2] over [0, 1] gives 1 at 0.5 and 1.5 at 0.75.
+  for (const auto& [x, refused] : {std::pair{0.5, false}, std::pair{0.75, true}}) {
+    SCOPED_TRACE(x);
+    Choosing c;
+    std::vector<std::uint8_t> bytes = sampled_function(0, 1, 1, {0, 2});
+    const auto table = sampled_table(bytes);
+    ASSERT_TRUE(table);
+    const std::uint32_t r = c.s.resource(std::move(bytes));
+    const E v = c.s.b.sampled(std::make_shared<const SampledTable>(*table), r, c.s.b.constant(x));
+    c.s.base(c.glyph, P::Choice, expr({v.id}));
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(c.s.wire(), d));  // a Choice is not evaluated yet (stage 2)
+    EXPECT_EQ(has(d, kConstant), refused) << messages(d);
+  }
+}
+
+// ------------------------------------------------------------------ a glyph's placement follows its choice
+
+TEST(GlyphChoice, AWorldOrBoxReadOfAGlyphCarriesItsChoice) {
+  // A warped glyph whose Choice reads the world or the box of a second glyph, whose own Choice
+  // time drives: the read varies with time, through the chosen item's placement.
+  for (C channel : {C::World, C::AnchorBox}) {
+    SCOPED_TRACE(int(channel));
+    Choosing c;
+    const auto second = c.glyph + 1;  // the equation's second glyph
+    c.s.pkg->composition->nodes[second]->kind.AsGlyph()->alternates.emplace_back(20, 21, 0, 0xFFFFFFFFu);
+    c.s.tween(second, P::Choice, c.iv, constant({0}), constant({1}));
+    c.warp(c.iv);
+    c.s.base(c.glyph, P::Choice, expr({floor(read(c.s, second, channel, channel == C::World ? 12 : 0, P::Translation)).id}));
+    const ir::Diagnostics d = validated(c.s);
+    EXPECT_TRUE(has(d, ("node " + std::to_string(c.glyph) + " (Glyph): " + kWarp).c_str())) << messages(d);
+  }
+  // Its transform step waits for its Choice: a Choice that reads the glyph's own world or box is a
+  // cycle of reads.
+  for (C channel : {C::World, C::AnchorBox}) {
+    SCOPED_TRACE(int(channel));
+    Choosing c;
+    c.s.base(c.glyph, P::Choice, expr({read(c.s, c.glyph, channel, channel == C::World ? 12 : 0, P::Translation).id}));
+    const ir::Diagnostics d = validated(c.s);
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  }
+  // What a glyph reaches through its Choice's reads (NodeReach): the node its Choice reads.
+  {
+    Choosing c;
+    const auto other = c.s.group();
+    c.s.base(c.glyph, P::Choice, expr({read(c.s, other, C::Property, 0, P::Opacity).id}));
+    ir::Diagnostics d;
+    const auto reach = NodeReach::of(c.s.pack(), d);
+    ASSERT_TRUE(reach) << messages(d);
+    const auto reached = reach->reached(c.glyph, d);
+    ASSERT_TRUE(reached) << messages(d);
+    EXPECT_NE(std::find(reached->begin(), reached->end(), other), reached->end());
   }
 }
 

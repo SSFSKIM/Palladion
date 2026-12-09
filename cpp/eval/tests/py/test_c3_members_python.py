@@ -219,13 +219,53 @@ def test_a_glyphs_alternates_and_choice_round_trip_through_the_wire() -> None:
     assert g.copy().alternates == g.alternates
 
 
-def test_a_glyph_without_alternates_writes_todays_bytes() -> None:
+def test_a_glyph_without_alternates_writes_todays_bytes(monkeypatch) -> None:
     def wire(**kw) -> bytes:
         s = Scene(fps=30)
         s.add(Equation("x", Glyph((0, 1), key="g", **kw)))
         return s.to_wire()
 
     assert wire() == wire(alternates=())
+    # The wire of glyphs without alternates as the emitter before them wrote it (the merge parent
+    # 6d490b25), at schema version 15: every site in the fixture, the script's name and the version
+    # pinned, so only the encoding moves the digest.
+    import hashlib
+
+    from palladion import ir
+    from palladion.core import Text
+
+    monkeypatch.setattr(ir, "SCHEMA_VERSION", 15)
+    monkeypatch.setattr("sys.argv", ["glyph_fixture.py"])
+    ns = {"Scene": Scene, "Glyph": Glyph, "Equation": Equation, "Text": Text}
+    exec(compile(GLYPH_FIXTURE, "glyph_fixture.py", "exec"), ns)
+    assert hashlib.sha256(ns["wire"]).hexdigest() == "fbbd4dac6454f4e4f0701ef14fd15d2bdce7ce14cdfa9bcd2326a22050a37064"
+
+
+GLYPH_FIXTURE = """
+s = Scene(fps=30)
+b1, b2 = s.beat(1), s.beat(1)
+s.timeline = s.seq(b1, b2)
+g0 = Glyph((0, 1), key="a")
+g1 = Glyph((1, 2), 0, key="b")
+g2 = Glyph(None, 2, key="c")
+g1.opacity = 0.5
+g0.tween("opacity", to=0.25, during=b1)
+s.add(Equation("x+y", g0, g1, g2, key="eq"), Text("ab", Glyph((0, 1)), Glyph((1, 2))))
+wire = s.to_wire()
+"""
+
+
+def test_a_choice_is_set_or_stepped_never_tweened() -> None:
+    s = Scene(fps=30)
+    b = s.beat(1)
+    g = Glyph((0, 1), alternates=[((1, 2), 0)])
+    with pytest.raises(ValueError, match="a tween passes through the values between two choices"):
+        g.tween("choice", to=1.0, during=b)
+    with pytest.raises(ValueError, match="a spring passes through the values between two choices"):
+        g.spring("choice", target=1.0, during=b, stiffness=100, damping=10)
+    g.choice = 1
+    g.follow("choice", lambda t: 0.0, during=b)  # a step
+    g.tween("opacity", to=0.5, during=b)  # its other properties as any node's
 
 
 def test_an_alternate_is_a_key() -> None:
@@ -260,7 +300,7 @@ def test_the_build_refuses_a_choice_that_selects_nothing_or_is_not_a_glyphs(tmp_
         b1, b2 = s.beat(1), s.beat(1)
         s.timeline = s.seq(b1, b2)
         g.warp(lambda p, x, y: (x, y * (1 + p)), during=b1)
-        g.tween("choice", to=1.0, during=b2)  # after the warp's end: its geometry holds there
+        g.follow("choice", lambda t: 1.0, during=b2)  # a step after the warp's end: its geometry holds there
         s.add(Equation("xy", g))
     else:
         g.choice = 1.5 if case == "not_an_integer" else 2
