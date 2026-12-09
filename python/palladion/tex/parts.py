@@ -122,6 +122,7 @@ class TexSelection(VGroup):
         self.node = None
         self.__dict__["_lazy"] = False
         self._init_family()
+        equation._register(self)
         self._equation = equation
         self._find = find
         self.tex_string = tex_string
@@ -140,6 +141,14 @@ class TexSelection(VGroup):
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
             take_with(self, *members)  # taken while lazy: its glyphs are taken with it
         return self.__dict__["_members"]
+
+    def _taken_with(self) -> list:
+        """Taken while lazy, it passes its mark to the glyphs it selects as soon as they
+        exist: at once when its equation is declared (no provider is asked), else when the
+        equation declares (`_declare` has the kernel walk it again)."""
+        if self.__dict__.get("_lazy") and self._equation._glyphs is None:
+            return []
+        return list(self._submobjects)
 
     def _resolve_for_view(self) -> None:
         """A view of a selection copies its members: they are resolved first, on the

@@ -114,3 +114,23 @@ def test_an_animated_equation_with_declared_glyphs_reaches_the_build(fake, pld_i
     # Until K9.b binds typeset items to glyph nodes the build refuses an unbound glyph,
     # naming that stage; then it builds.
     assert p.returncode == 0 or ("SCHEMA_MEMBER_UNIMPLEMENTED" in p.stderr and "K9.b" in p.stderr), p.stderr
+
+
+def test_a_selection_a_subclass_keeps_is_animated_through_the_view(fake) -> None:
+    """A selection saved on the equation is the equation's glyphs under another name: a
+    chain method that paints it records on the glyph's view, never on the real glyph."""
+    class Labelled(MathTex):
+        def __init__(self, *strings, **kwargs):
+            super().__init__(*strings, **kwargs)
+            self._label = self.select_tex("y")
+
+        def highlight(self):
+            self._label.set_color(RED)
+            return self
+
+    eq = Labelled("x", "y")
+    pl = play(eq, eq.animate.highlight())
+    x, y = eq.declare_glyphs()
+    assert tuple(y.get_color()) == pytest.approx(tuple(WHITE))  # the base is the author's, untouched
+    np.testing.assert_allclose(pl.prop(y, P.FillColor, 12), mix(WHITE, RED, 12), atol=1e-6)
+    np.testing.assert_allclose(pl.prop(x, P.FillColor, 30), tuple(WHITE), atol=1e-6)

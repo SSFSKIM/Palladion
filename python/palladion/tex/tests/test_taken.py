@@ -10,7 +10,7 @@ import pytest
 
 from palladion.geometry import Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.tex import MathTex, TexGlyph
+from palladion.tex import MathTex, SingleStringMathTex, TexGlyph
 from palladion.tex.parts import TexSelection
 from palladion.theme import RED, RIGHT, UP
 from palladion.timeline import Scene, Sequential
@@ -83,13 +83,66 @@ ANIMATED = {
 
 @pytest.mark.parametrize("resolved", [False, True], ids=["first named in the chain", "read before"])
 @pytest.mark.parametrize("which", list(ANIMATED))
-def test_animating_under_a_taken_equation_passes(fake, resolved, which) -> None:
+def test_a_paint_animation_under_a_taken_equation_compiles(fake, resolved, which) -> None:
     eq = MathTex("a", "+b")
     s = taken(eq)
     handle = ANIMATED[which](eq)
     if resolved:
         handle.get_center()
-    s.timeline = Sequential(Animation(eq), handle.animate.shift(UP))
+    s.timeline = Sequential(Animation(eq), handle.animate.set_color(RED).set_opacity(0.5))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("which", [w for w in ANIMATED if w != "equation"])
+def test_a_move_of_a_part_on_the_timeline_is_refused_by_the_kernel_for_now(fake, which) -> None:
+    """A glyph's node is drawn inside its equation's: the kernel does not yet move such a
+    node on the timeline, and says so when the scene is compiled. The whole equation
+    moves."""
+    eq = MathTex("a", "+b")
+    s = taken(eq)
+    s.timeline = Sequential(Animation(eq), eq.animate.shift(UP))
+    s.to_wire()
+    s.timeline = Sequential(Animation(eq), ANIMATED[which](eq).animate.shift(UP))
+    with pytest.raises(NotImplementedError, match=r"TexGlyph.*drawn inside another's \(MathTex\)"):
+        s.to_wire()
+
+
+def test_a_selection_saved_before_the_take_is_taken_with_its_equation(fake) -> None:
+    eq = MathTex("x", "y")
+    sel = eq.select_tex("y")
+    taken(eq)
+    for edit in (lambda: sel.set_color(RED), lambda: sel.set_color(RED, family=False), lambda: sel.shift(UP)):
+        with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+            edit()
+        assert "edits the base of TexSelection(tex 'y' of MathTex)" in str(e.value)
+    assert tuple(eq.declare_glyphs()[1].get_color()) != tuple(RED)
+
+
+@pytest.mark.parametrize("declared", [False, True], ids=["equation lazy", "equation declared"])
+def test_a_glyph_of_a_taken_selection_is_taken_however_it_is_reached(fake, declared) -> None:
+    eq = MathTex("x", "y")
+    if declared:
+        eq.declare_glyphs()
+    sel = eq.select_tex("x")
+    assert not sel.resolved
+    taken(eq, sel)  # the selection alone is animated; the equation is on the scene
+    x, y = eq.declare_glyphs()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        x.set_color(RED)
+    y.set_color(RED)  # no glyph of the taken selection: still the author's
+    assert tuple(y.get_color()) == pytest.approx(tuple(RED))
+
+
+def test_split_through_a_live_view_made_before_the_glyphs_were_declared(fake) -> None:
+    eq = MathTex("x", "y")
+    live = eq.live
+    assert len(live.split()) == 2
+    eq.declare_glyphs()
+    assert len(live.split()) == 2 and len(live.split()) == 2 and len(eq.split()) == 2
+    single = SingleStringMathTex("xy")
+    view = single.live
+    single.declare_glyphs()
+    assert len(view.split()) == 2 and len(single.split()) == 2
 
 
 def test_a_copy_made_after_the_take_is_not_taken(fake) -> None:
@@ -110,12 +163,15 @@ def test_what_the_kernel_asks_of_an_equation_for_a_view_and_for_paint(fake) -> N
     eq = MathTex("a", "+b")
     assert eq._paint_nodes() == [eq.node] and eq._taken_with() == list(eq._parts)
     sel = eq.select_tex("b")
+    assert [id(h) for h in eq._taken_with()] == [*map(id, eq._parts), id(sel)]  # a held selection too
     assert not sel.resolved and not eq.glyphs_declared
     sel._resolve_for_view()
     assert sel.resolved and eq.glyphs_declared
     glyphs = eq.declare_glyphs()
     assert eq._paint_nodes() == [g.node for g in eq._glyphs] and len(eq._paint_nodes()) == 3
-    assert {id(h) for h in eq._taken_with()} == {id(p) for p in eq._parts} | {id(g) for g in glyphs}
+    assert {id(h) for h in eq._taken_with()} == {id(p) for p in eq._parts} | {id(sel)} | {id(g) for g in glyphs}
+    del sel
+    assert len(eq._taken_with()) == len(eq._parts) + len(glyphs)  # a selection no one holds is forgotten
     lazy = MathTex("x")
     lazy._resolve_for_view()
     assert lazy.glyphs_declared

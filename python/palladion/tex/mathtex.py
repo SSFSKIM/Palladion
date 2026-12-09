@@ -108,6 +108,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import weakref
 
 import numpy as np
 
@@ -264,6 +265,25 @@ def _restore(snap) -> None:
     node.__dict__.clear()
     node.__dict__.update(node_state)
     node._props = props
+
+
+class _Selections:
+    """Weak references to an equation's selections, by identity, each removed when its
+    selection dies. Transient: it is neither copied nor pickled (a copy shares the object,
+    which names its owner, and an unpickled one names none), so a copy or a loaded
+    equation starts with an empty registry."""
+
+    __slots__ = ("_owner", "refs")
+
+    def __init__(self, owner=None):
+        self._owner = None if owner is None else weakref.ref(owner)
+        self.refs: dict[int, weakref.ref] = {}
+
+    def of(self, equation) -> bool:
+        return self._owner is not None and self._owner() is equation
+
+    def __reduce__(self):
+        return (_Selections, ())
 
 
 class SingleStringMathTex(Typeset):
@@ -578,10 +598,37 @@ class SingleStringMathTex(Typeset):
                              f"behind its handle (to {self.node.source!r}); a handle does not follow edits of its "
                              f"core node: make a new {type(self).__name__}")
 
+    def _registry(self) -> _Selections:
+        """Its selections; a copy, or an equation read back from a pickle, starts with
+        none of the original's."""
+        registry = self.__dict__.get("_selections")
+        if registry is None or not registry.of(self):
+            registry = self.__dict__["_selections"] = _Selections(self)
+        return registry
+
+    def _register(self, selection) -> None:
+        """Keeps a weak reference to `selection`, which drops out of the registry when the
+        selection dies (a query no one holds)."""
+        registry, key = self._registry().refs, id(selection)
+
+        def drop(ref, registry=registry, key=key):
+            if registry.get(key) is ref:
+                registry.pop(key, None)
+
+        registry[key] = weakref.ref(selection, drop)
+
+    def _companions(self) -> list:
+        """Its parts, then every other selection of it that is still held (one saved before
+        the timeline took the equation is the equation's glyphs under another name)."""
+        parts = {id(p) for p in self._parts}
+        live = [r() for r in list(self._registry().refs.values())]
+        return [*self._parts, *(s for s in live if s is not None and id(s) not in parts)]
+
     def _taken_with(self) -> list:
-        """Its parts and its declared glyphs are the timeline's with it: they exist beside
-        its members while it is lazy, and under lazy parts once declared."""
-        return [*self._parts, *(self._glyphs or ())]
+        """Its parts, its other live selections and its declared glyphs are the timeline's
+        with it: they exist beside its members while it is lazy, and under lazy parts once
+        declared. No provider is asked."""
+        return [*self._companions(), *(self._glyphs or ())]
 
     def _paint_nodes(self) -> list:
         """The nodes that draw this equation's paint: its glyph nodes once they are
@@ -631,6 +678,11 @@ class SingleStringMathTex(Typeset):
             raise
         finally:
             del self.__dict__["_resolving"]
+        # A part or a selection the timeline took while the equation was lazy had no glyph
+        # to pass its mark to: it does now (the kernel walks it again only if it is taken),
+        # so a glyph reached another way is the taken selection's glyph too.
+        for sel in self._companions():
+            take_with(sel, sel)
 
     def _assign_parts(self, structure: Structure) -> list[list[int]]:
         """Each part's items: those whose range starts in its span (an inserted span's
@@ -689,11 +741,12 @@ class SingleStringMathTex(Typeset):
         return super().set_submobject_colors_by_gradient(*colors)
 
     def split(self) -> list:
-        if self._glyphs is None:
-            if not self._PARTS:
-                self._resolve_for_view()
-            else:
-                return list(self._parts) + list(self._submobjects)
+        members = list(self._submobjects)  # read first: on a view this read catches up with the real equation
+        if self._glyphs is not None:
+            return members
+        if self._PARTS:
+            return list(self._parts) + members
+        self._resolve_for_view()
         return list(self._submobjects)
 
     # -- reads --------------------------------------------------------------------------------
