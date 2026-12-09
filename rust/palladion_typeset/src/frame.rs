@@ -22,7 +22,9 @@ pub(crate) struct RawItem {
     pub transform: [f64; 6],
     pub rgba: u32,
     pub span: Span,
-    /// The glyph's byte offset within its span's text (0 for shapes).
+    /// For glyphs: the glyph's byte offset in the text of the element its span names (0
+    /// for shapes).
+    pub span_off: u16,
     /// For glyphs: the glyph's byte range in its text run's text.
     pub text_range: std::ops::Range<usize>,
     /// For glyphs: the text run's text and its number in reading order.
@@ -112,6 +114,7 @@ fn walk(frame: &Frame, ts: Affine, out_affine: &Affine, out: &mut Vec<RawItem>, 
                         transform: m.as_coeffs(),
                         rgba: paint,
                         span: g.span.0,
+                        span_off: g.span.1,
                         text_range: g.range(),
                         run_text: run_text.clone(),
                         run_id: *runs,
@@ -149,6 +152,7 @@ fn push_shape(out: &mut Vec<RawItem>, path: Path, rgba: u32, span: Span) {
         transform: Affine::IDENTITY.as_coeffs(),
         rgba,
         span,
+        span_off: 0,
         text_range: 0..0,
         run_text: Arc::from(""),
         run_id: 0,

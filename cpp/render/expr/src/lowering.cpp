@@ -85,6 +85,9 @@ constexpr LowerRow kRows[] = {
      "less 1 where b was added. Not GLSL's mod or Metal's fmod (x - y floor or trunc(x / y), no sign step); "
      "the CPU value is fmod's (exact for operands of one sign) and this is not: within ea + k eb + u (2|a| + (3k + 1)|b|), a period "
      "more near a multiple, unbounded past a quotient of 2^22 (the operation table's f32 rule)"},
+    {ExprOp::Sampled, "Sampled", T::None, F::CpuOnly, 0, "none",
+     "a sampled function reads a package resource and is evaluated on the CPU only: the build refuses it in a "
+     "parametric surface (EXPR_SAMPLED_IN_KERNEL), and lower() refuses it in any graph it is given"},
 };
 
 }  // namespace
@@ -258,6 +261,12 @@ std::optional<Lowered> lower(const eval::Graph& graph, std::span<const std::uint
     a.live[x] = 1;
     for (std::uint32_t o : nodes[x].operands()) stack.push_back(o);
   }
+  for (std::uint32_t i = 0; i < nodes.size(); ++i)
+    if (a.live[i] && find_lowering(static_cast<std::uint32_t>(nodes[i].op))->spirv_form == SpirvForm::CpuOnly) {
+      error = "expression node " + std::to_string(i) + " is a " + std::string(eval::op_row(nodes[i].op).name) +
+              " node, which only the CPU evaluates";
+      return std::nullopt;
+    }
   for (std::uint32_t i = 0; i < nodes.size(); ++i)
     if (a.live[i] && nodes[i].op == ExprOp::Param && nodes[i].index >= params) {
       error = "expression node " + std::to_string(i) + " reads Param " + std::to_string(nodes[i].index) +

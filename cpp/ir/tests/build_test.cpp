@@ -4,6 +4,8 @@
 // names every node (K1.d).
 #include <gtest/gtest.h>
 
+#include <tuple>
+
 #include "palladion/ir/build.h"
 #include "test_support.h"
 
@@ -78,6 +80,10 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
     p.baked->typeset.push_back(std::make_unique<S::TypesetResultT>());
   }));
   EXPECT_TRUE(with([](S::ScenePackageT& p) { p.entities.push_back(std::make_unique<S::EntityT>()); }));
+  EXPECT_TRUE(with([](S::ScenePackageT& p) {
+    p.baked = std::make_unique<S::BakedT>();
+    p.baked->layout_travel.push_back(std::make_unique<S::LayoutTravelT>());
+  }));
   // A built package's own IR, rewrapped.
   auto pkg = test::minimal_package();
   pkg->composition->nodes.push_back(test::node(-1, "Scene"));
@@ -95,6 +101,121 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
   fresh->object().baked = std::make_unique<S::BakedT>();
   fresh->object().baked->layout.push_back(std::make_unique<S::LayoutBoxT>());
   EXPECT_EQ(fresh->view().baked()->layout()->size(), 1u);
+}
+
+/// A wire of a flex container (node 0) with an item (node 1) whose LayoutItem.area is `area`, stated on the
+/// node or, with `in_pose`, named by a pose's set. Built by hand: the object API packs an empty string as
+/// absent, which is the repacking the intake guards against.
+std::vector<std::uint8_t> wire_with_area(const char* area, bool in_pose) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  auto item = [&] {
+    auto a = fbb.CreateString(area);
+    S::LayoutItemBuilder ib(fbb);
+    ib.add_area(a);
+    return ib.Finish();
+  };
+  std::vector<flatbuffers::Offset<S::Node>> nodes;
+  for (int i = 0; i < 2; ++i) {
+    auto stated = i == 1 && !in_pose ? item() : flatbuffers::Offset<S::LayoutItem>();
+    auto type = fbb.CreateString(i == 0 ? "Flex" : "Circle");
+    auto kind = i == 0 ? S::CreateFlexContainer(fbb).Union() : S::CreateGroup(fbb).Union();
+    S::NodeBuilder n(fbb);
+    n.add_parent(i - 1);
+    n.add_type_name(type);
+    n.add_kind_type(i == 0 ? S::NodeKind::FlexContainer : S::NodeKind::Group);
+    n.add_kind(kind);
+    if (!stated.IsNull()) n.add_layout_item(stated);
+    nodes.push_back(n.Finish());
+  }
+  auto nodes_vec = fbb.CreateVector(nodes);
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<S::LayoutPose>>> poses;
+  if (in_pose) {
+    auto state = item();
+    auto fields = fbb.CreateVector(std::vector<std::uint16_t>{8});
+    auto set = S::CreateLayoutSet(fbb, 1, S::LayoutState::LayoutItem, state.Union(), fields);
+    auto sets = fbb.CreateVector(std::vector{set});
+    poses = fbb.CreateVector(std::vector{S::CreateLayoutPose(fbb, 0, 0, 0xFFFFFFFFu, sets)});
+  }
+  S::CompositionBuilder cb(fbb);
+  cb.add_nodes(nodes_vec);
+  if (in_pose) cb.add_layout_poses(poses);
+  auto comp = cb.Finish();
+  S::Rational fps(60, 1);
+  S::ScenePackageBuilder p(fbb);
+  p.add_schema_version(kSchemaVersion);
+  p.add_frame_rate(&fps);
+  p.add_composition(comp);
+  fbb.Finish(p.Finish(), S::ScenePackageIdentifier());
+  std::span<const std::uint8_t> ir(fbb.GetBufferPointer(), fbb.GetSize());
+  return serialize_container(ir, {}, {}, 0, Hash{});
+}
+
+TEST(BuildStages, AnEmptyAreaIsRefusedBeforeItRepacksAsAutomaticPlacement) {
+  // An empty LayoutItem.area would repack as absent (automatic placement): intake refuses it on the wire as
+  // it is, on a node and in a pose's set, as it does an empty key. A name passes intake.
+  for (bool in_pose : {false, true}) {
+    Diagnostics ok;
+    EXPECT_TRUE(PackageBuild::from_wire(wire_with_area("title", in_pose), ok)) << in_pose;
+    Diagnostics d;
+    EXPECT_FALSE(PackageBuild::from_wire(wire_with_area("", in_pose), d)) << in_pose;
+    ASSERT_TRUE(d.contains("PACKAGE_INVALID")) << in_pose;
+    EXPECT_NE(d.items()[0].message.find(in_pose ? "Composition.layout_poses[0].sets[0]: LayoutItem.area is empty"
+                                                 : "node 1: LayoutItem.area is empty"),
+              std::string::npos)
+        << d.items()[0].message;
+  }
+}
+
+/// A wire of one flex container (node 0) whose `width` holds a Constant of 2, its tag `width_tag`, and whose
+/// node kind's tag is `kind_tag`. Built by hand: the object API never writes a value under tag NONE.
+std::vector<std::uint8_t> wire_with_tags(S::Value width_tag, S::NodeKind kind_tag) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  auto values = fbb.CreateVector(std::vector<double>{2.0});
+  auto width = S::CreateConstant(fbb, values);
+  S::FlexContainerBuilder fc(fbb);
+  if (width_tag != S::Value::NONE) fc.add_width_type(width_tag);
+  fc.add_width(width.Union());
+  auto flex = fc.Finish();
+  auto type = fbb.CreateString("Flex");
+  S::NodeBuilder n(fbb);
+  n.add_parent(-1);
+  n.add_type_name(type);
+  if (kind_tag != S::NodeKind::NONE) n.add_kind_type(kind_tag);
+  n.add_kind(flex.Union());
+  auto node = n.Finish();
+  auto nodes = fbb.CreateVector(std::vector{node});
+  auto comp = S::CreateComposition(fbb, nodes);
+  S::Rational fps(60, 1);
+  S::ScenePackageBuilder p(fbb);
+  p.add_schema_version(kSchemaVersion);
+  p.add_frame_rate(&fps);
+  p.add_composition(comp);
+  fbb.Finish(p.Finish(), S::ScenePackageIdentifier());
+  std::span<const std::uint8_t> ir(fbb.GetBufferPointer(), fbb.GetSize());
+  return serialize_container(ir, {}, {}, 0, Hash{});
+}
+
+TEST(BuildStages, AUnionValueUnderTagNoneIsRefusedBeforeItRepacksAsAbsent) {
+  // The verifier lets a value under tag NONE through, and unpacking drops it: the member would vanish before
+  // its checks. Intake refuses it on the wire as it is, wherever the union is (a node's kind, a Value).
+  {
+    Diagnostics ok;
+    auto b = PackageBuild::from_wire(wire_with_tags(S::Value::Constant, S::NodeKind::FlexContainer), ok);
+    ASSERT_TRUE(b) << (ok.items().empty() ? "" : ok.items()[0].message);
+    EXPECT_EQ(b->view().composition()->nodes()->Get(0)->kind_as_FlexContainer()->width_type(), S::Value::Constant);
+  }
+  for (const auto& [width, kind, path] :
+       {std::tuple{S::Value::NONE, S::NodeKind::FlexContainer, "composition.nodes[0].kind.width"},
+        std::tuple{S::Value::Constant, S::NodeKind::NONE, "composition.nodes[0].kind"}}) {
+    Diagnostics d;
+    EXPECT_FALSE(PackageBuild::from_wire(wire_with_tags(width, kind), d)) << path;
+    ASSERT_TRUE(d.contains("PACKAGE_INVALID")) << path;
+    EXPECT_NE(d.items()[0].message.find(std::string(path) + ": a union holds a value but its tag is NONE"),
+              std::string::npos)
+        << d.items()[0].message;
+  }
 }
 
 TEST(BuildStages, TheEntityTableNamesEveryNode) {
