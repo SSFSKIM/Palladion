@@ -22,6 +22,11 @@ void fsBuild(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) 
 [shader("fragment")]
 void fsBuildGated(VSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
     DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
+    // K6.d E1 (measurement only): S3's order, mask and shading in the body, the gate before the atomic.
+    int2 p = int2(i.pos.xy);
+    uint m = buildMask(p, i.draw, coverage, dp);
+    if (m == 0) return;
+    float4 c = shade(i, front);
     if (sid != firstCoveredSample(coverage)) return;
-    buildNode(i, front, coverage, dp);
+    buildWrite(p, i.draw << 16, c, dp, m);
 }
