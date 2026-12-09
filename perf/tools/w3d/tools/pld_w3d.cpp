@@ -134,7 +134,7 @@ Args parse(int argc, char** argv) {
     else usage("unknown argument " + k);
   }
   if (a.sync != "derived" && a.sync != "oracle") usage("--sync is derived or oracle");
-  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display") usage("--flat is scene or display");
+  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0) usage("--flat is scene, display or layers:N");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   return a;
 }
@@ -185,6 +185,14 @@ int main(int argc, char** argv) try {
     namespace kit = cf::kit;
     kit::Scene sc(a.width, a.height, a.steps);
     const bool scene = a.flat == "scene";
+    if (a.flat.rfind("layers:", 0) == 0) {
+      // K6.d experiments: N full-frame translucent SceneReferred quads at distinct depths, every
+      // sample's list N long (a shallow or deep scene for the sort's capacity).
+      const uint32_t n = uint32_t(std::stoul(a.flat.substr(7)));
+      for (uint32_t k = 0; k < n; ++k)
+        sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0 + 0.5 * k), 1 + k, S::RadiometricDomain::SceneReferred, true,
+                {0.2 + 0.05 * (k % 8), 0.3, 0.5 - 0.03 * (k % 8)}, 0.25, {0.1, 0.1, 0.1});
+    } else
     sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0), 1,
             scene ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred, false, {0.5, 0.4, 0.3}, 1,
             scene ? cf::Rgb{2.0, 1.5, 1.0} : cf::Rgb{0, 0, 0});
@@ -335,7 +343,7 @@ int main(int argc, char** argv) try {
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
-      !a.flat.empty() ? (a.flat == "scene" ? "flat scene" : "flat display") : a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
+      !a.flat.empty() ? (a.flat == "scene" ? "flat scene" : a.flat == "display" ? "flat display" : a.flat.c_str()) : a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames,
       a.profile ? "true" : "false", ms_or_null(gpu, median(gpu)).c_str(), ms_or_null(gpu, percentile(gpu, 0.9)).c_str(),
