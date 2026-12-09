@@ -103,6 +103,77 @@ def scene_linear(handle):
     return A
 
 
+def _targets(h) -> list:
+    """The handles whose own geometry places what `h` draws: a grouping owner keeps its
+    node at the identity, so its members' coordinates are its parent's."""
+    if h._owns_members() and not h.RIGID:
+        return [t for m in held(h) for t in _targets(m)]
+    return [h]
+
+
+def _placing_owner(h):
+    """The nearest owner above `h` that places it: grouping owners hold no transform."""
+    o = owner_of(h)
+    while o is not None and not o.RIGID:
+        o = owner_of(o)
+    return o
+
+
+def add_as_drawn(collection, *mobjects):
+    """`collection.add(*mobjects)`, keeping each added piece where it reads in the scene
+    now, whatever owner it lands under: for a piece built from scene reads (a highlighted
+    cell, a replaced label). A plain add into an in-world plane places in the plane's
+    frame; this maps each handle whose owner changed by the inverse of its new owners'
+    affine composed with its old. An owner that `KEEPS_MEMBERS_PLACED` converts in its own
+    hook and is left to. Refused, with nothing changed, where the map has no form: a
+    collapsed or varying owner chain, a result off its in-world plane, a layout container."""
+    from .embed import _card_above
+    from .owner import LayoutOwner
+    from .values import as_point, fold, is_expr
+
+    handles = [t for h in reachable(list(mobjects)) if h.node is not None for t in _targets(h)]
+    handles = list({id(h): h for h in handles}.values())
+    before = {id(h): (_placing_owner(h), scene_affine(h)) for h in handles}
+    collection.add(*mobjects)
+    try:
+        edits = []
+        for h in handles:
+            old_owner, old = before[id(h)]
+            new_owner = _placing_owner(h)
+            if new_owner is old_owner:
+                continue
+            if any(getattr(o, "KEEPS_MEMBERS_PLACED", False) for o in (old_owner, new_owner)):  # the hook converts (#62)
+                continue
+            if isinstance(new_owner, LayoutOwner):
+                raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container, which places its items "
+                                "at build: add it to a collection outside the layout")
+            new = scene_affine(h)
+            S, s = old if old is not None else (np.identity(3), [0.0, 0.0, 0.0])
+            D, d = new if new is not None else (np.identity(3), [0.0, 0.0, 0.0])
+            off = [fold(v) for v in (*s, *d)]
+            if any(is_expr(v) for v in off):
+                raise ValueError(f"add_as_drawn: the owners above {h!r} place it by a value that varies; its place "
+                                 "in their frame has no number: build it in their frame and add it with add()")
+            if abs(np.linalg.det(D)) < 1e-12:
+                raise ValueError(f"add_as_drawn: an owner above {h!r} is collapsed (a zero scale): nothing maps back "
+                                 "into its frame")
+            Di = np.linalg.inv(D)
+            L, t = Di @ S, Di @ (np.array(off[:3], float) - np.array(off[3:], float))
+            if _card_above(h.node) is not None and (abs(L[2, 0]) > 1e-9 or abs(L[2, 1]) > 1e-9 or abs(t[2]) > 1e-9):
+                raise ValueError(f"add_as_drawn: {h!r} would leave its in-world plane, which is turned out of the "
+                                 "scene's: build it in the plane's coordinates and add it with add()")
+            edits.append((h, L, t))
+    except BaseException:
+        collection.remove(*mobjects)
+        raise
+    for h, L, t in edits:
+        if not np.allclose(L, np.identity(3)):
+            h._affine_own(lambda p, L=L: p @ L.T, L, np.zeros(3))
+        if np.any(np.abs(t) > 0):
+            h._shift_own(as_point(t))
+    return collection
+
+
 def link(parent, old: list, new: list) -> None:
     """Records `parent` among the parents of its new members and drops it from the
     members it no longer has."""
@@ -335,5 +406,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "add_as_drawn", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]
