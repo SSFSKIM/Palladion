@@ -166,8 +166,10 @@ class Table(KeyedGroup):
                     col_labels = [self.top_left_entry] + self.col_labels
                     mob_table.insert(0, col_labels)
                 else:
-                    # A placeholder of no size, so the grid has a corner to arrange.
+                    # A placeholder of no size, so the grid has a corner to arrange (Manim's
+                    # dummy mobject): in the first row and column, never on screen.
                     self._placeholder = VMobject()
+                    self._placeholder.table_corner = True
                     col_labels = [self._placeholder] + self.col_labels
                     mob_table.insert(0, col_labels)
             else:
@@ -233,13 +235,22 @@ class Table(KeyedGroup):
 
     def set_column_colors(self, *colors):
         for c, column in zip(colors, self.get_columns(), strict=False):
-            column.set_color(c)
+            self._colour(column, c)
         return self
 
     def set_row_colors(self, *colors):
         for c, row in zip(colors, self.get_rows(), strict=False):
-            row.set_color(c)
+            self._colour(row, c)
         return self
+
+    @staticmethod
+    def _colour(line: VGroup, color) -> None:
+        """Colours a row or a column, passing by the empty corner: it draws nothing and is
+        never on screen, so on the timeline (`table.animate.set_row_colors`) a colour of
+        it would be an animation of what is not there."""
+        for m in line:
+            if not getattr(m, "table_corner", False):
+                m.set_color(color)
 
     def get_entries(self, pos=None):
         """Every entry and label, or the one at `pos` (row, column, from 1, counting the
@@ -313,9 +324,9 @@ class Table(KeyedGroup):
         entry.background_rectangle = bg_cell
         return self
 
-    def scale(self, scale_factor, **kwargs):
+    def scale(self, scale_factor, *args, **kwargs):
         """Manim's: the buffs scale with the table, so a cell measured later fits it."""
-        super().scale(scale_factor, **kwargs)  # a refused scale leaves the buffs as they were
+        super().scale(scale_factor, *args, **kwargs)  # a refused scale leaves the buffs as they were
         self.h_buff *= scale_factor
         self.v_buff *= scale_factor
         return self

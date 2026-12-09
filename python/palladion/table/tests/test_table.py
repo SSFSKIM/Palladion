@@ -20,6 +20,7 @@ from palladion.mobject import InWorld, RecordedBoxes, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
 from palladion.text import Text
 from palladion.tex import MathTex
+from palladion.theme.colors import BLUE, RED
 from palladion.theme.constants import RIGHT, UP
 from palladion.timeline import Scene, Sequential
 
@@ -413,3 +414,23 @@ def test_a_table_handed_whole_to_a_scaling_owner_stays_consistent() -> None:
                          [*ref.get_entries(), *ref.get_horizontal_lines(), *ref.get_vertical_lines(),
                           ref.get_cell((2, 1))], strict=True):
         OW.assert_mapped(got, want, affine)
+
+
+@pytest.mark.parametrize("chain", [lambda t: t.animate.set_row_colors(RED, BLUE),
+                                   lambda t: t.animate.set_column_colors(RED, BLUE),
+                                   lambda t: t.animate.scale(2, True)],
+                         ids=["row colours", "column colours", "scale"])
+def test_a_labelled_table_with_an_empty_corner_is_coloured_and_scaled_on_the_timeline(chain) -> None:
+    """The corner of a table with both labels and no `top_left_entry` is in the first row
+    and column, as Manim's dummy is, and never on screen: the row and column colours
+    pass it by, on the table and on the timeline. `scale` takes the vector handle's
+    positional stroke flag, as a view passes it."""
+    t = MathTable([["a", "b"], ["c", "d"]], row_labels=[MathTex("r"), MathTex("s")],
+                  col_labels=[MathTex("p"), MathTex("q")])
+    assert len(t.get_rows()[0]) == 3 and len(t.get_columns()[0]) == 3  # Manim's indices
+    buffs = (t.h_buff, t.v_buff)
+    s = Scene(fps=30)
+    s.add(t)
+    s.timeline = Sequential(chain(t))
+    s.to_wire()
+    assert (t.h_buff, t.v_buff) == buffs  # a view's scale is not the table's

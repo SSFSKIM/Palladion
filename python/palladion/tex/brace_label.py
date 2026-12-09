@@ -41,6 +41,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.geometry.brace import Brace
+from palladion.mobject.handle import is_taken
 from palladion.mobject.membership import add_as_drawn
 from palladion.text import Text
 from palladion.theme.constants import DEFAULT_FONT_SIZE, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN
@@ -93,7 +94,15 @@ class BraceLabel(KeyedGroup):
         return self
 
     def change_label(self, *text, **kwargs):
-        """A new label of `text` (the constructor's keywords) in place of the old, at the tip."""
+        """A new label of `text` (the constructor's keywords) in place of the old, at the tip.
+        Refused, before anything is made, when the timeline has taken the old label or a
+        part of it: it would leave the screen it is animated on."""
+        taken = next((h for m in self.label.get_family() for h in (m, *m._taken_with()) if is_taken(h)), None)
+        if taken is not None:
+            raise ValueError(
+                f"{type(self).__name__}.change_label replaces the label, and the timeline has taken {taken!r}: change "
+                "the label before the timeline names it, or make a second label (put it at the tip with "
+                "brace.put_at_tip) and fade from one to the other")
         frame = MembersFrame(self.submobjects)
         role = f"label.{self._labels + 1}"
         label = self.label_constructor(*text, **{**key_for(self.label_constructor, self.child_key(role), *text,

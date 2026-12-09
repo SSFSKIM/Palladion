@@ -350,3 +350,21 @@ def test_a_matrix_put_under_its_entries_owner_with_add_as_drawn_keeps_its_bracke
     for br, at in zip(m.get_brackets(), before, strict=True):
         np.testing.assert_allclose(br.get_center(), at, rtol=0, atol=1e-9)
     assert c.get_center()[0] == pytest.approx(3.0, abs=1e-9)
+
+
+@pytest.mark.parametrize("taken", [lambda b: b.label, lambda b: b.label[0]], ids=["the label", "a part of it"])
+def test_a_label_the_timeline_took_is_not_replaced(fake, taken) -> None:
+    """`change_label` would take the old label off the screen it is animated on: refused
+    before a new label is made, naming what the timeline took."""
+    from palladion.timeline import Sequential
+    from palladion.timeline.animation import Animation
+
+    b = BraceLabel(Square(), "x", key="b")
+    old, n = b.label, len(b.submobjects)
+    s = Scene(fps=30)
+    s.add(b)
+    s.timeline = Sequential(Animation(taken(b)))
+    with pytest.raises(ValueError, match="change_label replaces the label.*timeline has taken"):
+        b.change_label("y")
+    assert b.label is old and len(b.submobjects) == n
+    s.to_wire()
