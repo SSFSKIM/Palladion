@@ -54,14 +54,19 @@ def test_add_updater_is_refused_naming_the_step_forms() -> None:
         ChangeSpeed.add_updater(Square(), lambda m, dt: m.shift((dt, 0, 0)))
 
 
-def test_a_held_succession_is_refused_naming_what_the_kernel_lacks() -> None:
+def test_a_group_holding_a_succession_is_the_kernels_refusal() -> None:
+    """The compile plays the held group in the ChangeSpeed's place (`_stands_for`), with
+    the remapped rate function: a held Succession alone equals Manim (the golden), and an
+    `AnimationGroup` holding one under a rate other than linear is the kernel's refusal,
+    as it is without a ChangeSpeed (Manim's frame sampling decides its hand-offs)."""
     a, b = Square(), Circle()
-    with pytest.raises(NotImplementedError, match=r"ChangeSpeed\(Succession\(\.\.\.\), \.\.\.\) is not available.*"
-                                                  r"intervals of its own"):
-        ChangeSpeed(Succession(Rotate(a), Rotate(b)), {0.5: 0.5})
-    with pytest.raises(NotImplementedError, match=r"ChangeSpeed\(AnimationGroup\(\.\.\.\), \.\.\.\).*intervals of its "
-                                                  r"own"):
-        ChangeSpeed(AnimationGroup(Rotate(a), Succession(Rotate(b), Rotate(a))), {0.5: 0.5})
+    scene = Scene()
+    scene.add(a, b)
+    scene.timeline = Sequential(ChangeSpeed(AnimationGroup(Rotate(a), Succession(Rotate(b), Rotate(a))),
+                                            {0.5: 0.5}))
+    with pytest.raises(NotImplementedError, match=r"AnimationGroup with a Succession.*a rate function other than "
+                                                  r"linear.*left to Manim's frame sampling"):
+        scene.to_wire()
 
 
 def test_a_held_spring_is_refused() -> None:
@@ -96,7 +101,8 @@ def test_a_change_speed_is_a_member_of_a_group() -> None:
 
 def test_the_held_copy_is_set_up_at_the_scenes_own_hand_over() -> None:
     """The kernel's hand-over reaches the held animation through `animations` and sets it
-    up; a copy of the ChangeSpeed holds a copy of it, set up at its own hand-over."""
+    up; a copy of the ChangeSpeed holds a copy of it (`_hold`), set up at its own
+    hand-over."""
     sq = Square()
     scene = Scene()
     scene.add(sq)
@@ -104,8 +110,9 @@ def test_the_held_copy_is_set_up_at_the_scenes_own_hand_over() -> None:
     scene.timeline = Sequential(held)
     scene.to_wire()
     again = held.copy()
+    assert again.anim is not held.anim and type(again.anim) is type(held.anim)
     with pytest.raises(RuntimeError, match="before the hand-over asked its _prepare"):
-        again.changes()
+        again.anim.changes()
     scene.timeline = Sequential(again)
     scene.to_wire()
 

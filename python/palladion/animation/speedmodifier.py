@@ -15,10 +15,12 @@ asks it at its own progress, so a lag over its members, or a group's clock over 
 members (`AnimationGroup.interpolate`), runs on remapped time.
 
 Here the remap is a traced function of the rate function's value, piecewise as Manim's
-`numpy.piecewise` is (a later segment wins at a shared bound, 0 outside every segment),
-and the held animation is a copy of the author's with that rate function, compiled as
-any animation is: its changes, at the ChangeSpeed's progress, over the ChangeSpeed's
-interval. What changed:
+`numpy.piecewise` is (a later segment wins at a shared bound, 0 outside every segment).
+A ChangeSpeed stands for the animation it holds (the kernel's wrapper protocol,
+`Item._stands_for`): the compile plays a copy of the held animation in its place, with
+its length and its rate function remapped (`_stand_in_rate`), so a group, a
+`Succession` among them, runs its own clock on remapped time, and an outer ChangeSpeed's
+remap composes with an inner one's. What changed:
 
 - Manim mutates the animation it is given (its `rate_func`, and a `Wait`'s
   `interpolate`) and rebuilds a group with the group's type; here the held animation is
@@ -42,7 +44,7 @@ from __future__ import annotations
 
 from palladion import expr as X
 from palladion.timeline.animation import Animation
-from palladion.timeline.composition import AnimationGroup, Succession
+from palladion.timeline.composition import AnimationGroup
 
 from ._base import ManimAnimation
 
@@ -109,12 +111,6 @@ def _remap(rate_func, total: float, segments: list[tuple]):
     return remapped
 
 
-def _intervals_of_its_own(anim) -> bool:
-    """Whether the compile gives `anim` intervals of its own (a Succession, at any depth
-    of lagged groups), which no leaf's changes can hold."""
-    return isinstance(anim, Succession) or (isinstance(anim, AnimationGroup) and bool(anim._successions()))
-
-
 class ChangeSpeed(ManimAnimation):
     """Plays `anim` with its speed changed: `speedinfo` maps shares of its run time to
     speed factors (Manim's arguments; the module's docstring)."""
@@ -127,13 +123,7 @@ class ChangeSpeed(ManimAnimation):
         if anim.length[0] != "fixed":
             raise ValueError(f"ChangeSpeed: {type(anim).__name__}'s run_time is elastic, and a ChangeSpeed's run time "
                              "is the held animation's scaled: give it a fixed run_time")
-        if _intervals_of_its_own(anim):
-            raise NotImplementedError(
-                f"ChangeSpeed({type(anim).__name__}(...), ...) is not available: a Succession (here or among its "
-                "members) makes intervals of its own, which the compile builds from the item's type, so a "
-                "ChangeSpeed, one leaf, cannot give it the remapped clock (the kernel would need an item to stand for the group it "
-                "holds, with that group's rate function replaced); change the speed of each member instead")
-        if not anim._groupable():
+        if not isinstance(anim, AnimationGroup) and not anim._groupable():
             raise TypeError(f"ChangeSpeed cannot hold {type(anim).__name__}: its motion is not a value of its progress "
                             "(a spring, a layout pose), so its time cannot be remapped")
         self.speedinfo, total, segments = _segments(speedinfo)
@@ -143,17 +133,27 @@ class ChangeSpeed(ManimAnimation):
         self.scaled_total_time, self._segments = total, segments
         super().__init__(*held.mobjects, run_time=total * held.run_time,
                          rate_func=held.rate_func if rate_func is None else rate_func, **kwargs)
-        self._bind()
-        # Manim's own flags reach nothing it plays (the module's docstring): the compile
-        # asks `subjects()` what is suspended, which is the held animation's answer.
-        self.suspend_mobject_updating = True
 
-    def _bind(self) -> None:
-        """The held animation's rate function: the remap of this ChangeSpeed's `rate_func`
-        as it stands now. Manim's `func` reads `self.rate_func` at each frame, so a
-        `set_rate_func` after construction, or an outer ChangeSpeed replacing this one's
-        rate function, reaches the motion: bound again whenever the changes are asked."""
-        self.anim.rate_func = _remap(self.rate_func, self.scaled_total_time, self._segments)
+    def _stands_for(self):
+        return self.anim
+
+    def _hold(self, held) -> None:
+        self.anim = held
+
+    def _stand_in_rate(self, rate):
+        """Manim's `func`: the remap of `rate` (this ChangeSpeed's rate function, or the
+        one an outer ChangeSpeed gave it), read at each compile, so `set_rate_func` after
+        construction counts."""
+        return _remap(rate, self.scaled_total_time, self._segments)
+
+    # The held animation is part of the timeline's tree (`animations`), so the hand-over
+    # settles, takes and prepares it as it does every item.
+    @property
+    def animations(self) -> list:
+        return [self.anim]
+
+    def _handles(self) -> list:
+        return self.anim._handles()
 
     def get_scaled_total_time(self) -> float:
         """The time the held animation takes under the assumption that its run time is 1."""
@@ -166,70 +166,6 @@ class ChangeSpeed(ManimAnimation):
             "rescales (affects_speed_updaters): an updater that steps is C3 AD13's step clip or stepped bake, which "
             "this build does not have yet. An updater that does not take `dt` is a value that follows what it reads: "
             "write it as an expression (`mob.always.<method>(...)`, `other.live`)")
-
-    # The held animation is part of the timeline's tree (`animations`), so the hand-over
-    # settles, takes and prepares it as it does every item (its copy, `_copy_tree`, at
-    # the copy's own hand-over).
-    @property
-    def animations(self) -> list:
-        return [self.anim]
-
-    def _copy_tree(self, made: dict):
-        new = super()._copy_tree(made)
-        new.anim = self.anim._copy_tree(made)
-        new._bind()
-        return new
-
-    # -- presence and suspension: the held animation's -----------------------------------
-    def introduces(self):
-        return self.anim.introduces()
-
-    def introduces_at_end(self):
-        return self.anim.introduces_at_end()
-
-    def removes(self):
-        return self.anim.removes()
-
-    def places(self):
-        return self.anim.places()
-
-    def subjects(self):
-        # Goes when the kernel answers "the nodes this item suspends" for any item.
-        return _suspended(self.anim)
-
-    def _handles(self) -> list:
-        return self.anim._handles()
-
-    def _groupable(self) -> bool:
-        return self.anim._groupable()
-
-    def changes(self):
-        self._bind()
-        return self.anim.changes()
-
-
-def _suspended(anim) -> list:
-    """The nodes whose followed properties `anim` suspends while it plays, as the compile
-    asks of an item it plays (`Compiler.frozen`, `timeline/compile.py`): its subjects'
-    families when it suspends updating; a lagged group's whole group, or with `group=`
-    the given group and each member's own; with suspension off, its members' own."""
-    from palladion.mobject.handle import family_nodes
-
-    if isinstance(anim, AnimationGroup):
-        own = [n for a in anim.animations for n in _suspended(a)]
-        if not anim.suspend_mobject_updating:
-            return own
-        if anim.group is not None:
-            return own + family_nodes([anim.group], type(anim).__name__)
-        return family_nodes(_members(anim), type(anim).__name__)
-    return list(anim.subjects()) if anim.suspend_mobject_updating else []
-
-
-def _members(g) -> list:
-    out = []
-    for a in g.animations:
-        out.extend(_members(a) if isinstance(a, AnimationGroup) else a.mobjects)
-    return out
 
 
 __all__ = ["ChangeSpeed"]

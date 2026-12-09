@@ -75,6 +75,12 @@ CASES = [
                                                   ["new", "lin", "rate_linear"],
                                                   ["new", "f", "ChangeSpeed", "$r", "$info"],
                                                   ["do", "f", "set_rate_func", ["$lin"]]], ["sq"], ["sq"]),
+    # A Succession runs its own clock (each member hands off when the remapped time passes
+    # its end): ChangeSpeed rebuilds it with the remapped rate function.
+    case("ChangeSpeed of a Succession: its members hand off on the remapped clock", 30,
+         MEMBERS + info((0.0, 1.0), (0.5, 3.0), (1.0, 1.0)) + [["new", "g", "Succession", "$ma", "$rb"],
+                                                               ["new", "f", "ChangeSpeed", "$g", "$info"]],
+         ["a", "b"], ["a", "b"]),
 ]
 
 if __name__ == "__main__":
