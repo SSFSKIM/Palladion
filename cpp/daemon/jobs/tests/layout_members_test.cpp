@@ -701,16 +701,6 @@ TEST(LayoutMembers, ALengthBeyondSinglePrecisionIsRefused) {
   EXPECT_NE(m.find("single precision"), std::string::npos) << m;
 }
 
-TEST(LayoutMembers, ALengthThatRoundsToZeroIsRefused) {
-  et::Package p;
-  const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
-  const std::uint32_t a = p.path(row, rect(1, 1));
-  item(p, a).basis = et::constant({1e-50});
-  const std::string m = refusal(p);
-  EXPECT_NE(m.find("Path (node " + std::to_string(a) + "): its LayoutItem.basis"), std::string::npos) << m;
-  EXPECT_NE(m.find("rounds to zero"), std::string::npos) << m;
-}
-
 // After the nested scale: a gap of 1e36 is carried at scale 1, and not in a row scaled 2^10.
 TEST(LayoutMembers, ALengthIsCheckedAfterTheNestedScale) {
   et::Package p;
@@ -787,16 +777,56 @@ TEST(LayoutMembers, AreasBeyondTheLimitAreRefused) {
   }
 }
 
-// A factor and a length keep a nonzero value nonzero in the request's text.
-TEST(LayoutMembers, ANonzeroNumberStaysNonzeroInTheRequest) {
-  for (const std::string& text : {lc::factor(4e-10), lc::em(1e-12, 1), lc::em(3e-20, 0.5)}) {
-    const double v = std::strtod(text.c_str(), nullptr);
-    EXPECT_GT(v, 0) << text;
-  }
-  EXPECT_NEAR(std::strtod(lc::factor(4e-10).c_str(), nullptr), 4e-10, 4e-19);
+// A factor keeps a nonzero value nonzero in the request's text (a ratio matters there). A length
+// is sent as it always was: nine decimals (more under a nested scale below 1), so one under that
+// resolution is sent as zero, as before this stage read any new member.
+TEST(LayoutMembers, AFactorStaysNonzeroAndALengthIsSentAsBefore) {
+  const std::string tiny = lc::factor(4e-10);
+  EXPECT_GT(std::strtod(tiny.c_str(), nullptr), 0) << tiny;
+  EXPECT_NEAR(std::strtod(tiny.c_str(), nullptr), 4e-10, 4e-19);
   EXPECT_EQ(lc::factor(0), "0");
   EXPECT_EQ(lc::factor(1.5), "1.500000000");
-  EXPECT_EQ(lc::em(0.5, 1), "0.500000000em") << "a value that printed nonzero prints as it did";
+  EXPECT_EQ(lc::em(0.5, 1), "0.500000000em");
+  EXPECT_EQ(lc::em(4e-10, 1), "0.000000000em");
+  EXPECT_EQ(lc::em(1e-12, 0.5), "0.0000000000em");
+  // A row that uses no new member, with a gap of 4e-10, bakes what a gap of 0 bakes, bit for bit.
+  auto boxes = [](double gap) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({gap}));
+    p.path(row, rect(2, 2));
+    p.path(row, rect(1, 1));
+    p.t().root = p.seq({p.frames(1)});
+    ir::Diagnostics d;
+    auto l = jt::build(p, d);
+    EXPECT_TRUE(l) << et::messages(d);
+    std::vector<double> out;
+    if (l)
+      for (const S::LayoutBox* b : *l->baked().layout())
+        out.insert(out.end(), {b->min()->x(), b->min()->y(), b->max()->x(), b->max()->y(), b->origin()->x(),
+                               b->origin()->y(), b->baseline()});
+    return out;
+  };
+  EXPECT_EQ(boxes(4e-10), boxes(0));
+}
+
+// A grid item's shrink is not read (CSS has none in a grid): its request carries the literal
+// `flex-shrink: 0` it always has, and a shrink of 1e39, beyond single precision, builds.
+TEST(LayoutMembers, AGridItemsShrinkIsNotRead) {
+  lc::Member m;
+  m.shrink = 1e39;
+  lc::Faults faults;
+  const lc::Values values = [](const lc::Input& in) { return in.constant; };
+  EXPECT_EQ(lc::item_css(m, true, std::array<double, 2>{1, 1}, values, 1, faults),
+            "width: 1.000000000em; height: 1.000000000em; flex-shrink: 0");
+  EXPECT_TRUE(faults.empty());
+  et::Package p;
+  const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
+  const std::uint32_t a = p.path(g, rect(1, 1));
+  item(p, a).shrink = 1e39;
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, a, {-0.5, -0.5, 0.5, 0.5});
 }
 
 // The task review's case of a record whose only change is a nested container's baseline. An

@@ -61,9 +61,11 @@ struct Fault {
 };
 using Faults = std::vector<Fault>;
 
-/// Why the library cannot carry `v` as it is (a length after the nested scale, or a factor): not
-/// finite in its single precision, or nonzero and rounding to zero there; nothing when it can.
-std::optional<std::string> uncarried(double v);
+/// Why the library cannot carry `v` as it is: a length after the nested scale (`length`) that is
+/// not finite in its single precision, or a factor that is not finite there or that is nonzero
+/// and rounds to zero there; nothing when it can. (A length under the request's text resolution
+/// is sent as zero, as it always was.)
+std::optional<std::string> uncarried(double v, bool length);
 
 /// An item's members (Node.layout_item; the defaults where it has none).
 struct Member {
@@ -81,8 +83,8 @@ using Values = std::function<double(const Input&)>;
 
 /// A length of the request at `k`, the product of nested scales where it lies: nine decimals,
 /// and as many more as k is below 1 takes away, so a length in a container scaled down keeps
-/// its significant digits (at k = 1 the text is exactly what it always was). A nonzero value that
-/// would print as zero takes as many more places as keep it nonzero.
+/// its significant digits (at k = 1 the text is exactly what it always was). A length under
+/// that resolution is sent as zero, as it always was.
 std::string em(double v, double k);
 
 /// A factor with no unit (flex-grow, flex-shrink, fr), fixed-point with nine decimals, and more

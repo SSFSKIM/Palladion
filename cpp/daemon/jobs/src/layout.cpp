@@ -117,9 +117,11 @@
 //   coordinates and a container's own are lengths of its own.
 // - What the request cannot carry is refused (LAYOUT_UNSUPPORTED, naming the node, the member and
 //   the frame) before it is sent, since the library would change it without a word: a length
-//   after the nested scale, or a factor, that is not finite in its single precision or that
-//   rounds there from nonzero to zero; a line or span that reaches beyond the 10000 tracks taffy
-//   holds on an axis, or that many stated tracks, `columns`, `rows`, or area rows or columns.
+//   after the nested scale that is not finite in its single precision; a factor (grow, shrink,
+//   fr) that is not finite there or that rounds there from nonzero to zero; a line or span that
+//   reaches beyond the 10000 tracks taffy holds on an axis, or that many stated tracks,
+//   `columns`, `rows`, or area rows or columns. A length is sent as it always was, to nine
+//   decimals (more under a nested scale below 1), so one under that resolution is sent as zero.
 //
 // Coordinates: the request's em is one frame unit. A container's border box is centred on its
 // local origin; an item's box (`min`, `max`) and `origin` are in its container's local

@@ -77,14 +77,14 @@ struct Out {
   double k;
   Faults& faults;
   std::string length(const char* member, double scaled) {
-    if (const std::optional<std::string> why = uncarried(scaled)) {
+    if (const std::optional<std::string> why = uncarried(scaled, true)) {
       faults.push_back({member, *why});
       return "0em";
     }
     return em(scaled, k);
   }
   std::string number(const char* member, double v) {
-    if (const std::optional<std::string> why = uncarried(v)) {
+    if (const std::optional<std::string> why = uncarried(v, false)) {
       faults.push_back({member, *why});
       return "0";
     }
@@ -160,17 +160,19 @@ std::string areas_css(std::span<const std::string> rows) {
 
 std::string em(double v, double k) {
   const int places = k < 1 ? 9 + int(std::ceil(-std::log10(k))) : 9;
-  return decimal(v, places) + "em";
+  char buf[64];
+  std::snprintf(buf, sizeof buf, "%.*fem", places, v);
+  return buf;
 }
 
 std::string factor(double v) { return v == 0 ? "0" : decimal(v, 9); }
 
-std::optional<std::string> uncarried(double v) {
+std::optional<std::string> uncarried(double v, bool length) {
   char text[32];
   std::snprintf(text, sizeof text, "%g", v);
   if (!(std::abs(v) <= double(std::numeric_limits<float>::max())))
     return std::string(text) + " in the request, which is not finite in the layout's single precision";
-  if (v != 0 && float(v) == 0)
+  if (!length && v != 0 && float(v) == 0)
     return std::string(text) + " in the request, which rounds to zero in the layout's single precision";
   return std::nullopt;
 }
@@ -227,8 +229,10 @@ std::string item_css(const Member& m, bool grid, const std::optional<std::array<
         (m.height.present ? out.length("LayoutItem.height", v(m.height) * k)
                           : out.length("measured height", (*size)[1])) +
         "; ";
-  s += "flex-shrink: " + out.number("LayoutItem.shrink", m.shrink);
-  if (!grid) {
+  if (grid) {
+    s += "flex-shrink: 0";  // unread in a grid: the literal the request has always carried
+  } else {
+    s += "flex-shrink: " + out.number("LayoutItem.shrink", m.shrink);
     if (m.grow != 0) s += "; flex-grow: " + out.number("LayoutItem.grow", m.grow);
     if (m.basis.present) s += "; flex-basis: " + out.length("LayoutItem.basis", v(m.basis) * k);
   }
