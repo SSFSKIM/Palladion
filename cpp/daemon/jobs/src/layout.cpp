@@ -63,10 +63,10 @@
 //
 // Texts a width can reach (layout_text.h). A text stays the sized box the typeset stage set
 // unless a member that can give it another width is stated: its own `width`, `grow`, `shrink` or
-// `basis` (grow, shrink and basis only in a flex container, the one that reads them; a grow or
-// shrink of 0 is the default and no trigger), or, on a container above it in its tree, a `width`,
-// a grid's column tracks, or a member that gives that container a width as an item of its parent
-// (its grow, shrink or basis in a flex container). A column's height, a stretch (a grid's
+// `basis` (grow, shrink and basis only in a row, where they size the width: in a column they size
+// the height and a grid does not read them; a grow or shrink of 0 is the default and no trigger),
+// or, on a container above it in its tree, a `width`, a grid's column tracks, or a member that
+// gives that container a width as an item of its parent (its grow, shrink or basis in a row). A column's height, a stretch (a grid's
 // default, a column's `align`) and a grid's count of auto columns are no trigger: none of them
 // can change the width a text is set at, and a package that states none of the new members bakes
 // as it always did. An Equation never wraps and is always a box. Such a text is to be set at
@@ -423,16 +423,16 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<std::optional<layout::Giver>> reached(count);
   for (const Container& root : containers) {
     if (nested(root.node)) continue;
-    reached[root.node] = layout::reach(root, nullptr, false, std::nullopt);
+    reached[root.node] = layout::reach(root, nullptr, nullptr, std::nullopt);
     auto walk = [&](std::uint32_t node, auto& self) -> void {
       const Container& c = containers[std::size_t(container_of[node])];
       for (const std::uint32_t i : flow[node]) {
         if (container_of[i] >= 0) {
-          reached[i] = layout::reach(containers[std::size_t(container_of[i])], &member[i], c.grid, reached[node]);
+          reached[i] = layout::reach(containers[std::size_t(container_of[i])], &member[i], &c, reached[node]);
           self(i, self);
           continue;
         }
-        const layout::TextSetting set = layout::text_setting(i, extent[i], member[i], c.grid, reached[node]);
+        const layout::TextSetting set = layout::text_setting(i, extent[i], member[i], c, reached[node]);
         if (set.setting == layout::Setting::Box) continue;
         at_node(d, pkg, i, layout::unbuilt_setting(i, set));
         ok = false;

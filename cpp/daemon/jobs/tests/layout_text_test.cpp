@@ -29,17 +29,28 @@ namespace {
 
 lc::Input stated(double v) { return lc::Input{true, v, -1}; }
 
+// A row, a column and a grid, as containers an item sits in.
+lc::Container container_of_kind(bool grid, S::FlexDirection direction) {
+  lc::Container c;
+  c.grid = grid;
+  c.direction = direction;
+  return c;
+}
+const lc::Container kRow = container_of_kind(false, S::FlexDirection::Row);
+const lc::Container kColumn = container_of_kind(false, S::FlexDirection::Column);
+const lc::Container kGrid = container_of_kind(true, S::FlexDirection::Row);
+
 std::string member_of(const std::optional<lc::Giver>& g) { return g ? std::string(g->member) : "(none)"; }
 
 TEST(LayoutText, AnItemsOwnMembersThatGiveItAWidth) {
   lc::Member m;
-  EXPECT_FALSE(lc::own_width(4, m, false)) << "the defaults give none";
+  EXPECT_FALSE(lc::own_width(4, m, kRow)) << "the defaults give none";
   m.grow = 0, m.shrink = 0;
-  EXPECT_FALSE(lc::own_width(4, m, false)) << "a grow or shrink of 0 is the default";
-  for (const bool grid : {false, true}) {
+  EXPECT_FALSE(lc::own_width(4, m, kRow)) << "a grow or shrink of 0 is the default";
+  for (const lc::Container& in : {kRow, kColumn, kGrid}) {
     lc::Member w;
     w.width = stated(3);
-    const auto g = lc::own_width(4, w, grid);
+    const auto g = lc::own_width(4, w, in);
     ASSERT_TRUE(g);
     EXPECT_EQ(g->node, 4u);
     EXPECT_STREQ(g->member, "LayoutItem.width");
@@ -48,14 +59,18 @@ TEST(LayoutText, AnItemsOwnMembersThatGiveItAWidth) {
   grow.grow = 1;
   shrink.shrink = 2;
   basis.basis = stated(0);  // a basis of 0 is stated: it sizes the item
-  EXPECT_EQ(member_of(lc::own_width(4, grow, false)), "LayoutItem.grow");
-  EXPECT_EQ(member_of(lc::own_width(4, shrink, false)), "LayoutItem.shrink");
-  EXPECT_EQ(member_of(lc::own_width(4, basis, false)), "LayoutItem.basis");
-  // A grid does not read grow, shrink or basis: they give nothing there.
-  for (const lc::Member& x : {grow, shrink, basis}) EXPECT_FALSE(lc::own_width(4, x, true));
+  EXPECT_EQ(member_of(lc::own_width(4, grow, kRow)), "LayoutItem.grow");
+  EXPECT_EQ(member_of(lc::own_width(4, shrink, kRow)), "LayoutItem.shrink");
+  EXPECT_EQ(member_of(lc::own_width(4, basis, kRow)), "LayoutItem.basis");
+  // In a column grow, shrink and basis size the height, and a grid does not read them: they give
+  // no width there.
+  for (const lc::Member& x : {grow, shrink, basis}) {
+    EXPECT_FALSE(lc::own_width(4, x, kColumn));
+    EXPECT_FALSE(lc::own_width(4, x, kGrid));
+  }
   lc::Member height;
   height.height = stated(2);
-  EXPECT_FALSE(lc::own_width(4, height, false)) << "a height gives no width";
+  EXPECT_FALSE(lc::own_width(4, height, kRow)) << "a height gives no width";
 }
 
 TEST(LayoutText, AContainersMembersThatGiveAWidth) {
@@ -107,28 +122,28 @@ TEST(LayoutText, AWidthReachesDownTheTree) {
   lc::Container root, inner;
   root.node = 1;
   inner.node = 2;
-  EXPECT_FALSE(lc::reach(root, nullptr, false, std::nullopt));
+  EXPECT_FALSE(lc::reach(root, nullptr, nullptr, std::nullopt));
   root.width = stated(5);
-  const auto from_root = lc::reach(root, nullptr, false, std::nullopt);
+  const auto from_root = lc::reach(root, nullptr, nullptr, std::nullopt);
   ASSERT_TRUE(from_root);
   // A nested container under a container a width reaches is reached by it.
   lc::Member plain;
-  const auto inherited = lc::reach(inner, &plain, false, from_root);
+  const auto inherited = lc::reach(inner, &plain, &kRow, from_root);
   ASSERT_TRUE(inherited);
   EXPECT_EQ(inherited->node, 1u);
-  // A nested container given a width by its parent (its grow, shrink or basis in a flex
-  // container) passes it to what is inside it, as a container's width above it would.
+  // A nested container given a width by its parent (its grow, shrink or basis in a row) passes it to what is inside it, as a container's width above it would.
   lc::Member basis;
   basis.basis = stated(3);
-  const auto given = lc::reach(inner, &basis, false, std::nullopt);
+  const auto given = lc::reach(inner, &basis, &kRow, std::nullopt);
   ASSERT_TRUE(given);
   EXPECT_EQ(given->node, 2u);
   EXPECT_STREQ(given->member, "LayoutItem.basis");
-  EXPECT_FALSE(lc::reach(inner, &basis, true, std::nullopt)) << "a grid does not read basis";
+  EXPECT_FALSE(lc::reach(inner, &basis, &kGrid, std::nullopt)) << "a grid does not read basis";
+  EXPECT_FALSE(lc::reach(inner, &basis, &kColumn, std::nullopt)) << "in a column, basis sizes the height";
   // The nearest member is named: the container's own width, then what it is given as an item.
   inner.width = stated(2);
-  EXPECT_EQ(member_of(lc::reach(inner, &basis, false, from_root)), "FlexContainer.width");
-  EXPECT_EQ(lc::reach(inner, &basis, false, from_root)->node, 2u);
+  EXPECT_EQ(member_of(lc::reach(inner, &basis, &kRow, from_root)), "FlexContainer.width");
+  EXPECT_EQ(lc::reach(inner, &basis, &kRow, from_root)->node, 2u);
 }
 
 TEST(LayoutText, TheSettingOfATypesetItem) {
@@ -148,26 +163,28 @@ TEST(LayoutText, TheSettingOfATypesetItem) {
   grow.grow = 1;
 
   auto setting = [](const lc::TextSetting& s) { return s.setting; };
-  EXPECT_EQ(setting(lc::text_setting(5, upright_text, m, false, none)), lc::Setting::Box);
-  const lc::TextSetting by_container = lc::text_setting(5, upright_text, m, false, reached);
+  EXPECT_EQ(setting(lc::text_setting(5, upright_text, m, kRow, none)), lc::Setting::Box);
+  const lc::TextSetting by_container = lc::text_setting(5, upright_text, m, kRow, reached);
   EXPECT_EQ(by_container.setting, lc::Setting::Leaf);
   EXPECT_EQ(member_of(by_container.by), "FlexContainer.width");
-  const lc::TextSetting by_grow = lc::text_setting(5, upright_text, grow, false, none);
+  const lc::TextSetting by_grow = lc::text_setting(5, upright_text, grow, kRow, none);
   EXPECT_EQ(by_grow.setting, lc::Setting::Leaf);
   EXPECT_EQ(by_grow.by->node, 5u);
   EXPECT_EQ(member_of(by_grow.by), "LayoutItem.grow");
-  EXPECT_EQ(setting(lc::text_setting(5, upright_text, grow, true, none)), lc::Setting::Box) << "unread in a grid";
-  EXPECT_EQ(setting(lc::text_setting(5, upright_text, width, true, none)), lc::Setting::Leaf);
+  EXPECT_EQ(setting(lc::text_setting(5, upright_text, grow, kGrid, none)), lc::Setting::Box) << "unread in a grid";
+  EXPECT_EQ(setting(lc::text_setting(5, upright_text, grow, kColumn, none)), lc::Setting::Box) << "the height";
+  EXPECT_EQ(setting(lc::text_setting(5, upright_text, width, kColumn, none)), lc::Setting::Leaf);
+  EXPECT_EQ(setting(lc::text_setting(5, upright_text, width, kGrid, none)), lc::Setting::Leaf);
   // Turned, stretched or mirrored: set alone at a width only where it states one; its grow,
   // shrink, basis and the containers' widths move its box and never its lines.
-  const lc::TextSetting turned = lc::text_setting(5, turned_text, width, false, reached);
+  const lc::TextSetting turned = lc::text_setting(5, turned_text, width, kRow, reached);
   EXPECT_EQ(turned.setting, lc::Setting::StatedWidth);
   EXPECT_EQ(member_of(turned.by), "LayoutItem.width");
-  EXPECT_EQ(setting(lc::text_setting(5, turned_text, grow, false, reached)), lc::Setting::Box);
+  EXPECT_EQ(setting(lc::text_setting(5, turned_text, grow, kRow, reached)), lc::Setting::Box);
   // An equation never wraps, and anything else is no text.
   for (const lc::Member& x : {m, width, grow}) {
-    EXPECT_EQ(setting(lc::text_setting(5, equation, x, false, reached)), lc::Setting::Box);
-    EXPECT_EQ(setting(lc::text_setting(5, path, x, false, reached)), lc::Setting::Box);
+    EXPECT_EQ(setting(lc::text_setting(5, equation, x, kRow, reached)), lc::Setting::Box);
+    EXPECT_EQ(setting(lc::text_setting(5, path, x, kRow, reached)), lc::Setting::Box);
   }
 }
 
@@ -349,7 +366,7 @@ TEST(LayoutText, EveryTextAWidthReachesIsReportedOnce) {
   const std::uint32_t a = jt::text(p, col, kSentence);
   const std::uint32_t eq = jt::equation(p, col, "x^2 + y^2");
   const std::uint32_t b = jt::text(p, col, "Another sentence");
-  item(p, b).grow = 1;
+  item(p, b).width = et::constant({2});
   const std::uint32_t turned = jt::text(p, col, "Turned");
   p.base(turned, S::PropertyId::Angle, et::constant({std::numbers::pi / 2}));
   p.path(col, et::unit_square());
@@ -361,7 +378,7 @@ TEST(LayoutText, EveryTextAWidthReachesIsReportedOnce) {
   EXPECT_EQ(count_of(d, "LAYOUT_UNSUPPORTED"), 3u) << et::messages(d);
   EXPECT_EQ(refusals(d, a).size(), 1u);
   EXPECT_EQ(refusals(d, b).size(), 1u);
-  EXPECT_TRUE(has(refusals(d, b).at(0), "its own LayoutItem.grow")) << "its own member is the nearest";
+  EXPECT_TRUE(has(refusals(d, b).at(0), "its own LayoutItem.width")) << "its own member is the nearest";
   EXPECT_EQ(refusals(d, c).size(), 1u);
   EXPECT_TRUE(refusals(d, eq).empty());
   EXPECT_TRUE(refusals(d, turned).empty());
@@ -406,6 +423,21 @@ TEST(LayoutText, WithoutATriggerATextIsTodaysBox) {
          item(p, t).basis = et::constant({1});
          return t;
        }},
+      {"shrink and basis in a column, which size the height",
+       [](et::Package& p) {
+         const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+         const std::uint32_t t = jt::text(p, col, kSentence);
+         item(p, t).shrink = 1;
+         item(p, t).basis = et::constant({2});
+         return t;
+       }},
+      {"a nested column given a basis in a column",
+       [](et::Package& p) {
+         const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+         const std::uint32_t inner = jt::flex(p, col, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+         item(p, inner).basis = et::constant({3});
+         return jt::text(p, inner, kSentence);
+       }},
       {"a nested row with grow in a grid",
        [](et::Package& p) {
          const std::uint32_t g = jt::grid(p, 0, 1, 0, et::constant({0}), et::constant({0}));
@@ -424,8 +456,52 @@ TEST(LayoutText, WithoutATriggerATextIsTodaysBox) {
     const auto boxes = l->of(text);
     ASSERT_EQ(boxes.size(), 1u) << name;
     EXPECT_NEAR(boxes[0]->max()->x() - boxes[0]->min()->x(), t.width(), 1e-5) << name;
-    EXPECT_NEAR(boxes[0]->max()->y() - boxes[0]->min()->y(), t.height() + t.depth(), 1e-5) << name;
+    if (name.find("basis in a column") == std::string::npos)  // a basis sizes its height there
+      EXPECT_NEAR(boxes[0]->max()->y() - boxes[0]->min()->y(), t.height() + t.depth(), 1e-5) << name;
     EXPECT_DOUBLE_EQ(boxes[0]->baseline(), boxes[0]->origin()->y()) << name;
+  }
+}
+
+// grow sizes an item's main axis, so in a column it gives a text height and no width: a text with
+// grow 1, alone in a column 10 tall aligned to the start, builds, its box the typeset width by the
+// whole height ([-w/2, w/2] x [-5, 5], the column as wide as the text and centred), and its origin
+// (the left end of its first baseline) at the box's top-left corner plus the text's height above
+// that baseline, which is also its baseline. The same text with grow 1 in a row 20 wide is reached
+// by a width, and refused.
+TEST(LayoutText, GrowInAColumnGivesATextHeightAndNoWidth) {
+  {
+    et::Package p;
+    const std::uint32_t col = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start, S::FlexDirection::Column);
+    flex_of(p, col).height = et::constant({10});
+    const std::uint32_t t = jt::text(p, col, kSentence);
+    item(p, t).grow = 1;
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << et::messages(d);
+    const S::TypesetResult& r = *l->typeset(t);
+    const auto boxes = l->of(t);
+    ASSERT_EQ(boxes.size(), 1u);
+    const S::LayoutBox& b = *boxes[0];
+    const double w = r.width();
+    EXPECT_NEAR(b.min()->x(), -w / 2, 1e-5);
+    EXPECT_NEAR(b.max()->x(), w / 2, 1e-5);
+    EXPECT_NEAR(b.min()->y(), -5, 1e-5);
+    EXPECT_NEAR(b.max()->y(), 5, 1e-5);
+    EXPECT_NEAR(b.origin()->x(), -w / 2, 1e-5);
+    EXPECT_NEAR(b.origin()->y(), 5 - r.height(), 1e-5);
+    EXPECT_DOUBLE_EQ(b.baseline(), b.origin()->y());
+  }
+  {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    flex_of(p, row).width = et::constant({20});
+    const std::uint32_t t = jt::text(p, row, kSentence);
+    item(p, t).grow = 1;
+    ir::Diagnostics d;
+    EXPECT_FALSE(build(p, d));
+    const std::vector<std::string> r = refusals(d, t);
+    ASSERT_EQ(r.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(r[0], "a width reaches this text through its own LayoutItem.grow,")) << r[0];
   }
 }
 

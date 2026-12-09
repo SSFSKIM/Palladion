@@ -2,11 +2,12 @@
 // rule is stated in layout.cpp's header comment, "Texts a width can reach").
 //
 // A text stays the sized box the typeset stage set unless a member that can give it another
-// width is stated: its own `width`, `grow`, `shrink` or `basis` (the last three only where its
-// container reads them, a flex container), or, on a container above it in its tree, a `width`,
-// a grid's column tracks, or a member that gives that container a width as an item of its own
-// parent. Nothing else is a trigger: a column's height, a stretch (a grid's default included) and
-// a grid's count of auto columns cannot change the width a text is set at, and today's packages,
+// width is stated: its own `width`, `grow`, `shrink` or `basis` (the last three only in a row,
+// where they size the width; in a column they size the height, and a grid does not read them),
+// or, on a container above it in its tree, a `width`, a grid's column tracks, or a member that
+// gives that container a width as an item of its own parent (its grow, shrink or basis in a row).
+// Nothing else is a trigger: a column's height, a stretch (a grid's default included) and a
+// grid's count of auto columns cannot change the width a text is set at, and today's packages,
 // which state none of the new members, bake as they did.
 #pragma once
 #include <cstdint>
@@ -37,10 +38,10 @@ struct TextSetting {
   std::optional<Giver> by;  // what gives it its width, for a Leaf or a StatedWidth
 };
 
-/// The member of item `node` (members `m`, in a grid when `grid`) that can give it another width:
-/// its `width`; in a flex container also a nonzero `grow` or `shrink`, or a `basis`. A grid does
-/// not read grow, shrink or basis, so they give nothing there.
-std::optional<Giver> own_width(std::uint32_t node, const Member& m, bool grid);
+/// The member of item `node` (members `m`) in container `in` that can give it another width: its
+/// `width`; in a row also a nonzero `grow` or `shrink`, or a `basis`, which size its width there.
+/// In a column they size its height, and a grid does not read them: they give nothing there.
+std::optional<Giver> own_width(std::uint32_t node, const Member& m, const Container& in);
 
 /// The member of container `c` that gives what is inside it a width: its `width`, else a grid's
 /// stated column tracks (whatever they are). A height, an alignment and a grid's `columns` count
@@ -48,17 +49,16 @@ std::optional<Giver> own_width(std::uint32_t node, const Member& m, bool grid);
 std::optional<Giver> container_width(const Container& c);
 
 /// What gives the items of container `c` a width: its own member (container_width); else, where
-/// `c` is an item in another container's flow (`as_item`, that container a grid when
-/// `parent_grid`), a member of it as an item (own_width); else what reaches that container
-/// (`parent`). Nothing for a root container that states none.
-std::optional<Giver> reach(const Container& c, const Member* as_item, bool parent_grid,
+/// `c` is an item in the flow of container `in` with members `as_item`, a member of it as an item
+/// (own_width); else what reaches `in` (`parent`). Nothing for a root container (`in` and
+/// `as_item` null) that states none.
+std::optional<Giver> reach(const Container& c, const Member* as_item, const Container* in,
                            const std::optional<Giver>& parent);
 
-/// How item `node` (extent `e`, members `m`, in a grid when `grid`) is set, in a container that
-/// `reached` reaches. An upright Text (its own positive uniform scale, so it has a baseline) is
+/// How item `node` (extent `e`, members `m`) is set in container `in`, which `reached` reaches. An upright Text (its own positive uniform scale, so it has a baseline) is
 /// a leaf where its own member or `reached` gives it a width; any other Text is set at its stated
 /// `width` where it states one; everything else, every Equation included, is a box.
-TextSetting text_setting(std::uint32_t node, const Extent& e, const Member& m, bool grid,
+TextSetting text_setting(std::uint32_t node, const Extent& e, const Member& m, const Container& in,
                          const std::optional<Giver>& reached);
 
 /// Why text item `node`, whose setting `s` is not a Box, is refused while setting a text at a
