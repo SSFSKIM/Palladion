@@ -74,3 +74,26 @@ def test_the_golden_holds_the_bowed_cubic_where_the_two_point_sets_differ() -> N
     n = len(case["results"]) // 3
     alone, in_vgroup, in_group = (decode(case["results"][i * n]) for i in range(3))  # each get_center
     assert np.array_equal(alone, in_vgroup) and not np.allclose(in_vgroup, in_group)
+
+
+def test_the_program_decoder_reads_keywords_by_value_and_tagged_values_by_tag():
+    """A keyword dict is names (one whose only key is `color` is the keyword); a tagged
+    point, array or list reads as tagged; an untagged list keeps its older reading."""
+
+    class Classes:
+        @staticmethod
+        def Probe(*args, **kwargs):
+            return (args, kwargs)
+
+    seen = []
+    objs = PROGRAMS.run([["new", "m", "Probe", {"color": "#FC6255"}]], Classes, str, lambda s, v: None)
+    assert objs["m"] == ((), {"color": "#FC6255"})
+    objs = PROGRAMS.run([["new", "n", "Probe", {"list": [0.5, 1.0, 1.5]}, {"point": [1, 2, 0]},
+                          {"color": "#FFFFFF"}, {}]], Classes, lambda h: ("colour", h), seen.append)
+    radii, p, c = objs["n"][0]
+    assert radii == [0.5, 1.0, 1.5] and isinstance(p, np.ndarray) and p.tolist() == [1, 2, 0]
+    assert c == ("colour", "#FFFFFF") and objs["n"][1] == {}
+    objs = PROGRAMS.run([["new", "k", "Probe", [1, 2, 0], {"array": [[0, 0, 0], [1, 1, 0]]}, {}]], Classes, str,
+                        seen.append)
+    p, a = objs["k"][0]
+    assert p.shape == (3,) and a.shape == (2, 3)

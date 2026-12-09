@@ -307,6 +307,7 @@ struct GpuResolve::Impl {
     ComputePassDesc cd{declared, "tier0.resolve"};
     cd.raceFreeBuffers = std::span<Buffer* const>(race_free, entity ? 2 : 1);
     ComputePass* pass = enc.beginComputePass(cd);
+    if (!pass) throw std::runtime_error("tier0: the device refused the resolve pass");
     for (uint32_t i = 0; i < n; ++i) {
       const StripBuffer& sb = *steps[i];
       const bool ent = entity && i == 0;

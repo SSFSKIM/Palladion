@@ -21,7 +21,10 @@
 // Time (FD6, binding). Absolute time enters only through an explicit Time leaf. A
 // clip is evaluated at clip-local time, t - t_start in integer Flicks, converted to
 // seconds or to progress only after the subtraction; a bake is sampled at
-// domain-local Flicks. Every frame is a whole number of Flicks (the build refuses
+// domain-local Flicks. A ProgressClip's Param n+1 (n the property's components) is
+// that elapsed time, (t - start) Flicks / 705,600,000 seconds, at each shutter step's
+// own t; its end value takes it at the clip's length in seconds; and an expression
+// reading it is time-varying, never static (C3 AD13). Every frame is a whole number of Flicks (the build refuses
 // any other rate), so a beat shifted by whole frames sees the same clip-local times
 // and keeps its keys.
 //
@@ -30,10 +33,30 @@
 // the latest absolute clip that ended at or before t (by end, then start), else the
 // base value. Each additive clip adds its value while it runs and its end value
 // after it ends (an additive shift stays shifted), and nothing before it starts. A
+// released clip (Clip.release) holds nothing: from its end, on either layer, the
+// property is what it would be without it. A
 // clip's end value is the one the build used (bake.h): a Tween's from + (to - from) *
 // rate(1) with its values read at the end's time, an ExprClip at its clip-local
-// length, a Spring's bake at its length; a from_current() Tween starts from its
-// predecessor's end value, or from the base value at its own start.
+// length, a ProgressClip at progress 1 with the captures it took at its start
+// (captures.h) and its elapsed parameter at the clip's length in seconds, a Spring's
+// bake at its length; a from_current() Tween and a
+// ProgressClip start from their predecessor's end value, or from the base value at
+// their own start.
+//
+// An instant t has three states, in Manim's order (C3 AD7, captures.h). S1, the left
+// limit: every clip that ends at t at its end value (a released clip is already
+// absent there: the hold or base under it shows), and every clip that starts at t
+// left out, zero-length steps included. S2, the steps applied: S1 with the
+// zero-length steps at t applied, in the order of what they read. S3, what a frame
+// shows: S2 with the clips of positive length that start at t active. A clip left
+// out leaves an absolute property at its current value and adds nothing on the
+// additive layer. evaluate(t) is S3; evaluate_in(t, LeftLimit) is S1 and
+// evaluate_in(t, StepsApplied) is S2. An end value takes its live reads in S1 of its
+// end instant and is then held, so a clip is continuous from the left at its end;
+// the frame there shows it with whatever starts there. A clip's start, its current
+// value and its captures read S2 of its start instant; a zero-length step reads its
+// live reads in S2, with the steps it reads applied. The reading clip is always left
+// out.
 //
 // The local transform is T * R * Rz(angle) * S (package.fbs PropertyId), the world
 // transform parent world * local. Opacity multiplies down the tree; a Visible of 0
@@ -126,6 +149,10 @@ struct EvaluatedScene {
   std::vector<char> has_read;
 };
 
+/// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
+/// paragraph above).
+enum class InstantState { LeftLimit, StepsApplied };
+
 class SceneEvaluator {
  public:
   /// Prepares a built package: verifies it in full unless `package.verified` says
@@ -146,8 +173,22 @@ class SceneEvaluator {
   std::int64_t duration() const;
   std::span<const double> inputs() const;
 
-  /// The scene at `flicks`.
+  /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
   EvaluatedScene evaluate(std::int64_t flicks) const;
+
+  /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
+  /// instant before what starts there is active (the track-semantics paragraph
+  /// above), for every node at once, no reading clip left out. Pure and thread-safe,
+  /// as evaluate is, on the evaluator's own runtime inputs.
+  ///
+  /// A package may hold two writers of a property that neither comes before,
+  /// zero-length steps at one instant, where no frame and no reader the build knows
+  /// shows their hold; this state may. Each property whose value here is such a
+  /// hold is added to `diagnostics` as AMBIGUOUS_PREDECESSOR, naming the node (its
+  /// id, and its index in the message) and both clips; its value is then one of the
+  /// two. Nothing is added for a property this state does not hold that way. The
+  /// caller refuses what depends on a property reported.
+  EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

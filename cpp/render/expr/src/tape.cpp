@@ -247,7 +247,8 @@ std::string tape_undefined_read(std::span<const std::uint32_t> tape) {
         writes = false;
         break;
       default:
-        if (op < 4 || op > 34) return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
+        if ((op < 4 || op > 34) && op != static_cast<std::uint32_t>(ExprOp::Mod))
+          return "an unknown op " + std::to_string(op) + " at instruction " + std::to_string(pc);
         reads = eval::op_row(static_cast<eval::ExprOp>(op)).arity;
     }
     for (std::uint32_t k = 0; k < reads; ++k)

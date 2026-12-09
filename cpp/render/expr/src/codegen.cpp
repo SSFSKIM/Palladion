@@ -99,6 +99,21 @@ struct Walker {
     return T.sel(T.bin(Bin::Or, T.un(Un::IsNan, x), T.bin(Bin::FEq, x, zero())), x, T.call(ExprOp::Tanh, c));
   }
 
+  /// a mod b with the operation table's sign rule (the interpreter's modValue is the
+  /// same): the quotient's floor, the remainder from it, b added where the remainder's
+  /// sign is not b's, a zero given b's sign. `k`: the quotient of the side taken.
+  V mod_value(V a, V b, V& k) {
+    const V q = T.call(ExprOp::Floor, T.bin(Bin::FDiv, a, b));
+    const V nan = T.flit(std::nanf(""));
+    const V p = T.sel(T.un(Un::IsInf, b), T.sel(T.un(Un::IsInf, a), nan, a), T.bin(Bin::FSub, a, T.bin(Bin::FMul, b, q)));
+    const V p_neg = T.bin(Bin::FLt, p, zero());
+    const V signs_differ = T.sel(T.bin(Bin::FLt, b, zero()), T.un(Un::Not, p_neg), p_neg);
+    const V step = T.bin(Bin::And, T.un(Un::Not, T.bin(Bin::FEq, p, zero())), signs_differ);
+    k = T.sel(step, T.bin(Bin::FSub, q, T.flit(1.0f)), q);
+    const V r = T.sel(step, T.bin(Bin::FAdd, p, b), p);
+    return T.sel(T.bin(Bin::FEq, r, zero()), T.sel(T.un(Un::SignBit, b), T.un(Un::FNeg, zero()), zero()), r);
+  }
+
   const Dual& get(std::uint32_t s, std::uint32_t node) { return val[L.home(s, node)][node]; }
 
   /// Operand `k` of `consumer` (lowering.h's numbering), read in scope `s`: a constant is
@@ -219,6 +234,11 @@ struct Walker {
         } break;
         case ExprOp::Floor:
         case ExprOp::Ceil: r.v = T.call(n.op, A->v); break;
+        case ExprOp::Mod: {
+          V k;
+          r.v = mod_value(A->v, B->v, k);
+          for (std::uint32_t t = 0; t < L.params; ++t) r.t[t] = tsub(A->t[t], tmul(k, B->t[t]));
+        } break;
         case ExprOp::Min:
         case ExprOp::Max: {
           const V eq = T.bin(Bin::FEq, A->v, B->v);

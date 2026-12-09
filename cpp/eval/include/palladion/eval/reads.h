@@ -64,6 +64,15 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePac
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);
 
+/// The binding time of a ProgressClip's value over its span, for the static path
+/// (K1.e): Time when its expression (`outputs`, on a property of `components`)
+/// reads Time, a live read that `facts` (facts_through_reads') mark time-varying,
+/// or a parameter that runs with the clip: its progress (Param 0) or its elapsed
+/// seconds (Param components + 1, C3 AD13). Its current value and its captured
+/// reads are fixed over it, however the node they read moves.
+bool progress_clip_varies(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> facts,
+                          std::span<const std::uint32_t> outputs, std::uint32_t components);
+
 /// A step of evaluation at an instant (the header).
 struct EvalStep {
   enum class Kind : std::uint8_t { Property, Transform, Paint, Geometry };
@@ -79,12 +88,48 @@ struct ReadGraph {
   std::vector<EvalStep> order;
   /// Per node, the nodes its live reads read (sorted, unique): what reads what.
   std::vector<std::vector<std::uint32_t>> reads_nodes;
+  /// What each step of `order` waits for, and what each read (Composition.reads,
+  /// captured ones included) waits for, as positions in `order`; and each step's
+  /// position by step_index. Empty when the package has neither reads nor a
+  /// Geometry track (nothing then runs part of a scene: captures.h).
+  std::vector<std::vector<std::uint32_t>> waits;
+  std::vector<std::vector<std::uint32_t>> read_steps;
+  std::vector<std::uint32_t> position;
 };
+
+/// A step's index in node-major order: per node, its properties by id, then its
+/// transform, paint and geometry (`property` counts for Kind::Property only).
+std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, schema::PropertyId property = {});
 
 /// The order of a package whose expressions validated: EXPR_READ_CYCLE (naming the
 /// nodes of one cycle) when the live reads make one, and nothing then.
 std::optional<ReadGraph> read_graph(const schema::ScenePackage& package, const Graph& graph,
                                     ir::Diagnostics& diagnostics);
+
+/// The nodes whose evaluated state can change a node's points, style or transform,
+/// prepared once per package. From a node: its ancestors, and every node a read in
+/// its own or its ancestors' values targets (base values, every clip on its tracks,
+/// its geometry's expressions; captured reads included), a box read reaching its
+/// target's whole subtree; and so on from each node reached, transitively.
+class NodeReach {
+ public:
+  /// The package's reach, its expressions and reads checked as the build's
+  /// validation does (facts_through_reads: read entries, Read leaves and parent
+  /// order; PACKAGE_INVALID) and its live reads free of a cycle between evaluation
+  /// steps (read_graph: EXPR_READ_CYCLE); nothing, with the diagnostics, otherwise.
+  /// A loop of nodes is no error (a capture looks only backwards, and a node may
+  /// read itself).
+  static std::optional<NodeReach> of(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+  /// What `node` reaches: sorted, unique, without `node`. Costs what it visits: a
+  /// package without reads follows the parent chain. PACKAGE_INVALID, and nothing,
+  /// for a node past the package's node count.
+  std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
+
+ private:
+  std::vector<std::int32_t> parent_;
+  std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target; empty without reads
+};
 
 /// A node's path geometry in local units, for box reads: verbs and x, y per point.
 struct LocalPath {

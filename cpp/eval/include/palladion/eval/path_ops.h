@@ -1,29 +1,47 @@
-// Trim, dash and warp applied to a node's realized control points (C3 V2, AD8).
-// Owner: C3's V2. Stubs that refuse until V2 fills them.
+// Trim, dash and warp applied to a node's realized control points (C3 V2, composite AD8).
+// Owner: C3's V2. The order on a path: its source's points, then warps; the dash pattern is laid
+// along the whole path, and the trim cuts what it leaves (cpp/curve trim.h, dash.h).
 #pragma once
 #include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
+#include "palladion/curve/dash.h"
 #include "palladion/eval/scene.h"
 
 namespace palladion::eval {
 
-/// The validation stage: refuses each trim, dash and warp member not evaluated yet.
+/// The validation stage: a dash pattern's numbers, and the members not evaluated yet (warps).
 bool check_path_ops(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-/// What a Path2D declares of trim and dash, read once.
+/// What a Path2D and its node declare of trim and dash, read once.
 struct PathOpsPrep {
+  /// False when the path is drawn as its source: no dash, and TrimStart and TrimEnd neither
+  /// set nor tracked (`tracked` covers TrimStart, TrimEnd and DashOffset).
   bool any = false;
+  curve::TrimMode mode = curve::TrimMode::Proportion;
+  bool dash = false;
+  bool manim = true;  // Manim's DashedVMobject, else the general pattern
+  curve::ManimDash manim_dash;
+  std::vector<double> pattern;
+  /// The last path drawn, kept for a source and values that repeat (a static or held trim).
+  struct Cache;
+  std::shared_ptr<Cache> cache;
 };
-/// `tracked`: TrimStart, TrimEnd or DashOffset has a track on `node`.
 bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
 /// The path to draw, from `source` (local units, verbs kept) and `node`'s TrimStart,
-/// TrimEnd and DashOffset; empty verbs draw nothing.
-std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops, const EvaluatedPath& source,
+/// TrimEnd and DashOffset; empty verbs draw nothing, and an empty range (reversed or NaN) or a
+/// Manim dash of count 0 is complete whatever the source. A Manim count above 2^20 is refused at build; a general pattern
+/// that would make more than 2^20 dashes on the frame's path gives a path marked incomplete,
+/// which no snapshot draws.
+/// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
+/// recognizes it by identity on the next step.
+std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
+                                                    const std::shared_ptr<const EvaluatedPath>& source,
                                                     const EvaluatedNode& node);
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);

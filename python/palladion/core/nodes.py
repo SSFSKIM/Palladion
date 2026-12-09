@@ -13,6 +13,7 @@ Python callable is never stored: trace it into an Expr, or sample it at build ti
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -158,6 +159,25 @@ READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.Wo
                  "anchor_box": fb.ReadChannel.AnchorBox, "points_box": fb.ReadChannel.PointsBox}
 
 
+def _takes_one_more(fn: Callable, n: int) -> bool:
+    """Whether `fn` is called with n + 1 positional arguments rather than n: only
+    when n do not bind its signature and n + 1 do. A function that n bind (a default
+    argument after them, *args) keeps the n it was given before."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+
+    def binds(k: int) -> bool:
+        try:
+            sig.bind(*range(k))
+            return True
+        except TypeError:
+            return False
+
+    return not binds(n) and binds(n + 1)
+
+
 @dataclass(eq=False)
 class Clip:
     prop: Prop
@@ -170,7 +190,24 @@ class Clip:
     spring: tuple = ()
     smooth_handles: bool = False  # warp
     additive: bool = False
+    release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
+
+
+def _copied_value(v):
+    """`v` with its containers and arrays new, nested ones included; anything else
+    (an Expr, a number, a frozen style, a node it names) shared."""
+    if isinstance(v, np.ndarray):
+        return v.copy()
+    if isinstance(v, list):
+        return [_copied_value(x) for x in v]
+    if isinstance(v, dict):
+        return {k: _copied_value(x) for k, x in v.items()}
+    if isinstance(v, set):
+        return set(v)
+    if isinstance(v, tuple) and type(v) is tuple:
+        return tuple(_copied_value(x) for x in v)
+    return v
 
 
 class Node:
@@ -205,6 +242,38 @@ class Node:
         self._clips: list[Clip] = []
         self.add(*children)
 
+    def copy(self) -> Node:
+        """A new, detached node of the same class (Manim's `mob.copy()`): every authored
+        property base and what the node owns (path verbs and points, a typeset request, a
+        mesh) copied, containers and arrays new and Exprs shared; its children copied the
+        same way, in order. A copy is a new entity: it has no key (every node of it has
+        `key=None`), no parent and no clips, and its site is where `copy()` was called.
+        Nodes it only names (a Morph's source and target) are shared, not copied, and a
+        base that reads another node still reads that node.
+
+        Identity (FD5): with no key, each node of the copy takes its `NodeId` where it is
+        attached, from its parent's id, its `type_name` (kept from the original) and its
+        ordinal among unkeyed siblings of that type, like any unkeyed node; key it (or
+        its subtree's roots) when it must keep its identity across edits. A copy
+        registers nothing with a scene: it enters a package only once added, so a
+        `compiling()` block that raises detaches it with whatever else the block attached,
+        and a scene that copies nothing emits what it did before."""
+        site = call_site()
+        stack, out = [(self, None)], None
+        while stack:  # iterative: a deep tree copies without a frame per level
+            n, parent = stack.pop()
+            c = object.__new__(type(n))
+            for k, v in vars(n).items():
+                if k not in ("parent", "children", "_clips"):
+                    setattr(c, k, _copied_value(v))
+            c.key, c.site, c.parent, c.children, c._clips = None, site, parent, [], []
+            if parent is None:
+                out = c
+            else:
+                parent.children.append(c)
+            stack.extend((ch, c) for ch in reversed(n.children))
+        return out
+
     def add(self, *children: Node) -> Node:
         """Appends children (in paint order); returns self."""
         for c in children:
@@ -228,14 +297,21 @@ class Node:
         return p
 
     def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
-              additive: bool = False, site=None) -> Clip:
+              additive: bool = False, release: bool = False, site=None) -> Clip:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
         absolute tween starts by default from the current value (`FROM_CURRENT`: the
         end value of the latest clip before it, resolved at build); an additive one
         tweens an offset, from the neutral offset by default (zero; the identity for
         rotation, whose additive offsets compose onto the value beneath). `rate` maps
         progress in [0, 1] to progress, and is traced (a Python function of one Expr),
-        never stored."""
+        never stored.
+
+        `release=True`, on this method and every clip method: the clip holds nothing.
+        From its end the property is what it would be without it (an earlier clip's
+        hold or the base value, an expression among them; on the additive layer,
+        nothing added), and no later clip starts from it. Manim's suspended updaters
+        are an absolute clip with `release`: the expression resumes at its end. A
+        released clip that solves to zero length is refused at build."""
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
         if start is None:
@@ -244,17 +320,18 @@ class Node:
             raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
         rate_expr = None if rate is None else trace(rate)[0]
         clip = Clip(p, during, "tween", coerce(start, p.components, what), coerce(to, p.components, what),
-                    rate=rate_expr, additive=additive, site=site_of(site))
+                    rate=rate_expr, additive=additive, release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
-    def follow(self, prop: str, fn: Callable, *, during, additive: bool = False, site=None) -> Clip:
+    def follow(self, prop: str, fn: Callable, *, during, additive: bool = False, release: bool = False,
+               site=None) -> Clip:
         """Drives `prop` over `during` by `fn(t)`, t being clip-local seconds, traced."""
         p = self._prop(prop)
         out = trace(fn)
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
-        clip = Clip(p, during, "expr", expr=out, additive=additive, site=site_of(site))
+        clip = Clip(p, during, "expr", expr=out, additive=additive, release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
@@ -291,26 +368,30 @@ class Node:
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured)))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
-    def progress(self, prop: str, fn: Callable, *, during, site=None) -> Clip:
-        """Drives `prop` over `during` by `fn(p, *current)`: p the clip's linear
-        progress in [0, 1], `current` the components of the property's current value
-        on the absolute layer (what FROM_CURRENT gives). Reads in it marked
-        captured are taken at the clip's start. Traced, never stored."""
+    def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:
+        """Drives `prop` over `during` by `fn(p, *current)`, or `fn(p, *current,
+        elapsed)` when fn cannot be called without it: p the clip's linear progress in
+        [0, 1], `current` the components of the property's current value on the
+        absolute layer (what FROM_CURRENT gives), `elapsed` the seconds since the
+        clip's start (C3 AD13: `current + elapsed` is Manim's `increment_value(dt)`).
+        Reads in it marked captured are taken at the clip's start. Traced, never
+        stored."""
         p = self._prop(prop)
-        out = trace(fn, 1 + p.components)
+        out = trace(fn, 1 + p.components + (1 if _takes_one_more(fn, 1 + p.components) else 0))
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
-        clip = Clip(p, during, "progress", expr=out, site=site_of(site))
+        clip = Clip(p, during, "progress", expr=out, release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
     def spring(self, prop: str, *, target, during, stiffness: float, damping: float, mass: float = 1.0,
-               site=None) -> Clip:
+               release: bool = False, site=None) -> Clip:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
         baked at build. `target` may vary with time, never with a runtime input."""
         p = self._prop(prop)
         clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
-                    spring=(float(stiffness), float(damping), float(mass)), site=site_of(site))
+                    spring=(float(stiffness), float(damping), float(mass)), release=bool(release),
+                    site=site_of(site))
         self._clips.append(clip)
         return clip
 
@@ -327,7 +408,8 @@ class _Shape(Node):
     stroke_width = Prop(P.StrokeWidth, 1)
     geometry = Prop(P.Geometry, 0)
 
-    def warp(self, fn: Callable, *, during, smooth_handles: bool = False, site=None) -> Clip:
+    def warp(self, fn: Callable, *, during, smooth_handles: bool = False, release: bool = False,
+             site=None) -> Clip:
         """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
         clip's linear progress, (x, y) the point captured at the clip's start in the
         coordinates of the node's embedding (C3 AD8). Traced, never stored."""
@@ -335,7 +417,7 @@ class _Shape(Node):
         if len(out) != 2:
             raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
         clip = Clip(type(self).geometry, during, "warp", expr=out, smooth_handles=bool(smooth_handles),
-                    site=site_of(site))
+                    release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
@@ -356,6 +438,11 @@ class Dash:
     ratio: float = 0.5
     equal_lengths: bool = True
     pattern: tuple[float, ...] = ()
+
+    def __post_init__(self):
+        # Held as a tuple, so a Dash is immutable whatever sequence was given and a
+        # copied node (Node.copy) can share it.
+        object.__setattr__(self, "pattern", tuple(float(x) for x in self.pattern))
 
 
 class _Path2D(_Shape):
