@@ -30,8 +30,10 @@ from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
+from . import dashed_reveal
 from ._base import ManimAnimation
 from ._direct import placed
+from .dashed_reveal import is_dashed
 from .reveal import drawn_members, refuse_typeset_items
 
 
@@ -62,14 +64,15 @@ def _revealed(m, start, end, what: str) -> list:
     """`m._reveal(start, end)`, refused for a dashed path: Manim reveals a
     `DashedVMobject` dash after dash (its dashes are its members), and here its dashes
     are one path node's pattern laid along the whole path, which the trim cuts, gaps
-    included (the execution file's open decision on `Create` of a dashed shape)."""
-    node = m.node
-    if getattr(node, "dash", None) is not None:
+    included. `Create` draws one dash after another (`dashed_reveal.py`); the other
+    reveals (`DrawBorderThenFill`, `Write`, `ShowPassingFlash`) draw or style several
+    dashes at once, each its own way, which one path's trim and paint cannot hold."""
+    if is_dashed(m):
         raise NotImplementedError(
-            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, and here its dashes are one path's "
-            "pattern, which a reveal trims along the whole path, the gaps taking their share of the time. Until a "
-            "reveal by dash exists, reveal a VGroup of the dashes as separate paths (each a path of its own), or "
-            "fade the dashed shape in")
+            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, several at once each its own way, "
+            "and here its dashes are one path's pattern, with one visible range and one paint. Create it (Create "
+            "draws the dashes one after another), reveal a VGroup of the dashes as separate paths (each a path of "
+            "its own), or fade the dashed shape in")
     return m._reveal(start, end)
 
 
@@ -93,18 +96,37 @@ class ShowPartial(_Prepared):
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
         raise NotImplementedError
 
+    _by_dash = False  # whether a dashed path is drawn dash after dash (Create), else refused
+
     def _set_up(self) -> list:
         members = drawn_members(self.mobjects[0])
-        n = len(members)
         lo, hi = self._bounds(0.0)
         start = None if lo is None else (lambda a: self._bounds(a)[0])
         end = None if hi is None else (lambda a: self._bounds(a)[1])
         what = type(self).__name__
-        return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+        if not (self._by_dash and any(is_dashed(m) for m in members)):
+            n = len(members)
+            return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+        # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
+        # each with its own slot in the lag; the shape itself has no points there.
+        plans = [dashed_reveal.plan(m, what) if is_dashed(m) else None for m in members]
+        total = sum(1 if p is None else len(p[0]) for p in plans)
+        out, k = [], 0
+        for m, p in zip(members, plans, strict=True):
+            if p is None:
+                out.append((_member(k, total), _revealed(m, start, end, what)))
+                k += 1
+            elif p[0]:
+                spans, offset, equal = p
+                out.append((dashed_reveal._ByDash(m, spans, k, total, offset, equal, what),
+                            m._reveal(None, lambda e: e)))
+                k += len(spans)
+        return out
 
     def _check(self, compiler) -> None:
         super()._check(compiler)
         _check_whole(self, compiler)
+        _check_dashes(self, compiler)
 
 
 def _check_whole(anim, compiler) -> None:
@@ -147,9 +169,49 @@ def _check_whole(anim, compiler) -> None:
                     "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
 
 
+def _check_dashes(anim, compiler) -> None:
+    """Refuses a dashed path drawn dash after dash whose dashes may not be where the
+    hand-over placed them when the reveal plays: another animation beside it, or before it
+    to a value other than the one placed by, changes its dash offset; or one changes its
+    points (a warp) where its dashes are laid by equal lengths, which a change of shape
+    moves. The engine lays the dashes at each instant; the reveal is laid on Manim's, which
+    Manim placed when the shape was made."""
+    what = type(anim).__name__
+    for f, _ in anim._ready():
+        if not isinstance(f, dashed_reveal._ByDash):
+            continue
+        node, why = f.node, None
+        for prop in ("dash_offset", "geometry"):
+            if prop == "geometry" and not f.equal_lengths:
+                continue  # dashes by proportion of curves stay where they are on any shape
+            for w in compiler.writers(node, prop):
+                if w is anim:
+                    continue
+                if not compiler.before(w, anim) and not compiler.before(anim, w):
+                    why = f"{type(w).__name__} changes its {prop} beside it"
+                elif compiler.before(w, anim):
+                    held = compiler.held(node, prop, at=anim) if prop == "dash_offset" else None
+                    if held is not None and held[0] == f.offset:
+                        continue
+                    why = f"{type(w).__name__} changes its {prop} before it"
+                if why:
+                    break
+            if why:
+                break
+        if why:
+            raise NotImplementedError(
+                f"{what} at {anim.site[0]}:{anim.site[1]} draws {node.type_name} {node.key or ''}".rstrip()
+                + f" dash after dash, and {why}: the reveal is laid on the dashes where they are when the scene is "
+                "written, and Manim's stay where they were made. Change the dash offset or the shape after the "
+                "Create, or Create a shape made as it will be drawn")
+
+
 class Create(ShowPartial):
     """Draws `mobject` from the start of each of its paths to the end, one member after
-    another (`lag_ratio` 1), and puts it on screen."""
+    another (`lag_ratio` 1), and puts it on screen. A dashed path is drawn dash after
+    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`)."""
+
+    _by_dash = True
 
     def __init__(self, mobject, lag_ratio: float = 1.0, introducer: bool = True, *, run_time=1.0, rate_func=smooth,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
