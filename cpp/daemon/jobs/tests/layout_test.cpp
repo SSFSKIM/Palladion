@@ -5,55 +5,22 @@
 #include <cmath>
 #include <memory>
 
-#include "palladion/daemon/jobs/build.h"
+#include "layout_fixtures.h"
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/eval/resources.h"
 #include "palladion/eval/scene.h"
-#include "palladion/ir/container.h"
-#include "scene_build.h"
 
 namespace jobs = palladion::daemon::jobs;
 namespace et = palladion::eval::test;
 namespace ev = palladion::eval;
 namespace ir = palladion::ir;
+namespace jt = palladion::daemon::jobs::test;
 namespace S = palladion::schema;
 
 namespace {
 
-std::uint32_t flex(et::Package& p, std::uint32_t parent, S::ValueUnion gap, S::FlexAlign align = S::FlexAlign::Center,
-                   S::FlexDirection direction = S::FlexDirection::Row) {
-  S::FlexContainerT f;
-  f.direction = direction;
-  f.align = align;
-  f.gap = std::move(gap);
-  f.padding = et::constant({0});
-  S::NodeKindUnion k;
-  k.Set(std::move(f));
-  return p.add(std::move(k), parent, "Flex");
-}
-
-struct Laid {
-  std::unique_ptr<ir::Container> c;
-  std::vector<std::uint8_t> file;
-  const S::Baked& baked() const { return *c->package()->baked(); }
-  std::vector<const S::LayoutBox*> of(std::uint32_t node) const {
-    std::vector<const S::LayoutBox*> out;
-    for (const S::LayoutBox* b : *baked().layout())
-      if (b->node() == node) out.push_back(b);
-    return out;
-  }
-};
-
-std::optional<Laid> build(et::Package& p, ir::Diagnostics& d) {
-  auto built = jobs::build_package(p.wire(), d);
-  if (!built) return std::nullopt;
-  Laid l;
-  l.file = std::move(built->file);
-  auto c = ir::parse_container(l.file, ir::Verify::Full, d);
-  if (!c) return std::nullopt;
-  l.c = std::make_unique<ir::Container>(std::move(*c));
-  return l;
-}
+using jt::build;
+using jt::flex;
 
 // Two 2x2 squares in a centred row with a gap of 0.5: the row is 4.5 wide, centred on the
 // container's origin, so the squares' boxes are [-2.25, -0.25] and [0.25, 2.25], and a
@@ -218,22 +185,28 @@ TEST(LayoutStage, ARootWhoseInputsHoldStillIsSolvedOnce) {
   EXPECT_NEAR(l->of(e)[0]->origin()->x() - l->of(c)[0]->origin()->x(), 2.5, 1e-5);
 }
 
-TEST(LayoutStage, RefusesBaselineAlignmentAndUnsupportedItems) {
+// What is not an item is refused naming the node: a camera in a row, and a Group whose subtree
+// holds a container (whose size is the layout's to solve, so it cannot be inside a group's box).
+TEST(LayoutStage, RefusesWhatIsNotAnItem) {
   et::Package p;
   const std::uint32_t row = flex(p, 0, et::constant({0}), S::FlexAlign::Baseline);
   p.path(row, et::unit_square());
+  const std::uint32_t cam = p.camera(row);
   const std::uint32_t g = p.group(row);
   p.pkg->composition->nodes[g]->provenance = et::at_line(77);
+  const std::uint32_t inner = flex(p, g, et::constant({0}));
+  p.path(inner, et::unit_square());
   p.t().root = p.seq({p.frames(1)});
   ir::Diagnostics d;
   EXPECT_FALSE(build(p, d));
   ASSERT_TRUE(d.contains("LAYOUT_UNSUPPORTED")) << et::messages(d);
-  bool baseline = false, group = false;
+  bool camera = false, group = false;
   for (const ir::Diagnostic& x : d.items()) {
-    baseline |= x.message.find("baseline") != std::string::npos && x.message.find("Flex") == 0;
-    group |= x.message.find("Group") == 0 && x.line == 77;
+    camera |= x.message.find("Camera (node " + std::to_string(cam) + ")") == 0;
+    group |= x.message.find("Group") == 0 && x.line == 77 &&
+             x.message.find("node " + std::to_string(inner) + " beneath it is of kind FlexContainer") != std::string::npos;
   }
-  EXPECT_TRUE(baseline && group) << et::messages(d);
+  EXPECT_TRUE(camera && group) << et::messages(d);
 }
 
 // A runtime input cannot reach a container's gap: the validator refuses it at the baked sink,
