@@ -93,11 +93,13 @@ OWN_SCALE = {
 
 
 @pytest.mark.parametrize("name", list(OWN_SCALE))
-def test_a_subject_whose_own_scale_is_not_the_plain_map_is_refused_with_what_builds(name) -> None:
+def test_a_subject_whose_own_scale_is_not_the_plain_map_is_refused_saying_what_carries_it(name) -> None:
     """Manim edits the subject with its own `scale`; an Arrow's keeps its tip's size and
     resets its stroke, which a transform of its nodes cannot draw. One diagnostic names
-    the animation, the subject, what Manim does and the remedy that builds; a group that
-    holds an arrow scales its family's points (Manim's group `scale`), and builds."""
+    the animation, the subject and what Manim does, says that no form carries it yet and
+    which will, and for a grower names the one that builds (`GrowArrow`, from the start);
+    a group that holds an arrow scales its family's points (Manim's group `scale`), and
+    builds."""
     from palladion import Arrow
 
     make, grows = OWN_SCALE[name]
@@ -105,7 +107,8 @@ def test_a_subject_whose_own_scale_is_not_the_plain_map_is_refused_with_what_bui
     scene = Scene(fps=FPS)
     scene.add(arrow)
     scene.timeline = Sequential(make(arrow))
-    remedy = r"`GrowArrow` builds" if grows else r"a morph to a copy edited by that `scale` .* not available yet"
+    remedy = r"No form here carries that yet: the morph to a copy edited by that `scale` will \(V5's morph forms, M3\)\."
+    remedy += r" To grow an arrow from its start instead, `GrowArrow` builds" if grows else "$"
     with pytest.raises(NotImplementedError, match=rf"^{name} of <Arrow.*Manim's {name} .* with the subject's own "
                                                   rf"`scale`, and <Arrow.* does more than scale its points.*{remedy}"):
         scene.to_wire()

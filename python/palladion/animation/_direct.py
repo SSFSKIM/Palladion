@@ -242,19 +242,18 @@ def scales_plainly(handle) -> bool:
 def own_scale(handle, what: str, how: str, *, grows: bool = False) -> None:
     """Refuses, at the hand-over, an animation whose Manim counterpart edits `handle` with
     its own `scale` (`how`: where Manim calls it) when that `scale` is not the plain map of
-    its points (`scales_plainly`): Manim's points are then not one transform of its nodes.
-    `grows`: the animation grows its subject from nothing, and `GrowArrow` grows an arrow."""
+    its points (`scales_plainly`): Manim's points are then not one transform of its nodes,
+    and no form here carries them until the morphs. `grows`: the animation grows its
+    subject from nothing, and `GrowArrow`, which builds, grows an arrow from its start."""
     if scales_plainly(handle):
         return
-    if grows:
-        remedy = ("to grow an arrow from its start, `GrowArrow` builds (it scales the tips with the line, as "
-                  "Manim's `scale_tips=True` does)")
-    else:
-        remedy = ("the form that carries it is a morph to a copy edited by that `scale` (a Transform, C3 M3), which "
-                  "is not available yet")
+    also = (" To grow an arrow from its start instead, `GrowArrow` builds (it scales the tips with the line, as "
+            "Manim's `scale_tips=True` does).") if grows else ""
     raise NotImplementedError(f"{what} of {handle!r}: Manim's {what} {how} with the subject's own `scale`, and "
                               f"{handle!r}'s `scale` does more than scale its points (it keeps a part at its size or "
-                              f"sets its style), so Manim's points are not one transform of its nodes; {remedy}")
+                              f"sets its style), so Manim's points are not one transform of its nodes. No form here "
+                              f"carries that yet: the morph to a copy edited by that `scale` will (V5's morph forms, "
+                              f"M3).{also}")
 
 
 def drawn(handle, lag_ratio) -> list | None:
