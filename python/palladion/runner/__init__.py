@@ -59,7 +59,6 @@ speech the lock directory does not bind (materialize `requests.json`, then run a
 from __future__ import annotations
 
 import argparse
-import atexit
 import hashlib
 import json
 import os
@@ -442,6 +441,17 @@ def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | N
     return False
 
 
+def _other_store(flags: argparse.Namespace, scene) -> str | None:
+    """`--blob-root` when it names a store other than the one the scene's narrations were bound
+    against at construction, for `_requests` to check; else None."""
+    store = getattr(scene, "_blob_store", None)
+    if flags.blob_root is None or not getattr(scene, "narrations", ()):
+        return None
+    if store is not None and Path(flags.blob_root).resolve() == Path(store.root).resolve():
+        return None
+    return flags.blob_root
+
+
 def _report_diagnostic(runner: Runner, e: DiagnosticError) -> None:
     print(f"palladion: {e}", file=sys.stderr)
     runner.report["diagnostic"] = {"code": e.code, "message": str(e), "file": e.file, "line": e.line}
@@ -467,6 +477,8 @@ class _Joined:
                     self.narrations.append(n)
                     self.speech_requests.append(r)
         self.unbound = [n.asset_id for n in self.narrations if not n.bound]
+        # The store the narrations were bound against (read unforced, as `run` reads it).
+        self._blob_store = next((s._blob_store for s in scenes if getattr(s, "narrations", ())), None)
         # The lock directory the narrations were read from: one other than the script's own,
         # where any scene named one, so that write_requests refuses it as run would.
         reads = [Path(s.lock_dir) for s in scenes if getattr(s, "narrations", ()) and s.lock_dir is not None]
@@ -484,7 +496,8 @@ def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
     `requests.json` is written first, for the scenes made so far (`_Joined`); then the
     diagnostic and `report.json`. The status is the unbound one for a speech length read
     before its speech was materialized, else the error one; a manifest the project cannot
-    have is run's usage status. Does not return."""
+    have, or a `--blob-root` that would bind the speech differently, is run's usage status.
+    Does not return."""
     try:
         flags, script_path, out = _invocation(None, None)
     except SystemExit as e:  # a usage error, reported: run stops there too, before writing anything
@@ -494,8 +507,11 @@ def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(_size(flags.size))})
     status = EXIT_UNBOUND if error.code == "UNMATERIALIZED_SPEECH_DURATION" else EXIT_ERROR
     out.mkdir(parents=True, exist_ok=True)
+    joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
     try:
-        _requests(runner, _Joined(scenes, script_path.with_name(script_path.stem + ".lock")), script_path, out, None)
+        _requests(runner, joined, script_path, out, _other_store(flags, joined))
+    except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
+        status = e.status
     except _materializer_error() as e:
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["requests_error"] = str(e)
@@ -506,12 +522,10 @@ def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
 
 
 def _exit(status: int) -> NoReturn:
-    """Ends the process from inside `sys.excepthook`, where `sys.exit` cannot set the status:
-    the script's exit handlers run and the streams are flushed, as at a normal exit."""
-    atexit._run_exitfuncs()
-    sys.stdout.flush()
-    sys.stderr.flush()
-    os._exit(status)
+    """Ends the process from inside `sys.excepthook`. CPython handles a SystemExit the hook
+    raises as one the script raised: the interpreter's own shutdown, waiting for non-daemon
+    threads, then the exit handlers and the flushes, with `status`."""
+    raise SystemExit(status)
 
 
 def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | None = None) -> int:
@@ -533,8 +547,6 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     # the scene's store may not bind a narration differently from it (`_rebound`).
     store = getattr(scene, "_blob_store", None)
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
-    other_store = (flags.blob_root is not None and bool(getattr(scene, "narrations", ()))
-              and (store is None or Path(flags.blob_root).resolve() != Path(store.root).resolve()))
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
@@ -544,7 +556,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     provide = measure_provider() is None  # a provider the script set stays in place
     try:
         out.mkdir(parents=True, exist_ok=True)
-        if not _requests(runner, scene, script_path, out, flags.blob_root if other_store else None):
+        if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
             raise _Stop(EXIT_UNBOUND)
         if provide:
             set_measure_provider(DaemonMeasure(runner.connect))

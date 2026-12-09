@@ -160,3 +160,65 @@ def test_a_diagnostic_outside_a_scene_script_goes_to_the_earlier_hook(tmp_path):
     assert p.returncode == runner.EXIT_UNBOUND and "previous hook" not in p.stderr, p.stderr
     assert "palladion: scene.py:7: UNMATERIALIZED_SPEECH_DURATION" in p.stderr
     assert json.loads((tmp_path / "scene.out" / "report.json").read_text())["status"] == runner.EXIT_UNBOUND
+
+
+WAITED_FOR = """\
+import atexit, sys, threading, time
+from pathlib import Path
+
+marker = Path(__file__).with_name("marker")
+threading.Thread(target=lambda: (time.sleep(0.3), marker.write_text("written"))).start()
+atexit.register(lambda: print("at exit, the marker is", "there" if marker.exists() else "missing"))
+"""
+
+
+def test_the_hook_ends_the_process_as_python_ends_it(tmp_path):
+    """The script's non-daemon threads finish before its exit handlers run, as at any exit."""
+    project(tmp_path)
+    script = script_at(tmp_path / "scene.py", NARRATING.replace("import palladion\n", WAITED_FOR + "import palladion\n"))
+    p = launch([str(script), "--out", str(tmp_path / "out")], tmp_path, PALLADION_BLOB_ROOT=str(tmp_path / "blobs"))
+    assert p.returncode == runner.EXIT_UNBOUND, p.stderr
+    assert (tmp_path / "marker").read_text() == "written"
+    assert p.stdout == "at exit, the marker is there\n"
+
+
+CORE_ONLY = """\
+import palladion
+from palladion.core import Scene
+from palladion.ir.diagnostics import DiagnosticError
+
+scene = Scene()
+raise DiagnosticError("UNFINISHED_LAYOUT_READ", "raised by hand.", "scene.py", 6)
+"""
+
+
+def test_a_diagnostic_in_a_core_scene_script_ends_as_run_ends_it(tmp_path):
+    """No timeline scene: the error status and the clean line, and the manifest `run` writes
+    for a scene with a lock directory and no speech."""
+    project(tmp_path)
+    script = script_at(tmp_path / "scene.py", CORE_ONLY)
+    lock(script)
+    out = tmp_path / "out"
+    p = launch([str(script), "--out", str(out)], tmp_path)
+    assert p.returncode == runner.EXIT_ERROR, p.stderr
+    assert p.stderr.startswith("palladion: scene.py:6: UNFINISHED_LAYOUT_READ: raised by hand.")
+    assert "Traceback" not in p.stderr
+    assert load_manifest(out / "requests.json")["requests"] == []
+    report = json.loads((out / "report.json").read_text())
+    assert (report["status"], report["diagnostic"]["code"]) == (runner.EXIT_ERROR, "UNFINISHED_LAYOUT_READ")
+
+
+def test_a_blob_root_that_would_bind_the_speech_is_refused_as_run_refuses_it(tmp_path):
+    """The length was read unbound because the audio is only in `--blob-root`'s store: the
+    usage status and how to select the store, not a request to materialize it again."""
+    project(tmp_path)
+    selected = BlobStore(tmp_path / "selected")
+    script = script_at(tmp_path / "scenes" / "intro.py", NARRATING)
+    lock(script, entry=standin(selected))
+    out = tmp_path / "out"
+    p = launch([str(script), "--out", str(out), "--blob-root", str(selected.root)], tmp_path,
+               PALLADION_BLOB_ROOT=str(tmp_path / "scene-blobs"))
+    assert p.returncode == runner.EXIT_USAGE, p.stderr
+    assert "scene.blob_store" in p.stderr
+    report = json.loads((out / "report.json").read_text())
+    assert report["status"] == runner.EXIT_USAGE and report["blob_root_error"]["ids"] == ["narr/seams"]
