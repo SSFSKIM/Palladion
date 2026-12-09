@@ -12,6 +12,22 @@ tip's base. A tip `add_tip` makes is keyed `child_key("tip")` (or `"start_tip"`;
 tip at the same end `"tip2"`, `"tip3"`, ...), so a keyed arrow's tips keep their identity
 across edits of the scene (Z4); `create_tip` and `get_unpositioned_tip` return unkeyed
 tips, as Manim's do, and `add_tip` goes through them so a subclass's override is used.
+
+A shape whose parameter varies is an expression path (`_params.py`) built by the same
+arithmetic on expressions, where it is the same operations, and otherwise by these
+forms, which agree with Manim's to rounding: angles spread as `np.linspace` spreads
+them; a tip on a path that varies is one too, turned about its centre by the matrix of
+its turn (which leaves its sheen direction as it was), the turn toward the plane's
+normal, by 0 there, left out; Manim's choices of a value (`TangentialArc`'s corner)
+by `where`. Named differences: an `ArcBetweenPoints` whose `angle` varies is, where
+the angle is 0, Manim's line from start to end held in the arc's curves (collinear,
+handles at thirds; Manim's line is one curve), so no value makes it not finite; its
+`radius` (a radius it was not given) is `|end - start| / (2 |sin(angle / 2)|)`, which
+Manim reads from the arc's centre; with a given `radius` and ends that vary, ends too
+far apart for it give a path that is not finite where Manim raises. An `ArcPolygon`
+on an expression path draws each arc's ends at its vertices, where Manim's land within
+rounding of them, so its arcs join in one subpath. A path of several pieces (an
+`Annulus`) appends each piece's own path, which carries where its seam closes.
 """
 
 from __future__ import annotations
@@ -21,14 +37,40 @@ import warnings
 
 import numpy as np
 
+from palladion import expr as X
+from palladion.expr import Expr
 from palladion.mobject import VGroup, VMobject
+from palladion.mobject.values import Vector, as_point
 from palladion.theme.colors import BLACK, BLUE, RED, WHITE
 from palladion.theme.constants import (DEFAULT_ARROW_TIP_LENGTH, DEFAULT_DOT_RADIUS, LEFT, ORIGIN, OUT, PI, RIGHT,
                                        SMALL_BUFF, TAU, UP)
 
 from ._params import classified
-from ._space import (adjacent_pairs, angle_between_vectors, angle_of_vector, cartesian_to_spherical,
-                     line_intersection, perpendicular_bisector, rotate_vector)
+from ._space import (adjacent_pairs, angle_between, angle_of_vector, cartesian_to_spherical, line_intersection, norm,
+                     perpendicular_bisector, rotate_vector, times, varies)
+
+
+def _linspace(start, stop, num: int):
+    """`np.linspace(start, stop, num)`; with an expression end, NumPy's arithmetic on it
+    (`i · ((stop - start) / (num - 1)) + start`, the first value `start` and the last
+    `stop` themselves)."""
+    if not (varies(start) or varies(stop)):
+        return np.linspace(start, stop, num)
+    if num == 1:
+        return [start]
+    step = (stop - start) / (num - 1)
+    return [start, *(i * step + start for i in range(1, num - 1)), stop]
+
+
+def _choose(cond, if_true, if_false):
+    """`where(cond, if_true, if_false)` per coordinate of two point arrays; a coordinate
+    the two hold as one number stays that number."""
+    a, b = np.asarray(if_true, dtype=object), np.asarray(if_false, dtype=object)
+    out = np.empty(np.broadcast_shapes(a.shape, b.shape), dtype=object)
+    for i, (x, y) in enumerate(zip(np.broadcast_to(a, out.shape).flat, np.broadcast_to(b, out.shape).flat,
+                                    strict=True)):
+        out.flat[i] = x if (x is y or (not varies(x) and not varies(y) and x == y)) else X.where(cond, x, y)
+    return out.view(Vector)
 
 
 class TipableVMobject(VMobject):
@@ -95,6 +137,8 @@ class TipableVMobject(VMobject):
         color = self.get_color()
         style.update({"fill_color": color, "stroke_color": color})
         style.update(self.tip_style)
+        if self.expression_points:  # a tip turned and moved by expressions is one too
+            style.setdefault("expression_points", True)
         return tip_shape(length=tip_length, **style)
 
     def position_tip(self, tip, at_start: bool = False):
@@ -105,16 +149,30 @@ class TipableVMobject(VMobject):
             handle = self.get_last_handle()
             anchor = self.get_end()
         angles = cartesian_to_spherical(handle - anchor)
-        tip.rotate(angles[1] - PI - tip.tip_angle)  # along the azimuth
+        azimuth = angles[1] - PI - tip.tip_angle
+        if varies(azimuth):  # Manim's turn about the tip's centre, as a matrix (rotate takes a number)
+            c, s = np.cos(azimuth), np.sin(azimuth)
+            tip.apply_matrix(np.array([[c, -s], [s, c]], dtype=object), about_point=tip.get_center())
+        else:
+            tip.rotate(azimuth)  # along the azimuth
         if not hasattr(self, "_init_positioning_axis"):
             axis = np.array([np.sin(angles[1]), -np.cos(angles[1]), 0])  # the tip's perpendicular
-            tip.rotate(-angles[2] + PI / 2, axis=axis)  # along the vertical, about that axis
+            vertical = -angles[2] + PI / 2
+            if varies(vertical):
+                raise TypeError("a tip on a path whose end leaves the plane of the screen by an expression "
+                                "turns about an axis that varies, which has no linear form: keep the path's end "
+                                "in the plane")
+            if not varies(axis):
+                tip.rotate(vertical, axis=axis)  # along the vertical, about that axis
+            # else: the end is in the plane, so the turn is by 0 (Manim's leaves the points
+            # within rounding of where they are)
             self._init_positioning_axis = axis
         tip.shift(anchor - tip.tip_point)
         return tip
 
     def reset_endpoints_based_on_tip(self, tip, at_start: bool):
-        if self.get_length() == 0:
+        length = self.get_length()
+        if not varies(length) and length == 0:  # a length that varies is taken as not 0
             return self
         if at_start:
             self.put_start_and_end_on(tip.base, self.get_end())
@@ -183,7 +241,10 @@ class TipableVMobject(VMobject):
         return super().get_start()
 
     def get_length(self) -> float:
+        """The chord from the start to the end (an expression where it varies)."""
         start, end = self.get_start_and_end()
+        if varies(start) or varies(end):
+            return norm(start - end)
         return float(np.linalg.norm(start - end))
 
 
@@ -212,17 +273,20 @@ class Arc(TipableVMobject):
         self.shift(self.arc_center)
 
     def _set_pre_positioned_points(self) -> None:
-        anchors = np.array([np.cos(a) * RIGHT + np.sin(a) * UP
-                            for a in np.linspace(self.start_angle, self.start_angle + self.angle,
-                                                 self.num_components)])
+        angles = _linspace(self.start_angle, self.start_angle + self.angle, self.num_components)
+        if isinstance(angles, np.ndarray):  # Manim's arithmetic
+            anchors = np.array([np.cos(a) * RIGHT + np.sin(a) * UP for a in angles])
+        else:  # the same on `Vector`s, which add no node for a factor of 0 or 1
+            anchors = np.array([Vector(RIGHT) * np.cos(a) + Vector(UP) * np.sin(a) for a in angles],
+                               dtype=object).view(Vector)
         # The tangent vectors are rotations of the anchors by a quarter turn.
         d_theta = self.angle / (self.num_components - 1.0)
-        tangent_vectors = np.zeros(anchors.shape)
+        tangent_vectors = np.zeros(anchors.shape, dtype=anchors.dtype).view(type(anchors))
         tangent_vectors[:, 1] = anchors[:, 0]
         tangent_vectors[:, 0] = -anchors[:, 1]
         factor = 4 / 3 * np.tan(d_theta / 4)
-        handles1 = anchors[:-1] + factor * tangent_vectors[:-1]
-        handles2 = anchors[1:] - factor * tangent_vectors[1:]
+        handles1 = anchors[:-1] + tangent_vectors[:-1] * factor
+        handles2 = anchors[1:] - tangent_vectors[1:] * factor
         self.set_anchors_and_handles(anchors[:-1], handles1, handles2, anchors[1:])
 
     def get_arc_center(self, warning: bool = True) -> np.ndarray:
@@ -265,17 +329,30 @@ class ArcBetweenPoints(Arc):
                 radius *= -1
             else:
                 sign = 2
-            halfdist = np.linalg.norm(np.array(start) - np.array(end)) / 2
-            if radius < halfdist:
-                raise ValueError("ArcBetweenPoints called with a radius that is smaller than half the distance "
-                                 "between the points.")
+            if varies(start) or varies(end):  # where the radius is too short the arc is not finite
+                halfdist = norm(as_point(start) - as_point(end)) / 2
+            else:
+                halfdist = np.linalg.norm(np.array(start) - np.array(end)) / 2
+                if radius < halfdist:
+                    raise ValueError("ArcBetweenPoints called with a radius that is smaller than half the distance "
+                                     "between the points.")
             arc_height = radius - np.sqrt(radius**2 - halfdist**2)
             angle = np.arccos((radius - arc_height) / radius) * sign
         super().__init__(radius=radius, angle=angle, **kwargs)
-        if angle == 0:
+        if isinstance(angle, Expr):
+            # Where the angle is 0, Manim's line from LEFT to RIGHT, held in the arc's curves.
+            n = len(self.points) // 4
+            line = np.array([LEFT + (RIGHT - LEFT) * ((i + j / 3) / n) for i in range(n) for j in range(4)])
+            self._set_points(_choose(X.eq(angle, 0.0), line, self.points))
+        elif angle == 0:
             self.set_points_as_corners(np.array([LEFT, RIGHT]))
         self.put_start_and_end_on(start, end)
-        if radius is None:
+        if radius is None and self.expression_points:
+            # The radius Manim reads from the arc's centre, in closed form (infinite at an angle of 0).
+            chord = np.asarray(self.get_end() - self.get_start(), dtype=object)
+            half = np.sqrt(chord[0] * chord[0] + chord[1] * chord[1] + chord[2] * chord[2]) / 2
+            self.radius = half / abs(np.sin(X.lift(angle) / 2))
+        elif radius is None:
             center = self.get_arc_center(warning=False)
             if not self._failed_to_get_center:
                 self.radius = float(np.linalg.norm(np.array(start) - np.array(center)))
@@ -301,12 +378,16 @@ class TangentialArc(ArcBetweenPoints):
         s1, s2 = corner
         unit_vector1 = s1 * line1.get_unit_vector()
         unit_vector2 = s2 * line2.get_unit_vector()
-        corner_angle = angle_between_vectors(unit_vector1, unit_vector2)
+        corner_angle = angle_between(unit_vector1, unit_vector2)
         tangent_point_distance = radius / np.tan(corner_angle / 2)
-        tangent_point1 = intersection_point + tangent_point_distance * unit_vector1
-        tangent_point2 = intersection_point + tangent_point_distance * unit_vector2
+        # Manim's `d · u`, the vector first: the same products.
+        tangent_point1 = intersection_point + times(unit_vector1, tangent_point_distance)
+        tangent_point2 = intersection_point + times(unit_vector2, tangent_point_distance)
         cross_product = unit_vector1[0] * unit_vector2[1] - unit_vector1[1] * unit_vector2[0]
-        if cross_product < 0:
+        if isinstance(cross_product, Expr):  # which way round, by `where`
+            start_point = _choose(cross_product < 0, tangent_point1, tangent_point2)
+            end_point = _choose(cross_product < 0, tangent_point2, tangent_point1)
+        elif cross_product < 0:
             start_point, end_point = tangent_point1, tangent_point2
         else:
             start_point, end_point = tangent_point2, tangent_point1
@@ -447,8 +528,12 @@ class Annulus(Circle):
         outer_circle = Circle(radius=self.outer_radius)
         inner_circle = Circle(radius=self.inner_radius)
         inner_circle.reverse_points()
-        self._append_points(outer_circle.points)
-        self._append_points(inner_circle.points)
+        if self.expression_points:  # each circle's own path, which knows its seam closes
+            self.append_vectorized_mobject(outer_circle)
+            self.append_vectorized_mobject(inner_circle)
+        else:
+            self._append_points(outer_circle.points)
+            self._append_points(inner_circle.points)
         self.shift(self.arc_center)
 
 
@@ -487,8 +572,16 @@ class ArcPolygon(VMobject):
                 for i, (pair, conf) in enumerate(zip(point_pairs, all_arc_configs, strict=True))]
         super().__init__(**kwargs)
         self.add(*arcs)
-        for arc in arcs:
-            self._append_points(arc.points)
+        for arc, (start, end) in zip(arcs, point_pairs, strict=True):
+            points = arc.points
+            if self.expression_points:
+                # Manim's arcs end within rounding of their vertices, which its subpaths
+                # read as one point; here each arc's ends are drawn at its vertices
+                # themselves, so the arcs join in one subpath where a vertex is an expression.
+                points = np.array(points, dtype=object)
+                points[0], points[-1] = as_point(start), as_point(end)
+                points = points.view(Vector)
+            self._append_points(points)
         self.arcs = arcs
 
 

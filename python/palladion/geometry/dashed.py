@@ -245,8 +245,12 @@ class DashedVMobject(_Dashed, VMobject):
         if hasattr(base, "pop_tips"):
             roles = {id(getattr(base, r)): r for r in ("tip", "start_tip") if getattr(base, f"has_{r}")()}
             tips = [(roles[id(t)], t) for t in base.pop_tips()._submobjects]
-        self._set_points(base._points)
-        self._T = base._T
+        if self.expression_points:  # the source's own path, which knows where its subpaths close
+            self._T = base._T
+            self.append_vectorized_mobject(base)
+        else:
+            self._set_points(base._points)
+            self._T = base._T
         self._set_dash(num_dashes, dashed_ratio, dash_offset, equal_lengths)
         self.match_style(vmobject, family=False)
         if "z_index" not in kwargs:  # Manim draws its dashes, copies of the source, at the source's

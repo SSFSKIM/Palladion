@@ -9,6 +9,16 @@ at most a quarter of the line's and narrows its stroke on short arrows.
 Generated pieces are keyed from the parent's key (Z4): an arrow's tips `"tip"` and
 `"start_tip"` (`arc.py`), an angle's dot `"dot"`. `DashedLine` is drawn dashed by the
 engine (`dashed.py`).
+
+With ends, lines or a parameter that vary (an expression path, `_params.py`), Manim's
+choices of a value become `where`: a line shorter than twice its `buff` is kept whole,
+an `Angle`'s radius and the way round its arc. An `Arrow`'s ends are put by Manim's
+scale (its own, which keeps the tips' size) and then its turn, the complex product by
+the target direction over the current one; its tip length and stroke width are the
+lesser by `np.minimum`. Refused: a line met at a mobject's boundary where an end varies
+(`get_boundary_point` reads numbers), a `buff` on a curved line (`path_arc`) whose ends
+vary (its arc length has no expression), and a `DashedLine` whose ends vary (how many
+dashes it has; `dashed.py`).
 """
 
 from __future__ import annotations
@@ -17,15 +27,29 @@ import numpy as np
 
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VGroup, VMobject
+from palladion.mobject import manim_math as mm
+from palladion.mobject.values import as_point
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
 
 from ._params import _refuse, classified
-from ._space import angle_of_vector, line_intersection, normalize
-from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject
+from ._space import angle_of_vector, line_intersection, norm, normalize, pick, turn, unit, varies
+from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject, _choose
 from .dashed import _Dashed
 from .tips import ArrowTriangleFilledTip
+
+
+def _min(a, b):
+    """Python's `min`; with an expression, `np.minimum` (the lesser, the first on a tie)."""
+    return np.minimum(a, b) if varies(a) or varies(b) else min(a, b)
+
+
+def _points_array(points) -> np.ndarray:
+    """`np.array(points)`; points that hold expressions as an object array."""
+    if varies(points):
+        return np.array([list(p) for p in points], dtype=object)
+    return np.array(points)
 
 
 def _without_key(kwargs: dict) -> dict:
@@ -69,6 +93,14 @@ class Line(TipableVMobject):
         if buff <= 0:
             return
         length = self.get_length() if self.path_arc == 0 else self.get_arc_length()
+        if varies(length):
+            # Ends that vary (a straight line: an arc's length has no expression): Manim's
+            # partial curve of the one curve, chosen with the whole where it is too short.
+            a = buff / length
+            whole = self._points
+            part = mm.partial_bezier_points(whole, a, 1 - a)
+            self._set_points(_choose(length < 2 * buff, whole, part))
+            return
         if length < 2 * buff:
             return
         buff_proportion = buff / length
@@ -76,8 +108,16 @@ class Line(TipableVMobject):
 
     def _set_start_and_end_attrs(self, start, end) -> None:
         # A mobject is met at its boundary in the direction of the other end.
+        if not (isinstance(start, Mobject) or isinstance(end, Mobject)):  # the direction is not read
+            self.start, self.end = self._pointify(start), self._pointify(end)
+            return
         rough_start = self._pointify(start)
         rough_end = self._pointify(end)
+        if varies(rough_start) or varies(rough_end):
+            raise TypeError(f"{type(self).__name__}: an end given as a mobject is met at its boundary in the direction "
+                            "of the other end (get_boundary_point), which reads the mobject's points as numbers, and "
+                            "here an end varies (an expression, an expression path, a path an expression moves, or a "
+                            "live view): give the ends as points (the mobject's get_center() or a corner)")
         vect = normalize(rough_end - rough_start)
         self.start = self._pointify(start, vect)
         self.end = self._pointify(end, -vect)
@@ -96,7 +136,8 @@ class Line(TipableVMobject):
 
     def put_start_and_end_on(self, start, end):
         curr_start, curr_end = self.get_start_and_end()
-        if np.all(curr_start == curr_end):
+        # Ends that vary are taken as apart (they have no number to compare).
+        if not (varies(curr_start) or varies(curr_end)) and np.all(curr_start == curr_end):
             self.start = np.asarray(start)
             self.end = np.asarray(end)
             self.generate_points()
@@ -106,7 +147,7 @@ class Line(TipableVMobject):
         return self.get_end() - self.get_start()
 
     def get_unit_vector(self) -> np.ndarray:
-        return normalize(self.get_vector())
+        return unit(self.get_vector())
 
     def get_angle(self) -> float:
         return angle_of_vector(self.get_vector())
@@ -222,7 +263,7 @@ class Elbow(VMobject):
         super().__init__(**kwargs)
         self.set_points_as_corners(np.array([UP, UP + RIGHT, RIGHT]))
         self.scale_to_fit_width(width, about_point=ORIGIN)
-        self.rotate(self.angle, about_point=ORIGIN)
+        turn(self, self.angle, about_point=ORIGIN)
 
 
 class Arrow(Line):
@@ -246,7 +287,8 @@ class Arrow(Line):
 
     def scale(self, factor: float, scale_tips: bool = False, **kwargs):
         """Scales the line; the tips keep their size unless `scale_tips`."""
-        if self.get_length() == 0:
+        length = self.get_length()
+        if not varies(length) and length == 0:  # a length that varies is taken as not 0
             return self
         if scale_tips:
             super().scale(factor, **kwargs)
@@ -264,6 +306,27 @@ class Arrow(Line):
             self.add_tip(tip=old_tips[1], at_start=True)
         return self
 
+    def put_start_and_end_on(self, start, end):
+        """Manim's scale about the start (this class's, which keeps the tips' size), turn
+        and shift. With an end or the arrow that varies, the turn is the complex product by
+        the unit of the target vector over the unit of the current one, in the plane."""
+        curr_start, curr_end = self.get_start_and_end()
+        if not (varies(curr_start) or varies(curr_end) or varies(start) or varies(end)):
+            return super().put_start_and_end_on(start, end)
+        start, end = as_point(start, "start"), as_point(end, "end")
+        c, t = curr_end - curr_start, end - start
+        if varies(c[2]) or c[2] != 0 or varies(t[2]) or t[2] != 0:
+            raise TypeError("put_start_and_end_on: an arrow whose end is an expression is placed in the plane of the "
+                            "screen (the turn about an axis that varies has no linear form); give the start and the "
+                            "end the same z as the arrow's")
+        nc, nt = norm(c), norm(t)
+        self.scale(nt / nc, about_point=curr_start)
+        re = (t[0] * c[0] + t[1] * c[1]) / (nt * nc)
+        im = (t[1] * c[0] - t[0] * c[1]) / (nt * nc)
+        self.apply_matrix(np.array([[re, -im], [im, re]], dtype=object), about_point=curr_start)
+        self.shift(start - curr_start)
+        return self
+
     def get_normal_vector(self) -> np.ndarray:
         p0, p1, p2 = self.tip.get_start_anchors()[:3]
         return normalize(np.cross(p2 - p1, p1 - p0))
@@ -274,11 +337,11 @@ class Arrow(Line):
 
     def get_default_tip_length(self) -> float:
         max_ratio = self.max_tip_length_to_length_ratio
-        return min(self.tip_length, max_ratio * self.get_length())
+        return _min(self.tip_length, max_ratio * self.get_length())
 
     def _set_stroke_width_from_length(self):
         max_ratio = self.max_stroke_width_to_length_ratio
-        self.set_stroke(width=min(self.initial_stroke_width, max_ratio * self.get_length()), family=False)
+        self.set_stroke(width=_min(self.initial_stroke_width, max_ratio * self.get_length()), family=False)
         return self
 
 
@@ -363,35 +426,28 @@ class Angle(VMobject):
                 dist_2 = np.linalg.norm(line2.get_end() - inter)
             else:
                 dist_2 = np.linalg.norm(line2.get_start() - inter)
-            if np.minimum(dist_1, dist_2) < 0.6:
-                radius = (2 / 3) * np.minimum(dist_1, dist_2)
-            else:
-                radius = 0.4
+            radius = pick(np.minimum(dist_1, dist_2) < 0.6, (2 / 3) * np.minimum(dist_1, dist_2), 0.4)
         else:
             self.radius = radius
-        anchor_angle_1 = inter + quadrant[0] * radius * line1.get_unit_vector()
-        anchor_angle_2 = inter + quadrant[1] * radius * line2.get_unit_vector()
+        # Manim's `q · r · u`, the vector last: (q · r) · u, the same products.
+        anchor_angle_1 = inter + line1.get_unit_vector() * (quadrant[0] * radius)
+        anchor_angle_2 = inter + line2.get_unit_vector() * (quadrant[1] * radius)
         aid = _without_key(kwargs)
+        right_dot = None
         if elbow:
-            anchor_middle = (inter + quadrant[0] * radius * line1.get_unit_vector()
-                             + quadrant[1] * radius * line2.get_unit_vector())
+            anchor_middle = (inter + line1.get_unit_vector() * (quadrant[0] * radius)
+                             + line2.get_unit_vector() * (quadrant[1] * radius))
             angle_mobject = Elbow(**aid)
-            angle_mobject.set_points_as_corners(np.array([anchor_angle_1, anchor_middle, anchor_angle_2]))
+            angle_mobject.set_points_as_corners(_points_array([anchor_angle_1, anchor_middle, anchor_angle_2]))
         else:
             angle_1 = angle_of_vector(anchor_angle_1 - inter)
             angle_2 = angle_of_vector(anchor_angle_2 - inter)
             if not other_angle:
                 start_angle = angle_1
-                if angle_2 > angle_1:
-                    angle_fin = angle_2 - angle_1
-                else:
-                    angle_fin = 2 * np.pi - (angle_1 - angle_2)
+                angle_fin = pick(angle_2 > angle_1, angle_2 - angle_1, 2 * np.pi - (angle_1 - angle_2))
             else:
                 start_angle = angle_1
-                if angle_2 < angle_1:
-                    angle_fin = -angle_1 + angle_2
-                else:
-                    angle_fin = -2 * np.pi + (angle_2 - angle_1)
+                angle_fin = pick(angle_2 < angle_1, -angle_1 + angle_2, -2 * np.pi + (angle_2 - angle_1))
             self.angle_value = angle_fin
             angle_mobject = Arc(radius=radius, angle=self.angle_value, start_angle=start_angle, arc_center=inter,
                                 **aid)
@@ -402,10 +458,15 @@ class Angle(VMobject):
                     self.dot_radius = dot_radius
                 right_dot = Dot(ORIGIN, radius=dot_radius, color=dot_color, key=self.child_key("dot"))
                 dot_anchor = (inter + (angle_mobject.get_center() - inter)
-                              / np.linalg.norm(angle_mobject.get_center() - inter) * radius * dot_distance)
+                              / norm(angle_mobject.get_center() - inter) * radius * dot_distance)
                 right_dot.move_to(dot_anchor)
-                self.add(right_dot)
-        self._set_points(angle_mobject.points)
+        if self.expression_points:  # the mark's own path and its placement, its structure with them
+            self._T = angle_mobject._T
+            self.append_vectorized_mobject(angle_mobject)
+        else:
+            self._set_points(angle_mobject.points)
+        if right_dot is not None:  # after the points: a member keeps its place as the path's is set
+            self.add(right_dot)
 
     def get_lines(self) -> VGroup:
         return VGroup(*self.lines)

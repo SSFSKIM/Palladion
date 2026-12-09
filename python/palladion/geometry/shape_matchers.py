@@ -2,20 +2,29 @@
 an underline (C3 V4; AD4).
 
 Ported from `manim/mobject/geometry/shape_matchers.py` of Manim CE 0.20.1 (MIT;
-licences in this directory, NOTICE.md). Each is sized from its target's box when it is
-built, on base values; following a target the timeline moves is V4's second
-milestone. A `Cross`'s two lines are keyed `child_key("line1")` and `"line2"` (Z4).
+licences in this directory, NOTICE.md). Each is sized from its target's box. A target
+that varies (an expression path, a path an expression moves, or a live view
+`target.live`, read as the timeline has it) makes the shape an expression path that
+follows it; several targets among which a live view is are read by the least and
+greatest of their boxes, which is a group's box. A `Cross`'s two lines are keyed
+`child_key("line1")` and `"line2"` (Z4).
 """
 
 from __future__ import annotations
 
+import functools
+
+import numpy as np
+
+from palladion.expr import Expr
 from palladion.mobject import Group, Mobject, VGroup
 from palladion.mobject.style import STYLE_KEYWORDS
+from palladion.mobject.values import Vector, point
 from palladion.theme.colors import BLACK, PURE_YELLOW, RED
 from palladion.theme.constants import DOWN, LEFT, RIGHT, SMALL_BUFF, UP
 from palladion.theme.default import current_theme
 
-from ._params import classified
+from ._params import _follows, classified
 from .line import Line
 from .polygram import RoundedRectangle
 
@@ -38,11 +47,21 @@ class SurroundingRectangle(RoundedRectangle):
             buff_y = buff[1]
         else:
             buff_x = buff_y = buff
-        group = Group(*mobjects)
-        super().__init__(color=color, width=group.width + 2 * buff_x, height=group.height + 2 * buff_y,
+        if any(getattr(m, "_real", None) is not None for m in mobjects):
+            # A live view is read by its box (a Group does not hold one): the group's box,
+            # the least and the greatest of the members' along each axis.
+            lows = [m.get_critical_point(-np.ones(3)) for m in mobjects]
+            highs = [m.get_critical_point(np.ones(3)) for m in mobjects]
+            low = point([functools.reduce(np.minimum, [p[d] for p in lows]) for d in range(3)])
+            high = point([functools.reduce(np.maximum, [p[d] for p in highs]) for d in range(3)])
+            width, height, center = high[0] - low[0], high[1] - low[1], (low + high) / 2
+        else:
+            group = Group(*mobjects)
+            width, height, center = group.width, group.height, group
+        super().__init__(color=color, width=width + 2 * buff_x, height=height + 2 * buff_y,
                          corner_radius=corner_radius, **kwargs)
         self.buff = buff
-        self.move_to(group)
+        self.move_to(center)
 
 
 class BackgroundRectangle(SurroundingRectangle):
@@ -80,8 +99,10 @@ class Cross(VGroup):
     def __init__(self, mobject=None, stroke_color=RED, stroke_width: float = 6.0, scale_factor: float = 1.0, *,
                  key: str | None = None, **kwargs) -> None:
         self._key = key
-        super().__init__(Line(UP + LEFT, DOWN + RIGHT, key=self.child_key("line1")),
-                         Line(UP + RIGHT, DOWN + LEFT, key=self.child_key("line2")))
+        # Lines that follow a target or a factor that varies are expression paths.
+        follows = {"expression_points": True} if _follows(mobject) or _follows(scale_factor) else {}
+        super().__init__(Line(UP + LEFT, DOWN + RIGHT, key=self.child_key("line1"), **follows),
+                         Line(UP + RIGHT, DOWN + LEFT, key=self.child_key("line2"), **follows))
         unknown = set(kwargs) - set(STYLE_KEYWORDS) - {"z_index"}
         if unknown:
             raise TypeError(f"Cross got unexpected keyword arguments {sorted(unknown)}")
@@ -107,13 +128,22 @@ class Cross(VGroup):
 
 
 class Underline(Line):
-    """A line as wide as `mobject`, `buff` below it."""
+    """A line as wide as `mobject`, `buff` below it.
+
+    Manim also pulls in the ends of the line it starts from by `buff`, which the match of
+    the width undoes (a straight line keeps its handles at thirds); a `buff` that varies is
+    not passed to that line, so the points differ from Manim's by rounding only."""
 
     @classified(expression=("buff",), targets=("mobject",))
     def __init__(self, mobject, buff: float = SMALL_BUFF, **kwargs) -> None:
-        super().__init__(LEFT, RIGHT, buff=buff, **kwargs)
+        super().__init__(LEFT, RIGHT, buff=0 if _follows(buff) else buff, **kwargs)
+        self.buff = buff
         self.match_width(mobject)
-        self.next_to(mobject, DOWN, buff=self.buff)
+        if isinstance(buff, Expr):  # `next_to` takes a number for `buff`: its shift, then the buff's
+            self.next_to(mobject, DOWN, buff=0)
+            self.shift(Vector(DOWN) * buff)
+        else:
+            self.next_to(mobject, DOWN, buff=self.buff)
 
 
 __all__ = ["SurroundingRectangle", "BackgroundRectangle", "Cross", "Underline"]

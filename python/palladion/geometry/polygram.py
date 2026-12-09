@@ -4,7 +4,8 @@ Ported from `manim/mobject/geometry/polygram.py` of Manim CE 0.20.1 (MIT; licenc
 this directory, NOTICE.md), operation for operation: a vertex group is a subpath that
 starts at its first vertex and runs through each vertex back to the first, one cubic
 curve per side; `round_corners` replaces each corner by an `ArcBetweenPoints` and joins
-the arcs with straight curves. A `Rectangle`'s grid lines are keyed
+the arcs with straight curves (on an expression path the corner's turn and its sign are
+expressions, the sign by `where`). A `Rectangle`'s grid lines are keyed
 `child_key("grid_x<i>")` and `child_key("grid_y<i>")` (Z4).
 
 A `ConvexHull` is Manim's QuickHull (`_qhull.py`) walked into one vertex cycle, with
@@ -21,11 +22,12 @@ from math import ceil
 import numpy as np
 
 from palladion.mobject import VGroup, VMobject
+from palladion.mobject.values import pack
 from palladion.theme.colors import BLUE, WHITE
 from palladion.theme.constants import DL, DOWN, DR, RIGHT, TAU, UL, UR
 
-from ._params import classified
-from ._space import adjacent_n_tuples, adjacent_pairs, angle_between_vectors, normalize, regular_vertices
+from ._params import _follows, classified
+from ._space import adjacent_n_tuples, adjacent_pairs, angle_between, cross, regular_vertices, sign, times, unit
 from .arc import ArcBetweenPoints
 
 
@@ -60,6 +62,7 @@ class Polygram(VMobject):
             return self
         new_points: list = []
         for vertex_group in self.get_vertex_groups():
+            vertex_group = pack(vertex_group)  # numbers as float64; with an expression, a `Vector`
             arcs = []
             # A list of radii is repeated to the number of vertices.
             if isinstance(radius, (int, float)):
@@ -69,16 +72,16 @@ class Polygram(VMobject):
             for current_radius, (v1, v2, v3) in zip(radius_list, adjacent_n_tuples(vertex_group, 3), strict=True):
                 vect1 = v2 - v1
                 vect2 = v3 - v2
-                unit_vect1 = normalize(vect1)
-                unit_vect2 = normalize(vect2)
-                angle = angle_between_vectors(vect1, vect2)
+                unit_vect1 = unit(vect1)
+                unit_vect2 = unit(vect2)
+                angle = angle_between(vect1, vect2)
                 # A negative radius turns the arc inward.
                 angle *= np.sign(current_radius)
                 # Length cut off each side, and which way to turn.
                 cut_off_length = current_radius * np.tan(angle / 2)
-                sign = np.sign(np.cross(vect1, vect2)[2])
-                arc = ArcBetweenPoints(v2 - unit_vect1 * cut_off_length, v2 + unit_vect2 * cut_off_length,
-                                       angle=sign * angle, num_components=components_per_rounded_corner)
+                turn_sign = sign(cross(vect1, vect2)[2])
+                arc = ArcBetweenPoints(v2 - times(unit_vect1, cut_off_length), v2 + times(unit_vect2, cut_off_length),
+                                       angle=turn_sign * angle, num_components=components_per_rounded_corner)
                 arcs.append(arc)
             if evenly_distribute_anchors:
                 # Arcs of zero length have no curves worth counting.
@@ -248,6 +251,11 @@ class Cutout(VMobject):
         },
     )
     def __init__(self, main_shape, *mobjects, **kwargs) -> None:
+        if any(_follows(m) for m in (main_shape, *mobjects)):
+            raise TypeError("Cutout reads which way each shape turns (Manim reverses a hole that turns the main "
+                            "shape's way) from its points as numbers, and a shape here varies (an expression path, a "
+                            "path an expression moves, or a live view): cut out shapes built from numbers, and move "
+                            "or scale the cutout as a whole")
         super().__init__(**kwargs)
         self._append_points(main_shape.points)
         sub_direction = "CCW" if main_shape.get_direction() == "CW" else "CW"

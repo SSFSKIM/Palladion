@@ -133,13 +133,15 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
 def _follows(v) -> bool:
     """Whether `v` makes a shape's points expressions: an expression that varies, a
-    sequence or array holding one, an expression path, or a view (`.live`) of a mobject."""
+    sequence or array holding one, an expression path, a path an expression moves, or a
+    view (`.live`) of a mobject."""
     if isinstance(v, Expr):
         v = fold(v)
         return isinstance(v, Expr) and (v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
     if isinstance(v, Mobject):
         return getattr(v, "_real", None) is not None or any(
-            getattr(m, "expression_points", False) for m in v.get_family())
+            getattr(m, "expression_points", False) or any(_follows(t) for t in getattr(m, "_T", ()))
+            for m in v.get_family())
     if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
         return any(_follows(x) for x in (v.flat if isinstance(v, np.ndarray) else v))
     if isinstance(v, dict):

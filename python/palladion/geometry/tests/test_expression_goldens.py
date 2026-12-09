@@ -54,7 +54,10 @@ def substitute(steps, value):
     if steps == {"sampled": "v"}:
         return value
     if isinstance(steps, list):
-        return [substitute(x, value) for x in steps]
+        out = [substitute(x, value) for x in steps]
+        # A point holding the value goes to the program's decoder as a tuple, which it passes
+        # on as given: a list of points it reads as a float array, which would read the value.
+        return tuple(out) if {"sampled": "v"} in steps else out
     if isinstance(steps, dict):
         return {k: substitute(x, value) for k, x in steps.items()}
     return steps
