@@ -129,7 +129,7 @@ def test_the_evaluated_scene_is_printed_in_doubles(tmp_path: Path) -> None:
     assert bumps["geometry"]["kind"] == "Path" and bumps["geometry"]["complete"] is True
     points = [num(v) for v in bumps["geometry"]["points"]]
     assert len(points) == 2 * 81 and points[:2] == [-2.0, -4.0] and points[-2:] == [2.0, 1.0]
-    assert len(bumps["geometry"]["verbs"]) == 81
+    assert bumps["geometry"]["verbs"] == ["MoveTo"] + ["LineTo"] * 80  # the schema's PathVerb names
     # In doubles: the wave's points are 0.5 sin(t), which no float32 holds.
     xy = [num(v) for v in wave["geometry"]["points"]]
     ys = [(x, y) for x, y in zip(xy[::2], xy[1::2]) if 0.1 < x < 3.0]

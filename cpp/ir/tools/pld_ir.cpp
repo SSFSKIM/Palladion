@@ -39,10 +39,11 @@
 //                                       16 numbers, column-major, "visible" and "opacity" as
 //                                       inherited, "properties": {"<schema name>": components},
 //                                       "geometry": {"kind", and "resource" (a hash) or
-//                                       "verbs", "points" and "complete"}}}}, every number a
-//                                       hex float in a string. A diagnostic of evaluation, for
-//                                       comparing it with a reference: it says nothing about
-//                                       what a frame draws, which only `snapshot` says.
+//                                       "verbs" (the schema's PathVerb names), "points" and
+//                                       "complete"}}}}, every number a hex float in a string.
+//                                       A diagnostic of evaluation, for comparing it with a
+//                                       reference: it says nothing about what a frame draws,
+//                                       which only `snapshot` says.
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
@@ -393,7 +394,10 @@ int evaluate(int argc, char** argv) {
           line += "\"Path\",\"verbs\":[";
           const ev::EvaluatedPath empty;
           const ev::EvaluatedPath& path = n.geometry.path ? *n.geometry.path : empty;
-          for (std::size_t k = 0; k < path.verbs.size(); ++k) line += (k ? "," : "") + std::to_string(int(path.verbs[k]));
+          for (std::size_t k = 0; k < path.verbs.size(); ++k) {
+            const char* name = palladion::schema::EnumNamePathVerb(palladion::schema::PathVerb(path.verbs[k]));
+            line += std::string(k ? "," : "") + "\"" + name + "\"";
+          }
           line += "],\"points\":" + hex_floats(path.points, path.points.size()) +
                   ",\"complete\":" + (path.complete ? "true" : "false");
           break;
