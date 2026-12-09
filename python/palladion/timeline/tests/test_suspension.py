@@ -144,6 +144,63 @@ def test_an_animation_that_does_not_suspend_updating_writes_no_release() -> None
     assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
 
 
+class _Unsuspending(Animation):
+    """Writes its subjects' translation toward `to` and opacity toward 0.5, suspending
+    nothing (as Manim's `MoveAlongPath`, `UpdateFromFunc`)."""
+
+    suspend_mobject_updating = False
+
+    def __init__(self, mob, to, **kwargs):
+        super().__init__(mob, **kwargs)
+        self.to = to
+
+    def changes(self):
+        n = self.mobjects[0].node
+        return [Change(n, "translation", lambda p, cur: tuple(c + p * (t - c) for c, t in zip(cur, self.to))),
+                Change(n, "opacity", lambda p, cur: (cur[0] + p * (0.5 - cur[0]),))]
+
+
+def test_an_animation_that_does_not_suspend_updating_writes_no_clip_on_a_followed_property(pld_ir) -> None:
+    """The design owner's ruling: Manim runs an updater after the animation's frame, so a
+    property that follows an expression keeps following it, during the play and after;
+    a property that follows nothing takes the ordinary held clip."""
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(keyed(_Unsuspending(a, (0.0, -2.0, 0.0)), "u"),
+                               keyed(b.animate(rate_func=linear).shift(C.RIGHT), "b1"))
+    assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
+    got = centres(pld_ir, s, a, b, (15, 45, 60), "u", "b1")
+    near(got, {15: (3.5, 1.75), 45: (4.0, 1.75), 60: (4.5, 1.75)})  # above b throughout
+
+
+def test_whether_a_property_follows_is_decided_for_the_whole_property() -> None:
+    """A translation whose x follows an expression and whose y is a number, under an
+    animation that suspends nothing and sets the whole point (Manim's `MoveAlongPath`):
+    no clip is written on any component, so y stays where it was authored too.
+
+    Manim decides by what the updater sets, after the animation's frame: an updater that
+    places the object (`move_to((tracker, 1, 0))`, `next_to`, `always_redraw`) sets every
+    component, so the move is overwritten whole and y stays at 1; one that sets x alone
+    (`set_x(tracker)`) leaves y to the move, which then walks the path in y. (Measured on
+    Manim CE 0.20.1: a dot on `Line((-2, -1, 0), (2, 1, 0))` under `MoveAlongPath`, at
+    half time, is at y = 1 under the first updater and y = 0 under the second.) Both are
+    authored here as the same value, x an expression and y a number, so the one cannot
+    be told from the other; deciding for the whole property equals Manim for the first,
+    the updater that places the object, and the second is a named difference (y held
+    where Manim moves it). Golden `v5_movement` holds the first case under
+    `MoveAlongPath`."""
+    from palladion import mobject as M
+
+    t = M.ValueTracker(-1.0)
+    a = square()
+    a.node.translation = (t.value, 1.0, 0.0)
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Parallel(_Unsuspending(a, (2.0, -1.0, 0.0)), t.animate.set_value(1.5))
+    assert releases(s, a, P.Translation) == []
+
+
 # -- suspension spans planned together ------------------------------------------------------------
 def test_two_animations_of_a_followed_object_in_a_parallel_hold_it_once(pld_ir) -> None:
     a, b = pair()
