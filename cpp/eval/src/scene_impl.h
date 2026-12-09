@@ -165,9 +165,11 @@ struct NodePrep {
   // goes in the key, or the curve takes no slot). An instant whose values are the
   // same bits takes it again; any other samples and replaces it. The slot holds the
   // sampling only: what run_geometry does with it after (a clip to the view through
-  // the world transform, morph, warp, trim, dash, bounds) runs at every use. One
-  // slot: instants evaluated at once on several threads with different values may
-  // replace each other's (time only; each instant gets its own values' sampling).
+  // the world transform, morph, warp, trim, dash, bounds) runs at every use. A node
+  // keeps one entry. The lock covers the lookup and the store, never the sampling, so
+  // instants on several threads sample in parallel; with different values they may
+  // replace each other's entry (time only: each gets its own values' sampling).
+  // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
   std::vector<std::uint32_t> curve_reads;
   struct LastSampling {
     std::mutex mutex;
