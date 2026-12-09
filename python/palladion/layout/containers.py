@@ -30,7 +30,10 @@ node of its own, a `VGroup`, or a path holding parts, which does not own its mem
 is not one edit of the members (Manim's would add it a second time, or remove nothing):
 pass that member's members to the container directly, or put them in a nested `Flex` or
 `Grid`, which is one item. A join of an item that a container inside this one owns is
-refused too: the tree keeps it there. Named differences from Manim: `shuffle` takes
+refused too: the tree keeps it there. A collection with no node is a list of items; one that
+is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace label) is refused
+as an item until it has a node of its own, since its pieces would be laid out apart: place
+it outside the container, relative to one of its items (C3 AD11). Named differences from Manim: `shuffle` takes
 a seed, default 0, so every build gives the same order where Manim draws a new one each
 run; and `sort`'s key runs once, in Python, on base values (the default reads each item's
 centre from the finished layout), on the base and on `.animate` alike.
@@ -256,6 +259,7 @@ class _Container(LayoutOwner):
         call = f"{_members.var(self)}.insert(...)"
         index = _relayout.index(index, call)
         self._assert_valid_submobjects([mobject])
+        _relayout.check_one_object(self, call, mobject)
         _relayout.check_items(self, "insert", call, [mobject])
         _relayout.check_held(self, "insert", call, [mobject])
         flow = _relayout.Flow.base(self)

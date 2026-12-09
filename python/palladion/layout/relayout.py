@@ -152,6 +152,32 @@ def _several(m) -> bool:
     return m.node is None or len(family_nodes([m], "a container's member")) > 1
 
 
+def _one_object(m):
+    """The first collection that is one object (its class sets `ONE_OBJECT`) and has no node
+    of its own, among `m` and the members of the collections with no node it holds."""
+    if not isinstance(m, Mobject) or m.node is not None:
+        return None
+    if getattr(type(m), "ONE_OBJECT", False):
+        return m
+    return next((o for c in m.submobjects if (o := _one_object(c)) is not None), None)
+
+
+def check_one_object(container, call: str, x) -> None:
+    """Refuses a join of a collection that is one object (a table, a matrix, a brace label:
+    its class sets `ONE_OBJECT`) while it has no node of its own: a container lays out a
+    collection with no node as its members, one item each, which would pull the object's
+    pieces apart (C3 AD11: what is meant as one item has a node of its own)."""
+    o = _one_object(x)
+    if o is None:
+        return
+    inside = "" if o is x else f", inside {x!r},"
+    raise TypeError(
+        f"{call}: {o!r}{inside} is one object made of pieces, and it has no node of its own, so "
+        f"{_members.label(container)} would lay out each piece as an item of its own and pull them apart. It is laid "
+        f"out as one item once {type(o).__name__} has a node of its own; until then place it outside the container, "
+        f"relative to one of its items (`obj.next_to(row[0], DOWN)`)")
+
+
 def check_held(container, name: str, call: str, xs) -> None:
     """Refuses a call that adds or removes members (`add`, `add_to_back`, `insert`,
     `remove`) naming an item the container holds through another member (one with no node
@@ -161,6 +187,9 @@ def check_held(container, name: str, call: str, xs) -> None:
     the tree keeps it there, so it would not become this container's item."""
     if name not in (*_JOINING, "remove"):
         return
+    if name in _JOINING:
+        for x in xs:
+            check_one_object(container, call, x)
     for x in xs:
         if not isinstance(x, Mobject) or x.node is None:
             continue
@@ -212,6 +241,8 @@ def bind(container, name: str, args, kwargs) -> dict:
         raise no_item(call, container)
     named = (*b.get("mobjects", ()), *([b["item"]] if b.get("item", OMITTED) is not OMITTED else []))
     for m in named:
+        if name in _JOINING:
+            check_one_object(container, call, m)
         if not isinstance(m, Mobject) or m.node is None:
             what = "has no node of its own" if isinstance(m, Mobject) else f"is a {type(m).__name__}"
             raise TypeError(f"{call}: {m!r} {what}: an item of a pose is a handle with a node of its own (name each "
