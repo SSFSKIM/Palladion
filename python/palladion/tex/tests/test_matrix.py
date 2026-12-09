@@ -12,14 +12,17 @@ import numpy as np
 import pytest
 
 from palladion.geometry import Brace, Circle, Square, Vector
-from palladion.mobject import RecordedBoxes, using_measure_provider
+from palladion.mobject import InWorld, RecordedBoxes, VGroup, VMobject, using_measure_provider
 from palladion.tex import BraceLabel, BraceText, MathTex, Matrix, MobjectMatrix, get_det_text
-from palladion.theme.constants import UP
+from palladion.theme.constants import RIGHT, UP
 from palladion.timeline import Scene
 
 _spec = importlib.util.spec_from_file_location("v6_owners", Path(__file__).with_name("owners.py"))
 OW = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(OW)
+_gspec = importlib.util.spec_from_file_location("v6_golden_boxes", Path(__file__).with_name("golden_boxes.py"))
+GB = importlib.util.module_from_spec(_gspec)
+_gspec.loader.exec_module(GB)
 
 
 @pytest.fixture
@@ -162,3 +165,84 @@ def test_a_label_constructor_that_returns_the_authors_mobject_leaves_it_unkeyed(
     q = Square()
     b = BraceLabel(Square(), [q], label_constructor=lambda m, **kw: m, key="b")
     assert b.label is q and q.key is None
+
+
+@pytest.mark.parametrize("move", [None, 3 * RIGHT, 2.0])
+def test_an_empty_entry_counts_in_the_bracket_height_as_manims_length_over_dim_counts_it(boxes, move) -> None:
+    """Manim's `length_over_dim` counts a mobject with no points and no members as 0, so
+    the brackets of `[[VMobject()], [Square(0.1)]]` span from 0 to the square: 1.3 high
+    (with the bracket's growth), owned or not."""
+    def entries():
+        return [[VMobject()], [Square(0.1)]]
+
+    ref = MobjectMatrix(entries())
+    cells = entries()
+    w = InWorld(*[m for row in cells for m in row])
+    if isinstance(move, float):
+        w.scale(move)
+    elif move is not None:
+        w.shift(move)
+    m = MobjectMatrix(cells)
+    scale = 1.0 if move is None or not isinstance(move, float) else move
+    assert ref.get_brackets()[0].height == pytest.approx(1.3)
+    for got, want in zip(m.get_brackets(), ref.get_brackets(), strict=True):
+        assert got.height == pytest.approx(scale * want.height, abs=1e-9)
+
+
+def _brace_label_with_a_group():
+    return BraceLabel(Square(), "x", label_constructor=lambda *a, **kw: VGroup(Square(0.5)))
+
+
+@pytest.mark.parametrize("make", ["matrix", "brace label", "brace label, change_label", "brace label, shift_brace"])
+def test_under_an_identity_owner_every_accessor_is_the_unowned_ones_exactly(boxes, make) -> None:
+    def build():
+        if make == "matrix":
+            return MobjectMatrix([[Square(0.5), Circle(radius=0.3)], [Circle(radius=0.2), Square(0.8)]])
+        return BraceLabel(Square(), "x")
+
+    ref, got = build(), build()
+    InWorld(got)
+    for o in (ref, got):
+        if make.endswith("change_label"):
+            o.change_label("yy")
+        elif make.endswith("shift_brace"):
+            o.shift_brace(Circle(radius=2))
+    if make == "matrix":
+        pairs = zip([*got.get_brackets(), *got.get_rows(), *got.get_columns(), got],
+                    [*ref.get_brackets(), *ref.get_rows(), *ref.get_columns(), ref], strict=True)
+    else:
+        pairs = [(got.brace, ref.brace), (got, ref)]
+        np.testing.assert_array_equal(OW.box(got.label), OW.box(ref.label))
+    for g, r in pairs:
+        np.testing.assert_array_equal(g.get_all_points(), r.get_all_points())
+
+
+def test_a_label_the_author_builds_as_a_group_stays_where_change_label_puts_it(boxes) -> None:
+    """`add_as_drawn`: a collection label (no node of its own) is added where it was drawn,
+    so under a shifted owner it stays at the owner's x."""
+    b = _brace_label_with_a_group()
+    InWorld(b).shift(3 * RIGHT)
+    b.change_label("x")
+    assert b.label.get_center()[0] == pytest.approx(3.0, abs=1e-9)
+    assert b.label in b.submobjects
+
+
+def test_a_brace_label_under_a_scaled_lifted_owner_against_manims_change_label() -> None:
+    """The frame rule's figures against Manim's (golden "BraceLabel scaled and lifted,
+    change_label", same boxes): Manim's `change_label` after `b.scale(2)` makes the new
+    label at the default size (0.3223 high, centre y -2.0328) the unscaled buff from the
+    scaled brace's tip; under a scaled owner the label is made in the owner's frame, so it
+    is drawn twice the size, twice the buff from the tip (0.6446 high, centre y -2.4439).
+    Unowned, the same calls give Manim's figures (the golden). Named in `brace_label.py`."""
+    case = next(c for c in GB.golden("v6_matrices") if c["name"] == "BraceLabel scaled and lifted, change_label")
+    manim = case["results"][-1]["shape"]["list"][0]
+    with using_measure_provider(GB.GoldenBoxes(case)):
+        b = BraceLabel(Square(), "x")
+        InWorld(b).scale(2).shift((0.5, -0.25, 2.0))
+        b.change_label("y")
+        height, centre, top, tip = b.label.height, b.label.get_center(), b.label.get_top(), b.brace.get_tip()
+    assert GB.decode(manim["height"])[0] == pytest.approx(0.3223, abs=1e-4)
+    assert GB.decode(manim["center"])[1] == pytest.approx(-2.0328, abs=1e-4)
+    assert height == pytest.approx(2 * GB.decode(manim["height"])[0], abs=1e-9)
+    assert top[1] == pytest.approx(tip[1] - 2 * 0.25, abs=1e-9)
+    np.testing.assert_allclose(centre, [0.5, -2.4439, 2.0], rtol=0, atol=1e-4)

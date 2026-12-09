@@ -25,14 +25,22 @@ otherwise called as Manim calls it, its result left as it is (an author's mobjec
 through, as `MobjectTable` passes them, is never keyed). A label or a top-left entry keeps its own key;
 `get_cell` and `get_highlighted_cell` return new, unkeyed mobjects.
 
-Under an owner (Z4): the lines, a cell and a highlighted cell are built from the entries
-in the frame they share, with Manim's arithmetic, and placed by the kernel
-(`palladion/tex/members_frame.py`): a detached cell reads where the table draws, and a
-highlighted cell the table takes draws there too. The arrangement at construction is the
-kernel's `arrange_in_grid`, in scene coordinates: a `MobjectTable` of entries already
-drawn under a scaled or turned owner is arranged with scene-unit buffs.
+Under an owner (Z4), the rule of `palladion/tex/members_frame.py`: a table lives in the
+frame of the innermost owner its entries share. Its lines, a cell and a highlighted cell
+are Manim's arithmetic on the entries read in that frame, and are drawn in it: a detached
+cell reads where the table draws, a highlighted cell the table takes draws there too, and
+`add_highlighted_cell` goes through `get_highlighted_cell` and `get_cell` as Manim's
+does, so an override of either is what is drawn. A table is made from entries that are
+not under an owner yet, and refuses others: build it, then give it to the owner. A copy
+of a table taken out of a scaled owner has the owner's scale in its points but the buffs
+it was made with, so its cells use those: copy the table before placing it.
 
 Differences from Manim 0.20.1, named:
+- under a transforming owner, what an accessor builds lies in the table's own plane: in
+  `InWorld(t).scale(2).shift(2 * OUT)` a cell is 4.6 wide, as in Manim's
+  `t.scale(2).shift(2 * OUT)` (`Table.scale` scales the buffs), and at z = 2 with the
+  lines, where Manim's cell is at z = 0 (Manim builds a cell at z = 0 whatever the table's
+  z; unowned, this one does too);
 - `Table`'s entries are `Text` by default, where Manim's are `Paragraph`, which this SDK
   does not have yet (C2's text mobjects): a string entry is one line of text, and a
   string with a line break is not set as lines;
@@ -58,7 +66,8 @@ from palladion.geometry.shape_matchers import BackgroundRectangle
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
 from palladion.tex.matrix import KeyedGroup, key_for
-from palladion.tex.members_frame import MembersFrame
+from palladion.mobject.membership import owner_of
+from palladion.tex.members_frame import MembersFrame, node_handles, add_as_drawn
 from palladion.text import Text
 from palladion.theme.colors import BLACK, PURE_YELLOW, color as as_color
 from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
@@ -99,6 +108,7 @@ class Table(KeyedGroup):
         mob_table = self._table_to_mob_table(table)
         self.elements_without_labels = VGroup(*it.chain(*mob_table))
         mob_table = self._add_labels(mob_table)
+        self._refuse_placed_entries(mob_table)
         self._organize_mob_table(mob_table)
         self.elements = VGroup(*it.chain(*mob_table))
         if self._placeholder is not None:
@@ -119,6 +129,18 @@ class Table(KeyedGroup):
                                                   **self.element_to_mobject_config})
                  for j, item in enumerate(row)]
                 for i, row in enumerate(table)]
+
+    def _refuse_placed_entries(self, table) -> None:
+        """A table is arranged by the kernel's `arrange_in_grid`, in scene coordinates, so
+        an entry already drawn under an owner would be spaced in another frame than its
+        lines and cells: refused, naming the rewrite."""
+        for row in table:
+            for m in row:
+                for h in node_handles(m):
+                    if owner_of(h) is not None:
+                        raise ValueError(f"{type(self).__name__}: the entry {m!r} is already drawn under "
+                                         f"{owner_of(h)!r}; build the table from entries that are not placed under an "
+                                         "owner, then give the table to the owner")
 
     def _organize_mob_table(self, table) -> VGroup:
         help_table = VGroup()
@@ -149,10 +171,10 @@ class Table(KeyedGroup):
 
     def _line(self, kind: str, group: VGroup, frame: MembersFrame, start, end) -> None:
         """A line from `start` to `end` in the entries' frame, taken by the table."""
-        line = Line(start, end, **{"key": self.child_key(f"{kind}_line.{len(group)}"), **self.line_config})
+        line = frame.to_scene(Line(start, end, **{"key": self.child_key(f"{kind}_line.{len(group)}"),
+                                                  **self.line_config}))
         group.add(line)
-        self.add(line)
-        frame.settle(line)
+        add_as_drawn(self, line)
 
     def _add_horizontal_lines(self):
         frame = MembersFrame([self.elements])
@@ -251,8 +273,10 @@ class Table(KeyedGroup):
             mob.add_background_rectangle(color=as_color(color))
         return self
 
-    def _cell(self, frame: MembersFrame, pos, **kwargs) -> Polygon:
-        """Manim's cell at `pos`, built in the entries' frame (`frame`), detached."""
+    def get_cell(self, pos=(1, 1), **kwargs) -> Polygon:
+        """The cell at `pos` (row, column, from 1, counting labels): a new rectangle,
+        Manim's, built in the table's frame and drawn there."""
+        frame = MembersFrame([self.elements])
         row = self.get_rows()[pos[0] - 1]
         col = self.get_columns()[pos[1] - 1]
         left, right = frame.critical(col, LEFT)[0], frame.critical(col, RIGHT)[0]
@@ -261,31 +285,25 @@ class Table(KeyedGroup):
         edge_ur = [right + self.h_buff / 2, top + self.v_buff / 2, 0]
         edge_dl = [left - self.h_buff / 2, bottom - self.v_buff / 2, 0]
         edge_dr = [right + self.h_buff / 2, bottom - self.v_buff / 2, 0]
-        return Polygon(edge_ul, edge_ur, edge_dr, edge_dl, **kwargs)
-
-    def get_cell(self, pos=(1, 1), **kwargs) -> Polygon:
-        """The cell at `pos` (row, column, from 1, counting labels): a new rectangle, where
-        the table draws its entries."""
-        frame = MembersFrame([self.elements])
-        return frame.to_scene(self._cell(frame, pos, **kwargs))
-
-    def _highlighted_cell(self, frame: MembersFrame, pos, color, **kwargs) -> BackgroundRectangle:
-        return BackgroundRectangle(self._cell(frame, pos), color=as_color(color), **kwargs)
+        return frame.to_scene(Polygon(edge_ul, edge_ur, edge_dr, edge_dl, **kwargs))
 
     def get_highlighted_cell(self, pos=(1, 1), color=PURE_YELLOW, **kwargs) -> BackgroundRectangle:
+        """A background rectangle on `get_cell(pos)`, built in the table's frame."""
         frame = MembersFrame([self.elements])
-        return frame.to_scene(self._highlighted_cell(frame, pos, color, **kwargs))
+        cell = self.get_cell(pos)
+        return frame.to_scene(BackgroundRectangle(cell if frame.scene else frame.copy_in(cell),
+                                                  color=as_color(color), **kwargs))
 
     def add_highlighted_cell(self, pos=(1, 1), color=PURE_YELLOW, **kwargs):
-        """A highlighted cell behind the table at `pos`, which the entry there names as its
-        `background_rectangle`."""
+        """`get_highlighted_cell(pos)` behind the table, drawn where it was built, which the
+        entry there names as its `background_rectangle`."""
         at = (pos[0], pos[1])
         n = self._highlights[at] = self._highlights.get(at, 0) + 1
         role = f"highlight.{at[0]}.{at[1]}" + (f".{n}" if n > 1 else "")
-        frame = MembersFrame([self.elements])
-        bg_cell = self._highlighted_cell(frame, pos, color, **{"key": self.child_key(role), **kwargs})
+        bg_cell = self.get_highlighted_cell(pos, color=as_color(color),
+                                            **{**key_for(self.get_highlighted_cell, self.child_key(role)), **kwargs})
+        add_as_drawn(self, bg_cell)
         self.add_to_back(bg_cell)
-        frame.settle(bg_cell)
         entry = self.get_entries(pos)
         entry.background_rectangle = bg_cell
         return self

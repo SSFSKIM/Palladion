@@ -110,6 +110,16 @@ MATRIX_CASES = [
     ("BraceText", [new("s", "Square"), new("b", "BraceText", "$s", "side"), get("b", "label")]),
     ("BraceText up", [new("s", "Rectangle", width=2.5, height=1.0),
                       new("b", "BraceText", "$s", "width", brace_direction=UP, font_size=36)]),
+    # Transformed as an owner would transform them: `test_matrix.py` runs the same under an InWorld.
+    ("Matrix scaled and lifted", [new("m", "Matrix", TALL), do("m", "scale", [2]),
+                                  do("m", "shift", [[0.5, -0.25, 2.0]]), *(get("m", r) for r in ACCESSORS)]),
+    ("BraceLabel scaled and lifted, change_label", [new("s", "Square"), new("b", "BraceLabel", "$s", "x"),
+                                                    do("b", "scale", [2]), do("b", "shift", [[0.5, -0.25, 2.0]]),
+                                                    do("b", "change_label", ["y"]), get("b", "label")]),
+    ("BraceLabel scaled and lifted, shift_brace", [new("s", "Square"), new("c", "Circle", radius=2.0),
+                                                   new("b", "BraceLabel", "$s", "x"), do("b", "scale", [2]),
+                                                   do("b", "shift", [[0.5, -0.25, 2.0]]), do("b", "shift_brace", ["$c"]),
+                                                   get("b", "brace"), get("b", "label")]),
 ]
 
 

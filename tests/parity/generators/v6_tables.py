@@ -80,6 +80,16 @@ TABLE_CASES = [
                                 new("c", "Triangle"), new("d", "Dot")))),
     ("Table background", table("Table", TEXT, include_background_rectangle=True)),
     ("Table entry backgrounds", table("Table", TEXT, add_background_rectangles_to_entries=True)),
+    # A table transformed as an owner would transform it (`Table.scale` scales the buffs; the
+    # cells are built at z = 0): `test_table.py` runs the same under an InWorld.
+    ("Table scaled and lifted",
+     [new("a", "Square", side_length=1.0), new("b", "Square", side_length=0.5), new("c", "Square", side_length=0.7),
+      new("d", "Square", side_length=1.2),
+      new("t", "MobjectTable", {"list": [{"list": ["$a", "$b"]}, {"list": ["$c", "$d"]}]}, include_outer_lines=True),
+      do("t", "scale", [2]), do("t", "shift", [[0.5, -0.25, 2.0]]),
+      get("t", "h_buff"), get("t", "v_buff"), get("t", "get_cell", [pos(1, 1)]), get("t", "get_cell", [pos(2, 2)]),
+      get("t", "get_highlighted_cell", [pos(1, 1)]), get("t", "get_horizontal_lines"),
+      get("t", "get_vertical_lines"), do("t", "add_highlighted_cell", [pos(1, 1)])]),
 ]
 
 

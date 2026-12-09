@@ -28466,7 +28466,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -28566,7 +28566,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -28669,7 +28669,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -28769,7 +28769,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -28881,7 +28881,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -28981,7 +28981,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -29084,7 +29084,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -29184,7 +29184,7 @@
         }
        },
        {
-        "before_own": true,
+        "before_ink": true,
         "class": "attached",
         "members": {
          "list": [
@@ -29297,7 +29297,7 @@
        }
       },
       {
-       "before_own": true,
+       "before_ink": true,
        "class": "attached",
        "members": {
         "list": [
@@ -29397,7 +29397,7 @@
        }
       },
       {
-       "before_own": true,
+       "before_ink": true,
        "class": "attached",
        "members": {
         "list": [
@@ -29497,7 +29497,7 @@
        }
       },
       {
-       "before_own": true,
+       "before_ink": true,
        "class": "attached",
        "members": {
         "list": [
@@ -29597,7 +29597,7 @@
        }
       },
       {
-       "before_own": true,
+       "before_ink": true,
        "class": "attached",
        "members": {
         "list": [
@@ -29839,6 +29839,1740 @@
      "t",
      "get_columns",
      [],
+     {}
+    ]
+   ]
+  },
+  {
+   "boxes": [],
+   "name": "Table scaled and lifted",
+   "results": [
+    {
+     "f64le": "zczMzMzMBEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZ+T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "shape": {
+      "list": [
+       {
+        "class": "Polygon",
+        "curves": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MzMzMzMzEcBmZmZmZmYMQAAAAAAAAAAAIiIiIiIiBsBmZmZmZmYMQAAAAAAAAAAAvLu7u7u7879mZmZmZmYMQAAAAAAAAAAANDMzMzMz0z9mZmZmZmYMQAAAAAAAAAAANDMzMzMz0z9mZmZmZmYMQAAAAAAAAAAANDMzMzMz0z/NzMzMzMwCQAAAAAAAAAAANDMzMzMz0z9mZmZmZmbyPwAAAAAAAAAANDMzMzMz0z+gmZmZmZmpvwAAAAAAAAAANDMzMzMz0z+gmZmZmZmpvwAAAAAAAAAAu7u7u7u787+gmZmZmZmpvwAAAAAAAAAAISIiIiIiBsCgmZmZmZmpvwAAAAAAAAAAMzMzMzMzEcCgmZmZmZmpvwAAAAAAAAAAMzMzMzMzEcCgmZmZmZmpvwAAAAAAAAAAMzMzMzMzEcBlZmZmZmbyPwAAAAAAAAAAMzMzMzMzEcDMzMzMzMwCQAAAAAAAAAAAMzMzMzMzEcBmZmZmZmYMQAAAAAAAAAAA",
+         "shape": [
+          16,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAMEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "shape": {
+      "list": [
+       {
+        "class": "Polygon",
+        "curves": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "LDMzMzMz0z+gmZmZmZmpvwAAAAAAAAAAdnd3d3d3/z+gmZmZmZmpvwAAAAAAAAAAERERERERDUCgmZmZmZmpvwAAAAAAAAAAMzMzMzMzFUCgmZmZmZmpvwAAAAAAAAAAMzMzMzMzFUCgmZmZmZmpvwAAAAAAAAAANDMzMzMzFUAiIiIiIiL2vwAAAAAAAAAAMzMzMzMzFUC7u7u7u7sFwAAAAAAAAAAAMzMzMzMzFUAzMzMzMzMQwAAAAAAAAAAAMzMzMzMzFUAzMzMzMzMQwAAAAAAAAAAAEhERERERDUAzMzMzMzMQwAAAAAAAAAAAd3d3d3d3/z8zMzMzMzMQwAAAAAAAAAAALDMzMzMz0z8zMzMzMzMQwAAAAAAAAAAALDMzMzMz0z8zMzMzMzMQwAAAAAAAAAAALDMzMzMz0z+8u7u7u7sFwAAAAAAAAAAALDMzMzMz0z8jIiIiIiL2vwAAAAAAAAAALDMzMzMz0z+gmZmZmZmpvwAAAAAAAAAA",
+         "shape": [
+          16,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "FhYWFhYW1j+ZmJiYmJjoP7y7u7u7u+s/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAMEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "shape": {
+      "list": [
+       {
+        "class": "BackgroundRectangle",
+        "curves": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAA6D8=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MDMzMzMz0z9mZmZmZmYMQAAAAAAAAAAAu7u7u7u7879mZmZmZmYMQAAAAAAAAAAAIiIiIiIiBsBmZmZmZmYMQAAAAAAAAAAAMzMzMzMzEcBmZmZmZmYMQAAAAAAAAAAAMzMzMzMzEcBmZmZmZmYMQAAAAAAAAAAAMzMzMzMzEcDNzMzMzMwCQAAAAAAAAAAAMzMzMzMzEcBoZmZmZmbyPwAAAAAAAAAAMzMzMzMzEcCAmZmZmZmpvwAAAAAAAAAAMzMzMzMzEcCAmZmZmZmpvwAAAAAAAAAAIiIiIiIiBsCAmZmZmZmpvwAAAAAAAAAAvbu7u7u787+AmZmZmZmpvwAAAAAAAAAAMDMzMzMz0z+AmZmZmZmpvwAAAAAAAAAAMDMzMzMz0z+AmZmZmZmpvwAAAAAAAAAAMDMzMzMz0z9mZmZmZmbyPwAAAAAAAAAAMDMzMzMz0z/MzMzMzMwCQAAAAAAAAAAAMDMzMzMz0z9mZmZmZmYMQAAAAAAAAAAA",
+         "shape": [
+          16,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAMEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "shape": {
+      "list": [
+       {
+        "class": "VGroup"
+       },
+       {
+        "class": "Line",
+        "curves": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MzMzMzMzEcBmZmZmZmYMQAAAAAAAAABAm5mZmZmZ8b9nZmZmZmYMQAAAAAAAAABAzMzMzMzMAEBmZmZmZmYMQAAAAAAAAABAMzMzMzMzFUBmZmZmZmYMQAAAAAAAAABA",
+         "shape": [
+          4,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       },
+       {
+        "class": "Line",
+        "curves": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MzMzMzMzEcAzMzMzMzMQwAAAAAAAAABAm5mZmZmZ8b80MzMzMzMQwAAAAAAAAABAzMzMzMzMAEAzMzMzMzMQwAAAAAAAAABAMzMzMzMzFUAzMzMzMzMQwAAAAAAAAABA",
+         "shape": [
+          4,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       },
+       {
+        "class": "Line",
+        "curves": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MzMzMzMzEcCgmZmZmZmpvwAAAAAAAABAm5mZmZmZ8b+cmZmZmZmpvwAAAAAAAABAzMzMzMzMAECgmZmZmZmpvwAAAAAAAABAMzMzMzMzFUCgmZmZmZmpvwAAAAAAAABA",
+         "shape": [
+          4,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "shape": {
+      "list": [
+       {
+        "class": "VGroup"
+       },
+       {
+        "class": "Line",
+        "curves": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MzMzMzMzEcBmZmZmZmYMQAAAAAAAAABAMzMzMzMzEcBGRERERETwPwAAAAAAAABAMzMzMzMzEcBDRERERET4vwAAAAAAAABAMzMzMzMzEcAzMzMzMzMQwAAAAAAAAABA",
+         "shape": [
+          4,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       },
+       {
+        "class": "Line",
+        "curves": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MzMzMzMzFUBmZmZmZmYMQAAAAAAAAABAMzMzMzMzFUBGRERERETwPwAAAAAAAABAMzMzMzMzFUBDRERERET4vwAAAAAAAABAMzMzMzMzFUAzMzMzMzMQwAAAAAAAAABA",
+         "shape": [
+          4,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       },
+       {
+        "class": "Line",
+        "curves": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "fill": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "fill_opacity": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        },
+        "points": {
+         "f64le": "MDMzMzMz0z8zMzMzMzMQwAAAAAAAAABAMDMzMzMz0z9GRERERET4vwAAAAAAAABAMDMzMzMz0z9DRERERETwPwAAAAAAAABAMDMzMzMz0z9mZmZmZmYMQAAAAAAAAABA",
+         "shape": [
+          4,
+          3
+         ]
+        },
+        "stroke": {
+         "rgb": {
+          "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+          "shape": [
+           3
+          ]
+         }
+        },
+        "stroke_opacity": {
+         "f64le": "AAAAAAAA8D8=",
+         "shape": [
+          1
+         ]
+        },
+        "stroke_width": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "subpaths": {
+         "f64le": "AAAAAAAAEEA=",
+         "shape": [
+          1
+         ]
+        },
+        "z_index": {
+         "f64le": "AAAAAAAAAAA=",
+         "shape": [
+          1
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "shapes": {
+    "a": {
+     "list": [
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAA8L8AAAAAAAAGQAAAAAAAAABAqqqqqqqq+r8AAAAAAAAGQAAAAAAAAABAqqqqqqqqAsAAAAAAAAAGQAAAAAAAAABAAAAAAAAACMAAAAAAAAAGQAAAAAAAAABAAAAAAAAACMAAAAAAAAAGQAAAAAAAAABAAAAAAAAACMCqqqqqqqoAQAAAAAAAAABAAAAAAAAACMCsqqqqqqr2PwAAAAAAAABAAAAAAAAACMAAAAAAAADoPwAAAAAAAABAAAAAAAAACMAAAAAAAADoPwAAAAAAAABAq6qqqqqqAsAAAAAAAADoPwAAAAAAAABArKqqqqqq+r8AAAAAAADoPwAAAAAAAABAAAAAAAAA8L8AAAAAAADoPwAAAAAAAABAAAAAAAAA8L8AAAAAAADoPwAAAAAAAABAAAAAAAAA8L+sqqqqqqr2PwAAAAAAAABAAAAAAAAA8L+qqqqqqqoAQAAAAAAAAABAAAAAAAAA8L8AAAAAAAAGQAAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    },
+    "b": {
+     "list": [
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZmCkAAAAAAAAACQAAAAAAAAABAvLu7u7u7B0AAAAAAAAACQAAAAAAAAABAEBERERERBUAAAAAAAAACQAAAAAAAAABAZmZmZmZmAkAAAAAAAAACQAAAAAAAAABAZmZmZmZmAkAAAAAAAAACQAAAAAAAAABAZmZmZmZmAkCsqqqqqqr+PwAAAAAAAABAZmZmZmZmAkBUVVVVVVX5PwAAAAAAAABAZmZmZmZmAkAAAAAAAAD0PwAAAAAAAABAZmZmZmZmAkAAAAAAAAD0PwAAAAAAAABAEBERERERBUAAAAAAAAD0PwAAAAAAAABAvLu7u7u7B0AAAAAAAAD0PwAAAAAAAABAZmZmZmZmCkAAAAAAAAD0PwAAAAAAAABAZmZmZmZmCkAAAAAAAAD0PwAAAAAAAABAZmZmZmZmCkBUVVVVVVX5PwAAAAAAAABAZmZmZmZmCkCsqqqqqqr+PwAAAAAAAABAZmZmZmZmCkAAAAAAAAACQAAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    },
+    "c": {
+     "list": [
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "zczMzMzM9L+amZmZmZn1vwAAAAAAAABARERERERE/L+amZmZmZn1vwAAAAAAAABA3t3d3d3dAcCamZmZmZn1vwAAAAAAAABAmpmZmZmZBcCamZmZmZn1vwAAAAAAAABAmpmZmZmZBcCamZmZmZn1vwAAAAAAAABAmpmZmZmZBcARERERERH9vwAAAAAAAABAmpmZmZmZBcBEREREREQCwAAAAAAAAABAmpmZmZmZBcAAAAAAAAAGwAAAAAAAAABAmpmZmZmZBcAAAAAAAAAGwAAAAAAAAABA3t3d3d3dAcAAAAAAAAAGwAAAAAAAAABARERERERE/L8AAAAAAAAGwAAAAAAAAABAzczMzMzM9L8AAAAAAAAGwAAAAAAAAABAzczMzMzM9L8AAAAAAAAGwAAAAAAAAABAzczMzMzM9L9EREREREQCwAAAAAAAAABAzczMzMzM9L8SERERERH9vwAAAAAAAABAzczMzMzM9L+amZmZmZn1vwAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    },
+    "d": {
+     "list": [
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAEEA0MzMzMzPrvwAAAAAAAABAmpmZmZmZCUA0MzMzMzPrvwAAAAAAAABANDMzMzMzA0A0MzMzMzPrvwAAAAAAAABAmJmZmZmZ+T80MzMzMzPrvwAAAAAAAABAmJmZmZmZ+T80MzMzMzPrvwAAAAAAAABAmJmZmZmZ+T9mZmZmZmb6vwAAAAAAAABAmJmZmZmZ+T+amZmZmZkDwAAAAAAAAABAmJmZmZmZ+T8AAAAAAAAKwAAAAAAAAABAmJmZmZmZ+T8AAAAAAAAKwAAAAAAAAABAMjMzMzMzA0AAAAAAAAAKwAAAAAAAAABAmJmZmZmZCUAAAAAAAAAKwAAAAAAAAABAAAAAAAAAEEAAAAAAAAAKwAAAAAAAAABAAAAAAAAAEEAAAAAAAAAKwAAAAAAAAABAAAAAAAAAEECamZmZmZkDwAAAAAAAAABAAAAAAAAAEEBnZmZmZmb6vwAAAAAAAABAAAAAAAAAEEA0MzMzMzPrvwAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    },
+    "t": {
+     "list": [
+      {
+       "class": "MobjectTable"
+      },
+      {
+       "class": "BackgroundRectangle",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAA6D8=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MDMzMzMz0z9mZmZmZmYMQAAAAAAAAAAAu7u7u7u7879mZmZmZmYMQAAAAAAAAAAAIiIiIiIiBsBmZmZmZmYMQAAAAAAAAAAAMzMzMzMzEcBmZmZmZmYMQAAAAAAAAAAAMzMzMzMzEcBmZmZmZmYMQAAAAAAAAAAAMzMzMzMzEcDNzMzMzMwCQAAAAAAAAAAAMzMzMzMzEcBoZmZmZmbyPwAAAAAAAAAAMzMzMzMzEcCAmZmZmZmpvwAAAAAAAAAAMzMzMzMzEcCAmZmZmZmpvwAAAAAAAAAAIiIiIiIiBsCAmZmZmZmpvwAAAAAAAAAAvbu7u7u787+AmZmZmZmpvwAAAAAAAAAAMDMzMzMz0z+AmZmZmZmpvwAAAAAAAAAAMDMzMzMz0z+AmZmZmZmpvwAAAAAAAAAAMDMzMzMz0z9mZmZmZmbyPwAAAAAAAAAAMDMzMzMz0z/MzMzMzMwCQAAAAAAAAAAAMDMzMzMz0z9mZmZmZmYMQAAAAAAAAAAA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "VGroup"
+      },
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAA8L8AAAAAAAAGQAAAAAAAAABAqqqqqqqq+r8AAAAAAAAGQAAAAAAAAABAqqqqqqqqAsAAAAAAAAAGQAAAAAAAAABAAAAAAAAACMAAAAAAAAAGQAAAAAAAAABAAAAAAAAACMAAAAAAAAAGQAAAAAAAAABAAAAAAAAACMCqqqqqqqoAQAAAAAAAAABAAAAAAAAACMCsqqqqqqr2PwAAAAAAAABAAAAAAAAACMAAAAAAAADoPwAAAAAAAABAAAAAAAAACMAAAAAAAADoPwAAAAAAAABAq6qqqqqqAsAAAAAAAADoPwAAAAAAAABArKqqqqqq+r8AAAAAAADoPwAAAAAAAABAAAAAAAAA8L8AAAAAAADoPwAAAAAAAABAAAAAAAAA8L8AAAAAAADoPwAAAAAAAABAAAAAAAAA8L+sqqqqqqr2PwAAAAAAAABAAAAAAAAA8L+qqqqqqqoAQAAAAAAAAABAAAAAAAAA8L8AAAAAAAAGQAAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "ZmZmZmZmCkAAAAAAAAACQAAAAAAAAABAvLu7u7u7B0AAAAAAAAACQAAAAAAAAABAEBERERERBUAAAAAAAAACQAAAAAAAAABAZmZmZmZmAkAAAAAAAAACQAAAAAAAAABAZmZmZmZmAkAAAAAAAAACQAAAAAAAAABAZmZmZmZmAkCsqqqqqqr+PwAAAAAAAABAZmZmZmZmAkBUVVVVVVX5PwAAAAAAAABAZmZmZmZmAkAAAAAAAAD0PwAAAAAAAABAZmZmZmZmAkAAAAAAAAD0PwAAAAAAAABAEBERERERBUAAAAAAAAD0PwAAAAAAAABAvLu7u7u7B0AAAAAAAAD0PwAAAAAAAABAZmZmZmZmCkAAAAAAAAD0PwAAAAAAAABAZmZmZmZmCkAAAAAAAAD0PwAAAAAAAABAZmZmZmZmCkBUVVVVVVX5PwAAAAAAAABAZmZmZmZmCkCsqqqqqqr+PwAAAAAAAABAZmZmZmZmCkAAAAAAAAACQAAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "zczMzMzM9L+amZmZmZn1vwAAAAAAAABARERERERE/L+amZmZmZn1vwAAAAAAAABA3t3d3d3dAcCamZmZmZn1vwAAAAAAAABAmpmZmZmZBcCamZmZmZn1vwAAAAAAAABAmpmZmZmZBcCamZmZmZn1vwAAAAAAAABAmpmZmZmZBcARERERERH9vwAAAAAAAABAmpmZmZmZBcBEREREREQCwAAAAAAAAABAmpmZmZmZBcAAAAAAAAAGwAAAAAAAAABAmpmZmZmZBcAAAAAAAAAGwAAAAAAAAABA3t3d3d3dAcAAAAAAAAAGwAAAAAAAAABARERERERE/L8AAAAAAAAGwAAAAAAAAABAzczMzMzM9L8AAAAAAAAGwAAAAAAAAABAzczMzMzM9L8AAAAAAAAGwAAAAAAAAABAzczMzMzM9L9EREREREQCwAAAAAAAAABAzczMzMzM9L8SERERERH9vwAAAAAAAABAzczMzMzM9L+amZmZmZn1vwAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Square",
+       "curves": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "AAAAAAAAEEA0MzMzMzPrvwAAAAAAAABAmpmZmZmZCUA0MzMzMzPrvwAAAAAAAABANDMzMzMzA0A0MzMzMzPrvwAAAAAAAABAmJmZmZmZ+T80MzMzMzPrvwAAAAAAAABAmJmZmZmZ+T80MzMzMzPrvwAAAAAAAABAmJmZmZmZ+T9mZmZmZmb6vwAAAAAAAABAmJmZmZmZ+T+amZmZmZkDwAAAAAAAAABAmJmZmZmZ+T8AAAAAAAAKwAAAAAAAAABAmJmZmZmZ+T8AAAAAAAAKwAAAAAAAAABAMjMzMzMzA0AAAAAAAAAKwAAAAAAAAABAmJmZmZmZCUAAAAAAAAAKwAAAAAAAAABAAAAAAAAAEEAAAAAAAAAKwAAAAAAAAABAAAAAAAAAEEAAAAAAAAAKwAAAAAAAAABAAAAAAAAAEECamZmZmZkDwAAAAAAAAABAAAAAAAAAEEBnZmZmZmb6vwAAAAAAAABAAAAAAAAAEEA0MzMzMzPrvwAAAAAAAABA",
+        "shape": [
+         16,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAMEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Line",
+       "curves": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMzEcBmZmZmZmYMQAAAAAAAAABAm5mZmZmZ8b9nZmZmZmYMQAAAAAAAAABAzMzMzMzMAEBmZmZmZmYMQAAAAAAAAABAMzMzMzMzFUBmZmZmZmYMQAAAAAAAAABA",
+        "shape": [
+         4,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Line",
+       "curves": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMzEcAzMzMzMzMQwAAAAAAAAABAm5mZmZmZ8b80MzMzMzMQwAAAAAAAAABAzMzMzMzMAEAzMzMzMzMQwAAAAAAAAABAMzMzMzMzFUAzMzMzMzMQwAAAAAAAAABA",
+        "shape": [
+         4,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Line",
+       "curves": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMzEcCgmZmZmZmpvwAAAAAAAABAm5mZmZmZ8b+cmZmZmZmpvwAAAAAAAABAzMzMzMzMAECgmZmZmZmpvwAAAAAAAABAMzMzMzMzFUCgmZmZmZmpvwAAAAAAAABA",
+        "shape": [
+         4,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Line",
+       "curves": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMzEcBmZmZmZmYMQAAAAAAAAABAMzMzMzMzEcBGRERERETwPwAAAAAAAABAMzMzMzMzEcBDRERERET4vwAAAAAAAABAMzMzMzMzEcAzMzMzMzMQwAAAAAAAAABA",
+        "shape": [
+         4,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Line",
+       "curves": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MzMzMzMzFUBmZmZmZmYMQAAAAAAAAABAMzMzMzMzFUBGRERERETwPwAAAAAAAABAMzMzMzMzFUBDRERERET4vwAAAAAAAABAMzMzMzMzFUAzMzMzMzMQwAAAAAAAAABA",
+        "shape": [
+         4,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      },
+      {
+       "class": "Line",
+       "curves": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "fill": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "fill_opacity": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       },
+       "points": {
+        "f64le": "MDMzMzMz0z8zMzMzMzMQwAAAAAAAAABAMDMzMzMz0z9GRERERET4vwAAAAAAAABAMDMzMzMz0z9DRERERETwPwAAAAAAAABAMDMzMzMz0z9mZmZmZmYMQAAAAAAAAABA",
+        "shape": [
+         4,
+         3
+        ]
+       },
+       "stroke": {
+        "rgb": {
+         "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+         "shape": [
+          3
+         ]
+        }
+       },
+       "stroke_opacity": {
+        "f64le": "AAAAAAAA8D8=",
+        "shape": [
+         1
+        ]
+       },
+       "stroke_width": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "subpaths": {
+        "f64le": "AAAAAAAAEEA=",
+        "shape": [
+         1
+        ]
+       },
+       "z_index": {
+        "f64le": "AAAAAAAAAAA=",
+        "shape": [
+         1
+        ]
+       }
+      }
+     ]
+    }
+   },
+   "steps": [
+    [
+     "new",
+     "a",
+     "Square",
+     {
+      "side_length": 1.0
+     }
+    ],
+    [
+     "new",
+     "b",
+     "Square",
+     {
+      "side_length": 0.5
+     }
+    ],
+    [
+     "new",
+     "c",
+     "Square",
+     {
+      "side_length": 0.7
+     }
+    ],
+    [
+     "new",
+     "d",
+     "Square",
+     {
+      "side_length": 1.2
+     }
+    ],
+    [
+     "new",
+     "t",
+     "MobjectTable",
+     {
+      "list": [
+       {
+        "list": [
+         "$a",
+         "$b"
+        ]
+       },
+       {
+        "list": [
+         "$c",
+         "$d"
+        ]
+       }
+      ]
+     },
+     {
+      "include_outer_lines": true
+     }
+    ],
+    [
+     "do",
+     "t",
+     "scale",
+     [
+      2
+     ],
+     {}
+    ],
+    [
+     "do",
+     "t",
+     "shift",
+     [
+      [
+       0.5,
+       -0.25,
+       2.0
+      ]
+     ],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "h_buff",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "v_buff",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "get_cell",
+     [
+      {
+       "list": [
+        1,
+        1
+       ]
+      }
+     ],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "get_cell",
+     [
+      {
+       "list": [
+        2,
+        2
+       ]
+      }
+     ],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "get_highlighted_cell",
+     [
+      {
+       "list": [
+        1,
+        1
+       ]
+      }
+     ],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "get_horizontal_lines",
+     [],
+     {}
+    ],
+    [
+     "get",
+     "t",
+     "get_vertical_lines",
+     [],
+     {}
+    ],
+    [
+     "do",
+     "t",
+     "add_highlighted_cell",
+     [
+      {
+       "list": [
+        1,
+        1
+       ]
+      }
+     ],
      {}
     ]
    ]

@@ -7,10 +7,20 @@ MANIM-LICENSE.txt beside this file), operation for operation: the brace is V4's 
 for `BraceText`) is put with the brace's `put_at_tip`. A brace label is a collection
 (AD2) of the brace and the label, keyed from its key (Z4): `child_key("brace")` and
 `child_key("label")`, each later label `"label.<n>"` (the n-th it has had), so a replaced
-label can stay on screen beside the new one. Under an owner (Z4), `shift_brace` and
-`change_label` build in the frame the brace and label share, with Manim's arithmetic, and
-the kernel places the result (`members_frame.py`): the label goes where Manim's would
-relative to the brace label, and a target given to `shift_brace` is read where it is drawn.
+label can stay on screen beside the new one. Under an owner (Z4), the rule of
+`members_frame.py`: a brace label lives in the frame of the innermost owner its brace and
+label share, `shift_brace` and `change_label` do Manim's arithmetic in that frame, and
+what they make is drawn in it (`add_as_drawn`): the label goes where the unowned brace
+label's would, mapped by the owner, and a target given to `shift_brace` is read where it
+is drawn.
+
+Differs from Manim 0.20.1, named: after a scaling owner, `change_label` makes the new
+label at the default size in the owner's frame, so it is drawn scaled with the brace
+label and the buff from the tip scales too. Manim, after `b.scale(2)`, makes it at the
+default size and puts it the unscaled buff from the scaled brace's tip: for
+`BraceLabel(Square(), "x")` scaled by 2 and lifted to z = 2, `change_label("y")` gives
+Manim's label 0.3223 high, centre y -2.0328; here, in `InWorld(b).scale(2)` and lifted,
+0.6446 high, centre y -2.4439 (unowned, `b.scale(2)` gives Manim's).
 
 Kept as Manim 0.20.1 does it, since a translated scene shows it:
 - `shift_brace(obj)` makes a new brace for `obj`, which `brace` then names, and moves
@@ -36,7 +46,7 @@ from palladion.theme.constants import DEFAULT_FONT_SIZE, DEFAULT_MOBJECT_TO_MOBJ
 
 from .mathtex import MathTex
 from .matrix import KeyedGroup, key_for
-from .members_frame import MembersFrame
+from .members_frame import MembersFrame, add_as_drawn
 
 
 class BraceLabel(KeyedGroup):
@@ -91,10 +101,10 @@ class BraceLabel(KeyedGroup):
                                                       **kwargs})
         if frame.scene:
             self.brace.put_at_tip(self.label)
-        else:  # the new label is detached: its own coordinates are the frame's until it is added
+        else:  # the new label is made detached, in the frame's coordinates, then drawn in the frame
             self._put_at_tip(MembersFrame([]), frame.copy_in(self.brace), self.label)
-        self.add(self.label)
-        frame.settle(self.label)
+            frame.to_scene(self.label)
+        add_as_drawn(self, self.label)
         return self
 
     def change_brace_label(self, obj, *text, **kwargs):

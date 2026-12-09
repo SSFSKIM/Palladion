@@ -6,10 +6,12 @@ pinned release uses them, only to measure boxes.
 
 Palladion never typesets in Python, so what is compared is the arithmetic around boxes.
 Every typeset thing a case makes is a stand-in here: a subclass of Manim's class (so its
-type checks and records take it) that skips LaTeX and Pango and is a closed rectangle of
-the width and height the real Manim object of the same source has, measured once with
-the real class and scaled with the font size, centred at the origin as Manim centres a
-typeset string. A `MathTex` of several strings is one rectangle per part, laid left to
+type checks and records take it) that skips LaTeX and Pango and holds, as a member (its
+ink is in members, as a real one's glyphs are, so what is added to its back paints under
+it), a closed rectangle of the width and height the real Manim object of the same source
+has, measured once with the real class and scaled with the font size, centred at the
+origin as Manim centres a typeset string. A `MathTex` of several strings is one rectangle
+per part, laid left to
 right `GAP` apart (scaled with the font size) with their centres on one line, then
 centred; each part is a label of its own, as `split()` and indexing give Manim's parts.
 A matrix's brackets are such stand-ins of the bracket source Manim writes, so the
@@ -87,7 +89,8 @@ def _initial_height(height: float, font_size: float) -> float:
 
 
 class _Part(manim.SingleStringMathTex):
-    """One part of a several-string stand-in: a rectangle and a label, whose own fill is
+    """A stand-in's ink, or one part of a several-string stand-in: a rectangle and a label,
+    whose own fill is
     the paint a real part's glyphs get (as `v4_labeled.py`'s stand-ins), not a real
     `MathTexPart`'s own record (measured: the equation's colour at opacity 0)."""
 
@@ -119,7 +122,7 @@ class MathTex(manim.MathTex):
         scale = font_size / manim.DEFAULT_FONT_SIZE
         parts = measure(self.KIND, strings, arg_separator)
         if len(parts) == 1:
-            _rectangle(self, parts[0][0] * scale, parts[0][1] * scale)
+            self.add(_Part(color, parts[0][0] * scale, parts[0][1] * scale, (0.0, 0.0)))
         else:
             x = 0.0
             for w, h in parts:
@@ -148,7 +151,7 @@ class Text(manim.Text):
         self._font_size = font_size
         (w, h), = measure("text", (text,), "")
         scale = font_size / manim.DEFAULT_FONT_SIZE
-        _rectangle(self, w * scale, h * scale)
+        self.add(_Part(color, w * scale, h * scale, (0.0, 0.0)))
         self.initial_height = self.height
 
 
@@ -161,7 +164,7 @@ class Paragraph(manim.Paragraph):
         manim.VMobject.__init__(self, color=color, fill_opacity=1.0, stroke_width=0, **kwargs)
         (w, h), = measure("text", (text,), "")
         scale = font_size / manim.DEFAULT_FONT_SIZE
-        _rectangle(self, w * scale, h * scale)
+        self.add(_Part(color, w * scale, h * scale, (0.0, 0.0)))
 
 
 def _defaults(cls, **defaults):
@@ -187,7 +190,7 @@ def _number_chars() -> None:
     for c, (w, h) in CHARS.items():
         stand_in = MathTex.__new__(MathTex)
         manim.VMobject.__init__(stand_in, color=manim.VMobject().color, fill_opacity=1.0, stroke_width=0)
-        _rectangle(stand_in, w, h)
+        stand_in.add(_Part(stand_in.color, w, h, (0.0, 0.0)))
         stand_in.tex_strings, stand_in.tex_string, stand_in.arg_separator = [c], c, " "
         stand_in._font_size = manim.DEFAULT_FONT_SIZE
         stand_in.initial_height = _initial_height(stand_in.height, manim.DEFAULT_FONT_SIZE)
@@ -222,7 +225,7 @@ def is_label(m) -> bool:
 def attached(label) -> list:
     """What is attached to a typeset label: its members that are not themselves typeset
     (a stand-in's parts are labels)."""
-    return v6_record.split(list(label.submobjects), is_label)
+    return v6_record.split(list(label.submobjects), is_label, own_ink=len(label.points) > 0)
 
 
 def record(mob) -> list:

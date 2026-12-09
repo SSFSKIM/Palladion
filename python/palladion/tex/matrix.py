@@ -22,10 +22,13 @@ called as Manim calls it, its result left as it is: nothing is keyed after it is
 `get_det_text` returns new, unkeyed mobjects, as a copy is: they are the author's to
 place and key.
 
-Under an owner (Z4): geometry the matrix builds from its entries (their arrangement, the
-brackets, the centring) is computed in the frame the entries share, with Manim's
-arithmetic, and placed by the kernel (`members_frame.py`), so a matrix of entries drawn
-under an owner is the unowned one's, mapped by the owner.
+Under an owner (Z4), the rule of `members_frame.py`: a matrix lives in the frame of the
+innermost owner its entries share. Its arrangement, brackets and centring are Manim's
+arithmetic in that frame, and the brackets are drawn in it (`add_as_drawn`), so a matrix
+of entries drawn under an owner is the unowned one's, mapped by the owner. Its entries
+stay where the owner draws them: add the matrix to that owner, as any collection built
+across an owner's boundary is (given to a scene beside the owner, the brackets are drawn
+on the scene and the entries with the owner).
 
 Differences from Manim 0.20.1, named: `get_det_text`'s parentheses are two equations,
 each scaled and stretched to the matrix's height, where Manim's are the two parts of
@@ -50,7 +53,7 @@ from palladion.mobject import VGroup
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
 
 from .mathtex import MathTex, Tex
-from .members_frame import MembersFrame
+from .members_frame import MembersFrame, add_as_drawn
 from .numbers import DecimalNumber, Integer
 
 # Manim's: the height per row of a LaTeX array with default settings.
@@ -179,10 +182,10 @@ class Matrix(KeyedGroup):
         else:  # detached, the brackets' own coordinates are the frame's
             l_bracket.next_to(frame.critical(self, LEFT), LEFT, self.bracket_h_buff)
             r_bracket.next_to(frame.critical(self, RIGHT), RIGHT, self.bracket_h_buff)
+            frame.to_scene(l_bracket)
+            frame.to_scene(r_bracket)
         self.brackets = bracket_pair
-        self.add(l_bracket, r_bracket)
-        frame.settle(l_bracket)
-        frame.settle(r_bracket)
+        add_as_drawn(self, l_bracket, r_bracket)
         return self
 
     def get_columns(self) -> VGroup:

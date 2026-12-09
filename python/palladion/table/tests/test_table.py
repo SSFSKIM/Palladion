@@ -6,6 +6,7 @@ from its key. Placement against Manim is `test_table_goldens.py`."""
 from __future__ import annotations
 
 import importlib.util
+import itertools as it
 from pathlib import Path
 
 import numpy as np
@@ -15,9 +16,11 @@ from palladion.animation import FadeIn
 from palladion.core import Node
 from palladion.geometry import Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import RecordedBoxes, using_measure_provider
+from palladion.mobject import InWorld, RecordedBoxes, VGroup, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
 from palladion.text import Text
+from palladion.tex import MathTex
+from palladion.tex.members_frame import add_as_drawn
 from palladion.theme.constants import RIGHT, UP
 from palladion.timeline import Scene, Sequential
 
@@ -25,6 +28,10 @@ _spec = importlib.util.spec_from_file_location("v6_owners", Path(__file__).resol
                                                "owners.py")
 OW = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(OW)
+_gspec = importlib.util.spec_from_file_location("v6_golden_boxes", Path(__file__).resolve().parents[2] / "tex" /
+                                                "tests" / "golden_boxes.py")
+GB = importlib.util.module_from_spec(_gspec)
+_gspec.loader.exec_module(GB)
 
 
 @pytest.fixture(autouse=True)
@@ -176,11 +183,13 @@ def test_rows_introduced_at_cues_on_the_built_timeline(pld_ir) -> None:
     p = pld_ir.build(_rows_one_at_a_time(t))
     assert p.returncode == 0, p.stderr
     lines = {f"t.horizontal_line.{n}" for n in range(3)} | {f"t.vertical_line.{n}" for n in range(3)}
-    at = {k: pld_ir.draws(k) for k in (0, 15, 59, 61, 90)}
+    at = {k: pld_ir.draws(k) for k in (0, 15, 30, 59, 61, 75, 90)}
     assert at[0].keys() == lines  # the top row fades in from opacity 0
-    assert at[15].keys() == at[59].keys() == lines | top
-    assert at[61].keys() == at[90].keys() == lines | top | second
-    assert at[0].items() <= at[15].items() and at[59].items() <= at[61].items() and at[61] == at[90]
+    assert at[15].keys() == at[30].keys() == at[59].keys() == lines | top
+    assert at[61].keys() == at[75].keys() == at[90].keys() == lines | top | second
+    for a, b in it.combinations(at, 2):
+        for key in at[a].keys() & at[b].keys():
+            assert at[a][key] == at[b][key], f"{key} is drawn differently at frames {a} and {b}"
 
 
 def _squares() -> MobjectTable:
@@ -211,3 +220,105 @@ def test_an_added_highlight_draws_where_the_detached_one_reads(place) -> None:
     ref.add_highlighted_cell((2, 1))
     np.testing.assert_allclose(t.submobjects[0].get_all_points(), detached.get_all_points(), rtol=0, atol=1e-9)
     OW.assert_mapped(t.submobjects[0], ref.submobjects[0], affine)
+
+
+def _manim_points(result) -> np.ndarray:
+    """The points of every mobject in a golden result's record, in record order."""
+    return np.concatenate([GB.decode(m["points"]) for m in result["shape"]["list"] if "points" in m])
+
+
+def _accessors(t) -> list:
+    return [t.get_cell((1, 1)), t.get_cell((2, 2)), t.get_highlighted_cell((1, 1)), t.get_horizontal_lines(),
+            t.get_vertical_lines()]
+
+
+def test_under_a_scaled_lifted_owner_the_accessors_are_manims_in_the_plane_and_lie_in_the_tables() -> None:
+    """The frame rule against Manim: `InWorld(t).scale(2).shift(...)` gives, in x and y,
+    what Manim's `t.scale(2).shift(...)` gives (golden "Table scaled and lifted", whose
+    unowned run equals Manim's in z too, z = 0 for a cell): `Table.scale` scales the
+    buffs, so a cell is 4.6 wide either way. In z each accessor lies in the table's plane
+    (z = 2), where Manim builds a cell at z = 0 (the one named difference)."""
+    case = next(c for c in GB.golden("v6_tables") if c["name"] == "Table scaled and lifted")
+    t = _squares()
+    InWorld(t).scale(2).shift((0.5, -0.25, 2.0))
+    got = [np.asarray(m.get_all_points(), dtype=float) for m in _accessors(t)]
+    want = [_manim_points(r) for r in case["results"][2:7]]
+    for name, g, w in zip(["cell (1, 1)", "cell (2, 2)", "highlight (1, 1)", "horizontal lines",
+                           "vertical lines"], got, want, strict=True):
+        np.testing.assert_allclose(g[:, :2], w[:, :2], rtol=0, atol=1e-9, err_msg=name)
+        np.testing.assert_allclose(g[:, 2], 2.0, rtol=0, atol=1e-9, err_msg=name)
+    assert np.ptp(want[0][:, 0]) == pytest.approx(4.6) and not want[0][:, 2].any()  # Manim's cell: z = 0
+    t.add_highlighted_cell((1, 1))
+    added = np.asarray(t.submobjects[0].get_all_points(), dtype=float)
+    np.testing.assert_allclose(added[:, :2], want[2][:, :2], rtol=0, atol=1e-9)
+    np.testing.assert_allclose(added[:, 2], 2.0, rtol=0, atol=1e-9)
+
+
+def test_a_table_shifted_by_a_runtime_input_answers_get_cell() -> None:
+    """Unowned, an accessor reads only the coordinates it uses: x and y stay numbers when
+    the table's z is a runtime input."""
+    z = Scene().core.runtime_input("z", 0.0, min=-1, max=1)
+    ref, t = _squares(), _squares()
+    t.shift([0, 0, z])
+    for pos in ((1, 1), (2, 2)):
+        got, want = np.asarray(t.get_cell(pos).get_all_points()), ref.get_cell(pos).get_all_points()
+        np.testing.assert_array_equal(got[:, :2].astype(float), want[:, :2])
+
+
+@pytest.mark.parametrize("make", ["table", "highlighted"])
+def test_under_an_identity_owner_every_accessor_is_the_unowned_ones_exactly(make) -> None:
+    ref, t = _squares(), _squares()
+    InWorld(t)
+    if make == "highlighted":
+        ref.add_highlighted_cell((2, 1))
+        t.add_highlighted_cell((2, 1))
+    for got, want in zip([*_accessors(t), *t.get_rows(), *t.get_columns(), t],
+                         [*_accessors(ref), *ref.get_rows(), *ref.get_columns(), ref], strict=True):
+        np.testing.assert_array_equal(got.get_all_points(), want.get_all_points())
+
+
+def test_add_highlighted_cell_goes_through_get_highlighted_cell_and_get_cell_as_manims_does() -> None:
+    """Manim's chain: `add_highlighted_cell` calls `get_highlighted_cell`, which calls
+    `get_cell`, so an author's override of either is what is drawn."""
+    class Narrow(MobjectTable):
+        def get_cell(self, pos=(1, 1), **kwargs):
+            return super().get_cell(pos, **kwargs).stretch(0.5, 0)
+
+    ref, t = _squares(), Narrow([[Square(1.0), Square(0.5)], [Square(0.7), Square(1.2)]], include_outer_lines=True)
+    assert t.get_highlighted_cell((1, 1)).width == pytest.approx(ref.get_highlighted_cell((1, 1)).width / 2)
+    t.add_highlighted_cell((1, 1))
+    assert t.submobjects[0].width == pytest.approx(ref.get_highlighted_cell((1, 1)).width / 2)
+
+    class Own(MobjectTable):
+        def get_highlighted_cell(self, pos=(1, 1), color=None):
+            return super().get_highlighted_cell(pos).set_fill(opacity=0.5)
+
+    own = Own([[Square()]], key="o").add_highlighted_cell()
+    assert own.submobjects[0].key is None  # an override that takes no key is called as Manim calls it
+
+
+def test_a_table_of_entries_already_under_an_owner_is_refused_naming_the_rewrite() -> None:
+    cells = [[Square(1.0), Square(0.5)]]
+    InWorld(*cells[0]).scale(2)
+    with pytest.raises(ValueError, match="give the table to the owner"):
+        MobjectTable(cells)
+
+
+def test_a_highlight_added_to_a_table_inside_an_equation_draws_where_the_detached_one_reads() -> None:
+    """`add_as_drawn` through an owner that keeps its members placed (an equation): the
+    equation converts the cell itself, and it reads where `get_highlighted_cell` says."""
+    eq, t = MathTex("a"), MobjectTable([[Square(1)]])
+    eq.add(t).shift(3 * RIGHT)
+    detached = t.get_highlighted_cell()
+    t.add_highlighted_cell()
+    np.testing.assert_allclose(t.submobjects[0].get_all_points(), detached.get_all_points(), rtol=0, atol=1e-9)
+
+
+def test_add_as_drawn_refuses_a_varying_owner_with_the_add_undone() -> None:
+    z = Scene().core.runtime_input("z", 0.0, min=-1, max=1)
+    g = VGroup(Square())
+    InWorld(g).shift([0, 0, z])
+    before = list(g.submobjects)
+    with pytest.raises(ValueError, match="time or a runtime input"):
+        add_as_drawn(g, Square(0.5))
+    assert g.submobjects == before

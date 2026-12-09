@@ -173,10 +173,13 @@ def _own(m) -> bool:
 def attached(label) -> list:
     """What is attached to a typeset label: its members other than its own glyphs and
     parts. An equation with nothing added is not asked for its members (which would
-    declare its glyphs)."""
+    declare its glyphs). The ink is the label's own node when it has own points (read
+    after its members, whose reading declares an equation's glyphs as the engine draws
+    them once something is added)."""
     if hasattr(label, "_foreign") and not label._foreign():
         return []
-    return RECORD6.split(list(label.submobjects), _own)
+    members = list(label.submobjects)
+    return RECORD6.split(members, _own, label._has_own_points())
 
 
 def record(mob) -> list:

@@ -1,17 +1,17 @@
-"""The frame a collection's members share, for geometry built from them after they are
-placed (C3 Z4; V6 M3).
+"""The frame a table's, matrix's or brace label's members share, and adding a piece where
+it was drawn (C3 Z4; V6 M3).
 
-A table's cell, a highlighted cell, a brace label's new label or brace are built from
-the members with Manim's arithmetic, and Manim does it in the one frame its mobjects
-have. Here the members may be drawn under an owner (an `InWorld`, scaled, lifted off the
-picture plane): reads are in scene coordinates, but the arithmetic around them (a buff,
-a font size, `z = 0`) belongs to the members' own frame. So the geometry is built in the
-frame of the innermost owner every member is under, with Manim's arithmetic, and is then
-placed by the kernel: a detached result is mapped to the scene by that owner's affine
-(`scene_affine`); one the collection takes is added with the kernel's add, and if the
-owner it lands under (`owner_of`) draws in another frame, it is moved there by one scene
-edit. Under no owner the frame is the scene's and nothing is mapped, so the arithmetic is
-the scene's exactly.
+**The rule.** A table, matrix or brace label lives in one frame: the frame of the
+innermost owner all its members share (`owner_of` up each member's chain), the scene's
+when there is none. Its accessors do Manim's arithmetic in that frame (`MembersFrame`:
+reads mapped into it by the inverse of the owner's member-to-scene affine,
+`scene_affine`), and what they build is drawn in that frame: mapped to the scene
+(`to_scene`) and, when the collection takes it, added with `add_as_drawn`. Under no
+owner the frame is the scene's and every read is the kernel's own, unchanged.
+
+**`add_as_drawn`** is the interim of the kernel's
+`palladion.mobject.membership.add_as_drawn` (same name, signature and contract; when the
+kernel's lands this one goes and its callers import that one).
 """
 
 from __future__ import annotations
@@ -19,16 +19,17 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.mobject.membership import owner_of, scene_affine
+from palladion.mobject.values import is_expr
 
 _I = np.identity(3)
 _O = np.zeros(3)
 
 
-def _node_handles(m) -> list:
+def node_handles(m) -> list:
     """The outermost handles with a node in `m`'s family (a collection has none)."""
     if m.node is not None:
         return [m]
-    return [h for s in m._submobjects for h in _node_handles(s)]
+    return [h for s in m._submobjects for h in node_handles(s)]
 
 
 def _chain(h) -> list:
@@ -40,35 +41,51 @@ def _chain(h) -> list:
     return out
 
 
-def _affine_of(handle) -> tuple[np.ndarray, np.ndarray]:
-    """The affine from `handle`'s own coordinates to the scene's (identity when unowned)."""
-    got = scene_affine(handle)
+def _affine_of(handle, rewrite: str, got=False) -> tuple[np.ndarray, np.ndarray]:
+    """The affine from `handle`'s own coordinates to the scene's (identity when unowned),
+    as numbers; a transform that is singular or reached by time or a runtime input is
+    refused, naming `rewrite`. `got`: `scene_affine(handle)` as read earlier."""
+    if got is False:
+        got = scene_affine(handle)
     if got is None:
         return _I, _O
     A, b = got
-    return np.asarray(A, dtype=float), np.asarray([float(v) for v in b])
+    if any(is_expr(v) for v in [*np.asarray(A, dtype=object).reshape(-1), *b]):
+        raise ValueError(f"{handle!r} is drawn under an owner whose transform varies (time or a runtime input), so "
+                         f"what is built from it has no one place: {rewrite}")
+    A, b = np.asarray(A, dtype=float), np.asarray([float(v) for v in b])
+    if abs(np.linalg.det(A)) < 1e-12:
+        raise ValueError(f"{handle!r} is drawn under an owner that flattens it (a singular transform): {rewrite}")
+    return A, b
+
+
+_REWRITE = "build it before placing the collection under that owner, or after making the owner's transform constant"
 
 
 class MembersFrame:
     """The frame of the innermost owner all of `members` are under (the scene's when none)."""
 
     def __init__(self, members) -> None:
-        chains = [_chain(h) for m in members for h in _node_handles(m)]
+        chains = [_chain(h) for m in members for h in node_handles(m)]
         self.A, self.b = _I, _O
         if chains and all(chains):
             for owner, child in chains[0]:
                 if all(any(o is owner for o, _ in c) for c in chains[1:]):
-                    self.A, self.b = _affine_of(child)
+                    self.A, self.b = _affine_of(child, _REWRITE)
                     break
-        self.scene = self.A is _I
+        self.scene = self.A is _I or (np.array_equal(self.A, _I) and not self.b.any())
         self._Ai = _I if self.scene else np.linalg.inv(self.A)
 
+    def _in(self, pts) -> np.ndarray:
+        return (np.asarray(pts, dtype=float).reshape(-1, 3) - self.b) @ self._Ai.T
+
     # -- reading in the frame ------------------------------------------------------------
-    def critical(self, m, direction) -> np.ndarray:
-        """Manim's `get_critical_point(direction)` of `m`, in this frame."""
+    def critical(self, m, direction):
+        """Manim's `get_critical_point(direction)` of `m`, in this frame: on the scene's,
+        the kernel's own read, as it is (a coordinate that is an expression stays one)."""
         if self.scene:
-            return np.asarray(m.get_critical_point(direction), dtype=float)
-        pts = (np.asarray(m.get_points_defining_boundary(), dtype=float) - self.b) @ self._Ai.T
+            return m.get_critical_point(direction)
+        pts = self._in(m.get_points_defining_boundary())
         result = np.zeros(3)
         if len(pts) == 0:
             return result
@@ -77,12 +94,28 @@ class MembersFrame:
             result[d] = (hi + lo) / 2 if direction[d] == 0 else (lo if direction[d] < 0 else hi)
         return result
 
-    def length(self, m, dim: int) -> float:
+    def _reduce(self, m, dim: int, take_min: bool):
+        """Manim's `reduce_across_dimension` in this frame: a mobject with neither points
+        nor members counts as the frame's 0, as Manim's counts as 0."""
+        if m._owns_members() or not m._submobjects:
+            pts = self._in(m.get_all_points())
+            if len(pts) == 0:
+                return 0.0 if not m._submobjects else None
+            return pts[:, dim].min() if take_min else pts[:, dim].max()
+        own = self._in(m._own_points())
+        rv = (own[:, dim].min() if take_min else own[:, dim].max()) if len(own) else None
+        for s in m._submobjects:
+            v = self._reduce(s, dim, take_min)
+            if v is not None:
+                rv = v if rv is None else (min(rv, v) if take_min else max(rv, v))
+        return rv
+
+    def length(self, m, dim: int):
         """Manim's `length_over_dim` of `m` (every point), in this frame."""
         if self.scene:
-            return float(m.length_over_dim(dim))
-        pts = (np.asarray(m.get_all_points(), dtype=float) - self.b) @ self._Ai.T
-        return float(pts[:, dim].max() - pts[:, dim].min()) if len(pts) else 0.0
+            return m.length_over_dim(dim)
+        hi, lo = self._reduce(m, dim, False), self._reduce(m, dim, True)
+        return 0.0 if hi is None else hi - lo
 
     def next_to(self, m, point, direction, buff) -> None:
         """Manim's `m.next_to(point, direction, buff)` with `point` in this frame, for `m`
@@ -99,29 +132,51 @@ class MembersFrame:
             c.shift(-(self._Ai @ self.b))
         return c
 
-    # -- placing what was built in the frame ---------------------------------------------
+    # -- drawing what was built in the frame ---------------------------------------------
     def to_scene(self, m):
-        """`m`, detached and built in this frame, moved to where the frame draws it."""
+        """`m`, detached and built in this frame's coordinates, moved to where the frame
+        draws it."""
         if not self.scene:
             m.apply_matrix(self.A, about_point=_O)
             m.shift(self.b)
         return m
 
-    def shift_in_scene(self, delta) -> np.ndarray:
+    def shift_in_scene(self, delta):
         """A displacement in this frame, as a displacement in the scene."""
-        return np.asarray(delta, dtype=float) if self.scene else self.A @ np.asarray(delta, dtype=float)
-
-    def settle(self, m):
-        """`m`, built in this frame and just added by the kernel: if the owner it landed
-        under draws its members in another frame, one scene edit moves it to where this
-        frame draws it."""
-        A_d, b_d = _affine_of(m)
-        if np.array_equal(A_d, self.A) and np.array_equal(b_d, self.b):
-            return m
-        M = self.A @ np.linalg.inv(A_d)
-        m.apply_matrix(M, about_point=b_d)
-        m.shift(self.b - b_d)
-        return m
+        return delta if self.scene else self.A @ np.asarray(delta, dtype=float)
 
 
-__all__ = ["MembersFrame"]
+def add_as_drawn(collection, *mobjects):
+    """Interim of the kernel's `membership.add_as_drawn`: `collection.add(*mobjects)`, after
+    which every node-bearing handle in the added families whose owner changed reads in
+    the scene where it read before (mapped by new⁻¹ ∘ old), unless the old or the new
+    owner keeps its members placed (an equation converts them itself). A new owner chain
+    that is singular or reached by time or a runtime input refuses, with the add undone.
+    The kernel's refusals of a result leaving its plane and of a layout container as the
+    new owner are left to the kernel's."""
+    handles = [h for m in mobjects for h in node_handles(m)]
+    before = [(h, owner_of(h), scene_affine(h)) for h in handles]
+    members = list(collection._submobjects)
+    collection.add(*mobjects)
+    try:
+        moves = []
+        for h, old_owner, old_affine in before:
+            new_owner = owner_of(h)
+            if new_owner is old_owner or any(getattr(o, "KEEPS_MEMBERS_PLACED", False)
+                                             for o in (old_owner, new_owner) if o is not None):
+                continue
+            A0, b0 = _affine_of(h, "take it out of that owner first", old_affine)
+            A1, b1 = _affine_of(h, "add it before placing the collection under that owner")
+            moves.append((h, A0, b0, A1, b1))
+    except ValueError:
+        collection.submobjects = members
+        raise
+    for h, A0, b0, A1, b1 in moves:
+        # Reads now give A1 x + b1 for own coordinates x; they gave A0 x + b0. Map the scene
+        # reading p back: p -> A0 A1^-1 (p - b1) + b0.
+        h.apply_matrix(A0 @ np.linalg.inv(A1), about_point=b1)
+        h.shift(b0 - b1)
+    return collection
+
+
+__all__ = ["MembersFrame", "add_as_drawn", "node_handles"]

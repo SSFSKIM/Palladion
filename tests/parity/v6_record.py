@@ -7,27 +7,31 @@ the generators (`generators/_v6.py`, on Manim) and the test
 it, since a label's own members are glyph outlines, the typesetting's. A mobject attached
 to a label (Manim's `add_background_rectangle` on an entry puts the rectangle into the
 entry's submobjects) is the shape's, not the typesetting's: after a label's entry comes
-one `{"class": "attached", "before_own": bool, "members": record}` per attached member,
-in the label's order, `before_own` saying whether it comes before every own member (as
-`add_to_back` puts it) and `members` its own `v4_record` record.
+one `{"class": "attached", "before_ink": bool, "members": record}` per attached member,
+in the label's order. `before_ink` is its place in the draw order against the label's
+own ink, which both Manim and the engine paint as a tree, a mobject before its members:
+when the ink is the label's own (its node draws it), every attachment is painted over
+it; when the ink is in members (glyphs, a stand-in's ink child), an attachment before
+the first of them is painted under it, as `add_to_back` puts it.
 """
 
 from __future__ import annotations
 
 
 def record(mob, rec, is_group, is_label, attached) -> list:
-    """`rec` is the `v4_record` module; `attached(label)` gives `(member, before_own)` for
+    """`rec` is the `v4_record` module; `attached(label)` gives `(member, before_ink)` for
     each mobject attached to a typeset label, in its order."""
     out = []
     for m in rec.family(mob, is_label):
         out.append(rec.member(m, is_group, is_label))
         if is_label(m):
-            out.extend({"class": "attached", "before_own": bool(before),
+            out.extend({"class": "attached", "before_ink": bool(before),
                         "members": record(a, rec, is_group, is_label, attached)} for a, before in attached(m))
     return out
 
 
-def split(members: list, own) -> list:
-    """`(member, before_own)` for each of `members` that is not `own(member)`."""
-    first_own = next((i for i, s in enumerate(members) if own(s)), len(members))
+def split(members: list, own, own_ink: bool) -> list:
+    """`(member, before_ink)` for each of `members` that is not `own(member)`: never before
+    the ink when the label draws its own (`own_ink`), else before the first own member."""
+    first_own = 0 if own_ink else next((i for i, s in enumerate(members) if own(s)), len(members))
     return [(s, i < first_own) for i, s in enumerate(members) if not own(s)]
