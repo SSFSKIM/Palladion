@@ -195,3 +195,16 @@ def test_an_unreadable_entry_is_not_called_malformed(tmp_path: Path, store, monk
     monkeypatch.setattr(LockDirectory, "read_asset", denied)
     with pytest.raises(PermissionError):
         scene(store).narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+
+
+def test_a_malformed_entry_keeps_the_field_the_validator_names(tmp_path: Path, store) -> None:
+    lock = tmp_path / "riemann.lock"
+    shutil.copytree(FIXTURE / "riemann.lock", lock)
+    entry = json.loads((lock / "assets" / "narr" / "seg1.json").read_text())
+    entry["provenance"]["delivered_at"] = "oops"
+    (lock / "assets" / "narr" / "seg1.json").write_text(json.dumps(entry))
+    s = scene(store, lock)
+    s._dir = tmp_path
+    s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC)
+    with pytest.raises(DiagnosticError, match=r"provenance\.delivered_at"):
+        s.to_wire()

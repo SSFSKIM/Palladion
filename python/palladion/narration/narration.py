@@ -124,11 +124,11 @@ class Narration(Item):
             if e.code != "LOCK_INVALID":  # recorded, raised at the hand-over, the script running on
                 raise
             raw = str(lock.asset_path(asset_id))
-            where = os.path.relpath(os.path.realpath(raw), os.path.realpath(scene._dir))
-            message = e.message
+            where = os.path.relpath(os.path.abspath(raw), os.path.abspath(scene._dir))  # the entry, not a link's target
+            message = f"{e.where}: {e.message}" if e.where else e.message  # the field the validator names
             for form in {raw, os.path.abspath(raw), os.path.realpath(raw)}:
                 message = message.replace(form, where)
-            self.malformed = f"{where}: {message}"
+            self.malformed = message if message.startswith(where) else f"{where}: {message}"
             self.status, self.entry = _Malformed(self.malformed), None
             return
         # An entry of another kind binds nothing: it was made for another request (unbound).
