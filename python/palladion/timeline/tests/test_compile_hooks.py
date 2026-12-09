@@ -778,3 +778,42 @@ def test_two_clocked_writes_of_one_property_are_refused_naming_both() -> None:
         s.to_wire()
     s.timeline = TL.Succession(Slide(a), Slide(a))
     s.to_wire()
+
+
+class FadesTo(Animation):
+    """A change of its subject's opacity (composed into its lagged group's clip)."""
+
+    def __init__(self, mob, **kw):
+        super().__init__(mob, rate_func=linear, **kw)
+
+    def changes(self):
+        return [Change(n, "opacity", lambda p, cur: (1.0 - 0.5 * p,)) for n in self.subjects()]
+
+
+@pytest.mark.parametrize("other", ["a sibling's own interval", "the group's clip", "a parallel writer"])
+def test_a_clocked_clip_and_another_clip_of_the_property_while_the_group_plays_are_refused(other) -> None:
+    """A member's clip on its group's clock covers the group's whole interval: another
+    absolute clip of the property while the group plays overlaps it, whatever the windows."""
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    clocked = DimOnClock(a)
+    if other == "a sibling's own interval":
+        s.timeline = TL.AnimationGroup(clocked, Dim(a), lag_ratio=1)
+        names = r"DimOnClock.*Dim\b"
+    elif other == "the group's clip":
+        s.timeline = TL.AnimationGroup(Slide(b), clocked, FadesTo(a), lag_ratio=1)
+        names = r"DimOnClock.*AnimationGroup"
+    else:
+        s.timeline = TL.Parallel(TL.AnimationGroup(Slide(b), clocked, lag_ratio=1), FadesTo(a))
+        names = r"DimOnClock.*FadesTo"
+    with pytest.raises(NotImplementedError, match=rf"(?s){names}.*Succession or a Sequential"):
+        s.to_wire()
+
+
+def test_a_clocked_clip_beside_writers_the_tree_orders_is_written() -> None:
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(FadesTo(a), TL.AnimationGroup(Slide(b), DimOnClock(a), lag_ratio=1), Dim(a))
+    s.to_wire()
