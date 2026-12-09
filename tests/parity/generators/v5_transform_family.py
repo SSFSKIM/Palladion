@@ -81,6 +81,17 @@ CASES = [
          + group("a", "s0", "s1", "s2") + group("b", "t0", "t1", "t2"), {"run_time": 0.5, "lag_ratio": 0.3}),
     case("a family along an arc", 15,
          TWO + THREE + group("a", "s0", "s1") + group("b", "t0", "t1"), {"run_time": 0.5, "path_arc": 1.2}),
+    case("a turned line into an arrow: the tip grows from the middle of the turned line's box", 15,
+         [["new", "a", "Line", [-2.0, -1.0, 0.0], [1.0, 1.0, 0.0]], ["do", "a", "rotate", [0.6]],
+          ["new", "b", "Arrow", [-1.0, 1.5, 0.0], [2.0, -0.5, 0.0]], ["do", "b", "set_color", [YELLOW]]],
+         {"run_time": 0.5}),
+    case("an empty group into a group of two: they grow from points at the origin", 15,
+         TWO + group("a") + group("b", "s0", "s1"), {"run_time": 0.5}),
+    case("a group of two into an empty group: they shrink to points at the origin", 15,
+         TWO + group("a", "s0", "s1") + group("b"), {"run_time": 0.5}),
+    case("an empty group inside a family, facing a group of two", 15,
+         TWO + THREE + group("e") + group("a", "s0", "e") + group("h", "t1", "t2") + group("b", "t0", "h"),
+         {"run_time": 0.5}),
 ]
 
 if __name__ == "__main__":

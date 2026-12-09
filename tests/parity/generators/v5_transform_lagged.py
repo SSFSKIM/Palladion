@@ -13,12 +13,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import manim  # noqa: E402
 from _v5 import generate  # noqa: E402
 
 A = [["new", "a", "Square", {"side_length": 1.5}], ["do", "a", "shift", [[-1.5, 0.0, 0.0]]]]
 B = [["new", "b", "Circle", {"radius": 0.75}], ["do", "b", "shift", [[0.0, 0.5, 0.0]]]]
 C = [["new", "c", "Triangle"], ["do", "c", "shift", [[1.5, -0.5, 0.0]]]]
 D = [["new", "d", "Circle", {"radius": 0.4, "fill_opacity": 1.0}], ["do", "d", "shift", [[1.5, 1.5, 0.0]]]]
+
+
+def mover(a):
+    """A move of the source, the first member of the group: Manim's morph, begun with the
+    group, copies the source before it moves."""
+    return a.animate(run_time=0.5).shift(manim.RIGHT)
 
 
 def rt(name, src, dst, kwargs):
@@ -36,6 +43,12 @@ CASES = [
                                 rt("r1", "a", "b", {"run_time": 0.5, "path_arc": 1.5}),
                                 rt("r2", "c", "d", {"run_time": 0.5, "rate_func": "$linear"}),
                                 ["new", "f", "LaggedStart", "$r1", "$r2", {"lag_ratio": 1.0}]]),
+    # A witness of the group's clock: the source moves before its morph begins, and the
+    # morph starts from where it stood at the group's start, as Manim's does.
+    dict(name="a source moved by an earlier member of the group before its morph begins", frames=30, play="f",
+         watch=["a", "b"], add=["a"], extra={"mover": mover},
+         steps=A + B + [["new", "m", "mover", "$a"], rt("r1", "a", "b", {"run_time": 0.5}),
+                        ["new", "f", "LaggedStart", "$m", "$r1", {"lag_ratio": 1.0}]]),
 ]
 
 if __name__ == "__main__":

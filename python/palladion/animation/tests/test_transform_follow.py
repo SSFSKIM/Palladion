@@ -5,6 +5,8 @@ never reads it builds what it built before, and an animation never played adds n
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from . import golden
@@ -23,7 +25,16 @@ def follow(dot, f):
 
 @pytest.mark.parametrize("case", FOLLOWING, ids=[c["name"] for c in FOLLOWING])
 def test_a_follower_of_the_morph_equals_manims_follower_of_its_source(case, pld_ir, tmp_path) -> None:
-    golden.compare(case, pld_ir, tmp_path, extra={"follow": follow})
+    """Frames 1 to `frames` are the play's and the one after it: there, under a rate that
+    ends where it began (`there_and_back`), the morph holds the rate's final value, the
+    source's shape, as Manim's source does after `finish()`. Before the play the morph
+    holds the source as captured at its start, which Manim's follower of the source sees
+    at the play's first frame."""
+    import numpy as np
+
+    ev, keys = golden.compare(case, pld_ir, tmp_path, extra={"follow": follow})
+    dot = golden.decode(case["points"][0])
+    np.testing.assert_allclose(ev.points(keys[0], 0), dot[0], rtol=0, atol=golden.TOL)
 
 
 def _scene(*adds):
@@ -32,6 +43,33 @@ def _scene(*adds):
     scene = Scene(fps=30)
     scene.add(*adds)
     return scene
+
+
+def test_one_path_unread_builds_the_pilots_package(pld_ir, tmp_path) -> None:
+    """A scene that never reads `t.morph` builds what the pilot's form built at identical
+    authoring (its oracle, `pilot_transform.py`): the same package, its IR hash and its
+    package hash (the content, byte for byte; the provenance beside it names the
+    oracle's own file where the animation's machinery writes a clip)."""
+    import json
+    import subprocess
+
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.timeline import Sequential, Wait
+
+    from .pilot_transform import PilotReplacementTransform
+
+    def built(cls, name: str) -> dict:
+        a, b = Square(), Circle()
+        a.node.key, b.node.key = "a", "b"
+        scene = _scene(a)
+        scene.timeline = Sequential(Wait(1 / 30), cls(a, b, key="m", run_time=0.5), Wait(1 / 30))
+        (tmp_path / f"{name}.wire").write_bytes(scene.to_wire())
+        out = subprocess.run([pld_ir, "build", str(tmp_path / f"{name}.wire"), "-o", str(tmp_path / f"{name}.pldn")],
+                             check=True, capture_output=True, text=True)
+        return json.loads(out.stdout)
+
+    pilot, now = built(PilotReplacementTransform, "pilot"), built(ReplacementTransform, "now")
+    assert now["ir_hash"] == pilot["ir_hash"] and now["package_hash"] == pilot["package_hash"], (now, pilot)
 
 
 def test_one_path_unread_is_one_morph_node_and_read_is_a_group_over_it() -> None:
@@ -131,6 +169,7 @@ def test_a_spring_reading_the_morph_handle_is_refused_by_the_build(pld_ir, tmp_p
     scene.timeline = Sequential(Parallel(rt, SpringTo(dot, rt.morph.live.get_center(), stiffness=100.0, damping=10.0)))
     built = _build(pld_ir, scene, tmp_path)
     assert built.returncode != 0 and "BAKE_INPUT_UNAVAILABLE" in built.stderr, built.stderr
+    assert re.search(r'test_transform_follow\.py","line":\d+', built.stderr), built.stderr  # the author's line
 
 
 

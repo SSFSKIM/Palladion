@@ -55,6 +55,10 @@ def case(name, steps, kwargs):
 CASES = [
     case("a dot next to a square morphing into a triangle", SHAPES, {}),
     case("a dot next to a family morphing along an arc", FAMILY, {"path_arc": 1.0}),
+    # A rate that ends where it began: after the end the morph holds the rate's final
+    # value (the source's shape), as Manim's source does after `finish()`.
+    case("there and back: a dot next to the morph, before, during and after it",
+         SHAPES + [["new", "there_and_back", "rate_there_and_back"]], {"rate_func": "$there_and_back"}),
     # Both named differences at once: the target moves beside the morph (Manim heads for
     # where it stood at the start) and a dot follows the source (Manim's morphs).
     dict(name="a follower of the source, and the target moved beside the morph", frames=15, play="f",

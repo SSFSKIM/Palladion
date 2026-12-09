@@ -41,6 +41,9 @@ class TransformFromCopy(Morphing):
     def _replaced(self):
         return self.target_mobject
 
+    def _subject(self, source, target):
+        return target  # Manim's subject is the target, aligned with the source's copy
+
     def _progress(self, p, index: int, count: int):
         # Manim's interpolate(1 - alpha), from the target back toward the source's copy:
         # read from the source, that is the pair's progress 1 - alpha(1 - p)

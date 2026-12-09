@@ -241,24 +241,59 @@ def test_a_source_at_half_its_node_opacity_equals_manim(how, pld_ir, tmp_path) -
     assert _same_opacity(ev, "m.morph", first, case) <= golden.TOL
 
 
-def test_node_and_paint_opacity_both_changing_is_a_product_of_two_interpolations(pld_ir, tmp_path) -> None:
-    """A named difference: a source at node opacity 0.5 (paint 1) into a target at paint
-    0.5 (node 1). Manim interpolates one alpha, (1 - a) 0.5 + a 0.5 = 0.5 throughout;
-    here the drawn opacity is the product ((1 - a) + a 0.5) ((1 - a) 0.5 + a), which
-    reaches 0.5625 at a = 1/2: off by up to 0.0625."""
+@pytest.mark.parametrize("how", ["cut short", "base"])
+def test_node_and_paint_opacity_both_changing_without_one_ratio_is_refused(how) -> None:
+    """A source at node opacity 0.5 (paint 1) into a target at fill 0.5 (stroke 1). Manim
+    interpolates one alpha per channel, (1 - a) 0.5 + a 0.5 = 0.5 for the fill; the morph
+    node's one opacity times the baked paint can be Manim's for the fill or for the
+    stroke, not both (fill 1 to 0.5, stroke 1 to 1 keep no one ratio), where the product of
+    two interpolations drew up to 0.0625 off: refused, naming the pair."""
     case = COMPOSED["a source at half opacity into a target at half fill"]
-    scene, first = _faded_source_scene(case, "base")
-    ev = golden.Evaluated(pld_ir, scene, tmp_path)
-    _same_points(ev, "m.morph", first, case)
+    scene, _ = _faded_source_scene(case, how)
+    with pytest.raises(NotImplementedError, match=r"test_transform_morph.py:\d+: .*keep no one ratio .*fill 1.0 to "
+                                                  r"0.5, stroke 1.0 to 1.0"):
+        scene.to_wire()
+
+
+def _opacity_scene(source_opacity: float, source_paint, target_paint):
+    """A square at node opacity `source_opacity` with `source_paint` (fill, stroke
+    opacity, stroke width) morphing over 0.5 s into a circle with `target_paint`."""
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.timeline import Sequential, Wait
+
+    a, b = Square(), Circle()
+    for h, (fill, stroke, width) in ((a, source_paint), (b, target_paint)):
+        h.set_fill(opacity=fill)
+        h.set_stroke(opacity=stroke, width=width)
+    a.node.key, b.node.key = "a", "b"
+    a.node.opacity = source_opacity
+    scene = _scene(a)
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, b, run_time=0.5, key="m"), Wait(1 / 30))
+    return scene
+
+
+@pytest.mark.parametrize("source_opacity, source_paint, target_paint", [
+    (0.0, (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)),  # M1's review: the product drew 0.25 halfway, Manim 0
+    (0.5, (1.0, 1.0, 4.0), (0.5, 0.5, 4.0)),  # fill and stroke in one ratio: Manim's 0.5 throughout
+    (0.25, (0.8, 0.4, 4.0), (0.2, 0.1, 4.0)),
+], ids=["a fill at the source only, no stroke", "one ratio", "one ratio, other values"])
+def test_node_and_paint_opacity_both_changing_draw_manims_one_interpolation(source_opacity, source_paint,
+                                                                            target_paint, pld_ir, tmp_path) -> None:
+    """Manim draws each channel's alpha as one interpolation of the two ends' (paint times
+    what a fade left): `(1 - a)·o_s·X_s + a·o_t·X_t`. The morph node's opacity is the
+    factor that makes its product with the baked paint that, where the fill and the
+    stroke keep one ratio between the ends."""
     from palladion.rate import smooth
 
-    style = golden.decode(case["style"])
-    for k in range(case["frames"]):
-        a = float(smooth(k / case["frames"]))
-        got = ev.style("m.morph", first + k)[3]
-        assert abs(style[k, 0][3] - 0.5) <= golden.TOL
-        assert abs(got - ((1 - a) + a * 0.5) * ((1 - a) * 0.5 + a)) <= golden.TOL, k
-    assert 0.06 < _same_opacity(ev, "m.morph", first, case) <= 0.0625
+    ev = golden.Evaluated(pld_ir, _opacity_scene(source_opacity, source_paint, target_paint), tmp_path)
+    for k in range(15):
+        a = float(smooth(k / 15))
+        got = ev.style("m.morph", 1 + k)
+        for channel, at in ((0, 3), (1, 7)):
+            if channel == 1 and source_paint[2] == target_paint[2] == 0:
+                continue  # a stroke of no width draws nothing
+            want = (1 - a) * source_opacity * source_paint[channel] + a * target_paint[channel]
+            assert abs(got[at] - want) <= golden.TOL, (k, channel, got[at], want)
 
 
 def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) -> None:

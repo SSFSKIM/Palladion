@@ -21,7 +21,8 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
   function of progress, lagged over the aligned members by `lag_ratio`), so frame `k`
   of `n` draws Manim's `interpolate(k / n)`.
 - **In a lagged group** (`AnimationGroup`, `LaggedStart`) it is a member like any
-  other: its morph nodes span its own interval.
+  other, begun with the group as Manim begins every member: its ends are sampled on the
+  group's interval and its progress runs over its own window (`morphing.py`).
 """
 
 from __future__ import annotations
@@ -39,10 +40,9 @@ class ReplacementTransform(Morphing):
     Manim copies it at the start; the two differ only if the target moves during the
     morph. Something that follows the source (`always_next_to(source)`) does not follow
     the morph, since the source stays still, off screen: follow `t.morph`, the handle
-    that draws it (`morphing.py`). Where the source's or the target's node opacity is
-    below 1 and the fill or stroke opacity differs too, the drawn opacity is the product
-    of two interpolations, where Manim's is one. Opacity that changes during the morph (a
-    fade of either end beside it) is not supported yet."""
+    that draws it (`morphing.py`). Opacity that changes during the morph (a fade of
+    either end beside it) is not supported yet, nor two ends of different node opacity
+    whose fill and stroke opacities keep no one ratio (`morphing.py`)."""
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,

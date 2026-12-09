@@ -72,8 +72,12 @@ def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused() -> No
     scene = Scene(fps=30)
     scene.add(a)
     scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0))))
-    with pytest.raises(NotImplementedError, match=r"fill 0\.5 to 1\.0, stroke 1\.0 to 1\.0.*keep no one ratio"):
+    with pytest.raises(NotImplementedError, match=r"keep no one ratio \(fill 0\.5 to 1\.0, stroke 1\.0 to 1\.0\)"):
         scene.to_wire()
+    a = VGroup(Square(fill_opacity=0.5).set_stroke(opacity=0.5))  # in one ratio with the circles' 1 and 1: builds
+    scene.add(a)
+    scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0))))
+    scene.to_wire()
 
 
 def test_a_faded_copys_paint_changed_before_the_morph_is_refused() -> None:
@@ -90,13 +94,41 @@ def test_a_faded_copys_paint_changed_before_the_morph_is_refused() -> None:
         scene.to_wire()
 
 
-def test_a_point_whose_owner_is_turned_before_the_morph_is_refused() -> None:
-    from palladion import Arrow, Line, ReplacementTransform, Rotate
-    from palladion.timeline import Scene, Sequential
+@pytest.mark.parametrize("how", ["a Rotate before the morph", "a turn in its base state"])
+def test_a_point_of_a_turned_owner_equals_manim(how, pld_ir, tmp_path) -> None:
+    """Manim grows the arrow's tip from the middle of the turned line's box: the point is
+    the middle of its owner's anchor box as the engine evaluates it, whatever turned it
+    (a `Rotate` on the timeline, or a turn in the base state as the golden's)."""
+    from palladion import Rotate
+    from palladion.timeline import Sequential, Wait
 
-    line = Line()
-    scene = Scene(fps=30)
-    scene.add(line)
-    scene.timeline = Sequential(Rotate(line, 0.5), ReplacementTransform(line, Arrow()))
-    with pytest.raises(NotImplementedError, match="Rotate turns .*middle of its box"):
-        scene.to_wire()
+    case = next(c for c in CASES if c["name"].startswith("a turned line into an arrow"))
+    if how == "a turn in its base state":
+        morph_golden.compare(case, pld_ir, tmp_path, gone=["a"])
+        return
+    steps = [s for s in case["steps"] if s[:3] != ["do", "a", "rotate"]]
+    assert len(steps) == len(case["steps"]) - 1
+    objs = golden.PROGRAMS.run(steps, golden.Namespace(), golden.Color, lambda step, v: None)
+    morph_golden.compare(case, pld_ir, tmp_path, objs=objs, first=15, gone=[],
+                         timeline=lambda objs, anim: Sequential(Rotate(objs["a"], 0.6, run_time=0.5), anim,
+                                                                Wait(1 / 30)))
+
+
+def test_nothing_of_a_morph_with_points_is_left_in_a_package_that_does_not_play_it() -> None:
+    """A morph whose ends include Manim's points makes hidden nodes of its own for them;
+    once taken off the timeline, the package is the one built without it."""
+    from palladion import Arrow, Line, ReplacementTransform
+    from palladion.timeline import Scene, Sequential, Wait
+
+    def wire(played_before: bool) -> bytes:
+        line = Line()
+        line.node.key = "a"
+        scene = Scene(fps=30)
+        scene.add(line)
+        if played_before:
+            scene.timeline = Sequential(ReplacementTransform(line, Arrow(), key="m"))
+            scene.to_wire()
+        scene.timeline = Sequential(Wait(1))
+        return scene.to_wire()
+
+    assert wire(True) == wire(False)

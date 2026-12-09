@@ -8,35 +8,47 @@ Manim's `Transform.begin` aligns its subject with a copy of its target (`align_d
 `path_func` and its style toward its partner's, the i-th of n members at Manim's
 progress `get_sub_alpha(alpha, i, n)` (its `lag_ratio`). Here nothing is changed in
 place: the animation owns one **morph node** per aligned pair (the core's `Morph`),
-whose geometry and style the build bakes from the pair's source end at the animation's
-start and its target end at its end (aligned by Manim's rule, in the morph node's
-parent space), and which the evaluator interpolates by `morph_progress`.
+whose geometry and style the build bakes from the pair's source end at the start and
+its target end at the end (aligned by Manim's rule, in the morph node's parent space),
+and which the evaluator interpolates by `morph_progress`.
 
+- **Clock.** The start and the end are those of the interval Manim begins the morph
+  on: its own, or, for a member of a lagged group, the outermost group's, as
+  `AnimationGroup.begin` begins every member at the group's start (AD5). The pairs'
+  progress is the member's, on the group's clock; the drawn node is on screen from the
+  group's start to its end. So a source that moves between the group's start and the
+  member's (another member of the group moving it) morphs from where it stood at the
+  group's start, as Manim's does; while that member moves it, the drawn node shows it
+  still (two members of a lagged group on one object: AD5's named difference).
 - **Ends.** A pair's end is a leaf's node, or, for Manim's point of a member that faces
   members it does not have (`get_point_mobject`), a hidden node of one null curve at
-  that member's centre, in its style (read live), held under its node so it moves with
-  it. A faded copy (Manim's repeated member) is the leaf's node with the paint's
-  opacity taken to 0 at that end through the morph node's opacity: exact where the fill
-  and the stroke keep one ratio of opacity between the two ends (always where one of
-  them is 0 at both ends, or both ends paint alike); otherwise refused, naming the pair.
+  that member's centre in its style: the middle of its node's anchor box and its paint
+  as the engine evaluates them, for an empty group the origin and the group's style. The
+  points' nodes are the animation's own (a hidden group it brings on with the morph), so
+  nothing of the morph is in a package that does not play it. A faded copy (Manim's
+  repeated member) is the leaf's node at opacity 0 at that end.
 - **What draws.** One pair is drawn by its morph node, keyed `<key>.morph`. Several are
   drawn by a group node keyed `<key>.morph` holding the pairs' nodes `<key>.morph.<i>`
-  in Manim's order (also the form of one pair once `morph` has been read). The drawn
-  node takes the paint slot and the `z_index` band of the handle the animation
-  replaces at its start (`replaces`, AD5).
-- **Opacity.** The bake holds fill and stroke paint, not a node's own `opacity`; where
-  an end's node opacity is not the constant 1 (a fade cut short), the pair's morph node's
-  `opacity` runs from the source end's (captured at the start) to the target end's, on
-  the pair's progress, times the faded copy's ratio where there is one.
-- **Interval.** Each morph node's interval is the animation's own (`_write_clips`), a
-  lagged group's member included: its source is sampled at the member's start, where
-  Manim's group begins every member, and so copies every source, at the group's start.
-  The two differ only where the source changes between the two instants.
+  in Manim's order (also the form of one pair once `morph` has been read, or where an
+  end is a point). The drawn node takes the paint slot and the `z_index` band of the
+  handle the animation replaces at its start (`replaces`, AD5); each pair's node takes
+  the `z_index` of its member on that side, which orders the pairs among themselves as
+  Manim's flat sort of the family does.
+- **Opacity.** The bake interpolates fill and stroke paint, not a node's own `opacity`.
+  Manim's drawn alpha is one interpolation of each end's alpha (paint times what a fade
+  left; 0 at a faded copy). Where an end's node opacity is not the constant 1, the
+  pair's morph node's `opacity` is the factor that makes the product Manim's: exact
+  where the two ends' node opacities are equal, where the paint alphas are, or where the
+  fill and the stroke keep one ratio between the ends (always where one of them is 0 at
+  both ends); elsewhere refused, naming the pair (two factors need the bake to carry each
+  end's drawn alpha, V2's). The source end's node opacity is read at the start; the
+  target end's must hold one value over the interval (a number, no writer beside it).
 
 `morph` is the drawn handle, for a follower to read (`always(dot.next_to, t.morph, UP)`):
-before the start it holds the source as sampled at the start, after the end the target
-as sampled at the end, and it is on screen only while the animation plays. It is read
-only: nothing writes it.
+before the start it holds the source as captured at the start; after the end, the
+morph at the rate function's final value, which is the target for every rate ending at
+1 (with `there_and_back`, the source again); it is on screen only while the animation
+plays. It is read only: nothing writes it.
 """
 
 from __future__ import annotations
@@ -53,10 +65,11 @@ from palladion.mobject.handle import Mobject, family_nodes
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
 
-from .family import End, align, point_center, tree
+from .family import End, align, tree
 
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _COMPONENTS = {"fill_color": 3, "stroke_color": 3}
+STRAIGHT_PATH_THRESHOLD = 0.01  # Manim's: an arc below it is a straight path, whatever its axis
 
 
 def child_key(key: str | None, role: str) -> str | None:
@@ -66,7 +79,10 @@ def child_key(key: str | None, role: str) -> str | None:
 
 def arc_about_out(path_arc, axis, what: str) -> float:
     """Manim's `path_along_arc(path_arc, axis)` as an arc about OUT, the plane's own: the
-    engine's morph turns in its node's plane. An arc about IN is the same arc reversed."""
+    engine's morph turns in its node's plane. An arc below Manim's threshold is a straight
+    path whatever its axis; an arc about IN is the same arc reversed."""
+    if abs(float(path_arc)) < STRAIGHT_PATH_THRESHOLD:
+        return 0.0
     a = np.asarray(axis, dtype=float).reshape(-1)
     if a.shape != (3,) or not np.all(np.isfinite(a)):
         raise ValueError(f"{what}: path_arc_axis is a vector of 3 numbers, not {axis!r}")
@@ -77,6 +93,21 @@ def arc_about_out(path_arc, axis, what: str) -> float:
         raise NotImplementedError(f"{what}: an arc about {tuple(a)} leaves the plane; the morph's arc turns about OUT "
                                   "(or IN), in its node's plane")
     return float(path_arc) if a[2] > 0 else -float(path_arc)
+
+
+def clock(compiler, item, interval):
+    """The interval Manim begins `item` on (the module's docstring): the kernel's
+    `Compiler.clock` where it has one; else the outermost lagged group that plays `item`
+    on an interval of its own (`AnimationGroup._branches`), or `interval`."""
+    own = getattr(compiler, "clock", None)
+    if own is not None:
+        return own(item)
+    from palladion.timeline.composition import AnimationGroup
+
+    for g, iv in compiler.leaves:
+        if isinstance(g, AnimationGroup) and any(a is item for a, _, _ in g._branches()):
+            return iv
+    return interval
 
 
 @dataclass
@@ -118,7 +149,8 @@ class Morphing(ManimAnimation):
         self._group: Mobject | None = None  # the group node that draws several pairs (or one, once `morph` is read)
         self._single: Mobject | None = None  # the morph node that draws one pair
         self._nodes: list[Morph] = []  # each pair's morph node, by index, kept across hand-overs
-        self._ghosts: dict[int, Path] = {}  # a point's node, by the id of the node it is held under
+        self._points: Mobject | None = None  # the hidden group of the points' nodes, where an end is a point
+        self._ghosts: dict = {}  # a point's node, by the handle it is the point of (None: an animation's group)
 
     # -- what a subclass says --------------------------------------------------------
     def _families(self) -> list[tuple[End, End]]:
@@ -133,6 +165,11 @@ class Morphing(ManimAnimation):
     def _arriving(self):
         """The handle that comes on at the end, in the drawn node's paint slot."""
         return self.target_mobject
+
+    def _subject(self, source: End, target: End) -> End:
+        """The end of a pair on the side of the family Manim animates (whose member's
+        `z_index` the pair's node takes)."""
+        return source
 
     def _progress(self, p, index: int, count: int):
         """Pair `index` of `count`'s morph progress at linear progress `p`."""
@@ -157,23 +194,30 @@ class Morphing(ManimAnimation):
     def _set_up(self) -> list[_Pair]:
         what = type(self).__name__
         ends = self._families()
-        grouped = len(ends) > 1 or self._group is not None
+        pointed = any(e.point for pair in ends for e in pair)
+        grouped = len(ends) > 1 or self._group is not None or pointed
         if grouped and self._group is None:
             self.morph  # noqa: B018 (made, read only)
         while len(self._nodes) < len(ends):
             self._nodes.append(Morph(_ANY, _ANY, during=None, path_arc=self._path_arc()))
         replaced = family_nodes([self._replaced()], what)
         band = replaced[0].base("z_index") if replaced else 0.0
+        if self._points is not None:  # the points of this hand-over only
+            for g in list(self._points.node.children):
+                self._points.node.children.remove(g)
+                g.parent = None
         pairs = []
         for i, (s, t) in enumerate(ends):
             node = self._nodes[i]
             node.source, node.target = self._end_node(s), self._end_node(t)
             node.path_arc = self._path_arc()
             node.key = child_key(self.key, f"morph.{i}" if grouped else "morph")
-            drawn = _drawn_node(s)
+            drawn = _drawn_node(s) if _drawn_node(s) is not None else _drawn_node(t)
             for attr in ("fill_rule", "join", "cap", "miter_limit"):  # the stroke the bake does not carry
-                if hasattr(drawn, attr):
+                if drawn is not None and hasattr(drawn, attr):
                     setattr(node, attr, getattr(drawn, attr))
+            if grouped:  # its member's band, among the pairs
+                node.z_index = _band(self._subject(s, t))
             pairs.append(_Pair(s, t, node.source, node.target, node))
         for node in self._nodes:  # every pair's node under the group, in order, and no other
             if node.parent is not None:
@@ -189,39 +233,39 @@ class Morphing(ManimAnimation):
             if self._single is None or self._single.node is not self._nodes[0]:
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
-        for pr in pairs:
-            self._fade_ratio(pr)  # refused here, at the hand-over, where a faded copy cannot be drawn
         return pairs
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's."""
-        node = end.handle.node
-        if isinstance(node, Morph) or node.type_name == "Morphs":
+        node = None if end.handle is None else end.handle.node
+        if node is not None and (isinstance(node, Morph) or node.type_name == "Morphs"):
             raise NotImplementedError(f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws "
                                       "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): morph "
                                       "from that morph's target, which stands where it ends")
         if not end.point:
             return node
-        ghost = self._ghosts.get(id(node))
-        try:
-            cx, cy = point_center(end.handle)
-        except (TypeError, ValueError, AttributeError):
-            raise NotImplementedError(f"{type(self).__name__}: {end.handle!r} faces members it does not have, which "
-                                      "Manim grows from a point at its centre, and its points are not numbers "
-                                      "Python holds (an expression path, or a node whose geometry is the "
-                                      "build's): give both families the same members") from None
+        key = None if end.handle is None else id(end.handle)
+        ghost = self._ghosts.get(key)
         if ghost is None:
-            ghost = Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [[cx, cy], [cx, cy]], type_name="MorphPoint")
-            ghost.visible = 0.0  # never drawn: the bake reads it
-            self._ghosts[id(node)] = ghost
-        else:
-            ghost.points = np.array([cx, cy, cx, cy], dtype=np.float64)
-        for prop in _PAINT:  # Manim's `match_style`: its owner's paint as it stands
-            k = _COMPONENTS.get(prop, 1)
-            reads = tuple(node.read(prop, c) for c in range(k))
-            setattr(ghost, prop, reads if k > 1 else reads[0])
+            ghost = Path([fb.PathVerb.MoveTo, fb.PathVerb.LineTo], [[0.0, 0.0], [0.0, 0.0]], type_name="MorphPoint")
+            self._ghosts[key] = ghost
+            if _empty(end.handle):  # Manim's centre of no points, the origin, in the group's own style
+                style = _style_of_group(end.handle)
+                for prop in _PAINT:
+                    setattr(ghost, prop, style[prop])
+            else:  # the middle of the owner's anchor box and its paint, as they stand
+                ghost.translation = tuple(0.5 * (node.read_box("anchor", c) + node.read_box("anchor", c + 3))
+                                          for c in range(3))
+                for prop in _PAINT:  # Manim's `match_style`
+                    k = _COMPONENTS.get(prop, 1)
+                    reads = tuple(node.read(prop, c) for c in range(k))
+                    setattr(ghost, prop, reads if k > 1 else reads[0])
+        if self._points is None:
+            self._points = Mobject(CoreGroup(type_name="MorphPoints"))
+            self._points.node.visible = 0.0  # never drawn: the bake reads its nodes
+        self._points.node.key = child_key(self.key, "points")
         if ghost.parent is None:
-            node.add(ghost)
+            self._points.node.add(ghost)
         return ghost
 
     def _copy_tree(self, made: dict):
@@ -230,26 +274,36 @@ class Morphing(ManimAnimation):
         return new
 
     def _handles(self) -> list:
-        own = [h for h in (self._group, self._single) if h is not None]
+        own = [h for h in (self._group, self._single, self._points) if h is not None]
         return [*self.mobjects, self.target_mobject, *own]
+
+    def _point_group(self) -> list:
+        """The hidden group of this hand-over's points' nodes, where there is one."""
+        return [self._points] if self._points is not None and self._points.node.children else []
 
     # -- presence (AD5) --------------------------------------------------------------
     def replaces(self):
         return [(self._stand(), self._replaced())]
 
     def introduces(self):
-        return ()
+        return self._point_group()
 
     def introduces_at_end(self):
         return [] if self.remover else [(self._arriving(), self._stand())]
 
     def removes(self):
-        return [self._stand()]
+        return [self._stand(), *self._point_group()]
 
     # -- change (AD7, AD8) -----------------------------------------------------------
     def _write_clips(self, compiler, interval) -> None:
+        self._write_clips_as(compiler, interval, self)
+
+    def _write_clips_as(self, compiler, interval, item) -> None:
+        """Each pair's interval: the one Manim begins `item` on (`clock`), `item` this
+        animation or one that holds it."""
+        during = clock(compiler, item, interval)
         for pr in self._ready():
-            pr.node.during = interval
+            pr.node.during = during
 
     def changes(self) -> list[Change]:
         pairs = self._ready()
@@ -260,70 +314,84 @@ class Morphing(ManimAnimation):
                 return (self._progress(p, i, n),)
 
             out.append(Change(pr.node, "morph_progress", progress))
-            ratio = self._fade_ratio(pr)
-            src, tgt = _drawn_node(pr.source), _drawn_node(pr.target)
-            varies = not (_opaque(src) and _opaque(tgt))
-            if not varies and ratio is None:
+            factor = self._opacity(pr)
+            if factor is None:
                 continue
-            start = src.read("opacity", captured=True) if varies else None  # the source end's, at the start
-            end = tgt.read("opacity") if varies else None  # the target end's, held from the left limit of the end
 
-            def opacity(p, cur, i=i, start=start, end=end, ratio=ratio, varies=varies):
-                a = self._progress(p, i, n)
-                v = (1 - a) * start + a * end if varies else 1.0
-                return (v if ratio is None else v * ratio(a),)
+            def opacity(p, cur, i=i, factor=factor):
+                return (factor(self._progress(p, i, n)),)
 
             out.append(Change(pr.node, "opacity", opacity))
         return out
 
-    def _fade_ratio(self, pr: _Pair):
-        """None where neither end is a faded copy; else the factor `f(a)` the morph node's
-        opacity takes so that what it draws at progress `a` is Manim's: the bake
-        interpolates each paint opacity from the source end's S to the target end's T,
-        where Manim's faded end is 0. One factor serves the fill and the stroke only where
-        they keep one ratio between the ends; elsewhere refused."""
-        sf, tf = pr.source.faded, pr.target.faded
-        if not sf and not tf:
-            return None
-        if sf and tf:
-            return lambda a: 0.0
-        what = type(self).__name__
-        src, tgt = _drawn_node(pr.source), _drawn_node(pr.target)
-        S = [src.base("fill_opacity"), src.base("stroke_opacity")]
-        T = [tgt.base("fill_opacity"), tgt.base("stroke_opacity")]
-        if not all(isinstance(v, (int, float)) for v in (*S, *T)):
-            raise NotImplementedError(f"{what}: a faded copy of {(pr.source if sf else pr.target).handle!r} (Manim "
-                                      "repeats a member of the family with fewer) needs its paint opacities as "
-                                      "numbers; they follow expressions")
-        live = [k for k in (0, 1) if S[k] != 0 or T[k] != 0]
-        if len(live) == 2 and S[0] * T[1] != S[1] * T[0]:
+    def _opacity(self, pr: _Pair):
+        """None where the morph node's opacity stays 1 (both ends' node opacity the constant
+        1, neither a faded copy); else `f(a)`, the morph node's opacity at pair progress
+        `a`, so that what it draws is Manim's one interpolation of each end's drawn alpha
+        (the module's docstring): with node opacities o and paint alphas X at the source
+        (s) and the target (t) ends, `((1 - a)·o_s·X_s + a·o_t·X_t) / ((1 - a)·X_s + a·X_t)`
+        for each of fill and stroke, one factor where they agree. Where they do not, the
+        straight line of the two node opacities, exact where they are equal when the morph
+        plays, which `_check` proves or refuses (one factor cannot draw both)."""
+        return self._opacity_plan(pr)[0]
+
+    def _opacity_plan(self, pr: _Pair):
+        """`(f, proof)`: `_opacity`'s factor, and whether `_check` must prove the two ends'
+        node opacities equal when the morph starts."""
+        o_s, o_t = self._node_opacity(pr.source, True), self._node_opacity(pr.target, False)
+        numbers = isinstance(o_s, float) and isinstance(o_t, float)
+        if numbers and o_s == o_t:
+            return (None if o_s == 1.0 else (lambda a, o=o_s: o)), False
+
+        def line(a):
+            return (1 - a) * o_s + a * o_t
+
+        S, T = _alphas(pr.source), _alphas(pr.target)
+        if S is not None and T is not None and _unstroked(pr.source) and _unstroked(pr.target):
+            S, T = (S[0], 0.0), (T[0], 0.0)  # a stroke of no width at both ends draws nothing
+        if S is not None and T is not None and S == T:  # one paint alpha: the straight line of the node opacities
+            return line, False
+        live = [] if S is None or T is None else [k for k in (0, 1) if S[k] != 0 or T[k] != 0]
+        one = S is not None and T is not None and (len(live) < 2 or S[0] * T[1] == S[1] * T[0])
+        if not one:
+            return line, True
+        if not live:  # nothing painted at either end
+            return line, False
+        Xs, Xt = S[live[0]], T[live[0]]
+        if Xs == 0:  # only the target end paints: its alpha, scaled by the paint the bake interpolates
+            return (lambda a: o_t), False
+        if Xt == 0:
+            return (lambda a: o_s), False
+        return (lambda a: ((1 - a) * o_s * Xs + a * o_t * Xt) / ((1 - a) * Xs + a * Xt)), False
+
+    def _node_opacity(self, end: End, at_start: bool):
+        """An end's node opacity as the morph reads it: 0 for a faded copy, the authored
+        number where no clip writes it (as far as the compile has written: a writer beside
+        the morph is refused by `_check`), else the source end's read at the start and the
+        target end's read where it holds one value over the interval (a number base)."""
+        if end.faded:
+            return 0.0
+        node = _drawn_node(end)
+        if node is None:
+            return 1.0
+        base = node.base("opacity")
+        if isinstance(base, (int, float)) and not _faded_by_clip(node):
+            return float(base)
+        if at_start:
+            return node.read("opacity", captured=True)
+        if not isinstance(base, (int, float)):
             raise NotImplementedError(
-                f"{what}: {pr.source.handle!r} morphs into {pr.target.handle!r} as a faded copy (Manim repeats a "
-                "member of the family with fewer, at opacity 0), and the two ends' fill and stroke opacities "
-                f"(fill {S[0]} to {T[0]}, stroke {S[1]} to {T[1]}) keep no one ratio, which the morph node's one "
-                "opacity cannot fade both by: give the two families the same number of members, or ends whose fill "
-                "and stroke opacities are in one proportion")
-        if not live:
-            return lambda a: 0.0
-        S0, T0 = S[live[0]], T[live[0]]
-        if sf:  # Manim draws a·T; the bake (1 - a)·S + a·T
-            if S0 == 0:
-                return None
-            if T0 == 0:
-                return lambda a: 0.0
-            return lambda a: a * T0 / ((1 - a) * S0 + a * T0)
-        if T0 == 0:  # the target end faded: Manim draws (1 - a)·S
-            return None
-        if S0 == 0:
-            return lambda a: 0.0
-        return lambda a: (1 - a) * S0 / ((1 - a) * S0 + a * T0)
+                f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: the node opacity of its target "
+                f"{end.handle!r} follows an expression, which the morph would read at every frame while the build "
+                "bakes the target where the morph ends: give it a number, or set it after the morph")
+        return node.read("opacity")
 
     def _check(self, compiler) -> None:
         """After emission: a writer of an end's node opacity that overlaps the morph is
         refused (the morph reads the source end's opacity at its start and the target
         end's at its end, and what a writer beside it leaves in between is not what
-        Manim draws); so is a writer of a faded copy's paint opacity not ordered after the
-        morph (the copy's factor is computed from the authored values)."""
+        Manim draws); so is a writer of an end's paint opacity not ordered after the morph
+        where its factor is computed from the authored values (`_opacity`)."""
         self._check_as(compiler, self)
 
     def _check_as(self, compiler, item) -> None:
@@ -335,7 +403,7 @@ class Morphing(ManimAnimation):
         for pr in self._ready():
             for role, end in (("source", pr.source), ("target", pr.target)):
                 node = _drawn_node(end)
-                if id(node) in seen:
+                if node is None or id(node) in seen:
                     continue
                 seen.add(id(node))
                 for w in writers(node, "opacity"):
@@ -345,30 +413,32 @@ class Morphing(ManimAnimation):
                         f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                         "while it plays; a morph's opacity changing during it is not supported yet. Fade before the "
                         "morph, or fade the result after it")
+            factor, proof = self._opacity_plan(pr)
+            if factor is None or _equal_when_it_starts(compiler, item, pr):
+                continue  # one node opacity at both ends: the paint does not enter the factor
+            if proof:
+                S, T = _alphas(pr.source), _alphas(pr.target)
+                raise NotImplementedError(
+                    f"{what} at {site[0]}:{site[1]}: {pr.source.handle!r} morphs into {pr.target.handle!r}, whose "
+                    "node opacities differ when it starts, or are not proved equal (a fade, or Manim's faded copy of "
+                    "a repeated member, at 0), and whose fill and stroke opacities keep no one ratio "
+                    f"({_ratio_text(S, T)}): the morph node's one opacity cannot draw Manim's alpha of both (that "
+                    "needs the bake to carry each end's drawn alpha). Give the two families the same number of "
+                    "members, fade before or after the morph to full opacity, or give the ends fill and stroke "
+                    "opacities in one proportion")
             for end in (pr.source, pr.target):
-                if not end.point:
+                node = _drawn_node(end)
+                if node is None:
                     continue
-                for prop in ("angle", "rotation"):  # the point stands at the middle of its owner's box
-                    for w in writers(end.handle.node, prop):
+                for prop in ("fill_opacity", "stroke_opacity"):
+                    for w in writers(node, prop):
                         if w is item or before(item, w):
                             continue
                         raise NotImplementedError(
-                            f"{what} at {site[0]}:{site[1]}: {type(w).__name__} turns {end.handle!r}, whose members "
-                            "Manim grows from (or shrinks to) the middle of its box as it stands, which a turn moves "
-                            "off the turned middle of its authored box: give the two families the same members, "
-                            "or turn it after the morph")
-            if pr.source.faded or pr.target.faded:
-                for end in (pr.source, pr.target):
-                    node = _drawn_node(end)
-                    for prop in ("fill_opacity", "stroke_opacity"):
-                        for w in writers(node, prop):
-                            if w is item or before(item, w):
-                                continue
-                            raise NotImplementedError(
-                                f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes the {prop} of "
-                                f"{end.handle!r}, which this morph draws a faded copy of (Manim repeats a member of the "
-                                "family with fewer), from its authored opacities: change it after the morph, or give "
-                                "the two families the same number of members")
+                            f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes the {prop} of "
+                            f"{end.handle!r}, from whose authored value this morph draws Manim's alpha across ends of "
+                            "different node opacity (a fade, or Manim's faded copy of a repeated member): change it "
+                            "after the morph, or give the two families the same number of members")
 
 
 # The ends of a morph node before the hand-over names them.
@@ -376,8 +446,74 @@ _ANY = CoreGroup(type_name="MorphEnd")
 
 
 def _drawn_node(end: End):
-    """The node whose paint and opacity an end is: the leaf's own (a point's owner's)."""
-    return end.handle.node
+    """The node whose paint and opacity an end is: the leaf's own (a point's owner's),
+    None for a point of a group with no node."""
+    return None if end.handle is None or _empty(end.handle) else end.handle.node
+
+
+def _empty(handle) -> bool:
+    """Whether `handle` is a group with no points and no members (Manim's point of it is
+    at the origin, in the group's style)."""
+    return handle is None or (not handle._has_own_points() and not handle.submobjects)
+
+
+def _style_of_group(handle) -> dict:
+    """The paint of `handle`'s point where it has no points (Manim's `match_style` of a
+    group: its own style; a group the animation makes, `VGroup()`'s)."""
+    from palladion.mobject import VGroup, VMobject
+
+    scratch = VMobject()
+    scratch.match_style(VGroup() if handle is None else handle)
+    return {prop: scratch.node.base(prop) for prop in _PAINT}
+
+
+def _band(end: End):
+    """The `z_index` of an end's member: its node's; Manim's point's is 0."""
+    if end.point or end.handle is None or end.handle.node is None:
+        return 0.0
+    return end.handle.node.base("z_index")
+
+
+def _alphas(end: End):
+    """(fill, stroke) paint opacity of an end as authored numbers, None where either
+    follows an expression."""
+    if end.point and _empty(end.handle):
+        style = _style_of_group(end.handle)
+        return (float(style["fill_opacity"]), float(style["stroke_opacity"]))
+    node = end.handle.node
+    v = (node.base("fill_opacity"), node.base("stroke_opacity"))
+    return tuple(float(x) for x in v) if all(isinstance(x, (int, float)) for x in v) else None
+
+
+def _unstroked(end: End) -> bool:
+    """Whether an end's stroke width is the authored number 0."""
+    if end.point and _empty(end.handle):
+        return float(_style_of_group(end.handle)["stroke_width"]) == 0
+    w = end.handle.node.base("stroke_width")
+    return isinstance(w, (int, float)) and w == 0
+
+
+def _ratio_text(S, T) -> str:
+    if S is None or T is None:
+        return "one of them follows an expression"
+    return f"fill {S[0]} to {T[0]}, stroke {S[1]} to {T[1]}"
+
+
+def _equal_when_it_starts(compiler, item, pr: _Pair) -> bool:
+    """Whether the timeline proves the pair's two node opacities equal numbers when `item`
+    starts (`Compiler.held`; a faded copy's is 0)."""
+    def held(end):
+        if end.faded:
+            return (0.0,)
+        node = _drawn_node(end)
+        return (1.0,) if node is None or _opaque(node) else compiler.held(node, "opacity", at=item)
+
+    s, t = held(pr.source), held(pr.target)
+    return s is not None and t is not None and tuple(map(float, s)) == tuple(map(float, t))
+
+
+def _faded_by_clip(node) -> bool:
+    return any(c.prop.name == "opacity" for c in node._clips)
 
 
 def _opaque(node) -> bool:
@@ -385,7 +521,7 @@ def _opaque(node) -> bool:
     its authored base 1 and no clip of it (a fade). A writer beside the morph is refused
     by `_check`."""
     base = node.base("opacity")
-    return isinstance(base, (int, float)) and base == 1 and not any(c.prop.name == "opacity" for c in node._clips)
+    return isinstance(base, (int, float)) and base == 1 and not _faded_by_clip(node)
 
 
 def _read_only(handle, owner) -> None:
@@ -397,4 +533,4 @@ def _read_only(handle, owner) -> None:
     read_only(handle, owner=owner, why="it draws a morph, which the animation that owns it writes")
 
 
-__all__ = ["Morphing", "arc_about_out", "child_key"]
+__all__ = ["Morphing", "arc_about_out", "child_key", "clock"]

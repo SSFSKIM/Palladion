@@ -18,8 +18,8 @@ Aligning two families makes them the same shape, level by level:
   (V6's `_distribute`, shared): each repeat is a faded copy of the member's whole
   family (`copy().fade(1)`), so it starts or ends at opacity 0;
 - a side with no members at all, facing members, takes points of itself: Manim's
-  `VectorizedPoint` at its centre in its style (`get_point_mobject`), which the engine
-  morphs as a path of one null curve.
+  `VectorizedPoint` at its centre in its style (`get_point_mobject`; an empty group's
+  centre is the origin), which the engine morphs as a path of one null curve.
 
 So each aligned pair has two ends (`End`), each a leaf handle's node, a faded copy of
 it, or a point of it. V6's `_align` (`palladion.tex.matching`) aligns item trees for
@@ -32,16 +32,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import numpy as np
-
 from palladion.tex.matching import _distribute
 
 
 @dataclass(frozen=True)
 class End:
     """One end of an aligned pair. `handle` is the leaf whose own points the end is (for
-    a point, the handle whose centre and style it takes); `faded`: a faded copy, at
-    opacity 0 (Manim's repeated member); `point`: Manim's `get_point_mobject` of it."""
+    a point, the handle whose centre and style it takes, None for a group an animation
+    makes); `faded`: a faded copy, at opacity 0 (Manim's repeated member); `point`:
+    Manim's `get_point_mobject` of it."""
 
     handle: object
     faded: bool = False
@@ -86,12 +85,8 @@ def _add_n_more(m: _Mob, n: int, what: str) -> None:
     if n == 0:
         return
     if not m.kids:
-        if m.handle is None or not m.points:
-            raise NotImplementedError(f"{what}: a group with no members faces {n} member(s) of the other family; "
-                                      "Manim grows them from a point at the group's centre (the origin) in its "
-                                      "style, which an empty collection does not have here: give it a member, or "
-                                      "leave the empty group out")
-        # `get_point_mobject`: a point at its centre, in its style (a faded copy's is faded)
+        # `get_point_mobject`: n points at its centre, in its style (a faded copy's faded);
+        # a group with no points has its centre at the origin
         m.kids = [_Mob(m.handle, True, [], m.faded, True) for _ in range(n)]
         return
     out, seen = [], set()
@@ -133,12 +128,4 @@ def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
     return list(zip(a, b, strict=True))
 
 
-def point_center(handle) -> tuple[float, float]:
-    """Where Manim's `get_point_mobject()` puts the point of `handle` (a path with no
-    members): its centre, the middle of its anchors' box, in the node's own coordinates."""
-    a = np.asarray(handle._anchor_array(), dtype=float)
-    c = (a.min(axis=0) + a.max(axis=0)) / 2
-    return float(c[0]), float(c[1])
-
-
-__all__ = ["End", "align", "group", "point_center", "tree"]
+__all__ = ["End", "align", "group", "tree"]
