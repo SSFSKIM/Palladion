@@ -695,7 +695,7 @@ bool Preparer::geometry(std::uint32_t i) {
       // Its item's outline, in the outline's own units (C3 AD9; glyph_nodes.h).
       p.glyph = true;
       if (!prepare_glyph(*e_.container, *typeset_, i, p.glyph_prep, name, d_)) return false;
-      const S::ResourceRef ref(p.glyph_prep.outline);
+      const S::ResourceRef ref(p.glyph_prep[0].outline);
       ir::Hash hash;
       const auto* data = resource<S::PathData>(&ref, "outline", i, &hash);
       if (!data) return false;
@@ -1378,7 +1378,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       if (p.glyph) {
         // T(origin) * local * L(linear): the item's placement plays the part a layout
         // origin does, and its linear part applies to the outline first (glyph_nodes.h).
-        const GlyphPrep& g = p.glyph_prep;
+        const GlyphPrep& g = p.glyph_prep[0];
         Mat4 linear = kIdentity;
         linear[0] = g.linear[0];
         linear[1] = g.linear[1];

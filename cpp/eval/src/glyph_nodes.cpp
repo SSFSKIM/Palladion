@@ -46,27 +46,35 @@ std::vector<GlyphKey> item_keys(std::span<const std::array<std::uint32_t, 2>> ra
   return out;
 }
 
-std::optional<std::vector<std::uint32_t>> bind_glyphs(std::span<const GlyphKey> declared,
-                                                      std::span<const GlyphKey> items, GlyphBinding binding,
-                                                      const std::string& typeset_name, ir::Diagnostics& d) {
+std::optional<std::vector<std::vector<std::uint32_t>>> bind_glyphs(std::span<const GlyphDecl> declared,
+                                                                   std::span<const GlyphKey> items,
+                                                                   GlyphBinding binding,
+                                                                   const std::string& typeset_name,
+                                                                   ir::Diagnostics& d) {
   std::map<GlyphKey, std::uint32_t> by_key;
   for (std::uint32_t i = 0; i < items.size(); ++i) by_key.emplace(items[i], i);
-  std::vector<std::uint32_t> out(declared.size(), kNoItem);
+  std::vector<std::vector<std::uint32_t>> out(declared.size());
   std::vector<bool> taken(items.size(), false);
   const auto& code = binding == GlyphBinding::Rewrapped ? ir::code("GLYPH_REFLOW") : ir::code("GLYPH_STRUCTURE_STALE");
   const std::string why = binding == GlyphBinding::Rewrapped
                               ? ": the text re-wrapped at its solved width typesets items whose keys differ from "
                                 "the declared glyphs ("
                               : ": its declared glyphs do not match the items the build typesets (";
+  // The keys flat: each declaration's own key, then its alternates' (C3 AD9).
   for (std::uint32_t k = 0; k < declared.size(); ++k) {
-    auto it = by_key.find(declared[k]);
-    if (it == by_key.end() || taken[it->second]) {
-      d.add(code, typeset_name + why + "glyph " + std::to_string(k) + " declares " + key_text(declared[k]) +
-                      ", which no item has)");
-      return std::nullopt;
+    out[k].reserve(1 + declared[k].alternates.size());
+    for (std::size_t c = 0; c <= declared[k].alternates.size(); ++c) {
+      const GlyphKey& key = c == 0 ? declared[k].key : declared[k].alternates[c - 1];
+      auto it = by_key.find(key);
+      if (it == by_key.end() || taken[it->second]) {
+        const std::string which =
+            c == 0 ? "glyph " + std::to_string(k) : "glyph " + std::to_string(k) + "'s alternate " + std::to_string(c - 1);
+        d.add(code, typeset_name + why + which + " declares " + key_text(key) + ", which no item has)");
+        return std::nullopt;
+      }
+      out[k].push_back(it->second);
+      taken[it->second] = true;
     }
-    out[k] = it->second;
-    taken[it->second] = true;
   }
   for (std::uint32_t i = 0; i < items.size(); ++i)
     if (!taken[i]) {
@@ -128,24 +136,35 @@ bool check_glyph_nodes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
     const S::TypesetResult* r = typeset.of(std::uint32_t(parent));
     if (!has_items(r)) continue;  // not typeset yet: binding reports a stale declaration, and the
                                   // build's entity stage refuses a Glyph left unbound
-    // A bound key's range is unknown (both ends the sentinel) or bytes of the parent's source.
+    // Each key, its own (choice 0) and its alternates', names an item of the parent's result once
+    // over the parent's glyphs (C3 AD9), the item of that key; a bound key's range is unknown
+    // (both ends the sentinel) or bytes of the parent's source.
     const std::uint32_t length = source ? source->size() : 0;
-    const bool unknown = g->source_start() == kNoRange && g->source_end() == kNoRange;
-    if (!unknown && !(g->source_start() <= g->source_end() && g->source_end() <= length)) {
-      ok = invalid(d, name + ": its source range is neither unknown nor bytes of its parent's source", n.id()) && ok;
-      continue;
-    }
     auto& used = named.try_emplace(std::uint32_t(parent), r->items()->size(), false).first->second;
-    if (g->item() >= r->items()->size() || used[g->item()]) {
-      ok = invalid(d, name + ": its item " + std::to_string(g->item()) + " is out of range or named twice", n.id()) && ok;
-      continue;
+    const std::uint32_t alternates = g->alternates() ? g->alternates()->size() : 0;
+    for (std::uint32_t c = 0; c <= alternates; ++c) {
+      const S::GlyphAlt* alt = c == 0 ? nullptr : g->alternates()->Get(c - 1);
+      const std::uint32_t start = alt ? alt->source_start() : g->source_start();
+      const std::uint32_t end = alt ? alt->source_end() : g->source_end();
+      const std::uint32_t ordinal = alt ? alt->ordinal() : g->ordinal();
+      const std::uint32_t item = alt ? alt->item() : g->item();
+      const std::string which = c == 0 ? name : name + ": its alternate " + std::to_string(c - 1);
+      const bool unknown = start == kNoRange && end == kNoRange;
+      if (!unknown && !(start <= end && end <= length)) {
+        ok = invalid(d, which + ": its source range is neither unknown nor bytes of its parent's source", n.id()) && ok;
+        break;
+      }
+      if (item >= r->items()->size() || used[item]) {
+        ok = invalid(d, which + ": its item " + std::to_string(item) + " is out of range or named twice", n.id()) && ok;
+        break;
+      }
+      used[item] = true;
+      // The item it names is the item of its key.
+      const S::TypesetItem& it = *r->items()->Get(item);
+      if (it.source_start() != start || it.source_end() != end || it.ordinal() != ordinal)
+        ok = invalid(d, which + ": its item " + std::to_string(item) + " is not the item of its declared key", n.id()) &&
+             ok;
     }
-    used[g->item()] = true;
-    // The item it names is the item of its key.
-    const S::TypesetItem& it = *r->items()->Get(g->item());
-    if (it.source_start() != g->source_start() || it.source_end() != g->source_end() || it.ordinal() != g->ordinal())
-      ok = invalid(d, name + ": its item " + std::to_string(g->item()) + " is not the item of its declared key", n.id()) &&
-           ok;
   }
   for (const auto& [parent, used] : named)
     if (std::find(used.begin(), used.end(), false) != used.end())
@@ -157,24 +176,33 @@ bool check_glyph_nodes(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-bool prepare_glyph(const ir::Container& package, const TypesetIndex& typeset, std::uint32_t node, GlyphPrep& out,
-                   const std::string& node_name, ir::Diagnostics& d) {
+bool prepare_glyph(const ir::Container& package, const TypesetIndex& typeset, std::uint32_t node,
+                   std::vector<GlyphPrep>& out, const std::string& node_name, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = *package.package();
   const S::Node& n = *pkg.composition()->nodes()->Get(node);
+  const S::Glyph& g = *n.kind_as_Glyph();
   const S::TypesetResult* r = n.parent() >= 0 ? typeset.of(std::uint32_t(n.parent())) : nullptr;
-  const std::uint32_t item = n.kind_as_Glyph()->item();
-  if (!r || !r->items() || item >= r->items()->size())
-    return invalid(d, node_name + ": no typeset item; the package was built without typesetting its parent by items",
-                   n.id());
-  const S::TypesetItem& it = *r->items()->Get(item);
-  const auto* t = it.transform();
-  out.outline = it.outline().index();
-  if (out.outline >= package.resources.size())
-    return invalid(d, node_name + ": its item's outline is not a resource of the package", n.id());
-  if (auto why = path_data_problem(package.resource(out.outline)); !why.empty())
-    return invalid(d, node_name + ": its item's outline " + why, n.id());
-  out.linear = {t->Get(0), t->Get(1), t->Get(2), t->Get(3)};
-  out.origin = {t->Get(4), t->Get(5)};
+  const std::uint32_t alternates = g.alternates() ? g.alternates()->size() : 0;
+  out.assign(1 + std::size_t(alternates), GlyphPrep{});
+  for (std::uint32_t c = 0; c <= alternates; ++c) {
+    const std::uint32_t item = c == 0 ? g.item() : g.alternates()->Get(c - 1)->item();
+    const std::string which = c == 0 ? std::string() : " alternate " + std::to_string(c - 1) + "'s";
+    if (!r || !r->items() || item >= r->items()->size())
+      return invalid(d, node_name + (c == 0 ? std::string(": no") : ": its" + which + " item is no") +
+                            " typeset item; the package was built without typesetting its parent by items",
+                     n.id());
+    const S::TypesetItem& it = *r->items()->Get(item);
+    const auto* t = it.transform();
+    GlyphPrep& p = out[c];
+    p.outline = it.outline().index();
+    const std::string its = c == 0 ? ": its item's outline" : ": its" + which + " item's outline";
+    if (p.outline >= package.resources.size())
+      return invalid(d, node_name + its + " is not a resource of the package", n.id());
+    if (auto why = path_data_problem(package.resource(p.outline)); !why.empty())
+      return invalid(d, node_name + its + " " + why, n.id());
+    p.linear = {t->Get(0), t->Get(1), t->Get(2), t->Get(3)};
+    p.origin = {t->Get(4), t->Get(5)};
+  }
   return true;
 }
 

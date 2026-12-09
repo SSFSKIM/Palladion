@@ -387,10 +387,10 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
 bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   struct Parent {
     std::vector<std::uint32_t> glyphs;  // its Glyph children, in node order
-    std::vector<eval::GlyphKey> declared;
+    std::vector<eval::GlyphDecl> declared;
   };
   std::map<std::uint32_t, Parent> parents;
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> bound;  // (glyph node, item)
+  std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> bound;  // (glyph node, item per choice)
   bool ok = true;
   {
     const S::ScenePackage& pkg = build.view();
@@ -400,7 +400,11 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       if (const S::Glyph* g = nodes->Get(i)->kind_as_Glyph(); g && nodes->Get(i)->parent() >= 0) {
         Parent& p = parents[std::uint32_t(nodes->Get(i)->parent())];
         p.glyphs.push_back(i);
-        p.declared.push_back({g->source_start(), g->source_end(), g->ordinal()});
+        eval::GlyphDecl& decl = p.declared.emplace_back();
+        decl.key = {g->source_start(), g->source_end(), g->ordinal()};
+        if (g->alternates())  // C3 AD9: further items the glyph may draw, each its own key
+          for (const S::GlyphAlt* a : *g->alternates())
+            decl.alternates.push_back({a->source_start(), a->source_end(), a->ordinal()});
       }
     if (parents.empty()) return true;
     const eval::TypesetIndex typeset(pkg);
@@ -426,12 +430,19 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
         ok = false;
         continue;
       }
-      for (std::size_t k = 0; k < p.glyphs.size(); ++k) bound.emplace_back(p.glyphs[k], (*items)[k]);
+      for (std::size_t k = 0; k < p.glyphs.size(); ++k) bound.emplace_back(p.glyphs[k], std::move((*items)[k]));
     }
   }
   if (!ok) return false;
   auto& nodes = build.object().composition->nodes;
-  for (const auto& [glyph, item] : bound) nodes[glyph]->kind.AsGlyph()->item = item;
+  for (const auto& [glyph, items] : bound) {
+    S::GlyphT& g = *nodes[glyph]->kind.AsGlyph();
+    g.item = items[0];
+    for (std::size_t c = 1; c < items.size(); ++c) {
+      const S::GlyphAlt& a = g.alternates[c - 1];
+      g.alternates[c - 1] = S::GlyphAlt(a.source_start(), a.source_end(), a.ordinal(), items[c]);
+    }
+  }
   return true;
 }
 
