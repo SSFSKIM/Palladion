@@ -327,8 +327,6 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
   each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
     const std::string node = "node " + std::to_string(i);
-    if (p.source_type() == schema::PathSource::ExprPath)
-      ok = unimplemented(d, node + ": an ExprPath is not evaluated yet (C3 V1, M4)") && ok;
     if (p.join() != schema::LineJoin::Miter || p.cap() != schema::LineCap::Butt || p.miter_limit() != 4.0)
       ok = unimplemented(d, node + ": a Path2D's join, cap and miter limit other than Miter, Butt and 4 are not "
                                    "evaluated yet (C3 V1, M4)") && ok;

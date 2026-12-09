@@ -1,7 +1,8 @@
 // Reads (C3 AD6, reads.h) on packages built through the build's stages: a tracker
 // driving another node through a read; both binding times carried through reads; the
 // cycle check; world and box reads, an ancestor's layout origin included; keys under
-// a whole-frame shift; the nodes a node's state can depend on (NodeReach).
+// a whole-frame shift; the nodes a node's state can depend on (NodeReach); paths
+// whose points are expressions (expr_path.h).
 #include <gtest/gtest.h>
 
 #include <numbers>
@@ -9,6 +10,7 @@
 
 #include "palladion/eval/reads.h"
 #include "palladion/eval/validate.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
 
@@ -445,6 +447,331 @@ TEST(NodesReached, ANodePastTheCountIsInvalid) {
     EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
     EXPECT_TRUE(r->reached(count - 1, d)) << reads;
   }
+}
+
+// ------------------------------------------------------------------ expression paths
+
+using V = S::PathVerb;
+
+/// A Path2D whose points are expressions: x and y per point, interleaved.
+std::uint32_t expr_path(Package& s, std::uint32_t parent, const std::vector<V>& verbs, const std::vector<E>& xy,
+                        std::vector<std::uint8_t> resource = {}) {
+  if (resource.empty()) {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    std::vector<std::uint8_t> v;
+    for (V x : verbs) v.push_back(std::uint8_t(x));
+    resource = finish(fbb, S::CreatePathVerbsDirect(fbb, &v));
+  }
+  S::ExprPathT e;
+  e.verbs = std::make_unique<S::ResourceRef>(s.ref(std::move(resource)));
+  e.points = std::make_unique<S::ExprRefT>();
+  for (const E& c : xy) e.points->outputs.push_back(c.id);
+  S::Path2DT p;
+  p.source.Set(std::move(e));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), parent, "ExprPath");
+}
+
+std::vector<std::uint8_t> verbs_of(const std::vector<V>& verbs) {
+  std::vector<std::uint8_t> out;
+  for (V v : verbs) out.push_back(std::uint8_t(v));
+  return out;
+}
+
+/// The tracker-driven path of the tests below: a tracker tweened linearly from 0 to 3
+/// over frames [5, 35) of 40, and a path whose cubic and line read it.
+struct TrackedPath {
+  Package s;
+  std::uint32_t t = 0, path = 0;
+  std::int64_t start = 0, end = 0;
+  static inline const std::vector<V> kVerbs = {V::MoveTo, V::CubicTo, V::LineTo, V::Close};
+
+  TrackedPath() {
+    t = tracker(s);
+    const auto iv = s.frames(30);
+    s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+    s.base(t, P::Value, constant({0, 0}));
+    s.tween(t, P::Value, iv, from_current(), constant({3, 0}));
+    const E v = read(s, t, C::Property, 0, P::Value);
+    const E c = s.b.constant(0), one = s.b.constant(1), two = s.b.constant(2);
+    path = expr_path(s, 0, kVerbs, {c, c, v, one, two, v * v, 3.0 - v, v * 0.5, v, -1.0 + c});
+    start = 5 * s.frame;
+    end = 35 * s.frame;
+  }
+  /// The tracker's value at `t`, computed here as the tween defines it (tracks.h).
+  double value(std::int64_t at) const {
+    if (at < start) return 0;
+    if (at >= end) return 3;
+    return 0 + (3.0 - 0) * (double(at - start) / double(end - start));
+  }
+  std::vector<double> points(double v) const { return {0, 0, v, 1, 2, v * v, 3.0 - v, v * 0.5, v, -1.0}; }
+};
+
+TEST(ExprPaths, ATrackerDrivenPathIsTheSamePathComputedOutsideAtFramesAndBetween) {
+  TrackedPath tp;
+  auto built = build(tp.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t frame = tp.s.frame;
+  for (std::int64_t f = 0; f < 40; ++f)
+    for (std::int64_t at : {f * frame, f * frame + frame / 3, f * frame + (2 * frame) / 3}) {
+      const EvaluatedScene sc = e->evaluate(at);
+      const NodeGeometry& g = sc.nodes[tp.path].geometry;
+      ASSERT_EQ(g.kind, NodeGeometry::Kind::Path) << at;
+      ASSERT_TRUE(g.path) << at;
+      EXPECT_EQ(g.path->verbs, verbs_of(TrackedPath::kVerbs)) << at;
+      const std::vector<double> want = tp.points(tp.value(at));
+      ASSERT_EQ(g.path->points.size(), want.size()) << at;
+      for (std::size_t k = 0; k < want.size(); ++k) EXPECT_DOUBLE_EQ(g.path->points[k], want[k]) << at << ", " << k;
+    }
+  // The cubic reaches the snapshot as a cubic, at each of four shutter steps.
+  const auto bytes = snapshot_of(*e, 20, 4);
+  const auto* steps = root(bytes).overlay()->steps();
+  ASSERT_EQ(steps->size(), 4u);  // it moves within the frame
+  for (std::uint32_t k = 0; k < 4; ++k) {
+    const auto* draw = steps->Get(k)->draws()->Get(0);
+    ASSERT_EQ(draw->geometry_type(), S::Geometry2D::InlinePath);
+    const auto* in = draw->geometry_as_InlinePath();
+    EXPECT_EQ(std::vector<std::uint8_t>(in->verbs()->begin(), in->verbs()->end()), verbs_of(TrackedPath::kVerbs));
+    const double v = tp.value(e->step_times(20, 4)[k]);
+    EXPECT_EQ(in->points()->Get(1)->x(), float(v));
+    EXPECT_EQ(in->points()->Get(2)->y(), float(v * v));
+  }
+  EXPECT_NE(key_of(*e, 10), key_of(*e, 20));
+  EXPECT_EQ(key_of(*e, 36), key_of(*e, 39));  // held after the tween
+}
+
+TEST(ExprPaths, APathWhoseLeavesAreConstantIsRealizedOnce) {
+  // Constant points, a constant expression and a runtime input: one realization,
+  // shared by every instant; a path reading time is realized at each.
+  Package s;
+  s.t().root = s.frames(20);
+  const E k = s.slider("k");
+  const E c = s.b.constant(0);
+  const auto fixed = expr_path(s, 0, {V::MoveTo, V::LineTo, V::QuadTo},
+                               {c, c, s.b.constant(1) * 2.0, c, k + 1.0, k, c + 3.0, c});
+  const auto timed = expr_path(s, 0, {V::MoveTo, V::LineTo}, {c, c, s.b.time(), c});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const double inputs[1] = {0.5};
+  auto e = evaluator(*built, inputs);
+  ASSERT_TRUE(e);
+  const EvaluatedScene a = e->evaluate(0), b = e->evaluate(7 * s.frame + 11);
+  ASSERT_TRUE(a.nodes[fixed].geometry.path);
+  EXPECT_EQ(a.nodes[fixed].geometry.path.get(), b.nodes[fixed].geometry.path.get());  // one realization
+  EXPECT_EQ(a.nodes[fixed].geometry.path->points, (std::vector<double>{0, 0, 2, 0, 1.5, 0.5, 3, 0}));
+  EXPECT_NE(a.nodes[timed].geometry.path.get(), b.nodes[timed].geometry.path.get());
+  EXPECT_DOUBLE_EQ(b.nodes[timed].geometry.path->points[2], FrameGrid::seconds(7 * s.frame + 11));
+  // Its box is the realization's, carried through its transform.
+  EXPECT_EQ(a.nodes[fixed].bounds.min[0], 0);
+  EXPECT_EQ(a.nodes[fixed].bounds.max[0], 3);
+  EXPECT_EQ(a.nodes[fixed].bounds.max[1], 0.5);
+}
+
+TEST(ExprPaths, ARuntimeInputInPointsGivesEachInputSetItsPath) {
+  // y = k for the whole path, and x = k + time: two evaluators, two input sets.
+  Package s;
+  s.t().root = s.frames(20);
+  const E k = s.slider("k");
+  const E c = s.b.constant(0);
+  const auto held = expr_path(s, 0, {V::MoveTo, V::LineTo}, {c, k, c + 1.0, k});
+  const auto moving = expr_path(s, 0, {V::MoveTo, V::LineTo}, {c, c, k + s.b.time(), c});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const std::int64_t at = 9 * s.frame;
+  for (double input : {0.25, 0.75}) {
+    const double inputs[1] = {input};
+    auto e = evaluator(*built, inputs);
+    ASSERT_TRUE(e);
+    const EvaluatedScene sc = e->evaluate(at);
+    EXPECT_EQ(sc.nodes[held].geometry.path->points, (std::vector<double>{0, input, 1, input}));
+    EXPECT_DOUBLE_EQ(sc.nodes[moving].geometry.path->points[2], input + FrameGrid::seconds(at));
+  }
+  const double lo[1] = {0.25}, hi[1] = {0.75};
+  auto a = evaluator(*built, lo), b = evaluator(*built, hi);
+  ASSERT_TRUE(a && b);
+  EXPECT_NE(key_of(*a, 3), key_of(*b, 3));
+}
+
+TEST(ExprPaths, PointsReadOtherNodesLiveIncludingABoxAndWhatACaptureDrives) {
+  // A square moves right over frames [0, 20); a tracker u advances by the value a
+  // second tracker had when its clip started (a capture) over [20, 40). The path's
+  // first point is at the square's points-box right edge and u's value, its second at
+  // the square's world y; a group follows the path's anchor box.
+  Package s;
+  const auto a = s.frames(20), b = s.frames(20);
+  s.t().root = s.seq({a, b});
+  const auto sq = s.path(0, unit_square());
+  s.tween(sq, P::Translation, a, constant({0, 0.5, 0}), constant({4, 0.5, 0}));
+  const auto t1 = tracker(s), u = tracker(s);
+  s.base(t1, P::Value, constant({0, 0}));
+  s.tween(t1, P::Value, a, from_current(), constant({2, 0}));
+  s.base(u, P::Value, constant({1, 0}));
+  progress(s, u, P::Value, b,
+           {s.b.param(1) + s.b.param(0) * captured(s, t1, C::Property, 0, P::Value), s.b.param(2)});
+  const auto path = expr_path(s, 0, {V::MoveTo, V::LineTo},
+                              {read(s, sq, C::PointsBox, 3), read(s, u, C::Property, 0, P::Value),
+                               s.b.constant(-2), read(s, sq, C::World, 13)});
+  const auto follower = s.group();
+  s.base(follower, P::Translation, expr({read(s, path, C::AnchorBox, 0).id, read(s, path, C::AnchorBox, 4).id,
+                                         s.b.constant(0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f : {0, 7, 19, 20, 29, 39}) {
+    const std::int64_t at = f * s.frame;
+    const EvaluatedScene sc = e->evaluate(at);
+    const double x = f < 20 ? 0 + (4.0 - 0) * (double(at) / double(20 * s.frame)) : 4;
+    const double uv = f < 20 ? 1 : 1 + (double(at - 20 * s.frame) / double(20 * s.frame)) * 2;
+    const auto& pts = sc.nodes[path].geometry.path->points;
+    EXPECT_DOUBLE_EQ(pts[0], x + 1) << f;  // unit_square spans -1 .. 1
+    EXPECT_DOUBLE_EQ(pts[1], uv) << f;
+    EXPECT_DOUBLE_EQ(pts[2], -2) << f;
+    EXPECT_DOUBLE_EQ(pts[3], 0.5) << f;
+    EXPECT_DOUBLE_EQ(sc.nodes[follower].world[12], -2) << f;                    // the anchor box's min x
+    EXPECT_DOUBLE_EQ(sc.nodes[follower].world[13], std::max(uv, 0.5)) << f;    // and its max y
+  }
+  // A captured read in the points is refused: a path is no clip, it has no start.
+  Package w;
+  w.t().root = w.frames(10);
+  const auto g = w.group();
+  expr_path(w, 0, {V::MoveTo}, {captured(w, g, C::Property, 0, P::Opacity), w.b.constant(0)});
+  const ir::Diagnostics d = refused(w);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("captured read"), std::string::npos) << messages(d);
+}
+
+TEST(ExprPaths, APathReadingItsOwnBoxIsACycleAndItsOwnWorldIsNot) {
+  Package s;
+  s.t().root = s.frames(10);
+  const auto other = s.group();
+  E right;
+  {
+    // The path's own index is the next node's: reads name it before it exists.
+    const std::uint32_t self = std::uint32_t(s.pkg->composition->nodes.size());
+    right = read(s, self, C::PointsBox, 3);
+  }
+  const auto p = expr_path(s, 0, {V::MoveTo, V::LineTo}, {s.b.constant(0), s.b.constant(0), right, s.b.constant(1)});
+  const ir::Diagnostics d = refused(s);
+  ASSERT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  const std::string m = messages(d);
+  EXPECT_NE(m.find("(node " + std::to_string(p) + ")"), std::string::npos) << m;
+  EXPECT_EQ(m.find("(node " + std::to_string(other) + ")"), std::string::npos) << m;
+
+  Package w;
+  w.t().root = w.frames(10);
+  const std::uint32_t self = std::uint32_t(w.pkg->composition->nodes.size());
+  const E x = read(w, self, C::World, 12);
+  const auto q = expr_path(w, 0, {V::MoveTo, V::LineTo}, {w.b.constant(0), w.b.constant(0), x, w.b.constant(1)});
+  w.base(q, P::Translation, constant({0.75, 0, 0}));
+  auto built = build(w);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_DOUBLE_EQ(e->evaluate(0).nodes[q].geometry.path->points[2], 0.75);
+}
+
+TEST(ExprPaths, AMalformedPathIsInvalidWhereItIsEvaluated) {
+  // Verbs that consume two points over the outputs of three, and a verb no path has.
+  for (int which : {0, 1}) {
+    Package s;
+    s.t().root = s.frames(10);
+    const E c = s.b.constant(0);
+    std::vector<std::uint8_t> resource;
+    if (which == 1) {
+      flatbuffers::FlatBufferBuilder fbb;
+      fbb.ForceDefaults(true);
+      std::vector<std::uint8_t> v{std::uint8_t(V::MoveTo), 9};
+      resource = finish(fbb, S::CreatePathVerbsDirect(fbb, &v));
+    }
+    expr_path(s, 0, {V::MoveTo, V::LineTo}, which == 0 ? std::vector<E>{c, c, c, c, c, c} : std::vector<E>{c, c},
+              std::move(resource));
+    ir::Diagnostics d;
+    auto built = ir::build_package(s.wire(), d);
+    ASSERT_TRUE(built) << messages(d);
+    auto container = ir::parse_container(built->file, ir::Verify::Full, d);
+    ASSERT_TRUE(container) << messages(d);
+    EXPECT_FALSE(SceneEvaluator::create(*container, d)) << which;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  }
+}
+
+TEST(ExprPaths, TrimCutsAnExpressionPathAsItCutsTheSamePointsStatic) {
+  // The tracked path after its tween (the tracker at 3), trimmed to its first half,
+  // against a static path of the same points trimmed the same way.
+  TrackedPath tp;
+  const std::vector<double> at_end = tp.points(3);
+  const auto still = tp.s.path(0, path_data(TrackedPath::kVerbs, at_end));
+  for (std::uint32_t n : {tp.path, still}) tp.s.base(n, P::TrimEnd, constant({0.5}));
+  ir::Diagnostics d;
+  auto wire = tp.s.wire();
+  auto pkg = ir::build_package(wire, d);
+  if (!pkg && d.contains("SCHEMA_MEMBER_UNIMPLEMENTED") && messages(d).find("C3 V2") != std::string::npos)
+    GTEST_SKIP() << "trim is not evaluated on this base (C3 V2's path operations): " << messages(d);
+  ASSERT_TRUE(pkg) << messages(d);
+  auto container = ir::parse_container(pkg->file, ir::Verify::Full, d);
+  ASSERT_TRUE(container) << messages(d);
+  auto e = SceneEvaluator::create(*container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const EvaluatedScene sc = e->evaluate(37 * tp.s.frame);
+  const auto& cut = sc.nodes[tp.path].geometry.path;
+  const auto& want = sc.nodes[still].geometry.path;
+  ASSERT_TRUE(cut && want);
+  EXPECT_EQ(cut->verbs, want->verbs);
+  EXPECT_EQ(cut->points, want->points);
+  EXPECT_NE(cut->points, at_end);  // it is cut
+}
+
+TEST(ExprPaths, FramesAreTheSameBytesInAnyOrderOnAnyThreadWithOrWithoutTheSelfCheck) {
+  TrackedPath tp;
+  // A group follows the path's points box: a read of what the path's reads produce.
+  const auto follower = tp.s.path(0, unit_square());
+  tp.s.base(follower, P::Translation, expr({read(tp.s, tp.path, C::PointsBox, 3).id, tp.s.b.constant(0).id,
+                                            tp.s.b.constant(0).id}));
+  auto built = build(tp.s);
+  ASSERT_TRUE(built);
+  const std::int64_t frames = 40;
+  const bool was = ir::self_check();
+  for (std::uint32_t steps : {1u, 3u}) {
+    std::vector<std::vector<std::uint8_t>> want(frames), back(frames), unchecked(frames), threaded(frames);
+    {
+      ir::set_self_check(true);
+      auto forward = evaluator(*built);
+      ASSERT_TRUE(forward);
+      for (std::int64_t f = 0; f < frames; ++f) want[std::size_t(f)] = snapshot_of(*forward, f, steps);
+      ir::set_self_check(false);
+      auto backward = evaluator(*built);
+      ASSERT_TRUE(backward);
+      for (std::int64_t f = frames; f-- > 0;) back[std::size_t(f)] = snapshot_of(*backward, f, steps);
+      for (std::int64_t f = 0; f < frames; ++f) unchecked[std::size_t(f)] = snapshot_of(*backward, f, steps);
+    }
+    ir::set_self_check(was);
+    auto shared = evaluator(*built);
+    ASSERT_TRUE(shared);
+    std::vector<std::thread> pool;
+    for (int k = 0; k < 4; ++k)
+      pool.emplace_back([&, k] {
+        for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
+          ir::Diagnostics d;
+          if (auto bytes = shared->snapshot(f, steps, d)) threaded[std::size_t(f)] = std::move(*bytes);
+        }
+      });
+    for (auto& th : pool) th.join();
+    for (std::int64_t f = 0; f < frames; ++f) {
+      ASSERT_FALSE(want[std::size_t(f)].empty()) << f;
+      EXPECT_EQ(back[std::size_t(f)], want[std::size_t(f)]) << f << ", " << steps << " steps";
+      EXPECT_EQ(unchecked[std::size_t(f)], want[std::size_t(f)]) << f << ", " << steps << " steps";
+      EXPECT_EQ(threaded[std::size_t(f)], want[std::size_t(f)]) << f << ", " << steps << " steps";
+    }
+  }
+  // The follower sits at the path's right edge: max(0, v, 2, 3 - v, v) at the end, 3.
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  EXPECT_DOUBLE_EQ(e->evaluate(39 * tp.s.frame).nodes[follower].world[12], 3);
 }
 
 }  // namespace

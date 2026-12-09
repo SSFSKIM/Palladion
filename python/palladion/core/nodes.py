@@ -481,7 +481,11 @@ class Path(_Path2D):
 class ExprPath(_Path2D):
     """A 2D path whose control points are expressions (C3 AD6): verbs (PathVerb
     values, a resource) and points, (x, y) per point, each a number or an Expr.
-    Evaluated per frame; realized once when nothing in it varies."""
+    Evaluated per frame; realized once when nothing in it varies. The verbs consume
+    one point each (MoveTo, LineTo), two (QuadTo), three (CubicTo) or none (Close)."""
+
+    _CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+                 fb.PathVerb.Close: 0}
 
     def __init__(self, verbs, points, *children: Node, **kw):
         super().__init__(*children, **kw)
@@ -489,6 +493,11 @@ class ExprPath(_Path2D):
         pts = [tuple(p) for p in points]
         if any(len(p) != 2 for p in pts):
             raise ValueError("points are (x, y) pairs")
+        if any(int(v) not in self._CONSUMES for v in self.verbs):
+            raise ValueError("verbs are PathVerb values")
+        used = sum(self._CONSUMES[int(v)] for v in self.verbs)
+        if used != len(pts):
+            raise ValueError(f"the verbs consume {used} points, and {len(pts)} are given")
         self.points = tuple(lift(c) for p in pts for c in p)
 
 
