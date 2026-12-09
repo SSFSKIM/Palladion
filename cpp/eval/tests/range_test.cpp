@@ -1,0 +1,1510 @@
+// The range evaluator (range.h) against the scene evaluator: at densely sampled
+// instants of every range asked (frame starts, shutter steps, the Flicks either side
+// of every clip boundary and layout pose, Flicks inside a frame), the evaluator's value
+// lies inside the enclosure, with no tolerance. Over the packages the scene,
+// capture and read tests build (rebuilt here through scene_build.h) and seeded
+// generated ones; the cases that must not be refused; tightening; a step at a range's
+// end; each refusal by name; every schema enum switched over; place().
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <map>
+#include <numbers>
+#include <random>
+#include <set>
+#include <sstream>
+
+#include "palladion/eval/properties.h"
+#include "palladion/eval/range.h"
+#include "palladion/eval/reads.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using C = S::ReadChannel;
+using Later = std::function<void(ir::PackageBuild&)>;
+
+// ------------------------------------------------------------------ package helpers
+
+E read(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation,
+       bool captured = false) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = property;
+  r->component = component;
+  r->captured = captured;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+E captured(Package& s, std::uint32_t node, C channel, std::uint32_t component, P property = P::Translation) {
+  return read(s, node, channel, component, property, true);
+}
+
+std::uint32_t tracker(Package& s, std::uint32_t parent = 0) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), parent, "Tracker");
+}
+
+std::uint32_t progress(Package& s, std::uint32_t node, P property, std::uint32_t interval,
+                       const std::vector<E>& value, S::ClipMode mode = S::ClipMode::Absolute) {
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  for (const E& e : value) pc.value->outputs.push_back(e.id);
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  return s.clip(node, property, interval, std::move(u), mode);
+}
+
+std::uint32_t text(Package& s, std::uint32_t parent) {
+  S::TextT t;
+  t.source = "x";
+  S::NodeKindUnion k;
+  k.Set(std::move(t));
+  return s.add(std::move(k), parent, "Text");
+}
+
+/// A path with every verb: a move, a line, a quadratic, a cubic, a close.
+std::vector<std::uint8_t> every_verb() {
+  using V = S::PathVerb;
+  return path_data({V::MoveTo, V::LineTo, V::QuadTo, V::CubicTo, V::Close},
+                   {0, 0, 1, 0, 1.5, 0.5, 1, 1, 0.5, 1.5, -0.25, 1.25, 0, 1});
+}
+
+struct Pose {
+  std::uint32_t node;
+  std::int64_t frame;
+  double x, y;
+};
+/// Layout boxes written by the layout stage's place in the build (K9's stand-in).
+Later poses(std::vector<Pose> list) {
+  return [list = std::move(list)](ir::PackageBuild& pb) {
+    for (const Pose& p : list) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = p.node;
+      box->frame = p.frame;
+      box->origin = std::make_unique<S::Vec2>(p.x, p.y);
+      box->min = std::make_unique<S::Vec2>(p.x - 1, p.y - 1);
+      box->max = std::make_unique<S::Vec2>(p.x + 1, p.y + 1);
+      pb.object().baked->layout.push_back(std::move(box));
+    }
+  };
+}
+/// A typeset result for a Text node: its outlines (the typeset stage's stand-in).
+Later typeset(std::uint32_t node, std::vector<std::uint8_t> outline) {
+  return [node, outline = std::move(outline)](ir::PackageBuild& pb) {
+    auto r = std::make_unique<S::TypesetResultT>();
+    r->node = node;
+    r->outlines = std::make_unique<S::ResourceRef>(pb.add_resource(outline));
+    pb.object().baked->typeset.push_back(std::move(r));
+  };
+}
+
+/// Builds without the bake stage: the package at layout, a Spring unbaked.
+std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}) {
+  ir::Diagnostics d;
+  auto out = std::make_unique<Built>();
+  const std::vector<std::uint8_t> wire = p.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
+      !ir::entity_stage(*pb, d)) {
+    ADD_FAILURE() << messages(d);
+    return nullptr;
+  }
+  if (later) later(*pb);
+  auto built = pb->finish(d);
+  if (!built) {
+    ADD_FAILURE() << messages(d);
+    return nullptr;
+  }
+  out->file = std::move(built->file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  if (!out->container) ADD_FAILURE() << messages(d);
+  return out->container ? std::move(out) : nullptr;
+}
+
+std::optional<RangeEvaluator> ranges(const Built& b) {
+  ir::Diagnostics d;
+  auto r = RangeEvaluator::create(*b.container, d);
+  EXPECT_TRUE(r) << messages(d);
+  return r;
+}
+
+// ------------------------------------------------------------------ the oracle
+
+/// What the scene evaluator gives at an instant, kept per instant.
+struct Oracle {
+  const Built& built;
+  const SceneEvaluator& e;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::map<std::int64_t, EvaluatedScene> scenes;
+
+  Oracle(const Built& b, const SceneEvaluator& ev) : built(b), e(ev) {
+    const auto* nodes = b.container->package()->composition()->nodes();
+    children.resize(nodes->size());
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (nodes->Get(i)->parent() >= 0) children[std::size_t(nodes->Get(i)->parent())].push_back(i);
+  }
+  const EvaluatedScene& at(std::int64_t t) {
+    auto it = scenes.find(t);
+    if (it == scenes.end()) it = scenes.emplace(t, e.evaluate(t)).first;
+    return it->second;
+  }
+  std::optional<LocalPath> path(const EvaluatedScene& sc, std::uint32_t m) const {
+    const NodeGeometry& g = sc.nodes[m].geometry;
+    if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
+    if (g.kind != NodeGeometry::Kind::PathResource) return std::nullopt;
+    const auto bytes = e.resource(g.resource);
+    if (!bytes) return std::nullopt;
+    const auto* data = flatbuffers::GetRoot<S::PathData>(bytes->data());
+    LocalPath out;
+    if (data->verbs()) out.verbs = {data->verbs()->data(), data->verbs()->size()};
+    if (data->points()) out.points = {data->points()->data(), data->points()->size()};
+    return out;
+  }
+  /// The PointsBox read of `n` at the instant: subtree_box, as take_reads calls it.
+  std::array<double, 6> box(const EvaluatedScene& sc, std::uint32_t n) const {
+    return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); });
+  }
+};
+
+/// Every clip's start and end, and every layout pose's frame start, in Flicks.
+std::vector<std::int64_t> boundaries(const Built& b, const SceneEvaluator& e) {
+  const S::ScenePackage& pkg = *b.container->package();
+  std::set<std::int64_t> out;
+  if (const auto* tracks = pkg.composition()->tracks())
+    for (const S::Track* tr : *tracks)
+      for (const S::Clip* c : *tr->clips()) {
+        const S::SolvedInterval& span = *pkg.baked()->solved()->Get(c->interval());
+        out.insert(e.grid().frame_start(span.start()));
+        out.insert(e.grid().frame_start(span.end()));
+      }
+  if (pkg.baked() && pkg.baked()->layout())
+    for (const S::LayoutBox* box : *pkg.baked()->layout()) out.insert(e.grid().frame_start(box->frame()));
+  return {out.begin(), out.end()};
+}
+
+/// The ranges asked: the whole scene and a frame past it; each clip's span; around each
+/// boundary a frame ending at it, a frame straddling it, a frame and a sixteenth of a
+/// frame from it, a sixteenth ending at it; and single frames.
+std::vector<std::pair<std::int64_t, std::int64_t>> ranges_of(const Built& b, const SceneEvaluator& e,
+                                                             const std::vector<std::int64_t>& bounds) {
+  const FrameGrid& g = e.grid();
+  const std::int64_t frame = g.frame_start(1) - g.frame_start(0), end = g.frame_start(e.duration() + 1);
+  std::set<std::pair<std::int64_t, std::int64_t>> out = {{0, end}};
+  const S::ScenePackage& pkg = *b.container->package();
+  if (const auto* tracks = pkg.composition()->tracks())
+    for (const S::Track* tr : *tracks)
+      for (const S::Clip* c : *tr->clips()) {
+        const S::SolvedInterval& span = *pkg.baked()->solved()->Get(c->interval());
+        if (span.end() > span.start()) out.insert({g.frame_start(span.start()), g.frame_start(span.end())});
+      }
+  for (std::int64_t x : bounds) {
+    for (auto r : {std::pair{x - frame, x}, std::pair{x - frame / 2, x + frame / 2}, std::pair{x, x + frame},
+                   std::pair{x, x + frame / 16}, std::pair{x - frame / 16, x}, std::pair{x - 1, x + 1}})
+      if (r.first >= 0) out.insert(r);
+  }
+  for (std::int64_t f : {std::int64_t(0), e.duration() / 2, e.duration()}) out.insert({g.frame_start(f), g.frame_start(f + 1)});
+  return {out.begin(), out.end()};
+}
+
+/// The instants of [t0, t1) compared: its ends; each frame's start, its 8 shutter steps,
+/// a third into it and its last Flick; and the Flick before, at and after each boundary.
+std::vector<std::int64_t> instants(const SceneEvaluator& e, std::int64_t t0, std::int64_t t1,
+                                   const std::vector<std::int64_t>& bounds) {
+  const FrameGrid& g = e.grid();
+  std::set<std::int64_t> s = {t0, t1 - 1};
+  for (std::int64_t f = g.frame_at(t0); f <= g.frame_at(t1 - 1); ++f) {
+    const std::int64_t start = g.frame_start(f), length = g.frame_start(f + 1) - start;
+    for (std::int64_t t : e.step_times(f, 8)) s.insert(t);
+    s.insert(start + length / 3);
+    s.insert(start + length - 1);
+  }
+  for (std::int64_t x : bounds)
+    for (std::int64_t t : {x - 1, x, x + 1}) s.insert(t);
+  std::vector<std::int64_t> out;
+  for (std::int64_t t : s)
+    if (t0 <= t && t < t1) out.push_back(t);
+  return out;
+}
+
+struct Tally {
+  std::size_t packages = 0, ranges = 0, instants = 0, checks = 0, answers = 0, refused = 0;
+  std::map<std::string, std::size_t> codes;
+};
+
+std::string show(const Interval& v) {
+  std::ostringstream o;
+  o.precision(17);
+  o << "[" << v.lo << ", " << v.hi << "]" << (v.may_be_nan ? " nan?" : "");
+  return o.str();
+}
+
+/// The differential test on one package: every property and component of every node,
+/// every node's box and presence, over every range, at every instant. A node in `must`
+/// may not be refused anything.
+void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, const std::string& label, Tally& tally,
+             const std::set<std::uint32_t>& must = {}) {
+  Oracle o(b, e);
+  const std::vector<std::int64_t> bounds = boundaries(b, e);
+  const std::uint32_t count = std::uint32_t(o.children.size());
+  ++tally.packages;
+  for (const auto& [t0, t1] : ranges_of(b, e, bounds)) {
+    ++tally.ranges;
+    const std::vector<std::int64_t> ts = instants(e, t0, t1, bounds);
+    tally.instants += ts.size();
+    auto where = [&](std::uint32_t n, std::int64_t t) {
+      return label + ": node " + std::to_string(n) + " over [" + std::to_string(t0) + ", " + std::to_string(t1) +
+             ") at " + std::to_string(t);
+    };
+    auto refused = [&](std::uint32_t n, const ir::Diagnostics& d, const std::string& what) {
+      ++tally.refused;
+      for (const ir::Diagnostic& x : d.items()) ++tally.codes[std::string(x.code->code)];
+      if (must.count(n))
+        ADD_FAILURE() << label << ": node " << n << "'s " << what << " over [" << t0 << ", " << t1
+                      << ") must be enclosed, and was refused:\n"
+                      << messages(d);
+    };
+    for (std::uint32_t n = 0; n < count; ++n) {
+      for (const PropertyInfo& info : properties()) {
+        if (info.components == 0) continue;
+        for (std::uint32_t j = 0; j < info.components; ++j) {
+          ir::Diagnostics d;
+          const auto v = r.property(n, info.id, j, t0, t1, d);
+          if (!v) {
+            refused(n, d, std::string(info.name));
+            break;
+          }
+          ++tally.answers;
+          for (std::int64_t t : ts) {
+            const double x = o.at(t).nodes[n][info.id][j];
+            ++tally.checks;
+            if (!v->contains(x))
+              ADD_FAILURE() << where(n, t) << ": " << info.name << "[" << j << "] = " << x << " (bits "
+                            << std::bit_cast<std::uint64_t>(x) << ") outside " << show(*v);
+          }
+        }
+      }
+      {
+        ir::Diagnostics d;
+        const auto bx = r.box(n, t0, t1, d);
+        if (!bx) {
+          refused(n, d, "box");
+        } else {
+          ++tally.answers;
+          for (std::int64_t t : ts) {
+            const std::array<double, 6> want = o.box(o.at(t), n);
+            for (std::size_t k = 0; k < 6; ++k) {
+              ++tally.checks;
+              if (!bx->components[k].contains(want[k]))
+                ADD_FAILURE() << where(n, t) << ": box component " << k << " = " << want[k] << " outside "
+                              << show(bx->components[k]);
+            }
+          }
+        }
+      }
+      {
+        ir::Diagnostics d;
+        const auto pr = r.visible(n, t0, t1, d);
+        if (!pr) {
+          refused(n, d, "presence");
+        } else {
+          ++tally.answers;
+          for (std::int64_t t : ts) {
+            const bool shown = o.at(t).nodes[n].visible;
+            ++tally.checks;
+            if (shown && !pr->may) ADD_FAILURE() << where(n, t) << ": visible where it may not be";
+            if (!shown && pr->always) ADD_FAILURE() << where(n, t) << ": hidden where it always is visible";
+          }
+        }
+      }
+      {
+        ir::Diagnostics d;
+        const auto fp = r.footprint(n, t0, t1, d);
+        if (!fp) {
+          refused(n, d, "footprint");
+        } else {
+          ++tally.answers;
+          for (const FootprintBox& f : *fp)
+            for (std::int64_t t : ts) {
+              const EvaluatedScene& sc = o.at(t);
+              const auto p = o.path(sc, f.node);
+              if (!p) continue;
+              const Mat4& w = sc.nodes[f.node].world;
+              for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) {
+                const double x = p->points[2 * k], y = p->points[2 * k + 1];
+                if (!std::isfinite(x) || !std::isfinite(y)) continue;
+                const double wx = w[0] * x + w[4] * y + w[12], wy = w[1] * x + w[5] * y + w[13];
+                ++tally.checks;
+                if (!(f.min[0] <= wx && wx <= f.max[0] && f.min[1] <= wy && wy <= f.max[1]))
+                  ADD_FAILURE() << where(f.node, t) << ": a drawn point (" << wx << ", " << wy
+                                << ") outside its footprint";
+              }
+            }
+        }
+      }
+    }
+  }
+}
+
+/// Builds, creates both evaluators and runs the differential test.
+struct Subject {
+  std::unique_ptr<Built> built;
+  std::optional<SceneEvaluator> e;
+  std::optional<RangeEvaluator> r;
+  explicit Subject(Package& s, const Later& later = {}) {
+    built = build(s, later);
+    if (!built) return;
+    e = evaluator(*built);
+    r = ranges(*built);
+  }
+  bool ok() const { return built && e && r; }
+  void check(const std::string& label, Tally& tally, const std::set<std::uint32_t>& must = {}) const {
+    contain(*built, *e, *r, label, tally, must);
+  }
+};
+
+Tally& corpus_tally() {
+  static Tally t;
+  return t;
+}
+
+// ------------------------------------------------------------------ the corpus
+
+// Each builds the package of a test of scene_test.cpp, captures_test.cpp or
+// reads_test.cpp (named in its label), or one this file adds.
+using Maker = std::function<Later(Package&)>;
+
+std::vector<std::pair<std::string, Maker>> corpus() {
+  std::vector<std::pair<std::string, Maker>> out;
+  out.push_back({"scene: transforms, opacity and visibility down the tree", [](Package& s) -> Later {
+                   const auto parent = s.group();
+                   s.base(parent, P::Translation, constant({1, 2, 0}));
+                   s.base(parent, P::Opacity, constant({0.5}));
+                   const auto child = s.path(parent, unit_square());
+                   s.base(child, P::Angle, constant({std::numbers::pi / 2}));
+                   s.base(child, P::Scale, constant({2, 3, 1}));
+                   const auto hidden = s.group(parent);
+                   s.base(hidden, P::Visible, constant({0}));
+                   s.path(hidden, unit_square());
+                   s.t().root = s.frames(10);
+                   return {};
+                 }});
+  out.push_back({"scene: layout boxes at key poses", [](Package& s) -> Later {
+                   S::NodeKindUnion flex;
+                   flex.Set(S::FlexContainerT{});
+                   const auto row = s.add(std::move(flex), 0, "Row");
+                   s.base(row, P::Translation, constant({1, 2, 0}));
+                   const auto plain = s.path(row, unit_square());
+                   const auto offset = s.path(row, unit_square());
+                   s.base(offset, P::Translation, constant({0.25, 0.5, 0}));
+                   s.base(offset, P::Angle, constant({std::numbers::pi / 2}));
+                   const auto free = s.path(row, unit_square());
+                   s.base(free, P::Translation, constant({5, 5, 0}));
+                   s.t().root = s.frames(60);
+                   return poses({{plain, 10, 1, 0}, {offset, 10, 4, 0}, {plain, 40, 1, 0}, {offset, 40, 4.5, 0}});
+                 }});
+  out.push_back({"scene: tracks on solved spans (tween, additive, expression clip)", [](Package& s) -> Later {
+                   const auto shape = s.path(0, unit_square());
+                   s.base(shape, P::Opacity, constant({0.2}));
+                   const auto a = s.frames(10), gap = s.frames(5), c = s.frames(10);
+                   s.t().root = s.seq({s.frames(3), a, gap, c, s.frames(5)});
+                   s.tween(shape, P::Opacity, a, constant({0}), constant({0.8}));
+                   s.tween(shape, P::Opacity, gap, constant({0}), constant({0.1}), S::ClipMode::Additive);
+                   const E p = s.b.param(0);
+                   s.tween(shape, P::Opacity, c, from_current(), constant({0.5}), S::ClipMode::Absolute, 0,
+                           (p * p).id);
+                   s.expr_clip(shape, P::Translation, a,
+                               {(3.0 * s.b.param(0)).id, s.b.constant(0).id, s.b.constant(0).id});
+                   return {};
+                 }});
+  out.push_back({"scene: a sampled curve and a path of every verb", [](Package& s) -> Later {
+                   const auto g = s.group();
+                   s.sampled(g, -1, 1, 1, {1, 0.25, 0, 0.25, 1});
+                   s.sampled(0, 0, 4, 1, {0, 1, std::nan(""), 3, 4});
+                   const auto v = s.path(g, every_verb());
+                   const auto iv = s.frames(20);
+                   s.t().root = s.seq({iv, s.frames(5)});
+                   s.tween(g, P::Translation, iv, constant({0, 0, 0}), constant({2, -1, 0}));
+                   s.tween(v, P::Angle, iv, constant({0}), constant({1.5}));
+                   return {};
+                 }});
+  out.push_back({"scene: a typeset text's outlines under a moving group", [](Package& s) -> Later {
+                   const auto g = s.group();
+                   const auto t = text(s, g);
+                   const auto iv = s.frames(12);
+                   s.t().root = s.seq({iv, s.frames(3)});
+                   s.tween(g, P::Scale, iv, constant({1, 1, 1}), constant({2, 0.5, 1}));
+                   return typeset(t, every_verb());
+                 }});
+  out.push_back({"reads: a tracker drives a translation", [](Package& s) -> Later {
+                   const auto t = tracker(s);
+                   const auto iv = s.frames(30);
+                   s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+                   s.base(t, P::Value, constant({0, 0}));
+                   s.tween(t, P::Value, iv, from_current(), constant({3, 0}));
+                   const auto b = s.path(0, unit_square());
+                   s.base(b, P::Translation, expr({(read(s, t, C::Property, 0, P::Value) * 2.0).id,
+                                                   s.b.constant(1).id, s.b.constant(0).id}));
+                   return {};
+                 }});
+  out.push_back({"reads: world and box reads see the ancestor's layout origin", [](Package& s) -> Later {
+                   S::NodeKindUnion flex;
+                   flex.Set(S::FlexContainerT{});
+                   const auto row = s.add(std::move(flex), 0, "Row");
+                   s.base(row, P::Translation, constant({1, 0, 0}));
+                   const auto sq = s.path(row, unit_square());
+                   const auto iv = s.frames(20);
+                   s.t().root = s.seq({iv, s.frames(5)});
+                   s.tween(row, P::Translation, iv, from_current(), constant({2, 1, 0}));
+                   const auto b = s.group();
+                   s.base(b, P::Translation, expr({read(s, sq, C::World, 12).id, read(s, sq, C::AnchorBox, 4).id,
+                                                   read(s, row, C::PointsBox, 3).id}));
+                   s.path(b, unit_square());
+                   return poses({{sq, 0, 3, 0}, {sq, 8, 4, 0.5}});
+                 }});
+  out.push_back({"reads: read-dependent clip ends", [](Package& s) -> Later {
+                   const auto t = tracker(s);
+                   const auto a = s.frames(12), b = s.frames(12), c = s.frames(12);
+                   s.t().root = s.seq({a, b, c});
+                   s.base(t, P::Value, constant({0, 0}));
+                   s.tween(t, P::Value, b, from_current(), constant({3, 0}));
+                   const auto n = s.path(0, unit_square());
+                   s.tween(n, P::Translation, b, from_current(),
+                           expr({(read(s, t, C::Property, 0, P::Value) * 2.0).id, s.b.constant(1).id,
+                                 s.b.constant(0).id}));
+                   s.tween(n, P::Translation, c, from_current(), constant({0, 0, 0}));
+                   s.tween(n, P::Opacity, c, expr({(read(s, t, C::Property, 0, P::Value) / 6.0).id}), constant({0}));
+                   return {};
+                 }});
+  out.push_back({"captures: relative clips compose", [](Package& s) -> Later {
+                   const auto a = s.path(0, unit_square());
+                   const auto one = s.frames(10), two = s.frames(10);
+                   s.t().root = s.seq({one, two, s.frames(5)});
+                   for (auto [iv, k] : {std::pair{one, 2.0}, std::pair{two, 3.0}}) {
+                     const E f = 1.0 + (k - 1.0) * s.b.param(0);
+                     progress(s, a, P::Scale, iv, {s.b.param(1) * f, s.b.param(2) * f, s.b.param(3) * f});
+                   }
+                   return {};
+                 }});
+  out.push_back({"captures: a turn about a point", [](Package& s) -> Later {
+                   const auto pivot = s.group();
+                   const auto dot = s.path(0, unit_square());
+                   const auto move = s.frames(20), turn = s.frames(30);
+                   s.t().root = s.seq({move, turn, s.frames(5)});
+                   s.base(dot, P::Translation, constant({3, 1, 0}));
+                   s.tween(pivot, P::Translation, move, from_current(), constant({1, 1, 0}));
+                   s.tween(pivot, P::Translation, turn, constant({5, 5, 0}), constant({5, 5, 0}));
+                   const E cx = captured(s, pivot, C::Property, 0), cy = captured(s, pivot, C::Property, 1);
+                   const E angle = s.b.param(0) * (std::numbers::pi / 2);
+                   const E dx = s.b.param(1) - cx, dy = s.b.param(2) - cy;
+                   progress(s, dot, P::Translation, turn,
+                            {cx + dx * cos(angle) - dy * sin(angle), cy + dx * sin(angle) + dy * cos(angle),
+                             s.b.param(3)});
+                   return {};
+                 }});
+  out.push_back({"captures: a group scales about its centre at the start", [](Package& s) -> Later {
+                   const auto g = s.group();
+                   const auto a = s.path(g, unit_square());
+                   const auto b = s.path(g, unit_square());
+                   const auto move = s.frames(30), grow = s.frames(30);
+                   s.t().root = s.seq({move, grow, s.frames(5)});
+                   s.base(b, P::Translation, constant({4, 0, 0}));
+                   s.tween(a, P::Translation, move, from_current(), constant({0, 2, 0}));
+                   s.tween(b, P::Translation, grow, constant({10, 0, 0}), constant({10, 0, 0}));
+                   const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+                   const E cy = (captured(s, g, C::AnchorBox, 1) + captured(s, g, C::AnchorBox, 4)) * 0.5;
+                   const E f = 1.0 + s.b.param(0);
+                   progress(s, g, P::Scale, grow, {s.b.param(1) * f, s.b.param(2) * f, s.b.param(3) * f});
+                   progress(s, g, P::Translation, grow,
+                            {cx + (s.b.param(1) - cx) * f, cy + (s.b.param(2) - cy) * f, s.b.param(3)});
+                   return {};
+                 }});
+  for (bool step : {true, false})
+    out.push_back({std::string("captures: an end reads the left limit of its instant, ") + (step ? "step" : "clip"),
+                   [step](Package& s) -> Later {
+                     const auto y = tracker(s);
+                     const auto a = s.path(0, unit_square());
+                     s.base(y, P::Value, constant({2, 0}));
+                     const auto p = s.frames(10), after = step ? s.elastic(0) : s.frames(10);
+                     s.t().root = s.seq({p, after, s.frames(10)});
+                     s.tween(a, P::Translation, p, constant({0, 0, 0}),
+                             expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+                     s.tween(y, P::Value, after, constant({7, 0}), constant({7, 0}));
+                     return {};
+                   }});
+  out.push_back({"captures: a step reads the steps it reads", [](Package& s) -> Later {
+                   const auto y = tracker(s);
+                   const auto n = s.path(0, unit_square());
+                   s.base(y, P::Value, constant({2, 0}));
+                   const auto z1 = s.elastic(0), z2 = s.elastic(0);
+                   s.t().root = s.seq({s.frames(5), s.par({z1, z2}), s.frames(5)});
+                   s.tween(y, P::Value, z1, constant({7, 0}), constant({7, 0}));
+                   s.tween(n, P::Translation, z2, constant({0, 0, 0}),
+                           expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+                   return {};
+                 }});
+  out.push_back({"captures: a clip starting at an end captures what the end holds", [](Package& s) -> Later {
+                   const auto a = s.path(0, unit_square());
+                   const auto b = s.path(0, unit_square());
+                   const auto one = s.frames(10), two = s.frames(10);
+                   s.t().root = s.seq({one, two, s.frames(5)});
+                   s.base(b, P::Translation, constant({3, 0, 0}));
+                   s.tween(a, P::Translation, one, constant({0, 0, 0}),
+                           expr({read(s, b, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+                   progress(s, b, P::Translation, two,
+                            {captured(s, a, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+                   return {};
+                 }});
+  out.push_back({"captures: clips starting together share their instant", [](Package& s) -> Later {
+                   const auto g = s.group();
+                   std::uint32_t m[3];
+                   for (auto& x : m) x = s.path(g, unit_square());
+                   s.base(m[1], P::Translation, constant({4, 0, 0}));
+                   s.base(m[2], P::Translation, constant({0, 2, 0}));
+                   const auto lift = s.elastic(0), grow = s.frames(10);
+                   s.t().root = s.seq({s.frames(10), lift, grow, s.frames(3)});
+                   s.tween(m[2], P::Translation, lift, constant({0, 4, 0}), constant({0, 4, 0}));
+                   const E cx = (captured(s, g, C::AnchorBox, 0) + captured(s, g, C::AnchorBox, 3)) * 0.5;
+                   const E cy = (captured(s, g, C::AnchorBox, 1) + captured(s, g, C::AnchorBox, 4)) * 0.5;
+                   for (auto x : m)
+                     progress(s, x, P::Translation, grow,
+                              {cx + (s.b.param(1) - cx) * (1.0 + s.b.param(0)),
+                               cy + (s.b.param(2) - cy) * (1.0 + s.b.param(0)), s.b.param(3)});
+                   return {};
+                 }});
+  out.push_back({"captures: an end at a layout change reads the pose before", [](Package& s) -> Later {
+                   S::NodeKindUnion flex;
+                   flex.Set(S::FlexContainerT{});
+                   const auto row = s.add(std::move(flex), 0, "Row");
+                   const auto sq = s.path(row, unit_square());
+                   const auto a = s.path(0, unit_square()), b = s.path(0, unit_square());
+                   const auto one = s.frames(10), two = s.frames(10);
+                   s.t().root = s.seq({one, two, s.frames(5)});
+                   s.tween(a, P::Translation, one, constant({0, 0, 0}),
+                           expr({read(s, sq, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+                   progress(s, b, P::Translation, two, {captured(s, sq, C::World, 12), s.b.param(2), s.b.param(3)});
+                   return poses({{sq, 0, 1, 0}, {sq, 10, 7, 0}});
+                 }});
+  out.push_back({"captures: seconds since a progress clip's start", [](Package& s) -> Later {
+                   const auto y = tracker(s);
+                   s.base(y, P::Value, constant({2, 0}));
+                   const auto iv = s.frames(20);
+                   s.t().root = s.seq({s.frames(3), iv, s.frames(5)});
+                   progress(s, y, P::Value, iv, {s.b.param(1) + s.b.param(3), s.b.param(2)});
+                   const auto n = s.path(0, unit_square());
+                   s.base(n, P::Translation, expr({read(s, y, C::Property, 0, P::Value).id, s.b.constant(0).id,
+                                                   s.b.constant(0).id}));
+                   return {};
+                 }});
+  for (bool released : {true, false})
+    out.push_back({std::string("release: absolute and additive clips, ") + (released ? "released" : "held"),
+                   [released](Package& s) -> Later {
+                     const auto a = s.path(0, unit_square()), b = s.path(0, unit_square());
+                     s.base(a, P::Opacity, expr({(s.b.time() * 0.1).id}));
+                     s.base(b, P::Opacity, constant({0.8}));
+                     s.base(b, P::Translation, constant({1, 0, 0}));
+                     const auto before = s.frames(10), move = s.frames(10);
+                     s.t().root = s.seq({before, move, s.frames(10)});
+                     s.tween(b, P::Opacity, before, constant({0.8}), constant({0.3}));
+                     s.tween(a, P::Opacity, move, from_current(), constant({1}));
+                     s.tween(b, P::Opacity, move, from_current(), constant({1}));
+                     s.tween(b, P::Translation, before, constant({0, 0, 0}), constant({2, 0, 0}),
+                             S::ClipMode::Additive);
+                     if (released) {
+                       s.track(a, P::Opacity).clips[0]->release = true;
+                       s.track(b, P::Opacity).clips[1]->release = true;
+                       s.track(b, P::Translation).clips[0]->release = true;
+                     }
+                     return {};
+                   }});
+  out.push_back({"added: trim held constant, then animated", [](Package& s) -> Later {
+                   const auto a = s.path(0, every_verb());
+                   s.base(a, P::TrimEnd, constant({0.5}));
+                   const auto b = s.path(0, unit_square());
+                   const auto hold = s.frames(10), trim = s.frames(10);
+                   s.t().root = s.seq({hold, trim, s.frames(5)});
+                   s.tween(b, P::TrimEnd, trim, constant({0.25}), constant({1}));
+                   s.tween(a, P::Translation, hold, constant({0, 0, 0}), constant({1, 1, 0}));
+                   const auto r = s.group();
+                   s.base(r, P::Translation, expr({read(s, a, C::PointsBox, 3).id, s.b.constant(0).id,
+                                                   s.b.constant(0).id}));
+                   return {};
+                 }});
+  return out;
+}
+
+TEST(RangeEvaluator, TheEvaluatorsTestPackagesAreContained) {
+  for (auto& [label, make] : corpus()) {
+    Package s;
+    const Later later = make(s);
+    Subject x(s, later);
+    ASSERT_TRUE(x.ok()) << label;
+    x.check(label, corpus_tally());
+  }
+}
+
+// ------------------------------------------------------------------ generated packages
+
+/// A seeded small scene: a tree of groups, paths, sampled curves and trackers; tweens
+/// (constant, from the current value, to an expression of time, with a rate), expression
+/// and progress clips, additive clips, zero-length steps, released clips; live reads of
+/// properties, worlds and boxes, reads of reads, captures; layout poses.
+std::unique_ptr<Package> generate(std::uint32_t seed, Later& later) {
+  std::mt19937 rng(seed);
+  auto pick = [&](std::uint32_t n) { return std::uint32_t(rng() % n); };
+  auto real = [&](double lo, double hi) { return lo + (hi - lo) * (double(rng() % 10000) / 10000.0); };
+  auto out = std::make_unique<Package>();
+  Package& s = *out;
+  std::vector<std::uint32_t> ivs;
+  for (int k = 0; k < 5; ++k) ivs.push_back(pick(4) == 0 ? s.elastic(0) : s.frames(3 + std::int64_t(pick(12))));
+  std::vector<std::uint32_t> seq = ivs;
+  seq.push_back(s.frames(4));
+  s.t().root = s.seq(seq);
+  std::vector<std::uint32_t> groups = {0}, nodes, paths, trackers;
+  const std::uint32_t count = 4 + pick(4);
+  for (std::uint32_t k = 0; k < count; ++k) {
+    const std::uint32_t parent = groups[pick(std::uint32_t(groups.size()))];
+    std::uint32_t n = 0;
+    switch (pick(6)) {
+      case 0:
+      case 1:
+        n = s.group(parent);
+        groups.push_back(n);
+        break;
+      case 2:
+        n = s.path(parent, unit_square());
+        paths.push_back(n);
+        break;
+      case 3:
+        n = s.path(parent, every_verb());
+        paths.push_back(n);
+        break;
+      case 4:
+        n = s.sampled(parent, -1, 1, 1, {real(-1, 1), real(-1, 1), real(-1, 1), real(-1, 1)});
+        break;
+      default:
+        n = tracker(s);
+        trackers.push_back(n);
+        s.base(n, P::Value, constant({real(-2, 2), 0}));
+        nodes.push_back(n);
+        continue;
+    }
+    nodes.push_back(n);
+    s.base(n, P::Translation, constant({real(-3, 3), real(-3, 3), 0}));
+    if (pick(2)) s.base(n, P::Angle, constant({real(-1, 1)}));
+    if (pick(2)) s.base(n, P::Scale, constant({real(0.5, 2), real(0.5, 2), 1}));
+  }
+  // A value of a node other than `self`: a property, a world element or a box component.
+  auto some_read = [&](std::uint32_t self, bool capture) -> std::optional<E> {
+    const std::uint32_t target = nodes[pick(std::uint32_t(nodes.size()))];
+    if (target == self) return std::nullopt;
+    const bool is_tracker = std::count(trackers.begin(), trackers.end(), target) != 0;
+    switch (is_tracker ? 0 : pick(4)) {
+      case 0:
+        return is_tracker ? read(s, target, C::Property, 0, P::Value, capture)
+                          : read(s, target, C::Property, pick(2), P::Translation, capture);
+      case 1:
+        return read(s, target, C::World, pick(2) ? 12 : 13, P::Translation, capture);
+      case 2:
+        return read(s, target, C::AnchorBox, pick(6), P::Translation, capture);
+      default:
+        return read(s, target, C::PointsBox, pick(6), P::Translation, capture);
+    }
+  };
+  std::set<std::tuple<std::uint32_t, P, std::uint32_t>> used;
+  const std::uint32_t clips = 3 + pick(6);
+  for (std::uint32_t k = 0; k < clips; ++k) {
+    const std::uint32_t n = nodes[pick(std::uint32_t(nodes.size()))];
+    const bool is_tracker = std::count(trackers.begin(), trackers.end(), n) != 0;
+    const P property = is_tracker ? P::Value
+                                  : std::array{P::Translation, P::Translation, P::Angle, P::Scale, P::Opacity,
+                                               P::Visible}[pick(6)];
+    const std::uint32_t comps = property_info(property)->components;
+    const std::uint32_t iv = ivs[pick(std::uint32_t(ivs.size()))];
+    const bool additive = property != P::Visible && pick(4) == 0;
+    if (!additive && !used.insert({n, property, iv}).second) continue;
+    auto values = [&](double lo, double hi) {
+      std::vector<double> v(comps, 0.0);
+      for (std::uint32_t j = 0; j < comps; ++j) v[j] = real(lo, hi);
+      if (property == P::Scale) v[2] = 1;
+      if (property == P::Visible) v[0] = double(pick(2));
+      if (property == P::Translation) v[2] = 0;
+      return v;
+    };
+    const double lo = property == P::Scale ? 0.5 : property == P::Opacity ? 0 : -3;
+    const double hi = property == P::Scale ? 2 : property == P::Opacity ? 1 : 3;
+    const S::ClipMode mode = additive ? S::ClipMode::Additive : S::ClipMode::Absolute;
+    switch (property == P::Visible ? 0 : pick(7)) {
+      case 0:
+        s.tween(n, property, iv, constant(values(lo, hi)), constant(values(lo, hi)), mode);
+        break;
+      case 1:
+        if (additive) continue;
+        s.tween(n, property, iv, from_current(), constant(values(lo, hi)), mode, 0,
+                pick(2) ? (s.b.param(0) * s.b.param(0)).id : kNone);
+        break;
+      case 2: {
+        std::vector<std::uint32_t> to;
+        for (double v : values(lo, hi)) to.push_back((v + 0.25 * sin(s.b.time() * real(1, 4))).id);
+        s.tween(n, property, iv, constant(values(lo, hi)), expr(to), mode);
+        break;
+      }
+      case 3: {
+        std::vector<std::uint32_t> e;
+        for (double v : values(lo, hi)) e.push_back((v + 0.5 * sin(s.b.param(0) * real(1, 6))).id);
+        s.expr_clip(n, property, iv, e, mode);
+        break;
+      }
+      case 4: {
+        if (additive) continue;
+        std::vector<E> e;
+        const std::vector<double> d = values(-1, 1);
+        for (std::uint32_t j = 0; j < comps; ++j)
+          e.push_back(s.b.param(1 + j) + (property == P::Scale ? 0.0 : d[j]) * s.b.param(0));
+        progress(s, n, property, iv, e);
+        break;
+      }
+      case 5: {  // a progress clip that captures another node, plus a live read
+        if (additive) continue;
+        auto c = some_read(n, true);
+        auto l = some_read(n, false);
+        if (!c || !l) continue;
+        std::vector<E> e;
+        for (std::uint32_t j = 0; j < comps; ++j)
+          e.push_back(j == 0 && property != P::Scale ? s.b.param(1) + (*c - s.b.param(1)) * s.b.param(0) +
+                                                           0.1 * (*l) * s.b.param(0)
+                                                     : s.b.param(1 + j));
+        progress(s, n, property, iv, e);
+        break;
+      }
+      default: {  // a tween to a live read
+        auto l = some_read(n, false);
+        if (!l) continue;
+        std::vector<std::uint32_t> to;
+        const std::vector<double> v = values(lo, hi);
+        for (std::uint32_t j = 0; j < comps; ++j)
+          to.push_back(j == 0 && property != P::Scale ? (0.5 * (*l) + v[j]).id : s.b.constant(v[j]).id);
+        s.tween(n, property, iv, constant(values(lo, hi)), expr(to), mode);
+        break;
+      }
+    }
+    if (!additive && pick(6) == 0) {
+      auto& list = s.track(n, property).clips;
+      list.back()->release = true;
+    }
+  }
+  // A base value that reads another node, live.
+  if (pick(2)) {
+    const std::uint32_t n = nodes[pick(std::uint32_t(nodes.size()))];
+    if (!std::count(trackers.begin(), trackers.end(), n))
+      if (auto l = some_read(n, false))
+        for (auto& p : s.pkg->composition->nodes[n]->properties)
+          if (p->id == P::Translation) p->value = expr({(*l * 0.5).id, s.b.constant(real(-1, 1)).id, s.b.constant(0).id});
+  }
+  std::vector<Pose> list;
+  for (std::uint32_t n : paths)
+    if (pick(3) == 0) {
+      list.push_back({n, 0, real(-2, 2), real(-2, 2)});
+      list.push_back({n, std::int64_t(1 + pick(30)), real(-2, 2), real(-2, 2)});
+    }
+  if (!list.empty()) later = poses(std::move(list));
+  return out;
+}
+
+TEST(RangeEvaluator, GeneratedPackagesAreContained) {
+  Tally& tally = corpus_tally();
+  std::size_t built = 0;
+  for (std::uint32_t seed = 1; seed <= 60; ++seed) {
+    Later later;
+    auto s = generate(seed, later);
+    // A seed whose scene the build refuses (a read cycle, a tie of steps) is skipped:
+    // the build decides it, deterministically.
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = s->wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
+        !ir::bake_stage(*pb, d) || !ir::entity_stage(*pb, d))
+      continue;
+    if (later) later(*pb);
+    auto bp = pb->finish(d);
+    if (!bp) continue;
+    Built b;
+    b.file = std::move(bp->file);
+    b.container = ir::parse_container(b.file, ir::Verify::Full, d);
+    ASSERT_TRUE(b.container);
+    ir::Diagnostics ed;
+    auto e = SceneEvaluator::create(*b.container, ed);
+    if (!e) continue;
+    auto r = ranges(b);
+    ASSERT_TRUE(r) << seed;
+    ++built;
+    contain(b, *e, *r, "seed " + std::to_string(seed), tally);
+  }
+  EXPECT_GE(built, 30u);
+}
+
+TEST(RangeEvaluator, DISABLED_Figures) {
+  // The differential test's counts, for the report: run after the two tests above.
+  const Tally& t = corpus_tally();
+  std::printf("packages %zu, ranges %zu, instants %zu, answers %zu, refused %zu, checks %zu\n", t.packages, t.ranges,
+              t.instants, t.answers, t.refused, t.checks);
+  for (const auto& [code, n] : t.codes) std::printf("  %s %zu\n", code.c_str(), n);
+}
+
+// ------------------------------------------------------------------ must accept
+
+TEST(RangeEvaluator, BoundaryStatesMixedAtOneFrame) {
+  // At frame 10: a step on a tracker (2 -> 5), a tween on it from an explicit 7, and a
+  // clip on another node that captures it: the capture takes the step applied and the
+  // tween left out (state 2), 5; the frame shows the tween's 7.
+  Package s;
+  const auto y = tracker(s);
+  const auto x = s.path(0, unit_square());
+  s.base(y, P::Value, constant({2, 0}));
+  const auto step = s.elastic(0), tw = s.frames(20), pc = s.frames(20);
+  s.t().root = s.seq({s.frames(10), s.par({step, tw, pc}), s.frames(10)});
+  s.tween(y, P::Value, step, constant({5, 0}), constant({5, 0}));
+  s.tween(y, P::Value, tw, constant({7, 0}), constant({9, 0}));
+  progress(s, x, P::Translation, pc,
+           {captured(s, y, C::Property, 0, P::Value) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("mixed boundary states", tally, {0, y, x});
+  ir::Diagnostics d;
+  const std::int64_t f = s.frame;
+  // From the capture, 5, to 6 at the clip's end: exactly where the evaluator puts it.
+  const auto v = t.r->property(x, P::Translation, 0, 10 * f, 30 * f, d);
+  ASSERT_TRUE(v) << messages(d);
+  EXPECT_EQ(t.e->evaluate(10 * f).nodes[x][P::Translation][0], 5);
+  EXPECT_LE(v->lo, 5);
+  EXPECT_GE(v->hi, 6);
+  EXPECT_LT(v->hi, 6 + 1e-12);
+}
+
+TEST(RangeEvaluator, CapturedReadsDifferFromTheLiveValues) {
+  // b captures a's x at its start while a keeps moving through b's clip.
+  Package s;
+  const auto a = s.path(0, unit_square()), b = s.path(0, unit_square());
+  const auto move = s.frames(30), follow = s.frames(20);
+  s.t().root = s.seq({s.frames(5), s.par({move, s.seq({s.frames(5), follow})}), s.frames(5)});
+  s.tween(a, P::Translation, move, constant({0, 0, 0}), constant({6, 0, 0}));
+  progress(s, b, P::Translation, follow,
+           {captured(s, a, C::Property, 0) + s.b.param(0), read(s, a, C::Property, 0) * 0.5, s.b.param(3)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("captured and live reads", tally, {0, a, b});
+}
+
+TEST(RangeEvaluator, ALiveReadOfAMovingBoxTwoReadsDeep) {
+  // a moves; b sits at a's box's right edge, read live; c at b's box's top.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto iv = s.frames(30);
+  s.t().root = s.seq({s.frames(3), iv, s.frames(3)});
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({4, 2, 0}));
+  const auto b = s.path(0, unit_square());
+  s.base(b, P::Translation, expr({(read(s, a, C::PointsBox, 3) + 1.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto c = s.path(0, unit_square());
+  s.base(c, P::Translation, expr({s.b.constant(0).id, (read(s, b, C::AnchorBox, 4) + 1.0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("a live read two deep", tally, {0, a, b, c});
+}
+
+TEST(RangeEvaluator, AdditiveClipsOverATween) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto move = s.frames(20), wobble = s.frames(10);
+  s.t().root = s.seq({s.par({move, s.seq({s.frames(5), wobble})}), s.frames(5)});
+  s.tween(a, P::Translation, move, constant({0, 0, 0}), constant({4, 0, 0}));
+  s.tween(a, P::Translation, wobble, constant({0, 0, 0}), constant({0, 1, 0}), S::ClipMode::Additive);
+  s.expr_clip(a, P::Translation, wobble, {(0.25 * sin(s.b.param(0) * 7.0)).id, s.b.constant(0).id, s.b.constant(0).id},
+              S::ClipMode::Additive);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("additive clips over a tween", tally, {0, a});
+}
+
+TEST(RangeEvaluator, UnderAnAnimatedAncestorWithALayoutStep) {
+  Package s;
+  const auto g = s.group();
+  const auto a = s.path(g, unit_square());
+  const auto iv = s.frames(30);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.tween(g, P::Translation, iv, constant({0, 0, 0}), constant({3, 1, 0}));
+  s.tween(g, P::Angle, iv, constant({0}), constant({1}));
+  Subject t(s, poses({{a, 0, 1, 0}, {a, 12, 2, -1}}));
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("an animated ancestor and a layout step", tally, {0, g, a});
+}
+
+// ------------------------------------------------------------------ tightening
+
+double width(const Interval& v) { return v.hi - v.lo; }
+/// One ulp at |v|'s magnitude, at least 1's.
+double ulp(double v) {
+  const double m = std::max(1.0, std::abs(v));
+  return std::nextafter(m, 2 * m) - m;
+}
+
+TEST(RangeEvaluator, ConstantOverTheRangeIsThePointValue) {
+  // A held tween end, a constant transform and an unturned square: the evaluator's
+  // values themselves (width 0). A constant turn: within 2 ulps per entry of the turn's
+  // cosine and sine (a library's sincos and cos may differ by one), stated below.
+  Package s;
+  const auto g = s.group();
+  s.base(g, P::Translation, constant({1.25, -2, 0}));
+  s.base(g, P::Scale, constant({2, 3, 1}));
+  const auto a = s.path(g, every_verb());
+  const auto turned = s.path(0, unit_square());
+  s.base(turned, P::Angle, constant({0.7}));
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(20)});
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({0.1, 0.3, 0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  const EvaluatedScene at = t.e->evaluate(15 * f);
+  Oracle o(*t.built, *t.e);
+  ir::Diagnostics d;
+  for (auto [t0, t1] : {std::pair{12 * f, 13 * f}, std::pair{12 * f, 12 * f + 1}, std::pair{11 * f, 29 * f}}) {
+    const auto x = t.r->property(a, P::Translation, 0, t0, t1, d);
+    ASSERT_TRUE(x) << messages(d);
+    EXPECT_TRUE(x->is_point());
+    EXPECT_EQ(x->lo, at.nodes[a][P::Translation][0]);
+    const auto bx = t.r->box(g, t0, t1, d);
+    ASSERT_TRUE(bx) << messages(d);
+    const auto want = o.box(at, g);
+    for (std::size_t k = 0; k < 6; ++k) {
+      EXPECT_TRUE(bx->components[k].is_point()) << k << show(bx->components[k]);
+      EXPECT_EQ(bx->components[k].lo, want[k]) << k;
+    }
+    const auto tb = t.r->box(turned, t0, t1, d);
+    ASSERT_TRUE(tb) << messages(d);
+    const auto tw = o.box(at, turned);
+    for (std::size_t k = 0; k < 6; ++k) {
+      EXPECT_TRUE(tb->components[k].contains(tw[k]));
+      // A corner is cos +- sin, each from a cosine and sine one ulp wide: within 8 ulps.
+      EXPECT_LE(width(tb->components[k]), 8 * ulp(tw[k])) << k << show(tb->components[k]);
+    }
+  }
+}
+
+struct Halving {
+  std::vector<std::pair<std::int64_t, double>> widths;  // range length, enclosure width
+};
+
+/// A tween of x from 0 to 10 over 60 frames: the enclosure over [t0, t0 + L) for L
+/// halving from 32 frames to one Flick, of the property and of the square's box.
+Halving halving(bool expression) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto iv = s.frames(60);
+  s.t().root = s.seq({iv, s.frames(5)});
+  if (expression)
+    s.expr_clip(a, P::Translation, iv, {(10.0 * sin(s.b.param(0) * 1.3)).id, s.b.constant(0).id, s.b.constant(0).id});
+  else
+    s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({10, 0, 0}));
+  Subject t(s);
+  Halving out;
+  if (!t.ok()) return out;
+  const std::int64_t t0 = 13 * s.frame + 12345;
+  ir::Diagnostics d;
+  for (std::int64_t length = 32 * s.frame; length >= 1; length /= 2) {
+    const auto v = t.r->property(a, P::Translation, 0, t0, t0 + length, d);
+    const auto b = t.r->box(a, t0, t0 + length, d);
+    if (!v || !b) {
+      ADD_FAILURE() << messages(d);
+      return out;
+    }
+    EXPECT_LE(width(b->components[0]), width(*v) + 4 * ulp(10)) << length;  // the box's min x moves with x
+    out.widths.push_back({length, width(*v)});
+  }
+  return out;
+}
+
+TEST(RangeEvaluator, ALinearTweenTightensWithTheRange) {
+  // Exact for a linear tween: 10 L / length of the clip, up to the ulps the progress and
+  // the mix are widened by. The excess over that stays within 16 ulps of 10 at every
+  // length down to one Flick, so it halves with the range until it reaches them.
+  const Halving h = halving(false);
+  ASSERT_FALSE(h.widths.empty());
+  const double clip = double(60 * (kFlicksPerSecond / 60));
+  const double ulp10 = std::nextafter(10.0, 20.0) - 10.0;
+  for (auto [length, w] : h.widths) {
+    const double truth = 10 * double(length) / clip;
+    EXPECT_GE(w, truth * (1 - 1e-12)) << length;
+    EXPECT_LE(w - truth, 16 * ulp10) << length;
+  }
+}
+
+TEST(RangeEvaluator, AnExpressionClipTightensWithTheRange) {
+  // 10 sin(1.3 s), increasing over every range asked: the true range is its values at
+  // the ends, and the enclosure exceeds it by rounding only (1e-13), at every length
+  // down to one Flick, where the width is 1.8e-8.
+  const Halving h = halving(true);
+  ASSERT_GE(h.widths.size(), 2u);
+  const double s0 = double(13 * (kFlicksPerSecond / 60) + 12345) / double(kFlicksPerSecond);
+  for (auto [length, w] : h.widths) {
+    const double s1 = s0 + double(length) / double(kFlicksPerSecond);
+    const double truth = 10 * (std::sin(1.3 * s1) - std::sin(1.3 * s0));
+    EXPECT_GE(w, truth - 1e-14) << length;
+    EXPECT_LE(w - truth, 1e-13) << length;
+  }
+}
+
+TEST(RangeEvaluator, DISABLED_TighteningFigures) {
+  for (bool expression : {false, true}) {
+    const Halving h = halving(expression);
+    std::printf("%s\n", expression ? "ExprClip 10 sin(1.3 s)" : "Tween 0 -> 10 over 60 frames");
+    for (auto [length, w] : h.widths) std::printf("  L = %lld Flicks: width %.17g\n", (long long)length, w);
+  }
+}
+
+// ------------------------------------------------------------------ half-open
+
+TEST(RangeEvaluator, AStepAtTheRangesEndBelongsToTheNext) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(10), step, s.frames(10)});
+  s.tween(a, P::Translation, step, constant({5, 0, 0}), constant({5, 0, 0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto before = t.r->property(a, P::Translation, 0, 0, 10 * f, d);
+  const auto last = t.r->property(a, P::Translation, 0, 10 * f - 1, 10 * f, d);
+  const auto after = t.r->property(a, P::Translation, 0, 10 * f, 20 * f, d);
+  const auto across = t.r->property(a, P::Translation, 0, 10 * f - 1, 10 * f + 1, d);
+  ASSERT_TRUE(before && last && after && across) << messages(d);
+  EXPECT_TRUE(before->is_point() && before->lo == 0);
+  EXPECT_TRUE(last->is_point() && last->lo == 0);
+  EXPECT_TRUE(after->is_point() && after->lo == 5);
+  EXPECT_EQ(across->lo, 0);
+  EXPECT_EQ(across->hi, 5);
+  EXPECT_TRUE(across->may_jump);
+  const auto box_before = t.r->box(a, 0, 10 * f, d);
+  ASSERT_TRUE(box_before);
+  EXPECT_EQ(box_before->components[3].hi, 1);
+}
+
+// ------------------------------------------------------------------ refusals
+
+/// The diagnostics of a query expected to be refused.
+template <class F>
+ir::Diagnostics refusal(F&& ask) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ask(d));
+  return d;
+}
+bool says(const ir::Diagnostics& d, std::string_view code, std::initializer_list<std::string_view> parts) {
+  for (const ir::Diagnostic& x : d.items()) {
+    if (x.code->code != code) continue;
+    bool all = true;
+    for (std::string_view p : parts) all = all && x.message.find(p) != std::string::npos;
+    if (all) return true;
+  }
+  return false;
+}
+
+TEST(RangeRefusals, ASpringInTheChainIsNamedWithTheChain) {
+  // b reads a's x; a's x follows a spring. The spring's bake is the bake stage's, after layout.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto iv = s.frames(30);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.spring(a, P::Translation, iv, constant({3, 0, 0}), 40, 6);
+  const auto b = s.group();
+  s.base(b, P::Translation, expr({read(s, a, C::Property, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(b, P::Translation, 0, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE",
+                   {"Path (node 1)", "Spring", "Group (node 2).translation", "read 0 (the property of Path (node 1))"}))
+      << messages(d);
+}
+
+TEST(RangeRefusals, AMorphIsALaterStagesOutput) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto b = s.path(0, unit_square());
+  const auto iv = s.frames(10);
+  s.t().root = iv;
+  // The morph stage is not on this base: the source is set after validation, as a
+  // package at layout holds it.
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    S::MorphT m;
+    m.source = b;
+    m.target = b;
+    m.interval = iv;
+    pb.object().composition->nodes[a]->kind.AsPath2D()->source.Set(std::move(m));
+  });
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(r->box(0, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Path (node 1)", "Morph", "the box of Scene (node 0)"}))
+      << messages(d);
+}
+
+TEST(RangeRefusals, ARuntimeInputIsNeverADefaultValue) {
+  Package s;
+  const E slider = s.slider("k");
+  const auto a = s.path(0, unit_square());
+  s.base(a, P::Translation, expr({(slider * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto b = s.group();
+  s.base(b, P::Opacity, expr({(read(s, a, C::World, 12) * 0.1).id}));
+  s.t().root = s.frames(10);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(a, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Path (node 1)", "translation"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->property(b, P::Opacity, 0, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"Group (node 2).opacity"})) << messages(d);
+}
+
+TEST(RangeRefusals, GeometryWhosePointsVaryIsRefused) {
+  // A warp moves points over its clip.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(3)});
+  // Warps are not evaluated on this base: the clip is written after validation.
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto tr = std::make_unique<S::TrackT>();
+    tr->node = a;
+    tr->property = P::Geometry;
+    auto c = std::make_unique<S::ClipT>();
+    c->interval = iv;
+    c->content.Set(S::WarpClipT{});
+    tr->clips.push_back(std::move(c));
+    pb.object().composition->tracks.push_back(std::move(tr));
+  });
+  ASSERT_TRUE(built);
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(r->box(a, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "WarpClip"})) << messages(d);
+}
+
+TEST(RangeRefusals, AFunctionCurveWaitsForItsSampling) {
+  Package s;
+  const E t = s.b.param(0);
+  const auto c = s.curve(0, t, t * t, -1, 1);
+  s.t().root = s.frames(10);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->box(c, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 1)", "function curve", "sample_curve"}))
+      << messages(d);
+}
+
+TEST(RangeRefusals, InWorldAnd3DContentIsRefused) {
+  Package s;
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.path(card, unit_square());
+  const E u = s.b.param(0), v = s.b.param(1);
+  const auto surface = s.surface(0, u, v, u * v);
+  s.camera();
+  s.t().root = s.frames(10);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(card, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Group (node 1)", "PlanarInWorld"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(surface, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Surface (node 3)", "3D"})) << messages(d);
+}
+
+TEST(RangeRefusals, ATrimThatVariesIsRefusedAndAHeldOneIsExact) {
+  Package s;
+  const auto a = s.path(0, every_verb());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(10)});
+  s.tween(a, P::TrimEnd, iv, constant({0.25}), constant({0.75}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(a, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "trim_end varies"})) << messages(d);
+  ir::Diagnostics ok;
+  const auto held = t.r->box(a, 12 * f, 15 * f, ok);
+  ASSERT_TRUE(held) << messages(ok);
+  Oracle o(*t.built, *t.e);
+  const auto want = o.box(o.at(13 * f), a);
+  for (std::size_t k = 0; k < 6; ++k) {
+    EXPECT_TRUE(held->components[k].is_point());
+    EXPECT_EQ(held->components[k].lo, want[k]);
+  }
+}
+
+TEST(RangeRefusals, ARotationTrackIsRefused) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto iv = s.frames(10);
+  s.t().root = iv;
+  s.tween(a, P::Rotation, iv, constant({0, 0, 0, 1}), constant({0, 0, 1, 0}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->box(a, 0, s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "Rotation track"})) << messages(d);
+}
+
+TEST(RangeRefusals, AStepThatCapturesWhatItWritesIsRefused) {
+  // A zero-length progress clip on a tracker capturing its own value: its state leaves
+  // it out of its own instant, which evaluate_in does not.
+  Package s;
+  const auto y = tracker(s);
+  s.base(y, P::Value, constant({2, 0}));
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), step, s.frames(5)});
+  progress(s, y, P::Value, step, {captured(s, y, C::Property, 0, P::Value) + 1.0, s.b.param(2)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const auto d =
+      refusal([&](ir::Diagnostics& d) { return bool(t.r->property(y, P::Value, 0, 5 * s.frame, 6 * s.frame, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Tracker (node 1)", "captures what it writes"})) << messages(d);
+}
+
+// ------------------------------------------------------------------ no enumerator falls through
+
+TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
+  // Enclosed, in the corpus's differential test: the clip kinds Tween, ExprClip and
+  // ProgressClip; the path sources PathResource and SampledCurve; the read channels
+  // Property, World, AnchorBox and PointsBox; the values Constant, ExprRef and
+  // FromCurrent; both clip modes; every path verb; the node kinds Group, Path2D, Text,
+  // FlexContainer and Tracker, and Camera and Light here. Refused, above: Spring,
+  // WarpClip, ParametricCurve, Morph, PlanarInWorld, Surface. The rest here, each
+  // written into a package at layout after validation, as a later stage's output or a
+  // member the schema appends would arrive. (A value past an enum's members, such as a
+  // clip mode of 7, is refused by parse_container before anything evaluates it.)
+  struct Case {
+    std::string label, code;
+    std::vector<std::string> parts;
+    std::function<void(Package&, std::uint32_t)> build;
+    std::function<void(S::ScenePackageT&, std::uint32_t)> edit;
+    bool at_creation = false;  // refused by create(), not by a query
+  };
+  std::vector<Case> cases;
+  cases.push_back({"ExprPath", "LAYOUT_UNSUPPORTED", {"ExprPath"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t n) {
+                     p.composition->nodes[n]->kind.AsPath2D()->source.Set(S::ExprPathT{});
+                   }});
+  cases.push_back({"a path with no source", "PACKAGE_INVALID", {"no source"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t n) { p.composition->nodes[n]->kind.AsPath2D()->source.Reset(); }});
+  cases.push_back({"Glyph", "LAYOUT_UNSUPPORTED", {"Glyph"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t n) { p.composition->nodes[n]->kind.Set(S::GlyphT{}); }});
+  cases.push_back({"Curve3D", "LAYOUT_UNSUPPORTED", {"Curve3D"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t n) { p.composition->nodes[n]->embedding = S::Embedding::Curve3D; }});
+  cases.push_back({"a node with no kind", "PACKAGE_INVALID", {"no kind"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t n) { p.composition->nodes[n]->kind.Reset(); }});
+  for (auto [name, set] : std::initializer_list<std::pair<const char*, std::function<void(S::NodeKindUnion&)>>>{
+           {"SubdivMesh", [](S::NodeKindUnion& k) { k.Set(S::SubdivMeshT{}); }},
+           {"VolumeField", [](S::NodeKindUnion& k) { k.Set(S::VolumeFieldT{}); }},
+           {"PointSplatCloud", [](S::NodeKindUnion& k) { k.Set(S::PointSplatCloudT{}); }},
+           {"ImplicitExpr", [](S::NodeKindUnion& k) { k.Set(S::ImplicitExprT{}); }},
+           {"Sliced4D", [](S::NodeKindUnion& k) { k.Set(S::Sliced4DT{}); }},
+           {"SpaceDescriptor", [](S::NodeKindUnion& k) { k.Set(S::SpaceDescriptorT{}); }},
+           {"AudioStemNode", [](S::NodeKindUnion& k) { k.Set(S::AudioStemNodeT{}); }}})
+    cases.push_back({name, "LAYOUT_UNSUPPORTED", {name, "reserved"}, nullptr,
+                     [set](S::ScenePackageT& p, std::uint32_t n) { set(p.composition->nodes[n]->kind); }});
+  cases.push_back({"a clip with no content", "PACKAGE_INVALID", {"no content"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t) { p.composition->tracks[0]->clips[0]->content.Reset(); },
+                   true});
+  cases.push_back({"a tween to no value", "PACKAGE_INVALID", {"not a constant or an expression"}, nullptr,
+                   [](S::ScenePackageT& p, std::uint32_t) {
+                     p.composition->tracks[0]->clips[0]->content.AsTween()->to.Reset();
+                   },
+                   true});
+  for (const Case& c : cases) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    s.tween(a, P::Opacity, iv, constant({0}), constant({1}));
+    auto built = build(s, [&](ir::PackageBuild& pb) { c.edit(pb.object(), a); });
+    ASSERT_TRUE(built) << c.label;
+    ir::Diagnostics d;
+    auto r = RangeEvaluator::create(*built->container, d);
+    if (c.at_creation) {
+      EXPECT_FALSE(r) << c.label;
+    } else {
+      ASSERT_TRUE(r) << c.label << messages(d);
+      EXPECT_FALSE(r->box(0, 0, s.frame, d)) << c.label;
+    }
+    std::vector<std::string_view> parts(c.parts.begin(), c.parts.end());
+    bool found = false;
+    for (const ir::Diagnostic& x : d.items()) {
+      bool all = x.code->code == c.code;
+      for (std::string_view p : parts) all = all && x.message.find(p) != std::string::npos;
+      found = found || all;
+    }
+    EXPECT_TRUE(found) << c.label << ":\n" << messages(d);
+  }
+  // A camera and a light hold no points: a box over them is its other nodes', and a
+  // camera's 3D turn (a Rotation track, not enclosed) does not stop it.
+  Package s;
+  const auto g = s.group();
+  const auto cam = s.camera(g);
+  s.light(g);
+  s.path(g, unit_square());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  s.tween(cam, P::Rotation, iv, constant({0, 0, 0, 1}), constant({0, 1, 0, 1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("a camera and a light", tally, {0, g});
+}
+
+// ------------------------------------------------------------------ an unrelated spring
+
+TEST(RangeEvaluator, AnUnrelatedSpringDoesNotStopAQueryThatReachesNone) {
+  // At layout the spring is not baked: the scene evaluator refuses the package, and a
+  // query that needs no value at an instant from it is answered.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto spring = s.path(0, unit_square());
+  const auto curve = s.sampled(0, -1, 1, 1, {0, 1, 0});
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({iv, s.frames(5)});
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({2, 0, 0}));
+  s.spring(spring, P::Translation, iv, constant({3, 0, 0}), 40, 6);
+  auto built = build_unbaked(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics none;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, none));
+  auto r = ranges(*built);
+  ASSERT_TRUE(r);
+  ir::Diagnostics d;
+  const auto box = r->box(a, 5 * s.frame, 6 * s.frame, d);
+  ASSERT_TRUE(box) << messages(d);
+  EXPECT_LE(box->components[0].lo, -1 + 2.0 * 5 / 20);
+  EXPECT_GE(box->components[3].hi, 1 + 2.0 * 6 / 20);
+  // The spring itself, and a sampled curve, whose polyline the scene evaluator realizes,
+  // are refused by name.
+  auto refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(spring, 0, s.frame, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring"})) << messages(refused);
+  refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(curve, 0, s.frame, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"unbaked Spring", "defer"})) << messages(refused);
+}
+
+// ------------------------------------------------------------------ placement, footprints, presence
+
+TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
+  // A pose placed after creation gives the box a package with the same baked pose gives.
+  auto square = [](Package& s) {
+    const auto a = s.path(0, unit_square());
+    s.t().root = s.frames(30);
+    return a;
+  };
+  Package plain, baked;
+  const auto a = square(plain);
+  square(baked);
+  Subject p(plain), b(baked, poses({{a, 0, 5, 0}, {a, 10, 6, 1}}));
+  ASSERT_TRUE(p.ok() && b.ok());
+  const std::int64_t f = plain.frame;
+  ir::Diagnostics d;
+  const PlacedPose placed[2] = {{0, {5, 0}}, {10, {6, 1}}};
+  ASSERT_TRUE(p.r->place(a, placed, d)) << messages(d);
+  for (auto [t0, t1] : {std::pair{0 * f, 10 * f}, std::pair{9 * f, 11 * f}, std::pair{10 * f, 30 * f}}) {
+    const auto x = p.r->box(a, t0, t1, d), y = b.r->box(a, t0, t1, d);
+    ASSERT_TRUE(x && y) << messages(d);
+    for (std::size_t k = 0; k < 6; ++k) {
+      EXPECT_EQ(x->components[k].lo, y->components[k].lo) << k;
+      EXPECT_EQ(x->components[k].hi, y->components[k].hi) << k;
+    }
+  }
+  EXPECT_FALSE(p.r->place(a, std::span(placed, 1), d));  // a frame that has a pose
+  // The origin a candidate stands at, in place of the node's own.
+  const std::array<Interval, 2> trial = {Interval::of(1, 2), Interval::point(0)};
+  const auto at = p.r->box(a, 0, f, d, &trial);
+  ASSERT_TRUE(at) << messages(d);
+  EXPECT_EQ(at->min()[0], 0);
+  EXPECT_EQ(at->max()[0], 3);
+}
+
+TEST(RangeEvaluator, APlacedNodeACaptureReadsIsRefusedNotStale) {
+  // b captures a's box when its clip starts; the scene evaluator that computes the
+  // capture does not hold a pose placed after creation.
+  Package s;
+  const auto a = s.path(0, unit_square());
+  const auto b = s.path(0, unit_square());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(5), iv});
+  progress(s, b, P::Translation, iv, {captured(s, a, C::PointsBox, 3) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const PlacedPose placed[1] = {{0, {4, 0}}};
+  ASSERT_TRUE(t.r->place(a, placed, d));
+  const auto refused =
+      refusal([&](ir::Diagnostics& d) { return bool(t.r->property(b, P::Translation, 0, 6 * s.frame, 7 * s.frame, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 1)", "placed"})) << messages(refused);
+}
+
+TEST(RangeEvaluator, AFootprintIsEachDrawnNodesBoxInflatedByHalfItsStroke) {
+  Package s;
+  const auto g = s.group();
+  const auto a = s.path(g, unit_square());
+  const auto b = s.path(g, unit_square());
+  s.base(a, P::StrokeWidth, constant({0.5}));
+  s.base(b, P::Translation, constant({4, 0, 0}));
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  s.tween(b, P::StrokeWidth, iv, constant({0}), constant({1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto fp = t.r->footprint(g, 0, 10 * s.frame, d);
+  ASSERT_TRUE(fp) << messages(d);
+  ASSERT_EQ(fp->size(), 2u);
+  EXPECT_EQ((*fp)[0].node, a);
+  EXPECT_LE((*fp)[0].min[0], -1.25);
+  EXPECT_GT((*fp)[0].min[0], -1.25 - 1e-12);
+  EXPECT_EQ((*fp)[1].node, b);
+  EXPECT_LE((*fp)[1].max[0], 5.5 + 1e-12);  // the widest stroke over the range, 1
+  EXPECT_GE((*fp)[1].max[0], 5.5);
+}
+
+TEST(RangeEvaluator, PresenceFollowsVisibleAndTheAncestors) {
+  Package s;
+  const auto g = s.group();
+  const auto a = s.path(g, unit_square());
+  const auto hide = s.elastic(0), show = s.elastic(0);
+  s.t().root = s.seq({s.frames(10), hide, s.frames(10), show, s.frames(10)});
+  s.tween(g, P::Visible, hide, constant({0}), constant({0}));
+  s.tween(g, P::Visible, show, constant({1}), constant({1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  auto at = [&](std::int64_t t0, std::int64_t t1) {
+    auto p = t.r->visible(a, t0, t1, d);
+    EXPECT_TRUE(p) << messages(d);
+    return p ? std::pair{p->may, p->always} : std::pair{false, false};
+  };
+  EXPECT_EQ(at(0, 10 * f), (std::pair{true, true}));
+  EXPECT_EQ(at(10 * f, 20 * f), (std::pair{false, false}));
+  EXPECT_EQ(at(9 * f, 11 * f), (std::pair{true, false}));
+  EXPECT_EQ(at(20 * f, 30 * f), (std::pair{true, true}));
+}
+
+TEST(RangeEvaluator, ATravelIsOneMoreLayoutRow) {
+  GTEST_SKIP() << "waits for LayoutTravel in the schema (the ninth landing): a travel's origin over its span "
+                  "[start, until) from its take-over origin, through its rate, as one more row kind in origin()";
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
