@@ -263,9 +263,15 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (roots.tracked.count(Roots::key(node, p))) t.time = true;
     of_roots(roots.of(node, p), t);
   };
+  // The nodes a travel places (Baked.layout_travel): their layout origin moves with time.
+  std::vector<char> travels(nodes, 0);
+  if (const auto* rows = pkg.baked() ? pkg.baked()->layout_travel() : nullptr)
+    for (const S::LayoutTravel* row : *rows)
+      if (row->node() < nodes) travels[row->node()] = 1;
   auto of_world = [&](std::uint32_t node, Taint& t) {
     for (std::int32_t m = std::int32_t(node); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
       for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p, t);
+      if (travels[std::size_t(m)]) t.time = true;
       const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
       if (parent >= 0) {
         const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();

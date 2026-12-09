@@ -355,7 +355,7 @@ bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
 // ------------------------------------------------------------------ V8's members (C3 Z6)
 
 /// V8's members the layout stage does not read yet, each refused by name wherever a package uses it: on a
-/// node, named by a pose's set, or (the last two) not empty. One line per member, deleted when the stage
+/// node, named by a pose's set, or (the last) not empty. One line per member, deleted when the stage
 /// reads that member; the checks of check_layout stay.
 const std::vector<std::string_view>& layout_members_not_laid_out() {
   static const std::vector<std::string_view> members = {
@@ -384,7 +384,6 @@ const std::vector<std::string_view>& layout_members_not_laid_out() {
       "LayoutItem.width",
       "LayoutItem.height",
       "Composition.layout_poses",
-      "Baked.layout_travel",
   };
   return members;
 }
@@ -465,8 +464,6 @@ bool refuse_layout_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) 
                   set.fields());
       }
   }
-  if (pkg.baked() && pkg.baked()->layout_travel() && pkg.baked()->layout_travel()->size())
-    refuse("Baked.layout_travel[0]", "Baked.layout_travel");
   return ok;
 }
 

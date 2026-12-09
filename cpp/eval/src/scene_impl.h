@@ -135,6 +135,20 @@ struct NodePrep {
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
+  /// The node's travels between layout slots (package.fbs LayoutTravel), by start and
+  /// disjoint in [start, until) (the validator's check_layout): over its frames each
+  /// places the node in place of the box in force.
+  struct Travel {
+    std::int64_t start = 0, until = 0;    // frames
+    std::int64_t t_start = 0, t_end = 0;  // Flicks of the start and of the span's pose (`end`)
+    std::array<double, 2> from{}, to{};
+    std::shared_ptr<const Program> rate;  // null: linear
+    /// The origin at `t` (Flicks): from + (to - from) * rate(p), p from integer Flicks.
+    std::array<double, 2> at(std::int64_t t, std::span<const double> inputs) const;
+  };
+  std::vector<Travel> travels;
+  /// The travel that places the node at frame `frame`, or null.
+  const Travel* travel_at(std::int64_t frame) const;
 
   // Geometry fixed for the evaluator, with its local bounds.
   NodeGeometry geometry;

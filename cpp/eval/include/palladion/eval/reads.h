@@ -29,7 +29,8 @@
 // transitively (AD6): a property read, the union over the property's base value and
 // every clip on it (a clip makes it time-varying), and what those read; a world
 // read, that of the transform properties of the node and its ancestors (and time
-// where an ancestor lays out its children); a box read, that of the world and of
+// where an ancestor lays out its children, or a travel places it or an ancestor:
+// Baked.layout_travel); a box read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree.
 // They are computed to a fixpoint over the graph.
 #pragma once

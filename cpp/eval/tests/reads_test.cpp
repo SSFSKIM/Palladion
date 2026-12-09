@@ -209,6 +209,45 @@ TEST(Reads, BothBindingTimesCarryThroughReads) {
   EXPECT_FALSE(plain[tracked.id].has_time);
 }
 
+TEST(Reads, AWorldOrBoxReadUnderATravelVariesWithTime) {
+  // A plain group (no container) holds `sq`, which has a child; a travel places `sq`.
+  // Reads of its world, its child's world and the group's points box vary with time;
+  // without the travel none does.
+  for (const bool travels : {true, false}) {
+    Package u;
+    const auto g = u.group();
+    const auto sq = u.path(g, unit_square());
+    const auto child = u.path(sq, unit_square());
+    u.t().root = u.frames(10);
+    const E world = read(u, sq, C::World, 12);
+    const E under = read(u, child, C::World, 12);
+    const E box = read(u, g, C::PointsBox, 3);
+    u.base(u.group(), P::Opacity, expr({(world + under + box).id}));
+    u.pkg->baked = std::make_unique<S::BakedT>();
+    if (travels) {
+      auto row = std::make_unique<S::LayoutTravelT>();
+      row->node = sq;
+      row->start = 2;
+      row->end = 8;
+      row->until = 8;
+      row->from = std::make_unique<S::Vec2>(0, 0);
+      row->to = std::make_unique<S::Vec2>(1, 0);
+      u.pkg->baked->layout_travel.push_back(std::move(row));
+    }
+    const S::ScenePackage& pkg = u.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, 0, err);
+    ASSERT_FALSE(plain.empty()) << err;
+    ir::Diagnostics d;
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    EXPECT_EQ((*through)[world.id].has_time, travels);
+    EXPECT_EQ((*through)[under.id].has_time, travels);
+    EXPECT_EQ((*through)[box.id].has_time, travels);
+  }
+}
+
 TEST(Reads, WorldAndBoxReadsSeeTheAncestorsLayoutOrigin) {
   // A row at x = 1 holds a square laid out at origin (3, 0); b reads the square's
   // world x, its anchor box and the row's points box.

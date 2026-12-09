@@ -251,6 +251,225 @@ TEST(SceneEvaluation, MalformedLayoutBoxesAreRefused) {
   EXPECT_NE(refused(true, {{7, 0, {}, {}, {}}}).find("out of range"), std::string::npos);
 }
 
+/// The layout stage's travels (package.fbs LayoutTravel), hand-made rows: node, start,
+/// end, until (frames), from, to, and the rate's expression node.
+struct Travel {
+  std::uint32_t node;
+  std::int64_t start, end, until;
+  std::array<double, 2> from, to;
+  std::uint32_t rate = kNone;
+};
+std::function<void(ir::PackageBuild&)> travel(std::vector<Box> boxes, std::vector<Travel> travels) {
+  return [boxes = std::move(boxes), travels = std::move(travels)](ir::PackageBuild& pb) {
+    layout(boxes)(pb);
+    for (const Travel& x : travels) {
+      auto row = std::make_unique<S::LayoutTravelT>();
+      row->node = x.node;
+      row->start = x.start;
+      row->end = x.end;
+      row->until = x.until;
+      row->from = std::make_unique<S::Vec2>(x.from[0], x.from[1]);
+      row->to = std::make_unique<S::Vec2>(x.to[0], x.to[1]);
+      row->rate = x.rate;
+      pb.object().baked->layout_travel.push_back(std::move(row));
+    }
+  };
+}
+
+/// A node's world x and y at `t`, in S3 or in an instant's state.
+std::array<double, 2> world_xy(const SceneEvaluator& e, std::int64_t t, std::uint32_t n,
+                               std::optional<InstantState> state = {}) {
+  ir::Diagnostics d;
+  const EvaluatedScene sc = state ? e.evaluate_in(t, *state, d) : e.evaluate(t);
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+  return {sc.nodes[n].world[12], sc.nodes[n].world[13]};
+}
+
+TEST(SceneEvaluation, ATravelPlacesItsNodeOverItsFramesAtEveryInstant) {
+  // At 10 fps: a row at (1, 2) holds `lin`, travelling (1, 0) -> (2, 0) over frames
+  // 10 to 30, linear; and `eased`, (0, 1) -> (4, 1) at rate p^2. `loose`, under a plain
+  // group, travels too: travels are the node's, whatever its parent.
+  Package s(10);
+  S::NodeKindUnion flex;
+  flex.Set(S::FlexContainerT{});
+  const auto row = s.add(std::move(flex), 0, "Row");
+  s.base(row, P::Translation, constant({1, 2, 0}));
+  const auto lin = s.path(row, unit_square());
+  const auto eased = s.path(row, unit_square());
+  const auto loose = s.path(s.group(), unit_square());
+  const E p = s.b.param(0);
+  const std::uint32_t squared = (p * p).id;
+  s.t().root = s.frames(40);
+  auto b = build(s, travel(
+                        {
+                            {lin, 0, {1, 0}, {0, -1}, {2, 1}},
+                            {lin, 30, {2, 0}, {1, -1}, {3, 1}},
+                            {eased, 0, {0, 1}, {-1, 0}, {1, 2}},
+                            {eased, 30, {4, 1}, {3, 0}, {5, 2}},
+                            {loose, 0, {0, 0}, {-1, -1}, {1, 1}},
+                            {loose, 20, {-2, 0}, {-3, -1}, {-1, 1}},
+                        },
+                        {
+                            {lin, 10, 30, 30, {1, 0}, {2, 0}},
+                            {eased, 10, 30, 30, {0, 1}, {4, 1}, squared},
+                            {loose, 0, 20, 20, {0, 0}, {-2, 0}},
+                        }));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  using XY = std::array<double, 2>;
+  const std::int64_t f = s.frame;
+  // Before the span the box in force; at its start `from`; then from + (to - from) * rate(p).
+  EXPECT_EQ(world_xy(*e, 5 * f, lin), (XY{2, 2}));
+  EXPECT_EQ(world_xy(*e, 10 * f, lin), (XY{2, 2}));
+  EXPECT_EQ(world_xy(*e, 20 * f, lin), (XY{2.5, 2}));
+  EXPECT_EQ(world_xy(*e, 20 * f, eased), (XY{1 + 0 + 4 * 0.25, 3}));
+  // At every shutter step, p from Flicks: a quarter of a frame into frame 20 is p = 10.25 / 20.
+  EXPECT_DOUBLE_EQ(world_xy(*e, 20 * f + f / 4, lin)[0], 1 + 1 + 10.25 / 20);
+  EXPECT_DOUBLE_EQ(world_xy(*e, 20 * f + f / 4, eased)[0], 1 + 4 * ((10.25 / 20) * (10.25 / 20)));
+  EXPECT_DOUBLE_EQ(world_xy(*e, 30 * f - 1, lin)[0], 1 + 1 + double(20 * f - 1) / double(20 * f));
+  // From `until` the box in force again.
+  EXPECT_EQ(world_xy(*e, 30 * f, lin), (XY{3, 2}));
+  EXPECT_EQ(world_xy(*e, 35 * f, eased), (XY{5, 3}));
+  EXPECT_EQ(world_xy(*e, 10 * f, loose), (XY{-1, 0}));
+  EXPECT_EQ(world_xy(*e, 20 * f, loose), (XY{-2, 0}));
+  // The frame key follows the travel: every frame of it differs, and the hold after it does not.
+  EXPECT_NE(key_of(*e, 19), key_of(*e, 20));
+  EXPECT_EQ(key_of(*e, 30), key_of(*e, 35));
+}
+
+TEST(SceneEvaluation, ALaterTravelTakesTheNodeOverAtTheEarliersUntil) {
+  // `first` would run frames 0 to 40 at rate p^2 but `second` takes the node over at 20,
+  // from a point of its own: each travel is evaluated alone, the earlier one never past
+  // its `until`. The rows are hand-made; a build's take-over starts where the earlier
+  // one left the node.
+  Package s(10);
+  const auto sq = s.path(0, unit_square());
+  const E p = s.b.param(0);
+  const std::uint32_t squared = (p * p).id;
+  s.t().root = s.frames(70);
+  auto b = build(s, travel(
+                        {
+                            {sq, 0, {1, 0}, {0, -1}, {2, 1}},
+                            {sq, 40, {3, 0}, {2, -1}, {4, 1}},
+                            {sq, 60, {7, 0}, {6, -1}, {8, 1}},
+                        },
+                        {
+                            {sq, 0, 40, 20, {1, 0}, {3, 0}, squared},
+                            {sq, 20, 60, 60, {1.75, 0}, {7, 0}},
+                        }));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t f = s.frame;
+  EXPECT_EQ(world_xy(*e, 0, sq)[0], 1);
+  EXPECT_EQ(world_xy(*e, 10 * f, sq)[0], 1 + 2 * 0.0625);
+  EXPECT_EQ(world_xy(*e, 20 * f, sq)[0], 1.75);               // the second, at p = 0
+  EXPECT_EQ(world_xy(*e, 40 * f, sq)[0], 1.75 + 5.25 * 0.5);  // the box at 40 never shows
+  EXPECT_EQ(world_xy(*e, 60 * f, sq)[0], 7);
+  // At the hand-over instant the left limit is the first travel's own, at p = 0.5;
+  // with the steps applied, the second's `from`.
+  EXPECT_EQ(world_xy(*e, 20 * f, sq, InstantState::LeftLimit)[0], 1 + 2 * 0.25);
+  EXPECT_EQ(world_xy(*e, 20 * f, sq, InstantState::StepsApplied)[0], 1.75);
+}
+
+TEST(SceneEvaluation, BothStatesOfATravelsStartAreItsFromAndItsUntilsLeftLimitIsItsOwn) {
+  // A pose lands exactly at frame 10, where the travel starts from a point of its own
+  // (hand-made: neither box), and the travel ends on the scene's last frame: its
+  // `until` is the scene's end, frame 30.
+  Package s(10);
+  const auto sq = s.path(0, unit_square());
+  s.t().root = s.frames(30);
+  auto b = build(s, travel(
+                        {
+                            {sq, 0, {0, 0}, {-1, -1}, {1, 1}},
+                            {sq, 10, {3, 0}, {2, -1}, {4, 1}},
+                            {sq, 30, {5, 0}, {4, -1}, {6, 1}},
+                        },
+                        {{sq, 10, 30, 30, {1, 0}, {5, 0}}}));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  ASSERT_EQ(e->duration(), 30);
+  const std::int64_t f = s.frame;
+  using XY = std::array<double, 2>;
+  EXPECT_EQ(world_xy(*e, 10 * f - 1, sq), (XY{0, 0}));  // the box before the pose
+  for (auto st : {InstantState::LeftLimit, InstantState::StepsApplied})
+    EXPECT_EQ(world_xy(*e, 10 * f, sq, st), (XY{1, 0})) << int(st);
+  EXPECT_EQ(world_xy(*e, 10 * f, sq), (XY{1, 0}));
+  EXPECT_EQ(world_xy(*e, 15 * f, sq), (XY{2, 0}));  // the box at 10 never shows
+  // The last frame is inside the travel; at the scene's end its left limit is the
+  // travel's own at p = 1, and the state with the steps applied the box at 30.
+  EXPECT_DOUBLE_EQ(world_xy(*e, 29 * f, sq)[0], 1 + 4 * 0.95);
+  EXPECT_EQ(world_xy(*e, 30 * f, sq, InstantState::LeftLimit), (XY{5, 0}));
+  EXPECT_EQ(world_xy(*e, 30 * f, sq, InstantState::StepsApplied), (XY{5, 0}));
+  // Inside a frame the left limit is the value there.
+  EXPECT_EQ(world_xy(*e, 20 * f + 7, sq, InstantState::LeftLimit), world_xy(*e, 20 * f + 7, sq));
+  // The last frame's snapshot, at 8 steps, moves.
+  EXPECT_GT(root(snapshot_of(*e, 29, 8)).overlay()->steps()->size(), 1u);
+}
+
+TEST(SceneEvaluation, ATravellingNodesChildAndAWorldReadOfItFollowIt) {
+  Package s(10);
+  const auto sq = s.path(s.group(), unit_square());
+  const auto child = s.path(sq, unit_square());
+  s.base(child, P::Translation, constant({0, 1, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = child;
+  r->channel = S::ReadChannel::World;
+  r->component = 12;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({s.b.read(0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(20);
+  auto b = build(s, travel({{sq, 0, {0, 0}, {-1, -1}, {1, 1}}, {sq, 10, {2, 0}, {1, -1}, {3, 1}}},
+                           {{sq, 0, 10, 10, {0, 0}, {2, 0}}}));
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  using XY = std::array<double, 2>;
+  const std::int64_t f = s.frame;
+  EXPECT_EQ(world_xy(*e, 5 * f, child), (XY{1, 1}));
+  EXPECT_EQ(world_xy(*e, 5 * f, reader), (XY{1, 0}));
+  EXPECT_DOUBLE_EQ(world_xy(*e, 5 * f + f / 2, reader)[0], 1.1);
+  EXPECT_EQ(world_xy(*e, 10 * f, reader), (XY{2, 0}));
+}
+
+TEST(SceneEvaluation, MalformedTravelsAreRefused) {
+  auto refused = [](Travel t, std::function<void(S::LayoutTravelT&)> spoil = {}, bool reading_rate = false) {
+    Package s(10);
+    const auto leaf = s.path(0, unit_square());
+    if (t.node == 1) t.node = leaf;
+    const auto reader = s.path(0, unit_square());
+    s.base(reader, P::Translation, constant({1, 0, 0}));
+    auto r = std::make_unique<S::ReadT>();
+    r->node = reader;
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Translation;
+    s.pkg->composition->reads.push_back(std::move(r));
+    if (reading_rate) t.rate = (s.b.param(0) * s.b.read(0)).id;
+    s.t().root = s.frames(20);
+    auto b = build(s, [&](ir::PackageBuild& pb) {
+      travel({}, {t})(pb);
+      if (spoil) spoil(*pb.object().baked->layout_travel.back());
+    });
+    if (!b) return std::string("no build");
+    ir::Diagnostics d;
+    EXPECT_FALSE(SceneEvaluator::create(*b->container, d, {}));
+    return messages(d);
+  };
+  // The validator's checks run first (check_layout, and a baked sink that reads); the
+  // evaluator's own: frames it can place in Flicks.
+  EXPECT_NE(refused({7, 0, 10, 10, {}, {}}).find("node 7 does not exist"), std::string::npos);
+  EXPECT_NE(refused({1, 0, 10, 10, {}, {}}, [](S::LayoutTravelT& t) { t.from.reset(); }).find("from and to"),
+            std::string::npos);
+  EXPECT_NE(refused({1, 0, std::int64_t(1) << 62, 10, {}, {}}).find("Baked.layout_travel[0]: its frames are out of"),
+            std::string::npos);
+  const std::string reads = refused({1, 0, 10, 10, {}, {}}, {}, true);
+  EXPECT_NE(reads.find("baked.layout_travel[0].rate) reads another node"), std::string::npos)
+      << reads;
+}
+
 TEST(SceneEvaluation, RotationTweensFollowTheShortestArcAtUnitLength) {
   // a: identity -> a half turn about Z, linear. b: a quarter turn about X from the
   // negated identity (the same rotation), so the shortest arc is the quarter turn.

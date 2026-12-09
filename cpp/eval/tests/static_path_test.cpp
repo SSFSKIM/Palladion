@@ -4,7 +4,7 @@
 // A generated set: static steps under moving ancestors, live and captured reads,
 // constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
-// poses; every frame of each, at 1, 2 and 8 shutter steps.
+// poses and travels; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -318,6 +318,55 @@ TEST(StaticPath, LayoutPosesChangeAtFrames) {
   });
   ASSERT_TRUE(built);
   same_as_reference("layout", *built);
+}
+
+TEST(StaticPath, TravelsMoveTheirNodesOverTheirFrames) {
+  // A square under a plain group travels at rate p^2 over frames 2 to 10, is taken over
+  // at 6 by a linear travel to the scene's last frame; a child rides on it; one node
+  // reads its world x, another its anchor box. A still sibling holds throughout.
+  Package s;
+  const auto g = s.group();
+  const auto sq = s.path(g, unit_square());
+  const auto child = s.path(sq, unit_square());
+  s.base(child, P::Translation, constant({0, 1.5, 0}));
+  const auto still = s.path(g, unit_square());
+  s.base(still, P::Translation, constant({0, -2, 0}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({read(s, sq, C::World, 12).id, s.b.constant(1).id, s.b.constant(0).id}));
+  const auto boxer = s.path(0, unit_square());
+  s.base(boxer, P::Translation, expr({read(s, child, C::AnchorBox, 3).id, s.b.constant(-1).id, s.b.constant(0).id}));
+  const E p = s.b.param(0);
+  const std::uint32_t squared = (p * p).id;
+  s.t().root = s.frames(14);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    auto& baked = *pb.object().baked;
+    const std::pair<std::int64_t, double> boxes[] = {{0, 0.0}, {10, 2.0}, {14, 3.0}};
+    for (const auto& [f, x] : boxes) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = f;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 1, -1);
+      box->max = std::make_unique<S::Vec2>(x + 1, 1);
+      baked.layout.push_back(std::move(box));
+    }
+    auto travel = [&](std::int64_t start, std::int64_t end, std::int64_t until, double from, double to,
+                      std::uint32_t rate) {
+      auto row = std::make_unique<S::LayoutTravelT>();
+      row->node = sq;
+      row->start = start;
+      row->end = end;
+      row->until = until;
+      row->from = std::make_unique<S::Vec2>(from, 0);
+      row->to = std::make_unique<S::Vec2>(to, 0.5);
+      row->rate = rate;
+      baked.layout_travel.push_back(std::move(row));
+    };
+    travel(2, 10, 6, 0, 2, squared);
+    travel(6, 14, 14, 0.5, 3, kNone);
+  });
+  ASSERT_TRUE(built);
+  same_as_reference("travel", *built);
 }
 
 /// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the

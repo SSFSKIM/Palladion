@@ -619,6 +619,33 @@ bool Preparer::run(std::span<const double> inputs) {
                          std::int32_t(i));
     }
   }
+  if (baked && baked->layout_travel()) {
+    // Sorted by node, then start, and disjoint per node: check_layout's, at validation.
+    const auto* rows = baked->layout_travel();
+    for (std::uint32_t k = 0; k < rows->size(); ++k) {
+      const S::LayoutTravel& row = *rows->Get(k);
+      const std::string what = "Baked.layout_travel[" + std::to_string(k) + "]";
+      if (row.node() >= count) return invalid(what + " names a node out of range");
+      const std::int32_t at = std::int32_t(row.node());
+      if (row.from() == nullptr || row.to() == nullptr) return invalid(what + ": a travel has no from or to", at);
+      if (!(row.start() < row.until() && row.until() <= row.end()) || !e_.grid.frame_in_range(row.start()) ||
+          !e_.grid.frame_in_range(row.end()))
+        return invalid(what + ": its frames are out of order or out of range", at);
+      NodePrep::Travel tr;
+      tr.start = row.start();
+      tr.until = row.until();
+      tr.t_start = e_.grid.frame_start(row.start());
+      tr.t_end = e_.grid.frame_start(row.end());
+      tr.from = {row.from()->x(), row.from()->y()};
+      tr.to = {row.to()->x(), row.to()->y()};
+      if (row.rate() != kNone) {
+        const std::uint32_t rate[1] = {row.rate()};
+        tr.rate = compile(rate, 1, what + " rate", at);
+        if (!tr.rate) return false;  // reads nothing: a baked sink's value does not, yet (validate.cpp)
+      }
+      e_.nodes[row.node()].travels.push_back(std::move(tr));
+    }
+  }
   if (!tracks()) return false;
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
@@ -1176,6 +1203,23 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
   }
 }
 
+std::array<double, 2> NodePrep::Travel::at(std::int64_t t, std::span<const double> inputs) const {
+  double r = double(t - t_start) / double(t_end - t_start);  // integer Flicks first (FD6)
+  if (rate) {
+    const double p[1] = {r};
+    rate->evaluate(Point{FrameGrid::seconds(t), inputs, p, {}}, std::span<double>(&r, 1));
+  }
+  return {from[0] + (to[0] - from[0]) * r, from[1] + (to[1] - from[1]) * r};
+}
+
+const NodePrep::Travel* NodePrep::travel_at(std::int64_t frame) const {
+  auto next = std::upper_bound(travels.begin(), travels.end(), frame,
+                               [](std::int64_t f, const Travel& tr) { return f < tr.start; });
+  if (next == travels.begin()) return nullptr;
+  const Travel& tr = *std::prev(next);
+  return frame < tr.until ? &tr : nullptr;
+}
+
 namespace {
 
 /// Every clip's end value, and the start value of a clip that starts from the current
@@ -1426,15 +1470,26 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
         local[12] = local[12] + g.origin[0];
         local[13] = local[13] + g.origin[1];
       }
-      if (!p.layout.empty()) {
-        // The pose in force (the first before it), as a translation before the
-        // authored transform: T(origin) * local. State 1 at a frame's start is the
-        // left limit there: the previous frame's pose.
-        std::int64_t frame = grid.frame_at(t);
-        if (activation.steps && t == activation.before && grid.frame_start(frame) == t) --frame;
-        auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), frame,
-                                     [](std::int64_t f, const auto& box) { return f < box.first; });
-        const auto& origin = (pose == p.layout.begin() ? pose : std::prev(pose))->second;
+      if (!p.layout.empty() || !p.travels.empty()) {
+        // The travel over the frame, else the pose in force (the first before it), as
+        // a translation before the authored transform: T(origin) * local. State 1 at a
+        // frame's start is the left limit there: the previous frame's travel (its own
+        // limit at t) or pose; at a travel's start with none before it, the travel's
+        // `from`, as in S2 and S3.
+        const std::int64_t frame = grid.frame_at(t);
+        const bool left = activation.steps && t == activation.before && grid.frame_start(frame) == t;
+        const std::int64_t in_force = left ? frame - 1 : frame;
+        const NodePrep::Travel* travel = p.travel_at(in_force);
+        if (travel == nullptr && left)
+          if (const NodePrep::Travel* next = p.travel_at(frame); next && next->start == frame) travel = next;
+        std::array<double, 2> origin{};
+        if (travel) {
+          origin = travel->at(t, inputs);
+        } else if (!p.layout.empty()) {
+          auto pose = std::upper_bound(p.layout.begin(), p.layout.end(), in_force,
+                                       [](std::int64_t f, const auto& box) { return f < box.first; });
+          origin = (pose == p.layout.begin() ? pose : std::prev(pose))->second;
+        }
         local[12] = local[12] + origin[0];
         local[13] = local[13] + origin[1];
       }
