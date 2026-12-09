@@ -1526,8 +1526,14 @@ def parse_overrides(cfg: Config, pairs: list[str]) -> dict[str, str]:
     return out
 
 
+# GitHub's hosted runner runs a role's nodes on itself, not on the role's machine, so the
+# machine's floor is not its own: it keeps the floor it had before roles had machines.
+HOSTED_MIN_FREE_GB = 10
+
+
 def cmd_run(a) -> int:
     cfg = load_config(ROOT)
+    hosted = os.environ.get("GITHUB_ACTIONS") == "true"
     hosts = a.host.split(",") if a.host else list(cfg.hosts)
     for h in hosts:
         if h not in cfg.hosts:
@@ -1586,6 +1592,9 @@ def cmd_run(a) -> int:
     check_run_id(run_id)
     run_dir = run_dir or RUNS_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    if not a.resume:  # the directory is this run's now: no earlier run's pass may be resumed from it
+        for st in run_dir.glob("*/*/status.json"):
+            st.unlink()
     (run_dir / "run-id").write_text(run_id + "\n")
     if not a.run_dir:
         prune_runs(RUNS_ROOT)
@@ -1662,7 +1671,7 @@ def cmd_run(a) -> int:
 
     def work(mkey: str, m: Machine) -> None:
         mine_all = [nodes[k] for k in order if machine_of[k] == mkey and nodes[k].status == "pending"]
-        need = float(m.spec.get("min_free_gb", 0)) if m.ssh else \
+        need = float(m.spec.get("min_free_gb", 0)) if m.ssh else HOSTED_MIN_FREE_GB if hosted else \
             max((float(spec_of(n, mkey).get("min_free_gb", 0)) for n in mine_all), default=0)
         kind, why = "", ""
         reached = time.time() - m.contact_s  # the first node's wait includes bringing the machine up
@@ -1859,6 +1868,12 @@ def cmd_run(a) -> int:
                 h.remove()
 
     lost = {m.name: m.lost for m in machines.values() if m.lost}
+    for n in nodes.values():  # a node that did not pass in this run leaves no pass of an earlier one behind
+        st = node_dir(run_dir, n.host, n.job) / "status.json"
+        if n.status != "pass" and st.is_file():
+            with contextlib.suppress(OSError, ValueError):
+                if json.loads(st.read_text()).get("status") == "pass":
+                    st.unlink()
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "picks": picks, "lost": lost,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
@@ -1876,18 +1891,20 @@ def cmd_run(a) -> int:
     lost_says = "; ".join(f"{m}: {why}" for m, why in lost.items())
     print(f"gate: {len(passed)} passed, {len(failed)} failed, {len(skipped)} skipped"
           f"{f', {len(unfetched)} unfetched' if unfetched else ''}"
-          f"{f', {len(gone)} lost ({lost_says}; run again)' if gone else ''}"
-          f"{f', {len(dropped)} left out by --host ({left_says})' if dropped else ''}; logs in {run_dir}", flush=True)
+          f"{f', {len(gone)} lost ({lost_says}; run again)' if gone else ''}; logs in {run_dir}", flush=True)
     for n in failed + unfetched + gone:
         print(f"gate:   {n.status.upper()} {n.job}@{n.host}: {n.reason}; "
               f"log {node_dir(run_dir, n.host, n.job) / 'log.txt'}")
     if not nodes:
         print("gate: nothing to run for these jobs on these hosts", flush=True)
+    if dropped:  # the last line: what was asked for and never ran
+        print(f"gate: {len(dropped)} left out by --host ({left_says})", flush=True)
     if a.post:
         post_statuses(cfg, nodes, hosts, here, head, lost)
     if failed or [n for n in unfetched if n.cause != "lost"] or (skipped and a.strict):
         return 1
-    return EXIT_LOST if gone else 0
+    # a loss that left a node unrun (its artifacts cut off, or a consumer skipped for it) is run again
+    return EXIT_LOST if gone or [n for n in unfetched + skipped if n.cause == "lost"] else 0
 
 
 EXIT_LOST = 75  # EX_TEMPFAIL: no job failed, a machine stopped answering; the run is run again

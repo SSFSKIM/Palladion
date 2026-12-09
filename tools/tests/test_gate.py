@@ -175,10 +175,46 @@ def test_a_group_narrowed_by_the_host_filter_reports_what_it_left_out(repo, tmp_
     r, status, rd = run(repo, tmp_path, "premerge", "--host", "a")
     assert r.returncode == 0, r.stdout + r.stderr  # a narrowed group is not a failure
     assert status == {("unit", "a"): "pass"}
-    assert ("2 left out by --host (unit from ci/jobs.d/k1.toml on c; examples from ci/jobs.d/k0.toml on b, c)"
-            in r.stdout)
+    assert (r.stdout.splitlines()[-1] ==
+            "gate: 2 left out by --host (unit from ci/jobs.d/k1.toml on c; examples from ci/jobs.d/k0.toml on b, c)")
     left = json.loads((rd / "summary.json").read_text())["left_out"]
     assert {(e["job"], e["entry"]) for e in left} == {("unit", "ci/jobs.d/k1.toml"), ("examples", "ci/jobs.d/k0.toml")}
+
+
+def test_a_group_that_the_host_filter_empties_still_ends_on_what_it_left_out(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    write(repo, "ci/jobs.d/k2.toml", '[[job]]\nname = "late"\nhosts = ["c"]\nrun = "true"\ngroups = ["xb"]\n')
+    r, status, _ = run(repo, tmp_path, "xb", "--host", "a")
+    assert r.returncode == 0 and status == {}, r.stdout + r.stderr
+    assert r.stdout.splitlines()[-1] == "gate: 1 left out by --host (late from ci/jobs.d/k2.toml on c)"
+
+
+def test_the_hosted_runner_keeps_its_own_free_space_floor(repo, tmp_path):
+    write(repo, "ci/hosts.toml", HOSTS.replace("[host.b]", 'machine = "big"\n[machine.big]\nssh = "nowhere"\n'
+                                               'min_free_gb = 1000000\n[host.b]'))
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["a"]\nrun = "true"\n')
+    r, status, _ = run(repo, tmp_path, "build")
+    assert status[("build", "a")] == "fail" and "needs 1e+06" in r.stdout  # here, a's machine's floor
+    env = {"GITHUB_ACTIONS": "true"}
+    rd = tmp_path / "hosted"
+    r = subprocess.run([str(repo / "tools/gate"), "run", "build", "--as", "a", "--no-remote", "--run-dir", str(rd)],
+                       cwd=repo, capture_output=True, text=True,
+                       env={**{k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}, **env,
+                            "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+    assert r.returncode == 0, r.stdout + r.stderr  # on GitHub's runner, the runner's own floor
+
+
+def test_a_later_run_in_the_same_directory_leaves_no_earlier_pass_to_resume(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["a"]\nrun = "true"\n')
+    r, status, rd = run(repo, tmp_path, "build")
+    assert status[("build", "a")] == "pass"
+    write(repo, "ci/hosts.toml", HOSTS.replace("[host.b]", "min_free_gb = 1000000\n[host.b]"))
+    r, status, rd = run(repo, tmp_path, "build")  # fails before it runs: nothing of its own is written
+    assert status[("build", "a")] == "fail"
+    write(repo, "ci/hosts.toml", HOSTS)
+    r, status, rd = run(repo, tmp_path, "build", "--resume")
+    assert status[("build", "a")] == "pass" and "resumed" not in r.stdout, r.stdout
 
 
 def test_timeout_fails_the_job(repo, tmp_path):

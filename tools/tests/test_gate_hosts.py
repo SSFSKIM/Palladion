@@ -493,3 +493,13 @@ def test_a_loss_while_fetching_a_passed_jobs_artifacts_exits_as_a_loss(world, tm
     assert ns[("build", "g")]["status"] == "unfetched", r.stdout + r.stderr
     assert ns[("gpu-test", "g")]["status"] == "lost" and set(s["lost"]) == {"main"}
     assert r.returncode == 75
+
+
+def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
+        """run = 'touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.fetch-down"; echo x > "$PALLADION_ARTIFACTS/machine.txt";"""))
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert [n["status"] for n in s["nodes"]] == ["unfetched"], r.stdout + r.stderr
+    assert r.returncode == 75  # nothing failed, and the run is run again
