@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -264,3 +265,35 @@ def test_the_lock_directory_a_narration_read_does_not_follow_the_working_directo
     with pytest.raises(ValueError, match="has read its lock directory"):
         s.lock_dir = FIXTURE / "riemann.lock" / ".." / ".." / "s4-narration" / "riemann.lock" / ".." / "other.lock"
     assert Path(s.lock_dir) == FIXTURE / "riemann.lock"
+
+
+def _run_script(tmp_path: Path, how: str) -> str:
+    """Builds a Scene in a helper module that a script in another directory imports, runs the
+    script as `how` says, and returns what it prints: the scene's lock directory."""
+    import subprocess
+    import sys
+
+    lib, app = tmp_path / "lib", tmp_path / "app"
+    lib.mkdir()
+    app.mkdir()
+    (lib / "helper.py").write_text("from palladion import Scene\n\ndef make():\n    return Scene(fps=30)\n")
+    (app / "talk.py").write_text("import sys\nsys.path.insert(0, sys.argv[1])\nimport helper\n"
+                                 "s = helper.make()\nprint(s.lock_dir)\n")
+    python = Path(__file__).resolve().parents[2]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(python), os.environ.get("PYTHONPATH", "")])}
+    cmd = {"file": [sys.executable, str(app / "talk.py"), str(lib)],
+           "module": [sys.executable, "-m", "talk", str(lib)]}[how]
+    out = subprocess.run(cmd, cwd=app, env=env, capture_output=True, text=True, check=True)
+    return out.stdout.strip()
+
+
+def test_a_scene_made_in_a_helper_module_takes_the_running_scripts_lock_directory(tmp_path):
+    """The runner and the materializer name the lock directory after the script Python was
+    started on; a scene built in a module it imports reads the same one."""
+    assert Path(_run_script(tmp_path, "file")).resolve() == (tmp_path / "app" / "talk.lock").resolve()
+
+
+def test_a_scene_made_under_a_module_start_takes_the_constructing_files_lock_directory(tmp_path):
+    """Started as a module (`python -m`, as pytest is), there is no running script to name: the
+    file that built the scene names it, as before."""
+    assert Path(_run_script(tmp_path, "module")).resolve() == (tmp_path / "lib" / "helper.lock").resolve()

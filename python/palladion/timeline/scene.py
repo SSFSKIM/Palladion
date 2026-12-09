@@ -19,6 +19,7 @@ family, where Manim dissolves a group.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import weakref
 from fractions import Fraction
@@ -43,6 +44,18 @@ _made: list = []
 def scenes() -> list:
     """The live scenes this process made, in the order they were made (not exported)."""
     return [s for s in (r() for r in _made) if s is not None]
+
+
+
+def _script() -> str | None:
+    """The script Python was started on (`python scene.py`), which the runner and the
+    materializer name the lock directory after; None for any other start (`python -m`, as
+    pytest is, `-c`, an interactive session), where the file that builds the scene names it."""
+    main = sys.modules.get("__main__")
+    file = getattr(main, "__file__", None)
+    if main is None or getattr(main, "__spec__", None) is not None or not file or not os.path.isfile(file):
+        return None
+    return file
 
 
 class Scene:
@@ -73,9 +86,10 @@ class Scene:
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
-        file, _ = call_site()
+        file = _script() or call_site()[0]
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
-        # beside the scene's script); set it before `narrate` to read another.
+        # beside the scene's script, the one the runner and the materializer name); set it
+        # before `narrate` to read another.
         self._lock_read = False
         self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
         self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from

@@ -2,8 +2,8 @@
 
 `scene.narrate(asset_id, text, **spec)` declares the speech request
 (`palladion.requests/1`: kind `speech`, spec `{"text": text, **spec}`) and returns a
-`Narration`. The scene's lock directory (`<script>.lock/` beside the file that made
-the scene, `scene.lock_dir`) is read through `palladion_materializer.formats`: when it
+`Narration`. The scene's lock directory (`<script>.lock/` beside the script Python was
+started on, else beside the file that made the scene; `scene.lock_dir`) is read through `palladion_materializer.formats`: when it
 binds the request, the narration is a leaf of the timeline that plays the audio (the
 package's narration clip), and `.cue(word_or_phrase)` is a word's time in it, read only from timestamps
 whose trust is `cue`. When it does not, the scene lists the request as unbound and
