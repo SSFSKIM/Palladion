@@ -369,6 +369,20 @@ class Mobject(Placement, StyleMixin):
         """An owner's members' nodes are its node's children: they come with it."""
         return False
 
+    def _placed_members(self) -> list:
+        """What settlement places under this handle (`membership`), apart from the
+        author's list (`submobjects`, indexing, `len`, iteration and `remove` name the
+        members). A container that lays a compound collection out as one item lists in
+        its place a grouping owner over it (V8), and keeps two rules: a handle listed here
+        and not among the members records this one among its `_parents` (as
+        `membership.link` does), so a change of its members settles this one; and when a
+        collection leaves the members, its grouping owner is released: emptied
+        (`remove(collection)`), since an owner's node keeps its members' nodes while it
+        holds them, so the collection's nodes are free to go elsewhere. The kernel cannot
+        do this for it: only the container knows which owner stood for the collection.
+        The members by default."""
+        return self._submobjects
+
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
@@ -436,6 +450,13 @@ class Mobject(Placement, StyleMixin):
             self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
+    def _copy_companions(self) -> list:
+        """Handles outside its family that a copy of it copies with it through its
+        attributes (a glyph's typeset, V6). A copy places them where they are drawn, as it
+        places the family, so the copy sits where the original is: a subclass whose
+        attributes reach such a handle names it here."""
+        return []
+
     def _copied(self) -> None:
         """Called on a copy once its attributes are copied (not on an unpickled handle,
         which is the same object): a subclass resets what a copy must not keep, as a node's
