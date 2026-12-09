@@ -97,6 +97,40 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
   EXPECT_EQ(fresh->view().baked()->layout()->size(), 1u);
 }
 
+TEST(BuildStages, AFinishedPackageHoldsOnlyTheResourcesItRefersTo) {
+  // A node names resource 0 of the wire. Resources nothing refers to (another of the
+  // wire's, an added one, an added copy of the named one) leave no trace: the file is
+  // the one built without them.
+  auto pkg = test::minimal_package();
+  auto n = test::node(-1, "Path");
+  S::PathResourceT data;
+  data.data = std::make_unique<S::ResourceRef>(0);
+  S::Path2DT path;
+  path.source.Set(std::move(data));
+  n->kind.Set(std::move(path));
+  pkg->composition->nodes.push_back(std::move(n));
+  const std::vector<std::uint8_t> named{1, 2, 3, 4}, other{5, 6, 7, 8};
+  auto finished = [&](bool extra) {
+    const auto w = test::wire(*pkg, extra ? std::vector<std::vector<std::uint8_t>>{named, other} : std::vector<std::vector<std::uint8_t>>{named});
+    Diagnostics d;
+    auto build = PackageBuild::from_wire(w, d);
+    EXPECT_TRUE(build) << (d.items().empty() ? "" : d.items()[0].message);
+    if (extra) {
+      build->add_resource({9, 9});
+      build->add_resource(named);
+    }
+    auto out = build->finish(d);
+    EXPECT_TRUE(out);
+    return out ? out->file : std::vector<std::uint8_t>{};
+  };
+  const std::vector<std::uint8_t> lean = finished(false);
+  EXPECT_EQ(finished(true), lean);
+  Diagnostics d;
+  auto c = parse_container(lean, Verify::Full, d);
+  ASSERT_TRUE(c);
+  EXPECT_EQ(c->package()->resources()->size(), 1u);
+}
+
 TEST(BuildStages, TheEntityTableNamesEveryNode) {
   auto pkg = test::minimal_package();
   pkg->composition->nodes.push_back(test::node(-1, "Scene", {}, 3));
