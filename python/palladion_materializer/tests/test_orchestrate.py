@@ -60,6 +60,16 @@ def test_the_run_ends_with_the_remote_holding_every_blob_the_lock_names(tmp_path
         assert log.ok and [s["step"] for s in log.steps] == ["build", "done"]
 
 
+def test_a_lock_that_cannot_be_read_for_the_push_stops_the_run(tmp_path, monkeypatch):
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        def unreadable(lock_dir):
+            raise PermissionError(13, "Permission denied", str(lock_dir))
+        monkeypatch.setattr(m, "lock_push", unreadable)
+        log = run(FakeBuilder(lambda bound: ([speech()], True), lock), m, lock)
+        assert not log.ok and log.steps[-1]["step"] == "stop" and "Permission denied" in log.stopped
+
+
 def test_an_utterance_that_changes_once_bound_is_drift_and_nothing_is_spent_on_it(tmp_path):
     lock = tmp_path / "riemann.lock"
 

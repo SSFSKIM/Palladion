@@ -210,7 +210,7 @@ def run(
         except MaterializerError as e:  # LOCK_BLOB_MISSING: a blob in neither the store nor the remote
             log.code = e.code
             return log.stop(f"{e.code}: {e.message}", list(e.ids))
-        except RemoteError as e:
+        except (RemoteError, OSError) as e:  # the remote, or a lock entry that cannot be read
             return log.stop(f"the lock's blobs did not all reach the remote: {e}")
         log.step("push", ids=pushed)
     log.step("done", package=log.package)

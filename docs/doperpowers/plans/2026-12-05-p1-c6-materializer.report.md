@@ -116,7 +116,6 @@ Review (whole branch, `high`, base `fa2dbe3`).
   - adoption reported as paid;
   - the engine test's index assertion.
 - **Dismissed:**
-  - `LOCK_KIND_MISMATCH`, built on `c6/tex-entry`;
   - submission identity by sent draft bytes, ruled in M2;
   - `reject` across checkouts: a candidate is selected by its typed hash and belongs to no checkout.
 - **Round 2 (on `8051d68`): two P1, six P2. Fixed in `cbced03`:**
@@ -138,6 +137,22 @@ Review (whole branch, `high`, base `fa2dbe3`).
 
 Owner scan: one hit in `examples/circle_area/scene.py`, judged generic by the design session and recorded in `judged.txt`.
 
-Final head checks. The local suite at `9a8d6f1` under `tools/env` gives 495 passed, 1 skipped, 12 deselected (the engine tests included). Gate run `20261209-075145-c6-8163cf9-93874` at `8163cf9` (mac only, since the L4 is reserved for C3's timed block): `materializer@mac` and `build@mac` passed, and `materializer-engine@mac` was queued for the mini's one gate slot when this report was written. Not pushed yet: the owner-scan hit below waits for a ruling.
+Final head checks. The local suite at `9a8d6f1` under `tools/env` gives 495 passed, 1 skipped, 12 deselected (the engine tests included). Gate run `20261209-075145-c6-8163cf9-93874` at `8163cf9` (mac only, since the L4 is reserved for C3's timed block): `materializer@mac` and `build@mac` passed, and `materializer-engine@mac` was queued for the mini's one gate slot when this report was written. (`8163cf9` was rewritten later; see below. Its code is unchanged.)
 
 Machines: the mini and the L4 each have this worktree synced at `~/c1/c6/`, with the release build from the gate's `build` job; nothing is running. Locally, the release build is in `build/release/` of the worktree.
+
+### After the review: #121, `main`, and `run` pushing the lock
+
+- **Merges.** `7a4d893a` merges `origin/c6/tex-entry` (PR #121, `161cd28b`). `82db5e04` merges `origin/main` (`e2e85984`). Folded where both sides touched the same code:
+  - conditioning's `_bound_blob(asset, lock, kind)` from #121 now gets the kind of each shown clip, because the shown-clip check passes `(id, kind)` pairs;
+  - `lock_push` and the widened `lock_verify`;
+  - `_check_requests`/`_check_acyclic`: `validate_requests` refuses a ring with `CONDITIONING_CYCLE`, and the ring case is in its parity test;
+  - code order: `CONDITIONING_CYCLE` comes after `CONDITIONING_UNSUPPORTED`, and `LOCK_KIND_MISMATCH` after `LOCK_INVALID`;
+  - the schemas were regenerated, with no diff;
+  - #121's `Plate.size` and its `REJECTED` carrying `LOCK_KIND_MISMATCH` are kept as they came. `LOCK_KIND_MISMATCH`, which round 1 dismissed because it was being built on `c6/tex-entry`, is now in the branch.
+- **A bug from the fold, fixed in `17d46af3`.** The per-id kind map was named `kinds`, which shadowed `materialize`'s kinds filter, so every filtered call raised. The full suite caught it, and the map is now `kind_of`.
+- **`run` pushes the lock (`17d46af3`).** After the package is closed and generation is done, `run` calls `lock_push` if a remote is configured and a lock directory exists. Having no remote, or no lock, is not an error. If the push fails, the run stops with `LOCK_BLOB_MISSING` or the remote's error, and `ok` is false. So `ok` now also means a clone with the same remote can build from the lock. A rerun pushes again; the puts are create-only, so this costs one existence check per blob. The new test, `test_the_run_ends_with_the_remote_holding_every_blob_the_lock_names`, checks that the remote holds the blob and the alignment, and that a run with no remote succeeds without a push step.
+- **Focused review (`medium`) of the merges and the `run` change.** The fold had no remaining defect, and the review found two P2 findings.
+  - Fixed: reading the lock for the push could raise a raw `OSError`, which the run did not catch. The CLI then exited with a traceback and left the previous run's `materialize.json` in place. Such an error now stops the run, and a test covers it.
+  - Logged to issue #2: `lock_push`, from #121, counts a blob the local store lacks as published once the remote has an object at its key. It does not check that object's size and hash. The keys are create-only and are written only after a hash check, and verifying them would mean downloading every blob that is only on the remote, on every run.
+- **History rewrite: the one exception to "never rebase".** By the coordinator's standing rule, repository text never says what an owner-scan match is. The report's scan passage, added in `8163cf96`, did say so, so every commit from `8163cf96` to the head was recreated with only that passage replaced: `8163cf96`, `9a8d6f17`, `b4d63ec1`, both merges and `fb20a65c` became `1e6c4e0d`, `01277bbb`, `78294f2d`, `7a4d893a`, `82db5e04` and `17d46af3`. Their trees differ from the originals only in that line. None of the old commits was pushed. The pushed tip `15cd8e21` comes before the rewrite, so the push is a fast-forward.
