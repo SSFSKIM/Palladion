@@ -374,3 +374,50 @@ def test_a_conflicting_registration_of_a_code_is_refused():
     with _case(other):
         assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"] is other
     assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"] is held
+
+
+_ALIAS = """
+import importlib.util, sys
+
+import palladion.narration.narration as real
+from palladion.mobject import guards
+
+spec = importlib.util.spec_from_file_location("palladion.narration.second_copy", real.__file__)
+copy = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = copy
+spec.loader.exec_module(copy)
+assert guards.CASES["UNMATERIALIZED_SPEECH_DURATION"] is real.SPEECH_DURATION
+assert copy.SPEECH_DURATION is real.SPEECH_DURATION
+print("ok")
+"""
+
+_IN_MEMORY = """
+import types
+
+from palladion.mobject import guards
+
+source = ("from palladion.mobject import guards\\n"
+          "guards.register(guards.Case('UNFINISHED_LAYOUT_READ', lambda c: False, 'is {name}', 'form'))\\n")
+first, second = types.ModuleType("first_in_memory"), types.ModuleType("second_in_memory")
+exec(source.format(name="first"), first.__dict__)
+try:
+    exec(source.format(name="second"), second.__dict__)
+except ValueError as e:
+    assert "first_in_memory" in str(e) and "second_in_memory" in str(e), e
+    assert guards.CASES["UNFINISHED_LAYOUT_READ"].reads == "is first"
+    print("ok")
+"""
+
+
+@pytest.mark.parametrize("script", [_ALIAS, _IN_MEMORY], ids=["another name in the SDK's package for its file",
+                                                               "two modules with no source file"])
+def test_a_registering_module_is_known_by_its_file_and_canonical_name(script):
+    """The SDK's copy of a file is the one under the name its path gives in the package
+    (not any name under `palladion.`); a module with no source file is known by its name,
+    so two such modules are two modules, and the second's case is refused."""
+    import subprocess
+    import sys
+
+    root = str(Path(__file__).resolve().parents[4])
+    run = subprocess.run([sys.executable, "-c", script], cwd=root, capture_output=True, text=True)
+    assert run.returncode == 0 and run.stdout.strip() == "ok", run.stderr + run.stdout
