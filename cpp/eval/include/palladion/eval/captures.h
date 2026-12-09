@@ -96,7 +96,8 @@ struct ClipIndex {
     /// step of it (the clips' `equal_step`: equal steps are one write).
     std::int32_t tie = -1;
   };
-  /// `tie` is looked for only when `find_tie` is set (a frame's value needs none).
+  /// `tie` is looked for only when `find_tie` is set (a frame's value needs none)
+  /// and no clip is active.
   template <class Clips, class LeftOut>
   Selection select(const Clips& clips, std::int64_t t, LeftOut&& left_out, bool find_tie = true) const {
     Selection out;
@@ -113,7 +114,7 @@ struct ClipIndex {
       if (left_out(k)) continue;
       if (out.held < 0) {
         out.held = std::int32_t(k);
-        if (!find_tie) break;
+        if (!find_tie || out.active >= 0) break;  // a tie matters only to a hold
         continue;
       }
       const auto& h = clips[std::size_t(out.held)];

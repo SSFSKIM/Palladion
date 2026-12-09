@@ -19,7 +19,9 @@
 #pragma once
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "palladion/ir/schema.h"
@@ -31,9 +33,12 @@ class EqualSteps {
   explicit EqualSteps(const schema::Composition& composition) : expr_(composition.expr()) {}
   /// Whether `a` and `b`, absolute clips of one track, write the same value.
   bool operator()(const schema::Clip& a, const schema::Clip& b) const;
+  /// What decides the value a clip writes, as bytes: equal keys are equal values.
+  /// Nothing for a clip that is equal to none.
+  std::optional<std::string> key(const schema::Clip& clip) const;
 
  private:
-  bool same(schema::Value ta, const void* a, schema::Value tb, const void* b) const;
+  bool value_key(schema::Value type, const void* value, std::string& out) const;
   bool read_free(std::uint32_t node) const;
 
   const schema::ExprGraph* expr_;
