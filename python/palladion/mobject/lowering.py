@@ -188,13 +188,6 @@ def _not_turned(n) -> bool:
     return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
 
 
-def _in_layouts(node) -> bool:
-    """Whether every node from `node`'s parent up to the scene's root, or up to the top of
-    a chain the timeline introduces later, is the node of a registered layout container
-    (a core parent no owner stands for is not one)."""
-    return all(isinstance(getattr(n, _owner_attr(), None), _layout_owner()) for n in _chain(node))
-
-
 def _chain(node) -> list:
     """The nodes above `node` below the scene's root (all of them when the top is not on
     the scene yet)."""

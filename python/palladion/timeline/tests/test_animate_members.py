@@ -230,6 +230,16 @@ def test_a_member_under_axes(edit) -> None:
     agrees(r, [tip], manim)
 
 
+def test_a_whole_turn_of_a_member_is_about_its_point() -> None:
+    """A turn by a whole circle has no fixed point: it is about the turn's own point,
+    taken into the member's frame."""
+    eq = _posed(MathTex("x", "y"), "moved, scaled and turned")
+    (g,) = eq[1].submobjects
+    q = np.array([1.0, 2.0, 0.0])
+    r = run([eq], [eq, g], eq[1].animate(rate_func=linear).rotate(2 * math.pi, about_point=q))
+    agrees(r, [g], lambda S, p, c: q + (S - q) @ _rz(p * 2 * math.pi).T)
+
+
 @pytest.mark.parametrize("pose", ["as made", "moved, scaled and turned"])
 def test_a_chain_reads_a_members_box_as_its_scale_left_it(pose) -> None:
     """Every edit of a member's chain is recorded in the scene's coordinates, so a read

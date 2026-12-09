@@ -649,8 +649,8 @@ class Compiler(PresenceMixin):
                 "the owner")
 
         for nid, turns in self.turners.items():
-            node = turns and self.touched[nid][0]
-            for owner in _chain(node) if turns else ():
+            node = self.touched[nid][0]
+            for owner in _chain(node):
                 for _, s in self.stretchers.get(id(owner), ()):
                     for t in turns:
                         if not self._before(t, s):
