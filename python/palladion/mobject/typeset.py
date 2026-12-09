@@ -254,7 +254,7 @@ class Typeset(VectorFamily, Mobject):
         M = frame_of(self).M
         A = scene_linear(self)  # the owners above scale it too, on screen
         C = M if A is None else A @ M
-        if not self._submobjects and C[1, 0] == 0:
+        if not self._submobjects and abs(C[1, 0]) <= 1e-12 * float(np.max(np.abs(C[:, :2]))):  # as `_refuse_turned`
             return self._font_size * abs(float(C[1, 1]))
         x0, y0, x1, y1 = self.ink_box()
         if y1 == y0:
@@ -275,6 +275,8 @@ class Typeset(VectorFamily, Mobject):
     # Manim's glyphs are the typeset mobject's members, so a member put at the back is
     # drawn beneath them; here the glyphs are one node, drawn before every member.
     def add_to_back(self, *mobjects):
+        if not mobjects:  # Manim's: adding none changes nothing
+            return self
         raise NotImplementedError(
             f"{type(self).__name__} {self.node.source!r}.add_to_back: its glyphs are one node until V2's glyph nodes, "
             "drawn before its members, so a member at the back would be drawn over them: group them instead, "

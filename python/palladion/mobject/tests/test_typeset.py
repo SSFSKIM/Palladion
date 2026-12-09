@@ -385,3 +385,20 @@ def test_a_layout_item_whose_translation_is_tweened_after_a_size_read_is_handed_
 
     with using_measure_provider(RecordedBoxes(default=(0.0, -0.75, 3.0, 0.75))):
         assert base(read=True) == base(read=False) == (0.0, 0.0, 0.0)
+
+
+def test_a_half_turned_labels_font_size_needs_no_provider() -> None:
+    # A half turn keeps the height: sin(pi) is not exactly 0, and is read as 0 at the
+    # scale of the transform, as the turned-box check reads it.
+    previous = set_measure_provider(None)
+    try:
+        t = Text("A", font_size=48)
+        t.node.angle = PI
+        assert t.font_size == pytest.approx(48)
+    finally:
+        set_measure_provider(previous)
+
+
+def test_adding_no_member_at_the_back_of_typeset_is_manims_no_op() -> None:
+    t = Text("A")
+    assert t.add_to_back() is t and t.submobjects == []
