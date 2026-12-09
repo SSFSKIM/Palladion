@@ -6,7 +6,8 @@ pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
           src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
-          src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/expr_path.cpp
+          src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
+          src/expr_path.cpp
           src/static_path.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
@@ -21,7 +22,7 @@ pld_test(pld_eval_test
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), on packages built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
-  tests/sampled_scene_test.cpp tests/static_path_test.cpp DEPS pld_ir_build)
+  tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp

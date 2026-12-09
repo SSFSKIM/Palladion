@@ -1497,7 +1497,8 @@ TEST(Morph, ASpringTargetThatReadsAMorphsBoxIsRefusedBeforeAnyBake) {
   f.s.spring(n, P::Translation, f.iv,
              expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}), 120, 22);
   ir::Diagnostics d;
-  auto pb = ir::PackageBuild::from_wire(f.s.wire(), d);
+  const auto wire = f.s.wire();  // the build reads its resources in place (build.h)
+  auto pb = ir::PackageBuild::from_wire(wire, d);
   ASSERT_TRUE(pb) << messages(d);
   EXPECT_FALSE(ir::validate_stage(*pb, d));
   EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);

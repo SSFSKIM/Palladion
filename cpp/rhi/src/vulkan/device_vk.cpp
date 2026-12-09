@@ -49,6 +49,16 @@
 namespace palladion::rhi::detail {
 namespace {
 
+// A refusal of a size the device cannot back (createTexture, createBuffer): running out of memory. Any other result
+// there aborts, as VK_CHECK does.
+bool outOfMemory(VkResult r) {
+    return r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY || r == VK_ERROR_MEMORY_MAP_FAILED;
+}
+[[noreturn]] void vkAbort(const char* what, VkResult r) {
+    std::fprintf(stderr, "[rhi][vulkan] %s failed: %d\n", what, int(r));
+    std::abort();
+}
+
 #define VK_CHECK(x)                                                                                  \
     do {                                                                                             \
         VkResult r_ = (x);                                                                           \
@@ -295,6 +305,8 @@ struct VkEnc final : CommandEncoder {
     VkNative np;
     PassRules rules;
     std::vector<Use> uses;
+    std::vector<Buffer*> readbackWrites;  // detail::noteReadbackWrites
+    std::vector<Buffer*> readbackWholes;  // of those, the ones a copy or clear wrote all of (noteReadbackWrite)
     Derived derived;
     std::vector<QueueWait> waits;   // on the other queue's batches
     SyncLocal hostWrites;           // the producers of host-readable buffers' contents (several resources)
@@ -340,7 +352,7 @@ void setName(VkDevice dev, PFN_vkSetDebugUtilsObjectNameEXT fn, VkObjectType typ
     fn(dev, &ni);
 }
 
-class VkDev final : public Device {
+class VkDev final : public DeviceBase {
 public:
     Errors errors;
     Caps caps_;
@@ -387,6 +399,14 @@ public:
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice dev = VK_NULL_HANDLE;
     VkPhysicalDeviceMemoryProperties memProps{};
+    VkDeviceSize maxAllocation = 0;  // maxMemoryAllocationSize
+    VkDeviceSize maxBuffer = 0;      // maxBufferSize
+    VkDeviceSize largestHeap = 0;
+    // An allocation of `size` from memory type `type` that the device can never make: past its heap or the largest
+    // allocation (asking for it would only draw validation's warning before the same failure).
+    bool beyondMemory(VkDeviceSize size, uint32_t type) const {
+        return size > maxAllocation || size > memProps.memoryHeaps[memProps.memoryTypes[type].heapIndex].size;
+    }
     VkQueryPool queryPool = VK_NULL_HANDLE;
     double tsPeriodNs = 1.0;
     // Shared pools with their live sets: an allocation tries the newest first, then the others (freed sets leave room);
@@ -424,7 +444,7 @@ public:
     bool hasCopy = false;
 
     // Serials. `outstanding` holds each queue's submitted serials that have not been seen complete (any thread).
-    std::mutex serialMutex;
+    mutable std::mutex serialMutex;
     std::deque<SubmitSerial> outstanding[kQueues];
     SubmitSerial lastSerial = 0;                // guarded by serialMutex once submitted
     std::atomic<SubmitSerial> completedSerial{0};  // every submission up to it has completed
@@ -517,7 +537,7 @@ public:
     // notifyCompleted
     std::mutex notifyMutex;
     std::condition_variable notifyCv;
-    std::multimap<SubmitSerial, std::function<void()>> callbacks;
+    std::multimap<SubmitSerial, std::function<void(SubmitOutcome)>> callbacks;
     bool stopping = false;
     std::thread notifier;
 
@@ -604,6 +624,9 @@ public:
             vkDestroyBuffer(d, buf, nullptr);
             vkFreeMemory(d, mem, nullptr);
         });
+        if (open) std::erase(open->readbackWrites, b), std::erase(open->readbackWholes, b);
+        std::erase(uploadReadbacks, b);
+        std::erase(uploadWholes, b);
         delete x;
     }
     void destroy(Sampler* s) override {
@@ -687,13 +710,20 @@ public:
     bool mainCompleted(SubmitSerial s) {
         if (s <= completedSerial.load()) return true;
         uint64_t v = 0;
-        return counter(0, v) == VK_SUCCESS && s <= v;
+        counterValue(0, v);
+        return s <= v;
+    }
+    // A queue's timeline value, read through counter (so the trace sees it); a lost device aborts, naming the queue,
+    // as the blocking wait does (waitFor).
+    void counterValue(uint32_t q, uint64_t& v) {
+        if (const VkResult r = counter(q, v); r != VK_SUCCESS)
+            vkAbort(q ? "vkGetSemaphoreCounterValue (copy queue)" : "vkGetSemaphoreCounterValue (main queue)", r);
     }
     // The serial through which every submission has completed.
     SubmitSerial refreshCompleted() {
         uint64_t v[kQueues] = {};
         for (uint32_t q = 0; q < kQueues; ++q)
-            if (queues[q].timeline) counter(q, v[q]);
+            if (queues[q].timeline) counterValue(q, v[q]);
         std::lock_guard lock(serialMutex);
         SubmitSerial through = lastSerial;
         for (uint32_t q = 0; q < kQueues; ++q) {
@@ -736,15 +766,91 @@ public:
         wi.pSemaphores = sems;
         wi.pValues = vals;
         const VkResult r = vkWaitSemaphores(dev, &wi, timeoutNs);
-        if (r != VK_SUCCESS && r != VK_TIMEOUT) VK_CHECK(r);
+        if (r != VK_SUCCESS && r != VK_TIMEOUT) {
+            // Name the submission (a lost device's first incomplete one is the likely cause): what each queue
+            // completed, as far as the driver still reports it.
+            std::string what = "vkWaitSemaphores, waiting for submission " + std::to_string(s);
+            for (uint32_t q = 0; q < kQueues; ++q) {
+                uint64_t done = 0;
+                if (queues[q].timeline && vkGetSemaphoreCounterValue(dev, queues[q].timeline, &done) == VK_SUCCESS)
+                    what += std::string(q ? ", copy" : ", main") + " queue completed through " + std::to_string(done);
+            }
+            vkAbort(what.c_str(), r);
+        }
         return r == VK_SUCCESS;
     }
-    void wait(SubmitSerial s) override {
+    // The stall clock (kStallBound, rhi.h: Device::wait), observed by every wait: with work outstanding and the
+    // timelines not moved for kStallBound, the process aborts, naming the oldest outstanding serial. The driver's
+    // device-lost report usually ends a hang first; this is the backstop (StallClock: what counts as observed).
+    std::mutex stallMutex;
+    StallClock stall;
+    void noteProgress(SubmitSerial done) {
+        const SubmitSerial last = lastSubmitted();
+        const auto now = std::chrono::steady_clock::now();
+        std::lock_guard lock(stallMutex);
+        if (stall.observe(done, done < last, now)) {
+            // The queue whose oldest outstanding submission is the oldest of all.
+            uint32_t queue = 0;
+            SubmitSerial oldest = done + 1;
+            {
+                std::lock_guard serials(serialMutex);
+                SubmitSerial best = ~SubmitSerial(0);
+                for (uint32_t q = 0; q < kQueues; ++q)
+                    if (!outstanding[q].empty() && outstanding[q].front() < best) {
+                        best = outstanding[q].front();
+                        queue = q;
+                    }
+                if (best != ~SubmitSerial(0)) oldest = best;
+            }
+            stallAbort("[rhi][vulkan] watchdog: submission %llu on the %s queue is outstanding with no progress "
+                       "observed for %.1f s (completed through %llu, last submitted %llu; bound %lld s): aborting "
+                       "(crash-only)\n",
+                       (unsigned long long)oldest, queue ? "copy" : "main",
+                       std::chrono::duration<double>(stall.stalled()).count(), (unsigned long long)done,
+                       (unsigned long long)last, (long long)kStallBound.count());
+        }
+    }
+    void settle(SubmitSerial s) override {
         if (completed(s)) return;
-        waitFor(s, UINT64_MAX);
+        while (!waitFor(s, 1'000'000'000)) noteProgress(refreshCompleted());  // a second at a time
         completed(s);
     }
-    void notifyCompleted(SubmitSerial s, std::function<void()> fn) override {
+    // Core Vulkan reports no error for one submission: a fault loses the device, and the wait that sees it aborts
+    // (waitFor), as does a submission the queue refuses (VK_CHECK on vkQueueSubmit2). So the failures here are the
+    // test hook's only (C1 K2.g).
+    std::mutex failedMutex;
+    std::map<SubmitSerial, std::string> failed;
+    std::optional<std::string> failure(SubmitSerial s) override {
+        std::lock_guard lock(failedMutex);
+        const auto f = failed.find(s);
+        return f == failed.end() ? std::nullopt : std::optional<std::string>(f->second);
+    }
+    void injectFailure(SubmitSerial s) override {
+        const std::string message = "submission " + std::to_string(s) + ": injected failure";
+        errors.report("vulkan: %s", message.c_str());
+        std::lock_guard lock(failedMutex);
+        failed.emplace(s, "vulkan: " + message);
+    }
+    Errors& errorSink() override { return errors; }
+    bool failedBetween(SubmitSerial after, SubmitSerial through) override {
+        if (through <= after) return false;
+        settle(through);
+        std::lock_guard lock(failedMutex);
+        const auto f = failed.upper_bound(after);
+        return f != failed.end() && f->first <= through;
+    }
+    SubmitSerial lastSubmitted() const override {
+        std::lock_guard lock(serialMutex);
+        return lastSerial;
+    }
+    void loseCompletionSignal(SubmitSerial) override {
+        errors.report("testing::loseCompletionSignal: Vulkan's completion is the device's timeline (a fault loses the "
+                      "device, which aborts)");
+    }
+    void dropFeedback(SubmitSerial) override { errors.report("testing::dropFeedback: Vulkan has no commit feedback"); }
+    std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
+    std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
+    void notifyCompleted(SubmitSerial s, std::function<void(SubmitOutcome)> fn) override {
         {
             std::lock_guard lock(notifyMutex);
             callbacks.emplace(s, std::move(fn));
@@ -760,14 +866,17 @@ public:
             errors.report("mapRead: buffer '%s' was not created with readback usage", b ? b->desc.label : "(null)");
             return nullptr;
         }
+        if (refuseRead(x->sync, b->desc.label)) return nullptr;
         return x->mapped;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
+        std::fill(out.begin(), out.end(), 0);  // until read (rhi.h)
         if (!caps_.timestamps) return false;
         if (!completed(s)) {
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
             return false;
         }
+        if (refuseTimestamps(s)) return false;
         collect();
         if (!timestamps.read(s, out)) {
             errors.report("readTimestamps: submission %llu has no %zu timestamps (or they expired)",
@@ -791,6 +900,29 @@ Errors& VkEnc::errors() { return dev->errors; }
 // ---------------------------------------------------------------------------------------------------------------------
 // Device creation
 // ---------------------------------------------------------------------------------------------------------------------
+
+// An instance without layers, created by the process's first device and never destroyed, so the loader keeps the
+// drivers loaded between devices (rhi.h, createDevice: reloading NVIDIA's costs static TLS glibc never returns). A
+// deliberate leak, held here so leak checkers see it reachable.
+VkInstance gDriverPin = VK_NULL_HANDLE;
+
+void pinDrivers(VkInstanceCreateFlags flags, const std::vector<const char*>& portability) {
+    static std::mutex m;  // serialises creation; a failed one is tried again by the next device
+    std::lock_guard lock(m);
+    if (gDriverPin) return;
+    {
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.pApplicationName = "palladion";
+        app.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ici.flags = flags;
+        ici.pApplicationInfo = &app;
+        ici.enabledExtensionCount = uint32_t(portability.size());
+        ici.ppEnabledExtensionNames = portability.data();
+        VkInstance pin = VK_NULL_HANDLE;
+        if (vkCreateInstance(&ici, nullptr, &pin) == VK_SUCCESS) gDriverPin = pin;
+    }
+}
 
 bool VkDev::init(const DeviceOptions& opt) {
     errors.sink = opt.onError;
@@ -826,10 +958,13 @@ bool VkDev::init(const DeviceOptions& opt) {
     const bool debugUtils = hasInstanceExt(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     if (debugUtils) iext.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     VkInstanceCreateFlags iflags = 0;
+    std::vector<const char*> portability;
     if (hasInstanceExt(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)) {
         iext.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
+        portability.push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME);
         iflags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
     }
+    pinDrivers(iflags, portability);
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "palladion";
     app.apiVersion = VK_API_VERSION_1_3;
@@ -913,11 +1048,18 @@ bool VkDev::init(const DeviceOptions& opt) {
     }
     phys = devices[size_t(best)];
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+    VkPhysicalDeviceMaintenance3Properties m3{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+    VkPhysicalDeviceMaintenance4Properties m4{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_4_PROPERTIES};
+    driver.pNext = &m3;
+    m3.pNext = &m4;
     VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     props2.pNext = &driver;
     vkGetPhysicalDeviceProperties2(phys, &props2);
+    maxAllocation = m3.maxMemoryAllocationSize;
+    maxBuffer = m4.maxBufferSize;
     const VkPhysicalDeviceProperties& props = props2.properties;
     vkGetPhysicalDeviceMemoryProperties(phys, &memProps);
+    for (uint32_t i = 0; i < memProps.memoryHeapCount; ++i) largestHeap = std::max(largestHeap, memProps.memoryHeaps[i].size);
     tsPeriodNs = props.limits.timestampPeriod;
 
     vkEnumerateDeviceExtensionProperties(phys, nullptr, &n, nullptr);
@@ -1104,6 +1246,8 @@ bool VkDev::init(const DeviceOptions& opt) {
     // that takes 100 ms on Metal on the same GPU): published as no timestamps rather than as GPU durations.
     caps_.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 &&
                        driver.driverID != VK_DRIVER_ID_MESA_KOSMICKRISP;
+    caps_.maxTimestampsPerSubmission = kQueries;  // no lower limit than the in-flight bound
+    caps_.maxTimestampsInFlight = kQueries;
     if (caps_.timestamps) {
         VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
@@ -1114,6 +1258,7 @@ bool VkDev::init(const DeviceOptions& opt) {
 
     caps_.backend = Backend::Vulkan;
     caps_.adapter = props.deviceName;
+    caps_.maxTextureDimension2D = props.limits.maxImageDimension2D;
     char version[256];
     uint32_t dv = props.driverVersion;
     if (props.vendorID == 0x10de)  // NVIDIA packs 10.8.8.6
@@ -1377,12 +1522,14 @@ void VkDev::notifyLoop() {
         // Wait a little at a time: a callback registered meanwhile for an earlier serial is served next round.
         if (!completed(s)) waitFor(s, 2'000'000);
         const SubmitSerial v = refreshCompleted();
+        noteProgress(v);  // a notification waited on alone is bounded too
         lock.lock();
         while (!callbacks.empty() && callbacks.begin()->first <= v) {
+            const SubmitSerial done = callbacks.begin()->first;
             auto fn = std::move(callbacks.begin()->second);
             callbacks.erase(callbacks.begin());
             lock.unlock();
-            fn();
+            fn(failure(done) ? SubmitOutcome::Failed : SubmitOutcome::Completed);
             lock.lock();
         }
         if (stopping && callbacks.empty()) return;
@@ -1419,14 +1566,35 @@ Texture* VkDev::createTexture(const TextureDesc& d) {
         ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
         ci.pQueueFamilyIndices = sharingFamilies.data();
     }
-    VK_CHECK(vkCreateImage(dev, &ci, nullptr, &t->image));
-    VkMemoryRequirements mr;
+    // A size the caller chose that the device cannot back is refused, not fatal (a render size within the limits can
+    // still exceed the memory): the image and its memory are released and the texture is null. Every other failure
+    // here (the view) aborts, as the device's own failures do.
+    // A handle is the texture's only once the call that made it succeeded (a failed call may leave its output
+    // undefined), so the refusal releases only what was made.
+    VkMemoryRequirements mr{};
+    auto refuse = [&](const char* what, VkResult r) -> Texture* {
+        if (!outOfMemory(r)) vkAbort(what, r);
+        errors.report("texture '%s' (%ux%u, %llu bytes): not allocated (VkResult %d)", d.label, d.width, d.height,
+                      (unsigned long long)mr.size, int(r));
+        if (t->memory) vkFreeMemory(dev, t->memory, nullptr);
+        if (t->image) vkDestroyImage(dev, t->image, nullptr);
+        delete t;
+        return nullptr;
+    };
+    VkImage image = VK_NULL_HANDLE;
+    if (VkResult r = vkCreateImage(dev, &ci, nullptr, &image); r != VK_SUCCESS) return refuse("vkCreateImage", r);
+    t->image = image;
     vkGetImageMemoryRequirements(dev, t->image, &mr);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = mr.size;
     ai.memoryTypeIndex = findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
-    VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &t->memory));
-    VK_CHECK(vkBindImageMemory(dev, t->image, t->memory, 0));
+    if (beyondMemory(mr.size, ai.memoryTypeIndex)) return refuse("vkAllocateMemory", VK_ERROR_OUT_OF_DEVICE_MEMORY);
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (VkResult r = vkAllocateMemory(dev, &ai, nullptr, &memory); r != VK_SUCCESS)
+        return refuse("vkAllocateMemory", r);
+    t->memory = memory;
+    if (VkResult r = vkBindImageMemory(dev, t->image, t->memory, 0); r != VK_SUCCESS)
+        return refuse("vkBindImageMemory", r);
     // A view only for a texture shaders or attachments see: a copy-only image cannot have one (VUID 04441).
     if (d.usage & (kTexRenderAttachment | kTexSampled | kTexStorage)) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -1487,7 +1655,25 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
         ci.queueFamilyIndexCount = uint32_t(sharingFamilies.size());
         ci.pQueueFamilyIndices = sharingFamilies.data();
     }
-    VK_CHECK(vkCreateBuffer(dev, &ci, nullptr, &b->buffer));
+    // As createTexture: a size the device cannot back is refused (buffer null, error reported), not fatal, and a
+    // handle is the buffer's only once the call that made it succeeded.
+    auto refuse = [&](const char* what, VkResult r, uint64_t bytes) -> Buffer* {
+        if (!outOfMemory(r)) vkAbort(what, r);
+        errors.report("buffer '%s' (%llu bytes): not allocated (VkResult %d)", d.label, (unsigned long long)bytes,
+                      int(r));
+        if (b->mapped) vkUnmapMemory(dev, b->memory);
+        if (b->memory) vkFreeMemory(dev, b->memory, nullptr);
+        if (b->buffer) vkDestroyBuffer(dev, b->buffer, nullptr);
+        delete b;
+        return nullptr;
+    };
+    // A size no allocation of this device can hold is refused before the buffer is made.
+    if (d.size > maxBuffer || d.size > maxAllocation || d.size > largestHeap)
+        return refuse("vkCreateBuffer", VK_ERROR_OUT_OF_DEVICE_MEMORY, d.size);
+    VkBuffer buffer = VK_NULL_HANDLE;
+    if (VkResult r = vkCreateBuffer(dev, &ci, nullptr, &buffer); r != VK_SUCCESS)
+        return refuse("vkCreateBuffer", r, d.size);
+    b->buffer = buffer;
     VkMemoryRequirements mr;
     vkGetBufferMemoryRequirements(dev, b->buffer, &mr);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -1508,9 +1694,20 @@ Buffer* VkDev::createBuffer(const BufferDesc& d) {
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
              : findMemory(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
     b->memoryTypeIndex = ai.memoryTypeIndex;
-    VK_CHECK(vkAllocateMemory(dev, &ai, nullptr, &b->memory));
-    VK_CHECK(vkBindBufferMemory(dev, b->buffer, b->memory, 0));
-    if (host) VK_CHECK(vkMapMemory(dev, b->memory, 0, VK_WHOLE_SIZE, 0, &b->mapped));
+    // After the requirements: the chosen type's heap, and the driver's padding.
+    if (beyondMemory(mr.size, ai.memoryTypeIndex)) return refuse("vkAllocateMemory", VK_ERROR_OUT_OF_DEVICE_MEMORY, mr.size);
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    if (VkResult r = vkAllocateMemory(dev, &ai, nullptr, &memory); r != VK_SUCCESS)
+        return refuse("vkAllocateMemory", r, mr.size);
+    b->memory = memory;
+    if (VkResult r = vkBindBufferMemory(dev, b->buffer, b->memory, 0); r != VK_SUCCESS)
+        return refuse("vkBindBufferMemory", r, mr.size);
+    if (host) {
+        void* mapped = nullptr;
+        if (VkResult r = vkMapMemory(dev, b->memory, 0, VK_WHOLE_SIZE, 0, &mapped); r != VK_SUCCESS)
+            return refuse("vkMapMemory", r, mr.size);
+        b->mapped = mapped;
+    }
     setName(dev, setObjectName, VK_OBJECT_TYPE_BUFFER, uint64_t(b->buffer), d.label);
     return b;
 }
@@ -1810,13 +2007,20 @@ RenderPipeline* VkDev::createRenderPipeline(const RenderPipelineDesc& d) {
     ri.colorAttachmentCount = uint32_t(formats.size());
     ri.pColorAttachmentFormats = formats.data();
     ri.depthAttachmentFormat = toVk(d.depth.format);
+    // The feedback carries an entry per stage: the spec allows 0 or the pipeline's stage count, and the cache-hit bit
+    // is optional. An NVIDIA L40S on driver 570.211.01 sets it only when the stage entries are supplied (the L4's 615
+    // sets it either way), so countCache read every warm pipeline as a miss there.
+    const uint32_t stageCount = fs ? 2u : 1u;  // the vertex stage, and the fragment stage when there is one
     VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedback stageFeedback[2]{};
     VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     fi.pPipelineCreationFeedback = &feedback;
+    fi.pipelineStageCreationFeedbackCount = stageCount;
+    fi.pPipelineStageCreationFeedbacks = stageFeedback;
     ri.pNext = &fi;
     VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     ci.pNext = &ri;
-    ci.stageCount = fs ? 2 : 1;
+    ci.stageCount = stageCount;
     ci.pStages = stages;
     ci.pVertexInputState = &vi;
     ci.pInputAssemblyState = &ia;
@@ -1850,8 +2054,11 @@ ComputePipeline* VkDev::createComputePipeline(const ComputePipelineDesc& d) {
     p->layout = pipelineLayout(d.bindGroupLayouts, p->layouts);
     p->usedGroups = usedGroups(*e);
     VkPipelineCreationFeedback feedback{};
+    VkPipelineCreationFeedback stageFeedback{};  // one entry per stage, as createRenderPipeline gives
     VkPipelineCreationFeedbackCreateInfo fi{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
     fi.pPipelineCreationFeedback = &feedback;
+    fi.pipelineStageCreationFeedbackCount = 1;
+    fi.pPipelineStageCreationFeedbacks = &stageFeedback;
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.pNext = &fi;
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs->module,
@@ -1968,7 +2175,12 @@ void VkDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t s
     VkBuffer src;
     uint64_t srcOffset;
     std::memcpy(stage(size, src, srcOffset), data, size);
-    if (x->desc.usage & kBufReadback) produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
+    if (x->desc.usage & kBufReadback) {
+        produce(uploadHost, kUseCopy, kAccTransferWrite, 0, {});
+        if (std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
+            uploadReadbacks.push_back(b);
+        if (offset == 0 && size == b->desc.size) uploadWholes.push_back(b);
+    }
     addUpload({src, srcOffset, x->buffer, VK_NULL_HANDLE, {}, 0, 0, 0, offset, size, {}}, uploadUse(b), x->sync);
 }
 
@@ -2149,6 +2361,7 @@ void fullBarrier(VkCommandBuffer cmd, VkPipelineStageFlags2 src, VkAccessFlags2 
 
 bool VkDev::recordUploads(CmdPool& pool) {
     if (uploads.empty()) return false;
+    tally([](SyncCounters& k) { ++k.stagedSubmissions; });
     pool = takePool(0);
     const VkCommandBuffer cmd = pool.cmd;
     const VkPipelineStageFlags2 copy = VK_PIPELINE_STAGE_2_COPY_BIT;
@@ -2357,6 +2570,12 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
         }
         chunks.clear();
         if (uploadBatch) batches.push_back({uploadBatch, 0, s});
+        for (Buffer* b : uploadReadbacks) {  // the serial that ran them
+            static_cast<VkBuf*>(b)->sync.uploadedBy = s;
+            noteReadbackWrite(static_cast<VkBuf*>(b)->sync, s, std::ranges::find(uploadWholes, b) != uploadWholes.end());
+        }
+        uploadReadbacks.clear();
+        uploadWholes.clear();
         uploadBatch = 0;
         uploadSync = {};
         uploadHost = {};
@@ -2388,10 +2607,14 @@ SubmitSerial VkDev::submit(CommandEncoder* ce) {
     batches.push_back({e->id, e->queue, serial});
     for (VkBuf* b : e->handedOff) b->sync.heldFrom = serial;
     for (VkBuf* b : e->takenBack) b->sync.reacquiring = false;
+    for (Buffer* b : e->readbackWrites) {
+        static_cast<VkBuf*>(b)->sync.writtenBy = serial;
+        noteReadbackWrite(static_cast<VkBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
+    }
     for (auto it = garbage.rbegin(); it != garbage.rend() && !it->serial; ++it) it->serial = serial;
     open = nullptr;
     delete e;
-    if (oracle()) wait(serial);  // one frame in flight
+    if (oracle()) settle(serial);  // one frame in flight
     return serial;
 }
 
@@ -2400,7 +2623,7 @@ void VkDev::collect() {
         QueueCtx& qc = queues[q];
         if (!qc.timeline) continue;
         uint64_t v = 0;
-        counter(q, v);
+        counterValue(q, v);
         while (!qc.pending.empty() && qc.pending.front().serial <= v) {
             Pending& p = qc.pending.front();
             if (!p.queries.empty()) {
@@ -2442,6 +2665,7 @@ bool VkEnc::barrier(const char* what) {
     // An exported buffer is the main queue's: refused in a copy-only encoder whichever queue runs it (oracle mode or a
     // device without a copy queue runs copy-only encoders on the main queue).
     if (!admitUses(dev->errors, uses, stateOf, what, copyOnly)) return false;
+    noteReadbackWrites(readbackWrites, uses);
     dev->tally([](SyncCounters& k) { ++k.passes; });
     if (dev->oracle()) {
         oracleBarrier(what);
@@ -2644,6 +2868,7 @@ void VkEnc::copyTextureToBuffer(Texture* src, Buffer* dst, uint64_t dstOffset, u
     r.imageSubresource = t->first();
     r.imageExtent = {src->desc.width, src->desc.height, 1};
     vkCmdCopyImageToBuffer(cmd, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, static_cast<VkBuf*>(dst)->buffer, 1, &r);
+    if (copiesWhole(src, dst, dstOffset, bytesPerRow)) readbackWholes.push_back(dst);
 }
 
 void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t dso, uint64_t size) {
@@ -2653,6 +2878,7 @@ void VkEnc::copyBufferToBuffer(Buffer* src, uint64_t so, Buffer* dst, uint64_t d
     if (!barrier("copyBufferToBuffer")) return;
     const VkBufferCopy r{so, dso, size};
     vkCmdCopyBuffer(cmd, static_cast<VkBuf*>(src)->buffer, static_cast<VkBuf*>(dst)->buffer, 1, &r);
+    if (dso == 0 && size == dst->desc.size) readbackWholes.push_back(dst);
 }
 
 void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
@@ -2660,6 +2886,7 @@ void VkEnc::clearBuffer(Buffer* b, uint64_t offset, uint64_t size) {
     uses.push_back(clearUse(b));
     if (!barrier("clearBuffer")) return;
     vkCmdFillBuffer(cmd, static_cast<VkBuf*>(b)->buffer, offset, size, 0);
+    if (offset == 0 && size == b->desc.size) readbackWholes.push_back(b);
 }
 
 NativePass* VkEnc::beginNativePass(const NativePassDesc& d) {
@@ -2760,6 +2987,16 @@ uint32_t VkEnc::writeTimestamp() {
     dev->freeQueries.pop_back();
     vkCmdResetQueryPool(cmd, dev->queryPool, q, 1);
     vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, dev->queryPool, q);
+    // The timestamp waits for every earlier command, but later ones may start before it is written: an independent
+    // pass after it would run partly outside the pair (rhi.h, writeTimestamp). Every later command waits for the
+    // earlier ones here. Not a synchronisation of resources (no SyncCounters).
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd, &di);
     queries.push_back(q);
     return uint32_t(queries.size() - 1);
 }
