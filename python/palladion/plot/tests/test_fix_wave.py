@@ -171,11 +171,14 @@ def test_generated_logarithmic_labels_are_keyed() -> None:
 
 # 13 ------------------------------------------------------------------------------------
 def _build_time(n: int) -> float:
+    """This process's CPU time for one build, the best of five: a clock that other
+    processes do not move, and a minimum that a cold cache or a slowed core does not
+    raise, so a loaded host cannot make a linear build look quadratic (which is 64x)."""
     best = math.inf
-    for _ in range(2):
-        start = time.perf_counter()
+    for _ in range(5):
+        start = time.process_time()
         Axes(x_range=(0, n, 1))
-        best = min(best, time.perf_counter() - start)
+        best = min(best, time.process_time() - start)
     return best
 
 
