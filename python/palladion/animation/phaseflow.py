@@ -114,17 +114,23 @@ class PhaseFlow(ManimAnimation):
     def _refuse_varying_field(self, compiler) -> None:
         """Refuses a velocity field whose outside inputs may change while the flow plays:
         Manim reads them afresh at every step, where the loop's every step reads them at
-        the clip's start (`_write_clips` captures them). Constant inputs: nothing the tree
-        does not order against the flow writes the node read (`may_change_during`), and a
-        property read holds a number the compile knows when the flow starts (`held`)."""
+        the clip's start (`_write_clips` captures them). What a read depends on (`_inputs`)
+        must be constant: no writer of it that the tree does not order before the flow (for
+        a lagged member, before its group, where it captures) or after it, the flow's own
+        warp of its geometry included; and each property a number the compile knows when
+        the flow starts (`held`)."""
         what = type(self).__name__
+        at = compiler.member_group.get(id(self), self)
         for e in live_reads(self._velocity):
             varying = e.op == X.Op.Time
-            if not varying:
-                target = e.owner
-                varying = compiler.may_change_during(target.node, self)
-                if not varying and target.channel == "property":
-                    varying = compiler.held(target.node, _prop_name(target.node, target.property), at=self) is None
+            for node, prop in ([] if varying else _inputs(e.owner)):
+                if any(not (compiler.before(w, at) or compiler.before(self, w)) or w is self
+                       for w in compiler.writers(node, prop)):
+                    varying = True
+                elif prop != "geometry" and compiler.held(node, prop, at=at) is None:
+                    varying = True
+                if varying:
+                    break
             if varying:
                 raise NotImplementedError(
                     f"{what}: its velocity field reads {e!r}, which may change while the flow plays: Manim reads it "
@@ -193,6 +199,33 @@ class PhaseFlow(ManimAnimation):
         self._velocity_now = captured(self._velocity)
         for member, smooth in members:
             compiler.warp(member.node, self._map(n, alpha, member), during=clock, smooth_handles=smooth)
+
+
+_TRANSFORM = ("translation", "rotation", "angle", "scale")
+
+
+def _inputs(target) -> list:
+    """The `(node, property)` pairs a read depends on: a property, itself; the world
+    transform, the transform properties of its node and every node above; a box, those
+    and the geometry and transform properties of every node below too (a box is of the
+    node and its descendants, in the world)."""
+    node, above, n = target.node, [], target.node
+    while n is not None:
+        above.append(n)
+        n = n.parent
+    if target.channel == "property":
+        return [(node, _prop_name(node, target.property))]
+    out = [(n, p) for n in above for p in _TRANSFORM if hasattr(type(n), p)]
+    if target.channel in ("anchor_box", "points_box"):
+        stack = list(node.children)
+        below = [node]
+        while stack:
+            c = stack.pop()
+            below.append(c)
+            stack.extend(c.children)
+        out += [(n, p) for n in below[1:] for p in _TRANSFORM if hasattr(type(n), p)]
+        out += [(n, "geometry") for n in below if hasattr(n, "warp")]
+    return out
 
 
 def _prop_name(node, pid: int) -> str:
