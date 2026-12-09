@@ -262,8 +262,9 @@ class Morphing(ManimAnimation):
             if between:
                 raise NotImplementedError(
                     f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {self._replaced()!r} draws its members "
-                    f"with {between[0].key or type(between[0]).__name__} between them in the paint order, and the morph's drawn node paints in one "
-                    "slot, which would move the later members below it: morph each run of adjacent members "
+                    f"with {between[0].key or type(between[0]).__name__} between them in the paint order, and the "
+                    "morph's drawn node paints in one slot, which would move the later members below it: morph each "
+                    "run of adjacent members "
                     "separately (one morph per run, in an AnimationGroup), or add the members next to each other")
 
     def _end_node(self, end: End):
@@ -510,7 +511,8 @@ class Morphing(ManimAnimation):
                                 f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                                 "before it and is written after it on the timeline, so the morph took that opacity "
                                 "to be its authored value: write the fade before the morph in the timeline's order")
-                if role == "target" and not (end.faded or end.point) and compiler.held(node, "opacity", at=item) is None:
+                unknown = role == "target" and not (end.faded or end.point)
+                if unknown and compiler.held(node, "opacity", at=item) is None:
                     raise NotImplementedError(
                         f"{what} at {site[0]}:{site[1]}: the morph blends toward its target's opacity, read at each "
                         "instant, and the target's opacity is not a number known at compile (it follows an "

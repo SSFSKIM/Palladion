@@ -236,7 +236,8 @@ class TransformMatchingShapes(ManimAnimation):
             if kind == "pieces":
                 if out_parts or in_parts:
                     inner.append(FadeTransformPieces(_collection(*[_collection(*g) for g in out_parts]),
-                                                     _collection(*[_collection(*g) for g in in_parts]), **self._for(None)))
+                                                     _collection(*[_collection(*g) for g in in_parts]),
+                                                     **self._for(None)))
                 continue
             if out_parts:
                 if m._arc:
