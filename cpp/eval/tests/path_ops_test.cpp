@@ -71,11 +71,9 @@ TEST(PathOps, ATweenedTrimRevealsByProportionOfCurves) {
   const EvaluatedPath& early = geometry(e->evaluate(2 * s.frame), i);
   EXPECT_NEAR(last_point(early)[0], 0.6, 1e-12);
   EXPECT_NEAR(last_point(early)[1], -1, 1e-12);
-  // After the clip the whole square, closed, and the held result is the one path.
-  const auto a = e->evaluate(12 * s.frame).nodes[i].geometry.path;
-  const auto c = e->evaluate(14 * s.frame).nodes[i].geometry.path;
-  EXPECT_EQ(a, c);
-  EXPECT_EQ(a->verbs, (std::vector<std::uint8_t>{0, 1, 1, 1, 4}));
+  // After the clip the whole square: the resource itself, closed, drawn by its hash.
+  for (std::int64_t f : {12, 14})
+    EXPECT_EQ(e->evaluate(f * s.frame).nodes[i].geometry.kind, NodeGeometry::Kind::PathResource) << f;
 }
 
 TEST(PathOps, ArcLengthTrimOfASetRange) {
@@ -228,8 +226,8 @@ TEST(PathOps, ATrimmedCurveReachesTheSnapshotWithItsCurves) {
   EXPECT_EQ(differ, 0u) << "pixels whose coverage differs, of " << inked << " inked";
 }
 
-TEST(PathOps, AWhollyRevealedClosedPathReachesTheSnapshotWithItsClose) {
-  // An explicit full range keeps the path inline, Close included: four points, five verbs.
+TEST(PathOps, AWhollyRevealedClosedPathIsTheResourceItself) {
+  // An explicit full range draws the resource by its hash: the snapshot without the trim.
   auto styled = [](Package& s, std::uint32_t n) {
     s.base(n, P::FillColor, constant({0.9, 0.8, 0.2}));
     s.base(n, P::FillOpacity, constant({1}));
@@ -244,9 +242,8 @@ TEST(PathOps, AWhollyRevealedClosedPathReachesTheSnapshotWithItsClose) {
   ASSERT_TRUE(ba && bb);
   auto ea = evaluator(*ba), eb = evaluator(*bb);
   ASSERT_TRUE(ea && eb);
-  const EvaluatedPath& g = geometry(ea->evaluate(0), a);
-  EXPECT_EQ(g.verbs, (std::vector<std::uint8_t>{0, 1, 1, 1, 4}));
-  EXPECT_EQ(g.points.size(), 8u);
+  EXPECT_EQ(ea->evaluate(0).nodes[a].geometry.kind, NodeGeometry::Kind::PathResource);
+  EXPECT_EQ(snapshot_of(*ea, 0), snapshot_of(*eb, 0));
   const auto pa = render_frame(*ba, *ea, 320, 180), pb = render_frame(*bb, *eb, 320, 180);
   std::size_t inked = 0, differ = 0;
   for (std::size_t i = 3; i < pa.size(); i += 4) {
