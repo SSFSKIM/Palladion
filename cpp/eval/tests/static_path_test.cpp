@@ -131,6 +131,41 @@ TEST(StaticPath, StaticStepsUnderMovingAncestors) {
   same_as_reference("moving-ancestors", *built);
 }
 
+TEST(StaticPath, AnAncestorsVaryingStrokeScaleMovesAStillStroke) {
+  // The camera content's zoom (C3 AD4): a group's stroke scale tweens and springs
+  // while the strokes under it hold every value of their own; a stroke scale of
+  // their own, still, and an opacity tween beside them.
+  Package s;
+  Spans span{s, {}};
+  const auto zoom = s.group();
+  s.tween(zoom, P::StrokeScale, span(4, 20), constant({1}), constant({3}));
+  s.spring(zoom, P::StrokeScale, span(26, 10), constant({0.5}), 120, 8);
+  const auto inner = s.group(zoom);
+  s.base(inner, P::StrokeScale, constant({0.7}));
+  for (int k = 0; k < 3; ++k) {
+    const auto p = s.path(inner, unit_square());
+    s.base(p, P::Translation, constant({double(k), 0, 0}));
+    s.base(p, P::StrokeWidth, constant({0.05}));
+  }
+  const auto fading = s.path(zoom, unit_square());
+  s.tween(fading, P::Opacity, span(10, 6), constant({1}), constant({0.25}));
+  s.path(0, unit_square());  // beside the zoom: never moves
+  span.finish(40);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("stroke-scale", *built);
+  // The strokes follow the scale within a frame: its steps differ in width alone.
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 10, 8);
+  const auto* steps = root(bytes).overlay()->steps();
+  ASSERT_EQ(steps->size(), 8u);
+  const float first = steps->Get(0)->draws()->Get(0)->stroke()->width();
+  const float last = steps->Get(7)->draws()->Get(0)->stroke()->width();
+  EXPECT_LT(first, last);
+  EXPECT_GT(first, float(0.05 * 0.7));
+}
+
 TEST(StaticPath, LiveReadsOfMovingAndStillNodes) {
   Package s;
   Spans span{s, {}};

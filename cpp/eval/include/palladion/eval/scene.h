@@ -129,6 +129,9 @@ struct EvaluatedNode {
   std::array<std::array<double, 4>, kPropertyCount> properties{};
   bool visible = true;
   double opacity = 1;
+  /// The product of StrokeScale over the node and its ancestors, root-down as
+  /// opacity's: what its stroke width is multiplied by (stroke_width).
+  double stroke_scale = 1;
   schema::Embedding embedding = schema::Embedding::Screen;
   /// Inherit only where no ancestor sets one: the kind's own default applies.
   schema::RadiometricDomain domain = schema::RadiometricDomain::Inherit;
@@ -171,6 +174,9 @@ struct ClipMemoValue {
 bool opacity_shows(double opacity);
 bool fill_shows(double fill_opacity);
 bool stroke_shows(double stroke_width, double stroke_opacity);
+/// The width a node's stroke is drawn at: its StrokeWidth times its inherited
+/// stroke scale, the one value the snapshot writes and stroke_shows is asked of.
+double stroke_width(const EvaluatedNode& n);
 
 /// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
 /// paragraph above).

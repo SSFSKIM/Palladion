@@ -324,15 +324,6 @@ bool refuse_spring_reads(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
-/// V1's members (C3 AD6, AD7) not evaluated yet.
-bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  const schema::Composition* comp = pkg.composition();
-  if (comp == nullptr) return true;
-  ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
-  return ok;
-}
-
 /// A Path2D's miter limit is finite and at least 1, Cairo's and SVG's range (below 1
 /// means nothing there). Its join and cap are enums, walked at load (reflect.cpp).
 bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
@@ -780,8 +771,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // C3's members not evaluated yet: each refused by name (validate.h).
-  bool members = refuse_v1_members(pkg, diagnostics);
-  members = check_stroke_styles(pkg, diagnostics) && members;
+  bool members = check_stroke_styles(pkg, diagnostics);
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_glyph_nodes(pkg, diagnostics) && members;
