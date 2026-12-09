@@ -23,6 +23,11 @@
 //!       its ink box, origin (x, y), advance, source range, syntax node (index and kind)
 //!       and font; `all_items`, every item in the typesetter's order, the same fields
 //!       with a null ink box for an item that draws nothing; and the syntax tree.
+//!       A line {"id", "text", "family", "weight", "italic"} is a text instead (V6's
+//!       `Text` members): `family` "" is the bundled default, `weight` 0 or 100..900
+//!       (0 is 400), set on one line per paragraph; its reply is the math reply's, with
+//!       `syntax` empty and each item's `node`, `kind` and `text` null (the library
+//!       gives a text no syntax tree).
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -405,16 +410,27 @@ fn canon(file: &Path) -> i32 {
     0
 }
 
-/// Ink of each equation read from stdin, one JSON line out per line in (see `items` above).
-/// Lengths in em, y up, origin at the left end of the first baseline.
+/// Ink of each equation or text read from stdin, one JSON line out per line in (see
+/// `items` above). Lengths in em, y up, origin at the left end of the first baseline.
 fn items() -> i32 {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let req: Value = serde_json::from_str(&line).expect("a JSON line {id, tex}");
-        let tex = req["tex"].as_str().unwrap_or("");
-        let b = palladion_typeset::typeset_batch(&[palladion_typeset::Request::Math(tex)]);
+        let req: Value = serde_json::from_str(&line).expect("a JSON line {id, tex} or {id, text, ...}");
+        let text = req["text"].as_str();
+        let tex = text.unwrap_or_else(|| req["tex"].as_str().unwrap_or(""));
+        let request = match text {
+            Some(text) => palladion_typeset::Request::Text(palladion_typeset::TextRequest {
+                text,
+                family: req["family"].as_str().filter(|f| !f.is_empty()),
+                weight: u16::try_from(req["weight"].as_u64().unwrap_or(0)).unwrap_or(u16::MAX),
+                italic: req["italic"].as_bool().unwrap_or(false),
+                wrap: None,
+            }),
+            None => palladion_typeset::Request::Math(tex),
+        };
+        let b = palladion_typeset::typeset_batch(&[request]);
         let rec = match &b.results[0] {
             Ok(palladion_typeset::Output::Content(c)) => {
                 // every item in the typesetter's order, with a null ink box for one that
