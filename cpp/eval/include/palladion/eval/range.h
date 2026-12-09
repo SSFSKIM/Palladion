@@ -155,8 +155,12 @@ class RangeEvaluator {
                                                      ir::Diagnostics& diagnostics) const;
 
   /// Whether `node` may be, and is always, visible over [t0, t1), ancestors included.
+  /// With `origin`, the node's layout origin is that interval per axis, as for box():
+  /// a Visible that reads the node's world or box sees the trial, and a value a clip
+  /// takes once that may read it is refused.
   std::optional<Presence> visible(std::uint32_t node, std::int64_t t0, std::int64_t t1,
-                                  ir::Diagnostics& diagnostics) const;
+                                  ir::Diagnostics& diagnostics,
+                                  const std::array<Interval, 2>* origin = nullptr) const;
 
   /// Layout poses and travels the stage wrote after creation (an avoiding node just
   /// placed), so that later answers are those of a package with the same rows baked,
