@@ -147,7 +147,7 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
-  bool sampled_curve = false;  // a SampledCurve: its prepared path is clipped (curve_clip.h)
+  bool clipped_curve = false;  // a curve cut to the box about the view (curve_clip.h; scene.cpp clips_curve)
   // A ParametricSurface: its kernel, and its points over (u, v) for its bounds.
   std::shared_ptr<const Program> surface;
   bool surface_varies = false;

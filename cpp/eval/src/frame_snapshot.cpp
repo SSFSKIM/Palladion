@@ -206,7 +206,7 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fill > 0) {
+    if (fill > 0) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
       auto d = make(S::PropertyId::FillColor, fill);
       d->fill_rule = prep(i).fill_rule;
       out.push_back(std::move(d));

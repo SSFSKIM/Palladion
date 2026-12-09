@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 
 #include "palladion/eval/curve_clip.h"
@@ -98,6 +99,60 @@ TEST(CurveClip, PointsOutsideAndNotFiniteAreDropped) {
   bad[0] = std::numeric_limits<double>::quiet_NaN();
   const auto q = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {20, 0}}});
   EXPECT_TRUE(clip_curve(q, bounds_of(*q), bad, {10, 10})->verbs.empty());
+}
+
+TEST(CurveClip, AChordAcrossTheWholeBoxIsCutAtBothEdges) {
+  // Both crossings of a chord 2e20 long lie within 1e-17 of its middle's parameter,
+  // finer than a double resolves there: each is solved from its nearer end, exactly.
+  for (double dir : {1.0, -1.0}) {
+    const auto p = polyline({{V::MoveTo, {-1e20 * dir, 0}}, {V::LineTo, {1e20 * dir, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, {2048, 1024});
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << dir;
+    const std::array<double, 4> want = {-2048 * dir, 0, 2048 * dir, 0};
+    for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(out->points[k], want[k], 1e-9) << dir << " " << k;
+  }
+  // A diagonal: its crossings of x = -2048 and y = -1024 round to one parameter, and it
+  // enters and leaves through y = -1024 and y = 1024, not at x = -2048.
+  const auto d = polyline({{V::MoveTo, {-1e20, -1e20}}, {V::LineTo, {1e20, 1e20}}});
+  const auto out = clip_curve(d, bounds_of(*d), kIdentity, {2048, 1024});
+  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  for (std::size_t k = 0; k < 4; ++k)
+    EXPECT_NEAR(out->points[k], (std::array<double, 4>{-1024, -1024, 1024, 1024})[k], 1e-9) << k;
+  // Through a zoom of 1000 and a shift: the box is |x| <= 2.048, |y - 1| <= 1.024
+  // locally. The ends' world coordinates (1e12) are exact to 1e-4, so the cuts to 1e-7.
+  const auto far = polyline({{V::MoveTo, {-1e9, -1e9}}, {V::LineTo, {1e9, 1e9}}});
+  Mat4 m = kIdentity;
+  m[0] = m[5] = 1000;
+  m[13] = -1000;
+  const auto z = clip_curve(far, bounds_of(*far), m, {2048, 1024});
+  ASSERT_EQ(z->verbs, verbs({V::MoveTo, V::LineTo}));
+  for (std::size_t k = 0; k < 4; ++k)
+    EXPECT_NEAR(z->points[k], (std::array<double, 4>{-0.024, -0.024, 2.024, 2.024})[k], 1e-7) << k;
+}
+
+TEST(CurveClip, OnlyAnOpenPolylineIsCut) {
+  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1e9, 0}}});
+  auto curved = std::make_shared<EvaluatedPath>(*p);
+  curved->verbs.push_back(std::uint8_t(V::CubicTo));
+  curved->points.insert(curved->points.end(), {1, 1, 2, 2, 3, 3});
+  EXPECT_EQ(clip_curve(curved, bounds_of(*curved), kIdentity, {10, 10}).get(), curved.get());
+}
+
+TEST(CurveClip, APointThatIsNotFiniteBreaksTheRunAsTheSnapshotWould) {
+  // The snapshot drops the segments at a point that is not finite and starts again at
+  // the next point (frame_snapshot.cpp); the clip leaves the same runs.
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  const auto p = polyline({{V::MoveTo, {0, 0}},
+                           {V::LineTo, {1, 1}},
+                           {V::LineTo, {nan, 0}},
+                           {V::LineTo, {2, 2}},
+                           {V::LineTo, {3, 3}},
+                           {V::LineTo, {inf, 3}},
+                           {V::LineTo, {4, 4}},
+                           {V::LineTo, {1e9, 4}}});
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points, (std::vector<double>{0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 10, 4}));
 }
 
 // ------------------------------------------------------------------ through the evaluator
@@ -209,6 +264,112 @@ TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {
   EXPECT_EQ(a.verbs, b.verbs);
   EXPECT_EQ(a.points, b.points);
   ASSERT_FALSE(a.points.empty());
+}
+
+TEST(CurveClip, ASteepLineIsAStrokeThroughTheFrame) {
+  // y = 1e20 x sampled at its ends: one chord, whose part in view is a vertical stroke.
+  Package s;
+  const auto line = s.sampled(0, 0, 1, 2, {-1, -1e20, 1, 1e20});
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto& path = *sc.nodes[line].geometry.path;
+  ASSERT_EQ(path.verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_NEAR(path.points[1], -1024, 1e-9);
+  EXPECT_NEAR(path.points[3], 1024, 1e-9);
+  EXPECT_LT(std::abs(path.points[0]), 1e-15);
+  EXPECT_LT(std::abs(path.points[2]), 1e-15);
+}
+
+/// A square of half side 1e5 about the view, as a SampledCurve (4 sides, closed by its
+/// last point), and what the evaluator makes of it at `frame`.
+struct FarSquare {
+  Package s;
+  std::uint32_t node = 0;
+  FarSquare() {
+    node = s.sampled(0, 0, 1, 2, {-1e5, -1e5, 1e5, -1e5, 1e5, 1e5, -1e5, 1e5, -1e5, -1e5});
+  }
+  std::size_t verbs_at(std::int64_t frame) {
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    if (!b) return 0;
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    if (!e) return 0;
+    return e->evaluate(e->grid().frame_start(frame)).nodes[node].geometry.path->verbs.size();
+  }
+};
+
+TEST(CurveClip, ACurveThatCanShowAFillKeepsItsWholePolyline) {
+  {  // No fill: every side lies outside the box, so nothing is left to draw.
+    FarSquare f;
+    EXPECT_EQ(f.verbs_at(0), 0u);
+  }
+  {  // A constant fill: the outline is closed to fill it, so it is drawn whole.
+    FarSquare f;
+    f.s.base(f.node, P::FillOpacity, constant({0.5}));
+    EXPECT_EQ(f.verbs_at(0), 5u);
+  }
+  {  // A base that is an expression, even one that is 0.
+    FarSquare f;
+    f.s.base(f.node, P::FillOpacity, expr({(f.s.b.time() * 0.0).id}));
+    EXPECT_EQ(f.verbs_at(0), 5u);
+  }
+  // A writer of any kind on FillOpacity, later in the scene, the base 0: every clip
+  // kind lives in the property's track.
+  for (int kind = 0; kind < 6; ++kind) {
+    FarSquare f;
+    const auto first = f.s.frames(10), second = f.s.frames(10), step = f.s.frames(0);
+    f.s.t().root = f.s.seq({first, second, step});
+    switch (kind) {
+      case 0:  // a tween to a fill
+        f.s.tween(f.node, P::FillOpacity, second, constant({0}), constant({0.5}));
+        break;
+      case 1:  // a tween that ends at 0, from a fill
+        f.s.tween(f.node, P::FillOpacity, second, constant({0.5}), constant({0}));
+        break;
+      case 2:  // a step: a tween over no time
+        f.s.tween(f.node, P::FillOpacity, step, constant({0}), constant({0.5}));
+        break;
+      case 3:  // an expression clip
+        f.s.expr_clip(f.node, P::FillOpacity, second, {(f.s.b.param(0) * 0.1).id});
+        break;
+      case 4:  // an additive tween
+        f.s.tween(f.node, P::FillOpacity, second, constant({0}), constant({0.5}), S::ClipMode::Additive);
+        break;
+      case 5:  // a spring
+        f.s.spring(f.node, P::FillOpacity, second, constant({0.5}), 120, 22);
+        break;
+    }
+    EXPECT_EQ(f.verbs_at(0), 5u) << kind;
+  }
+}
+
+TEST(CurveClip, ACurveTheRuleClipsNeverDrawsAFill) {
+  // The rule (scene.cpp clips_curve) and the snapshot's fill test (frame_snapshot.cpp)
+  // agree: over a sweep where the curve moves and its stroke changes, no draw of it
+  // fills.
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(group, t, 1.0 / t, -3, 3);
+  s.base(plot, P::FillOpacity, constant({0}));
+  s.tween(plot, P::StrokeOpacity, iv, constant({1}), constant({0.5}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame = 0; frame < 12; ++frame) {
+    const auto bytes = snapshot_of(*e, frame);
+    const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(draws.size(), 1u) << frame;
+    EXPECT_NE(draws.Get(0)->stroke(), nullptr) << frame;
+  }
 }
 
 }  // namespace

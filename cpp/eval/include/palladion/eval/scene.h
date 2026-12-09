@@ -101,8 +101,9 @@ struct NodeGeometry {
     None,          // a group, container, camera or light
     PathResource,  // a PathData resource of the package: a Path2D's, or a Text's or Equation's outlines
     Path,          // evaluated for this instant: a ParametricCurve or a SampledCurve. A Screen
-                   // curve's points depend on its world transform: they are cut to a box about
-                   // the view through it (curve_clip.h), as its sampling tolerance is taken
+                   // curve's points depend on its world transform: unless it can show a fill,
+                   // they are cut to a box about the view through it (curve_clip.h), as its
+                   // sampling tolerance is taken
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
   };

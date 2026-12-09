@@ -143,6 +143,19 @@ Bounds path_bounds(const EvaluatedPath& p) {
   return b;
 }
 
+/// Whether a plotted curve's polyline is cut to the box about the view (curve_clip.h),
+/// fixed at preparation: Screen content that can never show a fill. The snapshot draws
+/// a fill wherever FillOpacity is above 0 (frame_snapshot.cpp, `draws`), closing the
+/// outline to fill it, so an outline cut into runs would change the fill. Clipped is
+/// only a FillOpacity whose base is a constant not above 0 and that has no track: every
+/// clip kind (a tween, a step, a spring, a progress, expression or released clip) lives
+/// in the property's track, so "no track" is no writer of any kind.
+bool clips_curve(const NodePrep& p) {
+  const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
+  return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
+         !fill.program && !fill.reads && !(fill.values[0] > 0);
+}
+
 // ------------------------------------------------------------------ curves
 
 /// Appends a polyline point, starting a new run after a point that is not finite.
@@ -613,6 +626,7 @@ bool Preparer::run(std::span<const double> inputs) {
     }
   }
   if (!tracks()) return false;
+  for (NodePrep& p : e_.nodes) p.clipped_curve = p.clipped_curve && clips_curve(p);
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
   auto graph = read_graph(pkg, e_.graph, d_);
@@ -866,6 +880,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.curve_varies = varies(outputs);
       if (!p.curve_varies) p.samplings = std::make_shared<NodePrep::Samplings>();
       p.geometry.kind = NodeGeometry::Kind::Path;
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::SampledCurve: {
@@ -888,7 +903,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       p.local_bounds = path_bounds(*out);
       p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
-      p.sampled_curve = true;
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::Morph:
@@ -1415,16 +1430,6 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   n.domain = p.domain;
   n.geometry = p.geometry;
   Bounds local_bounds = p.local_bounds;
-  // A plotted curve's polyline cut to the box about the view (curve_clip.h), on Screen
-  // content: its points then depend on the node's world transform.
-  auto clip = [&](EvaluatedNode& node, Bounds& bounds) {
-    if (p.embedding != S::Embedding::Screen) return;
-    auto cut = clip_curve(node.geometry.path, bounds, node.world, curve_clip_half_extents(frame_size));
-    if (cut != node.geometry.path) {
-      bounds = path_bounds(*cut);
-      node.geometry.path = std::move(cut);
-    }
-  };
   if (p.curve) {
     // The frame tolerance in local units, through the largest stretch (singular
     // value) of the map the content is drawn through, rounded down to a power of
@@ -1457,9 +1462,6 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = slot.bounds;
       n.geometry.path = slot.path;
     }
-    clip(n, local_bounds);
-  } else if (p.sampled_curve) {
-    clip(n, local_bounds);
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
   }
@@ -1479,6 +1481,16 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       n.geometry.kind = NodeGeometry::Kind::Path;
       n.geometry.path = active ? warp_at(tr, *active, t, scene) : warp_end(tr, *held);
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+    }
+  }
+  if (ops && p.clipped_curve && n.geometry.path) {
+    // C3 V7: a plotted curve cut to the box about the view (curve_clip.h), as displayed
+    // (after its warp), before a dash is laid along it; never in a capture pass, which
+    // sees the source whole.
+    auto cut = clip_curve(n.geometry.path, local_bounds, n.world, curve_clip_half_extents(frame_size));
+    if (cut != n.geometry.path) {
+      local_bounds = path_bounds(*cut);
+      n.geometry.path = std::move(cut);
     }
   }
   if (ops && p.ops.any && n.geometry.path) {  // C3 V2: trim and dash, before bounds are taken
