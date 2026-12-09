@@ -1706,6 +1706,20 @@ def cmd_run(a) -> int:
     if not a.resume:  # the directory is this run's now: no earlier run's pass may be resumed from it
         for st in run_dir.glob("*/*/status.json"):
             st.unlink()
+    # What the run tests: a clean worktree's commit, synced as that commit's files to every
+    # machine (so an edit made while the run goes reaches none of them, and a reused tree's
+    # .pld-sync-commit names it); a dirty worktree's files as they are when each machine syncs.
+    tested = run_dir / "tested"
+    if a.resume and tested.is_file():
+        was = tested.read_text().split()
+        if was[1:] == ["clean"] and (dirty or head != was[0]):
+            raise GateError(f"--resume: the run tested {was[0][:12]} with a clean worktree, and this worktree is "
+                            + (f"at {head[:12]}" if head != was[0] else "no longer clean")
+                            + "; one run's record names one commit, so start a new run (without --resume)")
+        dirty = was[1:] != ["clean"]
+    else:
+        tested.write_text(f"{head} {'dirty' if dirty else 'clean'}\n")
+    sync_commit = None if dirty else head
     (run_dir / "run-id").write_text(run_id + "\n")
     if not a.run_dir:
         prune_runs(RUNS_ROOT)
@@ -1734,7 +1748,7 @@ def cmd_run(a) -> int:
     def machine(name: str) -> Machine:
         if name not in machines:
             machines[name] = Machine("local", None, run_id=run_id) if name == "local" else \
-                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], head if a.post else None, run_id)
+                Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id)
         return machines[name]
 
     machine_of: dict[tuple[str, str], str | None] = {}
@@ -2005,7 +2019,13 @@ def cmd_run(a) -> int:
             with contextlib.suppress(OSError, ValueError):
                 if json.loads(st.read_text()).get("status") == "pass":
                     st.unlink()
-    summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
+    # a node here runs in the worktree itself, so an edit while the run went reached it
+    changed = not dirty and "local" in machines and head_and_dirty(ROOT) != (head, False)
+    if changed:
+        print("gate: the worktree changed while the run went; nodes run on this machine may have seen the change "
+              "(those on other machines ran the commit)", flush=True)
+    summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed,
+               "requested": a.names, "hosts": hosts, "as": here,
                "picks": picks, "lost": lost, "gate_errors": crashed,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,

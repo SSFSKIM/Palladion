@@ -589,3 +589,58 @@ def on_tag(run_id):
     sys.path.insert(0, str(REPO / "tools/lib"))
     import on
     return on.run_tag(run_id)
+
+
+# ------------------------------------------------------------------ what a run tests
+
+def commit_all(checkout, env):
+    for args in (["add", "-A"], ["commit", "-q", "-m", "x"]):
+        subprocess.run(["git", *args], cwd=checkout, env=env, check=True, capture_output=True)
+    return subprocess.run(["git", "rev-parse", "HEAD"], cwd=checkout, env=env, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def test_a_clean_runs_remote_tree_is_its_commit_and_a_dirty_runs_is_the_worktree(world, tmp_path):
+    checkout, machines, env = world
+    head = commit_all(checkout, env)
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert s["dirty"] is False and nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert (machines / "main/c1/wt/.pld-sync-commit").read_text().strip() == head
+    write(checkout, "scratch.txt", "x")
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run2")
+    assert s["dirty"] is True and nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    assert (machines / "main/c1/wt/.pld-sync-commit").read_text().strip() == "worktree"
+
+
+def test_an_edit_made_while_a_clean_run_goes_reaches_none_of_its_machines(world, tmp_path):
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", f"""
+        [[job]]
+        name = "edit"
+        hosts = ["g"]
+        run = 'echo edited > "{checkout}/marker.txt"'
+        [[job]]
+        name = "see"
+        hosts = ["lin"]
+        consumes = [{{ job = "edit", hosts = ["g"] }}]
+        run = 'cat marker.txt > "$PALLADION_ARTIFACTS/seen.txt"'
+    """)
+    write(checkout, "marker.txt", "committed\n")
+    commit_all(checkout, env)
+    r, s, rd = run(world, tmp_path, "see", "--host", "g,lin", "--machine", "g=main")
+    assert {n["status"] for n in s["nodes"]} == {"pass"}, r.stdout + r.stderr
+    assert (checkout / "marker.txt").read_text() == "edited\n"  # the edit happened mid-run, before `see` synced
+    assert (rd / "lin/see/artifacts/seen.txt").read_text() == "committed\n"
+    assert s["dirty"] is False
+
+
+def test_a_resume_of_a_clean_run_refuses_a_moved_head(world, tmp_path):
+    checkout, machines, env = world
+    commit_all(checkout, env)
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert nodes(s)[("build", "g")]["status"] == "pass"
+    write(checkout, "more.txt", "x")
+    commit_all(checkout, env)
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
+    assert r.returncode != 0 and "--resume: the run tested" in r.stderr and "start a new run" in r.stderr, r.stderr
