@@ -106,6 +106,10 @@ class PresenceMixin:
             end_iv = cleanup or iv
             for a in item.animations:
                 self._walk_presence(a, end_iv)
+            extra = _own_presence(item, Succession)  # its own, at its start and its cleanup edge
+            if extra:
+                self._presence_of(item, iv, end_iv)
+                self.presence_methods[id(item)] = extra
             return
         if isinstance(item, AnimationGroup):
             self._group_walk(item, iv, cleanup or iv)
@@ -113,14 +117,24 @@ class PresenceMixin:
         self._presence_of(item, iv, cleanup or iv)
 
     def _group_walk(self, g: AnimationGroup, iv, end_iv) -> None:
-        """A group's members, each with its own cleanup in member order (as Manim's
-        `clean_up_from_scene`), then what the group adds of its own (an override of
-        `introduces`, `introduces_at_end`, `removes` or `places`), layered on top."""
+        """A group's members (nested groups' and Successions' too) and what the group adds
+        of its own (an override of `introduces`, `introduces_at_end`, `removes`, `places`
+        or `places_at_end`, after its members), walked in member order, as Manim's group
+        begins every member and then runs `clean_up_from_scene` on each in member order:
+        the orders the walk gave are then dealt again, every start before every cleanup,
+        each in the walk's order (a Succession's members' cleanups, at the group's end,
+        where the Succession stands among the members)."""
+        first = len(self.presence_items)
         self._group_presence(g, iv, end_iv)
         extra = _own_presence(g)
         if extra:
             self._presence_of(g, iv, end_iv)
             self.presence_methods[id(g)] = extra
+        walked = self.presence_items[first:]
+        numbers = sorted(o for e in walked for o in (e[3], e[4]))
+        n = len(walked)
+        self.presence_items[first:] = [(a, s_iv, e_iv, numbers[k], numbers[n + k])
+                                       for k, (a, s_iv, e_iv, _, _) in enumerate(walked)]
 
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among
@@ -211,6 +225,19 @@ class PresenceMixin:
 
         def place(n: Node, how, item: Item, iv, which: str, order: int) -> None:
             placements.append((order, n, how, _Event(0.0, iv, which, item, order)))
+
+        def place_again(n: Node, how: str, item: Item, iv, which: str, order: int) -> None:
+            """A bring to front or back: where the same edge of the same item already
+            places `n` (its introduction, at the top or in a source's slot), one placement,
+            the one asked for, at the later place among that edge's (as a second would
+            rank), and no source's slot."""
+            for k in range(len(placements) - 1, -1, -1):
+                o, m, h, ev = placements[k]
+                if m is n and ev is not None and ev.item is item and ev.which == which and o == order:
+                    del placements[k]
+                    after.pop(id(n), None)
+                    break
+            place(n, how, item, iv, which, order)
 
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
             for top in family_nodes([h], type(item).__name__):
@@ -325,7 +352,19 @@ class PresenceMixin:
                 for n in family_nodes([h], type(item).__name__):
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
-                    place(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+                    place_again(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+            for h, how in of(item, "places_at_end"):  # a clean-up's `scene.add` of a node on screen
+                for n in family_nodes([h], type(item).__name__):
+                    if n.parent is not None and n.parent is not self.core.root:
+                        top = n
+                        while top.parent is not None and top.parent is not self.core.root:
+                            top = top.parent
+                        raise NotImplementedError(
+                            f"{type(item).__name__} at {item.site[0]}:{item.site[1]} places {_name(n)} again at its "
+                            f"end, which is drawn inside {_name(top)}: paint order is kept among the scene's own "
+                            f"objects, so it would move all of {_name(top)}, or nothing within it. Animate "
+                            f"{_name(top)} as a whole, or take the object out of it first")
+                    place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
@@ -445,7 +484,8 @@ class PresenceMixin:
         """Paint order at every frame (AD5): `z_index` first, then the tree order of each
         node's latest placement at or before the frame (an introduction of what is off
         screen, again after a removal, a bring to front or back). Where no
-        node is placed twice, the order of the root's children says it (`paint_order`).
+        node is placed twice and none to the back, the order of the root's children says
+        it (`paint_order`).
         Else each placement takes a rank in the tree's order (to the back below every rank
         before it; a morph's target its source's), and a node's `z_index` is written as
         `index · (placements + 1) + rank` with `index` its authored `z_index` among the
@@ -493,7 +533,7 @@ class PresenceMixin:
         for nid, writes in ranks.items():  # a target whose source has one rank takes it
             ranks[nid] = [(fixed(src), ev, None) if src is not None and fixed(src) is not None else (r, ev, src)
                           for r, ev, src in writes]
-        if all(len(v) == 1 for v in ranks.values()):
+        if all(len(v) == 1 for v in ranks.values()) and backs == 0:  # a placement at the back is no slot's
             return
         z = {}
         for nid, n in nodes.items():
@@ -768,10 +808,11 @@ class PresenceMixin:
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
 
 
-def _own_presence(g: AnimationGroup) -> frozenset:
-    """The presence methods a group overrides: what it adds beyond its members'."""
-    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places")
-                     if getattr(type(g), k) is not getattr(AnimationGroup, k))
+def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:
+    """The presence methods a group (of class `base`) overrides: what it adds beyond its members'."""
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places",
+                                 "places_at_end")
+                     if getattr(type(g), k) is not getattr(base, k))
 
 
 def _authored_visible(node: Node):

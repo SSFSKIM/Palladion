@@ -519,7 +519,7 @@ def _unsequenced(g: AnimationGroup) -> list:
     for a in g._played():
         if isinstance(a, Succession):
             continue
-        out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a.mobjects)
+        out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a._grouped_mobjects())
     return out
 
 
