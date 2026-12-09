@@ -56,7 +56,7 @@ def test_a_scene_reads_as_manims_at_its_registered_frames(name, pld_ir, tmp_path
             assert (ours is None) == (manims is None), where
             if manims is None:
                 continue
-            assert measure.agree(ours, manims), f"{where}: {measure.worst(ours, manims) / measure.PIXEL:.3f} px"
+            assert measure.agree(ours, manims), f"{where}: {measure.worst(ours, manims):.3f} px"
             assert abs(ours["opacity"] - manims["opacity"]) <= 1 / 255, where
             if "level" in q:  # a white shape over black reads its opacity (root I4: blended in encoded values)
                 assert abs(255 * ours["opacity"] - q["level"]) <= 1, where
@@ -80,7 +80,7 @@ def test_a_sharp_stroked_corner_is_mitred_as_manim_draws_it(pld_ir, tmp_path):
     package = build(composed_palladion.still(triangle), pld_ir, tmp_path)
     (ours,) = evaluated.quantities(evaluated.draws(pld_ir, package, 0), [{"colour": case["colour"]}])
     manims = dict(zip(("x", "y", "width", "height"), f64(case["geometry"])))
-    assert measure.agree(ours, manims), f"{measure.worst(ours, manims) / measure.PIXEL:.3f} px"
+    assert measure.agree(ours, manims), f"{measure.worst(ours, manims):.3f} px"
 
 
 def test_a_path_is_read_as_the_curves_it_draws():
