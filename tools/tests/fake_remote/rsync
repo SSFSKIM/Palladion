@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""A stand-in for rsync in the gate's tests: `host:path` is $HOME/path on this machine.
-FAKE_RSYNC_FAIL_FETCH=1 fails a copy from a machine's artifacts, as a slow link would."""
+"""A stand-in for rsync in the gate's tests: `host:path` is $HOME/path on this machine
+(with $FAKE_MACHINES, $FAKE_MACHINES/<host>/path, and a host marked down refuses, as
+fake_remote/ssh says). FAKE_RSYNC_FAIL_FETCH=1 fails a copy from a machine's artifacts,
+as a slow link would."""
 import os
 import re
 import sys
 
+machines = os.environ.get("FAKE_MACHINES")
 home = os.environ["HOME"]
 args, out, fetch = sys.argv[1:], [], False
 while args:
@@ -15,9 +18,12 @@ while args:
     m = re.match(r"^([A-Za-z0-9_.-]+):(.*)$", a)
     if m:
         fetch = fetch or "/artifacts/" in m[2]
-        a = os.path.join(home, m[2])
+        if machines and os.path.exists(os.path.join(machines, m[1] + ".down")):
+            print(f"ssh: connect to host {m[1]} port 22: Connection refused", file=sys.stderr)
+            sys.exit(255)
+        a = os.path.join(os.path.join(machines, m[1]) if machines else home, m[2])
     out.append(a)
-with open(os.path.join(home, "rsync.log"), "a") as f:
+with open(os.path.join(machines or home, "rsync.log"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
 if fetch and os.environ.get("FAKE_RSYNC_FAIL_FETCH"):
     print("rsync: connection unexpectedly closed (fake)", file=sys.stderr)
