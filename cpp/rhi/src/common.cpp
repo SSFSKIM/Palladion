@@ -1239,6 +1239,8 @@ void stallAbort(const char* format, ...) {
     const int flags = regular ? -1 : fcntl(STDERR_FILENO, F_GETFL);
     const bool nonBlocking = flags != -1 && fcntl(STDERR_FILENO, F_SETFL, flags | O_NONBLOCK) != -1;
     if (n > 0 && (regular || nonBlocking)) (void)!write(STDERR_FILENO, text, std::min<size_t>(size_t(n), sizeof text - 1));
+    // fd 2's file status is shared with whatever else holds the open file (a parent shell, a pipe's writer): put it back.
+    if (nonBlocking) (void)fcntl(STDERR_FILENO, F_SETFL, flags);
     std::abort();
 }
 
