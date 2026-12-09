@@ -10,7 +10,7 @@ set -euo pipefail
 pdl="${1:?usage: replay.sh <W-math.pdl> <out>}"
 out="${2:?usage: replay.sh <W-math.pdl> <out>}"
 bin=build/release/bin/pld-tier0-gpu
-if [ "$(uname -s)" = Darwin ]; then lock=("$HOME/locks/measure"); else lock=(flock "$HOME/locks/measure"); fi
+lock=(tools/measure)
 for scale in 1 2; do
   "${lock[@]}" "$bin" replay "$pdl" --scales "$scale" --tolerances 0.05,0.1 \
     --modes hybrid64,analytic,mask64 --widths 8,16,32,64 | tee -a "$out/replay.jsonl"

@@ -191,6 +191,7 @@ class Clip:
     spring: tuple = ()
     smooth_handles: bool = False  # warp
     additive: bool = False
+    release: bool = False  # absent from its end: the property returns to what it would be without it
     site: tuple = ("<unknown>", 0)
 
 
@@ -297,14 +298,21 @@ class Node:
         return p
 
     def tween(self, prop: str, *, to, during, start=None, rate: Callable | None = None,
-              additive: bool = False, site=None) -> Clip:
+              additive: bool = False, release: bool = False, site=None) -> Clip:
         """Tweens `prop` from `start` to `to` over the solved span of `during`. An
         absolute tween starts by default from the current value (`FROM_CURRENT`: the
         end value of the latest clip before it, resolved at build); an additive one
         tweens an offset, from the neutral offset by default (zero; the identity for
         rotation, whose additive offsets compose onto the value beneath). `rate` maps
         progress in [0, 1] to progress, and is traced (a Python function of one Expr),
-        never stored."""
+        never stored.
+
+        `release=True`, on this method and every clip method: the clip holds nothing.
+        From its end the property is what it would be without it (an earlier clip's
+        hold or the base value, an expression among them; on the additive layer,
+        nothing added), and no later clip starts from it. Manim's suspended updaters
+        are an absolute clip with `release`: the expression resumes at its end. A
+        released clip that solves to zero length is refused at build."""
         p = self._prop(prop)
         what = f"{type(self).__name__}.{prop}"
         if start is None:
@@ -313,17 +321,18 @@ class Node:
             raise ValueError(f"{what}: an additive tween starts from an offset, not FROM_CURRENT")
         rate_expr = None if rate is None else trace(rate)[0]
         clip = Clip(p, during, "tween", coerce(start, p.components, what), coerce(to, p.components, what),
-                    rate=rate_expr, additive=additive, site=site_of(site))
+                    rate=rate_expr, additive=additive, release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
-    def follow(self, prop: str, fn: Callable, *, during, additive: bool = False, site=None) -> Clip:
+    def follow(self, prop: str, fn: Callable, *, during, additive: bool = False, release: bool = False,
+               site=None) -> Clip:
         """Drives `prop` over `during` by `fn(t)`, t being clip-local seconds, traced."""
         p = self._prop(prop)
         out = trace(fn)
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
-        clip = Clip(p, during, "expr", expr=out, additive=additive, site=site_of(site))
+        clip = Clip(p, during, "expr", expr=out, additive=additive, release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
@@ -360,7 +369,7 @@ class Node:
         return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured)))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
-    def progress(self, prop: str, fn: Callable, *, during, site=None) -> Clip:
+    def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:
         """Drives `prop` over `during` by `fn(p, *current)`, or `fn(p, *current,
         elapsed)` when fn cannot be called without it: p the clip's linear progress in
         [0, 1], `current` the components of the property's current value on the
@@ -372,17 +381,18 @@ class Node:
         out = trace(fn, 1 + p.components + (1 if _takes_one_more(fn, 1 + p.components) else 0))
         if len(out) != p.components:
             raise ValueError(f"{prop}: expected {p.components} component(s), got {len(out)}")
-        clip = Clip(p, during, "progress", expr=out, site=site_of(site))
+        clip = Clip(p, during, "progress", expr=out, release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 
     def spring(self, prop: str, *, target, during, stiffness: float, damping: float, mass: float = 1.0,
-               site=None) -> Clip:
+               release: bool = False, site=None) -> Clip:
         """Follows `target` with spring dynamics over `during`: a stateful domain,
         baked at build. `target` may vary with time, never with a runtime input."""
         p = self._prop(prop)
         clip = Clip(p, during, "spring", end=coerce(target, p.components, f"{type(self).__name__}.{prop}"),
-                    spring=(float(stiffness), float(damping), float(mass)), site=site_of(site))
+                    spring=(float(stiffness), float(damping), float(mass)), release=bool(release),
+                    site=site_of(site))
         self._clips.append(clip)
         return clip
 
@@ -399,7 +409,8 @@ class _Shape(Node):
     stroke_width = Prop(P.StrokeWidth, 1)
     geometry = Prop(P.Geometry, 0)
 
-    def warp(self, fn: Callable, *, during, smooth_handles: bool = False, site=None) -> Clip:
+    def warp(self, fn: Callable, *, during, smooth_handles: bool = False, release: bool = False,
+             site=None) -> Clip:
         """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
         clip's linear progress, (x, y) the point captured at the clip's start in the
         coordinates of the node's embedding (C3 AD8). Traced, never stored."""
@@ -407,7 +418,7 @@ class _Shape(Node):
         if len(out) != 2:
             raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
         clip = Clip(type(self).geometry, during, "warp", expr=out, smooth_handles=bool(smooth_handles),
-                    site=site_of(site))
+                    release=bool(release), site=site_of(site))
         self._clips.append(clip)
         return clip
 

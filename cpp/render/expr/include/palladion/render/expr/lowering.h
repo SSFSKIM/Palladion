@@ -46,7 +46,7 @@ enum class TapeOp : std::uint8_t {
   Const = 0,       // dst = f32 bits in a
   Leaf = 1,        // dst = leaves[leafBase + a] (Time, RuntimeInput and Read)
   Param = 3,       // dst = parameter a, tangent a seeded with 1
-  // 4 .. 34: the ExprOp with that id, operands in registers a, b, c.
+  // 4 .. 34 and 40 (Mod): the ExprOp with that id, operands in registers a, b, c.
   LoopIndex = 35,  // dst = float(counter[a])
   LoopBegin = 37,  // counter[b] = 0; if a (trip count) is 0, jump to c
   Mov = 60,        // dst = register a, every channel
