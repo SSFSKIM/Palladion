@@ -89,3 +89,19 @@ test("check proves the lookup and pauses nothing", async () => {
   calls = provider([{ ...RUNNING, name: "other" }]);
   assert.equal((await worker.fetch(req("/check"), ENV)).status, 404);
 });
+
+test("every answer the relay makes carries its mark, so a platform error is never read as its refusal", async () => {
+  const answers = [];
+  provider([RUNNING]);
+  answers.push(await worker.fetch(req("/pause"), ENV)); // 204
+  answers.push(await worker.fetch(req("/check"), ENV)); // 204
+  answers.push(await worker.fetch(req("/pause", { token: null }), ENV)); // 404
+  provider([{ ...RUNNING, status: "Paused" }]);
+  answers.push(await worker.fetch(req("/pause"), ENV)); // 409
+  provider([RUNNING], { listOk: false });
+  answers.push(await worker.fetch(req("/pause"), ENV)); // 503
+  provider([RUNNING], { pauseOk: false });
+  answers.push(await worker.fetch(req("/pause"), ENV)); // 502
+  assert.deepEqual(answers.map((r) => r.status), [204, 204, 404, 409, 503, 502]);
+  for (const r of answers) assert.equal(r.headers.get("X-Palladion-Relay"), "1");
+});

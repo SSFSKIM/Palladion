@@ -9,6 +9,7 @@
 //   POST /check   same token -> 204 when exactly one instance has that name, 404 otherwise
 //                 (proves the lookup without pausing).
 //   Anything else (method, path, a missing or wrong token) -> a bare 404.
+// Every response the relay builds carries "X-Palladion-Relay: 1"; a status without it is the platform's.
 // The request is read for its method, path and Authorization header only: no instance, parameter
 // or body is taken from it. Responses carry a status and no body, never the provider's answer.
 //
@@ -23,7 +24,10 @@ const REGION_BASES = {
   "europe-01": "https://backendeu.jarvislabs.net/",
 };
 
-const bare = (status) => new Response(null, { status });
+// Every answer the relay makes carries this mark: the L4 reads a 409 or 503 as definite only when it is
+// the relay's own, never one the platform returned in its place.
+const MARK = { "X-Palladion-Relay": "1" };
+const bare = (status) => new Response(null, { status, headers: MARK });
 
 async function digest(s) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));

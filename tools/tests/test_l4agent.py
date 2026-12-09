@@ -22,6 +22,7 @@ class Box:
     def __init__(self, tmp: Path):
         self.tmp = tmp
         self.paths = l4agent.Paths(home=str(tmp / "home"), state=str(tmp / "state"), proc=str(tmp / "proc"),
+                                   run=str(tmp / "run"),
                                    etc=str(tmp / "etc"))
         (tmp / "proc/sys/kernel/random").mkdir(parents=True)
         (tmp / "proc/sys/kernel/random/boot_id").write_text(BOOT + "\n")
@@ -314,7 +315,8 @@ def test_the_command_line_hold_round_trip(box, capsys):
 def test_the_machine_local_file_sets_the_idle_period_and_the_hold_ceiling(box):
     (box.paths.etc / "config.json").write_text(json.dumps({"home": str(box.paths.home), "idle_s": 600,
                                                            "max_hold_s": 3600}))
-    p = l4agent.Paths(state=str(box.paths.state), proc=str(box.paths.proc), etc=str(box.paths.etc))
+    p = l4agent.Paths(state=str(box.paths.state), proc=str(box.paths.proc), etc=str(box.paths.etc),
+                      run=str(box.tmp / "run"))
     assert p.idle_s == 600 and p.home == box.paths.home
     with pytest.raises(SystemExit):
         l4agent.add_hold(p, T0, T0 + 3601, "too long", "k0")
@@ -662,7 +664,7 @@ def test_a_slow_pause_call_keeps_the_fence(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     now = T0 + l4agent.IDLE_S
-    times = iter([now + 35, now + 35 + 240])  # after the drain; after a pause call that took 4 min
+    times = iter([now + 35, now + 35, now + 35 + 240])  # the drain; the last check; a 4-min pause call
     fw = FakeFence()
     what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: next(times))
     assert what == "paused" and fw.closed
@@ -692,7 +694,7 @@ def idle_box(box):
 
 def test_the_settle_runs_from_when_the_pause_command_returned(box):
     now = idle_box(box)
-    times = iter([now + 35, now + 35 + 120])  # after the drain; after a call that took 2 min
+    times = iter([now + 35, now + 35, now + 35 + 120])  # the drain; the last check; a call that took 2 min
     what = l4agent.tick(box.paths, now, fence=FakeFence(), gpu=no_gpu, sleep=lambda _s: None,
                         clock_fn=lambda: next(times))
     assert what == "paused" and box.clock()["pause_requested_at"] == now + 155
@@ -746,18 +748,26 @@ def test_real_work_found_at_the_recheck_restarts_the_idle_clock(box):
     assert tick(box, now + 60)[0].startswith("idle ")
 
 
-def test_a_connection_that_arrives_after_the_fence_never_vetoes_the_pause(box):
-    box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", uid=0)
-    now = idle_box(box)
+def test_a_handshake_on_either_side_of_the_fence_going_up_is_drained(box):
+    """A login that arrives just before the fence is linked can pass PAM's account check and still be a
+    pre-auth process when the agent looks: anything seen right after publication is waited for."""
+    for side in ("before", "after"):
+        box.proc(80, "sshd", "sshd: /usr/sbin/sshd -D [listener] 1 of 10-100 startups", uid=0)
+        now = idle_box(box)
 
-    class ArrivingFence(FakeFence):
-        def close(self, idle_s):
-            super().close(idle_s)
-            box.proc(90, "sshd", "sshd: [accepted]", uid=0, ppid=80)  # right behind the fence, and slow
+        class ArrivingFence(FakeFence):
+            def close(self, idle_s):
+                if side == "before":
+                    box.proc(90, "sshd", "sshd: [accepted]", uid=0, ppid=80)  # past the account check, slow
+                super().close(idle_s)
+                if side == "after":
+                    box.proc(90, "sshd", "sshd: [accepted]", uid=0, ppid=80)
 
-    fw = ArrivingFence()
-    what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: now + 5)
-    assert what == "paused" and fw.closed
+        fw = ArrivingFence()
+        what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: now + 5)
+        assert what == "pause cancelled: 1 ssh handshake(s) still unfinished", side
+        assert box.pause_calls() == 0 and not fw.closed and box.clock()["last_activity"] == T0  # clock kept
+        box.gone(90)
 
 
 def test_a_pause_request_does_not_skip_the_failure_backoff(box):
@@ -769,6 +779,51 @@ def test_a_pause_request_does_not_skip_the_failure_backoff(box):
 
 
 def test_a_pause_request_from_before_a_boot_is_dropped(box):
-    l4agent.write_json(box.paths.request, {"at": T0 - 3600 + 30, "by": "k0"})  # made just before the pause
-    what, _ = tick(box, T0 - 3600 + 60)  # the resumed boot's first tick, a minute after boot
+    boot = T0 - 3600  # the staged /proc/stat's btime
+    l4agent.write_json(box.paths.request, {"at": boot - 30, "by": "k0"})  # made just before the pause
+    what, _ = tick(box, boot + 60)  # the resumed boot's first tick, a minute after boot
     assert what.startswith("idle 60") and not box.paths.request.exists() and box.pause_calls() == 0
+
+
+def test_a_pause_request_made_on_this_boot_before_its_first_tick_is_kept(box):
+    boot = T0 - 3600
+    l4agent.write_json(box.paths.request, {"at": boot + 20, "by": "k0"})  # after the boot, before any tick
+    what, _ = tick(box, boot + 60)
+    assert what == "paused" and box.pause_calls() == 1
+
+
+def test_a_full_state_disk_does_not_fence_every_tick(box, monkeypatch):
+    """Neither the fingerprint nor the clock can be written: the retry deadline is kept under /run."""
+    now = idle_box(box)
+    real_write = l4agent.write_json
+
+    def full_disk(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    def write_json(p, v):
+        if p == box.paths.clock:
+            full_disk()
+        real_write(p, v)
+
+    monkeypatch.setattr(l4agent, "fingerprint", full_disk)
+    monkeypatch.setattr(l4agent, "write_json", write_json)
+    what, fw = tick(box, now)
+    assert what == "pause failed" and not fw.closed and box.pause_calls() == 0
+    what, fw = tick(box, now + 60, fw=fw)
+    assert what == "idle; waiting to retry the pause" and fw.log.count("close") == 1 and not fw.closed
+    assert box.pause_calls() == 0
+
+
+def test_the_last_check_restarts_the_idle_clock_at_its_own_time(box, monkeypatch):
+    now = idle_box(box)
+    real = l4agent.fingerprint
+
+    def slow_fingerprint(paths, t, **k):  # two minutes, and a gate run's hold lands meanwhile
+        l4agent.add_hold(paths, t, t + 3600, "a gate run's first sync", "gate")
+        return real(paths, t, **k)
+
+    monkeypatch.setattr(l4agent, "fingerprint", slow_fingerprint)
+    times = iter([now + 5, now + 125])
+    what = l4agent.tick(box.paths, now, fence=FakeFence(), gpu=no_gpu, sleep=lambda _s: None,
+                        clock_fn=lambda: next(times))
+    assert what.startswith("pause cancelled: hold ") and box.clock()["last_activity"] == now + 125
