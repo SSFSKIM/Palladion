@@ -133,7 +133,8 @@ def write_new(
 
     The flushed temporary file is hard-linked to ``path``, which fails when the name is
     taken: of concurrent writers exactly one creates it, and a reader never sees it
-    partly written. Returns ``False``, writing nothing, when ``path`` already exists.
+    partly written. Returns ``False``, writing nothing, when ``path`` already exists; the
+    name is durable on return either way.
     Directories are flushed as by ``write_atomic``.
     """
     path = Path(path)
@@ -147,12 +148,15 @@ def write_new(
             full_fsync(f.fileno())
         try:
             os.link(tmp, path, follow_symlinks=False)
+            created = True
         except FileExistsError:
-            return False
+            created = False
     finally:
         os.unlink(tmp)
+    # Also when the name was taken: the caller is about to rely on the entry that stands,
+    # whose writer may not have flushed its link yet.
     if durable_from is None:
         fsync_dir(path.parent)
     else:
         fsync_chain(path.parent, durable_from)
-    return True
+    return created

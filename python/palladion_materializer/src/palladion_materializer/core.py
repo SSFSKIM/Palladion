@@ -1004,7 +1004,11 @@ class Materializer:
 
         lock = LockDirectory(lock_dir).load()
         results = []
-        items = [("assets", k, e) for k, e in lock.assets.items()] + [("imports", k, e) for k, e in lock.imports.items()]
+        items = (
+            [("assets", k, e) for k, e in lock.assets.items()]
+            + [("imports", k, e) for k, e in lock.imports.items()]
+            + [("tex", k, e) for k, e in lock.tex.items()]
+        )
         for section, name, e in items:
             if self.remote is not None and not self.store.has(e["blob"]):
                 try:
@@ -1020,6 +1024,16 @@ class Materializer:
             except MaterializerError as err:
                 results.append({"section": section, "id": name, "status": err.code, "blob": e["blob"], "message": err.message})
         return results
+
+    def lock_push(self, lock_dir: str | os.PathLike[str]) -> list[str]:
+        """Push every blob the lock's entries name: assets with their alignments, imports, and the
+        ``tex`` entries' SVGs, which no package names and so no closure carries (C6-D7)."""
+        if self.remote is None:
+            raise UsageError("no blob remote is configured")
+        lock = LockDirectory(lock_dir).load()
+        ids = {e["blob"] for section in (lock.assets, lock.imports, lock.tex) for e in section.values()}
+        ids |= {e["speech"]["alignment_blob"] for e in lock.assets.values() if e["kind"] == "speech"}
+        return push(self.store, self.remote, sorted(ids))
 
     def lock_prune(self, lock_dir: str | os.PathLike[str], asset: str) -> Path:
         lock = LockDirectory(lock_dir)

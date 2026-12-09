@@ -315,8 +315,8 @@ tex = schema(
                     "description": "Arguments in the order passed; no file name, path or anything of the host.",
                     "properties": {
                         "compiler": {"type": "array", "minItems": 1,
-                                     "prefixItems": [{"type": "string", "minLength": 1,
-                                                      "description": "The program's name."}],
+                                     "prefixItems": [{"type": "string", "minLength": 1, "pattern": r"^[^/\\]+$",
+                                                      "description": "The program's name, never a path to it."}],
                                      "items": {"type": "string"}},
                         "dvisvgm": {"type": "array", "items": {"type": "string"}},
                     }},

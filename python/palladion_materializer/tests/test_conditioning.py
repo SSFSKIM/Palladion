@@ -13,7 +13,7 @@ from palladion_materializer.formats.capabilities import output_size
 from PIL import Image
 
 from palladion_materializer.pngio import png_size
-from palladion_materializer.plates import plate
+from palladion_materializer.plates import declared_size, plate
 
 from fakes import FakeFrameSource
 from helpers import image, manifest, speech, video
@@ -214,7 +214,10 @@ def test_a_plate_before_materialization(tmp_path, _isolated_home):
     with Image.open(store.get(p1.blob)) as im:  # decodes as a PNG of the declared aspect
         im.load()
         assert (im.format, im.size, im.mode) == ("PNG", (640, 360), "RGB")
-    assert p1.duration_flicks == 5 * 705_600_000 and p1.size == (854, 480)
+    # layout reads the final rendition's size, whatever the tier: a draft and its final lay out identically
+    assert req["tier"] == "draft" and p1.duration_flicks == 5 * 705_600_000 and p1.size == (1920, 1080)
+    assert plate(video("gen/new", tier="final", duration=5), store, caps).size == p1.size == declared_size(req, caps)
+    assert declared_size(video(renditions={"final": {"resolution": "720p"}}), caps) == (1280, 720)
     sq = image("gen/sq", prompt="square")
     sq["spec"]["aspect"] = [1, 1]
     with Image.open(store.get(plate(sq, store, caps).blob)) as im:

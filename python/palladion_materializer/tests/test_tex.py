@@ -300,6 +300,8 @@ INVALID = [
     (lambda e: e["request"]["arguments"].update(compiler=[]), "$.request.arguments.compiler"),
     (lambda e: e["request"]["arguments"].update(compiler=["", "-x"]), "$.request.arguments.compiler[0]"),
     (lambda e: e["request"]["arguments"].update(compiler="latex"), "$.request.arguments.compiler"),
+    (lambda e: e["request"]["arguments"].update(compiler=["/usr/bin/latex"]), "$.request.arguments.compiler[0]"),
+    (lambda e: e["request"]["arguments"].update(compiler=["tex\\latex.exe"]), "$.request.arguments.compiler[0]"),
     (lambda e: e["request"]["arguments"].update(dvisvgm=["--page=1", 1]), "$.request.arguments.dvisvgm[1]"),
     (lambda e: e.update(blob="sha256:" + "A" * 64), "$.blob"),
     (lambda e: e.update(size=-1), "$.size"),
@@ -362,3 +364,100 @@ def test_tex_path_refuses_a_malformed_key(tmp_path):
     with pytest.raises(MaterializerError) as e:
         LockDirectory(tmp_path).tex_path("sha256:../../x")
     assert e.value.code == LOCK_INVALID
+
+
+# --- what the review of the entry found ---------------------------------------------
+
+
+def test_a_lock_directory_without_its_header_binds_nothing(tmp_path, store):
+    lock_dir = tmp_path / "riemann.lock"
+    write(lock_dir, store)
+    (lock_dir / "lock.json").unlink()
+    _refused(lock_dir, store)
+
+
+def test_a_linked_tex_directory_is_refused_by_reads_and_writes(tmp_path, store):
+    """A scene whose ``tex/`` points at another scene's neither reads nor replaces that scene's bindings."""
+    other = tmp_path / "other.lock"
+    theirs = write(other, store)
+    before = entry_path(other).read_bytes()
+    lock_dir = tmp_path / "riemann.lock"
+    LockDirectory.create(lock_dir, "calculus-series", "riemann")
+    (lock_dir / "tex").symlink_to(other / "tex", target_is_directory=True)
+    _refused(lock_dir, store)
+    for replace in (False, True):
+        with pytest.raises(MaterializerError) as e:
+            write(lock_dir, store, data=SVG2, replace=replace)
+        assert e.value.code == LOCK_INVALID
+    assert entry_path(other).read_bytes() == before and read_tex(other, REQUEST, store) == theirs
+
+
+def test_an_entry_found_only_by_case_folding_is_refused(tmp_path, store):
+    lock_dir = tmp_path / "riemann.lock"
+    write(lock_dir, store)
+    p = entry_path(lock_dir)
+    shouted = p.with_name(p.name[:64].upper() + ".json")
+    p.rename(shouted)
+    if not p.exists():
+        pytest.skip("this filesystem tells the two names apart: the entry is simply absent")
+    _refused(lock_dir, store)
+
+
+def test_a_writer_that_finds_the_name_taken_flushes_the_directory_before_it_returns(tmp_path, store, monkeypatch):
+    """The standing entry it returns may be a racing writer's whose own flush has not happened yet."""
+    from palladion_materializer import durable
+
+    lock_dir = tmp_path / "riemann.lock"
+    write(lock_dir, store)
+    flushed = []
+    monkeypatch.setattr(durable, "fsync_chain", lambda directory, upto: flushed.append(os.fspath(directory)))
+    assert write(lock_dir, store, data=SVG2)["size"] == len(SVG)  # the first binding stands
+    assert flushed == [os.fspath(lock_dir / "tex")]
+
+
+@pytest.mark.parametrize("program", ["/opt/homebrew/bin/latex", "bin/latex", "C:\\texlive\\latex.exe"])
+def test_the_compiler_is_named_not_located(program):
+    with pytest.raises(MaterializerError) as e:
+        tex_key(edited(lambda r: r["arguments"].update(compiler=[program, "-output-format=dvi"])))
+    assert (e.value.code, e.value.where) == (LOCK_INVALID, "$.request.arguments.compiler[0]")
+
+
+def test_the_command_line_verifies_pushes_and_hydrates_tex_blobs(tmp_path):
+    """The SVGs are in no package's closure: `lock push` carries them, `lock verify` hydrates and hashes them."""
+    from helpers import PROJECT, SCENE, Env
+
+    host = Env(tmp_path / "host1")
+    _, lock_dir = host.checkout("work")
+    store = BlobStore(host.home / "blobs")
+    blob = store.put_bytes(SVG)
+    entry = write_tex(lock_dir, PROJECT, SCENE, REQUEST, blob, len(SVG), TOOLCHAIN, "c3:mathtex")
+
+    def verify(env, lock):
+        p = env.cli("lock", "verify", "--lock-dir", lock)
+        return p.returncode, json.loads(p.stdout)
+
+    assert verify(host, lock_dir) == (0, [{"section": "tex", "id": entry["key"], "status": "ok", "blob": blob}])
+    assert json.loads(host.cli("closure", "push", "--lock-dir", lock_dir).stdout) == []  # no package names it
+    pushed = host.cli("lock", "push", "--lock-dir", lock_dir)
+    assert pushed.returncode == 0 and json.loads(pushed.stdout) == [blob], pushed.stderr
+
+    clone = Env(tmp_path / "host2", remote=host.remote)  # an empty store, the same remote, no TeX
+    _, lock2 = clone.checkout("clone")
+    import shutil
+
+    shutil.copytree(lock_dir, lock2)
+    assert verify(clone, lock2)[0] == 0
+    theirs = BlobStore(clone.home / "blobs")
+    assert read_tex(lock2, REQUEST, theirs) == entry and theirs.get(blob).read_bytes() == SVG
+
+    path = theirs.get(blob)  # the same size, other bytes: only the digest tells
+    os.chmod(path, 0o644)
+    path.write_bytes(SVG2)
+    code, res = verify(clone, lock2)
+    assert code == 1 and [r["status"] for r in res] == [LOCK_BLOB_MISMATCH]
+
+    alone = Env(tmp_path / "host3", remote=None)  # no remote and no blob
+    _, lock3 = alone.checkout("alone")
+    shutil.copytree(lock_dir, lock3)
+    code, res = verify(alone, lock3)
+    assert code == 1 and [r["status"] for r in res] == [LOCK_BLOB_MISSING]

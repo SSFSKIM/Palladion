@@ -39,7 +39,9 @@ def _request(ck: Checker, req: Any, where: str) -> dict:
             ck.string(arg, f"{where}.arguments.{name}[{i}]", nonempty=False)
     if not args["compiler"]:
         raise ck.fail(f"{where}.arguments.compiler", "begins with the program's name")
-    ck.string(args["compiler"][0], f"{where}.arguments.compiler[0]")
+    program = ck.string(args["compiler"][0], f"{where}.arguments.compiler[0]")
+    if "/" in program or "\\" in program:  # a located executable keys the entry to one host
+        raise ck.fail(f"{where}.arguments.compiler[0]", "is the program's name, not a path to it")
     return req
 
 

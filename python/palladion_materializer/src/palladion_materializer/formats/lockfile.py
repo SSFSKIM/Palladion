@@ -337,13 +337,21 @@ class LockDirectory:
         Checker(LOCK_INVALID).blob_id(key, "tex key")
         return self.path / "tex" / (key.removeprefix("sha256:") + ".json")
 
-    def tex_keys(self) -> list[str]:
-        """Keys of the entries under ``tex/``, a flat directory of ``<64 hex>.json`` files."""
+    def _tex_dir(self) -> Path | None:
+        """``tex/``, or ``None`` when absent; a symbolic link or a file in its place is refused,
+        so no read or write lands in another scene's entries."""
         base = self.path / "tex"
-        if not base.exists() and not base.is_symlink():
-            return []
+        if not _present(base):
+            return None
         if base.is_symlink() or not base.is_dir():
             raise MaterializerError(LOCK_INVALID, "not a directory", str(base))
+        return base
+
+    def tex_keys(self) -> list[str]:
+        """Keys of the entries under ``tex/``, a flat directory of ``<64 hex>.json`` files."""
+        base = self._tex_dir()
+        if base is None:
+            return []
         keys = []
         for name in os.listdir(base):
             if name.startswith("."):
@@ -363,8 +371,10 @@ class LockDirectory:
         being its request's hash) also makes its request the one ``key`` names.
         """
         p = self.tex_path(key)
-        if not _present(p):
+        if self._tex_dir() is None or not _present(p):
             return None
+        if p.name not in os.listdir(p.parent):  # found only by a case-folding filesystem: another host misses it
+            raise MaterializerError(LOCK_INVALID, "file name is not the key in lowercase hex", str(p))
         entry = validate_tex(self._read(p), file=str(p))
         if entry["key"] != key:
             raise MaterializerError(LOCK_INVALID, f"entry for {entry['key']} under the file name of {key}", str(p))
@@ -378,6 +388,7 @@ class LockDirectory:
         """
         p = self.tex_path(entry["key"])
         data = dump_bytes(validate_tex(entry, file=str(p)))
+        self._tex_dir()
         if replace:
             write_atomic(p, data, durable_from=self.path)
         elif not write_new(p, data, durable_from=self.path):
@@ -512,11 +523,16 @@ def read_lock(path: str | os.PathLike[str]) -> Lock:
 def read_tex(lock_dir: str | os.PathLike[str], request: dict, store: _Store) -> dict | None:
     """The honoured tex entry for ``request``, or ``None`` when the lock directory has none.
 
-    A malformed entry, one whose key is not its request's hash or not its file's name, is
-    ``LOCK_INVALID``; a blob not in ``store`` at the recorded size is ``LOCK_BLOB_MISSING``
+    A lock directory without a valid ``lock.json``, a malformed entry, or one whose key is
+    not its request's hash or not its file's name, is ``LOCK_INVALID``; a blob not in ``store`` at the recorded size is ``LOCK_BLOB_MISSING``
     or ``LOCK_BLOB_MISMATCH``.
     """
-    entry = LockDirectory(lock_dir).read_tex_entry(tex_key(request))
+    key = tex_key(request)
+    lock = LockDirectory(lock_dir)
+    if not _present(lock.path):
+        return None
+    lock.header()  # a lock directory with no valid lock.json binds nothing (C6-D6)
+    entry = lock.read_tex_entry(key)
     if entry is not None:
         store.check(entry["blob"], size=entry["size"])
     return entry

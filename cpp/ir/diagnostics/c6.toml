@@ -88,6 +88,11 @@ severity = "error"
 summary = "A lock directory entry, import entry or header does not match palladion.lock/1 (or a configuration file is malformed)."
 fix = "Restore the file from git, or rewrite it through the materializer (approve, accept, import); never edit lock entries by hand."
 
+[LOCK_KIND_MISMATCH]
+severity = "error"
+summary = "The lock holds a valid entry of another kind at an id the scene declares (an image where the script now asks for a video, say): binding it would hand one kind's blob to the other."
+fix = "Remove the entry's file from the lock directory (assets/<id>.json) if the old asset is no longer wanted, or give the new request another id."
+
 [PROJECT_NOT_FOUND]
 severity = "error"
 summary = "No valid palladion.json names the scene's project between the scene script and the repository root; the project id is part of what makes a paid asset paid for once, so it is never guessed or taken from the environment."

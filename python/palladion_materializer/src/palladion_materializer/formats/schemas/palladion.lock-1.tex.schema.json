@@ -47,7 +47,7 @@
               "items": {"type": "string"},
               "minItems": 1,
               "prefixItems": [
-                {"description": "The program's name.", "minLength": 1, "type": "string"}
+                {"description": "The program's name, never a path to it.", "minLength": 1, "pattern": "^[^/\\\\]+$", "type": "string"}
               ],
               "type": "array"
             },
