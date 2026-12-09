@@ -86,6 +86,9 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
 struct BuildOptions {
   unsigned threads = 0;
   std::filesystem::path blob_root;  // the request's blobs root (C6's store); empty: none given
+  /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
+  /// the edit loop's build phases, by owner (K9.c).
+  std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

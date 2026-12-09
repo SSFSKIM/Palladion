@@ -1,3 +1,4 @@
+#include <chrono>
 #include "palladion/daemon/jobs/build.h"
 
 #include <fcntl.h>
@@ -554,18 +555,27 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
 
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& d,
                                               const BuildOptions& options) {
-  std::optional<ir::PackageBuild> build = ir::PackageBuild::from_wire(wire, d);
+  // Each stage timed when asked (the edit loop's phases); the stages and their order are FD3's.
+  auto timed = [&](const char* name, auto&& stage) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto ok = stage();
+    if (options.stage_seconds)
+      options.stage_seconds->emplace_back(
+          name, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return ok;
+  };
+  std::optional<ir::PackageBuild> build = timed("from_wire", [&] { return ir::PackageBuild::from_wire(wire, d); });
   if (!build) return std::nullopt;
-  if (!ir::validate_stage(*build, d)) return std::nullopt;
-  if (!typeset_stage(*build, d)) return std::nullopt;
-  if (!glyph_stage(*build, d)) return std::nullopt;
-  if (!ir::solve_stage(*build, d)) return std::nullopt;
-  if (!ir::resolve_stage(*build, d)) return std::nullopt;
-  if (!layout_stage(*build, d)) return std::nullopt;
-  if (!ir::bake_stage(*build, d, options.threads)) return std::nullopt;
-  if (!blob_stage(*build, options.blob_root, d)) return std::nullopt;
-  if (!ir::entity_stage(*build, d)) return std::nullopt;
-  return build->finish(d);
+  if (!timed("validate", [&] { return ir::validate_stage(*build, d); })) return std::nullopt;
+  if (!timed("typeset", [&] { return typeset_stage(*build, d); })) return std::nullopt;
+  if (!timed("glyph", [&] { return glyph_stage(*build, d); })) return std::nullopt;
+  if (!timed("solve", [&] { return ir::solve_stage(*build, d); })) return std::nullopt;
+  if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
+  if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
+  if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
+  if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
+  return timed("finish", [&] { return build->finish(d); });
 }
 
 }  // namespace palladion::daemon::jobs

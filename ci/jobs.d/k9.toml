@@ -6,17 +6,37 @@
 # runs in K0's `gpu-smoke`.
 
 [[job]]
-# FD15's same-host rows for the path an agent uses (G4, G6): a scene run through a daemon its
-# client starts, under the backend's validation, then rendered again from its .pldn by the native
-# `palladion` binary with no Python on its path; raw frames bit-identical, every replayed frame
-# rendered, no typesetting call while rendering (FD3), zero backend errors. Metal on the mini,
-# Vulkan on the L4.
+# FD15's same-host rows for the path an agent uses (G4, G6), over every scene of
+# examples/SUPPORTED: each scene run through a daemon its client starts, under the backend's
+# validation, writing a private frame cache; rendered again from its .pldn by the native
+# `palladion` binary with no Python on its path and no cache (raw frames bit-identical, every
+# frame rendered); and once more with the cache on, rendering nothing (cached against
+# --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. It
+# leaves four frames a scene for `examples-xbackend`. Metal on the mini, Vulkan on the L4. The
+# fixture binds its narration, so the job carries its blob.
 name = "replay"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'cmake --build --preset release --target palladion palladiond > /dev/null && python3 examples/tools/replay_check.py --out "$PALLADION_ARTIFACTS/replay"'
+blobs = "ci/blobs/k9.json"
 groups = ["premerge"]
-timeout = 20
+timeout = 40
+
+[[job]]
+# FD15's decode-and-compare on scenes (G4), K9's entry of encode-check: every scene of
+# examples/SUPPORTED encoded by the daemon with no frame cache, under the backend's validation:
+# the hardware stream on the zero-copy path (no frame byte read on the CPU) decoded and judged
+# against the GPU conversion's NV12 under `decode-scene` (frame count and timestamps exact, every
+# plane at least 35 dB), the readback stream bit for bit the raw frames, and the negative
+# controls (a wrong frame, a dropped frame, a changed byte) caught
+# (examples/tools/encode_check.py). Streams stay on the host; the artifacts are the reports.
+name = "encode-check"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 examples/tools/encode_check.py --out "$PALLADION_ARTIFACTS/k9-encode-check"'
+blobs = "ci/blobs/k9.json"
+groups = ["premerge"]
+timeout = 30
 
 [[job]]
 # The fixture's narration audio (examples/foundation_seams: C6's s4 entry under the fixture's

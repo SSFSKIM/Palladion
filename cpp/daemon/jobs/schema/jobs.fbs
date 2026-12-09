@@ -1,5 +1,11 @@
 // The payloads of palladiond's jobs that K9 registers (C1 FD14; Y8 extended): build, render,
-// sheet and keys. A Submit's payload is one of the *Request tables as a root (no file
+// sheet, keys, lint, dump, blobs, pick, encode and frame.
+//
+// The frame cache (C1 FD6, FD14; cpp/render/delegate/frame_cache.h): a request with `cache`
+// set (the default) serves each frame whose render key has a verified entry under
+// <Roots.cache>/frames/ and writes an entry for each frame it renders; with `cache` clear it
+// neither reads nor writes there, with the same arithmetic (--no-cache). A frame with entity ids
+// is never served from nor written to the cache. A request without a cache root uses none. A Submit's payload is one of the *Request tables as a root (no file
 // identifier); the Result's payload is the matching *Reply. Paths are absolute or relative to
 // the request's output root (Roots.output).
 //
@@ -39,6 +45,11 @@ table BuildRequest {
   package: string;     // the .pldn to write
   threads: uint;       // bake threads; 0 the hardware's (the bytes never depend on it)
 }
+// One build stage's wall time in the daemon (FD3's stages, in order), for the edit loop's phases.
+table StageTime {
+  name: string;
+  seconds: double;
+}
 table BuildReply {
   outcome: Outcome;
   package: string;     // the path written
@@ -48,6 +59,9 @@ table BuildReply {
   rate_num: long;      // the frame rate, frames per second num/den
   rate_den: long;
   typeset_calls: ulong;  // calls into the typesetting library during this job
+  stages: [StageTime];   // each stage that ran, in order
+  write_seconds: double; // writing the .pldn
+  job_seconds: double;   // the whole job in the daemon (what the client measures beyond it is the protocol's)
 }
 
 // render: frames of a built package, raw, to `<out>/frames/<frame, 6 digits>.rgba` (RGBA8,
@@ -63,6 +77,8 @@ table RenderRequest {
   reuse: bool = true;  // a run of equal frame keys is rendered once (false renders every frame)
   entity: bool;        // also read back the entity-id buffer (FD5) to <frame>.entity
   package_hash: string;
+  cache: bool = true;  // the frame cache (above); with `reuse`, a frame key seen earlier in the
+                       // request is rendered once and its later frames are links to that file
 }
 table RenderReply {
   outcome: Outcome;
@@ -76,6 +92,10 @@ table RenderReply {
   device: string;      // backend and adapter
   typeset_calls: ulong;  // calls into the typesetting library during this job: 0 (FD3's closure)
   backend_errors: uint;  // backend validation errors during this job
+  cached: ulong;         // frames served from the frame cache (of `frames`; `reused` counts the rest not rendered)
+  cache_stored: ulong;   // entries written
+  cache_errors: ulong;   // entries that could not be written (each only a later miss); the first's reason in the diagnostics
+  job_seconds: double;   // the whole job in the daemon
 }
 
 // sheet: a contact sheet of `cells` frames spread evenly from the first to the last, in a grid
@@ -90,6 +110,7 @@ table SheetRequest {
   columns: uint = 4;
   cell_width: uint = 480;
   package_hash: string;
+  cache: bool = true;
 }
 table SheetReply {
   outcome: Outcome;
@@ -97,6 +118,9 @@ table SheetReply {
   frames: [long];
   typeset_calls: ulong;
   backend_errors: uint;
+  rendered: ulong;
+  cached: ulong;
+  job_seconds: double;   // the whole job in the daemon
 }
 
 // keys: the render key of each frame, rendering nothing (C6's staleness check). Replay::Yes.
@@ -128,6 +152,7 @@ table LintReply {
   outcome: Outcome;
   errors: uint;
   warnings: uint;
+  job_seconds: double;   // the whole job in the daemon
 }
 
 // dump: the layout dump palladion.layout/0 at `frames` (empty: the sheet's twelve, spread
@@ -143,6 +168,7 @@ table DumpReply {
   outcome: Outcome;
   out: string;
   frames: [long];
+  job_seconds: double;   // the whole job in the daemon
 }
 
 // blobs: every blob the package names (its `blobs` table, in digest order), each looked up in
@@ -197,4 +223,80 @@ table PickReply {
   picked: [Picked];
   typeset_calls: ulong;
   backend_errors: uint;
+}
+
+// encode: frames of a built package (every frame when `frames` is empty) to a video file at
+// `out`, which appears by rename once the stream is closed (C1 FD12, contract Y11). `sink`:
+// "hardware" (the default) is HEVC in MP4 through the platform's encoder, zero-copy from the
+// final target (VideoToolbox on Metal, NVENC through CUDA on Vulkan); "readback" reads each frame
+// back as RGBA8 and encodes it losslessly (FFV1 in Matroska, bgra), bit for bit; "nv12" writes
+// the GPU conversion's NV12 frames themselves, concatenated, the sources a decoded stream is
+// judged against (FD15's decode-and-compare). The stream's
+// rate is the package's frame rate. A frame served from the frame cache reaches the sink through
+// an upload; with `cache` set, each rendered frame is also read back for its entry, beside the
+// encoder's path, so the zero-copy path alone is `cache` clear. `<out>.json` lists each frame's
+// render key and source. Replay::No: an encoder's bytes are not fixed by the request.
+table EncodeRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  out: string;
+  sink: string;        // "hardware" when empty, "readback" or "nv12"
+  frames: [long];
+  cache: bool = true;
+}
+table EncodeReply {
+  outcome: Outcome;
+  out: string;
+  sink: string;
+  frames: ulong;
+  rendered: ulong;
+  reused: ulong;
+  cached: ulong;
+  width: uint;
+  height: uint;
+  rate_num: uint;
+  rate_den: uint;
+  bitstream_bytes: ulong;      // encoded bytes the hardware sink wrote
+  sink_cpu_frame_bytes: ulong; // frame bytes the sink read on the CPU (0 on the hardware path)
+  frame_bytes_read_on_cpu: ulong;  // media's process-wide counter over this job (media/sink.h)
+  host_barriers: ulong;        // the device's SyncCounters::hostBarriers over this job (Vulkan)
+  readbacks: ulong;            // frames the job read back for the frame cache
+  render_epoch: string;
+  preset_key: string;
+  device: string;
+  typeset_calls: ulong;
+  backend_errors: uint;
+  job_seconds: double;   // the whole job in the daemon
+}
+
+// frame: one frame, by its index on the package's frame grid, as a PNG (RGBA, sRGB-encoded) at
+// `out`, by atomic rename: what C6 conditions a provider call on. Replay::Yes. The reply's
+// render key is the request's arithmetic (frame key, preset, epoch), whether the frame was
+// rendered or served from the cache.
+table FrameRequest {
+  jobs_schema: string;
+  package: string;
+  package_hash: string;
+  settings: RenderSettings;
+  frame: long;
+  out: string;
+  cache: bool = true;
+}
+table FrameReply {
+  outcome: Outcome;
+  out: string;
+  frame: long;
+  frame_key: string;
+  render_key: string;
+  render_epoch: string;
+  preset_key: string;
+  source: string;    // "rendered" or "cached"
+  tier1: bool;       // the frame ran the 3D pass (its Tier-1 section has content); false when not rendered
+  width: uint;
+  height: uint;
+  typeset_calls: ulong;
+  backend_errors: uint;
+  job_seconds: double;   // the whole job in the daemon
 }

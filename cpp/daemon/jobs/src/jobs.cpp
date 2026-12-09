@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <random>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,6 +23,8 @@
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
+#include "palladion/media/sink.h"
+#include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
 #include "frame_files.h"
 #include "png.h"
@@ -32,6 +36,7 @@ namespace dl = palladion::render::delegate;
 namespace fs = std::filesystem;
 namespace lint = palladion::daemon::lint;
 namespace S = palladion::schema;
+namespace media = palladion::media;
 
 std::string_view jobs_schema_id() noexcept { return kJobsSchemaId; }
 
@@ -197,7 +202,18 @@ void link_frame(const fs::path& existing, const fs::path& path, std::span<const 
   if (!ec) fs::rename(tmp, path, ec);
   if (ec) {
     fs::remove(tmp, ec);
-    write(path, bytes);  // the fast path's fallback: the frame's bytes, written as a rendered frame is
+    if (!bytes.empty()) {
+      write(path, bytes);  // the fast path's fallback: the frame's bytes, written as a rendered frame is
+      return;
+    }
+    // A repeat whose pixels the job no longer holds: a copy of the file, renamed into place.
+    ec.clear();
+    fs::copy_file(existing, tmp, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::rename(tmp, path, ec);
+    if (ec) {
+      fs::remove(tmp, ec);
+      throw JobError("copying " + existing.string() + " to " + path.string() + ": " + ec.message());
+    }
   }
 }
 
@@ -247,6 +263,20 @@ std::string frame_name(std::int64_t f) {
   return b;
 }
 
+std::string source_name(const dl::FrameResult& f) {
+  if (f.repeats >= 0) return "repeated";
+  switch (f.source) {
+    case dl::FrameSource::Rendered: return "rendered";
+    case dl::FrameSource::Reused: return "reused";
+    case dl::FrameSource::Cached: return "cached";
+  }
+  return "";
+}
+
+double seconds_since(std::chrono::steady_clock::time_point t0) {
+  return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
 ir::Hash build_id(const JobRequest& q) {
   std::optional<ir::Hash> h = ir::Hash::from_hex(q.build_id);
   if (!h) throw JobError("the daemon's build id is not 64 hex digits");
@@ -263,6 +293,7 @@ std::vector<std::int64_t> spread(std::int64_t n, std::uint32_t cells) {
 // ------------------------------------------------------------------ build
 
 JobReply build_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
   const W::BuildRequest& r = request<W::BuildRequest>(q);
   if (q.resources.size() != 1) throw JobError("build takes the wire container as its one resource");
   const fs::path out = resolve(q, r.package(), "package");
@@ -271,16 +302,28 @@ JobReply build_job(const JobRequest& q) {
   BuildOptions o;
   o.threads = r.threads();
   o.blob_root = q.roots.blobs;
+  std::vector<std::pair<std::string, double>> stage_seconds;
+  o.stage_seconds = &stage_seconds;
   std::optional<ir::BuiltPackage> built = build_package(q.resources[0], d, o);
   flatbuffers::FlatBufferBuilder fbb;
+  auto stages = [&] {
+    std::vector<flatbuffers::Offset<W::StageTime>> v;
+    for (const auto& [name, seconds] : stage_seconds) v.push_back(W::CreateStageTimeDirect(fbb, name.c_str(), seconds));
+    return fbb.CreateVector(v);
+  };
   if (!built) {
     const auto oc = outcome(fbb, false, d);
+    const auto st = stages();
     W::BuildReplyBuilder b(fbb);
+    b.add_stages(st);
     b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
     b.add_typeset_calls(typeset_calls() - calls);
     return reply_of(fbb, b.Finish());
   }
+  const auto write_start = std::chrono::steady_clock::now();
   write(out, built->file);
+  const double write_seconds = seconds_since(write_start);
   std::int64_t frames = 0, num = 0, den = 1;
   {
     ir::Diagnostics dd;
@@ -299,8 +342,12 @@ JobReply build_job(const JobRequest& q) {
   const auto path = fbb.CreateString(out.string());
   const auto ph = fbb.CreateString(built->package_hash.hex());
   const auto ih = fbb.CreateString(built->ir_hash.hex());
+  const auto st = stages();
   W::BuildReplyBuilder b(fbb);
+  b.add_stages(st);
+  b.add_write_seconds(write_seconds);
   b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
   b.add_package(path);
   b.add_package_hash(ph);
   b.add_ir_hash(ih);
@@ -330,6 +377,31 @@ std::unique_ptr<dl::PackageFrames> open_package(const JobRequest& q, const R& r,
   return pkg;
 }
 
+// The frame cache a render-side request uses: its cache root's frames/, under this process's
+// epoch, unless the request turned it off or names no cache root.
+std::optional<dl::FrameCache> cache_of(const JobRequest& q, bool wanted, const ir::Hash& epoch) {
+  if (!wanted || q.roots.cache.empty()) return std::nullopt;
+  return dl::FrameCache(q.roots.cache / "frames", epoch);
+}
+
+// The options every render-side job passes: the cache (when any), and the job's guard against
+// publishing a frame of a job whose GPU reported an error.
+dl::RenderOptions render_options(Gpu& g, std::uint32_t errors, const ir::Hash& epoch,
+                                 const std::optional<dl::FrameCache>& cache) {
+  dl::RenderOptions o;
+  o.epoch = epoch;
+  o.cache = cache ? &*cache : nullptr;
+  o.may_store = [&g, errors] { return backend_errors(g) == errors; };
+  return o;
+}
+
+void report_store_errors(const dl::RenderStats& s, ir::Diagnostics& d) {
+  if (s.store_errors)
+    d.add(ir::code("FRAME_CACHE_WRITE_FAILED"), std::to_string(s.store_errors) +
+                                                    " frame cache entr" + (s.store_errors == 1 ? "y" : "ies") +
+                                                    " could not be written (each is only a later miss): " + s.store_error);
+}
+
 // Every frame-making job needs a frame to make (frame 0 of an empty scene is not one).
 void require_frames(const dl::PackageFrames& pkg, const char* job) {
   if (pkg.frame_count() <= 0) throw JobError(std::string(job) + ": the package has no frames (its scene lasts 0 frames)");
@@ -338,6 +410,7 @@ void require_frames(const dl::PackageFrames& pkg, const char* job) {
 // ------------------------------------------------------------------ render
 
 JobReply render_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
   const W::RenderRequest& r = request<W::RenderRequest>(q);
   const std::uint64_t calls = typeset_calls();
   ir::Diagnostics d;
@@ -347,6 +420,7 @@ JobReply render_job(const JobRequest& q) {
     const auto oc = outcome(fbb, false, d);
     W::RenderReplyBuilder b(fbb);
     b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "render");
@@ -367,36 +441,50 @@ JobReply render_job(const JobRequest& q) {
   std::string manifest;
   std::uint32_t width = 0, height = 0;
   dl::RenderStats stats;
-  // A reused frame is its render key's one file: another name for the frame it repeats, so an
-  // output directory costs its distinct frames, not its length.
+  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
+  dl::RenderOptions opts = render_options(g, errors, epoch, cache);
+  opts.entity = r.entity();
+  opts.reuse = r.reuse();
+  opts.repeat = true;  // with reuse: a frame key seen earlier renders once, its later frames link to its file
+  // A frame not rendered is its render key's one file: another name for the frame it repeats,
+  // so an output directory costs its distinct frames, not its length.
   std::string previous;
+  std::map<std::int64_t, std::string> digest_of;  // frame -> BLAKE3, for repeats' manifest lines
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      width = f.pixels->width;
-      height = f.pixels->height;
       const std::string name = frame_name(f.frame);
-      if (!f.rendered && !previous.empty()) {
-        detail::link_frame(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"),
-                           f.pixels->rgba8);
-        if (r.entity())
-          detail::link_frame(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"),
-                             std::span<const std::uint8_t>(
-                                 reinterpret_cast<const std::uint8_t*>(f.pixels->entity.data()),
-                                 f.pixels->entity.size() * 4));
+      std::string digest;
+      if (f.repeats >= 0) {
+        detail::link_frame(out / "frames" / (frame_name(f.repeats) + ".rgba"), out / "frames" / (name + ".rgba"), {});
+        digest = digest_of.at(f.repeats);
       } else {
-        write(out / "frames" / (name + ".rgba"), f.pixels->rgba8);
-        if (r.entity())
-          write(out / "frames" / (name + ".entity"),
-                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(f.pixels->entity.data()),
-                                              f.pixels->entity.size() * 4));
+        const render::frame::CpuFrame& px = f.pixels();
+        width = px.width;
+        height = px.height;
+        if (f.source == dl::FrameSource::Reused && !previous.empty()) {
+          detail::link_frame(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"), px.rgba8);
+          if (r.entity())
+            detail::link_frame(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"),
+                               std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
+                                                             px.entity.size() * 4));
+          digest = digest_of.at(std::stoll(previous));
+        } else {
+          write(out / "frames" / (name + ".rgba"), px.rgba8);
+          if (r.entity())
+            write(out / "frames" / (name + ".entity"),
+                  std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(px.entity.data()),
+                                                px.entity.size() * 4));
+          digest = (f.digest ? *f.digest : ir::blake3(px.rgba8)).hex();
+        }
+        previous = name;
       }
-      previous = name;
+      digest_of.emplace(f.frame, digest);
       if (!manifest.empty()) manifest += ",\n";
       manifest += "    {\"frame\": " + std::to_string(f.frame) + ", \"file\": \"frames/" + name +
-                  ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" +
-                  ir::render_key(f.frame_key, delegate.preset().key, epoch).hex() + "\", \"blake3\": \"" +
-                  ir::blake3(f.pixels->rgba8).hex() + "\", \"rendered\": " + (f.rendered ? "true" : "false") + "}";
-    }, r.entity(), r.reuse());
+                  ".rgba\", \"frame_key\": \"" + f.frame_key.hex() + "\", \"render_key\": \"" + f.render_key.hex() +
+                  "\", \"blake3\": \"" + digest + "\", \"rendered\": " + (f.rendered ? "true" : "false") +
+                  ", \"source\": \"" + source_name(f) + "\"}";
+    }, opts);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
@@ -404,6 +492,7 @@ JobReply render_job(const JobRequest& q) {
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
+  report_store_errors(stats, d);
   refuse_on_backend_errors(g, errors, "render");  // the frames written stay unnamed by any manifest
   write(out / "frames.json", "{\n  \"format\": \"palladion.raw-frames/0\",\n  \"layout\": \"rgba8\",\n  \"width\": " +
                                  std::to_string(width) + ",\n  \"height\": " + std::to_string(height) +
@@ -416,6 +505,7 @@ JobReply render_job(const JobRequest& q) {
   const auto dev = fbb.CreateString(device_name(*g.device));
   W::RenderReplyBuilder b(fbb);
   b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
   b.add_frames(stats.frames);
   b.add_rendered(stats.rendered);
   b.add_reused(stats.reused);
@@ -426,6 +516,9 @@ JobReply render_job(const JobRequest& q) {
   b.add_device(dev);
   b.add_typeset_calls(typeset_calls() - calls);
   b.add_backend_errors(backend_errors(g) - errors);
+  b.add_cached(stats.cached);
+  b.add_cache_stored(stats.stored);
+  b.add_cache_errors(stats.store_errors);
   return reply_of(fbb, b.Finish());
 }
 
@@ -455,6 +548,7 @@ void downscale(const render::frame::CpuFrame& f, std::uint32_t cw, std::uint32_t
 }
 
 JobReply sheet_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
   const W::SheetRequest& r = request<W::SheetRequest>(q);
   const std::uint64_t calls = typeset_calls();
   ir::Diagnostics d;
@@ -464,6 +558,7 @@ JobReply sheet_job(const JobRequest& q) {
     const auto oc = outcome(fbb, false, d);
     W::SheetReplyBuilder b(fbb);
     b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "sheet");
@@ -493,12 +588,15 @@ JobReply sheet_job(const JobRequest& q) {
   dl::RenderDelegate& delegate = delegate_for(g, std::move(preset), d);
   std::vector<std::uint8_t> sheet(std::size_t(sw) * sh * 3, 48);
   std::uint32_t index = 0;
+  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
+  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
+  dl::RenderStats stats;
   try {
-    dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
       const std::uint32_t col = index % columns, row = index / columns;
-      downscale(*f.pixels, cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
+      downscale(f.pixels(), cw, ch, sheet, sw, std::uint32_t(gap + col * (cw + gap)), std::uint32_t(gap + row * (ch + gap)));
       ++index;
-    }, false, true);
+    }, render_options(g, errors, epoch, cache));
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
@@ -507,6 +605,7 @@ JobReply sheet_job(const JobRequest& q) {
     throw JobError(e.what());
   }
   refuse_on_backend_errors(g, errors, "sheet");
+  report_store_errors(stats, d);
   // The old sidecar names the old image's frames: it goes before the image is replaced, and the
   // new one is written after it.
   const fs::path sidecar(out.string() + ".json");
@@ -532,8 +631,280 @@ JobReply sheet_job(const JobRequest& q) {
   const auto fv = fbb.CreateVector(frames);
   W::SheetReplyBuilder b(fbb);
   b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
   b.add_out(o);
   b.add_frames(fv);
+  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_backend_errors(backend_errors(g) - errors);
+  b.add_rendered(stats.rendered);
+  b.add_cached(stats.cached);
+  return reply_of(fbb, b.Finish());
+}
+
+// ------------------------------------------------------------------ encode
+
+// A name beside `out` for the stream while it is written, keeping `out`'s extension (ffmpeg
+// takes the container from it), never one another writer holds.
+fs::path temporary_beside(const fs::path& out) {
+  std::random_device rd;
+  char b[20];
+  std::snprintf(b, sizeof b, "%08x%08x", rd(), rd());
+  return out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
+}
+
+JobReply encode_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::EncodeRequest& r = request<W::EncodeRequest>(q);
+  const std::uint64_t calls = typeset_calls();
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::EncodeReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
+    return reply_of(fbb, b.Finish());
+  }
+  require_frames(*pkg, "encode");
+  const fs::path out = resolve(q, r.out(), "output file");
+  const std::string sink_kind = r.sink() && r.sink()->size() ? r.sink()->str() : "hardware";
+  if (sink_kind != "hardware" && sink_kind != "readback" && sink_kind != "nv12")
+    throw JobError("encode: sink " + sink_kind + " is not \"hardware\", \"readback\" or \"nv12\"");
+  const S::Rational* rate = pkg->container().package()->frame_rate();
+  if (!rate || rate->num() <= 0 || rate->den() <= 0 || rate->num() > 0xFFFFFFFFll || rate->den() > 0xFFFFFFFFll)
+    throw JobError("encode: the package's frame rate is not one a stream can carry");
+  Gpu& g = gpu();
+  const std::uint32_t errors = backend_errors(g);
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  const auto& settings = *delegate.preset().table.settings;
+  media::VideoFormat format;
+  format.width = settings.output_width;
+  format.height = settings.output_height;
+  format.rate = {std::uint32_t(rate->num()), std::uint32_t(rate->den())};
+  if (const std::string why = media::validate(format); !why.empty()) throw JobError("encode: " + why);
+  const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
+  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
+  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
+
+  std::error_code ec;
+  fs::create_directories(out.parent_path(), ec);
+  const fs::path tmp = temporary_beside(out);
+  std::string error;
+  std::unique_ptr<media::FrameSink> sink;
+  std::unique_ptr<std::ofstream> nv12;
+  if (sink_kind == "hardware") {
+    media::HardwareSinkOptions o;
+    o.format = format;
+    o.output = tmp.string();
+    sink = media::createHardwareSink(*g.device, o, &error);
+  } else if (sink_kind == "readback") {
+    media::ReadbackSinkOptions o;
+    o.format = format;
+    o.output = tmp.string();
+    o.layout = media::FrameLayout::Rgba8;
+    sink = media::createReadbackSink(*g.device, o, &error);
+  } else {
+    // The GPU conversion's NV12 itself, frames concatenated: the sources decode-and-compare
+    // judges a decoded stream against (FD15).
+    nv12 = std::make_unique<std::ofstream>(tmp, std::ios::binary | std::ios::trunc);
+    if (!*nv12) throw JobError("encode: cannot write " + tmp.string());
+    media::RawSinkOptions o;
+    o.format = format;
+    o.layout = media::FrameLayout::Nv12;
+    o.deliver = [&nv12](std::uint64_t, std::span<const std::uint8_t> bytes) {
+      nv12->write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    };
+    sink = media::createRawSink(*g.device, o, &error);
+  }
+  if (!sink) throw JobError("encode: no " + sink_kind + " sink on this device: " + error);
+
+  // A frame that is not on the GPU (served from the cache) is uploaded into this texture for the
+  // sink. One is enough: an upload is ordered after every submission made before it, so the
+  // sink's pass over the previous frame has read it first.
+  rhi::Texture* upload = nullptr;
+  auto release = [&] {
+    if (upload) g.device->destroy(upload);
+    upload = nullptr;
+  };
+  const std::uint64_t cpu_bytes = media::frameBytesReadOnCpu();
+  const std::uint64_t host_barriers = g.device->syncCounters().hostBarriers;
+  std::string listing;
+  dl::RenderStats stats;
+  dl::RenderOptions opts = render_options(g, errors, epoch, cache);
+  std::uint64_t readbacks = 0;
+  try {
+    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+      rhi::Texture* target = f.output ? f.output->target : nullptr;
+      if (!target) {
+        if (!upload) {
+          rhi::TextureDesc t;
+          t.format = rhi::Format::RGBA8Unorm;
+          t.width = format.width;
+          t.height = format.height;
+          t.usage = rhi::kTexSampled | rhi::kTexCopyDst | rhi::kTexCopySrc;
+          t.label = "encode upload";
+          upload = g.device->createTexture(t);
+          if (!upload) throw JobError("encode: the upload texture cannot be made");
+        }
+        g.device->writeTexture(upload, f.pixels().rgba8.data(), format.width * 4);
+        target = upload;
+      }
+      rhi::CommandEncoder* enc = g.device->beginCommands();
+      const bool ok = sink->record(*enc, *target);
+      const rhi::SubmitSerial serial = g.device->submit(enc);
+      if (!ok) throw JobError("encode: frame " + std::to_string(f.frame) + ": " + sink->error());
+      sink->submitted(serial);
+      if (f.source == dl::FrameSource::Rendered && opts.cache) ++readbacks;  // read for its entry
+      if (!listing.empty()) listing += ",\n";
+      listing += "    {\"frame\": " + std::to_string(f.frame) + ", \"render_key\": \"" + f.render_key.hex() +
+                 "\", \"source\": \"" + source_name(f) + "\"}";
+    }, opts);
+  } catch (const render::frame::Refused& e) {
+    sink.reset();
+    release();
+    fs::remove(tmp, ec);
+    drop_renderers_on_backend_errors(g, errors);
+    throw JobError(std::string("the renderer refused a frame: ") + e.what());
+  } catch (const std::runtime_error& e) {
+    sink.reset();
+    release();
+    fs::remove(tmp, ec);
+    drop_renderers_on_backend_errors(g, errors);
+    throw JobError(e.what());
+  }
+  bool finished = sink->finish();
+  const media::SinkStats ss = sink->stats();
+  std::string sink_error = sink->error();
+  sink.reset();
+  release();
+  if (nv12) {
+    nv12->close();
+    if (!*nv12) finished = false, sink_error = "writing " + tmp.string() + " failed";
+  }
+  if (!finished) {
+    fs::remove(tmp, ec);
+    throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
+  }
+  if (backend_errors(g) != errors) fs::remove(tmp, ec);
+  refuse_on_backend_errors(g, errors, "encode");
+  report_store_errors(stats, d);
+  write(fs::path(out.string() + ".json"),
+        "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink_kind + "\",\n  \"width\": " +
+            std::to_string(format.width) + ",\n  \"height\": " + std::to_string(format.height) + ",\n  \"rate\": \"" +
+            format.rate.str() + "\",\n  \"preset_key\": \"" + delegate.preset().key.hex() +
+            "\",\n  \"render_epoch\": \"" + epoch.hex() + "\",\n  \"frames\": [\n" + listing + "\n  ]\n}\n");
+  fs::rename(tmp, out, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    throw JobError("encode: renaming the stream to " + out.string() + ": " + ec.message());
+  }
+  const auto oc = outcome(fbb, true, d);
+  const auto o = fbb.CreateString(out.string());
+  const auto sk = fbb.CreateString(sink_kind);
+  const auto ep = fbb.CreateString(epoch.hex());
+  const auto pk = fbb.CreateString(delegate.preset().key.hex());
+  const auto dev = fbb.CreateString(device_name(*g.device));
+  W::EncodeReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
+  b.add_out(o);
+  b.add_sink(sk);
+  b.add_frames(stats.frames);
+  b.add_rendered(stats.rendered);
+  b.add_reused(stats.reused);
+  b.add_cached(stats.cached);
+  b.add_width(format.width);
+  b.add_height(format.height);
+  b.add_rate_num(format.rate.num);
+  b.add_rate_den(format.rate.den);
+  b.add_bitstream_bytes(ss.bitstreamBytes);
+  b.add_sink_cpu_frame_bytes(ss.cpuFrameBytes);
+  b.add_frame_bytes_read_on_cpu(media::frameBytesReadOnCpu() - cpu_bytes);
+  b.add_host_barriers(g.device->syncCounters().hostBarriers - host_barriers);
+  b.add_readbacks(readbacks);
+  b.add_render_epoch(ep);
+  b.add_preset_key(pk);
+  b.add_device(dev);
+  b.add_typeset_calls(typeset_calls() - calls);
+  b.add_backend_errors(backend_errors(g) - errors);
+  return reply_of(fbb, b.Finish());
+}
+
+// ------------------------------------------------------------------ frame
+
+JobReply frame_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
+  const W::FrameRequest& r = request<W::FrameRequest>(q);
+  const std::uint64_t calls = typeset_calls();
+  ir::Diagnostics d;
+  flatbuffers::FlatBufferBuilder fbb;
+  std::unique_ptr<dl::PackageFrames> pkg = open_package(q, r, d);
+  if (!pkg) {
+    const auto oc = outcome(fbb, false, d);
+    W::FrameReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
+    return reply_of(fbb, b.Finish());
+  }
+  require_frames(*pkg, "frame");
+  if (r.frame() < 0 || r.frame() >= pkg->frame_count())
+    throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
+                   std::to_string(pkg->frame_count() - 1) + ")");
+  const fs::path out = resolve(q, r.out(), "PNG");
+  Gpu& g = gpu();
+  const std::uint32_t errors = backend_errors(g);
+  dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
+  const std::optional<dl::FrameCache> cache = cache_of(q, r.cache(), epoch);
+  std::vector<std::uint8_t> png;
+  ir::Hash frame_key, render_key;
+  std::string source;
+  std::uint32_t width = 0, height = 0;
+  bool tier1 = false;
+  dl::RenderStats stats;
+  try {
+    const std::int64_t frames[] = {r.frame()};
+    stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
+      const render::frame::CpuFrame& px = f.pixels();
+      width = px.width;
+      height = px.height;
+      png = encode_png(px.rgba8, px.width, px.height, 4);
+      frame_key = f.frame_key;
+      render_key = f.render_key;
+      source = source_name(f);
+      tier1 = f.output && f.output->stats.tier1;
+    }, render_options(g, errors, epoch, cache));
+  } catch (const render::frame::Refused& e) {
+    drop_renderers_on_backend_errors(g, errors);
+    throw JobError(std::string("the renderer refused a frame: ") + e.what());
+  } catch (const std::runtime_error& e) {
+    drop_renderers_on_backend_errors(g, errors);
+    throw JobError(e.what());
+  }
+  refuse_on_backend_errors(g, errors, "frame");
+  report_store_errors(stats, d);
+  write(out, png);
+  const auto oc = outcome(fbb, true, d);
+  const auto o = fbb.CreateString(out.string());
+  const auto fk = fbb.CreateString(frame_key.hex());
+  const auto rk = fbb.CreateString(render_key.hex());
+  const auto ep = fbb.CreateString(epoch.hex());
+  const auto pk = fbb.CreateString(delegate.preset().key.hex());
+  const auto src = fbb.CreateString(source);
+  W::FrameReplyBuilder b(fbb);
+  b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
+  b.add_out(o);
+  b.add_frame(r.frame());
+  b.add_frame_key(fk);
+  b.add_render_key(rk);
+  b.add_render_epoch(ep);
+  b.add_preset_key(pk);
+  b.add_source(src);
+  b.add_tier1(tier1);
+  b.add_width(width);
+  b.add_height(height);
   b.add_typeset_calls(typeset_calls() - calls);
   b.add_backend_errors(backend_errors(g) - errors);
   return reply_of(fbb, b.Finish());
@@ -595,6 +966,7 @@ JobReply keys_job(const JobRequest& q) {
 // ------------------------------------------------------------------ lint and dump
 
 JobReply lint_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
   const W::LintRequest& r = request<W::LintRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
@@ -605,12 +977,14 @@ JobReply lint_job(const JobRequest& q) {
   const auto oc = outcome(fbb, pkg && errors == 0, d);
   W::LintReplyBuilder b(fbb);
   b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
   b.add_errors(errors);
   b.add_warnings(warnings);
   return reply_of(fbb, b.Finish());
 }
 
 JobReply dump_job(const JobRequest& q) {
+  const auto job_start = std::chrono::steady_clock::now();
   const W::DumpRequest& r = request<W::DumpRequest>(q);
   ir::Diagnostics d;
   flatbuffers::FlatBufferBuilder fbb;
@@ -619,6 +993,7 @@ JobReply dump_job(const JobRequest& q) {
     const auto oc = outcome(fbb, false, d);
     W::DumpReplyBuilder b(fbb);
     b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "dump");
@@ -631,6 +1006,7 @@ JobReply dump_job(const JobRequest& q) {
   const auto fv = fbb.CreateVector(frames);
   W::DumpReplyBuilder b(fbb);
   b.add_outcome(oc);
+  b.add_job_seconds(seconds_since(job_start));
   b.add_out(o);
   b.add_frames(fv);
   return reply_of(fbb, b.Finish());
@@ -663,9 +1039,9 @@ JobReply pick_job(const JobRequest& q) {
   try {
     const std::int64_t frames[] = {r.frame()};
     dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      width = f.pixels->width;
-      height = f.pixels->height;
-      entity = f.pixels->entity;
+      width = f.pixels().width;
+      height = f.pixels().height;
+      entity = f.pixels().entity;
     }, true, false);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
@@ -794,6 +1170,9 @@ void register_jobs(JobRegistry& registry) {
   registry.add_flatbuffer<W::DumpRequest>("dump", Replay::No, dump_job);
   registry.add_flatbuffer<W::BlobsRequest>("blobs", Replay::Yes, blobs_job);
   registry.add_flatbuffer<W::PickRequest>("pick", Replay::Yes, pick_job);
+  // No: a hardware encoder's bytes are not fixed by the request.
+  registry.add_flatbuffer<W::EncodeRequest>("encode", Replay::No, encode_job);
+  registry.add_flatbuffer<W::FrameRequest>("frame", Replay::Yes, frame_job);
 }
 
 PALLADION_DAEMON_JOBS(register_k9_jobs);

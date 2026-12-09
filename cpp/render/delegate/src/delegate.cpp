@@ -1,6 +1,11 @@
 #include "palladion/render/delegate/delegate.h"
 
+#include <algorithm>
+#include <condition_variable>
 #include <deque>
+#include <map>
+#include <mutex>
+#include <thread>
 #include <stdexcept>
 #include <utility>
 
@@ -188,44 +193,207 @@ frame::CpuFrame RenderDelegate::read(const frame::FrameOutput& output) { return 
 
 // ------------------------------------------------------------------ render_frames
 
+namespace {
+
+// Writes frame cache entries on background threads, so compression and the file write stay off
+// the recording thread. push() waits while `depth` entries are queued: a writer that cannot
+// keep up slows the render rather than holding unbounded frames in memory.
+class CacheWriter {
+ public:
+  CacheWriter(const FrameCache& cache, std::uint32_t width, std::uint32_t height)
+      : cache_(cache), width_(width), height_(height) {
+    const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
+    const unsigned n = std::max(1u, std::min(4u, hw / 2));
+    depth_ = 2 * n;
+    for (unsigned i = 0; i < n; ++i) threads_.emplace_back([this] { work(); });
+  }
+  ~CacheWriter() { join(); }
+
+  void push(const ir::Hash& key, std::vector<std::uint8_t> bytes) {
+    std::unique_lock<std::mutex> l(m_);
+    room_.wait(l, [&] { return queue_.size() < depth_; });
+    queue_.push_back({key, std::move(bytes)});
+    ready_.notify_one();
+  }
+
+  // Waits for every queued entry; idempotent.
+  void join() {
+    {
+      std::lock_guard<std::mutex> l(m_);
+      closing_ = true;
+    }
+    ready_.notify_all();
+    for (std::thread& t : threads_) t.join();
+    threads_.clear();
+  }
+
+  // After join(): what was written.
+  std::vector<ir::Hash> stored;
+  std::uint64_t errors = 0;
+  std::string first_error;
+
+ private:
+  struct Item {
+    ir::Hash key;
+    std::vector<std::uint8_t> bytes;
+  };
+  void work() {
+    for (;;) {
+      Item item;
+      {
+        std::unique_lock<std::mutex> l(m_);
+        ready_.wait(l, [&] { return closing_ || !queue_.empty(); });
+        if (queue_.empty()) return;
+        item = std::move(queue_.front());
+        queue_.pop_front();
+        room_.notify_one();
+      }
+      std::string error;
+      const bool ok = cache_.store(item.key, width_, height_, item.bytes, &error);
+      std::lock_guard<std::mutex> l(m_);
+      if (ok) {
+        stored.push_back(item.key);
+      } else if (errors++ == 0) {
+        first_error = error;
+      }
+    }
+  }
+
+  const FrameCache& cache_;
+  std::uint32_t width_, height_;
+  std::size_t depth_ = 2;
+  std::mutex m_;
+  std::condition_variable ready_, room_;
+  std::deque<Item> queue_;
+  bool closing_ = false;
+  std::vector<std::thread> threads_;
+};
+
+}  // namespace
+
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
                           const std::function<void(const FrameResult&)>& deliver, bool entity, bool reuse) {
+  RenderOptions o;
+  o.entity = entity;
+  o.reuse = reuse;
+  return render_frames(delegate, package, frames, deliver, o);
+}
+
+RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
+                          const std::function<void(const FrameResult&)>& deliver, const RenderOptions& o) {
   struct Pending {
     std::int64_t frame;
-    ir::Hash key;
-    std::optional<frame::Ticket> ticket;  // none: the previous frame's pixels
+    ir::Hash key, render_key;
+    FrameSource source;
+    std::optional<frame::Ticket> ticket;  // Rendered
+    std::vector<std::uint8_t> cached;     // Cached: the entry's pixels
+    std::optional<ir::Hash> digest;
+    std::int64_t repeats = -1;            // Reused, not adjacent
+  };
+  // The frame the next Reused one repeats: on the GPU until read, or from the cache.
+  struct Last {
+    std::optional<frame::FrameOutput> output;
+    frame::CpuFrame cpu;
+    bool have_cpu = false;
   };
   RenderStats stats;
   std::deque<Pending> pending;
-  std::size_t in_flight = 0;
-  frame::CpuFrame last;
+  std::size_t in_flight = 0, held = 0;
+  Last last;
   const frame::ResourceFn resources = package.resources();
   const std::uint32_t steps = delegate.shutter_steps();
+  const auto& settings = delegate.preset().table.settings;
+  const std::uint32_t width = settings ? settings->output_width : 0, height = settings ? settings->output_height : 0;
+  const bool use_cache = o.cache != nullptr && !o.entity;
+  const bool read_cache = use_cache && o.cache_read;
+  std::optional<CacheWriter> writer;
+  if (use_cache && o.cache_write) writer.emplace(*o.cache, width, height);
+  bool storing = writer.has_value();
+  // At most this many entries' pixels wait in `pending` behind a frame in flight.
+  constexpr std::size_t kHeld = 4;
 
-  auto deliver_front = [&] {
+  const std::function<const frame::CpuFrame&()> fetch = [&]() -> const frame::CpuFrame& {
+    if (!last.have_cpu) {
+      last.cpu = delegate.read(*last.output);
+      last.have_cpu = true;
+    }
+    return last.cpu;
+  };
+  const std::function<const frame::CpuFrame&()> no_pixels = []() -> const frame::CpuFrame& {
+    throw std::logic_error("a repeated frame has no pixels of its own: they are its first frame's");
+  };
+
+  auto deliver_one = [&] {
     Pending p = std::move(pending.front());
     pending.pop_front();
     FrameResult r;
     r.frame = p.frame;
     r.frame_key = p.key;
-    if (p.ticket) {
-      --in_flight;
-      last = delegate.read(delegate.finish(*p.ticket));
-      r.rendered = true;
-      ++stats.rendered;
-    } else {
-      ++stats.reused;
+    r.render_key = p.render_key;
+    r.source = p.source;
+    r.rendered = p.source == FrameSource::Rendered;
+    r.repeats = p.repeats;
+    switch (p.source) {
+      case FrameSource::Rendered:
+        --in_flight;
+        last.output = delegate.finish(*p.ticket);
+        last.have_cpu = false;
+        ++stats.rendered;
+        break;
+      case FrameSource::Cached:
+        --held;
+        last.output.reset();
+        last.cpu = frame::CpuFrame{width, height, std::move(p.cached), {}};
+        last.have_cpu = true;
+        r.digest = p.digest;
+        ++stats.cached;
+        break;
+      case FrameSource::Reused:
+        ++stats.reused;
+        break;
     }
-    r.pixels = &last;
+    if (p.repeats >= 0) {
+      r.fetch_ = no_pixels;
+    } else {
+      r.output = last.output ? &*last.output : nullptr;
+      r.fetch_ = fetch;
+    }
     ++stats.frames;
     deliver(r);
+    if (p.source == FrameSource::Rendered && storing) {
+      if (o.may_store && !o.may_store()) {
+        storing = false;
+      } else {
+        writer->push(p.render_key, fetch().rgba8);
+      }
+    }
+  };
+  // Delivers the front frame and every frame behind it that needs no wait, before anything is
+  // submitted again: a Reused frame's GPU output is that of the frame before it, whose slot the
+  // next submission takes.
+  auto deliver_front = [&] {
+    deliver_one();
+    while (!pending.empty() && !pending.front().ticket) deliver_one();
   };
 
-  bool have_previous = false;
+  bool have_previous = false, previous_repeat = false;
   ir::Hash previous;
   // With the entity buffer, a frame reuses the previous one's only when their snapshots are
   // equal, entity ids included: the frame key leaves the ids out (they are non_semantic).
   std::vector<std::uint8_t> previous_snapshot;
+  std::map<ir::Hash, std::int64_t> first_of;  // frame key -> its first frame here
+  auto withdraw = [&] {
+    // Nothing of a call whose GPU reported an error is published (RenderOptions::may_store).
+    if (!writer) return;
+    writer->join();
+    if (o.may_store && !o.may_store()) {
+      for (const ir::Hash& k : writer->stored) {
+        std::error_code ec;
+        std::filesystem::remove(o.cache->path_of(k), ec);
+      }
+      writer->stored.clear();
+    }
+  };
   try {
     for (std::int64_t f : frames) {
       ir::Diagnostics d;
@@ -233,17 +401,34 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       if (!snap) throw std::runtime_error("frame " + std::to_string(f) + ": no snapshot: " + join(d));
       const std::optional<ir::Hash> key = ir::frame_key(*snap);
       if (!key) throw std::runtime_error("frame " + std::to_string(f) + ": the snapshot does not verify");
-      if (reuse && have_previous && *key == previous && (!entity || *snap == previous_snapshot)) {
-        pending.push_back({f, *key, std::nullopt});
+      const ir::Hash rkey = ir::render_key(*key, delegate.preset().key, o.epoch);
+      bool repeat = false;
+      if (o.reuse && have_previous && *key == previous && !previous_repeat &&
+          (!o.entity || *snap == previous_snapshot)) {
+        pending.push_back({f, *key, rkey, FrameSource::Reused, std::nullopt, {}, std::nullopt, -1});
+      } else if (auto it = first_of.find(*key); o.reuse && o.repeat && !o.entity && it != first_of.end()) {
+        pending.push_back({f, *key, rkey, FrameSource::Reused, std::nullopt, {}, std::nullopt, it->second});
+        repeat = true;
       } else {
-        while (in_flight >= delegate.slots()) deliver_front();
-        const frame::Ticket t = delegate.submit(*snap, resources, entity);
-        ++in_flight;
-        pending.push_back({f, *key, t});
+        std::optional<FrameCache::Entry> hit;
+        if (read_cache) hit = o.cache->load(rkey, width, height);
+        if (hit) {
+          while (held >= kHeld && !pending.empty()) deliver_front();
+          pending.push_back({f, *key, rkey, FrameSource::Cached, std::nullopt, std::move(hit->rgba8), hit->digest, -1});
+          ++held;
+        } else {
+          while (in_flight >= delegate.slots()) deliver_front();
+          const frame::Ticket t = delegate.submit(*snap, resources, o.entity);
+          ++in_flight;
+          pending.push_back({f, *key, rkey, FrameSource::Rendered, t, {}, std::nullopt, -1});
+        }
+        first_of.emplace(*key, f);
       }
       previous = *key;
+      previous_repeat = repeat;
       have_previous = true;
-      if (entity) previous_snapshot = std::move(*snap);
+      if (o.entity) previous_snapshot = std::move(*snap);
+      while (!pending.empty() && !pending.front().ticket) deliver_front();
     }
     while (!pending.empty()) deliver_front();
   } catch (...) {
@@ -254,7 +439,15 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
           delegate.finish(*p.ticket);
         } catch (...) {
         }
+    withdraw();
     throw;
+  }
+  withdraw();
+  if (writer) {
+    stats.stored = writer->stored.size();
+    stats.stored_keys = std::move(writer->stored);
+    stats.store_errors = writer->errors;
+    stats.store_error = writer->first_error;
   }
   return stats;
 }

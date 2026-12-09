@@ -3,8 +3,9 @@
 A scene script ends in `palladion.run(scene)`. It reads the standard flags, hands the scene's
 wire form to the daemon's `build` job, and asks for the artifacts the flags name:
 
-    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--all] [--preset NAME]
-                     [--size WxH] [--out DIR] [--no-cache] [--blob-root DIR]
+    python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
+                     [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
+                     [--no-cache] [--blob-root DIR]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -18,7 +19,15 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     <stem>.layout.json the layout dump palladion.layout/0 (--dump), at the sheet's frames
     <stem>.sheet.png   the contact sheet (--sheet), with <stem>.sheet.png.json naming its frames
     frames/            raw frames (--render): <frame>.rgba, and frames.json with their keys
+    <stem>.mp4         the video (--encode): HEVC through the platform's hardware encoder; with
+                       --sink readback, <stem>.mkv, lossless (FFV1); and <stem>.mp4.json (or
+                       .mkv.json) listing each frame's render key
     report.json        each job's result, diagnostics, timings, and the client's report lines
+
+The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
+entry under the cache root's frames/ and writes an entry for each frame it renders, so a second
+run of an unchanged scene renders nothing. `--no-cache` neither reads nor writes it. The cache
+root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
     requests.json      the request manifest, when the scene has something a project scopes
 
 The project and the two builds (FD3, as C6 drives them; C6-D6). A scene that has a request, a
@@ -103,12 +112,15 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog=Path(sys.argv[0]).name, description="Build and render this scene.")
     for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
                        ("--dump", "the layout dump"), ("--sheet", "a contact sheet"), ("--render", "raw frames"),
-                       ("--all", "every artifact")):
+                       ("--encode", "a video"), ("--all", "every artifact")):
         p.add_argument(flag, action="store_true", help=what)
     p.add_argument("--preset", default="preview", help="render preset (default preview)")
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
+    p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
+                   help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
+                        "frames read back and encoded losslessly")
     p.add_argument("--blob-root", default=None,
                    help="the blob store the build checks the package's blobs in; it may not bind the "
                         "scene's speech differently from the store the scene used (default: the "
@@ -282,6 +294,9 @@ class Runner:
             extra = {"package": r.Package().decode(), "package_hash": self.package_hash,
                      "ir_hash": r.IrHash().decode(), "frames": r.Frames(), "rate": [r.RateNum(), r.RateDen()]}
         extra["typeset_calls"] = r.TypesetCalls()
+        extra["stages"] = [[r.Stages(i).Name().decode(), round(r.Stages(i).Seconds(), 6)] for i in range(r.StagesLength())]
+        extra["write_seconds"] = round(r.WriteSeconds(), 6)
+        extra["job_seconds"] = round(r.JobSeconds(), 6)
         self._record("build", dt, o, extra)
         return bool(o and o.Ok())
 
@@ -294,7 +309,7 @@ class Runner:
         return J.RenderSettingsEnd(b)
 
     def render(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, reuse: bool = True,
-               entity: bool = False) -> bool:
+               entity: bool = False, cache: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph = b.CreateString(self.package_hash)
@@ -307,18 +322,20 @@ class Runner:
         J.RenderRequestAddOut(b, o)
         J.RenderRequestAddReuse(b, reuse)
         J.RenderRequestAddEntity(b, entity)
+        J.RenderRequestAddCache(b, cache)
         b.Finish(J.RenderRequestEnd(b))
         payload, dt = self._job("render", bytes(b.Output()), (), "RenderReply")
         r = J.RenderReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         self._record("render", dt, oc, {
-            "frames": r.Frames(), "rendered": r.Rendered(), "reused": r.Reused(), "size": [r.Width(), r.Height()],
+            "frames": r.Frames(), "rendered": r.Rendered(), "reused": r.Reused(), "cached": r.Cached(),
+            "cache_stored": r.CacheStored(), "size": [r.Width(), r.Height()],
             "render_epoch": (r.RenderEpoch() or b"").decode(), "preset_key": (r.PresetKey() or b"").decode(),
             "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
-            "backend_errors": r.BackendErrors()})
+            "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
-    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int]) -> bool:
+    def sheet(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, cache: bool = True) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph = b.CreateString(self.package_hash)
@@ -332,13 +349,43 @@ class Runner:
         J.SheetRequestAddCells(b, 12)
         J.SheetRequestAddColumns(b, 4)
         J.SheetRequestAddCellWidth(b, 480)
+        J.SheetRequestAddCache(b, cache)
         b.Finish(J.SheetRequestEnd(b))
         payload, dt = self._job("sheet", bytes(b.Output()), (), "SheetReply")
         r = J.SheetReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         self._record("sheet", dt, oc, {"out": (r.Out() or b"").decode(),
                                        "frames": [r.Frames(i) for i in range(r.FramesLength())],
-                                       "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors()})
+                                       "rendered": r.Rendered(), "cached": r.Cached(),
+                                       "typeset_calls": r.TypesetCalls(), "backend_errors": r.BackendErrors(),
+                                       "job_seconds": round(r.JobSeconds(), 6)})
+        return bool(oc and oc.Ok()) and r.BackendErrors() == 0
+
+    def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
+               cache: bool = True) -> bool:
+        b = flatbuffers.Builder(256)
+        sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
+        ph, sk = b.CreateString(self.package_hash), b.CreateString(sink)
+        st = self._settings(b, preset, size)
+        J.EncodeRequestStart(b)
+        J.EncodeRequestAddJobsSchema(b, sid)
+        J.EncodeRequestAddPackage(b, pkg)
+        J.EncodeRequestAddPackageHash(b, ph)
+        J.EncodeRequestAddSettings(b, st)
+        J.EncodeRequestAddOut(b, o)
+        J.EncodeRequestAddSink(b, sk)
+        J.EncodeRequestAddCache(b, cache)
+        b.Finish(J.EncodeRequestEnd(b))
+        payload, dt = self._job("encode", bytes(b.Output()), (), "EncodeReply")
+        r = J.EncodeReply.GetRootAs(payload, 0)
+        oc = r.Outcome()
+        self._record("encode", dt, oc, {
+            "out": (r.Out() or b"").decode(), "sink": (r.Sink() or b"").decode(), "frames": r.Frames(),
+            "rendered": r.Rendered(), "reused": r.Reused(), "cached": r.Cached(), "size": [r.Width(), r.Height()],
+            "rate": [r.RateNum(), r.RateDen()], "bitstream_bytes": r.BitstreamBytes(),
+            "frame_bytes_read_on_cpu": r.FrameBytesReadOnCpu(), "host_barriers": r.HostBarriers(),
+            "readbacks": r.Readbacks(), "device": (r.Device() or b"").decode(), "typeset_calls": r.TypesetCalls(),
+            "backend_errors": r.BackendErrors(), "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
     def lint(self, package: Path, out: Path) -> bool:
@@ -352,7 +399,8 @@ class Runner:
         payload, dt = self._job("lint", bytes(b.Output()), (), "LintReply")
         r = J.LintReply.GetRootAs(payload, 0)
         oc = r.Outcome()
-        diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings()})
+        diags = self._record("lint", dt, oc, {"errors": r.Errors(), "warnings": r.Warnings(),
+                                              "job_seconds": round(r.JobSeconds(), 6)})
         _write_atomic(out, json.dumps({"format": "palladion.lint/0", "errors": r.Errors(), "warnings": r.Warnings(),
                                        "diagnostics": diags}, indent=2) + "\n")
         return bool(oc and oc.Ok())
@@ -371,7 +419,8 @@ class Runner:
         r = J.DumpReply.GetRootAs(payload, 0)
         oc = r.Outcome()
         self._record("dump", dt, oc, {"out": (r.Out() or b"").decode(),
-                                      "frames": [r.Frames(i) for i in range(r.FramesLength())]})
+                                      "frames": [r.Frames(i) for i in range(r.FramesLength())],
+                                      "job_seconds": round(r.JobSeconds(), 6)})
         return bool(oc and oc.Ok())
 
     def write_report(self) -> None:
@@ -558,6 +607,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     want_dump = flags.dump or flags.all
     want_sheet = flags.sheet or flags.all
     want_render = flags.render or flags.all
+    want_encode = flags.encode or flags.all
+    cache = not flags.no_cache
     size = _size(flags.size)
     core = getattr(scene, "core", scene)  # the vocabulary's scene holds the core one
     # The store the build checks blobs in: --blob-root, else the one the scene selected (the
@@ -568,7 +619,7 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     blob_root = flags.blob_root if flags.blob_root is not None else (store.root if store is not None else None)
     runner = Runner(out=out, stem=stem, project=_project_root(script_path.parent), blob_root=blob_root,
                     needs_blobs=bool(core.blobs))
-    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size)})
+    runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(size), "cache": cache})
     status = EXIT_OK
     from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
 
@@ -590,9 +641,12 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
                 status = EXIT_ERROR
             if want_dump and not runner.dump(package, out / f"{stem}.layout.json"):
                 status = EXIT_ERROR
-            if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size):
+            if want_sheet and not runner.sheet(package, out / f"{stem}.sheet.png", flags.preset, size, cache=cache):
                 status = EXIT_ERROR
-            if want_render and not runner.render(package, out, flags.preset, size):
+            if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
+                status = EXIT_ERROR
+            video = out / f"{stem}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
+            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache):
                 status = EXIT_ERROR
     except _Stop as e:
         status = e.status
