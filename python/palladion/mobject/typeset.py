@@ -114,13 +114,14 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
     box's two axes (a quarter turn, a flip, a turn about an axis in its plane), and not
     after any other turn, where a corner sticks out past every glyph: such a read is
     refused, not answered with the corners. `what` names the thing in the message (a
-    typeset: its class and source)."""
+    typeset: its class and source), or makes that name when called: only a refusal
+    formats it."""
     A = scene_linear(handle)
     C = (M if A is None else A @ M)[:, :2]
     tol = 1e-12 * float(np.max(np.abs(C)))
     if np.any((np.abs(C[:, 0]) > tol) & (np.abs(C[:, 1]) > tol)):
         raise NotImplementedError(
-            f"{what} is turned, not by a quarter turn, so its extent is that of its glyphs' outlines, which the "
+            f"{what() if callable(what) else what} is turned, not by a quarter turn, so its extent is that of its glyphs' outlines, which the "
             "measure provider does not give yet (only the upright ink box): place and measure it before turning "
             "it, and turn it about an explicit about_point")
 
@@ -248,7 +249,7 @@ class Typeset(VectorFamily, Mobject):
         return f.map_groups([(corners, (None, None, None))])
 
     def _refuse_turned(self, M: np.ndarray) -> None:
-        refuse_turned(self, M, f"{type(self).__name__} {self.node.source!r}")
+        refuse_turned(self, M, lambda: f"{type(self).__name__} {self.node.source!r}")
 
     def _shift_own(self, v) -> None:
         self._edit(np.identity(3), None, v)
