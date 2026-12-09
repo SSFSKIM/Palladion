@@ -78,8 +78,8 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # - name: the executable's file (palladiond re-executes itself through /proc/self/exe, so
 #   its command name on Linux is "exe");
 # - run id: the process's PALLADION_GATE_RUN_ID (Linux only: macOS shows no environment);
-# - run tag: the `pld-run-<tag>` in its command line, which a daemon a gate job started
-#   carries in its socket's path (tools/lib/gate.py run_tag), on either system.
+# - run tag: the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a daemon a
+#   gate job started carries (tools/lib/gate.py runtime_dir), on either system.
 PROCS_SH = " ".join(line.strip() for line in r"""
 procs_under() { local root=$1 p c n r t;
   if [ -d /proc/self ]; then
@@ -88,8 +88,8 @@ procs_under() { local root=$1 p c n r t;
         n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/};
         [ -n "$n" ] || n=$(cat "$p/comm" 2>/dev/null);
         r=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | sed -n 's/^PALLADION_GATE_RUN_ID=//p' | head -n 1);
-        t=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -o 'pld-run-[0-9a-f]\{12\}' | head -n 1);
-        printf 'proc\t%s\t%s\t%s\t%s\t%s\n' "${p#/proc/}" "$n" "$c" "$r" "${t#pld-run-}";;
+        t=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
+        t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t%s\t%s\n' "${p#/proc/}" "$n" "$c" "$r" "${t%/}";;
       esac;
     done;
   else
@@ -98,8 +98,8 @@ procs_under() { local root=$1 p c n r t;
       /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "%s\t%s\t%s\n", pid, cmd, n }')
       || { echo scan-failed; return 1; };
     while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue;
-      t=$(ps -ww -o command= -p "$p" 2>/dev/null | grep -o 'pld-run-[0-9a-f]\{12\}' | head -n 1);
-      printf 'proc\t%s\t%s\t%s\t\t%s\n' "$p" "$n" "$c" "${t#pld-run-}";
+      t=$(ps -ww -o command= -p "$p" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
+      t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t\t%s\n' "$p" "$n" "$c" "${t%/}";
     done <<< "$_l";
   fi; echo scan-ok; }
 """.strip().splitlines()) + "\n"
@@ -116,9 +116,15 @@ def run_tag(run_id: str) -> str:
 def own(line: str, run_id: str | None) -> bool:
     """A `proc` line (procs_under) of a process gate run `run_id` started (any node of it, or
     of an earlier attempt that --resume continues): its environment carries the run id
-    (Linux), or its command line the run's runtime directory (a daemon, on either system)."""
+    (Linux, where it decides alone), or, with no run id to read (macOS), a palladiond whose
+    socket is in the run's runtime directory."""
     f = (line.split("\t") + [""] * 6)[:6]
-    return bool(run_id) and (f[4] == run_id or (f[5] != "" and f[5] == run_tag(run_id)))
+    if not run_id:
+        return False
+    if f[4]:  # the environment says which run it is (Linux): that alone decides
+        return f[4] == run_id
+    # else only a daemon whose socket is in the run's runtime directory (macOS shows no environment)
+    return f[2] == DAEMON and f[5] != "" and f[5] == run_tag(run_id)
 
 
 def describe_procs(lines: list[str]) -> str:
@@ -204,7 +210,8 @@ def sync(target: str, commit: str | None) -> None:
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             # a gate run's own sync passes over the run's own processes (a resume's leftovers)
             f'out=$(procs_under "$root" | awk -F\'\\t\' -v id={shlex.quote(live or "")} -v tag={shlex.quote(tag)} '
-            '\'$1 != "proc" || id == "" || ($5 != id && ($6 == "" || $6 != tag))\'); '
+            '-v d={DAEMON} \'$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : '
+            '($3 != d || $6 == "" || "x" $6 != "x" tag))\'); '
             'if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
             'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'

@@ -53,6 +53,7 @@ import json
 import os
 import re
 import secrets
+import select
 import shlex
 import shutil
 import signal
@@ -729,21 +730,60 @@ def others(lines: list[str], run_id: str) -> list[str]:
 
 def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
     """End the processes in this checkout that are the run's own (SIGTERM, then SIGKILL after
-    `grace` seconds), and remove the run's runtime directory. Nothing else is touched. Returns
-    `<pid> <name>` per process ended."""
-    mine = [x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id)]
-    for f in mine:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.kill(int(f[1]), signal.SIGTERM)
-    end = time.time() + grace
-    while time.time() < end and any(alive(int(f[1])) for f in mine):
-        time.sleep(0.2)
-    for f in mine:
-        if alive(int(f[1])):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.kill(int(f[1]), signal.SIGKILL)
+    `grace` seconds), and remove the run's runtime directory. Nothing else is touched: on
+    Linux each process is held by a pidfd taken before a second scan confirms it is still
+    the run's own, and signalled through it, so a pid reused meanwhile is never signalled;
+    elsewhere a process is confirmed again before each signal. Returns `<pid> <name>` per
+    process ended."""
+    def owned() -> dict[int, str]:
+        return {int(f[1]): f[2] for f in (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))}
+
+    first = owned()
+    held: dict[int, int | None] = {}
+    for pid in first:
+        try:
+            held[pid] = os.pidfd_open(pid) if hasattr(os, "pidfd_open") else None
+        except ProcessLookupError:
+            continue
+        except OSError:  # no pidfds here (an old kernel, a container's filter): confirm before each signal
+            held[pid] = None
+    again = owned() if held else {}
+    for pid in list(held):
+        if pid not in again:  # gone, or no longer the run's: let it be
+            if held[pid] is not None:
+                os.close(held[pid])
+            del held[pid]
+
+    def send(sig: int) -> None:
+        confirmed = owned() if any(h is None for h in held.values()) else {}
+        for pid, h in held.items():
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                if h is not None:
+                    signal.pidfd_send_signal(h, sig)
+                elif pid in confirmed:
+                    os.kill(pid, sig)
+
+    def running(pid: int) -> bool:
+        h = held[pid]
+        if h is None:
+            return alive(pid)
+        p = select.poll()
+        p.register(h, select.POLLIN)
+        return not p.poll(0)  # a pidfd is readable once its process has ended
+
+    try:
+        send(signal.SIGTERM)
+        end = time.time() + grace
+        while time.time() < end and any(running(pid) for pid in held):
+            time.sleep(0.2)
+        if any(running(pid) for pid in held):
+            send(signal.SIGKILL)
+    finally:
+        for h in held.values():
+            if h is not None:
+                os.close(h)
     shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
-    return [f"{f[1]} {f[2]}" for f in mine]
+    return [f"{pid} {first[pid]}" for pid in held]
 
 
 def alive(pid: int) -> bool:

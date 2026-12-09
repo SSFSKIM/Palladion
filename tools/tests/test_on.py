@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import run_group, write
+from conftest import REPO, run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
 
@@ -103,3 +103,17 @@ def test_a_sync_to_a_machine_that_does_not_answer_exits_as_ssh_does(machine, tmp
     assert r.returncode == 255, r.stdout + r.stderr
     assert "Connection refused" in r.stderr
 
+
+
+def test_a_process_is_a_runs_own_only_by_its_run_id_or_a_daemons_socket_in_its_runtime_directory():
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_mod
+    rid, tag = "20261209-000000-wt-abc-1", on_mod.run_tag("20261209-000000-wt-abc-1")
+    row = lambda name, run="", t="": f"proc\t1\t{name}\t/c1/wt\t{run}\t{t}"  # noqa: E731
+    assert on_mod.own(row("sleep", rid), rid)  # its environment says so (Linux)
+    assert not on_mod.own(row("palladiond", "20261209-000000-wt-other-2", tag), rid)  # it says another run
+    assert on_mod.own(row("palladiond", "", tag), rid)  # macOS: a daemon in the run's directory
+    assert not on_mod.own(row("tail", "", tag), rid)  # a command that only names the directory
+    assert not on_mod.own(row("palladiond", "", on_mod.run_tag("other")), rid)
+    assert not on_mod.own(row("palladiond", "", tag), "")
