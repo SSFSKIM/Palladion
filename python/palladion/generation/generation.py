@@ -27,7 +27,6 @@ from palladion.timeline.animation import Animation
 
 PROVIDER = "openrouter"
 VIDEO_MODEL = "alibaba/wan-3.0"
-TIERS = ("draft", "final")
 
 
 class GenerationWarning(UserWarning):

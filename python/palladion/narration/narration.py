@@ -198,6 +198,7 @@ def read_lock_entry(scene, asset_id: str, kind: str | None = None):
         return None, named(f"a {entry['kind']} entry where the scene declares a {kind} request")
     return entry, None
 
+
 def _relpath(file: str) -> str:
     try:
         return os.path.relpath(file)
