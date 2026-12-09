@@ -698,9 +698,11 @@ class PresenceMixin:
         late.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
         on_root = {id(c) for c in root.children}
         # a morph's target takes its source's slot whichever the tree visits first: the
-        # others in order, then each target after its source (a chain after its own source)
-        targets = [c for c in late if after.get(id(c)) is not None and id(after[id(c)]) in on_root]
-        order = list(first) + [c for c in late if not any(c is t for t in targets)]
+        # others in order, then each target after its source (a chain after its own source),
+        # one already on screen moved there too, so a family keeps its listed (slot) order
+        targets = [c for c in root.children if after.get(id(c)) is not None and id(after[id(c)]) in on_root]
+        targets.sort(key=lambda c: slots.get(id(c), (self.order + 1, 0)))
+        order = [c for c in list(first) + late if not any(c is t for t in targets)]
         while targets:
             ready = [t for t in targets if any(x is after[id(t)] for x in order)]
             if not ready:  # sources that wait on one another: none is anchored, so in slot order

@@ -80,6 +80,11 @@ def wire(scene) -> bytes:
         _STAND_INS.reset(token)
 
 
+def _current(cur):
+    """`begin(current)` of a clip that starts from the property's current value."""
+    return cur
+
+
 class Compiler(PresenceMixin):
     def __init__(self, scene):
         self.s, self.core = scene, scene.core
@@ -99,7 +104,7 @@ class Compiler(PresenceMixin):
         self.predicates: dict[int, Node] = {}  # node id -> the tracker of its authored visibility predicate
         self.leaf_writers: dict[tuple, list] = {}  # (node id, property) -> the leaves whose clips write it
         self.authors: dict[tuple, list] = {}  # (node id, property) -> the animations that write it (`writers`)
-        self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, start) per clip
+        self.written: dict[tuple, list] = {}  # (node id, property) -> (leaf, authors, end, begin) per clip
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
@@ -147,7 +152,7 @@ class Compiler(PresenceMixin):
 
     def restore_enrolled(self) -> None:
         """Puts back the clips of each node outside the transaction that this compile wrote
-        on (`_touch`): a node only the compile's own clips reach, which `outside()` could
+        on (`_enroll`): a node only the compile's own clips reach, which `outside()` could
         not list before they were written. A clip write only appends to the node's clips."""
         for node, clips in self.__dict__.pop("enrolled", {}).values():
             node._clips[:] = clips
@@ -740,6 +745,7 @@ class Compiler(PresenceMixin):
                     self.core.constrain(cluster[0][1].start, during.start, lo=0, hi=0, label="suspension", site=site)
                     for _, iv in cluster:  # the latest end: the earliest solve puts it there
                         self.core.constrain(iv.end, during.end, lo=0, label="suspension", site=site)
+                self._enroll(target)  # a hold is not an authored change (`_wrote`), but its node is restored
                 self._exprs(target.progress(tprop, lambda p, *cur: cur, during=during, release=True, site=site))
         self.current = None
 
@@ -762,7 +768,7 @@ class Compiler(PresenceMixin):
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
-                               start=FROM_CURRENT if start is None else start)
+                               begin=_tween_at(FROM_CURRENT if start is None else start, end, rate, c.prop, 0.0))
             return
         prop = getattr(type(node), c.prop)
         n = prop.components
@@ -793,7 +799,8 @@ class Compiler(PresenceMixin):
         clip = self._exprs(node.tween(prop, site=self.current.site, release=release, **kw))
         self._clip_written(node, prop, (), None if release or kw.get("additive")
                            else _tween_end(clip.start, clip.end, kw.get("rate"), prop),
-                           start=None if kw.get("additive") else clip.start)
+                           begin=None if kw.get("additive") else _tween_at(clip.start, clip.end, kw.get("rate"), prop,
+                                                                           0.0))
         return clip
 
     def spring(self, node: Node, prop: str, **kw):
@@ -839,13 +846,13 @@ class Compiler(PresenceMixin):
         for a, iv in self.member_clips:
             a.during = iv
 
-    def _clip_written(self, node: Node, prop: str, by: tuple, end, start=FROM_CURRENT) -> None:
+    def _clip_written(self, node: Node, prop: str, by: tuple, end, begin=_current) -> None:
         """Records a clip written on `node.prop` for `held`: the leaf it is written over,
         its authors, `end(current) -> components` (None where its end is not known at
-        compile), and the value it starts from (FROM_CURRENT where that is the current
-        value, None where it is not known: an additive tween's)."""
+        compile), and `begin(current)`, the value it starts from (the current value by
+        default; a tween's under its rate; None where it is not known: an additive tween's)."""
         self.written.setdefault((id(node), prop), []).append((self.current, tuple(by) or (self.current,), end,
-                                                              start))
+                                                              begin))
 
     # -- what an animation's hooks ask (`Animation._plan`, `Animation._check`) ------------
     def _hooks(self, name: str) -> None:
@@ -954,28 +961,34 @@ class Compiler(PresenceMixin):
         """The clips written on `node.prop` that the tree orders neither before nor after
         `at` (in `Animation._check`): each as `(authors, start, end)`, the components it
         starts from (`held` at its leaf) and those it ends on, each None where that is not
-        a number known at compile: an authored start as written, else the value held when it
-        starts. `at`'s own clips are not among them."""
+        a number known at compile: each end as the clip writes it (a tween's under its rate),
+        from the value held when it starts where it reads that. `at`'s own clips are not
+        among them."""
         out = []
         components = getattr(type(node), prop).components
-        for leaf, by, end, authored in self.written.get((id(node), prop), []):
+
+        def known(f, cur):  # an end that does not read the current value is known without it
+            if f is None:
+                return None
+            try:
+                return _numbers(f(cur), components)
+            except (TypeError, ValueError, AttributeError, ArithmeticError):
+                return None  # a value that needs the engine's state, or the current value that is not known
+
+        for leaf, by, end, begin in self.written.get((id(node), prop), []):
             if leaf is at or by == (at,) or self._before(leaf, at) or self._before(at, leaf):
                 continue
-            if isinstance(authored, FromCurrent):
-                start = self.held(node, prop, at=leaf)
-            else:
-                start = None if authored is None else _numbers(authored, components)
-            stop = None
-            if end is not None:  # an end that does not read the start (a tween's target) is known without it
-                try:
-                    stop = _numbers(end(start), components)
-                except (TypeError, ValueError, AttributeError, ArithmeticError):
-                    stop = None  # a value that needs the engine's state, or the start that is not known
-            out.append((by, start, stop))
+            cur = self.held(node, prop, at=leaf)
+            out.append((by, known(begin, cur), known(end, cur)))
         return out
 
     def _touch(self, node: Node) -> None:
         self.touched.setdefault(id(node), (node, self.current))
+        self._enroll(node)
+
+    def _enroll(self, node: Node) -> None:
+        """Before a clip is written on `node`: when its tree is outside the transaction
+        (`outside`), its clips as they are, put back when the wire is done (`restore_enrolled`)."""
         inside = self.__dict__.get("_outside_ids")  # the trees the transaction restores (`outside`)
         enrolled = self.__dict__.setdefault("enrolled", {})
         if inside is not None and id(node) not in enrolled:
@@ -1310,25 +1323,36 @@ def _tween_end(start, end, rate, prop: str):
     `start + (end - start) · rate(1)` (`start` FROM_CURRENT reads the current value; no rate
     is linear). A turn (`rotation`) that stops short of its target is the engine's slerp,
     not that blend: not known here (a TypeError, which `held` reads as None)."""
-    def at_end(cur):
+    return _tween_at(start, end, rate, prop, 1.0)
+
+
+def _tween_at(start, end, rate, prop: str, p: float):
+    """`value(current)` of a tween clip at linear progress `p` (0 or 1): `start + (end -
+    start) · rate(p)`, as `_tween_end` reads its end; a turn is known only where the rate is
+    at one of its ends (0 or 1)."""
+    def at(cur):
         if rate is None:
-            r = 1.0
+            r = p
         else:
-            got = _numbers(rate(1.0), 1)
+            got = _numbers(rate(p), 1)
             if got is None:
-                raise TypeError("a rate whose end is not a number at compile")
+                raise TypeError("a rate whose value there is not a number at compile")
             r = got[0]
         s = cur if isinstance(start, FromCurrent) else start
         s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
         if prop == "rotation":
+            if r == 0.0:
+                return s
             if r != 1.0:
                 raise TypeError("a turn stopped short of its target is a slerp")
             return _turn_end(s, e)
         if r == 1.0:
             return e
+        if r == 0.0:
+            return s
         return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
 
-    return at_end
+    return at
 
 
 def _turn_end(start, end) -> tuple:

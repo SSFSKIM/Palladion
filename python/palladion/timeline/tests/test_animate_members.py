@@ -407,12 +407,13 @@ def test_a_members_edit_beside_a_clip_that_may_collapse_its_owner_is_refused_nam
 class ScaleTween(Animation):
     """A tween of its subject's node's scale from an authored start (not the current value)."""
 
-    def __init__(self, mob, start, to, **kw):
+    def __init__(self, mob, start, to, rate=None, **kw):
         super().__init__(mob, run_time=2, rate_func=linear, **kw)
-        self.from_, self.to = start, to
+        self.from_, self.to, self.rate = start, to, rate
 
     def emit(self, compiler, interval) -> None:
-        compiler.tween(self.mobjects[0].node, "scale", start=self.from_, to=self.to, during=interval)
+        kw = {} if self.rate is None else {"rate": self.rate}
+        compiler.tween(self.mobjects[0].node, "scale", start=self.from_, to=self.to, during=interval, **kw)
 
 
 @pytest.mark.parametrize(("start", "to", "refused"), [
@@ -429,6 +430,18 @@ def test_the_collapse_beside_reads_a_tweens_authored_start(start, to, refused) -
         with pytest.raises(NotImplementedError, match="may collapse it to a scale of 0: ScaleTween 'own'"):
             s.to_wire()
     else:
+        s.to_wire()
+
+
+def test_the_collapse_beside_reads_a_tweens_ends_under_its_rate() -> None:
+    # from -1 to 1 under 1 - t runs from 1 to -1: 0 at 1 s, where the member's move starts
+    a = square()
+    box = Box(a)
+    s = _scene(box)
+    s.timeline = TL.Parallel(ScaleTween(box, (-1.0, -1.0, 1.0), (1.0, 1.0, 1.0), rate=lambda t: 1 - t, key="own"),
+                             TL.Sequential(TL.Wait(1), a.animate(rate_func=linear).shift(C.RIGHT)))
+    with pytest.raises(NotImplementedError, match=r"ScaleTween 'own' .* takes its scale from \(1, 1, 1\) to "
+                                                  r"\(-1, -1, 1\)"):
         s.to_wire()
 
 

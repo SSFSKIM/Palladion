@@ -547,3 +547,33 @@ def test_outside_walks_an_expression_many_trees_share_once(monkeypatch) -> None:
     assert len(out) == trackers + 1
     # the subject's sum (about 2 per tracker) and the shared expression once, not once per tracker
     assert walked[0] < 3 * trackers + 4 * n, walked[0]
+
+
+class FollowsTime(Animation):
+    """Fades its subject by a detached tracker whose value follows the scene's time, and
+    suspends that tracker: the compile holds it, a node no item names and no base reads."""
+
+    def __init__(self, mob, t):
+        super().__init__(mob, rate_func=linear)
+        self.t = t
+
+    def changes(self):
+        t = self.t
+        return [Change(self.mobjects[0].node, "opacity", lambda p, cur: (t.read("value", 0) * p,))]
+
+    def _suspends_nodes(self):
+        return [*self.subjects(), self.t]
+
+
+def test_a_tracker_a_suspension_holds_is_restored() -> None:
+    from palladion import expr as X
+
+    t = Tracker()
+    t.value = (X.time(), 0.0)
+    sq = path("sq")
+    s = TL.Scene(fps=10)
+    s.add(sq)
+    s.timeline = FollowsTime(sq, t)
+    first = s.to_wire()
+    assert t.parent is None
+    assert s.to_wire() == first
