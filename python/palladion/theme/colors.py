@@ -48,6 +48,11 @@ def srgb_to_linear(c: Color) -> tuple[float, float, float]:
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
+def linear_to_srgb(c) -> Color:
+    """The sRGB transfer function: a lit material's linear reflectance as a colour."""
+    return Color(tuple(12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in c))
+
+
 WHITE = Color("#FFFFFF")
 GRAY_A = Color("#DDDDDD")
 GREY_A = Color("#DDDDDD")
@@ -139,4 +144,4 @@ LOGO_RED = Color("#E07A5F")
 LOGO_BLACK = Color("#343434")
 
 COLORS = {name: value for name, value in globals().items() if isinstance(value, Color)}
-__all__ = ["Color", "color", "srgb_to_linear", "COLORS", *COLORS]
+__all__ = ["Color", "color", "srgb_to_linear", "linear_to_srgb", "COLORS", *COLORS]

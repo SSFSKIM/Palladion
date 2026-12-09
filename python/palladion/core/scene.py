@@ -14,15 +14,17 @@ import os
 import struct
 import re
 import sys
+import weakref
 from collections.abc import Callable, Mapping
 from fractions import Fraction
+from typing import NamedTuple
 from pathlib import Path as FsPath
 
 import flatbuffers
 import numpy as np
 
 from palladion import ir
-from palladion.expr import Expr, Graph, call_site, lift, runtime_input, trace
+from palladion.expr import Expr, Graph, call_site, lift, runtime_input, sampled_function_bytes, trace
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -31,6 +33,26 @@ from . import timing as T
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+
+
+class Blob(NamedTuple):
+    """An external blob a scene names (`Scene.blob`): its SHA-256 as 64 hex digits, its
+    size in bytes (0 where none was stated), and its role ("" or the role given, as a
+    narration's "narration")."""
+    sha256: str
+    size: int
+    role: str
+
+
+# The scenes this process made, for the exit hook `import palladion` installs: weak references,
+# so a dropped scene leaves; appended as `__init__`'s last statement, so a scene whose
+# construction raised is not here.
+_made: list = []
+
+
+def scenes() -> list:
+    """The live scenes this process made, in the order they were made (not exported)."""
+    return [s for s in (r() for r in _made) if s is not None]
 
 
 class Scene:
@@ -61,6 +83,7 @@ class Scene:
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
+        _made.append(weakref.ref(self, _made.remove))
 
     @property
     def frame_rate(self) -> Fraction:
@@ -94,6 +117,13 @@ class Scene:
         if not role and digest in self._blobs:
             role = self._blobs[digest][1]  # a role already given (a narration's) is kept
         self._blobs[digest] = (int(size), role)
+
+    @property
+    def blobs(self) -> tuple[Blob, ...]:
+        """The external blobs the scene names, one each, in the order of the package's
+        blob table (by digest, as `to_wire` writes it). A copy: changing it changes
+        nothing in the scene."""
+        return tuple(Blob(d.hex(), *self._blobs[d]) for d in sorted(self._blobs))
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
                   label: str = "", site=None) -> T.Interval:
@@ -462,12 +492,7 @@ class _Emitter:
             fb.ParametricCurveAddTMax(b, n.t_range[1])
             return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.SampledCurve):
-            vals = n.values.reshape(n.values.shape[0], -1)
-            data = self._flat_resource(fb.SampledFunctionStart, [
-                (fb.SampledFunctionAddDomainMin, n.x_range[0]), (fb.SampledFunctionAddDomainMax, n.x_range[1]),
-                (fb.SampledFunctionAddDims, vals.shape[1]), (fb.SampledFunctionAddValues, vals.reshape(-1))],
-                fb.SampledFunctionEnd)
-            r = self.resource(data)
+            r = self.resource(sampled_function_bytes(n.x_range[0], n.x_range[1], n.values))
             fb.SampledCurveStart(b)
             fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
             return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), n)
@@ -933,4 +958,7 @@ class _Emitter:
                                                     or e.index >= len(self.s._inputs)):
                 raise ValueError(f"{e!r} is not a runtime input declared by this scene "
                                  "(declare it with Scene.runtime_input)")
-        return self.graph.write(b)
+        # A Sampled node's table is a resource of the package (K1.h): the same bytes as an
+        # equal table's, or a SampledCurve's over the same samples, so stored once.
+        tables = {t: self.resource(t.resource_bytes()) for t in self.graph.tables}
+        return self.graph.write(b, tables)

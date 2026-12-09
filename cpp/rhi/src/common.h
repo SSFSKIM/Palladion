@@ -7,10 +7,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -286,6 +288,12 @@ struct SyncState {
     bool held = false;         // handed off (CommandEncoder::handOff), not yet taken back
     bool reacquiring = false;  // taken back by the open encoder, which is not yet submitted
     SubmitSerial heldFrom = 0; // the submission that handed it off (0: not yet submitted)
+    SubmitSerial writtenBy = 0;   // a readback buffer: the last submission a pass or copy of which wrote it (0: none)
+    SubmitSerial uploadedBy = 0;  // and the last that ran a staged upload into it (writeBuffer through the GPU)
+    // A readback buffer: the earliest submission whose bytes may still be in it: the last that wrote all of it, or
+    // the first writer since, when none has (0: none). mapRead refuses when any submission from it through the last
+    // writer failed (noteReadbackWrite).
+    SubmitSerial coveredFrom = 0;
     // The open encoder's use of the resource, for an upload recorded after it (uploads run before the encoder).
     uint64_t encoderBatch = 0;
     SyncCore beforeEncoder;  // the state before the encoder's first use
@@ -446,6 +454,44 @@ private:
     bool depthReadOnly_ = false;
 };
 
+// What both backends add to Device: each submission's outcome (C1 K2.g). wait is settle followed by the outcome, so a
+// failed submission throws at the one gate every reader of its results passes.
+class DeviceBase : public Device {
+public:
+    void wait(SubmitSerial s) final {
+        if (!s) return;
+        awaitOutcome(s);
+        if (std::optional<std::string> f = failure(s)) throw SubmissionFailed(s, *f);
+    }
+    // Blocks until completed(s), or until s is known to have failed, whichever comes first (Metal: the first error
+    // feedback of any of its command buffers; the rest may still be running). Ordering is settle's, not this.
+    virtual void awaitOutcome(SubmitSerial s) { settle(s); }
+    // After completed(s): its failure's message (already reported through Errors), or nullopt if it completed. On Metal
+    // this waits, bounded, for the submission's commit feedback; feedback that never arrives counts as a failure.
+    virtual std::optional<std::string> failure(SubmitSerial) = 0;
+    // testing::failSubmission: the submission fails as if the GPU had reported an error for it.
+    virtual void injectFailure(SubmitSerial) = 0;
+    // testing::loseCompletionSignal and testing::dropFeedback (Metal; elsewhere an error).
+    virtual void loseCompletionSignal(SubmitSerial) = 0;
+    virtual void dropFeedback(SubmitSerial) = 0;
+    // mapRead's refusal: a readback buffer's last GPU writers (SyncState::writtenBy, uploadedBy; 0: none) include one
+    // that has completed and failed. Reports it.
+    bool refuseRead(const SyncState&, const char* label);
+    // readTimestamps' refusal of a failed submission. Reports it.
+    bool refuseTimestamps(SubmitSerial);
+    virtual Errors& errorSink() = 0;
+};
+
+// The readback buffers (kBufReadback) an encoder's passes and copies write: at submit each is marked written by the
+// submission (mapRead refuses it once that one has failed). After admitUses, from the merged uses.
+void noteReadbackWrites(std::vector<Buffer*>& out, std::span<const Use> merged);
+// A readback buffer written by submission `s` (a pass, a copy, or a staged upload that rode it); `whole`: the write
+// covers every byte, so nothing an earlier submission wrote is left. A partial write keeps every earlier writer back to
+// the last whole one in the window mapRead checks (byte ranges are not tracked).
+void noteReadbackWrite(SyncState&, SubmitSerial s, bool whole);
+// Whether copyTextureToBuffer writes every byte of `dst`: tightly packed rows from offset 0 that reach its end.
+bool copiesWhole(const Texture* src, const Buffer* dst, uint64_t dstOffset, uint32_t bytesPerRow);
+
 // Backend entry points (each defined in its backend's translation units; absent backends return null).
 std::unique_ptr<Device> createVulkanDevice(const DeviceOptions&);
 std::unique_ptr<Device> createMetalDevice(const DeviceOptions&);
@@ -454,12 +500,56 @@ std::unique_ptr<Device> createMetalDevice(const DeviceOptions&);
 class TimestampHistory {
 public:
     static constexpr size_t kKeep = 256;
-    void add(SubmitSerial, std::vector<uint64_t> ns);
+    // Returns the serial whose timestamps it drops to make room (0 when none).
+    SubmitSerial add(SubmitSerial, std::vector<uint64_t> ns);
     bool read(SubmitSerial, std::span<uint64_t> out) const;
 
 private:
     std::vector<std::pair<SubmitSerial, std::vector<uint64_t>>> ring_;
     size_t next_ = 0;
 };
+
+// How long work may be outstanding with no progress before the device aborts the process (rhi.h, Device::wait): the
+// GPU's own watchdog cuts off a command buffer that runs too long, so honest work completes something sooner; on Metal
+// it is twice the commit-feedback bound, which acts first.
+constexpr std::chrono::seconds kStallBound{20};
+// The stall clock both backends' watchdogs keep (rhi.h, Device::wait): the time observed with work outstanding and
+// no progress. A gap between observations longer than kObservedGap (no one was observing, or the process was paused)
+// is discounted: it neither counts toward the stall nor resets it.
+class StallClock {
+public:
+    using Clock = std::chrono::steady_clock;
+    static constexpr Clock::duration kObservedGap = std::chrono::seconds(2);
+    // One observation: `progress` changes whenever work moves; `outstanding`, whether any work is. True once the
+    // observed stall has reached `bound`.
+    bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound) {
+        const Clock::duration gap = seen_ ? now - last_ : Clock::duration{};
+        const bool wasOutstanding = outstanding_;
+        seen_ = true;
+        last_ = now;
+        outstanding_ = outstanding;
+        // Rule 1: it accrues only while work is outstanding (idle holds it at zero).
+        // Rule 2: it restarts at the transition from idle to outstanding: this observation is the first to see the
+        // work, so the time since the last idle observation is not counted.
+        // Progress (the value moved) restarts it too.
+        if (!outstanding || !wasOutstanding || progress != progress_) {
+            progress_ = progress;
+            stalled_ = {};
+            return false;
+        }
+        // Rule 3: a gap in the observer's own schedule is discounted: it neither counts toward the stall nor resets it.
+        if (gap <= kObservedGap) stalled_ += gap;
+        return stalled_ >= bound;
+    }
+    Clock::duration stalled() const { return stalled_; }
+
+private:
+    bool seen_ = false, outstanding_ = false;
+    uint64_t progress_ = 0;
+    Clock::time_point last_{};
+    Clock::duration stalled_{};
+};
+// The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then abort().
+[[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
 }  // namespace palladion::rhi::detail

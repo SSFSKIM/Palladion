@@ -30,15 +30,66 @@
  * it (Greek small letters in \text{} come from Palladion Math); a character neither has
  * fails the request with PLD_TS_ERR_GLYPH instead of drawing an empty box. The text face
  * covers Latin scripts and the Greek capitals; no linked face covers Cyrillic or CJK.
+ * In text (a PLD_TS_TEXT request, and \text{} and its kin), a character Unicode
+ * decomposes as <super> or <sub> (the digits of x², H₂O) is set as its base raised or
+ * lowered, at the math face's script size and shifts (0.7 of the text, 0.413 em up,
+ * 0.150 em down, read from Palladion Math's MATH table); a <fraction> character other
+ * than ¼ ½ ¾ is set as its numerator raised, U+2044 and its denominator lowered; ¼ ½ ¾
+ * are the face's own glyphs. A <super> or <sub> character that is a letter or symbol in
+ * its own right (general category Lo or So: ª º ™ ℠, CJK's U+3196-U+319F and the raised
+ * MC MD MR signs U+1F16A-U+1F16C) keeps a linked face's glyph, and is decomposed only
+ * where no linked face has one; the others (categories No, Sm, Ps, Pe, Lm) are always
+ * decomposed. The middle dot U+00B7 is
+ * 0.278 em wide with its ink centred, in every style.
  *
  * Provenance (math). An item names the node of the request's LaTeX syntax tree it came
  * from, and carries that node's byte range in the request's source. Synthesized marks
  * (fraction bars, radicals, stretched delimiters) name the command or environment that
  * made them; a \left, \middle or \right delimiter names the delimiter token after the
- * command. The node is PLD_TS_NONE when the library cannot attribute an item. Text items
- * name no node; their source range is the bytes of the request's text the glyph was
- * shaped from. Macros the source defines (\newcommand and its kin, \newenvironment)
- * make three cases:
+ * command. The stroke of \not and the frame of \boxed name their own command, however
+ * many uses the equation holds. Other pieces a command's definition adds with no token
+ * of its own (the parentheses and "mod" of \pmod) follow the rule for unknown items
+ * below: their command's range and node when it occurs once.
+ *
+ * An item set from a text run carries the byte range of the source characters it sets:
+ * one character, or the cluster a ligature covers (a ligature's item names the innermost
+ * node holding its characters, their word; a selection that cuts a cluster decides for
+ * itself whether it takes the ligature; characters a macro set out of source order have
+ * no such range, and the item carries its node's, unknown). A character set from its decomposition (Fonts) is one source character
+ * however many glyphs it makes: each of them carries that character's range, so the
+ * source is unchanged and a selection by substring matches the author's text. A text run
+ * sets the author's characters as written: the only rewritings are TeX's ligatures and
+ * quotes (`` ` ' '' -- --- in \text{}, and the face's own ligatures such as ffi) and
+ * the decompositions above; no character is read as markup. This holds in \text{} and
+ * in text requests alike. Items of a text request name no node (it has no syntax tree);
+ * items of a text run in an equation name the node of their source: a character of a
+ * word its Char node, a ligature the node holding its characters, other punctuation and
+ * quotes their own token (TokenComma, TokenLParen, TokenApostrophe).
+ *
+ * Unknown items. A piece a command's definition makes with no token of its own is held
+ * by that command's node when the command occurs once in the equation, and by the
+ * innermost node holding every use when it occurs more than once, and carries that
+ * node's range (unknown for a node a macro built from reordered pieces, as above). When
+ * the holder would be the root, the item stays unknown (node PLD_TS_NONE, range
+ * PLD_TS_NONE), so the gap stays visible: two \pmod at the top level leave their pieces
+ * unknown. An item also stays unknown when the layout engine gives it no position in the
+ * source at all: the letters \mathscr builds, and malformed input such as \mathbf( .
+ *
+ * Scripts. A script (^, _ or a prime) attaches to the item immediately before it and to
+ * nothing else: an atom, a group (braces, a \left…\right pair, an environment), a command
+ * with its arguments, or the attach node an earlier script made on that same item. A
+ * script with nothing before it in its list (at the start of the equation, of a braced
+ * group, of a \left…\right body or of an environment's cell, or after & or \\) has no
+ * base: its attach node holds only the script. A prime with nothing before it is not
+ * attached: it is a node of its list, set as a prime on the baseline; {}' gives TeX's
+ * raised prime, since {}'x attaches a raised script-size prime to {}. An empty group {}
+ * is a node of the tree and typesets nothing, so {}^2 attaches to it. The subtree
+ * reported for a nucleus with its scripts has the same shape, up to the text wrappers
+ * (ItemText, TokenWord) that follow how the run is split, and covers the same source
+ * text, up to the whitespace between a nucleus and its scripts, wherever the nucleus
+ * stands in the run; only node indices and source offsets shift.
+ *
+ * Macros the source defines (\newcommand and its kin, \newenvironment) make three cases:
  *   - a token substituted for a macro argument has the argument's own range, wherever
  *     the expansion puts it;
  *   - a literal token of a macro's body has the range of that text in the definition, the
@@ -60,6 +111,25 @@ extern "C" {
 #endif
 
 /* Bumped on any change to this file's types or semantics.
+ *   5, since K3.f: the types are unchanged, and the library reports differently for some
+ *      requests that set before (the typeset cache keys on the engine build, so no older
+ *      result is read):
+ *      - syntax trees: a nucleus with two scripts or a prime after a run (a+x_i^2,
+ *        a+f'_0) is the run's atoms, then the nested attach nodes on the nucleus; a script
+ *        after & or \\ has no base and is set in the new cell or row; node indices shift;
+ *      - text runs in equations: each item carries its own characters' range and node
+ *        (it carried the run's);
+ *      - the pieces a command's definition draws with no token of its own (\pmod's and
+ *        \pod's parentheses and mod, the braces of \set and \Set, \colorbox's
+ *        background), \not's stroke, \boxed's frame and a symbol passed alone as an
+ *        argument (\overset{A}{\le}) carry their command's range and node (they were
+ *        unknown);
+ *      - text: script characters and fractions set from their decompositions; the middle
+ *        dot 0.278 em wide; a text argument opening a line with -, +, one or more =, or a
+ *        number and a full stop is set as written (it was set as a list or a heading),
+ *        and so are < (read as a label), ... (an ellipsis), -? (a soft hyphen) and a -
+ *        before a digit (\text{-1}, \text{a:-1}: a minus sign where Typst's markup began
+ *        a token there, a hyphen in \text{x-1}; now always the hyphen, as in TeX).
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that
@@ -129,7 +199,10 @@ typedef struct PldTsRequest {
   PldTsStr font;       /* text: a bundled family; empty is the library's default text family */
   uint32_t weight;     /* text: CSS weight 100-900; 0 is 400 */
   float wrap_width;    /* text: wrap width in em; 0 sets the text on one line; negative or
-                          non-finite is PLD_TS_ERR_INVALID */
+                          non-finite is PLD_TS_ERR_INVALID. A line fits a wrap width it
+                          exceeds by at most 1e-4 of the text's em, or 2e-7 of the width
+                          where that is more, so a text set again at a width it reported
+                          keeps its lines. */
   const PldTsLayoutNode* nodes; /* layout: the tree, node 0 first */
   size_t node_count;
 } PldTsRequest;
@@ -137,7 +210,9 @@ typedef struct PldTsRequest {
 /* A layout node. Node 0 is the root (parent PLD_TS_NONE); every other node names an
  * earlier node as its parent; siblings are ordered as they appear. A leaf has no
  * children and points to a PLD_TS_MATH or PLD_TS_TEXT request; a text leaf wraps at
- * its solved width (its own wrap_width is not read).
+ * its solved width (its own wrap_width is not read). A line fits a wrap width it exceeds
+ * by at most 1e-4 of the text's em, or 2e-7 of the width where that is more, so a text set
+ * again at a width it reported keeps its lines.
  *
  * style holds CSS declarations, `display: grid; gap: 1.6em 0.8em`. Lengths are in em
  * (or %, auto, fr where CSS allows them); px and pt are refused. Properties:
@@ -148,8 +223,11 @@ typedef struct PldTsRequest {
  * justify-self, grid-template-columns, grid-template-rows, grid-template-areas,
  * grid-auto-flow, grid-auto-rows, grid-auto-columns, grid-row, grid-column, grid-area.
  * An unknown property or a malformed value makes the request PLD_TS_ERR_INVALID.
- * The tree is laid out by taffy (pinned at 0.16.1) through the library's copy of
- * taffy's own tree dispatch (src/boxtree.rs), which moves with that pin.
+ * The tree is laid out by taffy 0.16.1, vendored with two fixes (vendor/taffy/PATCHES.md),
+ * through the library's copy of taffy's tree dispatch (src/boxtree.rs), which moves with
+ * that pin. A childless node that is neither a leaf nor a sized box stating its baseline
+ * is laid out by its display's own algorithm, as CSS says, where taffy's dispatch
+ * measured it as a leaf.
  *
  * flags is 0 for a version-4 node; scale and baseline are read only under their flag,
  * and a bit not defined here makes the request PLD_TS_ERR_INVALID.

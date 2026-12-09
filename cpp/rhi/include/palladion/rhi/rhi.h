@@ -25,7 +25,8 @@
 //     bit-identical frames (synchronisation validation cannot see what a wrong derivation misses).
 //  2. Device::submit returns a serial and never blocks (the one exception is the test-only SyncMode::Oracle, whose submit
 //     waits for the submission to complete; the default, SyncMode::Derived, never does). Completion is waited on (wait) or notified (notifyCompleted)
-//     per serial. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
+//     per serial; a submission that failed on the GPU is never taken for one that completed: wait throws, the
+//     notification carries the outcome, mapRead and readTimestamps refuse its results. GPU timestamps belong to the submission whose encoder wrote them and are readable only once that
 //     serial has completed. Frame slots belong to the renderer, which holds them with palladion/rhi/frames.h.
 //  3. A hand-off to a hardware encoder states which side holds a surface or buffer when (C1 FD12). The renderer holds
 //     a resource until an encoder hands it off (CommandEncoder::handOff); from then on any use of it is an error until
@@ -96,6 +97,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -418,10 +420,26 @@ struct RenderPassDesc {
     std::span<Buffer* const> vertexBuffers;  // every buffer the pass will pass to setVertexBuffer
     std::span<Buffer* const> indexBuffers;   // every buffer the pass will pass to setIndexBuffer
     const char* label = "";
+    // Resources that more than one of this pass's draws accesses, at least one of them writing, without a
+    // race: no location one draw writes is read or written by another draw of the pass, or the locations
+    // they share are touched only by atomic operations. Naming one is its author's statement of that, with the
+    // reason in a comment at the call site. It affects validation only: a synchronisation-validation report whose
+    // two accesses are of a named resource and inside this one pass is counted, not an error (Vulkan; the counts
+    // per pass are printed when the device is destroyed). Every other report stays an error. Empty by default.
+    std::span<Buffer* const> raceFreeBuffers{};
+    std::span<Texture* const> raceFreeTextures{};
 };
 struct ComputePassDesc {
     std::span<BindGroup* const> bindGroups;  // every group the pass will set
     const char* label = "";
+    // Resources that more than one of this pass's dispatches accesses, at least one of them writing, without a
+    // race: no location one dispatch writes is read or written by another dispatch of the pass, or the locations
+    // they share are touched only by atomic operations. Naming one is its author's statement of that, with the
+    // reason in a comment at the call site. It affects validation only: a synchronisation-validation report whose
+    // two accesses are of a named resource and inside this one pass is counted, not an error (Vulkan; the counts
+    // per pass are printed when the device is destroyed). Every other report stays an error. Empty by default.
+    std::span<Buffer* const> raceFreeBuffers{};
+    std::span<Texture* const> raceFreeTextures{};
 };
 
 // What a native pass touches, and where (FD7 rule 1 for code written against a backend's own API).
@@ -505,8 +523,77 @@ public:
     virtual void copyBufferToBuffer(Buffer* src, uint64_t srcOffset, Buffer* dst, uint64_t dstOffset, uint64_t size) = 0;
     // Zero-fill; offset and size multiples of 4.
     virtual void clearBuffer(Buffer*, uint64_t offset, uint64_t size) = 0;
-    // A GPU timestamp after everything recorded so far. Returns its index among this submission's timestamps
-    // (0, 1, 2, ...), read with Device::readTimestamps once the submission completed; ~0u when !Caps::timestamps.
+    // A GPU timestamp between what was recorded before it and what is recorded after it, on the queue the encoder
+    // records for (a copy-queue encoder writes none): it is written once the work recorded before it, and every earlier
+    // submission's on that queue, has completed, and no work recorded after it starts before then. A submission on
+    // the other queue (Caps::copyQueue) may still be running. So two of them bracket exactly the work between them,
+    // whatever that work depends on. Returns its index among this submission's timestamps (0, 1, 2, ...), read with
+    // Device::readTimestamps once the submission completed; ~0u when !Caps::timestamps, and ~0u with an error past
+    // Caps::maxTimestampsPerSubmission in one encoder or Caps::maxTimestampsInFlight of submissions not yet
+    // completed. A submission that writes none records nothing for them. Each one orders the queue: the work after it
+    // waits for all the work before it, as it would not otherwise (on Metal it also ends the encoder's command buffer,
+    // and the next one waits on a queue event for the sample to be written). On Metal a device takes up to 4 counter
+    // heaps of 256 entries, as its timestamps need them, of the process's 32 (of any size): 8 devices can each hold
+    // all of theirs.
+    // Why Metal's bounds are low. Each timestamp commits a command buffer of its own, and the MTL4CommandBuffer
+    // objects alive count against a limit under validation (the debug layer with shader validation): on the mini (an
+    // Apple M2 Pro, macOS 27.0) the queue timed out at about 4026 of them alive, whether they were in flight together
+    // or each submission had completed before the next was committed; reused once completed, 4096 commits did not
+    // grow the count and completed. Without validation 4097 alive completed. Whether the count is per device or per
+    // process is not measured. With T timestamps the most a submission wrote (T <= 256) and F submissions in flight:
+    //   the device holds at most T + 2 command buffer objects (an encoder's T + 1 and its uploads' one), reusing each
+    //     once it is committed, so they do not grow with F (from the code: known);
+    //   F submissions commit at most the timestamps in flight (<= 768) plus 2 F command buffers not yet completed;
+    //     whether such a commit still counts once its object is reused for a later one is not known, and if it does
+    //     the validation layer sees at most T + 2 + 768 + 2 F (about 1030 + 2 F at the caps) on the device.
+    // So one device within both bounds stays at about a quarter of the count that failed, with few submissions in
+    // flight (a frame loop keeps 1 to 3). Two cases are not measured and not bounded here: several devices in one
+    // process, if the count is per process (16 devices holding 258 each reach about 4100), and F, which nothing caps,
+    // if a pending commit counts once its object is reused.
+    // On Metal a queued wait (a command queue's waitForEvent) times out. Apple documents that it does, and that a wait
+    // that times out unblocks the work queued after it (MTLEvent's documentation), but not after how long: measured
+    // 3.9 to 4.2 s on the mini (an Apple M2 Pro, macOS 27.0), with and without validation, for a wait on an event the
+    // CPU signals with the GPU idle. A wait on an event that earlier work on the queue signals held through 5.5 s of
+    // that work (the same machine, without validation: the rhi-gpu-hang job), so the time-out may not apply while the
+    // work it waits for runs; that is one observation, and the check below does not rely on it. The release reports
+    // nothing: no error, no feedback, no log line. Nothing whose correctness matters rests on a queued wait outlasting
+    // that. writeTimestamp's ordering is the one queued wait in the backend. A timestamp whose bracket the time-out
+    // broke (the next command buffer started on the GPU before the previous one ended, by their commit feedback) is
+    // refused by readTimestamps, never returned.
+    // On Metal a commit's feedback can also arrive late: on the mini (an Apple M2 Pro, macOS 27.0; one run, both shader
+    // routes, under validation) a queued wait directly behind a commit withheld that commit's feedback until the wait
+    // passed, and an empty commit between the two let it through at once. So a split submission's failed piece fails
+    // the submission when Metal delivers its feedback (Device::wait): at once on every path the backend queues itself,
+    // whose only queued wait (writeTimestamp's) the queue signals just before it, and within the watchdog's bound on
+    // any other.
+    // What a timestamp is checked against: every command buffer committed after it, of its own submission and of the
+    // submissions committed before its own was seen to complete, with timestamps or without, each by the GPU start in
+    // its commit feedback. A submission's last timestamp is checked like any other: with nothing committed after the
+    // submission it is good once the submission's own feedback is in; with a submission committed after it, that
+    // submission's start counts, timestamps or none. When the GPU completed a submission's last timestamp within 2 s
+    // of the submission's first commit (by the end time in its commit feedback), every queued wait of the submission
+    // was released by its signal before any can have timed out, so no later submission is needed for the check; past
+    // that, readTimestamps reports the entries kTimestampNotYet until those submissions have completed. The 2 s is
+    // about half the shortest release measured (3.9 s, the mini), and the on-demand rhi-gpu-hang job checks that a
+    // queued wait still holds at 3 s; that premise is measured on the mini only (an Apple M2 Pro, macOS 27.0). A
+    // timestamp whose check needs a GPU time Metal did not report is refused.
+    // Measured cost:
+    //   whole frame, a pair around each frame (pld-frame-measure --pipelined N --frame-pair, against the same with
+    //     --no-timestamps: both arms make the same two submissions around each frame and wait for the second in the
+    //     same place, so the difference is the two timestamps, what they order, and reading them): on palladion-l4
+    //     (Vulkan, which stages the frame's uploads in both arms) one frame in flight +0.1% (f12) and +1.0%
+    //     (tm-mean), three in flight +0.1% and -0.1%, each inside -4.4..+3.5% round to round. On Metal (the mini,
+    //     an Apple M2 Pro, load 3-5, 4 rounds) three in flight +0.2% (f12) and +0.7% (tm-mean), each inside
+    //     +0.0..+0.8%, the arms staging alike (0.97 and 1.00 a frame). With one in flight Metal has no figure: the
+    //     arms' upload paths differ (the frame writes its uniforms in place when nothing is in flight, else stages
+    //     them, and the timestamp arm's first submission is more often still running; 0.53-0.79 against 0.00 a
+    //     frame), so that difference is not the timestamps alone;
+    //   a pair around each short pass (0.08 to 0.24 ms each), on Metal: on the mini (an Apple M2 Pro, load 3) 1.8 to
+    //     5.6 us of GPU time a timestamp, +3.2 to +8.3% over 9 or 30 such passes; on an Apple M1 Max under other load
+    //     14 to 21 us, +17 to +40%;
+    //   CPU, a commit per timestamp on Metal: about 0.02 ms on the mini without validation (4097 in 0.069 s), about
+    //     0.14 ms on an Apple M1 Max; under validation 0.2 to 0.4 ms on the mini, rising with the command buffers
+    //     alive.
     virtual uint32_t writeTimestamp() = 0;
 
     // The native seam: a pass recorded with the backend's own API, which declares what it touches (null and an error
@@ -543,6 +630,13 @@ struct Caps {
     uint32_t sampleCounts = 1;  // bit value == count: the counts usable for colour, integer and depth attachments
                                 // and per-sample loads
     uint64_t maxStorageBufferBindingSize = 0;
+    uint32_t maxTextureDimension2D = 0;  // the largest width and height of a texture; createTexture refuses a larger
+                                         // one with an error (Vulkan: maxImageDimension2D; Metal, which has no query:
+                                         // 16384, the limit Apple's feature set tables give every Metal 4 family)
+    uint32_t maxTimestampsPerSubmission = 0;  // writeTimestamp refuses more in one encoder: 256 on Metal, 4096 on
+                                              // Vulkan (writeTimestamp says why)
+    uint32_t maxTimestampsInFlight = 0;       // and more of submissions not yet completed, the open encoder's
+                                              // included: 768 on Metal, 4096 on Vulkan
     bool copyQueue = false;     // Queue::Copy runs on a queue of its own (DeviceOptions::copyQueue, and a device with a
                                 // transfer-only queue: the L4; not Apple GPUs, where a second queue has no engine of
                                 // its own). Otherwise copy encoders run on the main queue, with the same results.
@@ -565,6 +659,19 @@ struct PipelineCacheStats {
 };
 
 using SubmitSerial = uint64_t;  // 0 is never a submission
+
+// How a submission ended. Failed: the GPU reported an error for it (Metal's commit feedback names the submission), so
+// nothing it wrote may be used; what it wrote includes the uploads (writeBuffer, writeTexture) that rode it, whoever
+// queued them. Each submission has its own outcome: the device does not carry a failure forward to a later submission
+// that read those writes, so the owner of anything written once and reused (a cache, a table uploaded once) carries it,
+// asking failedBetween over the serials since it began relying on the device.
+enum class SubmitOutcome : uint8_t { Completed, Failed };
+
+// Thrown by Device::wait for a submission that failed, after the failure has reached DeviceOptions::onError.
+struct SubmissionFailed : std::runtime_error {
+    SubmissionFailed(SubmitSerial s, const std::string& what) : std::runtime_error(what), serial(s) {}
+    SubmitSerial serial;
+};
 
 // The queue an encoder's submission runs on. Work on the two queues is ordered by what the passes and copies declare,
 // like work on one: the backend derives the waits.
@@ -603,6 +710,8 @@ struct SyncCounters {
     uint64_t hostBarriers = 0;           // GPU writes made visible to mapRead at the end of a submission
     uint64_t queueWaits = 0;             // submissions that wait for the other queue
     uint64_t stagingChunks = 0;          // upload staging chunks allocated (pooled: flat once frames repeat)
+    uint64_t stagedSubmissions = 0;      // submissions whose uploads were staged and copied ahead of the encoder's
+                                         // work (on Metal, writes with nothing in flight go in place instead)
 };
 
 struct DeviceOptions {
@@ -613,9 +722,9 @@ struct DeviceOptions {
     // Receives each error's message (also counted by errorCount), on any thread. Unset: the first 50 go to stderr.
     std::function<void(const char* message)> onError;
     SyncMode sync = SyncMode::Derived;
-    // A copy queue where the device has one (Caps::copyQueue). Off by default (an opt-in, by C1's ruling, until the
-    // checker that judges its synchronisation has been re-reviewed).
-    bool copyQueue = false;
+    // A copy queue where the device has one (Caps::copyQueue). On by default (C1's ruling, on K2.e's evidence: the
+    // checker judged against synchronisation validation with it on and off, and its speed measured).
+    bool copyQueue = true;
     // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
     // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
     // shader validation (MTL_SHADER_VALIDATION=1), whose instrumented pipelines do not archive; the debug layer alone
@@ -633,6 +742,9 @@ public:
     virtual ~Device() = default;
     virtual const Caps& caps() const = 0;
 
+    // A texture or buffer whose descriptor breaks a rule is null with an error. So is one the device cannot allocate
+    // (Vulkan; the device stays usable). On Metal creation commits no memory, so a size the GPU cannot back is not
+    // refused here: its memory is committed when it is made resident, at the submission that first uses it.
     virtual Texture* createTexture(const TextureDesc&) = 0;
     // A view of a texture (not of another view). Destroy a texture's views before the texture.
     virtual Texture* createTextureView(Texture*, const TextureViewDesc&) = 0;
@@ -674,18 +786,80 @@ public:
     // The encoder is consumed by submit, which returns its serial (increasing over both queues) and never blocks.
     virtual CommandEncoder* beginCommands(Queue queue = Queue::Main) = 0;
     virtual SubmitSerial submit(CommandEncoder*) = 0;
-    virtual bool completed(SubmitSerial) = 0;  // that submission and every earlier one (on either queue) have completed
-    virtual void wait(SubmitSerial) = 0;       // blocks until completed(serial)
-    // Calls fn once, on a device-owned thread, after completed(serial), without blocking the caller. fn must not call
-    // into the Device. Callbacks run one at a time; callbacks registered in serial order run in that order.
-    virtual void notifyCompleted(SubmitSerial, std::function<void()> fn) = 0;
+    // That submission and every earlier one (on either queue) have finished, each completed or failed: completion
+    // orders, it does not say a submission's results may be used (wait does, notifyCompleted's outcome does).
+    virtual bool completed(SubmitSerial) = 0;
+    // The gate before using what a submission wrote: blocks until completed(serial), then throws SubmissionFailed if
+    // that submission failed (its own outcome only: an earlier failed one does not make it throw). A failure known
+    // sooner throws sooner: on Metal the first error feedback of any of a split submission's command buffers fails it,
+    // and wait throws then, before its other command buffers have run; completed() and the reuse of what it used
+    // still wait for its real completion (settle), or for the watchdog. A caller that goes
+    // on to read the submission's results (mapRead, later passes over what it wrote, a hand-off to an encoder) waits
+    // with this, so a failure cannot pass unnoticed. The failure reaches DeviceOptions::onError before the throw on
+    // the thread that drained it; another thread waiting on the same serial may throw before that report lands. On
+    // Metal the outcome is the submission's commit feedback, waited for (bounded) once it has completed; feedback that
+    // does not arrive within the bound (10 s) fails the submission, finally. The longest a reader waited for feedback
+    // it found not yet in, over the Metal battery (both shader routes, debug layer and shader validation): 12.8 ms over
+    // about 2,000 such waits at load average 14 to 25, 184.5 ms over about 1,650 at load average 184 to 213; no run
+    // reached the bound. Its cost, provisional (the Mac was loaded): a frame waited on alone pays the feedback's delay
+    // (k6-grey-card with one frame in flight, +0.135 ms median on an M1 Max); with frames in flight, and on Vulkan
+    // (nothing to wait for), within noise. C1 K2's report holds the figures.
+    // No wait, settle or notification blocks without bound. On Metal a device watchdog thread, whoever is waiting or
+    // not, applies the feedback bound to the serials the completion event proves finished, and aborts the process
+    // (crash-only) when work is outstanding and nothing has moved for 20 s, naming the oldest outstanding serial.
+    // Progress is a completion, an outcome, or any commit's feedback (a submission split by timestamps reports one per
+    // command buffer). The stall clock accrues only while work is outstanding, restarts at the transition from idle to
+    // outstanding, and discounts a gap in its own observations (a pause of the process, or no one observing): the gap
+    // neither counts toward the stall nor resets it. Why 20 s: honest work cannot go that long without completing a
+    // submission, since the GPU's own watchdog cuts off a command buffer that runs too long
+    // (MTL4CommandQueueErrorTimeout, seen on the M1 Max), and twice the feedback bound lets that bound decide a missing
+    // feedback first. What it ends: a fault that loses both a submission's completion signal and its feedback, and a
+    // failed submission whose later commits never run. On Vulkan a hang is usually a lost device, which the driver
+    // reports to the wait that sees it (an abort); as the backstop, every wait and the notification thread observe the
+    // same stall clock, with the same 20 s, and abort the same way. On Vulkan a single submission that runs over
+    // kStallBound is aborted: ours is the only watchdog on a headless driver (headless NVIDIA has none of its own),
+    // progress on another queue does not count, and kStallBound stays 20 s for Phase 1 (a phase that needs longer
+    // changes the constant). Each abort names the serial, its queue and the stall time observed, so slow healthy work
+    // can be told from a hang. So no call blocks without bound, by the code, on both backends. The Vulkan abort is not
+    // exercised by a test: holding a submission outstanding there needs a hook that does not exist, and a real GPU hang
+    // is not provoked.
+    virtual void wait(SubmitSerial) = 0;
+    // Whether any submission with a serial in (after, through] failed: blocks until completed(through) and every such
+    // outcome is known (as wait). For an owner of state written once and reused across submissions (SubmitOutcome),
+    // over the serials since it first relied on the device (lastSubmitted when it was made). The failures were
+    // reported to DeviceOptions::onError.
+    virtual bool failedBetween(SubmitSerial after, SubmitSerial through) = 0;
+    // The serial the last submit returned (0: none yet).
+    virtual SubmitSerial lastSubmitted() const = 0;
+    // Blocks until completed(serial) and says nothing of the outcome: for ordering only, before reusing, taking back or
+    // releasing what the submission used (frame slots, a take-back, destruction). Never the gate before reading what
+    // it wrote: that is wait.
+    virtual void settle(SubmitSerial) = 0;
+    // Calls fn once with the submission's outcome, on a device-owned thread, after completed(serial), without blocking
+    // the caller. fn must not call into the Device. Callbacks run one at a time; callbacks registered in serial order
+    // run in that order.
+    virtual void notifyCompleted(SubmitSerial, std::function<void(SubmitOutcome)> fn) = 0;
 
-    // A kBufReadback buffer's contents, valid once the submission that last wrote it has completed.
+    // A kBufReadback buffer's contents. The invariant: a mapping exists only when every submission from the buffer's
+    // earliest surviving writer (the last that wrote all of it; byte ranges are not tracked) through its last writer
+    // has a known outcome and none failed. So mapRead first blocks until the last writer has completed (as settle) and
+    // its outcome and the earlier ones are known; it returns null, with an error, when any of them failed, and that
+    // submission's bytes never reach the caller. A pointer kept from an earlier call is the same mapping, but only a
+    // call made after the last write vouches for the bytes; a write recorded and not yet submitted is the caller's to
+    // wait for.
     virtual const void* mapRead(Buffer*) = 0;
     // The timestamps the submission's encoder wrote, in nanoseconds on one GPU clock, indexed as writeTimestamp
-    // returned them. Only after completed(serial): otherwise false and an error. A submission's timestamps stay
-    // readable until 256 later submissions have completed.
+    // returned them. Only after completed(serial), and only for a submission that did not fail: otherwise false and an
+    // error. A submission's timestamps stay readable until 256 later submissions have completed. Neither 0 nor
+    // kTimestampNotYet is ever a timestamp. True when every entry was read. False otherwise, in two cases. With an
+    // error counted (not completed, failed, no timestamps, expired, a backend fault) every entry reads 0. With none,
+    // every entry that is not a good figure reads 0 when it is refused for good (on Metal, its bracket a queued wait's
+    // time-out broke: writeTimestamp), or kTimestampNotYet when its check waits for a later submission to complete (on
+    // Metal only, past 2 s: writeTimestamp); read it again then, and after Device::wait on the device's last submission
+    // no entry reads kTimestampNotYet. A refused timestamp is neither the caller's error nor the device's, so
+    // errorCount does not move: a pass that ran past the time-out rendered right, and only its timing is lost.
     virtual bool readTimestamps(SubmitSerial, std::span<uint64_t> outNanoseconds) = 0;
+    static constexpr uint64_t kTimestampNotYet = ~0ull;
 
     // Validation, device and interface-rule errors seen so far. A conformance run requires 0.
     virtual uint32_t errorCount() = 0;
@@ -698,6 +872,11 @@ public:
 // The backends compiled into this build: Vulkan everywhere, Metal on macOS.
 std::span<const Backend> builtBackends();
 // Null (with the reason on stderr) when the backend is not built or no device supports it.
+// On NVIDIA's Linux driver (the L4), loading the driver takes static TLS that glibc never returns, and the loader
+// reloads it for a Vulkan device created while the process holds no other instance: measured, the 27th such device
+// failed ("libnvidia-tls.so: cannot allocate memory in static TLS block", driver 615.71), while with one device kept
+// alive 400 more were created. So the first Vulkan device of a process also creates an instance without layers that
+// is never destroyed (a deliberate leak, held from a global), and the drivers stay loaded for the process.
 std::unique_ptr<Device> createDevice(Backend, const DeviceOptions& = {});
 
 }  // namespace palladion::rhi

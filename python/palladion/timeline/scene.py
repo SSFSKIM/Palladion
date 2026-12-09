@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import weakref
 from fractions import Fraction
 from pathlib import Path
 
@@ -31,6 +32,17 @@ from palladion.theme.colors import color
 from palladion.theme.default import current_theme
 
 from .animation import Item
+
+
+# The scenes this process made, for the exit hook `import palladion` installs: weak references,
+# so a dropped scene leaves; appended as `__init__`'s last statement, so a scene whose
+# construction raised is not here.
+_made: list = []
+
+
+def scenes() -> list:
+    """The live scenes this process made, in the order they were made (not exported)."""
+    return [s for s in (r() for r in _made) if s is not None]
 
 
 class Scene:
@@ -64,11 +76,38 @@ class Scene:
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
+        self._lock_read = False
         self.lock_dir = Path(file).with_name(Path(file).stem + ".lock") if file != "<unknown>" else Path("scene.lock")
+        self._dir = Path(file).absolute().parent if file != "<unknown>" else Path.cwd()  # where lock paths are named from
         # Where a bound narration's audio must be (C6's local store); set it before `narrate`.
         # The materializer is imported only by a scene that narrates, so core-only callers
         # of `palladion` need nothing beyond `python/` on their path.
         self._blob_store = None
+        _made.append(weakref.ref(self, _made.remove))
+
+    @property
+    def lock_dir(self):
+        return self._lock_dir
+
+    @lock_dir.setter
+    def lock_dir(self, value) -> None:
+        """Fixed once a narration has read it: every narration of a scene reads one lock
+        directory, the one the runner checks (another directory set again after is refused
+        at its line; the same one again is not a change)."""
+        if self._lock_read:
+            if os.path.realpath(value) == os.path.realpath(self._lock_dir):
+                return  # the directory the narrations read, as they named it
+            raise ValueError(f"scene.lock_dir = {os.fspath(value)!r}: a narration of this scene has read its lock "
+                             f"directory, {os.fspath(self._lock_dir)!r}; every narration of a scene reads one: set "
+                             "lock_dir before the first narrate")
+        self._lock_dir = value
+
+    def _lock_dir_read(self):
+        """The lock directory, for a narration: fixed from now on, as an absolute path (a
+        later change of the working directory does not move it)."""
+        if not self._lock_read:
+            self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
+        return self._lock_dir
 
     @property
     def blob_store(self):
@@ -81,6 +120,13 @@ class Scene:
     @blob_store.setter
     def blob_store(self, store) -> None:
         self._blob_store = store
+
+    @property
+    def selected_blob_store(self):
+        """The store this scene selected (set through `blob_store`, or read by a narration's
+        binding), else None, where C6's default rule applies. Reading it selects nothing and
+        imports nothing (the runner reads it to know where blobs are checked)."""
+        return self._blob_store
 
     @property
     def timeline(self) -> Item | None:
@@ -108,9 +154,13 @@ class Scene:
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
-        frame 0, painted in this order after what is there; a handle added again moves
-        to the top, as in Manim. The scene keeps the handles, so its root's children
-        follow their families (`expand`): now, and again at the hand-over."""
+        frame 0, painted in this order after what is there. As Manim's
+        `restructure_mobjects(to_remove=mobjects)` before it appends them, what the scene
+        holds loses the new families: a handle among them leaves (one added again moves
+        to the top), and a collection holding one of them is dissolved into its other
+        members, in its place; an owner is not dissolved (its node draws its members).
+        The scene keeps the handles, so its root's children follow their families: now,
+        and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
@@ -182,9 +232,9 @@ class Scene:
                 if id(h) in seen:
                     continue
                 seen.add(id(h))
-                if any(id(m) in gone for m in h.submobjects):
-                    edits.append((h, h.submobjects))
-                stack.extend(m for m in h.submobjects if id(m) not in gone)
+                if any(id(m) in gone for m in h._submobjects):
+                    edits.append((h, h._submobjects))
+                stack.extend(m for m in h._submobjects if id(m) not in gone)
 
         handles = _restructured(self._handles, gone, take_out)
         new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
@@ -209,12 +259,12 @@ class Scene:
         layer = handles
         while layer:
             for h in layer:
-                members = h.submobjects
+                members = h._submobjects
                 for i, m in enumerate(members):
                     if m is old_mobject:
                         self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
                         return
-            layer = [m for h in layer for m in h.submobjects]
+            layer = [m for h in layer for m in h._submobjects]
         raise ValueError(f"Could not find {old_mobject} in scene")
 
     def clear(self) -> Scene:
@@ -228,7 +278,7 @@ class Scene:
         old_handles, old_foreground, done = self._handles, self._foreground, []
         try:
             for h, new in members:
-                old = h.submobjects
+                old = h._submobjects
                 h.submobjects = new
                 done.append((h, old))  # journalled once it took: a refused edit changed nothing to undo
             self._handles = handles
@@ -249,7 +299,16 @@ class Scene:
                               what=what)
 
     def _timeline_handles(self) -> list:
-        return [m for it in self._timeline_items() for m in it._handles()]
+        """What the timeline's items animate, and the groups given to animation groups
+        (`AnimationGroup(group=...)`), which the compile writes too: all settled (and a lazy
+        one resolved) at the hand-over, before any clip is written."""
+        items = self._timeline_items()
+        from palladion.mobject.handle import Mobject
+
+        from .composition import AnimationGroup
+
+        groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
+        return [m for it in items for m in it._handles()] + groups
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -275,21 +334,27 @@ class Scene:
         return [n.asset_id for n in self.narrations if not n.bound]
 
     def to_wire(self) -> bytes:
-        from palladion.narration.narration import UnboundSpeech
+        from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
 
         # A Manim scene class handed over with its body in `construct`, empty: nothing added
         # and no timeline (a scene whose own code ran `construct` and added content is content).
         idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
                                                               or bool(self.core.root.children)))
+        malformed = [n for n in self.narrations if n.malformed is not None]
+        if malformed:
+            raise MalformedLockEntry(malformed)
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
+        from palladion.mobject.handle import emitting
+
         from .compile import wire
 
         adopted: list = []
         try:
             self._hand_over(adopted)
-            out = wire(self)
+            with emitting():
+                out = wire(self)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
@@ -319,7 +384,8 @@ class Scene:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
-        or the timeline names."""
+        or the timeline names; then refuses a depth an in-world plane would not draw."""
+        from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
@@ -333,8 +399,14 @@ class Scene:
                     if fresh and item._adopted is not None and adopted is not None:
                         adopted.append(item)
             self._sync_root()
-            for m in reachable(list(self._handles) + self._timeline_handles()):
+            handles = reachable(list(self._handles) + self._timeline_handles())
+            for m in handles:
                 m._hand_over()
+            for item in self._timeline_items():
+                item._prepare()
+            handles = reachable(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+        for m in handles:
+            refuse_off_plane(m)
 
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the
@@ -385,5 +457,5 @@ def _restructured(handles: list, gone: set, on_owner=None) -> list:
                 on_owner(h)
             out.append(h)
         else:
-            out.extend(_restructured(h.submobjects, gone, on_owner))
+            out.extend(_restructured(h._submobjects, gone, on_owner))
     return out

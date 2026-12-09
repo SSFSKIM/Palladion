@@ -13,7 +13,11 @@
 //  * a fragment that writes its depth and fails the depth test leaves its sample's tile contents
 //    untouched while its device writes stay, so an overflow node is reached only through the head the
 //    tile keeps, and late Z is the visibility test;
-//  * a fragment runs its sample-independent part once per pixel, so shading is at pixel rate;
+//  * a fragment function that reads its sample runs its sample-independent part once per pixel, but
+//    only the part in its own body: a call it does not inline runs once per covered sample (K6.c), so
+//    what fsTileBuild and fsTileCard call is a leaf of Slang's output ([ForceInline] there) and they
+//    are `flatten`, so their AIR calls nothing of the module and shading is at pixel rate
+//    (tier1_tile.slang, "Inlining", and tests/tile_pixel_rate.py);
 //  * one allocation counter for the overflow pool is a word every core writes for every node (2.2x
 //    to 3.1x on S3's 12-layer fixture), so the pool is striped by screen tile (kTileStripes).
 //
@@ -96,14 +100,22 @@ static inline TileFrag tileNode(const device uint* nodes, uint n) {
 // tiles from different ones (S3: striping by pixel is far worse than no striping).
 static inline uint tileStripe(float2 pos) { return ((uint(pos.x) >> 4) + (uint(pos.y) >> 4) * 5u) % TILE_STRIPES; }
 
-// Appends a fragment to a sample's overflow list; returns the new head. When the stripe is exhausted
-// the head stays and the stripe's counter, past its capacity, makes the CPU render the frame again.
+// Appends a fragment to a sample's overflow list; returns the new head. A stripe's words: [0] the
+// nodes it issued, [1] and [2] the low and high words of the allocations it refused. When the stripe
+// is exhausted the head stays, and the refusal, counted, makes the CPU render the frame again. As in
+// tier1_abuf.slang's takeNode, a refused allocation takes its increment back, so [0] stays below the
+// stripe's capacity + the invocations resident at once and never wraps to issue a node twice (K6.e).
 static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, device uint* nodes, uint capacity, float2 pos) {
     const uint stripe = tileStripe(pos);
     const uint cap = capacity / TILE_STRIPES;
-    const uint local = atomic_fetch_add_explicit(stripes + stripe * 16u, 1u, memory_order_relaxed) + 1u;
-    if (local >= cap) return head;
-    const uint n = stripe * cap + local;
+    device atomic_uint* c = stripes + stripe * 16u;
+    const uint old = atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);
+    if (old >= cap - 1u) {
+        atomic_fetch_sub_explicit(c, 1u, memory_order_relaxed);
+        if (atomic_fetch_add_explicit(c + 1, 1u, memory_order_relaxed) == 0xFFFFFFFFu) atomic_fetch_add_explicit(c + 2, 1u, memory_order_relaxed);
+        return head;
+    }
+    const uint n = stripe * cap + old + 1u;
     device uint* p = nodes + n * TILE_NODE_WORDS;
     p[0] = head; p[1] = w.x; p[2] = w.y; p[3] = w.z; p[4] = w.w;
     return n;
@@ -139,8 +151,9 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
     return o;
 }
 
-// Translucent geometry. Shading and the depth plane run once per pixel, the append per sample.
-[[fragment]] TileOut fsTileBuild(TileVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
+// Translucent geometry. Shading and the depth plane run once per pixel, the append per sample: only
+// what is inlined into the function runs at pixel rate (header).
+[[fragment]] __attribute__((flatten)) TileOut fsTileBuild(TileVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
                                  SceneParams_default_0 constant* gScene [[buffer(0)]], device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
     const float nz = tileNdcZ_0(in.clip);
@@ -161,7 +174,7 @@ struct TileCardVaryings {
 // A card's glyph (tier1_card.slang): Slug's coverage of the pixel around its centre, the derivatives taken here.
 // A fragment that adds no layer (tier1_card.slang's cardLayerKept) leaves the sample as it was, as in
 // tier1_card_build.slang.
-[[fragment]] TileOut fsTileCard(TileCardVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
+[[fragment]] __attribute__((flatten)) TileOut fsTileCard(TileCardVaryings in [[stage_in]], bool front [[front_facing]], uint sid [[sample_id]], float4 pos [[position]], TileIn fb,
                                 SceneParams_default_0 constant* gScene [[buffer(0)]], CardParams_default_0 constant* gCard [[buffer(1)]],
                                 device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene; kc.gCard_0 = gCard;

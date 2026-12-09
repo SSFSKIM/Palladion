@@ -311,9 +311,6 @@ def test_a_pin_never_changes_the_item_it_follows(pld_ir) -> None:
     assert got["S2"] == (0, 30) and got["S"] == (30, 60) and got["F"] == (90, 120)
 
 
-@pytest.mark.xfail(strict=True, reason="the solve measures a Parallel's hold from its named child, fixed by preferred "
-                                       "ends: a follower that outlasts it trades the Parallel's hold against the hold "
-                                       "before the pin (the solver question of V3's M3 report)")
 def test_a_follower_that_outlasts_its_branch_leaves_the_source_stretched_to_its_pin(pld_ir) -> None:
     # (b): the spring should stretch to the pin at 5 s (150 frames); the solve gives 135.
     s = Scene(fps=30)
@@ -438,6 +435,15 @@ def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> Non
     s = Scene()
     s.timeline = Sequential(outside, c)
     s.to_wire()
+
+
+def test_fade_in_of_a_parent_and_its_selected_child_fades_the_subtree_once() -> None:
+    from palladion.mobject import InWorld, VMobject
+
+    p = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
+    w = InWorld(p)
+    changed = [(c.node, c.prop) for c in FadeIn(w, p).changes()]
+    assert changed == [(w.node, "opacity")]  # the child's opacity is its parent's times its own
 
 
 def test_a_copy_remaps_its_until_anchors_and_copies_an_animation_groups_members() -> None:

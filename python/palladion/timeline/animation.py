@@ -96,6 +96,15 @@ class Item:
         self._until = None
         self.site = call_site()
 
+    def _prepare(self) -> None:
+        """Asked of every item at the hand-over, after the scene's tree is settled and
+        before any clip is written: what an item needs of its subjects' members (an
+        equation's glyphs, which declaring asks a provider for) it asks here, since no
+        handle's members may change once the clips are being written (`handle.emitting`).
+        Every item of the tree is asked, groups' and successions' members included, in
+        authored order, under `settling()`; it is asked again at each hand-over (a scene
+        written twice), so what it keeps it computes afresh."""
+
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
         `.end`, or seconds from the scene's start. Returns the item."""
@@ -172,6 +181,19 @@ class Change:
     # a group's (each member's own finish), which is not its progress 1 (under a rate
     # function that turns back, progress 1 is where it began). The clip ends on it.
     finish: Callable | None = None
+    # A turn about OUT taken from the scene's coordinates (`.animate`'s lowering): right only
+    # while the node is not turned out of the plane and, for a member, while no owner above
+    # it is stretched unevenly, so the compile refuses it beside either. A clip of the
+    # node's own angle is not one.
+    from_scene: bool = False  # after finish: a Change's positional arguments stay as they were
+    # The `.animate` chain that wrote it (its builder), None for any other: one chain orders
+    # its owner and member edits itself, so the compile weighs only changes of two chains
+    # against each other.
+    chain: object = None
+    # A scale uneven in depth alone (x and y even): right only while the node and what draws
+    # it are not turned out of the plane, so the compile refuses it after a rotation writer;
+    # a turn about OUT keeps it.
+    deepens: bool = False
 
 
 class Animation(Item):
@@ -265,6 +287,23 @@ class Animation(Item):
 
         return family_nodes(self.mobjects, type(self).__name__)
 
+    def outermost_subjects(self):
+        """The subjects no other subject holds (through settled node ancestry): what a clip
+        of a property a node's subtree inherits (opacity) goes on, so a child selected
+        beside its parent is not given the property twice. Placement walks geometry
+        apart from this."""
+        nodes = self.subjects()
+        ids = {id(n) for n in nodes}
+
+        def held(n) -> bool:
+            p = n.parent
+            while p is not None:
+                if id(p) in ids:
+                    return True
+                p = p.parent
+            return False
+
+        return [n for n in nodes if not held(n)]
     def alpha(self, p, index: int = 0, count: int = 1):
         """Manim's progress of member `index` of `count` at linear progress `p`: the rate
         function of `p · ((count - 1) · lag_ratio + 1) - index · lag_ratio`

@@ -345,6 +345,103 @@ RECIPES = {
 
 # ------------------------------------------------------------------ system prerequisites
 
+def missing_prerequisites(root: Path, which=shutil.which, run=subprocess.run) -> list[str]:
+    """What a machine must have before the bootstrap can build anything, and it installs
+    neither: a C toolchain (`cc`) and rustup with the Rust that rust-toolchain.toml pins."""
+    out = []
+    if not which("cc"):
+        out.append("a C toolchain (`cc`: Xcode's command line tools on macOS, build-essential on Ubuntu)")
+    channel = tomllib.loads((root / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    rustup = which("rustup") or which("rustup", path=str(Path.home() / ".cargo/bin"))
+    if not rustup:
+        out.append(f"rustup with Rust {channel} (https://rustup.rs, then `rustup toolchain install {channel}`)")
+    else:
+        # from outside the checkout and with auto-install off: rustup would otherwise install
+        # the pinned toolchain itself, which this check leaves to whoever runs it
+        listed = run([rustup, "toolchain", "list"], capture_output=True, text=True, cwd="/",
+                     env={**os.environ, "RUSTUP_AUTO_INSTALL": "0"}).stdout.split("\n")
+        if not any(line.split()[:1] and line.split()[0].startswith(f"{channel}-") for line in listed):
+            out.append(f"Rust {channel}, which rust-toolchain.toml pins (`rustup toolchain install {channel}`)")
+    return out
+
+
+RETRY_WAITS = (10, 20, 30, 40, 0)  # seconds after each failed attempt: five over about two minutes
+
+
+def retrying(step, service: str, waits=RETRY_WAITS, sleep=time.sleep) -> None:
+    """Run `step` until it succeeds, waiting `waits` between attempts; the last failure
+    names the outside service it needs."""
+    for i, wait in enumerate(waits):
+        try:
+            return step()
+        except subprocess.CalledProcessError as e:
+            if i == len(waits) - 1:
+                raise SystemExit(f"bootstrap: {service} did not answer after {len(waits)} attempts "
+                                 f"(last: {' '.join(map(str, e.cmd))} exited {e.returncode}); run again later")
+            log(f"{service} failed (attempt {i + 1} of {len(waits)}); retrying in {wait} s")
+            sleep(wait)
+
+
+def candidate(policy: str, pkg: str) -> str | None:
+    """The candidate version `apt-cache policy` gives for exactly `pkg`. apt reads a name
+    with a regular-expression character (`g++-14`) as a pattern when no package has that
+    name, and then reports the packages it matches instead: only `pkg`'s own block counts."""
+    block = None
+    for ln in policy.splitlines():
+        if ln and not ln[0].isspace():
+            block = ln.rstrip(":")
+        elif block == pkg and ln.strip().startswith("Candidate:"):
+            v = ln.split(":", 1)[1].strip()
+            return None if v == "(none)" else v
+    return None
+
+
+def uninstallable(pkgs: list[str]) -> list[str]:
+    """The packages apt has no candidate for from the sources configured now (names
+    only: the lock states no versions)."""
+    out = []
+    for p in pkgs:
+        r = subprocess.run(["apt-cache", "policy", p], capture_output=True, text=True, check=True,
+                           env={**os.environ, "LC_ALL": "C"})
+        if candidate(r.stdout, p) is None:
+            out.append(p)
+    return out
+
+
+def active_apt_entries(etc: Path = Path("/etc/apt")) -> str:
+    """The text of the source entries apt reads: sources.list, and *.list and *.sources
+    under sources.list.d (apt ignores other names, such as *.save)."""
+    files = [etc / "sources.list", *sorted((etc / "sources.list.d").glob("*.list")),
+             *sorted((etc / "sources.list.d").glob("*.sources"))]
+    lines = []
+    for f in files:
+        if f.is_file():
+            lines += [ln for ln in f.read_text(errors="replace").splitlines() if not ln.lstrip().startswith("#")]
+    return "\n".join(lines)
+
+
+def source_configured(src: dict, etc: Path = Path("/etc/apt")) -> bool:
+    entries = active_apt_entries(etc)
+    if "ppa" in src:
+        return any(f"{host}/{src['ppa']}/" in entries for host in ("ppa.launchpadcontent.net", "ppa.launchpad.net"))
+    url, suite = src["list"].split()[1:3]
+    return any(url.rstrip("/") in ln and suite in ln for ln in entries.splitlines())
+
+
+def add_source(src: dict, sudo: list[str]) -> None:
+    if "ppa" in src:
+        retrying(lambda: run([*sudo, "add-apt-repository", "-y", "-n", f"ppa:{src['ppa']}"]),
+                 f"Launchpad (ppa:{src['ppa']})")
+        return
+    host = src["key"].split("/")[2]
+    key = []
+    retrying(lambda: key.append(subprocess.run(["curl", "-fsSL", "--connect-timeout", "20", "--max-time", "120",
+                                                src["key"]], check=True, capture_output=True).stdout), host)
+    run([*sudo, "tee", f"/etc/apt/trusted.gpg.d/{src['name']}.asc"], input=key[-1], stdout=subprocess.DEVNULL)
+    run([*sudo, "tee", f"/etc/apt/sources.list.d/{src['name']}.list"],
+        input=(src["list"] + "\n").encode(), stdout=subprocess.DEVNULL)
+
+
 def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
     req = system.get(ctx.platform, {})
     found: list[tuple[str, str]] = []
@@ -363,25 +460,30 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
         out = []
         for p in req.get("apt", []):
             r = subprocess.run(["dpkg-query", "-W", "-f=${Status} ${Version}", p], capture_output=True, text=True)
-            if "install ok installed" not in r.stdout:
+            if " ok installed" not in r.stdout:  # "hold ok installed" is installed too
                 out.append(p)
         return out
 
     miss = missing_pkgs()
     if miss and not dry:
         sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
-        run([*sudo, "apt-get", "update", "-q"])
-        if subprocess.run([*sudo, "apt-get", "install", "-y", "-q", *miss]).returncode:
-            for src in req.get("apt_sources", []):
-                if "ppa" in src:
-                    run([*sudo, "add-apt-repository", "-y", f"ppa:{src['ppa']}"])
-                else:
-                    key = subprocess.run(["curl", "-fsSL", src["key"]], check=True, capture_output=True).stdout
-                    run([*sudo, "tee", f"/etc/apt/trusted.gpg.d/{src['name']}.asc"], input=key, stdout=subprocess.DEVNULL)
-                    run([*sudo, "tee", f"/etc/apt/sources.list.d/{src['name']}.list"],
-                        input=(src["list"] + "\n").encode(), stdout=subprocess.DEVNULL)
-            run([*sudo, "apt-get", "update", "-q"])
-            run([*sudo, "apt-get", "install", "-y", "-q", *miss])
+        retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
+        # A source is added only while a package is still without a candidate of its own,
+        # one source at a time in the lock's order, and never twice. Asked before installing,
+        # not after a failed install: apt-get exits 0 having installed what a name such as
+        # `g++-14` matched as a pattern.
+        for src in req.get("apt_sources", []):
+            if not uninstallable(miss) or source_configured(src):
+                continue
+            add_source(src, sudo)
+            retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
+        # stop before apt installs what a name without a package of its own matches
+        if none := uninstallable(miss):
+            raise SystemExit("bootstrap: no configured source offers " + ", ".join(none) +
+                             " (see apt_sources in deps.lock)")
+        retrying(lambda: run([*sudo, "apt-get", "install", "-y", "-q", *miss]), "the Ubuntu package archive")
+        if still := missing_pkgs():
+            raise SystemExit("bootstrap: these packages are still not installed: " + ", ".join(still))
     for p in req.get("apt", []):
         r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
         found.append((f"apt:{p}", r.stdout.strip() or "missing"))
@@ -542,6 +644,9 @@ def main() -> int:
             inventory(ctx, a.gc)
         return 0
 
+    if missing := missing_prerequisites(ROOT):
+        raise SystemExit("bootstrap: this machine needs, before anything is built:\n" +
+                         "".join(f"  - {m}\n" for m in missing))
     snapshot = lock_bytes(ROOT)
     lock = load_lock(snapshot)
     lock_hash = lock_hash_of(snapshot)

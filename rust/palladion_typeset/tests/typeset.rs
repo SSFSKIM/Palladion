@@ -1100,8 +1100,8 @@ fn text_is_set_in_palladion_text() {
         by_source,
         [
             ("x", "PalladionMath-Regular"),
-            ("if", "PalladionText-Regular"),
-            ("if", "PalladionText-Regular"),
+            ("i", "PalladionText-Regular"),
+            ("f", "PalladionText-Regular"),
             ("y", "PalladionMath-Regular"),
             ("a", "PalladionText-Regular"),
             ("b", "PalladionText-Bold"),
@@ -1880,4 +1880,300 @@ fn scale_and_stated_baseline_refusals() {
         let b = layout(vec![root(), sized(0, "width: 1em; height: 1em", Some(v))]);
         assert_eq!(b[1].baseline, v);
     }
+}
+
+/// (width, height, baseline) of node `i`.
+fn whb(b: &[LayoutBox], i: usize) -> (f32, f32, f32) {
+    (b[i].width, b[i].height, b[i].baseline)
+}
+
+#[test]
+fn an_empty_grid_reserves_its_tracks() {
+    // one fixed 4-em column, empty, in a row: it takes its 4 em
+    let row = layout(vec![
+        LayoutNode { parent: None, style: "display: flex", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: 4em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math("x")), ..Default::default() },
+    ]);
+    assert_eq!(row[1].width, 4.0);
+    assert_eq!(row[2].left, 4.0);
+    // rows and the gap between them: 1 + 0.5 + 2 em
+    let g = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-rows: 1em 2em; row-gap: 0.5em; grid-template-columns: 3em 1em; column-gap: 0.25em", ..Default::default() },
+    ]);
+    assert_eq!((g[1].width, g[1].height), (4.25, 3.5));
+    // its baseline is still the bottom-edge fallback: none of its own
+    assert!(g[1].baseline.is_nan());
+}
+
+#[test]
+fn an_empty_grid_in_the_layout_stages_shapes_keeps_its_gutters_and_tracks() {
+    // the daemon's legacy column count: two auto columns with a 0.5-em gutter, empty,
+    // nested in a row: the gutter is 0.5 em wide (the leaf measure gave 0)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; gap: 0.1em; padding: 0em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: auto auto; column-gap: 0.5em; row-gap: 0em; flex-shrink: 0", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (0.5, 0.0));
+    // a row 2 wide, an empty 8-wide grid with one fixed 4-em column that may shrink: a
+    // flex item's automatic minimum is its content's, here its track, so it keeps 4 em
+    // and overflows the row by 2 (the leaf measure shrank it to 2)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 2em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; width: 8em; grid-template-columns: 4em; flex-shrink: 1", ..Default::default() },
+    ]);
+    assert_eq!(b[1].width, 4.0);
+}
+
+#[test]
+fn an_empty_flex_or_block_container_is_laid_out_as_css_says() {
+    // both dimensions stated: the aspect ratio is ignored (in a block parent, which hands
+    // its width down, the leaf measure took the height from the ratio: 8 em)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: block", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: block; width: 12em; height: 6em; aspect-ratio: 1.5", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (12.0, 6.0));
+    // an empty column flex with a minimum height, margins and grow, inside a column flex:
+    // its parent holds the 3 em and the two 0.5-em margins (the leaf measure left the
+    // margins out of the parent's size)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; min-height: 3em; margin: 0.5em; flex-grow: 1", ..Default::default() },
+    ]);
+    assert_eq!((b[1].top, b[1].height, b[0].height), (0.5, 3.0, 4.0));
+}
+
+#[test]
+fn a_flex_container_handed_less_than_its_padding_keeps_its_padding() {
+    // a row 1 em tall (its content box 0) stretches its items to 0: a column flex with
+    // 0.1-em padding, empty or holding a box, keeps a border box of its padding, 0.2 em,
+    // as the block and grid algorithms already floor it (the flex one gave 0)
+    for kids in [false, true] {
+        let mut nodes = vec![
+            LayoutNode { parent: None, style: "display: flex; height: 1em; padding: 0.5em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; padding: 0.1em", ..Default::default() },
+        ];
+        if kids {
+            nodes.push(LayoutNode { parent: Some(1), style: "width: 1em; height: 0em", ..Default::default() });
+        }
+        let b = layout(nodes);
+        assert_eq!(b[1].height, 0.2, "with a child: {kids}");
+    }
+}
+
+#[test]
+fn an_empty_container_with_only_a_size_and_padding_is_laid_out_as_before() {
+    for display in ["display: flex", "display: grid", "display: block", ""] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; align-items: baseline", ..Default::default() },
+            LayoutNode { parent: Some(0), style: &format!("{display}; width: 3em; height: 1em; padding: 0.5em 0.25em"), ..Default::default() },
+            LayoutNode { parent: Some(0), style: &format!("{display}; padding: 0.5em"), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(Leaf::Math("x")), ..Default::default() },
+        ]);
+        // border boxes (box-sizing is border-box): 3 x 1, and the padding's 1 x 1; no
+        // baseline of their own
+        assert_eq!((b[1].width, b[1].height), (3.0, 1.0), "{display}");
+        assert_eq!((b[2].width, b[2].height), (1.0, 1.0), "{display}");
+        assert!(b[1].baseline.is_nan() && b[2].baseline.is_nan(), "{display}");
+    }
+    // a sized box that states its baseline keeps it, and a leaf is a leaf
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: 4em; width: 2em; height: 1em", baseline: Some(0.75), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: 4em", leaf: Some(Leaf::Math("x")), ..Default::default() },
+    ]);
+    assert_eq!(whb(&b, 1), (2.0, 1.0, 0.75));
+    assert!(b[2].width < 1.0, "a leaf is measured, whatever its display: {}", b[2].width);
+}
+
+#[test]
+fn a_flex_line_whose_factors_sum_below_one_grows_and_shrinks_as_css_says() {
+    let item = |s: &'static str| LayoutNode { parent: Some(0), style: s, ..Default::default() };
+    let root = |s: &'static str| LayoutNode { parent: None, style: s, ..Default::default() };
+    // a row 10 wide, two 2-wide items, gap 2, the first growing by 0.5: free space 4,
+    // times 0.5 = 2 more for it (taffy subtracted the gap again and gave it none)
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 2em; height: 1em; flex-grow: 0.5"), item("width: 2em; height: 1em; flex-shrink: 0")]);
+    assert_eq!((b[1].width, b[2].left), (4.0, 6.0));
+    // shrinking: a row 10 wide, two 6-wide items, gap 2, the first shrinking by 0.5 and
+    // the second not: free space -4, times 0.5 = -2 off the first
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 6em; height: 1em; flex-shrink: 0.5"), item("width: 6em; height: 1em; flex-shrink: 0")]);
+    assert_eq!((b[1].width, b[2].left), (4.0, 6.0));
+    // wrapped: the second line holds one 2-wide item growing by 0.25 and a fixed one; its
+    // free space 10 - 2 - 2 - 2 = 4, times 0.25 = 1
+    let b = layout(vec![
+        root("display: flex; flex-wrap: wrap; width: 10em; column-gap: 2em"),
+        item("width: 10em; height: 1em; flex-shrink: 0"),
+        item("width: 2em; height: 1em; flex-grow: 0.25"),
+        item("width: 2em; height: 1em; flex-shrink: 0"),
+    ]);
+    assert_eq!((b[2].width, b[3].left), (3.0, 5.0));
+    // unchanged: factors summing to 1 or more take all the free space; with gap 0 the
+    // two formulas agree
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 2em; height: 1em; flex-grow: 1"), item("width: 2em; height: 1em; flex-shrink: 0")]);
+    assert_eq!(b[1].width, 6.0);
+    let b = layout(vec![root("display: flex; width: 10em; gap: 2em"), item("width: 2em; height: 1em; flex-grow: 0.5"), item("width: 2em; height: 1em; flex-grow: 0.5")]);
+    assert_eq!((b[1].width, b[2].width), (4.0, 4.0));
+    let b = layout(vec![root("display: flex; width: 10em"), item("width: 2em; height: 1em; flex-grow: 0.5"), item("width: 2em; height: 1em; flex-shrink: 0")]);
+    assert_eq!(b[1].width, 5.0);
+}
+
+/// S2's 18 layout boxes (flex and grid at 48 and 24 em) as f32 bits, every box field and
+/// every item's outline, transform, colour, node and source, written to `$PLD_S2_DUMP`;
+/// two builds are compared with `cmp` (run with `--ignored`).
+#[test]
+#[ignore]
+fn s2_layout_dump() {
+    let Ok(path) = std::env::var("PLD_S2_DUMP") else { return };
+    let mut out = String::new();
+    for b in [flex(48.0), flex(24.0), grid(48.0), grid(24.0)] {
+        for x in &b {
+            let f = [x.left, x.top, x.width, x.height, x.content_left, x.baseline].map(f32::to_bits);
+            out += &format!("box {f:?}\n");
+            if let Some(c) = &x.content {
+                out += &format!("  content {:?}\n", [c.width, c.height, c.depth].map(f32::to_bits));
+                for it in &c.items {
+                    out += &format!("  item {} {} {:?} {} {} {:?}\n", it.outline, it.rule, it.transform.map(f32::to_bits), it.rgba, it.node, it.source);
+                }
+            }
+        }
+    }
+    std::fs::write(path, out).unwrap();
+}
+
+/// A leaf's box and the content set in it: (box width, box height, content width,
+/// content height plus depth).
+fn fit(b: &LayoutBox) -> (f32, f32, f32, f32) {
+    let c = b.content.as_ref().expect("a leaf's content");
+    (b.width, b.height, c.width, c.height + c.depth)
+}
+
+#[test]
+fn a_text_leaf_wider_than_its_wrap_reports_the_setting_its_box_gets() {
+    // a column 2 em wide, items at the start: the text's first word overflows 2 em, so
+    // its box is that word's width, and it is set at that width; the square below starts
+    // where the text's content ends (its size was the 2-em breaks' height with the
+    // overflowing width)
+    for scale in [None, Some(0.5)] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 2em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(text("abcdefghijklmno a b c d e f g")), scale, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        assert!(bw > 2.0, "{scale:?}: the first word overflows the column: {bw}");
+        assert_eq!(bh, chd, "{scale:?}: the box is as tall as its content");
+        assert!((bw - cw).abs() < 1e-4, "{scale:?}: the content is as wide as its box: {bw} {cw}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{scale:?}");
+        // the overflowing word and the rest of the text: the rest fits beside or below it,
+        // in fewer lines than the 2-em breaks gave
+        let one_line = layout(vec![LayoutNode { parent: None, style: "", leaf: Some(text("abcdefghijklmno")), scale, ..Default::default() }]);
+        assert!(bh < 4.0 * one_line[0].height, "{scale:?}: {bh} against a line of {}", one_line[0].height);
+    }
+    // the same in a grid whose items sit at the start of a 2-em column
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: 2em; justify-items: start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    let (bw, bh, cw, chd) = fit(&b[1]);
+    assert!(bw > 2.0 && (bw - cw).abs() < 1e-4 && bh == chd, "grid: {:?}", fit(&b[1]));
+    assert_eq!(b[2].top, b[1].top + b[1].height);
+    // a ratio with no height to carry across does not give the width; an explicit
+    // `stretch` does
+    for (style, given) in [("aspect-ratio: 100", false), ("width: stretch", true)] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 2em", ..Default::default() },
+            LayoutNode { parent: Some(0), style, leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, _, chd) = fit(&b[1]);
+        assert_eq!(bw == 2.0, given, "{style}: {bw}");
+        assert_eq!(bh, chd, "{style}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{style}");
+    }
+    // a setting that passes its wrap by less than the slack keeps the wrap's width, so the
+    // final setting is that one (a no-break space can shrink to fit the wrap)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start; width: 4.61685em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("word\u{00a0}word word word")), ..Default::default() },
+    ]);
+    let (_, bh, _, chd) = fit(&b[1]);
+    assert_eq!(bh, chd, "{:?}", fit(&b[1]));
+    // the box's width given: stretched to the column, or stated; the text is set at that
+    // width and overflows it, as before
+    for style in ["", "width: 2em"] {
+        let root = if style.is_empty() { "display: flex; flex-direction: column; width: 2em" } else { "display: flex; flex-direction: column; align-items: flex-start; width: 2em" };
+        let b = layout(vec![
+            LayoutNode { parent: None, style: root, ..Default::default() },
+            LayoutNode { parent: Some(0), style, leaf: Some(text("abcdefghijklmno a b c d e f g")), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        assert_eq!(bw, 2.0, "{style:?}");
+        assert!(cw > 2.0, "{style:?}: the word overflows its box: {cw}");
+        assert_eq!(bh, chd, "{style:?}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{style:?}");
+    }
+}
+
+/// A text request set alone, at a wrap width or unwrapped.
+fn alone(t: &str, wrap: Option<f32>) -> Content {
+    match typeset_batch(&[Request::Text(TextRequest { text: t, wrap, ..Default::default() })]).results.into_iter().next().unwrap() {
+        Ok(Output::Content(c)) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_text_set_at_its_own_width_keeps_its_lines() {
+    // one line, set again at the width its unwrapped setting reports (an f32, which can
+    // round below the line): still one line
+    // the last string is over 4,900 em wide, past where 1e-4 em covers an f32 width's
+    // rounding: the slack there is 2e-7 of the width
+    let long = vec!["word"; 2003].join(" ");
+    for t in ["word word word word word", "abcdefghijklmno a b c d e f g", "ab cd ef gh ij kl mn op", "a b c d", long.as_str()] {
+        let free = alone(t, None);
+        let again = alone(t, Some(free.width));
+        assert_eq!((again.height, again.depth), (free.height, free.depth), "{t:?}");
+    }
+}
+
+#[test]
+fn a_wrapped_text_set_at_its_longest_line_keeps_its_lines() {
+    // several lines, set again at their longest line's width: the same lines
+    let t = "word word word word word word word word";
+    let wrapped = alone(t, Some(13.0));
+    assert!(wrapped.depth > 0.5, "it wraps: {wrapped:?}");
+    let again = alone(t, Some(wrapped.width));
+    assert_eq!((again.width, again.height, again.depth), (wrapped.width, wrapped.height, wrapped.depth));
+}
+
+#[test]
+fn a_fit_content_text_leaf_holds_its_content_at_any_scale() {
+    // one line and several lines, each in a column whose items sit at its start, set at
+    // the leaf's own em and magnified: the box is as tall as the content the final pass
+    // sets, and the item below starts where it ends
+    let para = "the rate at which a sum of two odd but real terms can grow or end";
+    for (t, column) in [("word word word word word", "display: flex; flex-direction: column; align-items: flex-start"), (para, "display: flex; flex-direction: column; align-items: flex-start; width: 6.5em")] {
+        for scale in [None, Some(0.7f32), Some(1.3)] {
+            let b = layout(vec![
+                LayoutNode { parent: None, style: column, ..Default::default() },
+                LayoutNode { parent: Some(0), style: "", leaf: Some(text(t)), scale, ..Default::default() },
+                LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+            ]);
+            let (_, bh, _, chd) = fit(&b[1]);
+            assert!((bh - chd).abs() <= 1e-5 * chd.max(1.0), "{t:?} at {scale:?}: {:?}", fit(&b[1]));
+            assert_eq!(b[2].top, b[1].top + b[1].height, "{t:?} at {scale:?}");
+        }
+    }
+    // a grid with one `1fr` track and no width: the track takes the text's one-line width,
+    // and the text stays on one line in it
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: 1fr", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("word word word word word")), ..Default::default() },
+    ]);
+    let one = alone("word word word word word", None);
+    assert_eq!(fit(&b[1]), (one.width, one.height + one.depth, one.width, one.height + one.depth));
 }

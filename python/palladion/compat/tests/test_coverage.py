@@ -33,13 +33,29 @@ from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
 from palladion.timeline import Animation, Scene, Wait
 
 # The children whose rows are not all built: a row of theirs whose place is missing is pending.
-PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V4", "V5", "V6", "V7", "V8", "V9"}
+PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V5", "V6", "V7", "V8", "V9"}
 
 
 def _measured(make):
     """`make` run with recorded ink boxes: a typeset label measures at construction, nothing else should."""
     def run(*args):
         with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+            return make(*args)
+    return run
+
+
+def _structured(make):
+    """`make` run under a provider that also answers a source's structure, as one inked
+    item: a class placed (`Title`) or split into items (`BulletedList`) at construction
+    asks for it."""
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    class OneItem(RecordedStructure):
+        def structure(self, request):
+            return Structure((Item((0, len(request.source.encode())), None, (0.0, 0.0, 1.0, 1.0)),))
+
+    def run(*args):
+        with using_measure_provider(OneItem({})):
             return make(*args)
     return run
 
@@ -58,6 +74,14 @@ SAMPLES = {
     "FadeIn": lambda cls: cls(VMobject()),
     "LaggedStartMap": lambda cls: cls(palladion.FadeIn, palladion.VGroup(_path(), _path())),
     "MathTex": lambda cls: cls("x"),
+    "SingleStringMathTex": lambda cls: cls("x"),
+    "Tex": lambda cls: cls("x"),
+    "Title": _structured(lambda cls: cls("x")),
+    "BulletedList": _structured(lambda cls: cls("x")),
+    # V6's numbers: digits are parts, so one digit (one item) each
+    "DecimalNumber": _structured(lambda cls: cls(0, num_decimal_places=0)),
+    "Integer": _structured(lambda cls: cls(0)),
+    "Variable": _structured(lambda cls: cls(0, "x", var_type=palladion.Integer)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     # V4's geometry
     "ArcBetweenPoints": lambda cls: cls((0, 0, 0), (1, 0, 0)),
@@ -82,6 +106,7 @@ SAMPLES = {
     "Brace": lambda cls: cls(_path()),
     "ArrowTip": _arrow_tip,
     "BraceBetweenPoints": lambda cls: cls((0, 0, 0), (2, 0, 0)),
+    "DashedVMobject": lambda cls: cls(_path()),
     "squish_rate_func": lambda f: f(palladion.smooth)(0.5),
     "not_quite_there": lambda f: f(palladion.smooth)(0.5),
 }
@@ -118,6 +143,9 @@ ARGUMENTS = {
     "d_value": lambda: 1.0, "rate_func": lambda: palladion.linear, "angle": lambda: 0.3, "dim": lambda: 0, "alpha": lambda: 0.5, "a": lambda: 0.2, "b": lambda: 0.7,
     "opacity": lambda: 0.5, "color": lambda: palladion.RED, "index": lambda: 0, "cap_style": lambda: "round",
     "function": lambda: (lambda p: p), "matrix": lambda: np.identity(3),
+    # A TeX string the sample equation does not hold: the call finds nothing, as Manim's
+    # does, and asks no measure provider for structure (this file sets none).
+    "tex": lambda: "y", "texs_to_color_map": lambda: {"y": palladion.RED},
     "length": lambda: 2.0, "mob": _path,
     **dict.fromkeys(["A", "p1"], lambda: np.array((1.0, 0.0, 0.0))),
     **dict.fromkeys(["B", "p2"], lambda: np.array((0.0, 0.0, 0.0))),
@@ -131,10 +159,43 @@ CALLS = {
     "Mobject.set_submobject_colors_by_gradient": lambda m: m(palladion.RED, palladion.BLUE),
     "Mobject.proportion_from_point": lambda m: m(np.array((1.0, 0.5, 0.0))),
     "Scene.replace": _scene_replace,
+    "class:MathTex.index_of_part": lambda m: m(m.__self__[0]),
     "class:Line.position_tip": lambda m: m(palladion.ArrowTriangleTip()),
     "class:Brace.get_tex": _measured(lambda m: m("x")),
     "class:Line.get_tip": lambda m: (m.__self__.add_tip(), m()),  # Manim's: a line without a tip has none
+    "class:DecimalNumber.set_value": _structured(lambda m: m(0)),
+    "class:DecimalNumber.increment_value": _structured(lambda m: m(0)),
+    # V7's coordinate systems
+    "class:NumberLine.n2p": lambda m: m(1.5),
+    "class:NumberLine.number_to_point": lambda m: m(1.5),
+    "class:Axes.coords_to_point": lambda m: m(1.0, 2.0),
+    "class:Axes.get_axis_labels": _measured(lambda m: m()),
+    "class:PolarPlane.add_coordinates": _measured(lambda m: m()),
+    "class:NumberLine.add_numbers": _measured(lambda m: m()),
+    "class:NumberLine.add_labels": _measured(lambda m: m({1.0: palladion.MathTex("x")})),
+    "class:NumberLine.get_labels": _measured(lambda m: m()),
+    "class:NumberLine.get_number_mobject": _measured(lambda m: m(2.0)),
+    "class:PolarPlane.get_vector": lambda m: m((1.0, 1.0)),
 }
+
+
+def _child_samples() -> dict:
+    """A child's own samples, kept in its package (`<package>.tests.coverage_samples`)."""
+    import importlib
+
+    out = {}
+    for package in ("palladion.animation",):
+        try:
+            module = importlib.import_module(f"{package}.tests.coverage_samples")
+        except ModuleNotFoundError as e:
+            if e.name not in (f"{package}.tests", f"{package}.tests.coverage_samples"):
+                raise
+            continue
+        out.update(module.SAMPLES)
+    return out
+
+
+SAMPLES.update(_child_samples())
 
 
 def _construct(name: str):
@@ -171,9 +232,9 @@ _BASES = {"subclass:Mobject": VMobject, "subclass:Scene": Scene, "subclass:Anima
 
 def _animated(name: str):
     """A handle whose `.animate` a row of the builder reads `name` on: the first of a path
-    family, a tracker and an equation whose class has the method (Manim's builder is
-    every mobject's), or _MISSING."""
-    for make in (_family, lambda: palladion.ValueTracker(0.0), lambda: palladion.MathTex("x")):
+    family, a tracker, an equation and a line whose class has the method (Manim's builder
+    is every mobject's), or _MISSING."""
+    for make in (_family, lambda: palladion.ValueTracker(0.0), lambda: palladion.MathTex("x"), palladion.Line):
         h = make()
         if hasattr(type(h), name):
             return h
@@ -224,11 +285,10 @@ def _op(row):
 # name) -> that child. Each raises NotImplementedError until then (a strict xfail, so a
 # built one passes the gate only once it leaves this list).
 DEFERRED = {("Mobject", "set_sheen"): "C2", ("Mobject", "set_cap_style"): "V1",
-            ("Mobject", "add_background_rectangle"): "V4",
             ("class:Vector", "coordinate_label"): "V6", ("class:Brace", "get_text"): "V6",
             # `.animate` refuses these, naming V5's animation (owners.ROW_CHILD)
             ("animate", "apply_function"): "V5", ("animate", "apply_complex_function"): "V5",
-            ("animate", "put_start_and_end_on"): "V5"}
+            ("animate", "put_start_and_end_on"): "V5", ("animate", "set_angle"): "V5"}
 
 
 def _param(r):

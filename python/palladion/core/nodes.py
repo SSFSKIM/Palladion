@@ -436,9 +436,10 @@ class _Shape(Node):
 
     def warp(self, fn: Callable, *, during, smooth_handles: bool = False, release: bool = False,
              site=None) -> Clip:
-        """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
-        clip's linear progress, (x, y) the point captured at the clip's start in the
-        coordinates of the node's embedding (C3 AD8). Traced, never stored."""
+        """Maps the node's geometry over `during` by `fn(p, x, y) -> (x', y')`, anchors
+        through the map and handles carried with them (C3 AD8): p the clip's linear
+        progress, (x, y) the point captured at the clip's start in the coordinates of the
+        node's embedding. Traced, never stored."""
         out = trace(fn, 3)
         if len(out) != 2:
             raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
@@ -485,7 +486,11 @@ class _Path2D(_Shape):
                  miter_limit: float = 4.0, trim_mode: str = "proportion", dash: Dash | None = None, **kw):
         super().__init__(*children, **kw)
         self.fill_rule = FILL_RULES[fill_rule]
-        self.join, self.cap, self.miter_limit = JOINS[join], CAPS[cap], float(miter_limit)
+        self.join, self.cap = JOINS[join], CAPS[cap]
+        self.miter_limit = float(miter_limit)
+        # Cairo's and SVG's range: a limit below 1 means nothing there.
+        if not (math.isfinite(self.miter_limit) and self.miter_limit >= 1):
+            raise ValueError(f"miter_limit is {self.miter_limit!r}; it must be finite and >= 1")
         self.trim_mode = TRIM_MODES[trim_mode]
         if dash is not None and not isinstance(dash, Dash):
             raise TypeError("dash= is a Dash")
@@ -507,14 +512,36 @@ class Path(_Path2D):
 class ExprPath(_Path2D):
     """A 2D path whose control points are expressions (C3 AD6): verbs (PathVerb
     values, a resource) and points, (x, y) per point, each a number or an Expr.
-    Evaluated per frame; realized once when nothing in it varies."""
+    Evaluated per frame; realized once when nothing in it varies. The verbs start
+    with MoveTo (when there are any) and consume one point each (MoveTo, LineTo),
+    two (QuadTo), three (CubicTo) or none (Close)."""
+
+    _CONSUMES = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+                 fb.PathVerb.Close: 0}
 
     def __init__(self, verbs, points, *children: Node, **kw):
         super().__init__(*children, **kw)
-        self.verbs = _array(verbs, np.uint8, "verbs")
+        # Each entry as given, compared in its own type before the narrowing to bytes
+        # (256 is not MoveTo, 1.99 not LineTo): real integral values only, no bool.
+        items = verbs if isinstance(verbs, np.ndarray) or np.ndim(verbs) == 0 else list(verbs)
+        raw = np.asarray(items)
+        if raw.dtype.kind not in "iuf" or (
+                isinstance(items, list) and any(isinstance(v, (bool, np.bool_)) for v in items)):
+            raise ValueError("verbs are PathVerb values")
+        flat = raw.reshape(-1)
+        if raw.dtype.kind == "f" and not bool(np.all(np.isfinite(flat) & (flat == np.floor(flat)))):
+            raise ValueError("verbs are PathVerb values")
+        if any(int(v) not in self._CONSUMES for v in flat):
+            raise ValueError("verbs are PathVerb values")
+        self.verbs = _array(raw, np.uint8, "verbs").reshape(-1)  # a scalar is a stream of one
+        if self.verbs.size and self.verbs[0] != fb.PathVerb.MoveTo:
+            raise ValueError("the verbs start with MoveTo: a segment has no point to start from")
         pts = [tuple(p) for p in points]
         if any(len(p) != 2 for p in pts):
             raise ValueError("points are (x, y) pairs")
+        used = sum(self._CONSUMES[int(v)] for v in self.verbs)
+        if used != len(pts):
+            raise ValueError(f"the verbs consume {used} points, and {len(pts)} are given")
         self.points = tuple(lift(c) for p in pts for c in p)
 
 
@@ -669,7 +696,7 @@ class Grid(_Container):
     `height` and `padding` are frame units (None: absent); `column_tracks` and
     `row_tracks` are GridTracks (None: `columns`, `rows` tracks of auto); `areas` one
     string per row, CSS's grid-template-areas; `align` and `justify_items` as Flex's
-    align (None: start)."""
+    align (None: the schema's default, stretch, which is CSS's `normal`)."""
 
     KIND = fb.NodeKind.GridContainer
     TABLE = "GridContainer"
@@ -684,7 +711,7 @@ class Grid(_Container):
                                                   column_tracks=column_tracks, row_tracks=row_tracks, areas=areas,
                                                   **aligned), self)
         super().__init__(*children, **kw)
-        self.align = self.justify_items = None  # unwritten: the schema's default, start
+        self.align = self.justify_items = None  # unwritten: the schema's default, stretch (CSS's `normal`)
         for name, v in members.items():
             setattr(self, name, v)
 

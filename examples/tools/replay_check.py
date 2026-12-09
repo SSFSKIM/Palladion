@@ -13,13 +13,19 @@ environment with no Python on the path and no Python variables; and require
   or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
-  node key it lists at each pixel, with the scene's file and a line, and nothing drawn where
-  it lists null.
+  node key it lists at each point, with the scene's file and a line, and nothing drawn where
+  it lists null (`picks.py`).
 
     python3 examples/tools/replay_check.py --out DIR [SCENE ...]   # default: walking_skeleton
 
 A SCENE is a directory of `examples/` holding a scene.py, given by its name or by a relative
 path; its artifacts go to DIR/<name>. Writes DIR/replay.json; exit 0 when every scene passes.
+
+The raw frames (about 8 MiB each) are written to and compared in a scratch directory, never
+DIR: the gate fetches DIR from every host. DIR/<name> keeps each pass's manifest (frames.json,
+a hash per frame), report, package and contact sheet; on a failure also the first differing
+frame pair, and the scratch directory is kept and its path printed. DIR over ARTIFACT_CAP fails
+the check, so the artifacts cannot grow back unnoticed.
 """
 
 from __future__ import annotations
@@ -33,6 +39,9 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from picks import check as pick_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build" / "release" / "bin"
@@ -70,6 +79,7 @@ def scene_name(arg: str) -> str:
     return d.name
 
 
+ARTIFACT_CAP = 64 * 2**20  # bytes DIR may hold when the check ends
 MARKER = ".palladion-replay-check"  # written into each artifact directory this script makes
 
 
@@ -87,10 +97,11 @@ def claim(d: Path) -> None:
     (d / MARKER).write_text("made by examples/tools/replay_check.py; emptied by its next run\n")
 
 
-def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
-    result: dict = {"scene": scene, "failures": []}
+def check(scene: str, scratch: Path, runtime: Path, no_python: Path, result: dict) -> None:
+    """Runs and replays `scene` with both passes' outputs in `scratch` (run/, replay/), filling
+    `result` as it goes, so what it found survives an exception from a later step."""
     fail = result["failures"].append
-    first, replay = out / scene / "run", out / scene / "replay"
+    first, replay = scratch / "run", scratch / "replay"
     env = validation_env()
     env["PALLADION_RUNTIME_DIR"] = str(runtime)
     p = subprocess.run([sys.executable, str(ROOT / "examples" / scene / "scene.py"), "--sheet", "--render", "--out",
@@ -98,7 +109,7 @@ def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
     result["run_status"] = p.returncode
     if p.returncode != 0:
         fail(f"the scene script exited {p.returncode}: {p.stderr.strip()[-2000:]}")
-        return result
+        return
     report = json.loads((first / "report.json").read_text())
     jobs = {j["job"]: j for j in report["jobs"]}
     result["client"] = report["client"]
@@ -120,14 +131,14 @@ def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
     stop = daemon(bare, "stop")
     if stop.returncode != 0 or pid(bare) is not None:
         fail(f"the first run's daemon did not stop: {stop.stderr.strip()[-2000:]}")
-        return result
+        return
     q = subprocess.run([str(BIN / "palladion"), "render", str(first / "scene.pldn"), "--out", str(replay),
                         "--no-reuse"], cwd="/", env=bare, capture_output=True, text=True)
     result["replay_status"] = q.returncode
     result["replay_output"] = q.stdout.strip()
     if q.returncode != 0:
         fail(f"palladion render exited {q.returncode}: {q.stderr.strip()[-2000:]}")
-        return result
+        return
     replay_pid = pid(bare)
     if replay_pid is None or replay_pid == first_pid:
         fail(f"the replay did not run in a daemon of its own (first run's pid {first_pid}, replay's {replay_pid})")
@@ -152,28 +163,40 @@ def check(scene: str, out: Path, runtime: Path, no_python: Path) -> dict:
     for f, g in zip(a["frames"], b["frames"]):
         if (first / f["file"]).read_bytes() != (replay / g["file"]).read_bytes():
             fail(f"frame {f['frame']}'s bytes differ")
+            result["first_differing"] = {"frame": f["frame"], "run": f["file"], "replay": g["file"]}
             break
     keys = [f["render_key"] for f in a["frames"]] == [f["render_key"] for f in b["frames"]]
     if not keys:
         fail("the replay's render keys differ from the first run's")
     picks = ROOT / "examples" / scene / "picks.json"
-    for want in json.loads(picks.read_text())["picks"] if picks.exists() else []:
-        x, y = want["at"]
-        p = subprocess.run([str(BIN / "palladion"), "pick", str(first / "scene.pldn"), "--frame", str(want["frame"]),
-                            "--at", f"{x},{y}"], cwd="/", env=bare, capture_output=True, text=True)
-        if p.returncode != 0:
-            fail(f"palladion pick exited {p.returncode}: {p.stderr.strip()[-2000:]}")
-            break
-        [got] = json.loads(p.stdout)["picked"]
-        result.setdefault("picks", []).append(got)
-        if want["key"] is None and got["entity"] != 0:
-            fail(f"frame {want['frame']} pixel {x},{y}: expected the background, got {got}")
-        elif want["key"] is not None and (got["key"] != want["key"] or not got["file"].endswith("scene.py")
-                                          or got["line"] <= 0):
-            fail(f"frame {want['frame']} pixel {x},{y}: expected {want['key']!r} at a line of scene.py, got {got}")
+    if picks.exists():
+        preset = json.loads((first / "report.json").read_text())["preset"]
+        got, failed = pick_check(first / "scene.pldn", picks, a["width"], a["height"], preset, bare)
+        result["picks"] = [g["got"] for g in got]
+        for f in failed:
+            fail(f)
     result.update(frames=len(a["frames"]), rendered_first=sum(f["rendered"] for f in a["frames"]),
                   rendered_replay=sum(f["rendered"] for f in b["frames"]), device=a["device"])
-    return result
+
+
+KEPT = ("frames.json", "report.json", "*.pldn", "*.sheet.png", "*.sheet.png.json")  # of each pass
+
+
+def keep(scratch: Path, dest: Path, result: dict) -> None:
+    """Copies to `dest` what a reader of `result` needs from `scratch`: each pass's KEPT files
+    (never a raw frame) and, when a frame differed, that one pair, under differing/."""
+    for part in ("run", "replay"):
+        for f in sorted({f for pattern in KEPT for f in (scratch / part).glob(pattern) if f.is_file()}):
+            (dest / part).mkdir(parents=True, exist_ok=True)
+            shutil.copy(f, dest / part / f.name)
+    if d := result.get("first_differing"):
+        (dest / "differing").mkdir(parents=True, exist_ok=True)
+        for part in ("run", "replay"):
+            shutil.copy(scratch / part / d[part], dest / "differing" / f"{part}-{Path(d[part]).name}")
+
+
+def artifact_bytes(out: Path) -> int:
+    return sum(f.stat().st_size for f in out.rglob("*") if f.is_file() and not f.is_symlink())
 
 
 def main() -> int:
@@ -196,6 +219,9 @@ def main() -> int:
     except ValueError as e:
         ap.error(str(e))
     results = []
+    scratches: list[tuple[dict, Path]] = []
+    artifacts = [out] + ([Path(os.environ["PALLADION_ARTIFACTS"]).resolve()]
+                         if os.environ.get("PALLADION_ARTIFACTS") else [])
     with tempfile.TemporaryDirectory(prefix="pldrt-", dir="/tmp") as rt:
         runtime = Path(rt) / "rt"
         runtime.mkdir(mode=0o700)
@@ -203,7 +229,20 @@ def main() -> int:
         no_python.mkdir()
         try:
             for scene in scenes:
-                results.append(check(scene, out, runtime, no_python))
+                scratch = Path(tempfile.mkdtemp(prefix=f"pld-replay-{scene}-")).resolve()
+                if any(scratch == a or a in scratch.parents for a in artifacts):
+                    shutil.rmtree(scratch)
+                    ap.error(f"the scratch directory {scratch} is inside the artifacts: set TMPDIR elsewhere")
+                # Printed first, so a run killed at its timeout still names where its frames are.
+                print(f"replay: {scene}: raw frames in {scratch}, removed if the check passes", flush=True)
+                r: dict = {"scene": scene, "failures": [], "scratch": str(scratch)}
+                results.append(r)
+                scratches.append((r, scratch))
+                try:
+                    check(scene, scratch, runtime, no_python, r)
+                except Exception as e:  # the evidence is kept, as for any failure
+                    r["failures"].append(f"the check raised {type(e).__name__}: {e}")
+                keep(scratch, out / scene, r)
         finally:
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env={**os.environ,
                            "PALLADION_RUNTIME_DIR": str(runtime)}, capture_output=True)
@@ -211,6 +250,16 @@ def main() -> int:
                 shutil.copy(log, out / log.name)
     (out / "replay.json").write_text(json.dumps(results, indent=2) + "\n")
     ok = all(not r["failures"] for r in results)
+    size = artifact_bytes(out)
+    print(f"replay: {size / 2**20:.1f} MiB of artifacts in {out} (cap {ARTIFACT_CAP // 2**20} MiB)")
+    if size > ARTIFACT_CAP:
+        print("replay: FAIL: the artifacts exceed the cap; raw frames belong in the scratch directory")
+        ok = False
+    for r, scratch in scratches:  # removed only once the run as a whole, cap included, passed
+        if ok:
+            shutil.rmtree(scratch)
+        else:
+            print(f"replay: {r['scene']}: raw frames kept in {scratch}")
     for r in results:
         print(f"replay: {r['scene']}: {'pass' if not r['failures'] else 'FAIL'} "
               f"({r.get('frames', 0)} frames, {r.get('rendered_first', 0)} rendered then "
