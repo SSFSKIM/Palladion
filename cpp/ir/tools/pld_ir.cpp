@@ -50,6 +50,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -341,7 +342,7 @@ int evaluate(int argc, char** argv) {
       if (colon == std::string_view::npos) return usage();
       first = integer<std::int64_t>(range.substr(0, colon));
       last = integer<std::int64_t>(range.substr(colon + 1));
-      if (!first || !last) return usage();
+      if (!first || !last || *last < *first) return usage();
     } else if (a == "--input" && more) {
       const auto v = number(argv[++k]);
       if (!v) return usage();
@@ -359,11 +360,14 @@ int evaluate(int argc, char** argv) {
   if (!evaluator) return report(diagnostics) | 1;
   const auto* nodes = c->package()->composition()->nodes();
   const std::int64_t a = first.value_or(0), b = last.value_or(evaluator->duration() + 1);
-  for (std::int64_t f = a; f < b; ++f) {
-    if (!evaluator->grid().frame_in_range(f)) {
+  if (a < b) {  // both ends, before a frame is printed
+    for (const std::int64_t f : {a, b - 1}) {
+      if (evaluator->grid().frame_in_range(f)) continue;
       std::fprintf(stderr, "pld-ir: frame %lld is out of range\n", static_cast<long long>(f));
       return 1;
     }
+  }
+  for (std::int64_t f = a; f < b; ++f) {
     const ev::EvaluatedScene scene = evaluator->evaluate(evaluator->grid().frame_start(f));
     std::string line = "{\"frame\":" + std::to_string(f) + ",\"nodes\":{";
     for (std::size_t i = 0; i < scene.nodes.size(); ++i) {
@@ -398,6 +402,10 @@ int evaluate(int argc, char** argv) {
       line += "}}";
     }
     std::printf("%s}}\n", line.c_str());
+  }
+  if (std::fflush(stdout) != 0 || std::ferror(stdout)) {
+    std::fprintf(stderr, "pld-ir: the output could not be written\n");
+    return 1;
   }
   return report(diagnostics);
 }

@@ -146,9 +146,14 @@ def test_the_evaluated_scene_is_printed_in_doubles(tmp_path: Path) -> None:
 def test_evaluate_refuses_malformed_arguments_and_frames_out_of_range(tmp_path: Path) -> None:
     a = build(tmp_path, "a")
     for args in (["--frames", "0:2x"], ["--frames", "x:2"], ["--frames", "3"], ["--frame", "3"],
-                 ["--frames", "0:2", "--input", "0.5q"], ["--steps", "2"]):
+                 ["--frames", "0:2", "--input", "0.5q"], ["--steps", "2"], ["--frames", "21:20"]):
         p = subprocess.run([PLD_IR, "evaluate", str(a), *args], capture_output=True, text=True)
         assert p.returncode == 2, (args, p.stderr)
-    p = subprocess.run([PLD_IR, "evaluate", str(a), "--frames", "9223372036854775806:9223372036854775807"],
-                       capture_output=True, text=True)
-    assert p.returncode == 1 and "out of range" in p.stderr and p.stdout == "", p.stderr
+    # A range is checked at both ends before a frame is printed.
+    for frames in ("9223372036854775806:9223372036854775807", "0:9223372036854775807"):
+        p = subprocess.run([PLD_IR, "evaluate", str(a), "--frames", frames], capture_output=True, text=True)
+        assert p.returncode == 1 and "out of range" in p.stderr and p.stdout == "", (frames, p.stderr)
+    if Path("/dev/full").exists():  # a write that fails is not a finished dump
+        with open("/dev/full", "w") as full:
+            p = subprocess.run([PLD_IR, "evaluate", str(a)], stdout=full, stderr=subprocess.PIPE, text=True)
+        assert p.returncode == 1 and "could not be written" in p.stderr, p.stderr
