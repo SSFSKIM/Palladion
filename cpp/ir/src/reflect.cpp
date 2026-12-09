@@ -343,6 +343,10 @@ class EnumWalker {
           message_ = "a union's tag names a member but its value is absent";
           return found(*f);
         }
+        if (tag == 0 && st != nullptr) {  // verifies, but the object API drops the value on repack
+          message_ = "a union holds a value but its tag is NONE";
+          return found(*f);
+        }
         if (member != nullptr && st != nullptr && table(*member, *st)) return found(*f);
       }
     }

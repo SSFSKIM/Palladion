@@ -45,3 +45,18 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'export GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED="${PALLADION_DIFFERENTIAL_FIRST_SEED:-25}" PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_DIFFERENTIAL_SEEDS:-1000}" && cpp/rhi/tests/battery/run_battery.sh "$PALLADION_ARTIFACTS"'
 timeout = 90
+
+[[job]]
+# K2.e's on-demand mutant differential (no group: `tools/gate run rhi-mutants`):
+# every single mutant of what the Vulkan backend records to synchronise on the
+# fixed seeds (one barrier entry or wait dropped, or one stage or access bit
+# fewer), each run under synchronisation validation with its shader-access
+# heuristic and judged by the symbolic checker; a hazard validation reports and
+# the checker does not fails it. Each mutant's line is in the job's log.
+# PALLADION_MUTANTS caps the mutants per seed; PALLADION_COPY_QUEUE=0
+# runs copy-queue encoders on the main queue (another window: as rhi-fuzz).
+name = "rhi-mutants"
+hosts = ["l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="DifferentialMutants.*" PALLADION_MUTANTS="${PALLADION_MUTANTS:-100000}" && cpp/rhi/tests/battery/run_battery.sh "$PALLADION_ARTIFACTS"'
+timeout = 60
