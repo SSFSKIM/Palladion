@@ -780,7 +780,7 @@ class GlyphTypeset(Typeset):
         if self._glyphs is None:
             groups = super()._point_groups(anchors)
         else:
-            groups = [g for gl in self._in_order() for g in self._member_groups(gl, gl._point_groups(anchors))]
+            groups = [g for gl in self._in_order() for g in self._member_groups(gl, gl._ink_groups(anchors))]
         for h in self._foreign():
             if (h._owns_members() and not h.RIGID) or h._carries():
                 groups = groups + self._read_member(h, anchors)

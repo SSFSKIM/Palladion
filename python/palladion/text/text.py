@@ -18,6 +18,17 @@ on, so a member is a shaped glyph and not a character, and whitespace is no memb
 `chars` is a group of its submobjects. A text has no syntax tree: no selection by term;
 selection by substring and the options that style ranges of letters are C2's.
 
+**A wrapped text** (agreed with V8). The build sets a text again at its solved width where
+a layout width can reach it (`palladion.layout.reach.width_reaches`, the layout stage's own
+rule), so its letters are drawn on lines Python does not know: a letter's geometry here is
+the unwrapped line's. A read of a letter's geometry (its extent, its centre, a placement
+relative to it) is refused where a width reaches the text: at the read, when one reaches it
+by then; at the hand-over, naming the read's line, when one reaches it afterwards; and at
+the compile, through `_width_reached` (which the layout stage's record of a pose calls),
+when a pose declared there gives the width. Declaring the letters is not refused, so a
+per-glyph animation of a wrapped text works; the build draws each letter where the lines
+put it.
+
 Differences from Manim 0.20.1, named. The count at a ligature follows the face, as it
 does in Manim (`Text("office")` is 4 members in the bundled face, measured in both;
 Manim's default face gives 5). Manim's `text` attribute drops spaces and line breaks
@@ -28,6 +39,7 @@ from __future__ import annotations
 
 from palladion.core import Text as CoreText
 from palladion.core import TextStyle
+from palladion.expr import call_site
 from palladion.glyphs.parts import GlyphSelection, TypesetGlyph
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.mobject.style import apply_style
@@ -39,6 +51,20 @@ EM_PER_FONT_SIZE = 1 / 72
 
 class TextGlyph(TypesetGlyph):
     """One letter of a text (a shaped glyph: a ligature is one), as a node (AD9)."""
+
+    def _point_groups(self, anchors: bool) -> list:
+        """A read of the letter's geometry: refused where a layout width reaches its text
+        (`Text._letter_read`)."""
+        self._equation._letter_read()
+        return super()._point_groups(anchors)
+
+
+_REMEDY = ("give the text no width (no `width`, `grow`, `shrink` or `basis` of its own, in containers that state "
+           "no `width` or column tracks), or read the letter of a text no layout width reaches")
+
+
+def _where(site) -> str:
+    return f"{site[0]}:{site[1]}"
 
 
 class Text(GlyphTypeset):
@@ -71,6 +97,40 @@ class Text(GlyphTypeset):
 
     def _has_source_glyphs(self) -> bool:
         return not self.text.isspace() and bool(self.text)
+
+    # -- a wrapped text (the module docstring) ----------------------------------------------
+    def _letter_read(self) -> None:
+        """A letter's geometry is read: refused if a layout width reaches the text now,
+        else the first such read's line is kept for the hand-over and the compile."""
+        from palladion.layout.reach import width_reaches
+
+        site = call_site()
+        giver = width_reaches(self)
+        if giver is not None:
+            raise ValueError(f"{_where(site)}: a letter of {self._typeset_label()} is read here, and {giver} "
+                             "reaches the text, so the build sets it on lines of that width, where its letters are "
+                             f"not where Python's single line has them: {_REMEDY}")
+        self.__dict__.setdefault("_letter_read_at", site)
+
+    def _refuse_reached(self, giver: str, when: str) -> None:
+        site = self.__dict__.get("_letter_read_at")
+        if site is not None:
+            raise ValueError(f"{self._typeset_label()}: a letter of it was read at {_where(site)}, and {giver} "
+                             f"reaches the text {when}, so the build sets it on lines of that width, where its "
+                             f"letters are not where Python's single line had them: {_REMEDY}")
+
+    def _hand_over(self) -> None:
+        super()._hand_over()
+        from palladion.layout.reach import width_reaches
+
+        giver = width_reaches(self)
+        if giver is not None:
+            self._refuse_reached(giver, "by the hand-over")
+
+    def _width_reached(self, giver: str) -> None:
+        """Called by the layout stage's record of a pose declared at the compile
+        (`palladion.layout.reach.record_pose`) when that pose lets a width reach the text."""
+        self._refuse_reached(giver, "in a pose declared at the compile")
 
     @property
     def chars(self) -> GlyphSelection:

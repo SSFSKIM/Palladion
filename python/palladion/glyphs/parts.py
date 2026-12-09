@@ -102,6 +102,10 @@ class TypesetGlyph(VectorFamily, Mobject):
     # Its owner is its equation (Z4): its groups and edits are in the equation's
     # coordinates, which the kernel maps to and from the scene's.
     def _point_groups(self, anchors: bool) -> list:
+        """A read of this glyph's own geometry (its typeset's whole read takes `_ink_groups`)."""
+        return self._ink_groups(anchors)
+
+    def _ink_groups(self, anchors: bool) -> list:
         """Its ink box's corners: refused, as the whole equation's are, when the box is
         turned to the scene off a quarter turn (the corners stick out past the outline)."""
         if self.item.ink is None:
