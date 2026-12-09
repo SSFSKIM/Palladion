@@ -453,3 +453,38 @@ def test_row_colours_colour_a_row_as_one_group(monkeypatch) -> None:
     u = MobjectTable([[Square(0.5)]], row_labels=[Square(0.3)], col_labels=[Square(0.3)], top_left_entry=given)
     u.set_column_colors(RED)
     assert given.get_color() == u.get_columns()[0][1].get_color() != Square().get_color()
+
+
+@pytest.mark.parametrize("call", [lambda v: v.add_highlighted_cell((2, 2)), lambda v: v.add_background_to_entries()],
+                         ids=["highlighted cell", "backgrounds"])
+@pytest.mark.parametrize("view", ["animate", "live"])
+def test_a_change_of_a_tables_members_through_a_view_is_refused_naming_the_rewrite(call, view) -> None:
+    """A highlighted cell or the entries' backgrounds are new members, which no view
+    records as a value of progress: refused at the call with the rewrite, nothing changed."""
+    t = MathTable([["a", "b"], ["c", "d"]])
+    before = list(t.submobjects)
+    with pytest.raises(TypeError, match=r"through `\.animate`, `\.live` or `at_start` on .*not a value that moves: "
+                                        r".*(`get_highlighted_cell\(pos\)`|`BackgroundRectangle\(entry\)`)"):
+        call(getattr(t, view))
+    assert t.submobjects == before and not t._highlights
+    assert all("background_rectangle" not in e.__dict__ for e in t.get_entries())
+
+
+def test_the_first_row_of_a_table_with_an_empty_corner_animates() -> None:
+    """The first row and column hold Manim's dummy corner, which draws nothing and holds
+    nothing: an animation of the row itself records nothing for it (the kernel's rule)."""
+    t = MathTable([["a", "b"], ["c", "d"]], row_labels=[MathTex("r"), MathTex("s")],
+                  col_labels=[MathTex("p"), MathTex("q")])
+    s = Scene(fps=30)
+    s.add(t)
+    s.timeline = Sequential(t.get_rows()[0].animate.set_color(RED), t.get_columns()[0].animate.shift(UP))
+    s.to_wire()
+
+
+def test_a_row_read_through_a_live_view_answers_as_the_rows_own_live_read() -> None:
+    """`t.live.get_rows()[0]` is a group of live views; its box combines theirs, so its
+    centre is an expression, as `t.get_rows()[0].live.get_center()` is."""
+    t = MathTable([["a", "b"], ["c", "d"]])
+    got, want = t.live.get_rows()[0].get_center(), t.get_rows()[0].live.get_center()
+    assert type(got) is type(want)
+    assert len(got) == len(want) == 3

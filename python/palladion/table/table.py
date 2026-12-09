@@ -69,7 +69,7 @@ from palladion.geometry.polygram import Polygon
 from palladion.geometry.shape_matchers import BackgroundRectangle
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
-from palladion.tex.matrix import KeyedGroup, add_backgrounds, key_for
+from palladion.tex.matrix import _BACKGROUNDS_HOW, KeyedGroup, add_backgrounds, key_for, refuse_on_view
 from palladion.mobject.membership import add_as_drawn, owner_of
 from palladion.tex.members_frame import MembersFrame, node_handles
 from palladion.text import Text
@@ -286,6 +286,8 @@ class Table(KeyedGroup):
 
     def add_background_to_entries(self, color=BLACK):
         """Manim's, all or none: an entry refusing leaves every entry as it was."""
+        refuse_on_view(self, "add_background_to_entries", "adds a background rectangle to each entry",
+                       _BACKGROUNDS_HOW)
         add_backgrounds(self.get_entries(), color=as_color(color))
         return self
 
@@ -313,6 +315,9 @@ class Table(KeyedGroup):
     def add_highlighted_cell(self, pos=(1, 1), color=PURE_YELLOW, **kwargs):
         """`get_highlighted_cell(pos)` behind the table, drawn where it was built, which the
         entry there names as its `background_rectangle`."""
+        refuse_on_view(self, "add_highlighted_cell", "adds a highlighted cell behind it",
+                       "add the cell before the timeline names the table, or make it with "
+                       "`get_highlighted_cell(pos)` and introduce it with `FadeIn` or `Add`")
         at = (pos[0], pos[1])
         n = self._highlights[at] = self._highlights.get(at, 0) + 1
         role = f"highlight.{at[0]}.{at[1]}" + (f".{n}" if n > 1 else "")

@@ -53,6 +53,7 @@ import itertools as it
 import numpy as np
 
 from palladion.mobject import VGroup
+from palladion.mobject.handle import is_view
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
 
 from .mathtex import MathTex, Tex
@@ -86,6 +87,17 @@ def key_for(constructor, key: str | None, /, *args, **kwargs) -> dict:
     return {"key": key}
 
 
+def refuse_on_view(handle, method: str, change: str, how: str) -> None:
+    """Refuses `method` called on a view (`.animate`, `.live`, `at_start`) of a table, a
+    matrix or a brace label: what it does is a change of members, which no view records
+    as a value of progress; `change` says what it changes and `how` what to write instead."""
+    if is_view(handle):
+        raise TypeError(f"`{method}` through `.animate`, `.live` or `at_start` on {handle._real!r} {change}, "
+                        f"which is not a value that moves: {how}")
+
+
+_BACKGROUNDS_HOW = ("add the backgrounds before the timeline names it, or make each with "
+                    "`BackgroundRectangle(entry)` and introduce them with `FadeIn` or `Add`")
 _NONE = object()  # an entry that had no `background_rectangle`
 
 
@@ -247,6 +259,8 @@ class Matrix(KeyedGroup):
 
     def add_background_to_entries(self):
         """Manim's, all or none: an entry refusing leaves every entry as it was."""
+        refuse_on_view(self, "add_background_to_entries", "adds a background rectangle to each entry",
+                       _BACKGROUNDS_HOW)
         add_backgrounds(self.get_entries())
         return self
 
