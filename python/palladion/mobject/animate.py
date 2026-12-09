@@ -26,7 +26,8 @@ equals for moves, scales and stretches. Differences, named:
 
 A layout container (V8) declares, by `_layout_method(name)`, the methods it turns into
 one key pose of its own: the builder keeps those calls, in chain order, and hands
-them to the container at the hand-over (`_layout_adopt`), for presence
+them to the container at the hand-over (`_layout_adopt`, which may return the undo of
+that adoption, run if the compile after it fails), for presence
 (`_layout_presence`) and at the compile (`_layout_pose`, given the core scene the pose
 is declared on).
 
@@ -109,9 +110,9 @@ class AnimationBuilder(Animation):
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):
+                self._pose_members(name, args, kwargs)  # asks presence first: a refusal records nothing
                 self._layout_calls.append((name, args, kwargs))
                 self._calls.append((name, args, kwargs))
-                self._pose_members(name, args, kwargs)
                 return self
 
             self._sealed = True
@@ -196,6 +197,7 @@ class AnimationBuilder(Animation):
         if "_order" in self.__dict__:
             new.__dict__["_order"] = list(self._order)
         new.__dict__.pop("_members_before", None)
+        new.__dict__.pop("_layout_undo", None)
         return new
 
     def _changes_members(self) -> bool:
@@ -247,21 +249,26 @@ class AnimationBuilder(Animation):
         real = self.mobjects[0]
         before, members = reachable([real]), list(real.submobjects)
         try:
-            real._layout_adopt(list(self._layout_calls))
+            undo = real._layout_adopt(list(self._layout_calls))
         except BaseException:
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
         self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
         self._members_before = members
+        self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
 
     def _unadopt(self) -> None:
         """Undoes this hand-over's adoption (the compile after it failed): the container's
-        members as they were, to be adopted again next time."""
+        members as they were, then the undo the adoption returned (what it wrote on the
+        items), to be adopted again next time."""
         if self._adopted is None:
             return
         self.mobjects[0]._set_members(self.__dict__.pop("_members_before"))
         self._adopted = None
+        undo = self.__dict__.pop("_layout_undo", None)
+        if undo is not None:
+            undo()
 
     def _structural(self) -> list:
         """The handles the hand-over attached as structure, not as authored presence."""
