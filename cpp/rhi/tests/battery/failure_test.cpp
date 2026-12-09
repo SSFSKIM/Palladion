@@ -384,6 +384,65 @@ TEST_F(Failures, ASplitSubmissionFailsWheneverItsFirstPiecesFeedbackArrives) {
 #endif
 }
 
+// The two facts Metal's table settling rests on (detail::confirmTables, MtlDev::outcome). First: a split submission
+// counts as succeeded only once every piece of it ran. While its last piece is held behind a gate it is pending,
+// though its first piece has run and reported, or failed, once that first piece's feedback carries an error; once the
+// gate opens it is succeeded, or stays failed. (Metal only, with timestamps.)
+TEST_F(Failures, ATableSettlingCountsOnlyASubmissionEveryPieceOfWhichRan) {
+#ifdef __APPLE__
+    if (d->caps().backend != Backend::Metal || !d->caps().timestamps) GTEST_SKIP() << "Metal, with timestamps";
+    using Clock = std::chrono::steady_clock;
+    Buffer* rb = readback("failure.settling");
+    for (const bool fails : {false, true}) {
+        QueueGate gate(*d);
+        const SubmitSerial s = d->lastSubmitted() + 1;
+        if (fails) hook::failSubmission(*d, s);
+        gate.closeBeforePiece(s, 1, true);  // an empty commit first: the first piece's feedback is not withheld
+        CommandEncoder* enc = d->beginCommands();
+        ASSERT_EQ(enc->writeTimestamp(), 0u);  // ends piece 0
+        enc->copyBufferToBuffer(source, 0, rb, 0, kBytes);
+        ASSERT_EQ(d->submit(enc), s);
+        const Clock::time_point until = Clock::now() + std::chrono::milliseconds(1200);
+        while (metal_hooks::commitsReported(*d, s) < 1 && Clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const uint32_t reported = metal_hooks::commitsReported(*d, s);
+        const int held = metal_hooks::tableOutcome(*d, s);
+        const bool stillHeld = !d->completed(s);
+        gate.open();
+        EXPECT_EQ(reported, 1u) << "the first piece did not report while the last was held";
+        EXPECT_TRUE(stillHeld) << "the last piece ran before the gate opened";
+        EXPECT_EQ(held, fails ? 2 : 0) << "while its last piece was held (0 pending, 1 succeeded, 2 failed)";
+        d->settle(s);
+        const Clock::time_point later = Clock::now() + std::chrono::seconds(2);
+        while (metal_hooks::tableOutcome(*d, s) == 0 && Clock::now() < later)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        EXPECT_EQ(metal_hooks::tableOutcome(*d, s), fails ? 2 : 1) << "once every piece ran";
+    }
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
+// The second: an outcome, once known, is never forgotten while the device lives, so a table group left idle across
+// any number of submissions confirms its settling when bound again. A succeeded and a failed submission are still
+// known after 200 more. (Metal only.)
+TEST_F(Failures, ATableSettlingsOutcomeIsKeptForTheDevicesLife) {
+#ifdef __APPLE__
+    if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal";
+    Buffer* rb = readback("failure.kept");
+    const SubmitSerial ok = copy(rb, 0);
+    hook::failSubmission(*d, d->lastSubmitted() + 1);
+    const SubmitSerial bad = copy(rb, 1);
+    d->settle(bad);
+    EXPECT_NO_THROW(d->wait(ok));
+    for (int i = 0; i < 200; ++i) d->wait(copy(rb, 2));
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, ok), 1);
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, bad), 2);
+#else
+    GTEST_SKIP() << "Metal only";
+#endif
+}
+
 // A frame of several submissions (a render, then a copy on the copy queue when there is one) is Failed when any
 // failed, not only its last (FrameSlots::release over serials).
 TEST_F(Failures, AFrameOfSeveralSubmissionsFailsWhenAnyFailed) {
@@ -522,6 +581,16 @@ TEST_F(Failures, ARangeThatTimesOutFailsOnlyTheSerialsWithoutAnOutcome) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     ASSERT_EQ(metal_hooks::commitsReported(*d, a + 2), 2u) << "C's feedback was not in within 1 s of its commit";
     ASSERT_LT(std::chrono::steady_clock::now() - committed, std::chrono::seconds(2));
+    // What a table's settling is told meanwhile (detail::confirmTables): B, its completion event passed but its
+    // feedback missing, is pending, not succeeded (the event alone would settle a table a late error then fails); C,
+    // every feedback in, is succeeded already, before B's gap closes; A failed.
+    while (!d->completed(a + 2) && std::chrono::steady_clock::now() - committed < std::chrono::seconds(1))
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(d->completed(a + 1) && d->completed(a + 2)) << "the completion event had not passed B and C";
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, a + 1), 0) << "B: completed, feedback missing (0 pending)";
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, a + 2), 1) << "C: every feedback in (1 succeeded)";
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, a), 2) << "A: failed (2)";
+    ASSERT_LT(std::chrono::steady_clock::now() - committed, std::chrono::seconds(2)) << "B's gap may have closed";
 #endif
     EXPECT_TRUE(d->failedBetween(a - 1, a + 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u) << "only B is closed";

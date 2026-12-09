@@ -4,3 +4,4 @@
 # (tools/lib/run_examples.py: raw frames stay on the host).
 # Children add lines; K0 owns the job that walks this list.
 foundation_seams --size 640x360  # K9.b's fixture, small: its 1696 frames at 1080p are G4's by-hand run
+circle_area --size 640x360  # C6 M4: narration synthesized and locked by palladion-materializer run

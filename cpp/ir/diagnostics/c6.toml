@@ -78,6 +78,11 @@ severity = "error"
 summary = "The request combines conditioning inputs the model is known to reject (for example a last frame without a first frame, or frames with references)."
 fix = "Change the conditioning to a combination the model accepts, or pick a model that supports it."
 
+[CONDITIONING_CYCLE]
+severity = "error"
+summary = "A request's conditioning frame shows the clip it conditions, directly or through other requests, so its input would be its own output."
+fix = "Move the frame outside the clip's span (the frame before its start, or after its end), or break the ring."
+
 [MANIFEST_INVALID]
 severity = "error"
 summary = "The request manifest does not match palladion.requests/1 or what the named model accepts (a field, a type, a rendition)."
@@ -87,6 +92,11 @@ fix = "Fix the request at the path the message names; the manifest is written by
 severity = "error"
 summary = "A lock directory entry, import entry or header does not match palladion.lock/1 (or a configuration file is malformed)."
 fix = "Restore the file from git, or rewrite it through the materializer (approve, accept, import); never edit lock entries by hand."
+
+[LOCK_KIND_MISMATCH]
+severity = "error"
+summary = "The lock holds a valid entry of another kind at an id the scene declares (an image where the script now asks for a video, say): binding it would hand one kind's blob to the other."
+fix = "Remove the entry's file from the lock directory (assets/<id>.json) if the old asset is no longer wanted, or give the new request another id."
 
 [PROJECT_NOT_FOUND]
 severity = "error"

@@ -731,6 +731,102 @@ const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const Cli
   return *c.memo;
 }
 
+bool SceneEvaluator::Impl::needed(const Memo& m) const {
+  std::call_once(needed_once, [&] {
+    auto key = [](const Memo& x) { return std::tuple(x.track, x.clip, int(x.kind)); };
+    std::vector<Memo> stack;
+    auto add = [&](const Memo& x) {
+      if (needed_memos.insert(key(x)).second) stack.push_back(x);
+    };
+    // What the states of every instant select, by track_value's rule
+    // (ClipIndex::select): the running absolute clip's Start and Capture, else the
+    // held one's End; and each additive clip's Start and Capture while it runs, its
+    // End after it unless released. The selection changes only where a clip starts or
+    // ends (a released one's end included), so the three states of each such instant
+    // see every selection: between two of them it is that of the earlier one's S3.
+    for (std::uint32_t t = 0; t < tracks.size(); ++t) {
+      const TrackEval& tr = tracks[t];
+      auto runs = [&](std::uint32_t k) {
+        if (tracks[t].clips[k].starts_current) add({Memo::Kind::Start, t, k});
+        if (clip_graph && clip_graph->clip(t, k).captures()) add({Memo::Kind::Capture, t, k});
+      };
+      std::vector<std::int64_t> instants;
+      for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
+        const ClipEval& c = tr.clips[k];
+        instants.push_back(c.start);
+        instants.push_back(c.end);
+        if (c.absolute) continue;
+        if (c.end > c.start) runs(k);
+        if (!c.released) add({Memo::Kind::End, t, k});
+      }
+      std::sort(instants.begin(), instants.end());
+      instants.erase(std::unique(instants.begin(), instants.end()), instants.end());
+      for (std::int64_t at : instants)
+        for (int state = 0; state < 3; ++state) {
+          const Activation a = state == 2 ? Activation{} : Activation{at, nullptr, state == 0};
+          const ClipIndex::Selection sel =
+              tr.index.select(tr.clips, at, [&](std::uint32_t x) { return a.leaves_out(tr.clips[x]); });
+          if (sel.active >= 0)
+            runs(std::uint32_t(sel.active));
+          else if (sel.held >= 0)
+            add({Memo::Kind::End, t, std::uint32_t(sel.held)});
+        }
+    }
+    // And what computing those needs, transitively.
+    while (!stack.empty()) {
+      const Memo x = stack.back();
+      stack.pop_back();
+      const ClipEval& c = tracks[x.track].clips[x.clip];
+      if (clip_graph) {
+        const ClipGraph::Plan plan = clip_graph->plan(x);
+        for (const Memo& n : plan.needs) add(n);
+        if (plan.walk)
+          for (const Memo& n : plan.walk->needs) add(n);
+      } else if (x.kind == Memo::Kind::Start && c.pred >= 0) {
+        add({Memo::Kind::End, x.track, std::uint32_t(c.pred)});
+      } else if (x.kind == Memo::Kind::End && c.starts_current) {
+        add({Memo::Kind::Start, x.track, x.clip});
+      }
+    }
+  });
+  return needed_memos.count(std::tuple(m.track, m.clip, int(m.kind))) > 0;
+}
+
+std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m, ir::Diagnostics& diagnostics) const {
+  const Impl& e = *impl_;
+  if (m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size() || !e.needed(m)) return std::nullopt;
+  const TrackEval& tr = e.tracks[m.track];
+  const ClipEval& c = tr.clips[m.clip];
+  if (!e.unbaked.empty()) {  // a value that reaches a missing bake is NaN: refused, not given
+    const std::uint32_t node[1] = {tr.node};
+    if (!e.missing_bakes(node, diagnostics)) return std::nullopt;
+  }
+  const bool warp = c.kind == S::ClipContent::WarpClip;
+  ClipMemoValue out;
+  auto value = [&](const Vec4& v) { out.values.assign(v.begin(), v.begin() + tr.components); };
+  switch (m.kind) {
+    case Memo::Kind::Start:
+      value(e.start_of(tr, c));
+      return out;
+    case Memo::Kind::End:
+      if (warp)
+        out.geometry = e.warp_end(tr, c);
+      else
+        value(e.end_of(tr, c));
+      return out;
+    case Memo::Kind::Capture: {
+      const ClipMemo& memo = e.captures_of(tr, c);
+      out.values = memo.captured;
+      if (warp) {
+        out.geometry = memo.warp_start;
+        out.frame = memo.warp_frame;
+      }
+      return out;
+    }
+  }
+  return std::nullopt;
+}
+
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackEval& tr, const ClipEval& c) const {
   ensure(memo_of(tr, c, Memo::Kind::End));
   return c.memo->warp_end;

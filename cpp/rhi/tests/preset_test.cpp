@@ -26,7 +26,7 @@ Caps device(Backend b, bool tile) {
 
 TEST(Preset, BuiltinsCarryTheirSettingsAndTheRegistrysLines) {
     VariantRegistry r = tier1();
-    EXPECT_EQ(builtinPresetNames(), (std::vector<std::string>{"preview", "master-1080p", "master-4k"}));
+    EXPECT_EQ(builtinPresetNames(), (std::vector<std::string>{"preview", "master-1080p", "master-4k", "shared"}));
     auto p = builtinPreset("master-4k", r);
     ASSERT_TRUE(p);
     EXPECT_EQ(p->name, "master-4k");
@@ -44,6 +44,58 @@ TEST(Preset, BuiltinsCarryTheirSettingsAndTheRegistrysLines) {
     EXPECT_EQ(pv->settings->output_width, 1920u);
     EXPECT_EQ(pv->settings->expr_evaluator, schema::ExprEvaluator::Tape);
     EXPECT_FALSE(builtinPreset("master-8k", r));
+}
+
+TEST(Preset, UnderSharedEveryBackendResolvesTheSharedSourceVariant) {
+    VariantRegistry r = tier1();
+    ASSERT_TRUE(r.add({"tier0.raster", "metal_only", kBackendMetal}));
+    ASSERT_TRUE(r.add({"tier0.raster", "common", kBackendVulkan | kBackendMetal}));
+    auto p = builtinPreset("shared", r);
+    ASSERT_TRUE(p);
+    EXPECT_EQ(p->settings->output_width, 1920u);
+    for (const auto& line : p->preferences) EXPECT_EQ(line->variants.size(), 1u) << line->pass;
+    auto metal = resolvePreset(*p, r, device(Backend::Metal, true));
+    auto vk = resolvePreset(*p, r, device(Backend::Vulkan, false));
+    ASSERT_TRUE(metal && vk);
+    EXPECT_EQ(metal->variant("tier1.transparency"), "abuf_px_cs");  // not "tile", the Metal default
+    EXPECT_EQ(vk->variant("tier1.transparency"), "abuf_px_cs");
+    EXPECT_EQ(metal->variant("tier0.raster"), "common");
+    EXPECT_EQ(vk->variant("tier0.raster"), "common");
+    // A pass with no shared-source variant has no line: resolution fails rather than choosing a backend's own.
+    ASSERT_TRUE(r.add({"tier1.extra", "tile_only", kBackendMetal, kCapTileMemory}));
+    std::string error;
+    EXPECT_FALSE(resolvePreset(*builtinPreset("shared", r), r, device(Backend::Metal, true), &error));
+    EXPECT_NE(error.find("'tier1.extra'"), std::string::npos) << error;
+    EXPECT_NE(error.find("preset 'shared'"), std::string::npos) << error;
+    EXPECT_NE(error.find("registered for every backend"), std::string::npos) << error;
+}
+
+TEST(Preset, UnderSharedBothBackendsResolveOneVariantWhateverTheirCapabilities) {
+    // Two variants for every backend, the first needing a capability: one device has it and the other not. Both
+    // resolve the capability-free one (a list of both would let them diverge).
+    VariantRegistry r;
+    ASSERT_TRUE(r.add({"tier1.transparency", "fast", kBackendVulkan | kBackendMetal, kCapTileMemory}));
+    ASSERT_TRUE(r.add({"tier1.transparency", "plain", kBackendVulkan | kBackendMetal}));
+    auto p = builtinPreset("shared", r);
+    ASSERT_TRUE(p);
+    auto metal = resolvePreset(*p, r, device(Backend::Metal, true));
+    auto vk = resolvePreset(*p, r, device(Backend::Vulkan, false));
+    ASSERT_TRUE(metal && vk);
+    EXPECT_EQ(metal->variant("tier1.transparency"), "plain");
+    EXPECT_EQ(vk->variant("tier1.transparency"), "plain");
+    // A pass whose only variant for every backend needs a capability: resolved where the device has it, a failure
+    // naming the preset, the pass and the cause where it does not, never another variant.
+    ASSERT_TRUE(r.add({"tier1.extra", "tiled", kBackendVulkan | kBackendMetal, kCapTileMemory}));
+    ASSERT_TRUE(r.add({"tier1.extra", "metal_plain", kBackendMetal}));
+    p = builtinPreset("shared", r);
+    auto both = resolvePreset(*p, r, device(Backend::Metal, true));
+    ASSERT_TRUE(both);
+    EXPECT_EQ(both->variant("tier1.extra"), "tiled");
+    std::string error;
+    EXPECT_FALSE(resolvePreset(*p, r, device(Backend::Metal, false), &error));
+    EXPECT_NE(error.find("preset 'shared'"), std::string::npos) << error;
+    EXPECT_NE(error.find("'tier1.extra'"), std::string::npos) << error;
+    EXPECT_NE(error.find("needs a capability this device lacks"), std::string::npos) << error;
 }
 
 TEST(Preset, ResolutionTakesTheFirstSupportedVariant) {

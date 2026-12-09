@@ -1,19 +1,21 @@
-"""The order of root I2 through faked ports; SPEECH_REQUEST_DRIFT (C6-D11)."""
+"""The build loop of C6-D11 through a faked builder: the order, SPEECH_REQUEST_DRIFT, partial
+manifests, and the stops. ``test_run_engine.py`` runs the same through C1's runner and engine."""
 
 from __future__ import annotations
-
-import pytest
 
 from palladion_materializer.adapters.mock import MockAdapter
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.blobstore.remote import DirectoryRemote
-from palladion_materializer.codes import SPEECH_REQUEST_DRIFT, MaterializerError
+from palladion_materializer.codes import SPEECH_REQUEST_DRIFT
 from palladion_materializer.core import Materializer
+from palladion_materializer.engine import Build
 from palladion_materializer.formats import read_lock
 from palladion_materializer.orchestrate import run
 
 from fakes import FakeBuilder, FakeFrameSource
-from helpers import image, manifest, speech
+from helpers import image, speech
+
+MOCK = ("mock", "unrecoverable/speech")
 
 
 def _materializer(tmp_path):
@@ -22,33 +24,190 @@ def _materializer(tmp_path):
                         adapters=[MockAdapter(store, tmp_path / "mock")], frame_source=FakeFrameSource())
 
 
+def _calls(m):
+    """(kind, text or prompt) of each call in the mock's log, through the ledger's attempt."""
+    out = []
+    for c in m.adapters[MOCK].calls():
+        (row,) = m.ledger.find("client_request_id = ?", (c["client_request_id"],))
+        out.append((c["kind"], row.identity["spec"].get("text") or row.identity["spec"].get("prompt")))
+    return out
+
+
 def test_steps_run_in_order(tmp_path):
-    doc = manifest(speech(), image())
+    lock = tmp_path / "riemann.lock"
     with _materializer(tmp_path) as m:
-        log = run(FakeBuilder(doc, doc), m, tmp_path / "riemann.lock")
-        assert log.steps == ["1 build", "2 speech", "3 build", "7-8 conditioning and generation"]
-        assert [o.outcome for o in log.speech.outcomes] == ["locked"]
-        assert [o.outcome for o in log.generation.outcomes] == ["candidate"]
-        assert [c["kind"] for c in m.adapters[("mock", "unrecoverable/speech")].calls()] == ["speech", "image"]
-    assert list(read_lock(tmp_path / "riemann.lock").assets) == ["narr/intro"]
+        log = run(FakeBuilder(lambda bound: ([speech(), image()], True), lock), m, lock)
+        assert log.ok and log.stopped is None
+        assert [s["step"] for s in log.steps] == ["build", "speech", "build", "generation", "push", "done"]
+        assert [s["status"] for s in log.builds] == [4, 0]
+        assert [o["outcome"] for o in log.steps[1]["outcomes"]] == ["locked"]
+        assert [o["outcome"] for o in log.steps[3]["outcomes"]] == ["candidate"]
+        assert [k for k, _ in _calls(m)] == ["speech", "image"]
+    assert list(read_lock(lock).assets) == ["narr/intro"]
 
 
-def test_a_changed_speech_request_in_the_second_build_fails_naming_the_asset(tmp_path):
-    first = manifest(speech(), speech("narr/outro", text="That is all."), image())
-    second = manifest(speech(), speech("narr/outro", text="That is all, folks."), image())
+def test_the_run_ends_with_the_remote_holding_every_blob_the_lock_names(tmp_path):
+    lock = tmp_path / "riemann.lock"
     with _materializer(tmp_path) as m:
-        with pytest.raises(MaterializerError) as e:
-            run(FakeBuilder(first, second), m, tmp_path / "riemann.lock")
-        assert e.value.code == SPEECH_REQUEST_DRIFT and e.value.ids == ("narr/outro",)
-        assert "narr/outro" in str(e.value)
-        assert [c["kind"] for c in m.adapters[("mock", "unrecoverable/speech")].calls()] == ["speech", "speech"]  # no generation after drift
+        log = run(FakeBuilder(lambda bound: ([speech()], True), lock), m, lock)
+        entry = read_lock(lock).assets["narr/intro"]
+        named = sorted({entry["blob"], entry["speech"]["alignment_blob"]})
+        assert log.ok and log.steps[-2] == {"step": "push", "ids": named}
+        assert all(m.remote.has_blob(i) is not None for i in named)
+    store = BlobStore(tmp_path / "blobs")  # no remote: nothing to push, and the run still succeeds
+    with Materializer(home=tmp_path / "home", store=store, remote=None, adapters=[MockAdapter(store, tmp_path / "mock")]) as m:
+        log = run(FakeBuilder(lambda bound: ([speech()], True), lock), m, lock)
+        assert log.ok and [s["step"] for s in log.steps] == ["build", "done"]
 
 
-def test_the_second_build_waits_until_every_speech_request_is_bound(tmp_path, monkeypatch):
-    doc = manifest(speech(), image())
-    builder = FakeBuilder(doc, doc)
+def test_a_lock_that_cannot_be_read_for_the_push_stops_the_run(tmp_path, monkeypatch):
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        def unreadable(lock_dir):
+            raise PermissionError(13, "Permission denied", str(lock_dir))
+        monkeypatch.setattr(m, "lock_push", unreadable)
+        log = run(FakeBuilder(lambda bound: ([speech()], True), lock), m, lock)
+        assert not log.ok and log.steps[-1]["step"] == "stop" and "Permission denied" in log.stopped
+
+
+def test_an_utterance_that_changes_once_bound_is_drift_and_nothing_is_spent_on_it(tmp_path):
+    lock = tmp_path / "riemann.lock"
+
+    def script(bound):
+        text = "That is all, folks." if bound("narr/outro") else "That is all."
+        return [speech(), speech("narr/outro", text=text), image()], True
+
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(script, lock), m, lock)
+        assert not log.ok and log.code == SPEECH_REQUEST_DRIFT and log.ids == ["narr/outro"]
+        assert "narr/outro" in log.stopped
+        assert _calls(m) == [("speech", "Here is x, squared."), ("speech", "That is all.")]  # none for the new text
+
+
+def test_an_utterance_added_after_a_build_reached_run_is_drift(tmp_path):
+    lock = tmp_path / "riemann.lock"
+
+    def script(bound):
+        return [speech()] + ([speech("narr/more", text="And more.")] if bound("narr/intro") else []), True
+
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(script, lock), m, lock)
+        assert log.code == SPEECH_REQUEST_DRIFT and log.ids == ["narr/more"]
+        assert [t for _, t in _calls(m)] == ["Here is x, squared."]
+
+
+def test_lengths_read_at_module_level_at_two_places_take_three_builds(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    a, b = speech("narr/a", text="First."), speech("narr/b", text="Second.")
+
+    def script(bound):  # stops at the first length it cannot read, with what it declared so far
+        if not bound("narr/a"):
+            return [a], False
+        if not bound("narr/b"):
+            return [a, b], False
+        return [a, b], True
+
+    builder = FakeBuilder(script, lock)
+    with _materializer(tmp_path) as m:
+        log = run(builder, m, lock)
+        assert log.ok and builder.builds == 3
+        assert [(s["status"], s["complete"]) for s in log.builds] == [(4, False), (4, False), (0, True)]
+        assert [t for _, t in _calls(m)] == ["First.", "Second."]
+
+
+def test_a_scene_made_and_not_run_is_reported_with_its_cost_not_refused(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    other, own = speech("narr/other", text="Never played."), speech("narr/own", text="Played.")
+
+    def script(bound):  # makes two scenes, reads the length of its own before run, then runs one
+        if not bound("narr/own"):
+            return [other, own], False  # the exit hook's manifest covers every scene made
+        return [own], True
+
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(script, lock), m, lock)
+        assert log.ok
+        assert [(u["id"], u["paid_this_run"]) for u in log.unused] == [("narr/other", True)]
+        assert log.unused[0]["cost"]["unit"] and log.unused[0]["attempt"].startswith("pldn-")
+        assert any("narr/other" in line and "did not run" in line for line in log.lines())
+        assert len(_calls(m)) == 2
+
+
+def test_a_build_that_still_reports_what_this_run_bound_stops_and_a_rerun_makes_no_call(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    blind = lambda bound: ([speech()], True)  # noqa: E731
+
+    class Blind(FakeBuilder):  # reads another blob store: never sees the entry as bound
+        def build(self):
+            b = super().build()
+            return Build(4, b.manifest, {**b.report, "unbound": ["narr/intro"]})
+
+    with _materializer(tmp_path) as m:
+        log = run(Blind(blind, lock), m, lock)
+        assert not log.ok and log.ids == ["narr/intro"] and len(log.builds) == 2
+        log = run(Blind(blind, lock), m, lock)
+        assert not log.ok and log.ids == ["narr/intro"]
+        assert len(_calls(m)) == 1
+
+
+def test_any_other_failing_status_stops_with_nothing_spent(tmp_path):
+    lock = tmp_path / "riemann.lock"
+
+    class Failing:
+        def build(self):
+            return Build(1, None, {"job_error": "x"}, output="Traceback ...")
+
+    with _materializer(tmp_path) as m:
+        log = run(Failing(), m, lock)
+        assert not log.ok and "status 1" in log.stopped and _calls(m) == []
+        assert log.builds[0]["output"] == "Traceback ..."
+
+
+def test_speech_that_is_not_bound_after_its_step_stops_before_the_next_build(tmp_path, monkeypatch):
+    lock = tmp_path / "riemann.lock"
+    builder = FakeBuilder(lambda bound: ([speech(), image()], True), lock)
     with _materializer(tmp_path) as m:
         monkeypatch.setenv("PALLADION_MOCK_FAULTS", "drop_reply")
-        log = run(builder, m, tmp_path / "riemann.lock")
-    assert builder.builds == 1 and log.steps == ["1 build", "2 speech"] and log.generation is None
-    assert [(o.asset, o.code) for o in log.stopped] == [("narr/intro", "UNKNOWN_PENDING_RECONCILE")]
+        log = run(builder, m, lock)
+    assert builder.builds == 1 and not log.ok
+    assert [(o.asset, o.code) for o in log.outcomes] == [("narr/intro", "UNKNOWN_PENDING_RECONCILE")]
+
+
+def test_a_partial_build_that_replaces_what_stopped_the_last_one_stops_before_spending_again(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    n = [0]
+
+    def script(bound):  # a fresh id on every run, its length read at module level: never complete
+        n[0] += 1
+        return [speech(f"narr/take{n[0]}", text=f"Take {n[0]}.")], False
+
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(script, lock), m, lock)
+        assert not log.ok and log.ids == ["narr/take1"] and len(log.builds) == 2
+        assert len(_calls(m)) == 1
+
+
+def test_a_build_that_exits_0_without_a_package_of_its_own_stops(tmp_path):
+    class NoRun:  # a script that never reaches palladion.run: status 0, no report, no package
+        def build(self):
+            return Build(0, None, {})
+
+    with _materializer(tmp_path) as m:
+        log = run(NoRun(), m, tmp_path / "riemann.lock")
+        assert not log.ok and "palladion.run" in log.stopped
+
+
+def test_a_second_run_on_the_same_output_directory_is_refused(tmp_path):
+    import fcntl
+    import subprocess
+    import sys
+
+    (tmp_path / "scene.py").write_text("")
+    out = tmp_path / "out"
+    out.mkdir()
+    with open(out / ".materialize.lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        p = subprocess.run([sys.executable, "-m", "palladion_materializer.cli", "--home", str(tmp_path / "home"),
+                            "--remote", "none", "run", str(tmp_path / "scene.py"), "--out", str(out)],
+                           capture_output=True, text=True)
+    assert p.returncode == 2 and "another palladion-materializer run" in p.stderr

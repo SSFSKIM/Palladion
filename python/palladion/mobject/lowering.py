@@ -191,20 +191,14 @@ def _placement_changes(v, node, r_of) -> list[Change]:
                                       "its owners' coordinates is not available yet; animate the owner, or set the "
                                       "ends before the timeline")
         return _ends_changes(v, node, r_of)
-    if member:  # an owner's, attached or still to be introduced
-        chain = _chain(node)
-        if any(getattr(n, _owner_attr(), None) is None for n in chain):
-            raise NotImplementedError(f"`.animate` moves {v._real!r}, whose node is drawn inside another's "
-                                      f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
-                                      "coordinates through its transform is not available yet; animate the owner, "
-                                      "or move the part before the timeline")
+    if member:  # an owner's, attached or still to be introduced (`member_frame` checks the owners)
         # A layout item stays a move only. A turn or scale of one would follow from the
         # same frame reading as a member's (the slot is a translation before the node's
         # local transform, read at the clip's start); it is left out here, untested, not
         # because the engine lacks it.
         if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
             return _item_move(v, node, r_of)
-        return _member_changes(v, node, chain, r_of)
+        return _member_changes(v, node, r_of)
     return _node_changes(v, node, *_composed(v), r_of)
 
 
@@ -226,7 +220,7 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
             out.append(Change(node, "scale", _scale_lines(d, r_of), stretches=stretch, chain=chain,
                               deepens=not stretch and _differs(d[0], d[2])))
         return out
-    _unturned(node, v, angle_ok=True)
+    _unturned_by_itself(node, "`.animate`", v._real)
     A2 = A[:2, :2]
     kz = float(A[2, 2])
     M = np.identity(2) - A2
@@ -246,45 +240,19 @@ def _node_changes(v, node, A, b, theta, centre, k, r_of, local_point=None) -> li
     return out
 
 
-def _member_changes(v, node, chain, r_of) -> list[Change]:
-    """A member drawn inside owners' nodes. Its node is drawn in a frame `y -> W y + t`:
-    the parent's world, with whatever the engine places before the node's own transform
-    (a glyph's origin), so `t` is read as the node's world translation less `W` times its
-    own, both at the clip's start. There the scene map is `y -> W^-1 A W y + W^-1((A - I)
-    t + b)`, the same map with `b` taken in when `A` commutes with `W`: always for a
-    uniform scale, for a turn when the chain is turned only about OUT and scaled evenly
-    in its plane, for an uneven stretch when the chain is not turned. Bases are checked
-    here; a clip that breaks it is the compile's to refuse. An owner that moves during
-    the clip carries the member's change with it."""
+def _member_changes(v, node, r_of) -> list[Change]:
+    """A member drawn inside owners' nodes, in the frame `y -> W y + t` it is drawn in
+    (`member_frame`, read at the clip's start). There the scene map is
+    `y -> W^-1 A W y + W^-1((A - I) t + b)`, the same map with `b` taken in when `A`
+    commutes with `W`: always for a uniform scale, for a turn when the chain is turned
+    only about OUT and scaled evenly in its plane, for an uneven stretch when the chain
+    is not turned. Bases are checked by `member_frame`; a clip that breaks it is the
+    compile's to refuse. An owner that moves during the clip carries the member's change
+    with it."""
     A, b, theta, centre, k = _composed(v)
-    if centre is not None:
-        for n in chain:
-            if not _plane_turn_only(n):
-                raise NotImplementedError(
-                    f"`.animate` turns {v._real!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
-                    "unevenly or turned out of the plane: through its transform the turn is a shear, which the "
-                    "member's node cannot hold; animate the owner, or turn the member before the timeline")
-    elif _differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]):
-        for n in chain:
-            if not _not_turned(n):
-                raise NotImplementedError(
-                    f"`.animate` stretches {v._real!r} unevenly, drawn inside {getattr(n, _owner_attr())!r}, which is "
-                    "turned: along the scene's axes the stretch is a shear in its coordinates, which the member's "
-                    "node cannot hold; animate the owner, or stretch the member before the timeline")
-    _uncollapsed(v, chain)
-    _on_plane(v, node, A, b)
-    captured = v._vs.captured
-    W = _world_linear(node.parent, captured)
-    t = None
-
-    def frame_t():
-        nonlocal t
-        if t is None:
-            world = [node.read_world(12 + i, captured=captured) for i in range(3)]
-            own = [node.read("translation", i, captured=captured) for i in range(3)]
-            t = [add(world[i], -_dot([W[j][i] for j in range(3)], own)) for i in range(3)]
-        return t
-
+    stretches = centre is None and (_differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]))
+    W, frame_t = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None,
+                              stretches=stretches, depth=(A, b))
     v_ = list(b)
     if any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3)):
         tf = frame_t()
@@ -298,7 +266,76 @@ def _member_changes(v, node, chain, r_of) -> list[Change]:
                          local_point=lambda p: _solve(W, [add(p[i], -frame_t()[i]) for i in range(3)]))
 
 
-def _on_plane(v, node, A, b) -> None:
+def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, sizes: bool = False,
+                 stretches: bool = False, depth=None):
+    """The coordinates `node` is drawn in, where a map of the scene is written on the
+    node's own transform (`.animate`'s lowering, and any animation that writes such a map
+    on a member): None at the scene's root; else `(W, t)`, `W` the linear part of its
+    parent's world transform (its columns) and `t()` its world translation less `W` times
+    its own, what the engine places before the node's own transform (a glyph's origin)
+    included, read once; both read at the clip's start where `captured`.
+
+    Validated for the map: `turns` about the scene's OUT, `sizes` (a scale), `stretches`
+    (unevenly along the scene's axes), and `depth=(A, b)` the map `x -> A x + b`, for a
+    node drawn flat on an in-world card. Refused, naming `what` (the animation) and
+    `subject`: a node inside another that no owner stands for; a layout item turned or
+    sized; a turn under an owner stretched unevenly or turned out of the plane, a stretch
+    under a turned one (a shear in its coordinates); an owner collapsed by its base; a
+    depth off the card's plane; a turn of a node whose own `rotation` is turned (its
+    `angle` is then not about the scene's OUT). The bases are read; what a clip does
+    before or beside the map is the compile's to refuse."""
+    from .membership import _is_root
+
+    if node.parent is None or _is_root(node.parent):
+        if turns:
+            _unturned_by_itself(node, what, subject)
+        return None
+    chain = _chain(node)
+    if any(getattr(n, _owner_attr(), None) is None for n in chain):
+        raise NotImplementedError(f"{what} moves {subject!r}, whose node is drawn inside another's "
+                                  f"({node.parent.type_name}), which no owner stands for: a move in the scene's "
+                                  "coordinates through its transform is not available yet; animate the owner, or move "
+                                  "the part before the timeline")
+    if isinstance(getattr(node.parent, _owner_attr(), None), _layout_owner()):
+        if turns or sizes or stretches:
+            raise NotImplementedError(f"{what} turns or sizes {subject!r}, an item of a layout container: only a "
+                                      "move is available, as a turn or scale about the item's own centre needs its "
+                                      "slot, which the layout places at build; turn or size it before the timeline, "
+                                      "or animate the container")
+    elif turns:
+        for n in chain:
+            if not _plane_turn_only(n):
+                raise NotImplementedError(
+                    f"{what} turns {subject!r}, drawn inside {getattr(n, _owner_attr())!r}, which is stretched "
+                    "unevenly or turned out of the plane: through its transform the turn is a shear, which the "
+                    "member's node cannot hold; animate the owner, or turn the member before the timeline")
+    elif stretches:
+        for n in chain:
+            if not _not_turned(n):
+                raise NotImplementedError(
+                    f"{what} stretches {subject!r} unevenly, drawn inside {getattr(n, _owner_attr())!r}, which is "
+                    "turned: along the scene's axes the stretch is a shear in its coordinates, which the member's "
+                    "node cannot hold; animate the owner, or stretch the member before the timeline")
+    _uncollapsed(what, subject, chain)
+    if depth is not None:
+        _on_plane(what, subject, node, *depth)
+    if turns:
+        _unturned_by_itself(node, what, subject)
+    W = _world_linear(node.parent, captured)
+    t = None
+
+    def frame_t():
+        nonlocal t
+        if t is None:
+            world = [node.read_world(12 + i, captured=captured) for i in range(3)]
+            own = [node.read("translation", i, captured=captured) for i in range(3)]
+            t = [add(world[i], -_dot([W[j][i] for j in range(3)], own)) for i in range(3)]
+        return t
+
+    return W, frame_t
+
+
+def _on_plane(what, subject, node, A, b) -> None:
     """A member drawn flat on an in-world card (`embed`) is drawn by the x and y of its
     node alone: refused where the map moves it off the card's plane, a depth the plane
     would not draw, as a base edit's depth is (`embed.refuse_off_plane`). The plane is the
@@ -312,7 +349,7 @@ def _on_plane(v, node, A, b) -> None:
     where = f"{card.type_name} {card.key or ''}".rstrip()
 
     def refuse(why):
-        raise NotImplementedError(f"`.animate` moves {v._real!r}, drawn on the in-world plane of {where}, {why}: a "
+        raise NotImplementedError(f"{what} moves {subject!r}, drawn on the in-world plane of {where}, {why}: a "
                                   "plane draws what it holds flat (each node by its x and y), so that depth would not "
                                   "be drawn; move, scale and turn it along the plane by vectors and about points "
                                   "given as numbers, or animate the card")
@@ -401,7 +438,7 @@ def _ends_changes(v, node, r_of) -> list[Change]:
     scale of 0) give the identity, not a division by zero."""
     from palladion import expr as X
 
-    _unturned(node, v, angle_ok=True)
+    _unturned_by_itself(node, "`.animate`", v._real)
     _, a0, b0, a1, b1, _ = v._ops[0]
     chain = v._vs.builder
     dx, dy = add(b0[0], -a0[0]), add(b0[1], -a0[1])
@@ -469,32 +506,19 @@ def _item_move(v, node, r_of) -> list[Change]:
     the move's start (read there: the base, and any clip before). A container that
     turns or scales during the move carries the move with it, as it does the item."""
     A, b, theta, centre, _ = _composed(v)
-    if centre is not None or any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j]))
-                                 for i in range(3) for j in range(3)):
-        raise NotImplementedError(f"`.animate` turns or sizes {v._real!r}, an item of a layout container: only a "
-                                  "move is available, as a turn or scale about the item's own centre needs its slot, "
-                                  "which the layout places at build; turn or size it before the timeline, or animate "
-                                  "the container")
-    _uncollapsed(v, _chain(node))
-    _on_plane(v, node, A, b)
-    local = _into(node.parent, b, v._vs.captured)
+    sizes = any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3))
+    W, _ = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None, sizes=sizes,
+                        depth=(A, b))
+    local = _solve(W, b)
     return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 
 
-def _uncollapsed(v, chain) -> None:
+def _uncollapsed(what, subject, chain) -> None:
     for n in chain:
         if any(not is_expr(c) and c == 0 for c in (fold(x) for x in n.base("scale"))):
-            raise NotImplementedError(f"`.animate` moves {v._real!r} inside {getattr(n, _owner_attr())!r}, which is "
+            raise NotImplementedError(f"{what} moves {subject!r} inside {getattr(n, _owner_attr())!r}, which is "
                                       "collapsed (a scale of 0): a move has no measure in its coordinates; move it "
                                       "once the container has its size, or move the container")
-
-
-def _into(parent, b, captured: bool) -> list:
-    """The scene vector `b` in `parent`'s coordinates: W^-1 b, W the linear part of its
-    world transform (read, column-major)."""
-    if not any(_nonzero(x) for x in b):
-        return [0.0, 0.0, 0.0]
-    return _solve(_world_linear(parent, captured), b)
 
 
 def _world_linear(node, captured: bool) -> list:
@@ -521,7 +545,9 @@ def _dot(p, q):
 def _solve(W, b) -> list:
     """W^-1 b, W given by its columns, by the rows of the adjugate (W's column cross
     products) over the determinant. A W a clip has collapsed when it is read has no
-    inverse: the result is then none, not a non-finite one."""
+    inverse: an edit under a collapse the compile can prove is refused, naming the clip
+    (`AnimationBuilder._collapsed_owners`); one it cannot (a scale read from an
+    expression, a clip it does not order) gives none here, not a non-finite one."""
     if not any(_nonzero(x) for x in b):
         return [0.0, 0.0, 0.0]
 
@@ -537,16 +563,26 @@ def _solve(W, b) -> list:
     return [X.where(singular, 0.0, _dot(r, b) / safe) for r in rows]
 
 
-def _unturned(node, v, angle_ok: bool = False) -> None:
+def _unturned(node, v) -> None:
     """A stretch along the axes is a node's scale only where the node is not turned: its
     base must not be (a turn by a clip is the compile's to refuse)."""
     a = fold(node.base("angle"))
     q = [fold(c) for c in node.base("rotation")]
-    turned = not angle_ok and (not isinstance(a, float) or abs(a) > _TOL)
+    turned = not isinstance(a, float) or abs(a) > _TOL
     if turned or any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
         raise NotImplementedError(f"`.animate` stretches {v._real!r}, whose node is turned: in the scene's "
                                   "coordinates that is a shear, which a node's transform cannot hold: stretch it "
                                   "before it is turned, or write the shear as a warp (ApplyMatrix, V5)")
+
+
+def _unturned_by_itself(node, what, subject) -> None:
+    """A turn about the scene's OUT is a turn of the node's `angle` only where its own
+    `rotation` (its base; a clip's is the compile's to refuse) is not turned."""
+    q = [fold(c) for c in node.base("rotation")]
+    if any(not isinstance(c, float) or abs(c) > _TOL for c in q[:3]):
+        raise NotImplementedError(f"{what} turns {subject!r} about the scene's OUT, whose node is turned by its own "
+                                  "`rotation`: its `angle` turns it about its own axis, not the scene's, and a turn "
+                                  "about the scene's axis is not available for it yet")
 
 
 def _untilted(node, v) -> None:
