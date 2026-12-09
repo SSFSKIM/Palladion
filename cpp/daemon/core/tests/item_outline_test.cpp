@@ -122,21 +122,16 @@ TEST(ItemOutline, ARuleGivesAnOutline) {
   // that emits a shape in its own frame.
 }
 
-TEST(ItemOutline, AGlyphAssemblyGivesAnOutlinePerPart) {
-  // A delimiter taller than its largest variant is assembled from parts: each is an item of
-  // the delimiter's token (bytes [5, 6), the "(" after \left), and a repeated extender
-  // shares one outline.
+TEST(ItemOutline, AGlyphAssemblyGivesOneOutline) {
+  // A delimiter taller than its largest variant is assembled from parts, and since Y6's
+  // K3.f the assembly is one item of the delimiter's token (bytes [5, 6), the "(" after
+  // \left), its outline holding every part's contours, with no glyph id.
   const Batch batch({math("\\left( \\begin{matrix} a \\\\ b \\\\ c \\\\ d \\\\ e \\\\ f \\\\ g \\\\ h \\end{matrix} \\right)")});
   const auto parts = at(batch.content(0), 5, 6);
-  ASSERT_GE(parts.size(), 3u);
-  std::vector<Bytes> seen;
-  for (const PldTsItem* p : parts) {
-    const Bytes b = item_outline(*batch.r, *p);
-    expect_outline(b);
-    seen.push_back(b);
-  }
-  EXPECT_NE(seen.front(), seen[1]) << "an end piece and an extender";
-  EXPECT_EQ(seen[1], seen[2]) << "the extender, repeated";
+  ASSERT_EQ(parts.size(), 1u);
+  EXPECT_EQ(parts[0]->flags & PLD_TS_ITEM_RULE, 0u);
+  EXPECT_EQ(batch.r->outlines[parts[0]->outline].glyph, PLD_TS_NONE) << "an assembly, not a variant glyph";
+  expect_outline(item_outline(*batch.r, *parts[0]));
 }
 
 TEST(ItemOutline, AnItemNamingNoOutlineIsRefused) {
