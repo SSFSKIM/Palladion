@@ -432,6 +432,9 @@ class SingleStringMathTex(Typeset):
                 self.set_style(**vmobject.get_style(), family=family)
             return self
         self._declare()
+        declare = getattr(vmobject, "_declare", None)
+        if declare is not None:  # matched member by member: the source's glyphs are its members too
+            declare()
         return super().match_style(vmobject, family)
 
     # Operations on the members' order see the logical members (the kernel's own

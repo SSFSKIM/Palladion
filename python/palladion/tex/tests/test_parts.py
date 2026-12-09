@@ -733,3 +733,37 @@ def test_a_member_at_the_back_of_an_equation_is_drawn_beneath_its_glyphs(fake) -
     assert np.allclose([rect.get_critical_point(d) for d in (LEFT, RIGHT, DOWN, UP)], box)
     drawn_in = list(eq.node.children)  # an owner's members are its node's children, in draw order
     assert drawn_in.index(rect.node) < min(drawn_in.index(g.node) for g in eq.declare_glyphs())
+
+
+def test_a_background_of_a_member_of_an_equation_is_placed_once(fake) -> None:
+    # The equation converts what enters through its members; the kernel does not again.
+    from palladion.geometry import Square
+
+    eq = MathTex("a", "b")
+    sq = Square().shift(4 * RIGHT)
+    eq.add(sq)
+    eq.shift(2 * RIGHT)
+    centre, width = sq.get_center(), sq.width
+    sq.add_background_rectangle()
+    rect = sq.background_rectangle
+    assert np.allclose(rect.get_center(), centre) and rect.width == pytest.approx(width)
+
+
+def test_matching_the_style_of_an_equation_member_by_member_sees_its_glyphs(fake) -> None:
+    from palladion.geometry import Square
+
+    src = MathTex("a", "b")
+    src.add(Square(color=RED, fill_opacity=1))
+    dst = MathTex("x", "y", "z")
+    dst.match_style(src)
+    assert [g.get_fill_color() for g in dst.declare_glyphs()] == [Color(WHITE), Color(WHITE), Color(RED)]
+
+
+def test_a_background_of_an_equation_turned_off_a_quarter_turn_is_refused(fake) -> None:
+    for declared in (False, True):
+        eq = MathTex("/").rotate(PI / 4, about_point=ORIGIN)
+        if declared:
+            eq.declare_glyphs()
+        with pytest.raises(NotImplementedError, match="not by a quarter turn"):
+            eq.add_background_rectangle()
+        assert not hasattr(eq, "background_rectangle")

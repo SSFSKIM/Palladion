@@ -679,7 +679,7 @@ class Placement:
         from palladion.geometry import BackgroundRectangle
 
         from .frame import add
-        from .membership import scene_affine
+        from .membership import owner_of, scene_affine
         from .values import split_constant
 
         def less(v, w):
@@ -693,7 +693,10 @@ class Placement:
 
         rect = BackgroundRectangle(self, color=color, fill_opacity=opacity, **kwargs)
         self.add_to_back(rect)
-        if getattr(self, "KEEPS_MEMBERS_PLACED", False):  # it converts what enters it (#62's hook)
+        o = owner_of(rect)
+        while o is not None and not getattr(o, "KEEPS_MEMBERS_PLACED", False):
+            o = owner_of(o)
+        if o is not None:  # an owner that converts what enters it, through any member (#62's hook), placed it
             self.background_rectangle = rect
             return self
         try:
