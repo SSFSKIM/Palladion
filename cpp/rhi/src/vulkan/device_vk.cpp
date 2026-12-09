@@ -724,6 +724,7 @@ public:
         return x->mapped;
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
+        std::fill(out.begin(), out.end(), 0);  // until read (rhi.h)
         if (!caps_.timestamps) return false;
         if (!completed(s)) {
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);

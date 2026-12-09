@@ -454,7 +454,8 @@ std::unique_ptr<Device> createMetalDevice(const DeviceOptions&);
 class TimestampHistory {
 public:
     static constexpr size_t kKeep = 256;
-    void add(SubmitSerial, std::vector<uint64_t> ns);
+    // Returns the serial whose timestamps it drops to make room (0 when none).
+    SubmitSerial add(SubmitSerial, std::vector<uint64_t> ns);
     bool read(SubmitSerial, std::span<uint64_t> out) const;
 
 private:

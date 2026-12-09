@@ -608,7 +608,7 @@ public:
         std::vector<std::string> gpuErrors;      // not yet passed to `errors`
         // A submission that wrote timestamps commits a piece per timestamp plus the last (submit): each piece's GPU
         // start and end, by its commit feedback (0 until it arrives, and for a piece the GPU did not time), for
-        // readTimestamps' bracket check. Those of the last TimestampHistory::kKeep such submissions.
+        // readTimestamps' bracket check. From submit until its timestamps leave `timestamps` (collect).
         struct Pieces {
             std::vector<std::pair<double, double>> times;
             uint32_t reported = 0;
@@ -758,6 +758,7 @@ public:
     }
     bool readTimestamps(SubmitSerial s, std::span<uint64_t> out) override {
         Pool pool;
+        std::fill(out.begin(), out.end(), 0);  // until read: a refused or unread entry reads 0 (rhi.h)
         if (!caps_.timestamps) return false;
         if (!completed(s)) {
             errors.report("readTimestamps: submission %llu has not completed", (unsigned long long)s);
@@ -770,7 +771,9 @@ public:
             return false;
         }
         if (out.empty()) return true;
-        // The bracket check (rhi.h, writeTimestamp): the pieces' GPU times, once every piece's feedback is in.
+        // The bracket check (rhi.h, writeTimestamp): the pieces' GPU times, once every piece's feedback is in. They
+        // are kept as long as the timestamps are, so they are missing only when a feedback never arrived, which
+        // drainFeedback has reported.
         drainFeedback(s);
         std::vector<std::pair<double, double>> times;
         {
@@ -786,17 +789,12 @@ public:
                           (unsigned long long)s);
             return false;
         }
+        // A refused timestamp is not an error of the device or the caller (rhi.h): it reads 0, and is not counted.
         const std::vector<bool> broken = brokenBrackets(times);
-        size_t refused = 0;
+        bool all = true;
         for (size_t i = 0; i < out.size(); ++i)
-            if (broken[i]) out[i] = 0, ++refused;
-        if (refused) {
-            errors.report("readTimestamps: submission %llu: %zu of its timestamps refused: the work after them started "
-                          "on the GPU before the work before them ended (a queued wait timed out)",
-                          (unsigned long long)s, refused);
-            return false;
-        }
-        return true;
+            if (broken[i]) out[i] = 0, all = false;
+        return all;
     }
     // Timestamp i ends piece i (submit): its bracket held unless a piece after it started on the GPU before a piece up
     // to it ended. Pieces with no GPU time are passed over; a start equal to the end before it is in order.
@@ -1561,7 +1559,6 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     if (commits > 1) {
         std::lock_guard lock(feedback->mutex);
         feedback->pieces[serial].times.assign(commits, {0.0, 0.0});
-        while (feedback->pieces.size() > TimestampHistory::kKeep) feedback->pieces.erase(feedback->pieces.begin());
     }
     uint32_t piece = 0;
     auto commit = [&] {
@@ -1679,11 +1676,16 @@ void MtlDev::collect() {
                 tsHeaps[h].live -= uint32_t(n);
                 i += n;
             }
+            SubmitSerial unread = p.serial;  // whose piece times go with its timestamps
             if (missing)
                 errors.report("readTimestamps: %zu of the %zu timestamps of submission %llu were not written", missing,
                               ns.size(), (unsigned long long)p.serial);
             else
-                timestamps.add(p.serial, std::move(ns));
+                unread = timestamps.add(p.serial, std::move(ns));
+            if (unread) {
+                std::lock_guard lock(feedback->mutex);
+                feedback->pieces.erase(unread);
+            }
         }
         freeAllocators.push_back(p.allocator);
         if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
@@ -2122,7 +2124,10 @@ void waitOnQueue(Device& d, id<MTLSharedEvent> event, uint64_t value) {
 
 void failArgumentTables(Device& d, uint32_t n) { static_cast<detail::MtlDev&>(d).failTables = n; }
 
-size_t spareCommandBuffers(Device& d) { return static_cast<detail::MtlDev&>(d).freeCommandBuffers.size(); }
+size_t commandBuffersHeld(Device& d) {
+    auto& m = static_cast<detail::MtlDev&>(d);
+    return m.freeCommandBuffers.size() + (m.open ? 1 + m.open->ended.size() : 0);
+}
 
 std::vector<std::pair<double, double>> pieceTimes(Device& d, SubmitSerial s) {
     auto& m = static_cast<detail::MtlDev&>(d);

@@ -743,9 +743,12 @@ public:
     virtual const void* mapRead(Buffer*) = 0;
     // The timestamps the submission's encoder wrote, in nanoseconds on one GPU clock, indexed as writeTimestamp
     // returned them. Only after completed(serial): otherwise false and an error. A submission's timestamps stay
-    // readable until 256 later submissions have completed. On Metal a timestamp whose bracket a queued wait's
-    // time-out broke (writeTimestamp) reads 0, and the read returns false with an error; the others read their
-    // values.
+    // readable until 256 later submissions have completed. 0 is never a timestamp: an entry not read reads 0. True
+    // when every entry was read. False otherwise, in two cases: with an error counted (not completed, no timestamps,
+    // expired, a backend fault), every entry reads 0; with none, the submission's timestamps were read but some were
+    // refused (on Metal, those whose bracket a queued wait's time-out broke: writeTimestamp), and those read 0 while
+    // every other entry holds its good figure. A refused timestamp is neither the caller's error nor the device's,
+    // so errorCount does not move: a pass that ran past the time-out rendered right, and only its timing is lost.
     virtual bool readTimestamps(SubmitSerial, std::span<uint64_t> outNanoseconds) = 0;
 
     // Validation, device and interface-rule errors seen so far. A conformance run requires 0.

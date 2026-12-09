@@ -1188,13 +1188,15 @@ bool checkEntryBindings(Errors& err, const char* pipeline, const ShaderEntryPoin
     return true;
 }
 
-void TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
+SubmitSerial TimestampHistory::add(SubmitSerial s, std::vector<uint64_t> ns) {
     if (ring_.size() < kKeep) {
         ring_.emplace_back(s, std::move(ns));
-        return;
+        return 0;
     }
+    const SubmitSerial dropped = ring_[next_].first;
     ring_[next_] = {s, std::move(ns)};
     next_ = (next_ + 1) % kKeep;
+    return dropped;
 }
 
 bool TimestampHistory::read(SubmitSerial s, std::span<uint64_t> out) const {

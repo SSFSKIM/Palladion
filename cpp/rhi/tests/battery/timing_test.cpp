@@ -346,7 +346,8 @@ TEST_F(Timing, TimestampEntriesAreReusedWithOthersInFlight) {
 // Timestamp after timestamp at the cap, each submission waited for: past the 4026 command buffers alive at which a
 // validated queue timed out on the mini (rhi.h at writeTimestamp), every timestamp is written and read, in order,
 // without an error. On Metal each one commits a command buffer of its own, and the device reuses them: the ones it
-// holds never pass the cap's own (an encoder's cap + 1 and an upload's).
+// holds never pass the cap's own (an encoder's cap + 1 and an upload's). That is checked before each submission and
+// stops the case, so a device that stopped reusing them fails far below the count that hung.
 TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     const uint32_t cap = dev().caps().maxTimestampsPerSubmission;
     ASSERT_GT(cap, 0u);
@@ -354,17 +355,20 @@ TEST_F(Timing, TimestampsAtTheCapPastTheCountThatHungComplete) {
     const uint32_t submissions = (kAtLeast + cap - 1) / cap;
     std::vector<uint64_t> ts(cap);
     for (uint32_t k = 0; k < submissions; ++k) {
+#ifdef __APPLE__
+        if (dev().caps().backend == Backend::Metal)
+            ASSERT_LE(metal_hooks::commandBuffersHeld(dev()), size_t(cap) + 2) << "before submission " << k;
+#endif
         CommandEncoder* enc = dev().beginCommands();
         for (uint32_t i = 0; i < cap; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
         const SubmitSerial s = dev().submit(enc);
         dev().wait(s);
         ASSERT_TRUE(dev().readTimestamps(s, ts)) << "submission " << k;
         ASSERT_TRUE(ts[0] && std::is_sorted(ts.begin(), ts.end())) << "submission " << k;
-#ifdef __APPLE__
-        if (dev().caps().backend == Backend::Metal)
-            ASSERT_LE(metal_hooks::spareCommandBuffers(dev()), size_t(cap) + 2) << "submission " << k;
-#endif
     }
+#ifdef __APPLE__
+    if (dev().caps().backend == Backend::Metal) ASSERT_LE(metal_hooks::commandBuffersHeld(dev()), size_t(cap) + 2);
+#endif
 }
 
 #ifdef __APPLE__
@@ -379,8 +383,8 @@ std::unique_ptr<NegativeDevice> metalDeviceWithTimestamps() {
 
 // readTimestamps refuses a timestamp whose bracket broke: the command buffer after it started on the GPU before the one
 // it ended had ended (rhi.h: a queued wait that timed out). The GPU's own times pass; times put in their place show
-// each refusal, with the submission's other timestamps read as they were (Metal only: elsewhere a timestamp is not a
-// command buffer's end).
+// each refusal, with the submission's other timestamps read as they were and no error counted (Metal only: elsewhere a
+// timestamp is not a command buffer's end).
 TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
 #ifdef __APPLE__
     std::unique_ptr<NegativeDevice> nd = metalDeviceWithTimestamps();
@@ -418,10 +422,9 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
         const bool anyRefused = c.refused[0] || c.refused[1] || c.refused[2];
         EXPECT_EQ(read, !anyRefused);
         for (size_t i = 0; i < 3; ++i) EXPECT_EQ(ts[i], c.refused[i] ? 0 : real[i]) << "timestamp " << i;
-        ASSERT_EQ(nd->messages.size(), before + (anyRefused ? 1 : 0));
-        if (anyRefused) EXPECT_NE(nd->messages.back().find("refused"), std::string::npos) << nd->messages.back();
+        EXPECT_EQ(nd->messages.size(), before) << nd->messages.back();
+        EXPECT_EQ(d.errorCount(), 0u) << "a refused timestamp counted as an error";
     }
-    EXPECT_EQ(d.errorCount(), uint32_t(nd->messages.size()));
 #else
     GTEST_SKIP() << "Metal only";
 #endif
@@ -430,8 +433,8 @@ TEST(TimestampBracket, ATimestampWhoseNextCommandBufferStartedEarlyIsRefused) {
 // On demand (PALLADION_GPU_HANG_TESTS=1, the rhi-gpu-hang job; never in the battery): a command buffer kept busy past
 // Metal's release of a queued wait (rhi.h at writeTimestamp) with a timestamp after it. The wait behind that timestamp
 // times out and the work after it starts early: the timestamp is refused, or the GPU reports an error; it is never
-// returned as a figure. Busies the GPU for over 5 s, which can stall a display it drives. Records the machine, the OS
-// and the release measured (the next command buffer's start after the long one's).
+// returned as a figure, and a refusal alone counts no error. Busies the GPU for over 5 s, which can stall a display it
+// drives. Records the machine, the OS and the release measured (the next command buffer's start after the long one's).
 TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
     const char* on = std::getenv("PALLADION_GPU_HANG_TESTS");
     if (!on || std::strcmp(on, "1") != 0) GTEST_SKIP() << "on demand: PALLADION_GPU_HANG_TESTS=1";
@@ -497,6 +500,7 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
     ASSERT_EQ(enc->writeTimestamp(), 1u);
     compute(enc, g);
     ASSERT_EQ(enc->writeTimestamp(), 2u);
+    const uint32_t errorsBefore = d.errorCount();
     const auto t0 = std::chrono::steady_clock::now();
     const SubmitSerial s = d.submit(enc);
     d.wait(s);
@@ -525,7 +529,8 @@ TEST(GpuHang, ATimestampWhoseQueuedWaitTimedOutIsRefused) {
                 gpuError ? " (a GPU error)" : "");
     for (size_t i = before; i < nd->messages.size(); ++i) std::printf("  %s\n", nd->messages[i].c_str());
     EXPECT_EQ(ts[1], 0u) << "a timestamp whose queued wait timed out was returned as a figure";
-    EXPECT_TRUE(!read || gpuError) << "the read stood, and no GPU error was counted";
+    EXPECT_FALSE(read);
+    if (!gpuError) EXPECT_EQ(errors, errorsBefore) << "a refused timestamp counted as an error";
     for (BindGroup* x : groups) d.destroy(x);
     for (Buffer* x : uniforms) d.destroy(x);
     d.destroy(out);
