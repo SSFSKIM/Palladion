@@ -150,16 +150,21 @@
 // What the clip reads is the node's world matrix, the polyline as displayed (the cached
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
 // the composition's frame size); and one fact fixed at preparation, whether the node
-// can show a fill (scene.cpp `clips_curve`). The result is a function of those, in
-// binary64 with a fixed order of operations. The evaluator calls it after the warp and
-// before trim and dash, in the display pass only: a warp's capture sees the source
+// can show a fill or carries a trim or a dash (scene.cpp `clips_curve`). The result is
+// a function of those, in binary64 with a fixed order of operations. The evaluator
+// calls it after the warp, in the display pass only: a warp's capture sees the source
 // whole.
 //
-// Cut: Screen content whose FillOpacity is a constant not above 0 with no track. The
-// snapshot closes an outline to fill it, so a curve that can show a fill keeps its
-// whole polyline: a filled plot with a pole reaches the renderer whole, as it did
-// before the clip. Nothing refuses it: through the CPU mirror a filled 1/x on default
-// axes draws, its outline closed from its end to its start (V7 M2's report).
+// Cut: Screen content whose FillOpacity is a constant not above 0 with no track, and
+// that has no trim and no dash. The snapshot closes an outline to fill it, so a curve
+// that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
+// renderer whole, as it did before the clip. Nothing refuses it: through the CPU mirror
+// a filled 1/x on default axes draws, its outline closed from its end to its start (V7
+// M2's report). A trim and a dash are measured along the whole curve, so a trimmed or
+// dashed curve keeps its whole polyline too: cut first, its dashes would be laid along
+// the remainder in the box and slide as the view moves (ADashedPoleKeepsItsDashesAsTheViewMoves).
+// Left whole, then: a curve that can show a fill, a trimmed or dashed curve, and a
+// warped one (below).
 //
 // Open polylines only (MoveTo and LineTo): a path with any other verb passes as it is,
 // and a filled region is clipped where it is built (python/palladion/plot/graphing.py).

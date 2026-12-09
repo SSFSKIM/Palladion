@@ -1565,6 +1565,35 @@ TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {
   }
 }
 
+TEST(CurveClip, ADashedPoleKeepsItsDashesAsTheViewMoves) {
+  // A dash is laid along the whole curve (curve_clip.h): a dashed 1/x is not clipped, so
+  // its dashes, in local coordinates, are the same bytes wherever the view is. Under a
+  // parent tweened by 3000 units (several boxes' worth of frames), at two times.
+  Package s;
+  const auto iv = s.frames(10, "move");
+  s.t().root = s.seq({iv});
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3000, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(group, t, 1.0 / t, -3, 3);
+  S::DashT dash;
+  dash.count = 40;
+  dash.ratio = 0.5;
+  s.pkg->composition->nodes[plot]->kind.AsPath2D()->dash = std::make_unique<S::DashT>(std::move(dash));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at0 = e->evaluate(0), at10 = e->evaluate(e->grid().frame_start(10));
+  const auto& p0 = *at0.nodes[plot].geometry.path;
+  const auto& p1 = *at10.nodes[plot].geometry.path;
+  EXPECT_EQ(std::count(p0.verbs.begin(), p0.verbs.end(), std::uint8_t(V::MoveTo)), 40);
+  EXPECT_EQ(p0.verbs, p1.verbs);
+  EXPECT_EQ(p0.points, p1.points);
+  // Not clipped: its points reach far beyond the box (1/x near its pole).
+  EXPECT_GT(world_reach(p0, at0.nodes[plot].world)[1], 1e6);
+}
+
 TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {
   // The same curve under a parent moved by whole box widths' worth of frames: the cut
   // stays a function of the matrix and the polyline, so two evaluators agree.

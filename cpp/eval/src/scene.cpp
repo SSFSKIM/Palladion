@@ -150,11 +150,13 @@ Bounds path_bounds(const EvaluatedPath& p) {
 /// outline to fill it, so an outline cut into runs would change the fill. Clipped is
 /// only a FillOpacity whose base is a constant not above 0 and that has no track: every
 /// clip kind (a tween, a step, a spring, a progress, expression or released clip) lives
-/// in the property's track, so "no track" is no writer of any kind.
+/// in the property's track, so "no track" is no writer of any kind. Nor a curve with a
+/// trim or a dash (prepared before this is narrowed): they are measured along the whole
+/// curve, and on a clipped remainder they would slide as the view moves.
 bool clips_curve(const NodePrep& p) {
   const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
   return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
-         !fill.program && !fill.reads && !(fill.values[0] > 0);
+         !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.any;
 }
 
 // ------------------------------------------------------------------ curves
@@ -1587,8 +1589,8 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   }
   if (ops && p.clipped_curve && n.geometry.path) {
     // C3 V7: a plotted curve cut to the box about the view (curve_clip.h), as displayed
-    // (after its warp), before a dash is laid along it; never in a capture pass, which
-    // sees the source whole.
+    // (after its warp); never one with a trim or a dash (clips_curve), and never in a
+    // capture pass, which sees the source whole.
     auto cut = clip_curve(n.geometry.path, local_bounds, n.world, curve_clip_half_extents(frame_size));
     if (cut != n.geometry.path) {
       local_bounds = path_bounds(*cut);
