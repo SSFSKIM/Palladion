@@ -85,6 +85,13 @@ class Scene:
         self._blob_store = store
 
     @property
+    def selected_blob_store(self):
+        """The store this scene selected (set through `blob_store`, or read by a narration's
+        binding), else None, where C6's default rule applies. Reading it selects nothing and
+        imports nothing (the runner reads it to know where blobs are checked)."""
+        return self._blob_store
+
+    @property
     def root(self) -> Node:
         return self.core.root
 
