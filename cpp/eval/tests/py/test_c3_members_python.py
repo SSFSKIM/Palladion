@@ -46,12 +46,14 @@ def every_member() -> tuple[Scene, dict]:
     b1, b2 = s.beat(1), s.beat(1)
     s.timeline = s.seq(b1, b2)
     morph = Morph(a, curve, during=b2, path_arc=1.5, rule="topology", key="m")
-    s.add(tracker, Group(a, curve, key="g"), eq, morph)
+    g = Group(a, curve, key="g")
+    s.add(tracker, g, eq, morph)
     tracker.tween("value", to=(3.0, 0.0), during=b1)
     # A scale by 2 of the current value about the group's captured centre x.
     centre = a.read_box("anchor", 0, captured=True)
     a.progress("scale", lambda p, x, y, z: (x * (1 + p), y + centre, z), during=b2)
     a.translation = (curve.read_world(12), tracker.read("value", 1), 0.0)
+    a.opacity = curve.read_box("points", 4, frame=g) * 0.0 + 1.0  # in the group's coordinates
     curve.warp(lambda p, x, y: (x + p * y, y), during=b2, smooth_handles=True)
     morph.morph_progress = 0.0
     return s, {"tracker": tracker, "a": a, "curve": curve, "eq": eq, "morph": morph}
@@ -112,12 +114,14 @@ def test_every_member_round_trips_through_the_wire() -> None:
 
     # Reads: one entry per distinct target, each Read leaf naming its own.
     reads = [comp.Reads(i) for i in range(comp.ReadsLength())]
-    got = {(r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured()) for r in reads}
+    got = {(r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured(), r.Frame()) for r in reads}
+    world = 0xFFFFFFFF
     assert got == {
-        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 0, False),
-        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 1, False),
-        (at["a"], fb.ReadChannel.AnchorBox, fb.PropertyId.Translation, 0, True),
-        (at["e"], fb.ReadChannel.World, fb.PropertyId.Translation, 12, False),
+        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 0, False, world),
+        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 1, False, world),
+        (at["a"], fb.ReadChannel.AnchorBox, fb.PropertyId.Translation, 0, True, world),
+        (at["e"], fb.ReadChannel.World, fb.PropertyId.Translation, 12, False, world),
+        (at["e"], fb.ReadChannel.PointsBox, fb.PropertyId.Translation, 4, False, at["g"]),
     }
     graph = comp.Expr()
     leaves = [graph.Nodes(i).Index() for i in range(graph.NodesLength()) if graph.Nodes(i).Op() == fb.ExprOp.Read]
@@ -268,6 +272,11 @@ def one(member: str) -> Scene:
         s.add(a, z, Morph(a, z, during=b))
     elif member == "Glyph":
         s.add(Equation("x", Glyph((0, 1))))
+    elif member == "frame":  # a world and a box read in an ancestor's coordinates
+        a = Path(*SQUARE)
+        g = Group(a)
+        a.opacity = a.read_world(12, frame=g) * 0 + a.read_box("anchor", 3, frame=g) * 0 + 1
+        s.add(g)
     elif member == "glyph_warp":
         g = Glyph((0, 1))
         g.warp(lambda p, x, y: (x, y * (1 + p)), during=b)
@@ -289,12 +298,23 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 @pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start", "join",
-                                    "ExprPath", "WarpClip", "Morph"])
+                                    "ExprPath", "WarpClip", "Morph", "frame"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
     p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
+
+
+def test_a_frame_that_is_not_an_ancestor_is_refused(tmp_path: FsPath) -> None:
+    # The SDK picks every frame, so a frame off the read's parent chain is a builder defect.
+    s = Scene(fps=30)
+    s.timeline = s.beat(1)
+    a, b = Path(*SQUARE, key="a"), Group(key="b")
+    a.opacity = a.read_world(12, frame=b) * 0 + 1
+    s.add(a, b)
+    out = build_fails(tmp_path, s)
+    assert "PACKAGE_INVALID" in out and "Composition.reads[0]" in out and "is not" in out, out
 
 
 def keys_of(tmp: FsPath, scene: Scene, name: str) -> list[str]:
