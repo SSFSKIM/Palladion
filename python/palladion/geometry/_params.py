@@ -29,6 +29,7 @@ import numpy as np
 
 from palladion.expr import Expr, call_site
 from palladion.ir.diagnostics import DiagnosticError
+from palladion.mobject import Mobject, VMobject
 from palladion.mobject.values import fold
 
 
@@ -94,9 +95,9 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
 
     def wrap(init):
         init.__params__ = params
-        if not params.structural:
-            return init
         sig = inspect.signature(init)
+        var_kw = next((p.name for p in sig.parameters.values() if p.kind is inspect.Parameter.VAR_KEYWORD), None)
+        following = (*params.expression, *params.targets)
 
         @functools.wraps(init)
         def __init__(self, *args, **kwargs):
@@ -114,6 +115,12 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
                         _refuse(type(self).__name__, name, decides, varies)
                     if c:
                         ba.arguments[name], changed = value, True
+            # A path whose points follow a value that varies is an expression path (AD6),
+            # chosen here, before the node is made.
+            if (var_kw is not None and isinstance(self, VMobject) and "expression_points" not in kwargs
+                    and any(name in ba.arguments and _follows(ba.arguments[name]) for name in following)):
+                ba.arguments.setdefault(var_kw, {})["expression_points"] = True
+                changed = True
             if changed:  # a constant expression is passed on as the number it is
                 init(*ba.args, **ba.kwargs)
             else:
@@ -122,6 +129,22 @@ def classified(*, expression=(), structural: dict[str, str] | None = None, targe
         return __init__
 
     return wrap
+
+
+def _follows(v) -> bool:
+    """Whether `v` makes a shape's points expressions: an expression that varies, a
+    sequence or array holding one, an expression path, or a view (`.live`) of a mobject."""
+    if isinstance(v, Expr):
+        v = fold(v)
+        return isinstance(v, Expr) and (v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+    if isinstance(v, Mobject):
+        return getattr(v, "_real", None) is not None or any(
+            getattr(m, "expression_points", False) for m in v.get_family())
+    if isinstance(v, (list, tuple)) or (isinstance(v, np.ndarray) and v.dtype == object):
+        return any(_follows(x) for x in (v.flat if isinstance(v, np.ndarray) else v))
+    if isinstance(v, dict):
+        return any(_follows(x) for x in v.values())
+    return False
 
 
 def params_of(cls) -> Params | None:
