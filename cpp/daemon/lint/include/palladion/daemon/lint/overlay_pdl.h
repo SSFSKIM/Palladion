@@ -18,9 +18,11 @@
 //
 // Refused (std::invalid_argument naming the field): a frame with Tier-1 content (draws or
 // cards: the composite over a 3D backdrop is not 2D), more than one overlay step (PDL has no
-// shutter), a paint other than solid, a colour channel that is not an 8-bit code within 1e-3
-// (PDL v1 stores codes; the background likewise), a path resource the lookup lacks, and a path
-// whose verbs and points disagree.
+// shutter), a paint other than solid, a colour channel that is not exactly the float32 of an
+// 8-bit code over 255 (PDL v1 stores codes; the background likewise), a path resource the
+// lookup lacks, a path that does not begin with a move or whose verbs and points disagree, and
+// a point of a fill or of a stroke's outline more than 2^24 pixels from the origin (pld-exact
+// takes pixel bounds as int).
 #pragma once
 #include <cstddef>
 #include <cstdint>

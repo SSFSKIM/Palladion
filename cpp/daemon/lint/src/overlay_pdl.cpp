@@ -25,27 +25,37 @@ struct Affine {
   std::array<double, 2> apply(double x, double y) const { return {a * x + c * y + e, b * x + d * y + f}; }
 };
 
+// A channel PDL v1 can hold: exactly the float32 of k / 255 for a byte k. Anything else
+// would be snapped onto a code, and the reference would then judge another colour.
 std::uint8_t code(float v, const std::string& at) {
   if (!(std::isfinite(v) && v >= 0 && v <= 1)) refuse(at, "a colour channel outside [0, 1]: " + std::to_string(v));
   const double k = std::round(double(v) * 255.0);
-  if (std::abs(double(v) * 255.0 - k) > 1e-3)
+  if (v != float(k / 255.0))
     refuse(at, "a colour channel that is not an 8-bit code (" + std::to_string(double(v) * 255.0) +
                    " / 255): PDL v1 stores codes");
   return std::uint8_t(k);
 }
 
+// The largest pixel coordinate written: pld-exact takes a path's pixel bounds as int before it
+// clips, so a coordinate must stay well inside int's range; 2^24 is also where float32 stops
+// holding whole pixels.
+constexpr double kMaxCoordinatePx = double(1 << 24);
+
+void check_range(std::span<const float> xy, const std::string& at) {
+  for (float v : xy)
+    if (!(std::abs(v) <= kMaxCoordinatePx))
+      refuse(at, "a point " + std::to_string(v) + " pixels from the origin, beyond the reference's range of 2^24");
+}
+
 int verb_points(std::uint8_t v) { return v == 2 ? 2 : v == 3 ? 3 : v == 4 ? 0 : 1; }
 
-// Checks the verbs as curve::Path::from and PDL's reader take them: every subpath begins with
-// a move, and the points match.
+// Checks the verbs as curve::Path::from and PDL's reader take them: a path begins with a move
+// (a segment after a close continues from the closed subpath's start), and the points match.
 void check_verbs(std::span<const std::uint8_t> verbs, std::size_t points, const std::string& at) {
   std::size_t need = 0;
-  bool open = false;
+  if (!verbs.empty() && verbs[0] != 0) refuse(at, "a path that does not begin with a move");
   for (std::uint8_t v : verbs) {
     if (v > 4) refuse(at, "unknown path verb " + std::to_string(v));
-    if (v == 0) open = true;
-    else if (!open) refuse(at, "a subpath that does not begin with a move");
-    if (v == 4) open = false;
     need += std::size_t(verb_points(v));
   }
   if (need != points) refuse(at, "its verbs take " + std::to_string(need) + " points, it has " + std::to_string(points));
@@ -258,9 +268,9 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
     px.clear();
     for (std::size_t i = 0; i + 1 < local.size(); i += 2) {
       auto [x, y] = to_px.apply(local[i], local[i + 1]);
-      if (!(std::isfinite(float(x)) && std::isfinite(float(y)))) refuse(at, "a point outside float's range in pixels");
       px.insert(px.end(), {float(x), float(y)});
     }
+    check_range(px, at);
 
     List::Node node{};
     node.paint = std::uint32_t(list.paints.size());
@@ -290,6 +300,7 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
       std::vector<float> ov_xy;
       ov_xy.reserve(outline.points().size() * 2);
       for (curve::Point p : outline.points()) ov_xy.insert(ov_xy.end(), {p.x, p.y});
+      check_range(ov_xy, at + ".stroke");
       node.path = list.path(ov_verbs, ov_xy);
       node.rule = 0;  // the outline's own rule
       node.flags = 1;

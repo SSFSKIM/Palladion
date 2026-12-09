@@ -275,6 +275,25 @@ TEST(OverlayPdl, ResourcePathMatchesInline) {
   EXPECT_EQ(verbs_of(dl, dl.nodes[1].path), verbs_of(dl, dl.nodes[0].path));
 }
 
+// A segment after a close continues from the closed subpath's start (the evaluator, cpp/curve
+// and PDL's reader all take it): kept as it is, from a resource as from an inline path.
+TEST(OverlayPdl, SegmentAfterCloseIsKept) {
+  Snapshot s;
+  const Outline o = Outline().move(0, 0).line(1, 0).line(1, 1).close().line(-1, 1).line(-1, 0).close();
+  S::Draw2DT& d = s.draw(Outline(), {1, 1, 1, 1});
+  s.as_resource(d, o, 3);
+  s.draw(o, {1, 1, 1, 1});
+  pdl::DisplayList dl = s.pdl();
+  ASSERT_EQ(dl.nodes.size(), 2u);
+  EXPECT_EQ(verbs_of(dl, dl.nodes[0].path), (std::vector<std::uint8_t>{0, 1, 1, 4, 1, 1, 4}));
+  EXPECT_EQ(points_of(dl, dl.nodes[0].path), (std::vector<float>{80, 45, 90, 45, 90, 35, 70, 35, 70, 45}));
+  EXPECT_EQ(points_of(dl, dl.nodes[1].path), points_of(dl, dl.nodes[0].path));
+  // K4's reference renders it: the second contour, from the first's start, covers the lower left of x 70..80.
+  ref::RgbaImage img = ref::render_exact(dl, 0, 1.0);
+  EXPECT_EQ(ref::to_code(img.at(72, 42)[0]), 255);
+  EXPECT_EQ(ref::to_code(img.at(88, 42)[0]), 255);
+}
+
 // End to end through K4's reference: half-opacity white over black is code 128 (FD15's
 // half-opacity row), placed where the mapping says, with +Y up.
 TEST(OverlayPdl, ExactReferenceRendersWhereTheFrameSays) {
@@ -312,6 +331,29 @@ TEST(OverlayPdl, Refusals) {
   }
   {
     Snapshot s({0.5f, 0, 0});
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+  }
+  {
+    // One float32 step from 128 / 255: off the grid PDL stores, though within 1e-3 of a code.
+    Snapshot s;
+    s.draw(square(), {std::nextafter(float(128 / 255.0), 1.f), 0, 0, 1});
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+    Snapshot t;
+    t.draw(square(), {float(128 / 255.0), 0, 0, 1});
+    EXPECT_NO_THROW(t.pdl_bytes());
+  }
+  {
+    // A fill 2^25 pixels out (10 px a unit): beyond the int range pld-exact's bounds can take.
+    Snapshot s;
+    s.draw(square(), {1, 1, 1, 1}, 1, {1, 0, 0, 1, float(1 << 22), 0});
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+  }
+  {
+    // A stroke whose centre line is in range and whose outline is not: 2^22 units wide.
+    Snapshot s;
+    S::Draw2DT& d = s.draw(Outline().move(-1, 0).line(1, 0), {1, 1, 1, 1});
+    d.stroke = std::make_unique<S::StrokeT>();
+    d.stroke->width = float(1 << 22);
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
   }
   {
