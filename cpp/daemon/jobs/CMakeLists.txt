@@ -6,11 +6,11 @@
 find_package(flatbuffers CONFIG REQUIRED)
 
 pld_library(pld_daemon_build SOURCES src/build.cpp src/layout.cpp src/layout_css.cpp src/layout_items.cpp
-  src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp
+  src/layout_poses.cpp src/layout_state.cpp src/layout_text.cpp src/layout_avoid.cpp
   DEPS pld_typeset pld_curve pld_daemon_item_outline pld_eval PUBLIC_DEPS pld_ir_build pld_ir)
 
 pld_test(pld_daemon_build_test SOURCES tests/build_test.cpp tests/layout_test.cpp tests/layout_bytes_test.cpp
-  tests/layout_items_test.cpp tests/layout_members_test.cpp tests/layout_poses_test.cpp tests/layout_state_test.cpp
+  tests/layout_avoid_test.cpp tests/layout_items_test.cpp tests/layout_members_test.cpp tests/layout_poses_test.cpp tests/layout_state_test.cpp
   tests/layout_text_test.cpp tests/layout_travel_test.cpp tests/typeset_call_test.cpp
   DEPS pld_daemon_build pld_daemon_lint pld_eval pld_curve pld_daemon_item_outline pld_typeset)
 target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"

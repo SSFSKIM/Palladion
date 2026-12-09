@@ -258,6 +258,7 @@
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/time.h"
+#include "layout_avoid.h"
 #include "layout_css.h"
 #include "layout_items.h"
 #include "layout_poses.h"
@@ -361,11 +362,12 @@ std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool o
 // measured; each state's roots placed; the texts a width reaches; the key poses and the lengths
 // swept over them; the texts set alone at their widths; the trees composed, real and
 // counterfactual, and solved in one counted call; the boxes written; the travels and their
-// warnings (layout_state.h); the re-set texts' results.
+// warnings (layout_state.h); the re-set texts' results; then avoidance (layout_avoid.h), which runs
+// also where the package has no container.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = build.view();
   const std::optional<layout::Index> index = layout::make_index(pkg);
-  if (!index) return true;
+  if (!index) return layout::layout_avoid(build, d);  // avoidance alone (layout_avoid.h)
   const auto* nodes = index->nodes;
   const std::uint32_t count = index->count();
   const auto& container_of = index->container_of;
@@ -1370,7 +1372,8 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   rewrites.reserve(reset.size());
   for (const std::uint32_t i : reset)
     rewrites.push_back({i, setting[i] == layout::Setting::Leaf ? arena.r : alone.r, content[i], units[i]});
-  return detail::rewrite_typeset_results(build, rewrites, d);
+  if (!detail::rewrite_typeset_results(build, rewrites, d)) return false;
+  return layout::layout_avoid(build, d);  // after every container's boxes and travels (layout_avoid.h)
 }
 
 }  // namespace palladion::daemon::jobs

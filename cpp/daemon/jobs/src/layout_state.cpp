@@ -66,7 +66,9 @@ Poses read_poses(const S::ScenePackage& pkg) {
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
     for (std::uint32_t k = 0; k < declared->size(); ++k) {
       const S::LayoutPose& t = *declared->Get(k);
+      if (!t.sets() || t.sets()->size() == 0) continue;  // a re-choice (layout_avoid.h)
       Pose x;
+      x.index = k;
       x.node = lp::pose_node(t);
       x.rate = t.rate();
       x.table = &t;
@@ -87,7 +89,7 @@ Poses read_poses(const S::ScenePackage& pkg) {
 }
 
 std::string Poses::name(std::uint32_t k) const {
-  std::string s = "the layout pose Composition.layout_poses[" + std::to_string(k) + "]";
+  std::string s = "the layout pose Composition.layout_poses[" + std::to_string(poses[k].index) + "]";
   if (const S::Provenance* p = poses[k].table->provenance(); p && p->file())
     s += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
   return s;
@@ -114,8 +116,14 @@ bool refuse_ties(const S::ScenePackage& pkg, const Poses& declared, ir::Diagnost
   };
   bool ok = true;
   // The tie rule: at one end a member of a node is assigned by at most one pose.
-  for (std::size_t j = 0; j < ends.size(); ++j)
-    for (const lp::Tie& t : lp::ties(pkg, by_end[j])) {
+  std::map<std::uint32_t, std::uint32_t> of_index;  // a pose's index here from its index in the package
+  for (std::uint32_t k = 0; k < declared.poses.size(); ++k) of_index[declared.poses[k].index] = k;
+  for (std::size_t j = 0; j < ends.size(); ++j) {
+    std::vector<std::uint32_t> in_package;
+    for (const std::uint32_t k : by_end[j]) in_package.push_back(declared.poses[k].index);
+    for (lp::Tie t : lp::ties(pkg, in_package)) {
+      t.first = of_index[t.first];
+      t.second = of_index[t.second];
       const std::string both = pose_name(t.first) + " and " + pose_name(t.second) + " both end at frame " +
                                std::to_string(ends[j]) + " and assign the " + t.member + " of node " +
                                std::to_string(t.node);
@@ -127,6 +135,7 @@ bool refuse_ties(const S::ScenePackage& pkg, const Poses& declared, ir::Diagnost
                                "assignment in one of the two poses, or end them at different times");
       ok = false;
     }
+  }
   return ok;
 }
 
