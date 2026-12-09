@@ -414,3 +414,68 @@ def test_a_flat_path_on_an_in_world_plane_keeps_its_node_transform_at_the_hand_o
     r.node.tween("translation", to=(1.0, 0.0, 0.0), during=(0, 1))  # clips on the core node: theirs to say
     s.add(InWorld(r))
     s._hand_over()
+
+
+def test_a_clip_on_one_property_leaves_the_depth_of_the_points_and_the_bases_checked() -> None:
+    # A clip says what its own property reaches; the points' depth, and the authored bases
+    # beneath the clips, are still drawn flat.
+    from palladion.timeline import Scene
+
+    s = Scene()
+    p = _line().shift(OUT)
+    w = InWorld(p)
+    w.rotate(PI / 2, UP, about_point=ORIGIN)
+    p.node.tween("scale", to=(2.0, 2.0, 1.0), during=s.core.beat(1))
+    s.add(w)
+    with pytest.raises(ValueError, match="its depth is 1"):
+        s._hand_over()
+    s = Scene()
+    q = _line()
+    q.node.translation = (0.0, 0.0, 1.0)
+    q.node.tween("scale", to=(2.0, 2.0, 1.0), during=s.core.beat(1))
+    s.add(InWorld(q))
+    with pytest.raises(ValueError, match="its depth is 1"):
+        s._hand_over()
+
+
+@pytest.mark.parametrize("vary", [
+    lambda n, X: setattr(n, "scale", 1 + X.time()),  # a scale scales no depth when the points have none
+    lambda n, X: setattr(n, "rotation", (0.0, 0.0, X.sin(X.time()), X.cos(X.time()))),  # a turn about Z
+], ids=["scale", "turn-about-z"])
+def test_a_varying_transform_that_keeps_flat_points_flat_is_handed_over(vary) -> None:
+    from palladion import expr as X
+    from palladion.layout import Flex
+    from palladion.timeline import Scene
+
+    p = _line()
+    vary(p.node, X)
+    s = Scene()
+    s.add(InWorld(Flex(p)))
+    s._hand_over()
+    q = _line()
+    q.node.rotation = (X.sin(X.time()), 0.0, 0.0, X.cos(X.time()))  # a turn out of the plane still is refused
+    s.add(InWorld(q))
+    with pytest.raises(ValueError, match="InWorld of its own"):
+        s._hand_over()
+
+
+def _surface():
+    from palladion.three_d import ParametricSurface
+
+    return ParametricSurface(lambda u, v: (u, v, 0))
+
+
+@pytest.mark.parametrize("make", [
+    lambda: setattr((p := _line().shift(OUT)).node, "embedding", CoreGroup.EMBEDDINGS["screen"]) or p,
+    lambda: _surface().shift(OUT),
+], ids=["screen-node", "surface"])
+def test_a_node_that_draws_nothing_flat_on_the_plane_keeps_its_depth(make) -> None:
+    # Only what the plane draws flat loses its depth: a node set to draw on screen, and a
+    # surface, which is drawn in 3D, keep theirs.
+    from palladion.timeline import Scene
+
+    w = InWorld(make())
+    w.rotate(PI / 2, UP, about_point=ORIGIN)
+    s = Scene()
+    s.add(w)
+    s._hand_over()
