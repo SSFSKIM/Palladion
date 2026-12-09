@@ -45,6 +45,9 @@ requirements and never relaxes a plan.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
+  `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
+  only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;
+  `gpu-smoke` sets it beside `PALLADION_REQUIRE_GPU=1`, and the mini has the toolchain (Gate, below).
 - Each directory's `CMakeLists.txt` uses `pld_library`, `pld_test` and
   `pld_rust_staticlib` (`cmake/Palladion.cmake`). Children never edit the top-level
   `CMakeLists.txt` or `cmake/`.
@@ -78,6 +81,9 @@ requirements and never relaxes a plan.
     After a reboot, someone logs back in.
   - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
     mini's login settings; it reports it.
+  - The mini has Apple's Metal Toolchain component (`xcodebuild -downloadComponent MetalToolchain`,
+    about 840 MB), so `xcrun metal` compiles there: `pld_render_tier1_tile_pixel_rate` needs it for
+    its AIR step. After an Xcode update, check that `xcrun metal` still runs.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
   - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
     owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
@@ -129,7 +135,10 @@ requirements and never relaxes a plan.
 - `examples` runs every scene in `examples/SUPPORTED` as
   `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`. Add a line there,
   not a job.
-- A timed job takes the machine's measurement lock (`~/locks/measure`) and records the load average.
+- A timed job runs under `tools/measure <command>`, which serialises Palladion's own timed runs on
+  that machine and nothing else (other projects take their own locks), and records the load average
+  beside its rows. Calls do not nest: a script that holds it across a matrix runs the benchmarks
+  directly.
 
 ## Landing
 

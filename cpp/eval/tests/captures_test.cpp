@@ -3,7 +3,8 @@
 // ties kept; a turn about a point; a group scaling about the centre it has at the
 // clip's start, captured before activation; steps that capture one another refused;
 // a shard starting late in a chain of captured clips; end values that agree between
-// evaluation, preparation and a spring.
+// evaluation, preparation and a spring; released clips (Clip.release), absent from
+// their ends; the states of an instant before activation (evaluate_in).
 #include <gtest/gtest.h>
 
 #include <bit>
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
+#include <random>
 #include <thread>
 
 #include <pthread.h>
@@ -994,6 +996,567 @@ TEST(Captures, AChainOfClipsIsComputedWithoutAStackFramePerClip) {
 // The same at 20,000 clips per node (about 30 s on the L4). Run by hand:
 // --gtest_also_run_disabled_tests --gtest_filter='*ChainDepth*'.
 TEST(Captures, DISABLED_ChainDepth) { late_in_chain_on_a_small_stack(20000); }
+
+// ------------------------------------------------------------------ released clips
+
+/// Marks clip `clip` of (node, property) released (Clip.release).
+void release(Package& s, std::uint32_t node, P property, std::uint32_t clip) {
+  s.track(node, property).clips[clip]->release = true;
+}
+
+TEST(Release, AnAbsoluteClipReturnsToTheBaseOrTheEarlierHold) {
+  for (bool released : {true, false}) {
+    // a follows an expression of time; b holds an earlier clip's end. Each moves to 1
+    // over [10, 20), and when released returns from 20 to what it showed without it.
+    Package s;
+    const auto a = s.group(), b = s.group();
+    s.base(a, P::Opacity, expr({(s.b.time() * 0.1).id}));
+    s.base(b, P::Opacity, constant({0.8}));
+    const auto before = s.frames(10), move = s.frames(10);
+    s.t().root = s.seq({before, move, s.frames(10)});
+    s.tween(b, P::Opacity, before, constant({0.8}), constant({0.3}));
+    s.tween(a, P::Opacity, move, from_current(), constant({1}));
+    s.tween(b, P::Opacity, move, from_current(), constant({1}));
+    if (released) {
+      release(s, a, P::Opacity, 0);
+      release(s, b, P::Opacity, 1);
+    }
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const double a10 = (10.0 / 60.0) * 0.1;  // the expression where the tween starts
+    EXPECT_NEAR(e->evaluate(15 * s.frame).nodes[a][P::Opacity][0], a10 + (1 - a10) * 0.5, 1e-15);
+    EXPECT_NEAR(e->evaluate(15 * s.frame).nodes[b][P::Opacity][0], 0.65, 1e-15);
+    for (std::int64_t f : {20, 25, 29}) {
+      const EvaluatedScene at = e->evaluate(f * s.frame);
+      EXPECT_DOUBLE_EQ(at.nodes[a][P::Opacity][0], released ? (double(f) / 60.0) * 0.1 : 1.0) << f;
+      EXPECT_DOUBLE_EQ(at.nodes[b][P::Opacity][0], released ? 0.3 : 1.0) << f;
+    }
+  }
+}
+
+TEST(Release, AnAdditiveClipAddsNothingAfterItsEnd) {
+  for (bool released : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    s.base(a, P::Translation, constant({1, 0, 0}));
+    const auto one = s.frames(10);
+    s.t().root = s.seq({one, s.frames(10)});
+    s.tween(a, P::Translation, one, constant({0, 0, 0}), constant({2, 0, 0}), S::ClipMode::Additive);
+    if (released) release(s, a, P::Translation, 0);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[a][P::Translation][0], 2);
+    for (std::int64_t f : {10, 15})
+      EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Translation][0], released ? 1 : 3) << f;
+  }
+}
+
+/// a's opacity, whose base reads src's (0.6) live, goes to 0.2 over [0, 10),
+/// released. At 10: a's own ProgressClip halves its current value; b captures a's
+/// opacity; c's tween ending at 10 reads a live (its end, in state 1); a step at 10
+/// sets d to a, read live (state 2). Each sees a without the released clip: its
+/// base, through src's opacity, 0.6.
+struct ReleasedEnd {
+  Package s;
+  std::uint32_t a = 0, b = 0, c = 0, d = 0, src = 0;
+  explicit ReleasedEnd(bool released, bool paths = false) {
+    auto node = [&] { return paths ? s.path(0, unit_square()) : s.group(); };
+    a = node(), b = node(), c = node(), d = node(), src = node();
+    s.base(src, P::Opacity, constant({0.6}));
+    s.base(a, P::Opacity, expr({read(s, src, C::Property, 0, P::Opacity).id}));
+    const auto one = s.frames(10), step = s.elastic(0), two = s.frames(10);
+    s.t().root = s.seq({one, step, two, s.frames(5)});
+    s.tween(a, P::Opacity, one, from_current(), constant({0.2}));
+    if (released) release(s, a, P::Opacity, 0);
+    progress(s, a, P::Opacity, two, {s.b.param(1) * 0.5});
+    progress(s, b, P::Opacity, two, {captured(s, a, C::Property, 0, P::Opacity)});
+    s.tween(c, P::Opacity, one, constant({0}), expr({read(s, a, C::Property, 0, P::Opacity).id}));
+    const E live = read(s, a, C::Property, 0, P::Opacity);
+    s.tween(d, P::Opacity, step, expr({live.id}), expr({live.id}));
+  }
+};
+
+TEST(Release, ReadsAtTheEndInstantSeeTheClipAbsent) {
+  for (bool released : {true, false}) {
+    ReleasedEnd r(released);
+    auto built = build(r.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const double held = released ? 0.6 : 0.2;
+    for (std::int64_t f : {10, 15, 22}) {
+      const EvaluatedScene at = e->evaluate(f * r.s.frame);
+      EXPECT_DOUBLE_EQ(at.nodes[r.a][P::Opacity][0], held * 0.5) << released << f;
+      EXPECT_DOUBLE_EQ(at.nodes[r.b][P::Opacity][0], held) << released << f;
+      EXPECT_DOUBLE_EQ(at.nodes[r.c][P::Opacity][0], held) << released << f;
+      EXPECT_DOUBLE_EQ(at.nodes[r.d][P::Opacity][0], held) << released << f;
+    }
+  }
+}
+
+TEST(Release, LaterClipsStartPastIt) {
+  for (bool released : {true, false}) {
+    // a: 0.8 -> 0.5 over [0, 10), to 0.1 over [10, 20), then from the current value
+    // to 1 over [25, 35). b: a released clip, then a spring from the current value.
+    Package s;
+    const auto a = s.group(), b = s.group();
+    s.base(a, P::Opacity, constant({0.8}));
+    s.base(b, P::Opacity, constant({0.8}));
+    const auto one = s.frames(10), two = s.frames(10), three = s.frames(10);
+    s.t().root = s.seq({one, two, s.frames(5), three, s.frames(5)});
+    s.tween(a, P::Opacity, one, constant({0.8}), constant({0.5}));
+    s.tween(a, P::Opacity, two, from_current(), constant({0.1}));
+    s.tween(a, P::Opacity, three, from_current(), constant({1}));
+    s.tween(b, P::Opacity, two, constant({0.8}), constant({0.1}));
+    s.spring(b, P::Opacity, three, constant({1}), 120, 22);
+    if (released) {
+      release(s, a, P::Opacity, 1);
+      release(s, b, P::Opacity, 0);
+    }
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const double from = released ? 0.5 : 0.1;
+    EXPECT_DOUBLE_EQ(e->evaluate(22 * s.frame).nodes[a][P::Opacity][0], from);
+    EXPECT_DOUBLE_EQ(e->evaluate(25 * s.frame).nodes[a][P::Opacity][0], from);
+    EXPECT_NEAR(e->evaluate(30 * s.frame).nodes[a][P::Opacity][0], from + (1 - from) * 0.5, 1e-15);
+    EXPECT_DOUBLE_EQ(e->evaluate(25 * s.frame).nodes[b][P::Opacity][0], released ? 0.8 : 0.1);
+  }
+}
+
+TEST(Release, AZeroLengthReleasedClipIsRefused) {
+  Package s;
+  const auto a = s.group();
+  const auto z = s.elastic(0);
+  s.t().root = s.seq({s.frames(5), z, s.frames(5)});
+  s.tween(a, P::Opacity, z, constant({0.8}), constant({0.2}));
+  release(s, a, P::Opacity, 0);
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("is released and solves to zero length"), std::string::npos) << messages(d);
+}
+
+TEST(Release, ItSettlesNoTieOfStepsItSpans) {
+  // Two steps set a's opacity at 5, where a clip of [5, 15) starts: it settles which
+  // of them holds after it, unless it is released.
+  for (bool released : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto z1 = s.elastic(0), z2 = s.elastic(0), span = s.frames(10);
+    s.t().root = s.seq({s.frames(5), s.par({z1, z2, span}), s.frames(10)});
+    s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+    s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+    s.tween(a, P::Opacity, span, constant({0.5}), constant({1}));
+    if (released) {
+      release(s, a, P::Opacity, 2);
+      EXPECT_TRUE(refused(s).contains("AMBIGUOUS_PREDECESSOR"));
+    } else {
+      EXPECT_TRUE(build(s));
+    }
+  }
+}
+
+TEST(Release, ATieItHidesIsRefusedOnlyWhereItResurfaces) {
+  // A released tween on a's opacity over [0, 10); two steps set it at 2, and in one
+  // scene a third step sets it at 5. When the tween releases, the hold is the step
+  // at 5's, so nothing chooses between the two at 2; without it, theirs resurfaces.
+  for (bool superseded : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0), z3 = s.elastic(0);
+    const auto steps = superseded ? s.seq({s.frames(2), s.par({z1, z2}), s.frames(3), z3})
+                                  : s.seq({s.frames(2), s.par({z1, z2})});
+    s.t().root = s.seq({s.par({r, steps}), s.frames(10)});
+    s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+    release(s, a, P::Opacity, 0);
+    s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+    s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+    if (!superseded) {
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << messages(d);
+      EXPECT_NE(messages(d).find("held from frame 10"), std::string::npos) << messages(d);
+      continue;
+    }
+    s.tween(a, P::Opacity, z3, constant({0.7}), constant({0.7}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_DOUBLE_EQ(e->evaluate(5 * s.frame).nodes[a][P::Opacity][0], 0.75);
+    for (std::int64_t f : {10, 15}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Opacity][0], 0.7) << f;
+  }
+}
+
+TEST(Release, ATieAnEndReadsInTheLeftLimitIsRefused) {
+  // a: a released tween over [0, 10); two steps at 2; at 10, a writer that holds (a
+  // step, or a tween of positive length). The frame at 10 shows either writer (state 2
+  // sees the step only; the tween first appears in state 3), but the left limit of 10
+  // sees neither: there the tween has released and the writer has not started, so the
+  // two steps are tied. b's tween ending at 10 reading a live takes that state;
+  // without the read, nothing does.
+  for (bool step : {true, false})
+    for (bool reads : {true, false}) {
+      Package s;
+      const auto a = s.group(), b = s.group();
+      const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0);
+      const auto later = step ? s.elastic(0) : s.frames(10);
+      s.t().root = s.seq({s.par({r, s.seq({s.frames(2), s.par({z1, z2})})}), later, s.frames(10)});
+      s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+      release(s, a, P::Opacity, 0);
+      s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+      s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+      s.tween(a, P::Opacity, later, constant({0.7}), constant({0.7}));
+      s.tween(b, P::Opacity, r, constant({0}),
+              reads ? expr({read(s, a, C::Property, 0, P::Opacity).id}) : constant({0.9}));
+      if (reads) {
+        const ir::Diagnostics d = refused(s);
+        EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR")) << step << messages(d);
+        EXPECT_NE(messages(d).find("reads it live at its end, frame 10"), std::string::npos) << messages(d);
+        continue;
+      }
+      auto built = build(s);
+      ASSERT_TRUE(built) << step;
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      for (std::int64_t f : {10, 15}) EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Opacity][0], 0.7) << f;
+    }
+}
+
+TEST(Release, AZeroLengthReleasedSpanInABuiltPackageIsInvalid) {
+  // A package whose solved span for a released clip is [5, 5): refused when the
+  // evaluator is made, not shown as absent.
+  Package s;
+  const auto a = s.group();
+  const auto one = s.frames(10);
+  s.t().root = s.seq({one, s.frames(10)});
+  s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+  release(s, a, P::Opacity, 0);
+  auto built = build(s, [&](ir::PackageBuild& pb) { pb.object().baked->solved[one] = S::SolvedInterval(5, 5); });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  EXPECT_FALSE(SceneEvaluator::create(*built->container, d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+  EXPECT_NE(messages(d).find("is released and has zero length"), std::string::npos) << messages(d);
+}
+
+TEST(Release, AReleasedPredecessorInABuiltPackageIsInvalid) {
+  // A package whose resolved_from names a released clip as a clip's predecessor: a
+  // spring's, whose start is in its bake, and a from_current tween's. Refused when
+  // the evaluator is made.
+  for (bool spring : {true, false}) {
+    Package s;
+    const auto a = s.group();
+    const auto one = s.frames(10), two = s.frames(10);
+    s.t().root = s.seq({one, two});
+    s.tween(a, P::Opacity, one, constant({0}), constant({1}));
+    release(s, a, P::Opacity, 0);
+    if (spring)
+      s.spring(a, P::Opacity, two, constant({0.5}), 120, 22);
+    else
+      s.tween(a, P::Opacity, two, from_current(), constant({0.5}));
+    auto built = build(s, [&](ir::PackageBuild& pb) {
+      for (auto& r : pb.object().baked->resolved_from)
+        if (r->track == 0 && r->clip == 1) r->predecessor = 0;
+    });
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    EXPECT_FALSE(SceneEvaluator::create(*built->container, d)) << spring;
+    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+    EXPECT_NE(messages(d).find("is released: it holds nothing to start from"), std::string::npos) << messages(d);
+  }
+}
+
+TEST(Release, FramesBeforeItsEndAreUnchanged) {
+  // The same scene with and without the release: equal snapshots and keys before the
+  // released clip's end, and from its end the property back at the earlier hold.
+  auto make = [](bool released) {
+    auto s = std::make_unique<Package>();
+    const auto a = s->path(0, unit_square());
+    const auto one = s->frames(10), two = s->frames(10);
+    s->t().root = s->seq({s->frames(3), one, two, s->frames(5)});
+    s->tween(a, P::Translation, one, from_current(), constant({2, 1, 0}));
+    progress(*s, a, P::Translation, two, {s->b.param(1) + s->b.param(0), s->b.param(2), s->b.param(3)});
+    if (released) release(*s, a, P::Translation, 1);
+    return s;
+  };
+  auto plain = make(false), rel = make(true);
+  auto bp = build(*plain), br = build(*rel);
+  ASSERT_TRUE(bp && br);
+  auto ep = evaluator(*bp), er = evaluator(*br);
+  ASSERT_TRUE(ep && er);
+  const std::int64_t frames = ep->duration();
+  for (std::int64_t f = 0; f < frames; ++f) {
+    const auto p = snapshot_of(*ep, f), r = snapshot_of(*er, f);
+    if (f < 23) {
+      EXPECT_EQ(p, r) << f;
+      EXPECT_EQ(ir::frame_key(root(p)), ir::frame_key(root(r))) << f;
+    } else {
+      EXPECT_NE(p, r) << f;
+      EXPECT_DOUBLE_EQ(er->evaluate(f * rel->frame).nodes[1][P::Translation][0], 2) << f;
+    }
+  }
+}
+
+TEST(Release, AReleasedPlayHoldsInsideItsSpanAndNotAfter) {
+  // The shape V3 writes under frame_clock="manim": one released ProgressClip over a
+  // whole play, [10, 40), moving x by 2 from where it stood over the first fifth and
+  // constant after that. The base x follows the clock (an updater), or is fixed.
+  // Inside the span the clip holds; at its end instant and after, the base. A frame
+  // whose shutter the clip holds constant is the same at 1 and 8 shutter steps, the
+  // last frame of the span among them: its steps stop short of the end.
+  for (bool clock : {true, false}) {
+    Package s;
+    const auto a = s.path(0, unit_square());
+    s.base(a, P::FillOpacity, constant({1}));
+    s.base(a, P::Translation, clock ? expr({s.b.time().id, s.b.constant(0).id, s.b.constant(0).id})
+                                    : constant({0.5, 0, 0}));
+    const auto play = s.frames(30);
+    s.t().root = s.seq({s.frames(10), play, s.frames(10)});
+    progress(s, a, P::Translation, play,
+             {s.b.param(1) + 2.0 * min(s.b.param(0) * 5.0, s.b.constant(1)), s.b.param(2), s.b.param(3)});
+    release(s, a, P::Translation, 0);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    auto base = [&](std::int64_t t) { return clock ? FrameGrid::seconds(t) : 0.5; };
+    const double held = base(10 * s.frame) + 2.0;
+    EXPECT_NEAR(e->evaluate(13 * s.frame).nodes[a][P::Translation][0], base(10 * s.frame) + 1.0, 1e-15);
+    for (std::int64_t f : {16, 25, 39}) {
+      EXPECT_DOUBLE_EQ(e->evaluate(f * s.frame).nodes[a][P::Translation][0], held) << clock << f;
+      EXPECT_DOUBLE_EQ(e->evaluate((f + 1) * s.frame - 1).nodes[a][P::Translation][0], held) << clock << f;
+    }
+    for (std::int64_t t : {40 * s.frame, 40 * s.frame + 1, 45 * s.frame, 49 * s.frame})
+      EXPECT_DOUBLE_EQ(e->evaluate(t).nodes[a][P::Translation][0], base(t)) << clock << t;
+    for (std::int64_t f = 0; f < e->duration(); ++f) {
+      const bool constant_shutter = (f >= 16 && f < 40) || !clock;
+      const bool ramp = f >= 10 && f < 16;
+      if (ramp) continue;
+      const auto one = snapshot_of(*e, f, 1), eight = snapshot_of(*e, f, 8);
+      if (constant_shutter)
+        EXPECT_EQ(one, eight) << clock << f;
+      else
+        EXPECT_NE(one, eight) << clock << f;
+    }
+  }
+}
+
+TEST(Release, EqualBytesInAnyFrameOrderAndOnThreads) {
+  ReleasedEnd r(true, true);
+  auto built = build(r.s);
+  ASSERT_TRUE(built);
+  auto first = evaluator(*built);
+  ASSERT_TRUE(first);
+  const std::int64_t frames = first->duration();
+  std::vector<std::vector<std::uint8_t>> bytes;
+  for (std::int64_t f = 0; f < frames; ++f) bytes.push_back(snapshot_of(*first, f));
+  std::vector<std::int64_t> order(static_cast<std::size_t>(frames));
+  for (std::int64_t i = 0; i < frames; ++i) order[std::size_t(i)] = i;
+  std::mt19937 rng(11);
+  std::shuffle(order.begin(), order.end(), rng);
+  auto shuffled = evaluator(*built);
+  ASSERT_TRUE(shuffled);
+  for (std::int64_t f : order) EXPECT_EQ(snapshot_of(*shuffled, f), bytes[std::size_t(f)]) << f;
+  auto threaded = evaluator(*built);
+  ASSERT_TRUE(threaded);
+  std::vector<std::vector<std::uint8_t>> mine(static_cast<std::size_t>(frames));
+  std::vector<std::thread> pool;
+  for (std::int64_t k = 0; k < 4; ++k)
+    pool.emplace_back([&, k] {
+      for (std::int64_t f = frames - 1 - k; f >= 0; f -= 4) {
+        ir::Diagnostics d;
+        if (auto b = threaded->snapshot(f, 1, d)) mine[std::size_t(f)] = std::move(*b);
+      }
+    });
+  for (std::thread& t : pool) t.join();
+  for (std::int64_t f = 0; f < frames; ++f) EXPECT_EQ(mine[std::size_t(f)], bytes[std::size_t(f)]) << f;
+}
+
+
+// ------------------------------------------------------------------ an instant's states
+
+/// At 10: a step sets a's opacity from 0.8 to 0.4, and a tween from the current
+/// value starts on it; b's tween ends; path c's tween starts; d captures a's opacity
+/// and e captures c's box (both ProgressClips starting at 10); f's tween ending at 10
+/// reads a's opacity live.
+struct Instant {
+  Package s;
+  std::uint32_t a = 0, b = 0, c = 0, d = 0, e = 0, f = 0;
+  static constexpr std::int64_t at = 10;
+  Instant() {
+    a = s.group(), b = s.group(), c = s.path(0, unit_square()), d = s.group(), e = s.group(), f = s.group();
+    s.base(a, P::Opacity, constant({0.8}));
+    s.base(c, P::FillOpacity, constant({1}));
+    const auto before = s.frames(10), step = s.elastic(0), after = s.frames(10);
+    s.t().root = s.seq({before, step, after, s.frames(5)});
+    s.tween(a, P::Opacity, step, constant({0.4}), constant({0.4}));
+    s.tween(a, P::Opacity, after, from_current(), constant({1}));
+    s.tween(b, P::Translation, before, constant({0, 0, 0}), constant({3, 0, 0}));
+    s.tween(c, P::Translation, after, constant({5, 0, 0}), constant({6, 0, 0}));
+    progress(s, d, P::Opacity, after, {captured(s, a, C::Property, 0, P::Opacity)});
+    progress(s, e, P::Translation, after, {captured(s, c, C::AnchorBox, 0), s.b.param(2), s.b.param(3)});
+    s.tween(f, P::Opacity, before, constant({0}), expr({read(s, a, C::Property, 0, P::Opacity).id}));
+  }
+};
+
+/// evaluate_in, expecting no tie reported.
+EvaluatedScene in_state(const SceneEvaluator& e, std::int64_t t, InstantState st) {
+  ir::Diagnostics d;
+  EvaluatedScene out = e.evaluate_in(t, st, d);
+  EXPECT_TRUE(d.items().empty()) << t << messages(d);
+  return out;
+}
+
+TEST(Instant, TheStatesBeforeActivation) {
+  Instant i;
+  auto built = build(i.s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t t = Instant::at * i.s.frame;
+  const EvaluatedScene left = in_state(*e, t, InstantState::LeftLimit);
+  const EvaluatedScene steps = in_state(*e, t, InstantState::StepsApplied);
+  const EvaluatedScene frame = e->evaluate(t);
+  // The step: out of the left limit, in from state 2; the tween starting with it, in
+  // the frame only (from the step's value, at progress 0).
+  EXPECT_DOUBLE_EQ(left.nodes[i.a][P::Opacity][0], 0.8);
+  EXPECT_DOUBLE_EQ(steps.nodes[i.a][P::Opacity][0], 0.4);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.a][P::Opacity][0], 0.4);
+  // A clip ending there holds its end in every state; one starting there is absent
+  // before activation.
+  for (const EvaluatedScene* x : {&left, &steps, &frame})
+    EXPECT_DOUBLE_EQ(x->nodes[i.b][P::Translation][0], 3);
+  EXPECT_DOUBLE_EQ(left.nodes[i.c][P::Translation][0], 0);
+  EXPECT_DOUBLE_EQ(steps.nodes[i.c][P::Translation][0], 0);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.c][P::Translation][0], 5);
+  // A capture at the instant reads state 2: d's capture of a, e's of c's box.
+  EXPECT_DOUBLE_EQ(frame.nodes[i.d][P::Opacity][0], steps.nodes[i.a][P::Opacity][0]);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.e][P::Translation][0], steps.nodes[i.c].world[12] - 1);
+  EXPECT_DOUBLE_EQ(frame.nodes[i.e][P::Translation][0], -1);
+  // An end at the instant reads state 1 live: f holds a's left limit.
+  EXPECT_DOUBLE_EQ(e->evaluate(15 * i.s.frame).nodes[i.f][P::Opacity][0], left.nodes[i.a][P::Opacity][0]);
+  // Away from any clip boundary, both states are the frame.
+  const std::int64_t mid = 15 * i.s.frame + 7;
+  const EvaluatedScene m = e->evaluate(mid);
+  for (InstantState st : {InstantState::LeftLimit, InstantState::StepsApplied}) {
+    const EvaluatedScene x = in_state(*e, mid, st);
+    for (std::uint32_t n = 0; n < m.nodes.size(); ++n) {
+      EXPECT_EQ(x.nodes[n].properties, m.nodes[n].properties) << n;
+      EXPECT_EQ(x.nodes[n].world, m.nodes[n].world) << n;
+    }
+  }
+}
+
+bool same_scene(const EvaluatedScene& x, const EvaluatedScene& y) {
+  if (x.time != y.time || x.nodes.size() != y.nodes.size() || x.reads != y.reads || x.has_read != y.has_read)
+    return false;
+  for (std::size_t n = 0; n < x.nodes.size(); ++n) {
+    const EvaluatedNode &p = x.nodes[n], &q = y.nodes[n];
+    if (p.properties != q.properties || p.world != q.world || p.local != q.local || p.visible != q.visible ||
+        p.opacity != q.opacity)
+      return false;
+  }
+  return true;
+}
+
+TEST(Instant, TheSameInAnyOrderAndOnThreads) {
+  Instant i;
+  auto built = build(i.s);
+  ASSERT_TRUE(built);
+  std::vector<std::pair<std::int64_t, InstantState>> asks;
+  for (std::int64_t f : {0, 5, 9, 10, 11, 15, 20, 24})
+    for (InstantState st : {InstantState::LeftLimit, InstantState::StepsApplied}) asks.emplace_back(f * i.s.frame, st);
+  auto first = evaluator(*built);
+  ASSERT_TRUE(first);
+  std::vector<EvaluatedScene> expect;
+  for (const auto& [t, st] : asks) expect.push_back(in_state(*first, t, st));
+  // A fresh evaluator, asked in a shuffled order, frames between.
+  std::vector<std::size_t> order(asks.size());
+  for (std::size_t k = 0; k < order.size(); ++k) order[k] = k;
+  std::mt19937 rng(5);
+  std::shuffle(order.begin(), order.end(), rng);
+  auto shuffled = evaluator(*built);
+  ASSERT_TRUE(shuffled);
+  for (std::size_t k : order) {
+    (void)shuffled->evaluate(asks[k].first);
+    EXPECT_TRUE(same_scene(in_state(*shuffled, asks[k].first, asks[k].second), expect[k])) << k;
+  }
+  // Four threads on one fresh evaluator, interleaved, from the end down.
+  auto threaded = evaluator(*built);
+  ASSERT_TRUE(threaded);
+  std::vector<char> ok(asks.size(), 0);
+  std::vector<std::thread> pool;
+  for (std::size_t w = 0; w < 4; ++w)
+    pool.emplace_back([&, w] {
+      for (std::size_t k = asks.size() - 1 - w; k < asks.size(); k -= 4) {
+        ir::Diagnostics d;  // no EXPECT off the main thread
+        ok[k] = same_scene(threaded->evaluate_in(asks[k].first, asks[k].second, d), expect[k]) && d.items().empty();
+      }
+    });
+  for (std::thread& th : pool) th.join();
+  for (std::size_t k = 0; k < asks.size(); ++k) EXPECT_TRUE(ok[k]) << k;
+}
+
+TEST(Instant, ATieTheStateHoldsIsReported) {
+  // Two steps set a's opacity at 10 (0.2, 0.6) under a tween starting there: frames
+  // show the tween, so the package builds; S2 at 10 holds the tie, S1 does not, nor
+  // does S2 at another instant. b, untied, is never reported.
+  Package s;
+  const auto a = s.group(), b = s.group();
+  const auto z1 = s.elastic(0), z2 = s.elastic(0), run = s.frames(10);
+  s.t().root = s.seq({s.frames(10), s.par({z1, z2, run}), s.frames(5)});
+  s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+  s.tween(a, P::Opacity, z2, constant({0.6}), constant({0.6}));
+  s.tween(a, P::Opacity, run, constant({1}), constant({0}));
+  s.tween(b, P::Opacity, run, constant({1}), constant({0}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t t = 10 * s.frame;
+  ir::Diagnostics d;
+  const EvaluatedScene x = e->evaluate_in(t, InstantState::StepsApplied, d);
+  ASSERT_EQ(d.items().size(), 1u) << messages(d);
+  EXPECT_TRUE(d.contains("AMBIGUOUS_PREDECESSOR"));
+  EXPECT_EQ(d.items()[0].node_id, built->container->package()->composition()->nodes()->Get(a)->id());
+  EXPECT_NE(messages(d).find("(node " + std::to_string(a) + ")"), std::string::npos) << messages(d);
+  const double v = x.nodes[a][P::Opacity][0];
+  EXPECT_TRUE(v == 0.2 || v == 0.6) << v;
+  (void)in_state(*e, t, InstantState::LeftLimit);
+  (void)in_state(*e, 5 * s.frame, InstantState::StepsApplied);
+  (void)in_state(*e, 20 * s.frame, InstantState::LeftLimit);
+}
+
+TEST(Instant, ATieAReleasedClipUncoversIsReported) {
+  // A released tween on a's opacity over [0, 10), two steps at 2 under it, a step at
+  // 10. Frames show the tie nowhere (the tween spans 2, the step supersedes at 10),
+  // and no end reads a there. S1 at 10: the tween has released and the step has not
+  // started, so the tie shows; S2 at 10 sees the step.
+  Package s;
+  const auto a = s.group();
+  const auto r = s.frames(10), z1 = s.elastic(0), z2 = s.elastic(0), z3 = s.elastic(0);
+  s.t().root = s.seq({s.par({r, s.seq({s.frames(2), s.par({z1, z2})})}), z3, s.frames(5)});
+  s.tween(a, P::Opacity, r, constant({1}), constant({0.5}));
+  release(s, a, P::Opacity, 0);
+  s.tween(a, P::Opacity, z1, constant({0.2}), constant({0.2}));
+  s.tween(a, P::Opacity, z2, constant({0.3}), constant({0.3}));
+  s.tween(a, P::Opacity, z3, constant({0.7}), constant({0.7}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  ir::Diagnostics d;
+  (void)e->evaluate_in(10 * s.frame, InstantState::LeftLimit, d);
+  EXPECT_EQ(d.items().size(), 1u) << messages(d);
+  EXPECT_NE(messages(d).find("left limit"), std::string::npos) << messages(d);
+  EXPECT_DOUBLE_EQ(in_state(*e, 10 * s.frame, InstantState::StepsApplied).nodes[a][P::Opacity][0], 0.7);
+  EXPECT_DOUBLE_EQ(in_state(*e, 5 * s.frame, InstantState::LeftLimit).nodes[a][P::Opacity][0], 0.75);
+}
 
 }  // namespace
 }  // namespace palladion::eval::test

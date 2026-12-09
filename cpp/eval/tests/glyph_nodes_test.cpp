@@ -457,6 +457,7 @@ namespace {
 // evaluator creation, one frame's snapshot and Tier 0 at 1080p, whole-node form against glyph
 // form. A measurement, run by hand under the machine's measurement lock:
 //   PLD_GLYPH_EQUATIONS=300 pld_eval_paths_test --gtest_also_run_disabled_tests --gtest_filter=*GlyphCost*
+// with PLD_GLYPH_CANDIDATES and PLD_GLYPH_STEPS as below.
 TEST(GlyphCost, DISABLED_ManyEquations) {
   using Clock = std::chrono::steady_clock;
   const char* env = std::getenv("PLD_GLYPH_EQUATIONS");
@@ -466,6 +467,26 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
   for (bool glyphs : {false, true}) {
     Package s;
     const auto eqs = tile(s, ts, count, glyphs);
+    // PLD_GLYPH_CANDIDATES=n (from C3 V6, for numbers that follow a value): glyph j's Visible is an
+    // expression of Time that holds when j mod n is 0, and its Translation an expression of Time, so
+    // no glyph is static and the others emit no draw (n = 10 leaves 2 of the 14 items drawing; n = 1
+    // keeps every glyph drawing). PLD_GLYPH_STEPS=k evaluates k shutter steps per frame.
+    const char* cand_env = std::getenv("PLD_GLYPH_CANDIDATES");
+    const int candidates = cand_env ? std::atoi(cand_env) : 0;
+    const char* steps_env = std::getenv("PLD_GLYPH_STEPS");
+    const int steps_read = steps_env ? std::atoi(steps_env) : 1;
+    ASSERT_GE(steps_read, 1) << "PLD_GLYPH_STEPS is a positive count of shutter steps";
+    const std::uint32_t steps = std::uint32_t(steps_read);
+    if (glyphs && candidates > 0) {
+      const std::uint32_t items = std::uint32_t(ts.ranges().size());
+      for (auto e : eqs)
+        for (std::uint32_t j = 0; j < items; ++j) {
+          const E digit = floor(s.b.time() * 0.0 + 0.5);  // 0 at every instant, bound to Time
+          const E cursor = s.b.time() * 0.0 + 0.25;
+          s.base(e + 1 + j, P::Visible, expr({eq(digit, s.b.constant(double(j % candidates))).id}));
+          s.base(e + 1 + j, P::Translation, expr({(cursor - 0.25).id, (digit * 0.0).id, s.b.constant(0.0).id}));
+        }
+    }
     const auto t0 = Clock::now();
     const auto wire = s.wire();
     const auto t1 = Clock::now();
@@ -499,7 +520,7 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
     render::tier0::ThreadPool pool(0);
     for (int rep = 0; rep < 6; ++rep) {
       const auto t3a = Clock::now();
-      const auto snap = snapshot_of(*ev, 0);
+      const auto snap = snapshot_of(*ev, 0, steps);
       const auto t4 = Clock::now();
       render::tier0::OverlayLists lists;
       render::tier0::overlay_lists(
