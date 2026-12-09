@@ -4,6 +4,7 @@ and `dash_offset`, so what is checked here is what the goldens cannot see."""
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 import palladion.geometry as G
@@ -168,3 +169,16 @@ def test_the_count_reads_the_ends_of_the_path_the_engine_is_given() -> None:
     line.start_new_path((10, 0, 0))
     line.node.dash = Dash(dash_length=0.5)
     assert len(line.get_dash_pieces()) == 3
+
+
+def test_the_dash_proportions_are_those_the_pieces_are_cut_at() -> None:
+    from palladion.mobject import manim_math as mm
+
+    circle = G.DashedVMobject(G.Circle(), num_dashes=7, dash_offset=0.6)
+    spans = circle.get_dash_proportions()
+    assert len(spans) == 7 and any(a > b for a, b in spans)  # one runs across the start
+    line = G.DashedLine((0, 0, 0), (3, 1, 0))
+    pts = np.asarray(line.points)
+    for (a, b), piece in zip(line.get_dash_proportions(), line.get_dash_pieces(), strict=True):
+        np.testing.assert_allclose(piece[0], mm.bezier(pts[:4])(a), atol=1e-12)
+        np.testing.assert_allclose(piece[-1], mm.bezier(pts[:4])(b), atol=1e-12)
