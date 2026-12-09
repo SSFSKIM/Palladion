@@ -80,7 +80,7 @@ Interval random_box(std::mt19937_64& rng, double lo, double hi) {
 TEST(Intervals, EachOperationContainsItsSampledValues) {
   std::mt19937_64 rng(20261206);
   for (const OpRow& row : op_table()) {
-    if (row.flags & (kLeaf | kLoop)) continue;
+    if (row.flags & (kLeaf | kLoop | kResource)) continue;  // Sampled: sampled_test's own
     Builder b;
     const E u = b.param(0), v = b.param(1), w = b.param(2);
     E out;

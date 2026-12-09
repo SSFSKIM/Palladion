@@ -420,10 +420,26 @@ struct RenderPassDesc {
     std::span<Buffer* const> vertexBuffers;  // every buffer the pass will pass to setVertexBuffer
     std::span<Buffer* const> indexBuffers;   // every buffer the pass will pass to setIndexBuffer
     const char* label = "";
+    // Resources that more than one of this pass's draws accesses, at least one of them writing, without a
+    // race: no location one draw writes is read or written by another draw of the pass, or the locations
+    // they share are touched only by atomic operations. Naming one is its author's statement of that, with the
+    // reason in a comment at the call site. It affects validation only: a synchronisation-validation report whose
+    // two accesses are of a named resource and inside this one pass is counted, not an error (Vulkan; the counts
+    // per pass are printed when the device is destroyed). Every other report stays an error. Empty by default.
+    std::span<Buffer* const> raceFreeBuffers{};
+    std::span<Texture* const> raceFreeTextures{};
 };
 struct ComputePassDesc {
     std::span<BindGroup* const> bindGroups;  // every group the pass will set
     const char* label = "";
+    // Resources that more than one of this pass's dispatches accesses, at least one of them writing, without a
+    // race: no location one dispatch writes is read or written by another dispatch of the pass, or the locations
+    // they share are touched only by atomic operations. Naming one is its author's statement of that, with the
+    // reason in a comment at the call site. It affects validation only: a synchronisation-validation report whose
+    // two accesses are of a named resource and inside this one pass is counted, not an error (Vulkan; the counts
+    // per pass are printed when the device is destroyed). Every other report stays an error. Empty by default.
+    std::span<Buffer* const> raceFreeBuffers{};
+    std::span<Texture* const> raceFreeTextures{};
 };
 
 // What a native pass touches, and where (FD7 rule 1 for code written against a backend's own API).
@@ -706,9 +722,9 @@ struct DeviceOptions {
     // Receives each error's message (also counted by errorCount), on any thread. Unset: the first 50 go to stderr.
     std::function<void(const char* message)> onError;
     SyncMode sync = SyncMode::Derived;
-    // A copy queue where the device has one (Caps::copyQueue). Off by default (an opt-in, by C1's ruling, until the
-    // checker that judges its synchronisation has been re-reviewed).
-    bool copyQueue = false;
+    // A copy queue where the device has one (Caps::copyQueue). On by default (C1's ruling, on K2.e's evidence: the
+    // checker judged against synchronisation validation with it on and off, and its speed measured).
+    bool copyQueue = true;
     // A directory for the pipeline cache, which is read when the device is created and written when it is destroyed
     // ("": none). Output-neutral; the battery proves it. Keyed inside by the device and its driver. Off on Metal under
     // shader validation (MTL_SHADER_VALIDATION=1), whose instrumented pipelines do not archive; the debug layer alone
