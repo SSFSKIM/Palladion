@@ -16,6 +16,7 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 | `fading.py` | `manim/animation/fading.py` | The fade is the node's opacity; the shift and scale are recorded on the kernel's view of the subject |
 | `rotation.py` | `manim/animation/rotation.py` | A turn of each node about the point, read when the animation starts |
 | `creation.py` | `manim/animation/creation.py` | A partial path is the path's visible range (the engine's trim), asked of each drawn member; the outline's style and the opacity set by count are paint on the nodes that draw each member; `SpiralIn`'s path is each shape's translation from reads of the state when it starts |
+| `_base.py` | `manim/animation/animation.py` | Manim's base keywords (`reverse_rate_function`, `remover`, `introducer`, `suspend_mobject_updating`, `name`) and `get_sub_alpha`'s reversed form, for every class here |
 
 The frames equal the pinned release's (goldens `tests/parity/goldens/v5_*.json`, compared
 in evaluation of the built package by `tests/golden.py`).

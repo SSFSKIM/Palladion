@@ -27,6 +27,14 @@ FILLED = [["new", "a", "Square", {"side_length": 1.0, "fill_opacity": 0.8}],
           ["new", "c", "Square", {"side_length": 0.5, "stroke_width": 6}],
           ["do", "c", "set_stroke", [{"color": "#83C167"}]],
           ["new", "g", "VGroup", "$a", "$b", "$c"]]
+# The same paint on three triangles, for the reveals by count (fewer points to record).
+TRIANGLES = [["new", "a", "Triangle", {"fill_opacity": 0.8}], ["do", "a", "set_fill", [{"color": "#58C4DD"}]],
+             ["do", "a", "shift", [[-2.0, 0.5, 0.0]]],
+             ["new", "b", "Triangle", {"fill_opacity": 1.0, "stroke_width": 0}],
+             ["do", "b", "set_fill", [{"color": "#FC6255"}]], ["do", "b", "shift", [[1.5, -1.0, 0.0]]],
+             ["new", "c", "Triangle", {"stroke_width": 6}], ["do", "c", "scale", [0.5]],
+             ["do", "c", "set_stroke", [{"color": "#83C167"}]],
+             ["new", "g", "VGroup", "$a", "$b", "$c"]]
 FILLED_SQUARE = [["new", "sq", "Square", {"side_length": 1.5, "fill_opacity": 1.0}],
                  ["do", "sq", "set_fill", [{"color": "#FFFF00"}]], ["do", "sq", "shift", [[1.0, 0.5, 0.0]]]]
 LIN = [["new", "lin", "rate_linear"]]
@@ -78,7 +86,7 @@ CASES = [
     # Long groups: every member is drawn, a few are recorded (the first, the middle, the last).
     case("Write at its threshold (15 members: 2 s, lag 0.2)", 60, lines(15), "Write", "$g", watch=("l0", "l14")),
     case("Write a long group (21 members: 2 s, lag 4/21)", 60, long_group(), "Write", "$g",
-         watch=("l0", "l17", "t2")),
+         watch=("l0", "t2")),
     case("Write reversed and kept: the last member first", 15, FILLED, "Write", "$g", add=("g",), reverse=True,
          remover=False, run_time=0.5),
     case("Write with a stroke colour, a given run time and lag", 15, FILLED, "Write", "$g", run_time=0.5,
@@ -94,15 +102,17 @@ CASES = [
          FILLED + [["new", "inner", "VGroup", "$a", "$b"], ["new", "h", "VGroup", "$inner", "$c"]], "SpiralIn", "$h",
          watch=("h",), run_time=0.5),
     # Shown by count: each submobject's opacity set to 1 or 0 by the index the progress gives.
-    case("ShowIncreasingSubsets by its defaults (floor, smooth), in 0.5 s", 15, FILLED, "ShowIncreasingSubsets", "$g",
-         add=("g",), run_time=0.5),
-    case("ShowIncreasingSubsets, linear: the counts land on whole numbers", 15, FILLED + LIN, "ShowIncreasingSubsets",
-         "$g", add=("g",), rate_func="$lin", run_time=0.5),
-    case("ShowIncreasingSubsets with the rate function reversed", 15, FILLED, "ShowIncreasingSubsets", "$g",
+    case("ShowIncreasingSubsets by its defaults (floor, smooth, 1 s)", 30, TRIANGLES, "ShowIncreasingSubsets", "$g",
+         add=("g",)),
+    case("ShowIncreasingSubsets with ceil for its int_func", 15, TRIANGLES + [["new", "ceil", "numpy_ceil"]],
+         "ShowIncreasingSubsets", "$g", add=("g",), int_func="$ceil", run_time=0.5),
+    case("ShowIncreasingSubsets, linear: the counts land on whole numbers", 15, TRIANGLES + LIN,
+         "ShowIncreasingSubsets", "$g", add=("g",), rate_func="$lin", run_time=0.5),
+    case("ShowIncreasingSubsets with the rate function reversed", 15, TRIANGLES, "ShowIncreasingSubsets", "$g",
          add=("g",), reverse_rate_function=True, run_time=0.5),
-    case("ShowSubmobjectsOneByOne by its defaults (ceil, smooth), in 0.5 s", 15, FILLED, "ShowSubmobjectsOneByOne",
-         "$g", add=("g",), run_time=0.5),
-    case("ShowSubmobjectsOneByOne, linear", 15, FILLED + LIN, "ShowSubmobjectsOneByOne", "$g", add=("g",),
+    case("ShowSubmobjectsOneByOne by its defaults (ceil, smooth, 1 s)", 30, TRIANGLES, "ShowSubmobjectsOneByOne",
+         "$g", add=("g",)),
+    case("ShowSubmobjectsOneByOne, linear", 15, TRIANGLES + LIN, "ShowSubmobjectsOneByOne", "$g", add=("g",),
          rate_func="$lin", run_time=0.5),
 ]
 

@@ -23,7 +23,8 @@ end state). The golden holds:
   family before the play, while it runs and after it.
 
 The namespace a program sees is Manim's, plus `rate_<name>()`, which gives the rate
-function `name` so a program can pass one by reference.
+function `name` so a program can pass one by reference, and `numpy_<name>()`, numpy's
+function `name` (an `int_func`).
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ RATES = ("linear", "smooth", "there_and_back", "rush_into", "rush_from", "double
 
 
 class Namespace:
-    """Manim's classes, `rate_<name>()` and whatever a generator adds."""
+    """Manim's classes, `rate_<name>()`, `numpy_<name>()` and whatever a generator adds."""
 
     def __init__(self, **extra):
         self.extra = extra
@@ -56,6 +57,9 @@ class Namespace:
             return self.extra[name]
         if name.startswith("rate_") and name[5:] in RATES:
             f = getattr(manim.rate_functions, name[5:])
+            return lambda: f
+        if name.startswith("numpy_"):
+            f = getattr(np, name[6:])
             return lambda: f
         return getattr(manim, name)
 

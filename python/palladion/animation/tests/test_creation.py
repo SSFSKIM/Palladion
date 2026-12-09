@@ -5,9 +5,12 @@ from __future__ import annotations
 import pytest
 
 from palladion import rate as R
-from palladion.animation import Create, DrawBorderThenFill, ShowSubmobjectsOneByOne, Write
+from palladion.animation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn,
+                                 Write)
 from palladion.geometry import Line, Square
 from palladion.mobject import VGroup
+from palladion.mobject.typeset import using_measure_provider
+from palladion.timeline import AnimationGroup, Scene, Sequential, Wait
 
 from . import golden
 
@@ -38,18 +41,59 @@ def test_each_reveals_default_rate_function_ends_at_exactly_one() -> None:
         R.smooth, R.double_smooth, R.linear)
 
 
-def _strokes(n: int) -> list:
-    return [Line([i, 0, 0], [i, 1, 0]) for i in range(n)]
+def _strokes(n: int, first: int = 0) -> list:
+    out = [Line([0.1 * i, 0, 0], [0.1 * i, 1, 0]) for i in range(first, first + n)]
+    for i, m in enumerate(out, first):
+        m.node.key = f"l{i}"
+    return out
 
 
-def test_writes_defaults_count_the_members_when_they_are_read_not_at_the_authors_line() -> None:
-    """Manim's `_set_default_config_from_length`, counted where the timeline reads it:
-    a family that grows after the line is counted as it stands then."""
+def _trim_end(p: float, i: int, n: int, lag: float) -> float:
+    """A linear Write's trim end of member `i` of `n` at progress `p`: the outline drawn
+    in the first half of the member's progress, whole in the second."""
+    a = p * ((n - 1) * lag + 1) - i * lag
+    return 1.0 if a >= 0.5 else 0.0 if a <= 0 else 2 * a
+
+
+def _played(pld_ir, tmp_path, item, *, key: str) -> golden.Evaluated:
+    item.key = key
+    s = Scene(fps=30)
+    s.timeline = Sequential(Wait(1 / 30), item, Wait(1 / 30))
+    return golden.Evaluated(pld_ir, s, tmp_path)
+
+
+def test_write_in_a_group_keeps_the_count_the_group_was_built_with(pld_ir, tmp_path) -> None:
+    """The group fixes its windows from Write's run time when it is built; the lag the
+    reveal draws with is the one counted then, held, though the family grows after."""
+    g = VGroup(*_strokes(3))
+    w = Write(g)
+    group = AnimationGroup(w, Create(Square(side_length=0.5)))
+    g.add(*_strokes(18, first=3))
+    ev = _played(pld_ir, tmp_path, group, key="grp")
+    assert ev.spans["grp"] == (1, 31)  # the window of 3 members: 1 s
+    assert (w.run_time, w.lag_ratio) == (1, 0.2)
+    for i, k in ((0, 1), (0, 2), (20, 25), (20, 26), (10, 13)):  # all 21 drawn, at the lag of 3: 0.2
+        assert abs(ev.prop(f"l{i}", "trim_end", 1 + k)[0] - _trim_end(k / 30, i, 21, 0.2)) < 1e-12, (i, k)
+
+
+def test_write_counts_members_added_after_its_line_where_the_compile_reads_it(pld_ir, tmp_path) -> None:
+    g = VGroup(*_strokes(3))
+    w = Write(g)
+    g.add(*_strokes(18, first=3))
+    ev = _played(pld_ir, tmp_path, w, key="w")
+    assert ev.spans["w"] == (1, 61)  # 21 members: 2 s
+    assert (w.run_time, w.lag_ratio) == (2, 4.0 / 21)
+    for i, k in ((0, 2), (20, 52), (20, 55), (10, 30)):
+        assert abs(ev.prop(f"l{i}", "trim_end", 1 + k)[0] - _trim_end(k / 60, i, 21, 4.0 / 21)) < 1e-12, (i, k)
+
+
+def test_writes_defaults_are_counted_once_and_held_by_copies() -> None:
     g = VGroup(*_strokes(3))
     w = Write(g)
     assert (w.run_time, w.lag_ratio) == (1, 0.2)
-    g.add(*_strokes(18))
-    assert (w.run_time, w.lag_ratio) == (2, 4.0 / 21)
+    g.add(*_strokes(18, first=3))
+    assert (w.run_time, w.lag_ratio) == (1, 0.2)
+    assert (w.copy().run_time, w.copy().lag_ratio) == (1, 0.2)
     given = Write(g, run_time=0.5, lag_ratio=0.5)
     assert (given.run_time, given.lag_ratio) == (0.5, 0.5)
 
@@ -62,13 +106,55 @@ def test_show_submobjects_one_by_one_takes_a_list_as_manim_does() -> None:
 
 def test_spiral_in_refuses_a_shape_whose_points_python_does_not_hold() -> None:
     """Its turn is about each shape's centre of mass, the mean of its control points."""
-    from palladion.animation import SpiralIn
     from palladion.core import Path
     from palladion.mobject import Group, Mobject
-    from palladion.timeline import Scene, Sequential
 
     wrapped = Mobject(Path([0, 1], [(0.0, 0.0), (1.0, 0.0)]))
     s = Scene(fps=30)
     s.timeline = Sequential(SpiralIn(Group(Square(), wrapped)))
     with pytest.raises(NotImplementedError, match="centre of mass"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("cls", [ShowIncreasingSubsets, ShowSubmobjectsOneByOne, SpiralIn])
+@pytest.mark.parametrize("typeset", ["Text", "MathTex"])
+def test_a_reveal_of_members_refuses_a_typeset_subject_before_reading_a_member(cls, typeset) -> None:
+    """In Manim the members are its letters or glyphs, which are not members here yet; an
+    equation is not made to declare them (it would, while the clips are written)."""
+    import palladion
+    from palladion.mobject.typeset import RecordedBoxes
+    from palladion.tex.tests.conftest import FakeStructures
+
+    provider = FakeStructures() if typeset == "MathTex" else RecordedBoxes(default=(0.0, -0.2, 1.0, 0.7))
+    with using_measure_provider(provider):
+        subject = getattr(palladion, typeset)("ab")
+        s = Scene(fps=30)
+        s.add(subject)
+        s.timeline = Sequential(cls(subject))
+        with pytest.raises(NotImplementedError, match="letters or glyphs"):
+            s.to_wire()
+        assert not getattr(subject, "glyphs_declared", False)
+
+
+# -- Manim's base keywords (`_base.py`) ------------------------------------------------------------
+def test_suspend_mobject_updating_decides_whether_a_followed_property_is_frozen() -> None:
+    from palladion.ir import schema_fb as fb
+    from palladion.timeline.tests.test_suspension import pair, releases
+
+    for suspend, frozen in ((True, [True]), (False, [])):
+        a, b = pair()  # `a` follows `b`
+        s = Scene(fps=30)
+        s.add(a, b)
+        s.timeline = Sequential(Create(a, introducer=False, suspend_mobject_updating=suspend))
+        assert releases(s, a, fb.PropertyId.Translation) == frozen
+
+
+def test_remover_takes_the_subject_off_screen_at_its_end(pld_ir, tmp_path) -> None:
+    sq = Square(side_length=0.5)
+    sq.node.key = "sq"
+    ev = _played(pld_ir, tmp_path, SpiralIn(VGroup(sq), run_time=0.5, remover=True), key="s")
+    assert ev.visible("sq", 15) and not ev.visible("sq", 16)
+
+
+def test_name_is_kept_and_draws_nothing() -> None:
+    assert Write(Square(), name="hello").name == "hello" and Create(Square()).name is None
