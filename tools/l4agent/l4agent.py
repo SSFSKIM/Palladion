@@ -394,14 +394,18 @@ class Fence:
 
     def close(self, idle_s: float) -> None:
         """Raises FileExistsError when someone else's nologin stands (shutdown, maintenance): not ours to replace."""
-        current = read(self.path)
-        if current and FENCE_TAG not in current:
-            raise FileExistsError("a nologin that is not ours stands (shutdown or maintenance)")
         tmp = self.path.with_name(self.path.name + ".palladion")
+        tmp.unlink(missing_ok=True)
         tmp.write_text(f"palladion-l4 is pausing: nothing used it for {idle_s / 60:.0f} minutes. Run your command "
                        f"again in a minute and it will be resumed. {FENCE_TAG}\n")
         os.chmod(tmp, 0o644)
-        os.replace(tmp, self.path)
+        try:
+            os.link(tmp, self.path)  # creates the fence only where none stands: never replaces another's
+        except FileExistsError:
+            if FENCE_TAG not in read(self.path):
+                raise FileExistsError("a nologin that is not ours stands (shutdown or maintenance)")
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def open(self) -> None:
         if FENCE_TAG in read(self.path):
@@ -575,6 +579,7 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     bid = boot_id(paths)
     if clock.get("boot_id") != bid:  # a fresh boot (a resume): the clock starts at boot
         clock = {"boot_id": bid, "last_activity": max(boot_time(paths), 0) or now}
+        paths.pausing.unlink(missing_ok=True)  # an earlier boot's pause call: that pause happened
     elif clock.get("pause_requested_at") and now - clock.get("last_tick", now) > TICK_GAP_S:
         # A resume that kept memory: a tick runs at all, so the pause is over. The clock starts now.
         event(paths, now, f"resumed after a {int(now - clock['last_tick'])} s gap (memory kept); fence removed")
@@ -587,7 +592,8 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
     if not clock.get("pause_requested_at") and paths.pausing.exists():
         # A tick was cut off after calling the pause and before recording it: the call may yet take effect.
         age = now - paths.pausing.stat().st_mtime
-        if 0 <= age < FENCE_MAX_S and not clock.get("resumed_gap"):
+        this_boot = paths.pausing.stat().st_mtime >= boot_time(paths)
+        if 0 <= age < FENCE_MAX_S and this_boot and not clock.get("resumed_gap"):
             clock["pause_requested_at"] = paths.pausing.stat().st_mtime
             clock["settle_s"] = UNKNOWN_SETTLE_S
             event(paths, now, "found a pause call in flight from an interrupted tick; the fence stays")

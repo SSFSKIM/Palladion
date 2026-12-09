@@ -515,7 +515,8 @@ def test_a_pause_call_from_an_interrupted_tick_keeps_the_fence(box):
     box.paths.state.mkdir()
     box.paths.clock.write_text(json.dumps({"boot_id": BOOT, "last_activity": T0}))
     box.paths.pausing.touch()  # the call went out; the tick died before recording it
-    now = box.paths.pausing.stat().st_mtime + 30
+    os.utime(box.paths.pausing, (T0, T0))
+    now = T0 + 30
     fw = FakeFence()
     fw.closed = True
     what, fw = tick(box, now, fw=fw)
@@ -568,3 +569,23 @@ def test_a_resume_that_kept_memory_drops_the_fence_on_its_first_tick(box):
     what, fw = tick(box, later, fw=fw)
     assert what.startswith("idle 0") and not fw.closed and not box.paths.pausing.exists()
     assert "memory kept" in box.paths.events.read_text()
+
+
+def test_an_empty_or_late_system_nologin_is_not_replaced(tmp_path):
+    f = l4agent.Fence(tmp_path / "nologin")
+    (tmp_path / "nologin").write_text("")  # maintenance, empty
+    with pytest.raises(FileExistsError):
+        f.close(1200)
+    assert (tmp_path / "nologin").read_text() == ""
+    (tmp_path / "nologin").unlink()
+    f.close(1200)
+    f.close(1200)  # ours already: fine
+    assert f.is_closed() and not (tmp_path / "nologin.palladion").exists()
+
+
+def test_a_pause_marker_from_an_earlier_boot_is_discarded(box):
+    box.paths.state.mkdir()
+    box.paths.clock.write_text(json.dumps({"boot_id": "old-boot", "last_activity": T0}))
+    box.paths.pausing.touch()
+    what, fw = tick(box, box.paths.pausing.stat().st_mtime + 60)
+    assert not what.startswith("pausing") and not box.paths.pausing.exists()
