@@ -1,0 +1,319 @@
+"""`FadeTransform` and `FadeTransformPieces` (C3 V5 M3).
+
+Ported from `manim/animation/transform.py` of Manim CE 0.20.1 (MIT; licences and what
+changed in NOTICE.md beside this file).
+
+Manim plays the source and a copy of the target at once (`Group(source,
+target.copy())`): the source moves onto the target's box (`replace(target,
+stretch=True)`, or a uniform scale to its `dim_to_match` where `stretch=False`) while it
+fades to nothing, and the copy moves from the source's box onto its own while it fades
+in (`ghost_to`, `set_opacity(0)`). The play puts the two on top, the copy above; at the
+end the group is taken off, the source restored as it was built, and the target itself,
+never animated, is put on screen at the top. `FadeTransformPieces` aligns the two
+objects' members first (`align_submobjects`) and ghosts each member of one family onto
+the member at the same place in the other, each by its own box. A `lag_ratio` staggers
+the members with points of the group, the source's then the copy's, as one family.
+
+No points are morphed, so nothing is baked: the copy of the target is made at the
+hand-over (its nodes keyed `<key>.target.<i>`, i over its members with points), each
+moving handle is recorded on the kernel's view of it (`mob.animate.replace(...)`,
+`animation/recorded.py`), the source's forward and the copy's backward, and each fades
+by its node's opacity, which multiplies its paint as Manim's interpolated alpha does.
+Under a lag each member with points moves and fades at its own index in the group's
+family: the view staggers a family's members about the family's map, offset here to
+the group's index (the copy's members after the source's). A piece's end state depends
+only on its own box and the box it is ghosted onto, whatever its owners were ghosted
+onto before it, so the pieces are recorded leaf by leaf.
+
+Refused: an arc (`path_arc`; Manim moves the points of a stretch along arcs, which no
+transform of the node holds: the warp form, `ApplyMatrix`, is the way); under a lag, a
+member with points and members of its own (its fade would carry them) and a family the
+view cannot stagger (a node that carries its members); for the pieces, a member that has
+points of its own and members too, and two families whose shapes do not zip (Manim
+raises `ValueError` there). Differences from Manim: the copy is made of the target as
+authored, where Manim copies it as it stands when the animation is built, so a target
+moved by an animation before this one is refused; a target already on screen keeps its
+place in the paint order at the end, where Manim's `scene.add` brings it to the top.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from dataclasses import replace as _with
+
+from palladion.animation._base import ManimAnimation
+from palladion.timeline.animation import Change, _handles_only
+
+from .morphing import child_key
+
+
+def _as_it_was(cur):
+    return cur
+
+
+@dataclass
+class _Ghost:
+    """A moving handle: the handle whose box it is ghosted onto, whether it is the
+    source's (forward) or the copy's, the nodes its fade writes, and the Manim index of
+    its first member with points in the group's family."""
+
+    handle: object
+    onto: object
+    forward: bool
+    fading: list = field(default_factory=list)
+    index: int = 0
+    chain: object = None
+
+
+class FadeTransform(ManimAnimation):
+    """Fades `mobject` out as it moves onto `target_mobject`'s place, and a copy of the
+    target in as it comes from the source's (the module's docstring)."""
+
+    def __init__(self, mobject, target_mobject, stretch: bool = True, dim_to_match: int = 1, **kwargs):
+        what = type(self).__name__
+        _handles_only((target_mobject,), what)
+        for k in ("path_func", "path_arc_centers"):
+            if kwargs.pop(k, None) is not None:
+                raise NotImplementedError(f"{what}: {k} moves the points along a path of Python's; give no path")
+        arc = kwargs.pop("path_arc", 0)
+        kwargs.pop("path_arc_axis", None)
+        if arc != 0:
+            raise NotImplementedError(f"{what}: path_arc moves the points of a stretch along arcs, which no "
+                                      "transform of a node holds; fade along straight paths, or write the arc as "
+                                      "a warp (ApplyMatrix, ApplyPointwiseFunction)")
+        if kwargs.get("remover") or kwargs.get("introducer"):
+            raise TypeError(f"{what}: remover and introducer are fixed by the class (it introduces its target "
+                            "and removes its source)")
+        super().__init__(mobject, **kwargs)
+        self.target_mobject = target_mobject
+        self.stretch, self.dim_to_match = stretch, dim_to_match
+        self._copy = None
+
+    # -- the hand-over ---------------------------------------------------------------
+    def _make_copy(self):
+        """The copy of the target the play animates (Manim's `target_mobject.copy()`),
+        its members with points keyed `<key>.target.<i>`."""
+        self._copy = self.target_mobject.copy()
+        for i, m in enumerate(self._copy.family_members_with_points()):
+            m.node.key = child_key(self.key, f"target.{i}")
+        return self._copy
+
+    def _ghosts(self) -> list[_Ghost]:
+        source, copy = self.mobject, self._make_copy()
+        n = len(source.family_members_with_points())
+        return [_Ghost(source, self.target_mobject, True, index=0),
+                _Ghost(copy, source, False, index=n)]
+
+    def _count(self, ghosts) -> int:
+        """How many members with points the group's family has (Manim's `lag_ratio` count)."""
+        return sum(len(g.handle.family_members_with_points()) for g in ghosts)
+
+    def _set_up(self):
+        ghosts = self._ghosts()
+        count = self._count(ghosts)
+        for g in ghosts:
+            members = g.handle.family_members_with_points()
+            if self.lag_ratio:
+                g.chain = g.handle.animate(lag_ratio=self.lag_ratio)
+            else:
+                g.chain = g.handle.animate()
+            g.chain.site = self.site
+            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+            if not self.lag_ratio:
+                g.fading = [(n, g.index) for n in family_nodes_outermost(g.handle)]
+                continue
+            order = g.chain.__dict__.get("_order", members)
+            if len(members) > 1 and [id(m) for m in order] != [id(m) for m in members]:
+                raise NotImplementedError(
+                    f"{type(self).__name__}: a lag_ratio staggers the members of {g.handle!r} in Manim's order, and "
+                    "the view staggers its drawn parts, which differ (a node that carries its members): fade them "
+                    "without a lag")
+            for m in members:
+                if any(k is not m for k in m.family_members_with_points()):
+                    raise NotImplementedError(
+                        f"{type(self).__name__}: under a lag_ratio {m!r} has points of its own and members with "
+                        "points, which Manim fades each at its own progress and its node's opacity would carry as "
+                        "one: fade without a lag, or give it no points of its own")
+            g.fading = [(m.node, g.index + i) for i, m in enumerate(members)]
+        return ghosts, count
+
+    # -- presence (AD5) --------------------------------------------------------------
+    def _copies(self) -> list:
+        """The copies of the target this hand-over made, which the play brings on and
+        takes off."""
+        self._ready()
+        return [self._copy]
+
+    def introduces(self):
+        return self._copies()
+
+    def places(self):
+        # Manim's play adds the group of the two at the top: the source above what it was
+        # below, the copy above the source
+        return ((self.mobject, "front"), *((c, "front") for c in self._copies()))
+
+    def introduces_at_end(self):
+        return [(self.target_mobject, None)]  # Manim's clean-up: `scene.add(target)`, the original
+
+    def removes(self):
+        return (self.mobject, *self._copies())
+
+    def _handles(self) -> list:
+        return [self.mobject, self.target_mobject, *([self._copy] if self._copy is not None else [])]
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new._copy = None
+        return new
+
+    # -- change (AD7) ----------------------------------------------------------------
+    def changes(self) -> list[Change]:
+        ghosts, count = self._ready()
+        out = []
+        for g in ghosts:
+            def shape(t, forward=g.forward):  # the edit's progress at the rate function's argument t
+                r = self.rate_func(1 - t if self.reverse_rate_function else t)
+                return r if forward else 1.0 - r
+
+            chain = g.chain
+            if self.lag_ratio:  # each member at its index in the group's family
+                def alpha(p, i, n, g=g):
+                    a = self.alpha(p, g.index + i, count)
+                    return a if g.forward else 1.0 - a
+
+                chain.alpha = alpha
+            chain.rate_func = shape
+            moved = chain.changes()
+            for n, k in g.fading:
+                if g.forward:  # fades out, and is restored at the end (Manim's `restore`, off screen)
+                    moved.append(Change(n, "opacity", lambda p, cur, k=k: (cur[0] * (1.0 - self.alpha(p, k, count)),)))
+                else:
+                    base = n.base("opacity")
+                    moved.append(Change(n, "opacity", lambda p, cur, base=base, k=k:
+                                        (base * self.alpha(p, k, count),)))
+            if g.forward:
+                moved = [_with(c, tween=None, finish=_as_it_was) for c in moved]
+            elif self.lag_ratio:
+                moved = [_with(c, tween=None) for c in moved]
+            out.extend(moved)
+        return out
+
+    def _check(self, compiler) -> None:
+        """The copy is the target as authored: a writer of the target that the tree does
+        not prove to start after this animation is refused unless the target holds its
+        authored value when this one starts (Manim copies the target as it stands when the
+        animation is built)."""
+        self._check_as(compiler, self)
+
+    def _check_as(self, compiler, item) -> None:
+        """`_check` for the timeline's item `item` that plays this one (itself, or a
+        `TransformMatchingShapes` that holds it)."""
+        from palladion.mobject.handle import family_nodes
+
+        writers, before = compiler.writers, compiler.before
+        for n in family_nodes([self.target_mobject], type(self).__name__):
+            for prop in _MOVED:
+                for w in writers(n, prop):
+                    if w is item or before(item, w):
+                        continue
+                    held = None if prop == "geometry" else compiler.held(n, prop, at=item)
+                    if held is not None and _same(held, n.base(prop)):
+                        continue
+                    raise NotImplementedError(
+                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
+                        f"{prop} of the target before it, and the play fades in a copy of the target as authored: "
+                        "write the change into the target before the timeline, or apply it after the fade")
+
+
+def _same(held, base) -> bool:
+    """Whether the components `held` are the authored `base` (numbers)."""
+    base = list(base) if isinstance(base, (tuple, list)) or hasattr(base, "tolist") else [base]
+    return len(base) == len(held) and all(isinstance(b, (int, float)) or hasattr(b, "item") for b in base) \
+        and all(float(a) == float(b) for a, b in zip(held, base, strict=True))
+
+
+_MOVED = ("translation", "angle", "rotation", "scale", "geometry", "opacity", "fill_color", "fill_opacity",
+          "stroke_color", "stroke_opacity", "stroke_width")
+
+
+class FadeTransformPieces(FadeTransform):
+    """`FadeTransform` member by member: the source's family aligned with the copy's
+    (Manim's `align_submobjects`), each member of one ghosted onto the member at its place
+    in the other (the module's docstring)."""
+
+    def _ghosts(self) -> list[_Ghost]:
+        from palladion.tex.matching import _distribute
+
+        what = type(self).__name__
+        copy = self._make_copy()
+        a, b = list(self.mobject.submobjects), list(copy.submobjects)
+        if not a or not b:
+            raise NotImplementedError(f"{what}: {self.mobject if not a else self.target_mobject!r} has no members, "
+                                      "which Manim gives points to ghost the other's onto: use FadeTransform")
+        fa = _family(_distribute([(m, False) for m in a], max(0, len(b) - len(a))))
+        fb = _family(_distribute([(m, False) for m in b], max(0, len(a) - len(b))))
+        if len(fa) != len(fb):
+            raise ValueError(f"{what}: the two families have {len(fa)} and {len(fb)} members once aligned, which "
+                             "Manim zips strictly (it raises here too): give the pieces the same structure, or use "
+                             "FadeTransform")
+        index = {}  # each side's members with points, faded copies included, in Manim's order
+        for side, fam in ((0, fa), (1, fb)):
+            with_points = [k for k, (h, _) in enumerate(fam) if h._has_own_points()]
+            base = 0 if side == 0 else sum(1 for h, _ in fa if h._has_own_points())
+            for j, k in enumerate(with_points):
+                index[(side, k)] = base + j
+        self._pieces_count = sum(1 for h, _ in (*fa, *fb) if h._has_own_points())
+        out = []
+        for k, ((ha, ga), (hb, gb)) in enumerate(zip(fa, fb, strict=True)):
+            for side, h, faded, onto, forward in ((0, ha, ga, hb, True), (1, hb, gb, ha, False)):
+                if faded or not h._has_own_points():  # a faded copy draws nothing; a group has no points
+                    continue
+                if h.submobjects:
+                    raise NotImplementedError(f"{what}: {h!r} has points of its own and members, which Manim ghosts "
+                                              "one after the other; ghost its members, or use FadeTransform")
+                out.append(_Ghost(h, onto, forward, index=index[(side, k)]))
+        return out
+
+    def _count(self, ghosts) -> int:
+        return self._pieces_count
+
+    def _set_up(self):
+        ghosts = self._ghosts()
+        for g in ghosts:
+            g.chain = g.handle.animate()
+            g.chain.site = self.site
+            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+            g.fading = [(g.handle.node, g.index)]
+        return ghosts, self._count(ghosts)
+
+
+def _family(members: list[tuple]) -> list[tuple]:
+    """The families of `(member, faded)` in turn, pre-order, each member with whether it is
+    (in) a faded copy."""
+    out = []
+    for m, faded in members:
+        stack = [m]
+        while stack:
+            x = stack.pop()
+            out.append((x, faded))
+            stack.extend(reversed(list(x.submobjects)))
+    return out
+
+
+def family_nodes_outermost(h) -> list:
+    """The nodes a fade of `h` writes: those of its family no other of them holds."""
+    from palladion.mobject.handle import family_nodes
+
+    nodes = family_nodes([h], "FadeTransform")
+    ids = {id(n) for n in nodes}
+    out = []
+    for n in nodes:
+        p = n.parent
+        while p is not None and id(p) not in ids:
+            p = p.parent
+        if p is None:
+            out.append(n)
+    return out
+
+
+__all__ = ["FadeTransform", "FadeTransformPieces"]

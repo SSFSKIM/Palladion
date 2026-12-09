@@ -19,6 +19,8 @@ from .homotopies import ApplyWave, ComplexHomotopy, SmoothedVectorizedHomotopy
 from .phaseflow import PhaseFlow
 from .pointwise import (ApplyComplexFunction, ApplyMatrix, ApplyPointwiseFunction, ApplyPointwiseFunctionToCenter,
                         MatrixTransform)
+from palladion.morph import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
+from palladion.morph import FadeTransform, FadeTransformPieces, TransformMatchingShapes
 
 __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
@@ -32,3 +34,6 @@ __all__ += ["ReplacementTransform", "Homotopy"]
 __all__ += ["ComplexHomotopy", "SmoothedVectorizedHomotopy", "ApplyWave", "ApplyPointwiseFunction",
             "ApplyPointwiseFunctionToCenter", "ApplyComplexFunction", "ApplyMatrix", "MatrixTransform"]
 __all__ += ["PhaseFlow"]
+__all__ += ["TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform"]
+__all__ += ["FadeTransform", "FadeTransformPieces"]
+__all__ += ["TransformMatchingShapes"]

@@ -80,18 +80,6 @@ def test_an_arc_about_in_is_the_arc_about_out_reversed(pld_ir, tmp_path) -> None
     golden.compare(case, pld_ir, tmp_path, drawn_during={"a": ["play.morph"]})
 
 
-def test_a_family_is_refused_until_family_alignment() -> None:
-    from palladion import Circle, ReplacementTransform, Square, VGroup
-    from palladion.timeline import Scene, Sequential
-
-    a = VGroup(Square(), Circle())
-    scene = Scene(fps=30)
-    scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, Circle()))
-    with pytest.raises(NotImplementedError, match="family alignment"):
-        scene.to_wire()
-
-
 def test_a_path_func_an_arc_out_of_the_plane_or_a_remover_is_refused() -> None:
     from palladion import RIGHT, ReplacementTransform, Square
 
@@ -185,7 +173,7 @@ def test_a_chain_as_a_succession_is_refused_naming_the_sequential(pld_ir, tmp_pa
 
 
 def test_two_morphs_in_one_animation_group_equal_manim(pld_ir, tmp_path) -> None:
-    """Each morph node's bake spans its member's own interval (`during`, at its lag)."""
+    """A morph is a lagged group's member: its morph node spans the member's own interval."""
     golden.compare(COMPOSED["two morphs in one AnimationGroup"], pld_ir, tmp_path, keys={"r1": "r1", "r2": "r2"},
                    drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
 
@@ -254,25 +242,90 @@ def test_a_source_at_half_its_node_opacity_equals_manim(how, pld_ir, tmp_path) -
 
 
 @pytest.mark.parametrize("how", ["cut short", "base"])
-def test_node_and_paint_opacity_both_changing_is_refused(how) -> None:
-    """A source at node opacity 0.5 (paint 1) into a target at paint 0.5 (node 1): Manim
-    interpolates one alpha, (1 - a) 0.5 + a 0.5 = 0.5 throughout, where the node's
-    interpolation times the bake's would reach 0.5625 at a = 1/2. Refused, naming the
-    rewrite; the same source into a target at full paint builds (the test above)."""
+def test_node_and_paint_opacity_both_changing_without_one_ratio_is_refused(how) -> None:
+    """A source at node opacity 0.5 (paint 1) into a target at fill 0.5 (stroke 1). Manim
+    interpolates one alpha per channel, (1 - a) 0.5 + a 0.5 = 0.5 for the fill; the morph
+    node's one opacity times the baked paint can be Manim's for the fill or for the
+    stroke, not both (fill 1 to 0.5, stroke 1 to 1 keep no one ratio), where the product of
+    two interpolations drew up to 0.0625 off: refused, naming the pair."""
     case = COMPOSED["a source at half opacity into a target at half fill"]
     scene, _ = _faded_source_scene(case, how)
-    with pytest.raises(NotImplementedError, match=r"the node opacity is not the same constant at both ends \(source "
-                                                  r"0.5, target 1\) and the fill opacity is not the same at both "
-                                                  r"ends either \(source 1, target 0.5\).*product of two "
-                                                  r"interpolations"):
+    with pytest.raises(NotImplementedError, match=r"test_transform_morph.py:\d+: .*keep no one ratio .*fill 1.0 to "
+                                                  r"0.5, stroke 1.0 to 1.0"):
         scene.to_wire()
 
 
+def _opacity_scene(source_opacity: float, source_paint, target_paint, before=None):
+    """A square at node opacity `source_opacity` with `source_paint` (fill, stroke
+    opacity, stroke width) morphing over 0.5 s into a circle with `target_paint`;
+    `before(a)`, the animations played on the square first (by default a frame's wait)."""
+    from palladion import Circle, ReplacementTransform, Square
+    from palladion.timeline import Sequential, Wait
+
+    a, b = Square(), Circle()
+    for h, (fill, stroke, width) in ((a, source_paint), (b, target_paint)):
+        h.set_fill(opacity=fill)
+        h.set_stroke(opacity=stroke, width=width)
+    a.node.key, b.node.key = "a", "b"
+    a.node.opacity = source_opacity
+    scene = _scene(a)
+    first = [Wait(1 / 30)] if before is None else before(a)
+    scene.timeline = Sequential(*first, ReplacementTransform(a, b, run_time=0.5, key="m"), Wait(1 / 30))
+    return scene
+
+
+@pytest.mark.parametrize("source_opacity, source_paint, target_paint", [
+    (0.0, (1.0, 1.0, 0.0), (0.0, 1.0, 0.0)),  # M1's review: the product drew 0.25 halfway, Manim 0
+    (0.5, (1.0, 1.0, 4.0), (0.5, 0.5, 4.0)),  # fill and stroke in one ratio: Manim's 0.5 throughout
+    (0.25, (0.8, 0.4, 4.0), (0.2, 0.1, 4.0)),
+], ids=["a fill at the source only, no stroke", "one ratio", "one ratio, other values"])
+def test_node_and_paint_opacity_both_changing_draw_manims_one_interpolation(source_opacity, source_paint,
+                                                                            target_paint, pld_ir, tmp_path) -> None:
+    """Manim draws each channel's alpha as one interpolation of the two ends' (paint times
+    what a fade left): `(1 - a)·o_s·X_s + a·o_t·X_t`. The morph node's opacity is the
+    factor that makes its product with the baked paint that, where the fill and the
+    stroke keep one ratio between the ends."""
+    from palladion.rate import smooth
+
+    ev = golden.Evaluated(pld_ir, _opacity_scene(source_opacity, source_paint, target_paint), tmp_path)
+    for k in range(15):
+        a = float(smooth(k / 15))
+        got = ev.style("m.morph", 1 + k)
+        for channel, at in ((0, 3), (1, 7)):
+            if channel == 1 and source_paint[2] == target_paint[2] == 0:
+                continue  # a stroke of no width draws nothing
+            want = (1 - a) * source_opacity * source_paint[channel] + a * target_paint[channel]
+            assert abs(got[at] - want) <= golden.TOL, (k, channel, got[at], want)
+
+
+def _widths(*widths):
+    def before(a):
+        return [a.animate(run_time=1 / 30).set_stroke(width=w) for w in widths]
+
+    return before
+
+
+def test_a_stroke_given_a_width_before_the_morph_is_refused_where_the_factor_leaves_it_out_and_one_set_back_builds(
+        pld_ir, tmp_path) -> None:
+    """The factor leaves out a stroke of no width at both ends as authored; the bake reads
+    the width where it samples the ends, so an animation before the morph that gives the
+    stroke a width is refused unless the timeline proves it back to 0 at the start."""
+    paint = ((1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
+    with pytest.raises(NotImplementedError, match=r"test_transform_morph.py:\d+: the stroke of .* has no width as "
+                                                  r"authored.*not prove back to 0"):
+        _opacity_scene(0.0, *paint, before=_widths(4.0)).to_wire()
+    ev = golden.Evaluated(pld_ir, _opacity_scene(0.0, *paint, before=_widths(4.0, 0.0)), tmp_path)
+    for k in range(15):  # Manim's fill alpha (1 - a)·0·1 + a·1·0 throughout, and no stroke
+        got = ev.style("m.morph", 2 + k)
+        assert abs(got[3]) <= golden.TOL and got[8] == 0.0, (k, got)
+
+
+
 def test_equal_constant_node_opacities_with_different_fills_draw_manims_opacity(pld_ir, tmp_path) -> None:
-    """The control of the refusal above: both ends at node opacity 0.5, fills 1 and
-    0.5. One constant node opacity times the bake's interpolation is Manim's
-    interpolation of the drawn alphas, (1 - a) 0.5 + a 0.25, and a target whose opacity
-    is a constant (not an expression) builds."""
+    """Both ends at node opacity 0.5, fills 1 and 0.5. One constant node opacity times
+    the bake's interpolation is Manim's interpolation of the drawn alphas,
+    (1 - a) 0.5 + a 0.25, and a target whose opacity is a constant builds (the control
+    of the tracker's refusal below)."""
     from palladion import Circle, ReplacementTransform, Square
     from palladion.rate import smooth
     from palladion.timeline import Sequential, Wait
@@ -299,9 +352,8 @@ def test_a_target_whose_opacity_follows_a_tracker_is_refused() -> None:
     b.node.opacity = t.value
     scene = _scene(a)
     scene.timeline = Sequential(Parallel(ReplacementTransform(a, b), t.animate.set_value(0.2)))
-    with pytest.raises(NotImplementedError, match="the target's opacity is not a number known at compile"):
+    with pytest.raises(NotImplementedError, match="the node opacity of its target .* follows an expression"):
         scene.to_wire()
-
 
 def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) -> None:
     """A named difference: a morph played beside a move of its target. Manim copies the
@@ -392,9 +444,8 @@ def test_the_harness_refuses_a_stand_in_drawing_twice_or_watched(drawn, refused,
 @pytest.mark.parametrize("fade_first", [True, False], ids=["fade listed first", "fade listed second"])
 def test_a_fade_of_the_target_beside_the_morph_is_refused(fade_first, pld_ir, tmp_path) -> None:
     """The ruled value is the target's opacity at the morph's end, which needs every
-    writer over the morph's span: a fade of the target (ending at 0.5) beside the morph
-    is refused at the kernel's check, in either sibling order, naming what to write
-    instead."""
+    writer over the morph's span: a fade of the target (ending at 0.5) beside the morph is
+    refused in either sibling order, naming what to write instead."""
     from palladion import Circle, FadeIn, ReplacementTransform, Square
     from palladion.rate import smooth
     from palladion.timeline import Parallel, Sequential
@@ -419,6 +470,7 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
 
     a, b = Square(), Circle()
     morph = ReplacementTransform(a, b)
+    morph._prepare()
     before, after, beside = FadeIn(b), FadeIn(b), FadeIn(b)
 
     class Compiler:
@@ -438,7 +490,12 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
     morph._check(Compiler(after))
     with pytest.raises(NotImplementedError, match="changes its target's opacity while it plays"):
         morph._check(Compiler(beside))
-    morph._writes_opacity = False  # its changes took both ends at 1: a fade ordered before it, written after
+    morph._unfaded = {id(b.node)}  # its changes read the target unfaded: a fade ordered before, written after
+
+    class Faded(Compiler):
+        def held(self, node, prop, *, at):  # the fade leaves the target at 0.5
+            return (0.5,)
+
     with pytest.raises(NotImplementedError, match="before it and is written after it on the timeline"):
-        morph._check(Compiler(before))
-    morph._check(Compiler(after))
+        morph._check(Faded(before))
+    morph._check(Compiler(before))  # held back at its authored 1: what the morph read
