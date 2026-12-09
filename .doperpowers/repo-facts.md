@@ -166,6 +166,10 @@ requirements and never relaxes a plan.
   - `tools/l4 token` prints the uptime token (the kernel's boot id).
   - A timed run records the token beside its figures.
   - A before-and-after pair is valid only when both halves carry the same token.
+- A host-key error for `palladion-l4` is never overridden (no `ssh-keygen -R`, no
+  `StrictHostKeyChecking=no`): a paused machine's address passes to other customers, so the error may
+  mean the alias points at a stranger's machine. Tell the C1 session instead.
+- A resume is a real boot (seen 2026-12-09: new boot id, `/run` cleared, new address, new host keys).
 - The client probes port 22 with a bare TCP connection before each ssh, so the L4's sshd and
   fail2ban must not count a connection that closes before authentication as a failed login.
   fail2ban's `normal` mode does not; its `aggressive` and `ddos` modes, and sshd's
