@@ -142,6 +142,25 @@ def test_spectrals_rule_is_on_the_positions_under_a_negative_scale_too(vertices,
     np.testing.assert_array_equal(_first_clear_coordinate_positive(points - centre) + centre, points)
 
 
+def test_spectral_mirrors_whole_axes_only_whatever_the_scale():
+    """networkx's rescaling broadcasts its scale, one factor per vertex included. The convention
+    turns an axis over whole: every vertex is as far from the centre on each axis as networkx puts it."""
+    import networkx as nx
+
+    vertices, edges = list(range(4)), [(0, 1), (1, 2), (2, 3)]
+    scale, centre = [[2.0], [-2.0], [2.0], [2.0]], np.array([1.0, -2.0])
+    g = nx.Graph()
+    g.add_nodes_from(vertices)
+    g.add_edges_from(edges)
+    theirs = nx.spectral_layout(g, scale=scale, center=centre)
+    got = graph_layout(vertices, edges, "spectral", layout_scale=scale, layout_config={"center": list(centre)})
+    ours, theirs = (np.array([m[v][:2] for v in vertices]) - centre for m in (got, theirs))
+    np.testing.assert_allclose(np.abs(ours), np.abs(theirs), rtol=0, atol=TOL)
+    for axis in range(2):
+        assert np.allclose(ours[:, axis], theirs[:, axis], atol=TOL) or np.allclose(ours[:, axis], -theirs[:, axis], atol=TOL)
+    np.testing.assert_array_equal(_first_clear_coordinate_positive(ours), ours)
+
+
 def test_a_layout_with_no_seed_is_the_layout_of_seed_0():
     """Manim draws a new `spring` or `random` layout each run; a build here is reproducible."""
     vertices, edges = list(range(6)), [(i, i + 1) for i in range(5)]

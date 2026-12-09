@@ -271,31 +271,28 @@ def _spectral(g, scale=2, center=None, dim=2, weight="weight", store_pos_as=None
         pos = np.real(vectors[:, np.argsort(values)[1:k]])  # the first is the zero eigenvalue's
     if pos.shape[1] < dim:
         pos = np.pad(pos, ((0, 0), (0, dim - pos.shape[1])), constant_values=0)
-    pos = _first_clear_coordinate_positive(pos)
-    # A negative scale (networkx takes one per axis too) turns its axis over in the rescaling,
-    # and the rule is on the positions.
-    pos = np.where(np.asarray(scale) < 0, -pos, pos)
+    # The rule is on the positions, which the rescaling can turn over (a negative scale; networkx
+    # broadcasts one per axis or per vertex too): decided there, applied to whole eigenvectors.
+    pos = _first_clear_coordinate_positive(pos, layout.rescale_layout(pos.copy(), scale=scale))
     return dict(zip(g, layout.rescale_layout(pos, scale=scale) + center))
 
 
-def _first_clear_coordinate_positive(vectors: np.ndarray) -> np.ndarray:
+def _first_clear_coordinate_positive(vectors: np.ndarray, positions: np.ndarray) -> np.ndarray:
     """`vectors`, a column per axis and a row per vertex in the graph's order (that of
-    `vertices`: `graph_layout` adds them in it), with each column negated where its first
-    coordinate clear of the column's mean lies below it. Clear means farther from the mean
-    than 1e-6 of the column's largest such distance, so a vertex at a structural zero
-    (rounding's sign) is passed over; and the first, not the largest, which a symmetric
-    graph has at two vertices of opposite sign
-    (a ladder's ends) between which rounding picks. A column is negated whole and before
-    the rescaling, so the layout is the one the solver gives when it returns that
-    vector negated, to the bit."""
+    `vertices`: `graph_layout` adds them in it), with each column negated where the first
+    coordinate of that axis in `positions` (the layout about its centre) that is clear of
+    the centre is negative. Clear means farther from it than 1e-6 of the axis's largest
+    distance, so a vertex at a structural zero (rounding's sign) is passed over; and the
+    first, not the largest, which a symmetric graph has at two vertices of opposite sign (a
+    ladder's ends) between which rounding picks. A column is negated whole and before the
+    rescaling, so the layout is the one the solver gives when it returns that vector
+    negated, to the bit."""
     out = np.array(vectors, dtype=float)
     for a in range(out.shape[1]):
-        d = np.abs(out[:, a] - out[:, a].mean())
+        d = np.abs(positions[:, a])
         big = d.max()
-        if big > 0:
-            first = int(np.argmax(d > 1e-6 * big))
-            if out[first, a] < out[:, a].mean():
-                out[:, a] = -out[:, a]
+        if big > 0 and positions[int(np.argmax(d > 1e-6 * big)), a] < 0:
+            out[:, a] = -out[:, a]
     return out
 
 
