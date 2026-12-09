@@ -141,6 +141,9 @@ class StyleMixin:
         return v
 
     def _set_paint(self, name: str, value) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         if name.endswith("color"):
             value = _paint_color(value)
         else:
@@ -171,6 +174,7 @@ class StyleMixin:
 
     # -- setters ---------------------------------------------------------------------------
     def set_fill(self, color=None, opacity=None, family: bool = True):
+        _guard_family(self, family)
         if family:
             for s in self._submobjects:
                 s.set_fill(color, opacity, family)
@@ -181,6 +185,7 @@ class StyleMixin:
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
+        _guard_family(self, family)
         if background and width is not None and width != 0:
             _pending("a background stroke", "C2's stroke layers")
         if family:
@@ -209,6 +214,7 @@ class StyleMixin:
     def set_style(self, fill_color=None, fill_opacity=None, stroke_color=None, stroke_width=None, stroke_opacity=None,
                   background_stroke_color=None, background_stroke_width=None, background_stroke_opacity=None,
                   sheen_factor=None, sheen_direction=None, background_image=None, family: bool = True):
+        _guard_family(self, family)
         self.set_fill(color=fill_color, opacity=fill_opacity, family=family)
         self.set_stroke(color=stroke_color, width=stroke_width, opacity=stroke_opacity, family=family)
         self.set_background_stroke(color=background_stroke_color, width=background_stroke_width,
@@ -253,17 +259,20 @@ class StyleMixin:
         return self
 
     def set_color(self, color, family: bool = True):
+        _guard_family(self, family)
         self.set_fill(color, family=family)
         self.set_stroke(color, family=family)
         return self
 
     def set_opacity(self, opacity, family: bool = True):
+        _guard_family(self, family)
         self.set_fill(opacity=opacity, family=family)
         self.set_stroke(opacity=opacity, family=family)
         self.set_stroke(opacity=opacity, family=family, background=True)
         return self
 
     def fade(self, darkness: float = 0.5, family: bool = True):
+        _guard_family(self, family)
         factor = 1.0 - darkness
         self.set_fill(opacity=factor * self.get_fill_opacity(), family=False)
         self.set_stroke(opacity=factor * self.get_stroke_opacity(), family=False)
@@ -274,6 +283,7 @@ class StyleMixin:
         return self
 
     def fade_to(self, color, alpha: float, family: bool = True):
+        _guard_family(self, family)
         if self._has_own_points():
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
             self.set_color(Color(new_color), family=False)
@@ -287,6 +297,7 @@ class StyleMixin:
         return self
 
     def set_submobject_colors_by_gradient(self, *colors):
+        _guard_family(self)
         if len(colors) == 0:
             raise ValueError("Need at least one color")
         if len(colors) == 1:
@@ -305,6 +316,7 @@ class StyleMixin:
         return self
 
     def set_z_index(self, z_index_value, family: bool = True):
+        _guard_family(self, family)
         if family:
             for s in self._submobjects:
                 s.set_z_index(z_index_value, family=family)
@@ -318,6 +330,9 @@ class StyleMixin:
 
     @z_index.setter
     def z_index(self, value) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         if self.node is None:
             self._z_index = value
         else:
@@ -460,3 +475,14 @@ class StyleMixin:
 
 
 __all__ = ["STROKE_WIDTH_UNIT", "STYLE_KEYWORDS", "apply_style", "StyleMixin"]
+
+
+def _guard_family(handle, family: bool = True) -> None:
+    """Refuses an edit of a handle the timeline has taken before it changes anything: of
+    its whole family when the edit reaches the family, else of the handle alone."""
+    from .handle import _guard_edit, guard_family
+
+    if family:
+        guard_family(handle)
+    else:
+        _guard_edit(handle)

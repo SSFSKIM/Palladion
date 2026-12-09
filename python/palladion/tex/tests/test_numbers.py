@@ -569,3 +569,134 @@ def test_resolved_follows_the_value(fake) -> None:
     d.set_value(21)
     assert s.resolved  # set_value selects again at once, so a list taken from it follows
     assert len(s) == 1 and list(s) == [d[0][0]]
+
+
+@pytest.mark.parametrize("which", ["the number", "a part", "a glyph", "a selection"])
+def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_built(fake, which) -> None:
+    """The new value would show from the first frame, and the remedy the kernel's guard
+    names for a base edit (`.animate`) is not built for a value yet: the number refuses
+    first, saying so, whether the timeline took it or only a part, glyph or selection."""
+    from palladion.timeline import Scene, Sequential
+
+    d = Integer(12)
+    held = {"the number": d, "a part": d[0], "a glyph": d[0][0], "a selection": d.select_tex("2")}[which]
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(held.animate.set_color(RED))
+    for edit in (lambda: d.set_value(34), lambda: d.increment_value(1)):
+        with pytest.raises(NotImplementedError, match="after the timeline took .*not built yet"):
+            edit()
+    assert d.get_value() == 12 and [p.tex_string for p in d[:2]] == ["1", "2"]
+    s.to_wire()
+
+
+def test_a_value_set_under_animate_is_refused(fake) -> None:
+    """Recorded: `.animate.set_value` is a following number (not built yet); today the
+    kernel's view refuses it at the first read of a glyph's points."""
+    d = Integer(12)
+    with pytest.raises(NotImplementedError):
+        d.animate.set_value(34)
+    assert d.get_value() == 12
+
+
+def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:
+    """The parts of the old value are no longer the number's selections, held or not: an
+    animation of the number walks only what it shows now. A part of the old value read
+    directly still says it was replaced."""
+    from palladion.timeline import Scene, Sequential
+
+    d = Integer(12)
+    old = d[0]
+    d.set_value(34)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(d.animate.shift(RIGHT), d[0].animate.set_color(RED))
+    s.to_wire()
+    assert all(sel is not old for sel in d._taken_with())
+    with pytest.raises(ValueError, match="replaced"):
+        old.submobjects
+
+
+def test_an_old_part_kept_as_an_attribute_does_not_stop_an_animation_of_the_number(fake) -> None:
+    """A view of the number copies its attributes: a part of the old value among them has
+    no member to read, and says it was replaced only when it is used."""
+    d = Integer(12)
+    d.first = d[0]
+    len(d.first)
+    d.set_value(34)
+    d.animate.shift(RIGHT)
+    with pytest.raises(ValueError, match="replaced"):
+        len(d.first)
+
+
+@pytest.mark.parametrize("through", ["a copy", "unpickled"])
+def test_a_list_taken_from_a_selection_copied_beside_its_number_follows_the_value(fake, through) -> None:
+    import pickle
+    from palladion.mobject import VGroup
+
+    d = Integer(12)
+    s = d.select_tex("1")
+    assert len(s) == 1
+    pair = VGroup(d, s)
+    d2, s2 = (pair.copy() if through == "a copy" else pickle.loads(pickle.dumps(pair))).submobjects
+    members = s2.submobjects
+    d2.set_value(31)
+    assert members == [d2[1][0]] and s2.submobjects == members
+    d2.set_value(45)
+    assert members == []
+
+
+def test_a_value_that_would_drop_a_member_the_timeline_took_is_refused(fake) -> None:
+    from palladion.geometry import Square
+    from palladion.timeline import Scene, Sequential
+
+    d = Integer(12)
+    sq = Square()
+    d.add(sq)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(sq.animate.set_color(RED))
+    with pytest.raises(ValueError, match="drops what was added.*Square"):
+        d.set_value(34)
+    assert d.get_value() == 12 and sq.node.parent is d.node
+    s.to_wire()
+
+
+def test_a_value_that_would_drop_an_equation_whose_part_the_timeline_took_is_refused(fake) -> None:
+    from palladion.timeline import Scene, Sequential
+    from palladion.timeline.animation import Animation
+
+    d = Integer(12)
+    label = MathTex("x", "y")
+    d.add(label)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(Animation(label[0]))  # the part alone, the label still one path
+    assert not label.glyphs_declared
+    with pytest.raises(ValueError, match="drops what was added"):
+        d.set_value(34)
+    assert d.get_value() == 12 and label.node.parent is d.node
+
+
+def test_a_refused_set_value_reports_its_own_reason_beside_a_query_never_read(fake) -> None:
+    from palladion.geometry import Square
+    from palladion.mobject import InWorld
+
+    d = Integer(12)
+    unused = d.select_term("missing")
+    d.add(Square())
+    InWorld(d).rotate(PI / 3, axis=RIGHT, about_point=ORIGIN)
+    with pytest.raises(ValueError, match="picture plane"):
+        d.set_value(34)
+    assert d.get_value() == 12 and not unused.resolved
+
+
+def test_reading_the_members_of_a_view_of_a_part_registers_no_selection(fake) -> None:
+    """A view (`.live`, `.animate`) is not a selection of the number: paint set on the
+    number afterwards reaches the number's own selections only."""
+    d = Integer(12)
+    before = len(d._registry().refs)
+    assert len(d[0].live.submobjects) == 1
+    assert len(d._registry().refs) == before
+    d.set_color(RED)
+    assert d[0][0].get_fill_color() == d[1][0].get_fill_color()

@@ -62,6 +62,7 @@ import numpy as np
 from palladion.expr import Expr, Type, call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
+from palladion.mobject.handle import is_taken
 from palladion.theme.constants import DEFAULT_FONT_SIZE, LEFT, RIGHT
 
 from .arrangement import GLYPHS, lay_out
@@ -279,8 +280,29 @@ class DecimalNumber(SingleStringMathTex):
         new parts while they are detached; the change of the tree is then made at once.
         Only that change can still refuse (an owner above it, or the conversion of what
         was added as it leaves), and then the number is put back as it was."""
-        # Refused first: Manim makes a new rectangle around the new characters in the same
-        # rebuild, which here would have to join the one change of the tree (not built yet).
+        # Refused first, by what is true today: once the timeline has taken the number, or
+        # a part, glyph or selection of it, a new value would show from the first frame,
+        # and a value that changes on the timeline is a following number, not built yet.
+        taken = next((h for h in (self, *self._companions(), *(self._glyphs or ())) if is_taken(h)), None)
+        if taken is not None:
+            raise NotImplementedError(
+                f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took "
+                f"{'it' if taken is self else repr(taken)}, which would show the new value from the first frame; a "
+                "number whose value changes on the timeline (ChangingDecimal, ChangeDecimalToValue, "
+                "`.animate.set_value`) is not built yet: set its value before the timeline names it, or show a "
+                "second number and fade from one to the other")
+        # What was added to the number is dropped with the old characters: not one the
+        # timeline has taken, which would then never be on screen. Each handle answers for
+        # what is taken with it (an added equation's parts, declared or not).
+        dropped = next((h for a in self._submobjects if not self._is_own(a) for m in a.get_family()
+                        for h in (m, *m._taken_with()) if is_taken(h)), None)
+        if dropped is not None:
+            raise ValueError(
+                f"{type(self).__name__} showing {self._describe()}: set_value drops what was added to the number, "
+                f"as Manim's does, and the timeline has taken {dropped!r}: set the value before the timeline names "
+                "it, or keep it beside the number in a VGroup")
+        # Manim makes a new rectangle around the new characters in the same rebuild, which
+        # here would have to join the one change of the tree (not built yet).
         if self.include_background_rectangle:
             raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: the new "
                                       "rectangle around the new characters is not built yet; make a new number instead")
@@ -302,6 +324,7 @@ class DecimalNumber(SingleStringMathTex):
                 self.node.source = self._source.source
                 self.__dict__.pop("_ink", None)
                 self._structure, self._glyphs = None, None
+                replaced = self._parts
                 self._parts = [TexSelection(self, _part_finder(i), tex_string=s, what=f"part {i} {s!r}")
                                for i, s in enumerate(parts)]
                 self.tex_strings = parts
@@ -313,15 +336,20 @@ class DecimalNumber(SingleStringMathTex):
             self._fresh_revision(old, old + 2)
             self._select_again()  # one that selected in the refused value selects in the restored one
             raise
+        for part in replaced:
+            # It selects nothing any more: whatever still holds it (an attribute an animation's
+            # view copies) finds no member to read, and a read of it says it was replaced.
+            part.__dict__["_lazy"] = True
         self._select_again()
         return self
 
     def _select_again(self) -> None:
-        """Every live selection by a query resolves in the source as it is now, so a list
-        taken from its `submobjects` holds what it selects."""
+        """Every live selection by a query that last selected in another source resolves
+        in the source as it is now, so a list taken from its `submobjects` holds what it
+        selects. One current already is left alone (a query never read is not evaluated)."""
         for ref in list(self._registry().refs.values()):
             sel = ref()
-            if sel is not None and sel._requery is not None:
+            if sel is not None and sel._requery is not None and sel.__dict__.get("_revision") != self._revision:
                 sel._submobjects
 
     def _fresh_revision(self, old: int, fresh: int) -> None:

@@ -32,7 +32,7 @@ from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, is_taken, settling, take_with
 from palladion.mobject.typeset import refuse_turned
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
@@ -168,6 +168,7 @@ class TexSelection(VGroup):
         self._what = what or repr(tex_string)
         self._site = call_site()
         self.__dict__["_lazy"] = True
+        take_with(equation, self)  # a selection of a taken equation is the timeline's too
 
     @property
     def _submobjects(self) -> list:
@@ -182,16 +183,48 @@ class TexSelection(VGroup):
         if self.__dict__.get("_lazy"):
             # Declaring the equation's glyphs walks its parts, this one among them: the
             # walk resolves it in a nested call, and this call then stores the same members.
-            members = self._equation._select(self)
+            with settling():  # resolving declares; it edits nothing the author drew
+                members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
+            # One loaded beside its equation and held outside it comes back lazy and
+            # unregistered: it is the equation's selection from here, and the timeline's if
+            # the equation is.
+            self._equation._register(self)
+            take_with(self._equation, self)
+            take_with(self, *members)  # taken while lazy: its glyphs are taken with it
             self._sync_members_view()  # a list taken from `submobjects` holds them too
         return self.__dict__["_members"]
+
+    def _taken_with(self) -> list:
+        """Resolved, its members. Unresolved, its query is evaluated here only when the
+        timeline took it on its own and its equation's glyphs exist (no provider is
+        asked): it then passes its mark to the glyphs it selects, and when they do not
+        exist yet the equation's declaration passes it. Taken with its equation it passes
+        nothing, since every glyph of the equation is taken; and one that is not taken
+        answers nothing, so a view of the equation never evaluates a selection that was
+        never used (it may name what the equation does not hold)."""
+        if not self.__dict__.get("_lazy"):
+            return list(self._submobjects)
+        if not is_taken(self) or is_taken(self._equation) or self._equation._glyphs is None:
+            return []
+        return list(self._submobjects)
+
+    def _resolve_for_view(self) -> None:
+        """A view of a selection copies its members: they are resolved first, on the
+        real selection, so the view never resolves against the real equation."""
+        self._submobjects
 
     @property
     def submobjects(self) -> list:
         """The kernel's bound list, read after the members: after a change of the
-        equation's source it holds what the selection selects now (or the read raises)."""
+        equation's source it holds what the selection selects now (or the read raises).
+        One copied or loaded beside its equation, already resolved, becomes the equation's
+        selection here, so the list it hands out follows a later change of the source."""
         self._submobjects
+        # Only the selection itself: a view of it (`.animate`, `.live`) reads its members
+        # through the kernel's descriptor, not this class's, and is no selection of the equation.
+        if type(self)._submobjects is TexSelection._submobjects:
+            self._equation._register(self)
         return super().submobjects
 
     @submobjects.setter
@@ -210,6 +243,11 @@ class TexSelection(VGroup):
                 raise TypeError(f"{self!r} holds only glyphs of its equation, not {m!r}: a part's glyphs and other "
                                 f"mobjects are one collection as VGroup(part, mobject), and a mobject drawn with the "
                                 f"equation is added to the equation itself")
+
+    def _replaced(self) -> bool:
+        """Whether it is a part of a value its number no longer shows: it selects nothing
+        and cannot select again, so it is no longer one of the equation's selections."""
+        return self._requery is None and self.__dict__.get("_revision", self._equation._revision) != self._equation._revision
 
     @property
     def resolved(self) -> bool:

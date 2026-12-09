@@ -61,7 +61,7 @@ def test_a_collection_has_no_node_and_the_scene_takes_its_members() -> None:
 def test_the_timeline_acts_on_a_collections_members() -> None:
     a, b = tri("a"), tri("b")
     fade = FadeIn(VGroup(a, b))
-    assert fade.introduces() == [a.node, b.node]
+    assert fade.subjects() == [a.node, b.node]
 
 
 def test_an_owner_brings_its_members_with_its_node() -> None:
@@ -159,6 +159,21 @@ def test_matching_a_style_gives_the_same_full_style(kind) -> None:
     assert dst.get_fill_opacity() == 0.6 and dst.get_fill_opacities().shape == (1,)
 
 
+@pytest.mark.parametrize("owner_first", [False, True], ids=["member first", "owner first"])
+def test_a_copy_of_a_family_where_a_member_is_also_an_owners_keeps_one_node(owner_first) -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Group, Owner, VMobject
+
+    child = VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    owner = Owner(CoreGroup(), child)
+    g = Group(owner, child) if owner_first else Group(child, owner)
+    c = g.copy()
+    c_owner, c_child = (c[0], c[1]) if owner_first else (c[1], c[0])
+    assert c_child.node is not child.node
+    assert c_child.node.parent is c_owner.node
+    assert c_owner.node.children == [c_child.node]
+
+
 def rect(x0, y0, x1, y1, key=None) -> VMobject:
     return VMobject(key=key).set_points_as_corners([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0), (x0, y0, 0)])
 
@@ -242,8 +257,9 @@ def test_visible_is_authored_on_a_node_and_distributed_by_a_collection() -> None
 def test_the_compile_keeps_the_authored_visible_base(monkeypatch) -> None:
     """`mob.visible` stores the authored base only. A node the timeline introduces is
     hidden until its introduction by a constant presence step; a constant authored base
-    is ANDed into that step (exact), and an expression is left to M3's live presence,
-    which ANDs a presence tracker with it. The hand-over leaves every base as authored."""
+    is ANDed into that step (exact), and an expression is combined by M3's live presence:
+    the steps go to a presence tracker, which the node's `visible` ANDs with the authored
+    predicate. The hand-over leaves every base as authored."""
     from palladion import expr as X
     from palladion.core import Node
     from palladion.timeline import Sequential
@@ -266,7 +282,7 @@ def test_the_compile_keeps_the_authored_visible_base(monkeypatch) -> None:
     s.add(a)
     s.timeline = Sequential(FadeIn(b), FadeIn(c))
     s.to_wire()
-    assert seen == {"b": (0.0, 0.0), "c": (1.0, 1.0)}
+    assert seen.get("b") == (0.0, 0.0) and "c" not in seen  # c's steps are its presence tracker's
     assert a.node.visible == 0.0 and b.node.visible == 0.0 and c.node.visible is not None
     assert isinstance(c.node.visible, X.Expr)  # the authored base, as it was
 

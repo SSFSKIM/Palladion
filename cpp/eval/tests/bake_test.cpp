@@ -28,7 +28,7 @@ Baked bake(Scene& s, unsigned threads = 1) {
   if (!timing) return out;
   const auto from = resolve_tracks(pkg, timing->intervals, out.d);
   if (!from) return out;
-  out.bakes = bake_stateful(pkg, timing->intervals, *from, threads, out.d);
+  out.bakes = bake_stateful(pkg, PackageResources{}, timing->intervals, *from, threads, out.d);  // no resources
   return out;
 }
 

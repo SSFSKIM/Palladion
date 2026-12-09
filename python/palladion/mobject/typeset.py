@@ -28,6 +28,9 @@ until V2's glyph nodes.
 from __future__ import annotations
 
 import contextlib
+import itertools
+import math
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -78,20 +81,80 @@ class RecordedBoxes(MeasureProvider):
         raise KeyError(f"no recorded box for {request.kind} {request.source!r}")
 
 
+class MeasureProviderUnset(RuntimeError):
+    """A measurement needs a provider, and none is set nor registered as the default."""
+
+
+class MeasureProviderUnavailable(RuntimeError):
+    """The registered default provider cannot be made now (no daemon); its message says why."""
+
+
+class TypesetMeasureError(RuntimeError):
+    """A typeset node's measurement was refused: names the node's line and source, and
+    chains the provider's (or the slot's) own error."""
+
+
 _provider: MeasureProvider | None = None
+_factory = None  # makes the default provider at first need (the runner registers it)
+
+
+def _check(provider) -> None:
+    if not callable(getattr(provider, "ink_box", None)):
+        raise TypeError("a measure provider answers ink_box(request)")
 
 
 def set_measure_provider(provider: MeasureProvider | None) -> MeasureProvider | None:
-    """Sets the provider typeset handles ask for their ink boxes; returns the previous one."""
+    """Sets the provider typeset handles ask for their ink boxes; returns the previous one.
+    A provider set here always wins over the registered default."""
     global _provider
-    if provider is not None and not callable(getattr(provider, "ink_box", None)):
-        raise TypeError("a measure provider answers ink_box(request)")
+    if provider is not None:
+        _check(provider)
     previous, _provider = _provider, provider
     return previous
 
 
-def measure_provider() -> MeasureProvider | None:
+_MAKING = threading.Lock()  # the default provider is made once, by one first read
+
+
+def register_default_measure_provider(factory):
+    """Registers `factory() -> MeasureProvider`, which makes the default provider at the
+    first measurement that needs one while none is set; returns the previous factory (None
+    clears it). Registering calls nothing. The factory raises MeasureProviderUnavailable
+    when it cannot make one; a failure is not kept, and the next need calls it again."""
+    global _factory
+    previous, _factory = _factory, factory
+    return previous
+
+
+def current_measure_provider() -> MeasureProvider | None:
+    """The provider set now, creating nothing (for code that must not connect)."""
     return _provider
+
+
+def measure_provider() -> MeasureProvider:
+    """The provider set, if any; else the default, made from the registered factory once it
+    succeeds and kept as the set provider from then on. Raises MeasureProviderUnset when
+    there is neither, and the factory's MeasureProviderUnavailable when it cannot make one."""
+    global _provider
+    if _provider is not None:
+        return _provider
+    with _MAKING:  # one default per process, however many first reads overlap
+        if _provider is not None:
+            return _provider
+        return _make_default()
+
+
+def _make_default() -> MeasureProvider:
+    global _provider
+    if _factory is None:
+        raise MeasureProviderUnset(
+            "a typeset size is measured by a provider, and none is set: set one before the first read with "
+            "palladion.mobject.set_measure_provider(provider) (RecordedBoxes in tests); importing palladion "
+            "registers the daemon's as the default once the runner provides it")
+    provider = _factory()
+    _check(provider)
+    _provider = provider
+    return provider
 
 
 @contextlib.contextmanager
@@ -143,13 +206,23 @@ class Typeset(VectorFamily, Mobject):
         """The ink box in the node's own coordinates, in units (the provider's em box times the em)."""
         box = self.__dict__.get("_ink")
         if box is None:
-            if _provider is None:
-                raise RuntimeError(f"{type(self).__name__} {self.node.source!r}: its size is measured by a provider, "
-                                   "and none is set: set one with palladion.mobject.set_measure_provider(provider) "
-                                   "(the daemon's measure once K9 wires the client; RecordedBoxes in tests)")
             em = self.node.style.font_size
-            x0, y0, x1, y1 = _provider.ink_box(self._request())
-            box = self._ink = (x0 * em, y0 * em, x1 * em, y1 * em)
+            try:
+                got = measure_provider().ink_box(self._request())
+                if not isinstance(got, (str, bytes)):
+                    got = tuple(itertools.islice(got, 5))  # any iterable of four; a fifth item refuses it
+                if not isinstance(got, tuple) or len(got) != 4:
+                    raise ValueError(f"the provider gave {got!r}, not an ink box (x0, y0, x1, y1)")
+                x0, y0, x1, y1 = (float(c) for c in got)
+                if not all(math.isfinite(c) for c in (x0, y0, x1, y1)) or x0 > x1 or y0 > y1:
+                    raise ValueError(f"the provider gave {got!r}, not an ink box of four finite, ordered coordinates")
+                box = (x0 * em, y0 * em, x1 * em, y1 * em)
+            except Exception as e:
+                site = getattr(self.node, "site", None)
+                where = f"{site[0]}:{site[1]}: " if site else ""
+                raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
+                                          f"{e}") from e
+            self._ink = box
         return box
 
     def _in_container(self) -> bool:
@@ -194,10 +267,13 @@ class Typeset(VectorFamily, Mobject):
         measurement changes nothing, and the next need asks again."""
         if "_correction" in self.__dict__:
             return
+        from .handle import settling
+
         x0, y0, x1, y1 = self.ink_box()
         f = frame_of(self)
         vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
-        f.edit(np.identity(3), None, vector)
+        with settling():  # Manim's construction, not an edit of the author's
+            f.edit(np.identity(3), None, vector)
         self._correction = (vector, self._mark())
 
     def _centring_pending(self) -> bool:
@@ -252,9 +328,15 @@ class Typeset(VectorFamily, Mobject):
         refuse_turned(self, M, lambda: f"{type(self).__name__} {self.node.source!r}")
 
     def _shift_own(self, v) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         self._edit(np.identity(3), None, v)
 
     def _affine_own(self, func, L, about) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)
         if L is None:
             raise TypeError(f"{type(self).__name__}: a map that is not linear bends the glyphs: a warp does (C3 AD8)")
         self._edit(L, about, None)
@@ -309,6 +391,9 @@ class Typeset(VectorFamily, Mobject):
             "the member first (VGroup(member, t))")
 
     def add_background_rectangle(self, color=None, opacity: float = 0.75, **kwargs):
+        from .handle import _guard_edit
+
+        _guard_edit(self, membership=True)  # an edit of its members: refused before the frame is read
         # Sized off the extent: refused off a quarter turn, as a read of it is, before the
         # glyphs are asked (their corners stick out past the outlines as the box's do).
         self._refuse_turned(self._typeset_frame().M)
@@ -321,4 +406,5 @@ class Typeset(VectorFamily, Mobject):
 
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",
-           "using_measure_provider", "Typeset", "refuse_turned"]
+           "using_measure_provider", "register_default_measure_provider", "current_measure_provider",
+           "MeasureProviderUnset", "MeasureProviderUnavailable", "TypesetMeasureError", "Typeset", "refuse_turned"]

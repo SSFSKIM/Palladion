@@ -190,12 +190,12 @@ def test_a_selection_made_after_a_theme_change_starts_from_the_equations_record(
     assert paint(late) == EMPTY
 
 
-def test_a_copy_starts_with_an_empty_registry(fake) -> None:
+def test_a_copy_starts_with_its_own_selections_only(fake) -> None:
     eq = MathTex("x", "y")
     held = eq.select_tex("x")
     c = eq.copy()
-    assert c._registry().refs == {} and id(held) in eq._registry().refs
-    c.set_color(BLUE)  # the copy's parts register, and hear the copy
+    assert set(c._registry().refs) == {id(p) for p in c._parts} and id(held) in eq._registry().refs
+    c.set_color(BLUE)  # the copy's parts hear the copy, the original's selections do not
     assert paint(c[0])[0] == BLUE and paint(eq[0]) == EMPTY and paint(held) == EMPTY
 
 
@@ -205,7 +205,7 @@ def test_an_equation_with_a_held_selection_pickles(fake) -> None:
     held = eq.select_tex("x")
     term = eq.select_term("y")
     loaded, tex2, term2 = pickle.loads(pickle.dumps((eq, held, term)))
-    assert loaded._registry().refs == {}
+    assert set(loaded._registry().refs) == {id(p) for p in loaded._parts}  # its own, none of the original's
     loaded.set_color(BLUE)
     assert paint(loaded[1])[0] == BLUE and paint(eq[1]) == EMPTY and paint(held) == EMPTY
     assert tex2._equation is loaded and len(tex2) == len(held) == 1 and len(term2) == len(term) == 1
@@ -262,3 +262,13 @@ def test_a_number_held_in_a_cycle_with_an_owner_pickles(fake) -> None:
     assert part._equation is number and number.get_value() == 12
     number.set_value(7)
     assert number.get_value() == 7 and world is not None
+
+
+def test_preparing_an_animation_of_an_equation_paints_none_of_its_selections(fake) -> None:
+    """`.animate` records on a view: the real equation's record of what a selection made
+    later starts from is the author's base paint, whether or not the animation is used."""
+    for eq in (MathTex("x + y"), Integer(12)):
+        tex = "x" if isinstance(eq, MathTex) else "1"
+        before = eq.select_tex(tex)
+        eq.animate.set_color(RED).set_opacity(0.5)
+        assert paint(eq.select_tex(tex)) == paint(before) == EMPTY

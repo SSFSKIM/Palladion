@@ -7,7 +7,7 @@ Manim's own code where it has some (`tree`, `partite`, `random`). networkx, and 
 behind `kamada_kawai`, are loaded at the first call that needs them, at build only:
 positions are baked numbers, and nothing of either library reaches a package.
 
-Differences from Manim, both because a layout here is baked into the package:
+Differences from Manim, all because a layout here is baked into the package:
 - With no `seed` in `layout_config`, `spring` and `random` use seed 0, where Manim
   draws a new layout on every run. A seed given is passed on and gives Manim's
   positions for it. The two other places networkx draws from the process's random
@@ -23,6 +23,16 @@ Differences from Manim, both because a layout here is baked into the package:
   numbers, go to networkx as they are and get Manim's positions. A set of vertices
   given as an argument (a part of `partitions` or of `nlist`, say) is taken in the
   order of `vertices`, for the same reason.
+- `spectral` lays a graph out by eigenvectors, whose sign is whatever the host's linear
+  algebra returns: the same library versions drew the same ladder as mirror images on
+  two processors (OpenBLAS picks its kernels by processor), as they would in Manim. Each
+  axis has a sign fixed by a rule on the positions: the first vertex, in the order of
+  `vertices`, whose coordinate on that axis is clear of the layout's centre (by more
+  than 1e-6 of the axis's largest distance from it) lies on the positive side. A layout
+  here is therefore Manim's on some host up to a mirror on each axis, and does not
+  change with the sign a host gives an eigenvector. It fixes that sign and nothing
+  else: a repeated eigenvalue stays the difference below, and a graph whose first
+  vertices sit within rounding of that 1e-6 can still be mirrored between hosts.
 - `kamada_kawai`, `spectral` on a graph with a repeated eigenvalue, and `spring` run
   long are numerical solutions whose digits depend on the host's linear algebra, in
   Manim as here (the same library versions on two hosts differed by up to 7.8e-4 on
@@ -233,26 +243,57 @@ def _kamada_kawai(g, scale=2, **kwargs):
 
 
 def _spectral(g, scale=2, center=None, dim=2, weight="weight", store_pos_as=None):
-    # From 500 vertices networkx turns to scipy's iterative eigensolver, which starts from a
-    # random vector, so the same graph gives another layout on every call. The same solve,
-    # as networkx sets it up, started from the generator of seed 0.
+    # networkx's `spectral_layout`, with two changes. From 500 vertices networkx turns to
+    # scipy's iterative eigensolver, which starts from a random vector, so the same graph
+    # gives another layout on every call: here the same solve starts from the generator of
+    # seed 0. And each eigenvector's sign, the host's, is replaced by the convention's.
     nx = _networkx()
     layout = nx.drawing.layout
-    if len(g) < 500:
-        return layout.spectral_layout(g, scale=scale, center=center, dim=dim, weight=weight)
-    import scipy as sp
-
     g, center = layout._process_params(g, center, dim)
-    a = nx.to_scipy_sparse_array(g, weight=weight, dtype="d")
-    if g.is_directed():
-        a = a + a.T
-    n = a.shape[0]
-    laplacian = sp.sparse.dia_array((a.sum(axis=1), 0), shape=(n, n)).tocsr() - a
-    k = dim + 1
-    values, vectors = sp.sparse.linalg.eigsh(laplacian, k, which="SM", ncv=max(2 * k + 1, int(np.sqrt(n))),
-                                             rng=np.random.default_rng(0))
-    pos = np.real(vectors[:, np.argsort(values)[1:k]])  # the first is the zero eigenvalue's
+    if len(g) <= 2:  # placed without an eigensolve
+        return layout.spectral_layout(g, scale=scale, center=center, dim=dim, weight=weight)
+    if len(g) < 500:
+        a = nx.to_numpy_array(g, weight=weight)
+        if g.is_directed():
+            a += a.T
+        pos = layout._spectral(a, dim)
+    else:
+        import scipy as sp
+
+        a = nx.to_scipy_sparse_array(g, weight=weight, dtype="d")
+        if g.is_directed():
+            a = a + a.T
+        n = a.shape[0]
+        laplacian = sp.sparse.dia_array((a.sum(axis=1), 0), shape=(n, n)).tocsr() - a
+        k = dim + 1
+        values, vectors = sp.sparse.linalg.eigsh(laplacian, k, which="SM", ncv=max(2 * k + 1, int(np.sqrt(n))),
+                                                 rng=np.random.default_rng(0))
+        pos = np.real(vectors[:, np.argsort(values)[1:k]])  # the first is the zero eigenvalue's
+    if pos.shape[1] < dim:
+        pos = np.pad(pos, ((0, 0), (0, dim - pos.shape[1])), constant_values=0)
+    # The rule is on the positions, which the rescaling can turn over (a negative scale; networkx
+    # broadcasts one per axis or per vertex too): decided there, applied to whole eigenvectors.
+    pos = _first_clear_coordinate_positive(pos, layout.rescale_layout(pos.copy(), scale=scale))
     return dict(zip(g, layout.rescale_layout(pos, scale=scale) + center))
+
+
+def _first_clear_coordinate_positive(vectors: np.ndarray, positions: np.ndarray) -> np.ndarray:
+    """`vectors`, a column per axis and a row per vertex in the graph's order (that of
+    `vertices`: `graph_layout` adds them in it), with each column negated where the first
+    coordinate of that axis in `positions` (the layout about its centre) that is clear of
+    the centre is negative. Clear means farther from it than 1e-6 of the axis's largest
+    distance, so a vertex at a structural zero (rounding's sign) is passed over; and the
+    first, not the largest, which a symmetric graph has at two vertices of opposite sign (a
+    ladder's ends) between which rounding picks. A column is negated whole and before the
+    rescaling, so the layout is the one the solver gives when it returns that vector
+    negated, to the bit."""
+    out = np.array(vectors, dtype=float)
+    for a in range(out.shape[1]):
+        d = np.abs(positions[:, a])
+        big = d.max()
+        if big > 0 and positions[int(np.argmax(d > 1e-6 * big)), a] < 0:
+            out[:, a] = -out[:, a]
+    return out
 
 
 _SOLVERS = {"kamada_kawai": _kamada_kawai, "spectral": _spectral}

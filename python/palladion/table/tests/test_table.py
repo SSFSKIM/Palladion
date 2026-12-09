@@ -202,10 +202,10 @@ def _rows_one_at_a_time(table) -> Scene:
 
 
 def test_rows_introduced_at_cues_keep_every_slot_from_the_start(monkeypatch) -> None:
-    """AD5: presence is per node. Each entry is hidden until its own row's introduction
-    (one presence step, in the interval of the FadeIn of its row, top row first), the
-    lines are on screen from the start, and no entry is placed again: every slot is the
-    one the table had when it was made."""
+    """AD5: presence is per node. Each entry is hidden until its introduction (one
+    presence step each; when it falls is read off the built timeline in the next test),
+    the lines are on screen from the start, and no entry is placed again: every slot is
+    the one the table had when it was made."""
     t = MathTable([["a", "b"], ["c", "d"], ["e", "f"]], include_outer_lines=True, key="t")
     slots = {e.key: e.get_center().copy() for e in t.get_entries()}
     steps: dict[str, list] = {}
@@ -213,12 +213,13 @@ def test_rows_introduced_at_cues_keep_every_slot_from_the_start(monkeypatch) -> 
 
     def record(node, prop, **kw):
         if prop == "visible":
-            steps.setdefault(node.key, []).append(kw["during"].label)
+            steps.setdefault(node.key, []).append(kw["to"])
         return tween(node, prop, **kw)
 
     monkeypatch.setattr(Node, "tween", record)
     _rows_one_at_a_time(t).to_wire()
-    assert steps == {f"t.entry.{i}.{j}": [f"row{i - 1}"] for i in (1, 2, 3) for j in (1, 2)}  # lines: none
+    assert steps.keys() == {f"t.entry.{i}.{j}" for i in (1, 2, 3) for j in (1, 2)}  # lines: none
+    assert all(len(v) == 1 and v[0] for v in steps.values())  # one step each, to present
     for e in t.get_entries():
         np.testing.assert_array_equal(e.get_center(), slots[e.key])
     rows = t.get_rows()

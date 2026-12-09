@@ -133,11 +133,19 @@ def test_a_refusal_of_one_piece_leaves_every_piece_as_it_was() -> None:
         sq = Square().move_to(RIGHT)
         t = Text("x")
         t.node.angle = PI / 4
-        pts, props, tprops = sq.points.copy(), dict(sq.node._props), dict(t.node._props)
+        pts, props, tprops = sq.points.copy(), authored_props(sq.node), authored_props(t.node)
         with pytest.raises(TypeError, match="shear"):
             add_as_drawn(g, sq, t)
         assert g.submobjects == [] and sq.node.parent is None and t.node.parent is None
-        assert np.array_equal(sq.points, pts) and sq.node._props == props and t.node._props == tprops
+        assert np.array_equal(sq.points, pts) and authored_props(sq.node) == props and authored_props(t.node) == tprops
+
+
+def authored_props(node) -> dict:
+    """Every property's authored value, by the core's public reads (`Node.base`)."""
+    from palladion.core.nodes import Prop
+
+    return {name: node.base(name) for cls in type(node).__mro__ for name, v in vars(cls).items()
+            if isinstance(v, Prop)}
 
 
 def test_a_refusal_restores_the_members_their_order_and_the_nodes_parents() -> None:
