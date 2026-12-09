@@ -498,7 +498,11 @@ class Compiler(PresenceMixin):
     # guaranteed to solve to no frames (a fixed length that rounds to 0) writes nothing on
     # a followed property: the expression overrides it at once. Not frozen: `z_index`
     # (paint ranks are written there), and of `visible` only the author's predicate, never
-    # presence.
+    # presence. An animation that does not suspend the node's updating (Manim's
+    # `suspend_mobject_updating=False`: `MoveAlongPath`, `UpdateFromFunc`) writes no clip on
+    # a followed property: Manim runs the updater after the animation's frame, so the
+    # expression keeps the property during the play and after it. Whether a property
+    # follows is decided for the whole property (`_follows`: any component).
     def frozen(self, item: Item) -> list[Node]:
         """The nodes whose followed properties `item` suspends while it plays: its subjects'
         families' when it suspends updating; a group's, the whole group's (Manim's
@@ -531,10 +535,12 @@ class Compiler(PresenceMixin):
 
     def released(self, node: Node, prop: str, interval) -> bool | None:
         """Whether the animation being compiled writes `node.prop` as a released clip (see
-        above); None where it writes nothing there (an interval of no frames)."""
-        if self.current is None or prop == "z_index" or not _follows(node, prop) \
-                or id(node) not in {id(n) for n in self.suspended(self.current)}:
+        above); None where it writes nothing there (an interval of no frames, or a followed
+        property it does not suspend)."""
+        if self.current is None or prop == "z_index" or not _follows(node, prop):
             return False
+        if id(node) not in {id(n) for n in self.suspended(self.current)}:
+            return None  # Manim's updater runs after the animation's frame: the expression keeps it
         return None if id(interval) in self.brief else True
 
     def freeze_unwritten(self) -> None:
