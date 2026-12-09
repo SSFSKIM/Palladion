@@ -510,6 +510,8 @@ TEST(TimestampBracket, AFeedbackThatNeverArrivesReadsEveryEntryZero) {
     for (uint32_t i = 0; i < 2; ++i) ASSERT_EQ(enc->writeTimestamp(), i);
     const SubmitSerial s = d.submit(enc);
     d.wait(s);
+    // Its feedback in first (a piece per timestamp and the last), so none arrives after it is made lost.
+    ASSERT_EQ(metal_hooks::pieceTimes(d, s).size(), 3u);
     metal_hooks::loseFeedbackFrom(d, s, std::chrono::milliseconds(20));
     std::array<uint64_t, 2> ts{};
     EXPECT_FALSE(d.readTimestamps(s, ts));
