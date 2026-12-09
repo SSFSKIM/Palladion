@@ -2303,3 +2303,53 @@ fn a_column_measures_its_items_at_their_clamped_heights() {
     assert_eq!((b[3].left, b[3].top), (3.0, 0.0));
     assert_eq!(b[0].width, 6.0);
 }
+
+#[test]
+fn a_keyword_width_is_clamped_before_the_item_is_measured() {
+    // a text whose width is max-content but at most 4 em, in a 10-em column: its width is 4 em,
+    // and its height is its setting at 4 em, not its one unbroken line
+    let t = "word word word word word word word word";
+    for column in ["display: flex; flex-direction: column; width: 10em", "display: flex; flex-direction: column"] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: column, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: max-content; max-width: 4em", leaf: Some(text(t)), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, _, chd) = fit(&b[1]);
+        let set = alone(t, Some(4.0));
+        assert_eq!(bw, 4.0, "{column}");
+        assert_eq!((bh, chd), (set.height + set.depth, set.height + set.depth), "{column}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{column}");
+    }
+}
+
+#[test]
+fn a_stretched_item_in_a_row_is_measured_with_the_padding_it_is_laid_out_with() {
+    // a row 10 em wide and 2 em tall stretches a wrapping column whose vertical padding is 20%
+    // of that width, 2 em a side: its content box is 0 tall, so its two 2-em items take a line
+    // each, and its width, found from its content, is those two lines
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 10em; height: 2em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; flex-wrap: wrap; padding: 20% 0em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 2em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 2em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (2.0, 4.0));
+    assert_eq!((b[2].left, b[3].left), (0.0, 1.0));
+}
+
+#[test]
+fn a_min_content_height_reaches_a_columns_width_contributions() {
+    // a grid item whose width is max-content and height min-content is measured in both at
+    // once: under that min-content height its wrapping column breaks a line per item, 6 em
+    // wide, and the column is as wide; a min-content height is a constraint the column passes
+    // on, not the unconstrained probe of a block's width
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; width: max-content; height: min-content", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "display: flex; flex-direction: column; flex-wrap: wrap", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[2].width), (6.0, 6.0));
+}

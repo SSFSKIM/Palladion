@@ -62,35 +62,49 @@ Each change is marked `Palladion:` in the source.
   width contribution, measured as `determine_hypothetical_cross_size` measures it at the
   available width but with only the main size the item's style states, clamped by its min
   and max main size and floored at its padding and border (its flexed size is not yet
-  known), and with a min-content height taken as no height: an auto-width block probes its
-  children's widths under a min-content height, which is taffy's intrinsic probe and not
-  room the item must fit (taffy's indefinite height is max-content), and a wrapping column
-  inside would otherwise break a line per item; the largest, clamped by the container's min
-  and max width as `determine_container_cross_size` clamps. The largest of the items'
-  fit-content widths is the container's fit-content width. The layout then runs again with
-  that width as a known, definite width, as if the parent had handed it down; a request for
-  the width alone returns it, as `compute_flexbox_layout` already does for a known width.
-  Everything the width bears on follows the stated-width path: stretched items' base sizes,
-  the available width of items that are not stretched, and percentages of the width in
-  items' sizes, padding and margins. An item whose width follows from its flexed height (an
-  aspect ratio, a wrapping column inside) contributes the width it has before it is flexed,
-  and can then overflow the column. Example: a column with `max-width: 9em` holding one
-  stretched text that breaks into three lines at 9 em: CSS gives the column 9 em and the
-  text box its three lines' height; taffy gave the box its one unwrapped line's height and
-  set the text at 9 em inside it. Likewise a column in a 2-em grid track that does not
-  stretch it (`justify-items: start`): it is as wide as its widest word, and its text is now
-  broken at that width, not at 2 em. Except for the two corrections that follow, a row, a
-  column with a known width, and a wrapping column (whose stretch after the base sizes is
-  CSS's own rule) are laid out as before. Two neighbouring defects that the settled width
-  exposes are corrected with it, in every flex container. `determine_flex_base_size` and
+  known); the largest, clamped by the container's min and max width as
+  `determine_container_cross_size` clamps. The largest of the items' fit-content widths is
+  the container's fit-content width. The layout then runs again with that width as a known,
+  definite width, as if the parent had handed it down; a request for the width alone returns
+  it, as `compute_flexbox_layout` already does for a known width. Everything the width bears
+  on follows the stated-width path: stretched items' base sizes, the available width of
+  items that are not stretched, and percentages of the width in items' sizes, padding and
+  margins. An item whose width follows from its flexed height (an aspect ratio, a wrapping
+  column inside) contributes the width it has before it is flexed, and can then overflow the
+  column. Example: a column with `max-width: 9em` holding one stretched text that breaks
+  into three lines at 9 em: CSS gives the column 9 em and the text box its three lines'
+  height; taffy gave the box its one unwrapped line's height and set the text at 9 em inside
+  it. Likewise a column in a 2-em grid track that does not stretch it (`justify-items:
+  start`): it is as wide as its widest word, and its text is now broken at that width, not
+  at 2 em. Except for the two corrections that follow, a row, a column with a known width,
+  and a wrapping column (whose stretch after the base sizes is CSS's own rule) are laid out
+  as before. Two neighbouring defects that the settled width exposes are corrected with it,
+  in every flex container (the floor in every column). `determine_flex_base_size` and
   `determine_container_main_size` measured an item whose cross size is a sizing keyword
   (`min-content`, `max-content`, `fit-content`) as a stretched item, at the container's
   cross size, while its final cross size follows the keyword; they now measure it under the
-  keyword's constraint, as `determine_hypothetical_cross_size` does, and do not stretch it.
-  And a stretched item's border box, in those two measurements and in
-  `determine_used_cross_size`, is floored at its padding and border, as CSS floors the
-  content box at zero, so a percentage padding resolved against the settled width no longer
-  leaves a negative content box. Examples: a text with `width: max-content` in a `max-width:
-  9em` column had its height measured at 9 em and was set on one line; a column 10 em wide
-  by its `min-width` handed its stretched text with `padding: 0 60%` a 10-em box holding 12
-  em of padding.
+  keyword's constraint, as `determine_hypothetical_cross_size` does, clamped by its min and
+  max cross size as its final cross size is, and do not stretch it. And in a column (whose
+  cross axis is the width, which the measurements pass as the basis of percentage padding) a
+  stretched item's border box, in those two measurements and in `determine_used_cross_size`,
+  is floored at its padding and border, as CSS floors the content box at zero, so a
+  percentage padding resolved against the settled width no longer leaves a negative content
+  box. Examples: a text with `width: max-content` in a `max-width: 9em` column had its
+  height measured at 9 em and was set on one line; a column 10 em wide by its `min-width`
+  handed its stretched text with `padding: 0 60%` a 10-em box holding 12 em of padding. A
+  row's stretched item is not floored: its measurement has no width to resolve a percentage
+  padding against, so a floor there would measure the item at a height whose padding it does
+  not subtract.
+
+- **`src/compute/block.rs`, `determine_content_based_container_width`: a block with no width
+  measured its children's widths under a min-content height.** A block's height in flow is
+  indefinite, which taffy writes `MaxContent` and which `compute_block_layout` passes when
+  it lays the children out; the width probe passed `MinContent`. A wrapping column measured
+  under a min-content height breaks a line per item, so the block came out as wide as those
+  lines while the column, laid out under the indefinite height, has one: the block's width
+  disagreed with its own layout. The probe now passes `MaxContent`. A min-content height
+  asked for by a layout that means it (a grid item with `height: min-content`) still reaches
+  a column's width contributions. Example: a block with no width holding a single-line
+  column that holds an auto-height wrapping column of two 3 × 4 items: CSS gives all three 3
+  wide; taffy with the column patch gave 6. Without that patch the same block grows likewise
+  with a wrapping column as its direct child.
