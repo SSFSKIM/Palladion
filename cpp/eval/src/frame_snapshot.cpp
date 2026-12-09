@@ -125,11 +125,13 @@ class Realizer {
       const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
     }
-    // A resource under path operations goes out by its hash only when every step draws it so.
-    for (std::uint32_t i : e.ops_on_resources)
-      if (std::any_of(scenes_.begin(), scenes_.end(),
-                      [&](const EvaluatedScene& sc) { return sc.nodes[i].geometry.kind == NodeGeometry::Kind::Path; }))
-        inline_.push_back(i);
+    // A resource under path operations goes out by its hash only when every step draws it so;
+    // with one scene, each draw is that scene's own route.
+    if (scenes_.size() > 1)
+      for (std::uint32_t i : e.ops_on_resources)
+        if (std::any_of(scenes_.begin(), scenes_.end(),
+                        [&](const EvaluatedScene& sc) { return sc.nodes[i].geometry.kind == NodeGeometry::Kind::Path; }))
+          inline_.push_back(i);
   }
 
   /// The curves a draw of run() read while they were incomplete: (node, Flicks).
@@ -183,7 +185,7 @@ class Realizer {
     S::Geometry2DUnion u;
     const EvaluatedPath* path = n.geometry.kind == NodeGeometry::Kind::Path ? n.geometry.path.get() : nullptr;
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
-      if (!std::binary_search(inline_.begin(), inline_.end(), i)) {
+      if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i)) {
         S::PathGeometryT g;
         g.path = std::make_unique<S::Hash256>(hash256(n.geometry.resource));
         u.Set(std::move(g));

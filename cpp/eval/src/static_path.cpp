@@ -118,8 +118,9 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
       v.paint = out;
       return out;
     case Kind::Geometry:
-      // Path operations read the node's properties (path_ops.h): all of them, then.
-      return out || v.transform || (p.ops.any ? v.properties != 0 : v.any(kGeometryProps));
+      // Path operations read TrimStart, TrimEnd and DashOffset (path_ops.h apply_path_ops,
+      // draws_as_source), all in kGeometryProps.
+      return out || v.transform || v.any(kGeometryProps);
   }
   return true;
 }

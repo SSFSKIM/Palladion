@@ -468,11 +468,16 @@ class Preparer {
   bool geometry(std::uint32_t i);
   bool source(std::uint32_t i, const S::Path2D& path);
   bool surface(std::uint32_t i, const S::ParametricSurface& s);
-  /// Node i's path resource as the source of its path operations (NodePrep::ops_source).
+  /// Node i's path resource as the source of its path operations (NodePrep::ops_source); a
+  /// candidate for the frame's choice of route when it can switch between the resource and its
+  /// cut (Impl::ops_on_resources): undashed, its trim tracked or an expression. A dashed one is
+  /// always cut, a constant trim always or never.
   void ops_on_resource(std::uint32_t i) {
     NodePrep& p = e_.nodes[i];
     p.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*p.path_data));
-    e_.ops_on_resources.push_back(i);  // nodes are prepared in order
+    const bool varies = path_ops_tracked_.count(i) || p.base[std::size_t(S::PropertyId::TrimStart)].program ||
+                        p.base[std::size_t(S::PropertyId::TrimEnd)].program;
+    if (!p.ops.dash && varies) e_.ops_on_resources.push_back(i);  // nodes are prepared in order
   }
   bool tracks();
   bool clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32_t>& preds, std::uint32_t node,
@@ -485,7 +490,7 @@ class Preparer {
   std::optional<std::vector<NodeFacts>> through_;  // facts_ with reads' binding times (facts_through_reads)
   std::map<std::pair<std::uint32_t, std::uint32_t>, std::int32_t> resolved_;  // (track, clip) -> predecessor
   std::map<std::pair<std::uint32_t, std::uint32_t>, const S::BakedTrackData*> bakes_;
-  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track
+  std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
@@ -587,8 +592,10 @@ bool Preparer::run(std::span<const double> inputs) {
   const std::size_t count = comp_->nodes() ? comp_->nodes()->size() : 0;
   if (const auto* tracks = comp_->tracks()) {
     for (const S::Track* tr : *tracks) {
-      if (tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd)
-        path_ops_tracked_.insert(tr->node());  // a dash offset matters only with a dash, declared below
+      if ((tr->property() == S::PropertyId::TrimStart || tr->property() == S::PropertyId::TrimEnd) && tr->clips() &&
+          tr->clips()->size())
+        path_ops_tracked_.insert(tr->node());  // a dash offset matters only with a dash, declared below;
+                                               // a track with no clip states nothing (validate.cpp)
       else if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size())
         warped_.insert(tr->node());
     }
@@ -1605,6 +1612,8 @@ EvaluatedScene SceneEvaluator::evaluate_in(std::int64_t t, InstantState state,
   }
   return e.evaluate(t, activation);
 }
+
+const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e) { return *e.impl_; }
 
 std::vector<std::int64_t> SceneEvaluator::step_times(std::int64_t frame, std::uint32_t shutter_steps) const {
   const std::int64_t start = impl_->grid.frame_start(frame);

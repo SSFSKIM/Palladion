@@ -7,6 +7,7 @@
 // poses; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -270,6 +271,40 @@ TEST(StaticPath, ACreateOnAGlyphAndAPath) {
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(built);
   same_as_reference("trimmed-resources", *built);
+}
+
+TEST(StaticPath, AHeldTrimUnderAFadeKeepsItsGeometry) {
+  // A trim held after its tween (partial on a glyph, whole on a path) and a fade afterwards: the
+  // geometry steps hold through the fade (path operations read only TrimStart, TrimEnd and
+  // DashOffset), and the frames are the reference's.
+  Package s;
+  Spans span{s, {}};
+  const auto h = three_items(s, true);
+  const auto p = s.path(0, unit_square());
+  s.tween(h.glyphs[0], P::TrimEnd, span(0, 5), constant({0}), constant({0.6}));
+  s.tween(p, P::TrimEnd, span(0, 5), constant({0}), constant({1}));
+  for (std::uint32_t n : {h.glyphs[0], p}) s.tween(n, P::Opacity, span(8, 10), constant({1}), constant({0.2}));
+  span.finish(20);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  same_as_reference("held-trim-fade", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  for (std::uint32_t n : {h.glyphs[0], p}) {
+    std::uint32_t geometry = 0, opacity = 0;
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k)
+      if (impl.order[k].node == n) {
+        if (impl.order[k].kind == EvalStep::Kind::Geometry) geometry = k;
+        if (impl.order[k].kind == EvalStep::Kind::Property && impl.order[k].property == P::Opacity) opacity = k;
+      }
+    for (std::int64_t f = 8; f < 18; ++f) {
+      const auto times = e->step_times(f, 8);
+      const auto rerun = impl.varying_steps(times.front(), times.back());
+      EXPECT_TRUE(std::count(rerun.begin(), rerun.end(), opacity)) << n << " frame " << f;
+      EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), geometry)) << n << " frame " << f;
+    }
+  }
 }
 
 TEST(StaticPath, ThreeDContentAndAnInWorldCard) {

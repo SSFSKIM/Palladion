@@ -211,6 +211,7 @@ class SceneEvaluator {
   std::optional<std::span<const std::uint8_t>> resource(const ir::Hash& hash) const;
 
   struct Impl;
+  friend const Impl& impl_of(const SceneEvaluator&);  // for tests (scene_impl.h)
 
  private:
   explicit SceneEvaluator(std::unique_ptr<Impl> impl);

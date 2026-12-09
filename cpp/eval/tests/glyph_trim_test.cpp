@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 
+#include "../src/scene_impl.h"
 #include "glyph_tiling.h"
 #include "hand_glyphs.h"
 #include "palladion/curve/trim.h"
@@ -256,6 +257,36 @@ TEST(GlyphTrim, APackageWithNoTrimKeepsItsBytesAndKeys) {
   std::printf("no-trim digest: %s (package %s, schema version %u)\n", digest.c_str(), ir::blake3(b->file).hex().c_str(),
               b->container->package()->schema_version());
   EXPECT_EQ(digest, "b46b7398e6b623b1fc5abf19e4f53f303821da818e1bd9247776e4bc12cb4b1e");
+}
+
+TEST(GlyphTrim, OnlyAResourceWhoseRouteCanSwitchIsACandidate) {
+  // A trim track with no clip states nothing: no path operation. A dashed resource is always cut,
+  // a constant trim always or never: none is a candidate for the frame's choice of route. A
+  // tracked trim is.
+  Package s;
+  const auto iv = s.frames(4);
+  s.t().root = s.seq({iv});
+  const auto h = three_items(s, true);
+  s.track(h.glyphs[0], P::TrimEnd);
+  const auto clipless = s.path(0, unit_square());
+  s.track(clipless, P::TrimStart);
+  const auto dashed = s.path(0, unit_square());
+  auto& dash = s.pkg->composition->nodes[dashed]->kind.AsPath2D()->dash = std::make_unique<S::DashT>();
+  dash->count = 4;
+  dash->ratio = 0.5;
+  const auto partial = s.path(0, unit_square());
+  trim(s, partial, 0.2, 0.6);
+  trim(s, h.glyphs[1], 0, 1);
+  s.tween(h.glyphs[2], P::TrimEnd, iv, constant({0}), constant({1}));
+  auto b = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  EXPECT_FALSE(impl.nodes[h.glyphs[0]].ops.any);
+  EXPECT_FALSE(impl.nodes[clipless].ops.any);
+  for (std::uint32_t n : {dashed, partial, h.glyphs[1], h.glyphs[2]}) EXPECT_TRUE(impl.nodes[n].ops.any) << n;
+  EXPECT_EQ(impl.ops_on_resources, std::vector<std::uint32_t>{h.glyphs[2]});
 }
 
 // ------------------------------------------------------------------ after the reveal
