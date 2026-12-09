@@ -1,4 +1,4 @@
-// Every pass the renderer registers resolves under the built-in "shared" preset on both backends: a pass added
+// K2's test, beside the registry it iterates (C1's leave). Every pass the renderer registers resolves under the built-in "shared" preset on both backends: a pass added
 // without a variant registered for every backend fails here, where it is added (the registry is iterated, not listed).
 #include "closedform_render.h"
 #include "palladion/rhi/preset.h"
