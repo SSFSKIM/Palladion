@@ -69,3 +69,18 @@ fix = "Name a shape with points of its own (the shape the other morph ends at, o
 severity = "error"
 summary = "A grid's areas are not CSS grid-template-areas (names and '.' separated by spaces, every row as long, every name one rectangle), or an item names an area its grid does not have."
 fix = "Write each row of areas as names and '.' cells, every row naming every column and every name covering one rectangle, and give an item's area as one of those names (or place it by column and row); the message names the node."
+
+[LAYOUT_POSE_CONFLICT]
+severity = "error"
+summary = "Two declared layout poses that end at the same instant both assign one member of one node: at one end a member is assigned by at most one pose. With different values the first of the two could never be seen; with equal ones the change is stated twice, and neither pose's span could move anything."
+fix = "Keep the member's assignment at that end in one of the two poses, or end the poses at different times; the message names both poses and the member."
+
+[LAYOUT_SPAN_ABSORBED]
+severity = "warning"
+summary = "A layout pose's span governs none of the nodes its pose moves: for each of them it begins inside a span that wins over it (at a frame inside several spans the one that ends last governs, then the one that starts first, then the first declared), and over its frames the nodes travel over the spans that govern them to slots that include this pose, so this span shows nothing of its own."
+fix = "End the pose after the spans that govern, or give it no span; the message names its span and every span that governs over its frames."
+
+[LAYOUT_SPAN_MOVES_NOTHING]
+severity = "warning"
+summary = "A layout pose declares a span and moves no node: with it left out of its end (every other pose of that end applied) every node with a box sits where it sits with it, so nothing travels over the span and whatever changes there steps at its end."
+fix = "Give the pose no span, or check which pose of that end makes the change (another pose of that end may make it unnecessary); the message names the pose."

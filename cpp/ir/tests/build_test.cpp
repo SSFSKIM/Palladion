@@ -96,7 +96,8 @@ TEST(BuildStages, AWireCarryingBakedResultsIsRefused) {
   Diagnostics again;
   EXPECT_FALSE(PackageBuild::from_wire(test::wire(*back, {}), again));
   // A stage still writes them through object() after intake.
-  auto fresh = PackageBuild::from_wire(test::wire(*pkg, {}), d);
+  const auto fresh_wire = test::wire(*pkg, {});  // from_wire reads it in place: it outlives the build
+  auto fresh = PackageBuild::from_wire(fresh_wire, d);
   ASSERT_TRUE(fresh);
   fresh->object().baked = std::make_unique<S::BakedT>();
   fresh->object().baked->layout.push_back(std::make_unique<S::LayoutBoxT>());
@@ -236,7 +237,8 @@ TEST(BuildStages, AUnionValueUnderTagNoneIsRefusedBeforeItRepacksAsAbsent) {
   // its checks. Intake refuses it on the wire as it is, wherever the union is (a node's kind, a Value).
   {
     Diagnostics ok;
-    auto b = PackageBuild::from_wire(wire_with_tags(S::Value::Constant, S::NodeKind::FlexContainer), ok);
+    const auto wire = wire_with_tags(S::Value::Constant, S::NodeKind::FlexContainer);  // outlives the build
+    auto b = PackageBuild::from_wire(wire, ok);
     ASSERT_TRUE(b) << (ok.items().empty() ? "" : ok.items()[0].message);
     EXPECT_EQ(b->view().composition()->nodes()->Get(0)->kind_as_FlexContainer()->width_type(), S::Value::Constant);
   }

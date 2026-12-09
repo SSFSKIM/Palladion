@@ -16,11 +16,31 @@
  * boxes are y down from the root's top-left corner.
  *
  * Drawing. A content's items are outlines of the batch's outline table placed by an
- * affine transform; the same glyph used anywhere in the batch is one outline. An outline
- * is a path of verbs over points (em, y up):
+ * affine transform. An item's outline is free of position: a glyph's is in the glyph's
+ * own em, free of size as well; a shape's and a glyph assembly's are at their own size,
+ * in em of the request (a math or text request; within a layout tree, a leaf set with
+ * PLD_TS_NODE_SCALE keeps its own em's outlines and carries the scale in its items'
+ * transforms): size is part of the outline, and two shapes share an entry only where
+ * their rounded outlines are equal. The item's transform places the outline, and equal
+ * outlines are one entry of the table wherever in the batch they stand (an assembly
+ * placed thousands of em out may round to an outline of its own). The origin of a
+ * shape's outline, the point its transform's translation (e, f) places, is the origin
+ * of the frame the layout drew the shape in: for a rule (a fraction bar, a radical's
+ * vinculum, an over- or underline) the end the layout drew it from, on its centre line,
+ * halfway between its ink box's top and bottom (its left end, for a rule of positive
+ * length); for the stroke of \not or \cancel the start of the stroked line; for a frame
+ * or a background (\boxed, \colorbox) the nominal top-left corner of its rectangle,
+ * with a frame's stroke centred on it. An assembly's origin is its first part's glyph
+ * origin. An outline is a path of verbs over points (em, y up):
  *   MOVE 0 (1 point), LINE 1 (1 point), QUAD 2 (2 points), CUBIC 3 (3 points),
  *   CLOSE 4 (no point).
  * Every path is filled with the non-zero rule; strokes arrive already converted to fills.
+ * A glyph assembly (a delimiter, radical, arrow, brace or bar the layout stretches by
+ * building it from the face's parts) is one item: one outline holding its parts' contours,
+ * each part's contours in the order the layout draws the parts, the overlaps of adjacent
+ * parts kept; every part winds the same way, so the fill is the union of the parts. Its
+ * outline has no glyph id, and its PLD_TS_ITEM_RULE flag is clear, which tells it apart
+ * from a rule.
  *
  * Fonts. Two families are linked: "Palladion Math" (equations) and "Palladion Text"
  * (Latin Modern Roman 10 with the kerns of Computer Modern's cmr10, cmbx10, cmti10 and
@@ -46,7 +66,8 @@
  * from, and carries that node's byte range in the request's source. Synthesized marks
  * (fraction bars, radicals, stretched delimiters) name the command or environment that
  * made them; a \left, \middle or \right delimiter names the delimiter token after the
- * command. The stroke of \not and the frame of \boxed name their own command, however
+ * command; a glyph assembly carries the range and node its parts share, never a wider
+ * one. The stroke of \not and the frame of \boxed name their own command, however
  * many uses the equation holds. Other pieces a command's definition adds with no token
  * of its own (the parentheses and "mod" of \pmod) follow the rule for unknown items
  * below: their command's range and node when it occurs once.
@@ -111,6 +132,15 @@ extern "C" {
 #endif
 
 /* Bumped on any change to this file's types or semantics.
+ *   6, since K3.h: PldTsItem gained ink, the item's exact ink box (PldTsContent.ink is
+ *      the union of the items' boxes). A shape's outline is in its own frame with its
+ *      position in the item's transform (version 5 drew it in the content's frame with
+ *      an identity transform), and equal shapes and assemblies share one outline entry,
+ *      as equal glyphs did (Drawing). A shape's points are now rounded to float in its
+ *      own frame, then placed: over the public corpus a rule's ink box, recomputed from
+ *      its outline and float transform, moved by at most about 3.22e-6 em (a leaf's
+ *      scale magnifies such a difference).
+ *      Every other type is version 5's.
  *   5, since K3.f: the types are unchanged, and the library reports differently for some
  *      requests that set before (the typeset cache keys on the engine build, so no older
  *      result is read):
@@ -129,7 +159,10 @@ extern "C" {
  *        number and a full stop is set as written (it was set as a list or a heading),
  *        and so are < (read as a label), ... (an ellipsis), -? (a soft hyphen) and a -
  *        before a digit (\text{-1}, \text{a:-1}: a minus sign where Typst's markup began
- *        a token there, a hyphen in \text{x-1}; now always the hyphen, as in TeX).
+ *        a token there, a hyphen in \text{x-1}; now always the hyphen, as in TeX);
+ *      - a glyph assembly (Drawing) is one item with no glyph id and the rule flag clear
+ *        (it was one item per part, glyph ids set), and is built with no more extenders
+ *        than its length needs, so its fill region is the same.
  *   5: PldTsLayoutNode gained flags, scale and baseline: PLD_TS_NODE_SCALE sets a leaf at
  *      its own size, and PLD_TS_NODE_BASELINE lets a sized box state its first baseline.
  *      A node whose flags are 0 means what a version-4 node meant, and a request that
@@ -147,7 +180,7 @@ extern "C" {
  *      design, with its bold and italic) and text inside equations (\text and its kin)
  *      is set in it; PldTsContent.ink is exact (version 2 bounded control points, so its
  *      box could be larger than the ink). Every version-2 type is unchanged. */
-#define PLD_TS_ABI_VERSION 5u
+#define PLD_TS_ABI_VERSION 6u
 
 /* "No index": a root's parent, an unattributed item's node and source range. */
 #define PLD_TS_NONE 0xFFFFFFFFu
@@ -165,7 +198,10 @@ extern "C" {
 #define PLD_TS_NODE_BASELINE 2u /* a sized box that states its first baseline, `baseline` */
 
 /* PldTsItem.flags. */
-#define PLD_TS_ITEM_RULE 1u /* a shape the layout synthesized, not a glyph */
+#define PLD_TS_ITEM_RULE 1u /* a shape the layout draws itself, from no face: fraction
+                               bars, radical vincula, over- and underlines, the strokes
+                               of \not and \cancel, frames, backgrounds (\colorbox);
+                               clear on a glyph and on a glyph assembly */
 
 /* Outline verbs. */
 #define PLD_TS_MOVE 0u
@@ -287,6 +323,14 @@ typedef struct PldTsItem {
   uint32_t source_start;  /* byte range in the request's source; PLD_TS_NONE (both) when
                              no range is available (text items carry a range with no node) */
   uint32_t source_end;
+  float ink[4];           /* x0, y0, x1, y1 of this item's ink in the content's frame (em,
+                             y up from the first baseline), exact: the extrema of its
+                             outline under the unrounded placement, rounded once (the
+                             float transform above may place the outline slightly
+                             differently), the values PldTsContent.ink is the union of;
+                             in a leaf set with PLD_TS_NODE_SCALE, the leaf's box times
+                             the scale, in float; NaN, all four, for an item that draws
+                             nothing */
 } PldTsItem;
 
 /* A node of a math request's LaTeX syntax tree, in pre-order (parents first). kind is
@@ -366,8 +410,9 @@ typedef struct PldTsOutline {
   uint32_t first_point; /* into PldTsResults.points, in points (x, y pairs) */
   uint32_t point_count;
   float bounds[4];      /* x0, y0, x1, y1 */
-  uint32_t glyph;       /* glyph id, or PLD_TS_NONE for a shape */
-  PldTsStr font;        /* the glyph's font (PostScript name); empty for a shape */
+  uint32_t glyph;       /* glyph id, or PLD_TS_NONE for a shape or a glyph assembly */
+  PldTsStr font;        /* the glyph's font (PostScript name); empty for a shape or a
+                           glyph assembly */
 } PldTsOutline;
 
 typedef struct PldTsResults {

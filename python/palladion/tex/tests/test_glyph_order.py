@@ -272,7 +272,7 @@ def test_a_replaced_structure_does_not_carry_the_caches() -> None:
 
 
 def test_a_long_flat_run_compares_each_piece_with_few_others(monkeypatch) -> None:
-    from palladion.tex import structure
+    from palladion.glyphs import structure  # where the order is computed
 
     calls = []
     real = structure._stacked

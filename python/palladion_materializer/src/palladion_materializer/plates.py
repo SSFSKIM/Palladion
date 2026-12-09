@@ -28,8 +28,22 @@ class Plate:
     blob: str
     width: int  # of the plate image
     height: int
-    size: tuple[int, int]  # the declared output size of the wanted tier
+    size: tuple[int, int]  # the final rendition's declared output size, whatever the tier (layout reads this)
     duration_flicks: int | None  # video: the declared duration; image: None
+
+
+def declared_size(
+    request: Mapping[str, Any], capabilities: Mapping[tuple[str, str], caps.ModelCapabilities] = caps.DEFAULT
+) -> tuple[int, int]:
+    """The size an image or video request lays out at: its final rendition's output size.
+
+    The same under ``tier: "draft"``, bound or not, so a draft and its final lay out
+    identically (ruling of the composite's session, 2026-12-09); a bound draft's own
+    pixels are smaller (``media.width``, ``media.height``) and are fitted to this.
+    """
+    spec = request["spec"]
+    model_caps = capabilities[(spec["provider"], spec["model"])]
+    return caps.output_size(model_caps, spec, caps.effective_rendition(model_caps, request, "final"))
 
 
 def plate(
@@ -40,8 +54,7 @@ def plate(
     frozen_first_frame: str | None = None,
 ) -> Plate:
     spec = request["spec"]
-    model_caps = capabilities[(spec["provider"], spec["model"])]
-    size = caps.output_size(model_caps, spec, caps.effective_rendition(model_caps, request, request["tier"]))
+    size = declared_size(request, capabilities)
     duration = spec["duration_s"] * FLICKS_PER_SECOND if request["kind"] == "video" else None
     if frozen_first_frame is not None and store.has(frozen_first_frame):
         with open(store.get(frozen_first_frame), "rb") as f:

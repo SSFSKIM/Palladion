@@ -71,7 +71,7 @@ fn magnify(ts: &mut Typeset, s: f32) {
     }
     for it in &mut c.items {
         it.advance *= s;
-        for v in &mut it.transform {
+        for v in it.transform.iter_mut().chain(&mut it.ink) {
             *v *= s;
         }
     }

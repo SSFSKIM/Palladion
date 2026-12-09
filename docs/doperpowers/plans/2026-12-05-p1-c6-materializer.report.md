@@ -55,3 +55,104 @@ Acceptance (Adapters, relay and speech; Blob store M3 bullet), all run with real
 Review: first half three rounds, speech half three rounds. Fixed along the way: a missing relay registration read as proof of non-creation; archive retries independent of the materializer (503 to the sender, per-job owed records, a cron); archive as the fallback for every provider read; relay body and slot caps at the boundary; relay token failures as `RELAY_UNAVAILABLE`; per-model spec and rendition validation; create-only blob puts with creation records, so real-test clean-up deletes only what its own put created on the shared bucket; history recovery identity (window, exclusivity, rival re-check inside the binding transaction); plausibility of provider timing; a person's exit for permanently unusable paid deliveries; `resolve` deciding on the claimed row; a test flake. Ruled by the controller: the request schema is structural, per-model capability checks are the library's (the capability table is extensible at runtime). Dismissed: legacy relay `pending/<cid>.json` records (the old layout lived about an hour and served only test jobs). Recorded, not fixed: the Worker's Node test is not run on linux (no pinned Node).
 
 Spend: OpenRouter $0.49826 (main key; relay key $0); ElevenLabs 370 credits. Objects left: none from tests in either bucket.
+
+## M4 — Orchestration (2026-12-09)
+
+Run as one continuous pass by a fresh executor against the plan at `dcfe34d1`, with three folds from the design session mid-run (merges of `main`: the `tex` entry and the memo's conditions `1944c871`; frames that show clips `c475ed9c`; `LOCK_KIND_MISMATCH` and lock push `1442b0fb`). Commits: `11cd7a48` (driver, ports, project checks), `7511eb12` (engine tests, example scene, gate jobs), `f09a3021` (frames that show clips), merges `0e02a526`, `a9e0f62d`; review fixes after.
+
+Built:
+- `orchestrate.run`: the build loop of `C6-D11` (build; on status 4 materialize the manifest's speech; build again until 0), `formats.drift.SpeechDrift` (a declared request never changes hash; after the first complete build the set is fixed; earlier partial additions are how a module-level length read proceeds), the run log (`<out>/materialize.json`, `RunLog.lines()`), materialized-and-not-used with its cost and whether this run paid it, the no-progress stop (a build reporting unbound an id this run's speech step found or made bound), any other status stopping with nothing spent, then steps 7–8 over the last build's package.
+- `engine.py`, the ports bound to `C1`'s command lines: `ScriptBuilder` (`<python> <script> --build --out <out>`; report and manifest of this build only; `complete` from the report's `requests.complete` when present, else inferred from a status-4 `diagnostic`), `PackageFrames` (rows from `palladion keys` with the descriptor as given; pixels from `palladion render` by the row's `index`, else the descriptor's `frame`; the rendered frame's render key checked against the row's; memo per index of one package), `package_blobs` (`palladion blobs`). The scene script runs under the SDK's interpreter, which is not the materializer's uv environment (no `flatbuffers` there): `--python`, else `$PALLADION_PYTHON`, else the first `python3` on `PATH` outside this process's own environment.
+- `Materializer.scope` (`C6-D6`): before any reservation or lock write (materialize, plan read-only, approve, accept) the `palladion.json` above the lock directory names the manifest's project, `lock.json` agrees, and the lock directory is the one the ledger remembers for `(project, scene)` relative to the project root (new ledger table `scene_locks`, additive to schema 3). Test checkouts each carry a `palladion.json` (`conftest` writes one in `tmp_path`; `helpers.Env.checkout` one per checkout).
+- Closure from a package: `closure export|push --package <pldn>` (ids from `palladion blobs`); `Materializer.closure_export/push` take ids.
+- Frames that show clips (`C6-D10`, folded mid-run): the frame-source protocol answers a row `{render_key, index, within}`; `Materializer.shows` reads `within` (ids the manifest carries only); `depends_on`/`find_cycle`/`topo_order` over asset sources and shown clips; `CONDITIONING_CYCLE` (new code, `codes.py` and `c6.toml`) refused before any frame is frozen or reserved, in `materialize`, `plan` and the run's generation step; a request whose frame shows an unbound clip waits; render pins record `frame` and `index` (validator, schema, `Input`).
+- CLI `run <script> [--out] [--python] [--palladion] [--conditioning-preset master-1080p]`.
+- `examples/circle_area/`: an original narrated scene (own `palladion.json`, project `palladion-example-circle-area`: the examples job runs every scene as `scene.py`, and one project holds one scene of a stem), its narration synthesized once for real and committed in `scene.lock/`; audio in `ci/blobs/c6.json`; line in `examples/SUPPORTED`.
+- Gate: `materializer-engine` on `mac` and `l4` after `build` (`-m "engine and not real"`, `PALLADION_REQUIRE_ENGINE=1`, `PALLADION_PYTHON` from `tools/env`); the `materializer` job now leaves engine tests out; an `examples` entry carrying `ci/blobs/c6.json`.
+
+Spend: ElevenLabs 62 credits (one utterance, 150 characters, the example scene). No OpenRouter call.
+
+Acceptance (Orchestration, M4). The engine tests (`tests/test_run_engine.py`) ran through the gate `materializer-engine` at `a9e0f62`, 12 passed on mac (Metal) and on l4 (Vulkan) (run `20261209-072752-c6-a9e0f62-64608`). Locally the suite under `tools/env` gives 494 passed, 1 skipped, 12 deselected (`-m real`).
+- **Against the built engine, mock speech.** `test_a_copy_of_the_example_scene_is_taken_to_a_closed_package`: the steps are build(4), speech, build(0), done; one call; the entry has `trust: cue`; `palladion blobs` finds the package's blob present; a rerun makes one build and no call.
+- **Lengths read at two places.** `test_lengths_read_at_module_level_at_two_places_take_three_builds`: the builds are (4, partial), (4, partial), (0, complete), with two calls.
+- **Drift.** `test_an_utterance_that_changes_once_bound_is_drift_with_no_call_for_it` and `test_an_utterance_declared_after_a_build_reached_run_is_drift` stop with `SPEECH_REQUEST_DRIFT` naming the id, with one call each. `test_two_narrated_scenes_and_one_run_report_the_other_utterance_with_its_cost` reports `narr/other` as unused at 34 credits, paid this run.
+- **No progress.** `test_a_script_reading_another_blob_store_stops_after_one_materialization`: the steps are build, speech, build, stop, naming `narr/a`; the rerun makes no call.
+- **Other statuses.** `test_a_build_that_fails_with_any_other_status_stops_with_nothing_spent`, with status 1 (the script) and status 3 (no daemon).
+- **Steps 7 and 8.** `test_steps_7_and_8_through_the_real_ports` uses frame 25 at 1920×1080 under `preview`:
+  - the frame is rendered once and frozen, and approval pins the render key that `palladion keys` gives;
+  - an unchanged package is LOCKED with zero renders, from a new frame source;
+  - a colour edit gives `STALE_CONDITIONING` with one render;
+  - the pin records the descriptor, and its index equals the row's.
+- **Frames that show clips** (`tests/test_clips.py`, against the fake source that prints `index`/`within`):
+  - a frame within its own clip, two clips each within the other's, and a ring through an asset source are each `CONDITIONING_CYCLE` naming the ring, with nothing frozen, reserved or sent; `plan` reports the same;
+  - a request whose frame shows an unbound clip waits, then is frozen and sent once that clip is bound, and its pin records frame and index;
+  - a clip bound after the package was built still waits;
+  - rows without the two members behave as before, and an unknown id is no edge;
+  - each run reads the frames of its own last build;
+  - a cycle stops a run at generation.
+- **Real speech.** `tests/test_real_example.py`, run once with `-m real`: the run wrote `examples/circle_area/scene.lock/` (62 credits). A 331-frame clip was rendered from the closed package and muxed with the locked WAV by `ffmpeg`. In the clip, the audio RMS over the word "circle" is 3110, against 1.1 in the lead-in. The circle's blue channel at the cue frame 11 goes from 0 before the cue to 39 fifteen frames after it. The scene is in `examples/SUPPORTED` and passed `examples` on mac and l4 with its audio delivered by `ci/blobs/c6.json`.
+- **Project.**
+  - `tests/test_scope.py`: another project, no project file, a `lock.json` naming another scene, a second lock directory (also refused by `plan`), and a headerless existing lock directory are each refused before any reservation; two checkouts share one lock directory place.
+  - `test_a_successful_build_with_no_requests_file_has_nothing_to_materialize`: one build, no manifest, no call.
+- **`A4`, completeness.** `test_the_closure_of_a_package_is_what_palladion_blobs_lists_and_suffices_alone`:
+  - `closure export --package` writes exactly the ids `palladion blobs` lists (the narration plus an in-project file resolved by `resolve_asset`);
+  - a rebuild whose blob root is the export alone, with an empty home and no remote, passes the daemon's blob stage and changes nothing in the export.
+- **Gate jobs.**
+  - `materializer` (no network, engine tests excluded): mac 478 passed, linux 477 passed.
+  - `materializer-engine`: mac and l4 12 passed.
+  - `examples`: mac and l4 passed.
+
+Review (whole branch, `high`, base `fa2dbe3`).
+- **Round 1: seven P1, ten P2, one P3. Fixed in `8051d68`:**
+  - partial builds that replace their blockers;
+  - frames frozen from a package older than a binding;
+  - runs sharing an output directory;
+  - a status 0 without its own package;
+  - relative store paths;
+  - a headerless lock directory, and the scope of import and prune;
+  - asset-only rings as `CONDITIONING_CYCLE`;
+  - closure export deleting `<out>/tmp`;
+  - resume before the first build;
+  - adoption reported as paid;
+  - the engine test's index assertion.
+- **Dismissed:**
+  - submission identity by sent draft bytes, ruled in M2;
+  - `reject` across checkouts: a candidate is selected by its typed hash and belongs to no checkout.
+- **Round 2 (on `8051d68`): two P1, six P2. Fixed in `cbced03`:**
+  - a shown clip must be bound to the take it had when the frames' package was built (bindings id → blob);
+  - a manifest refused at validation stops the run with its code;
+  - a retryable recovery from the resume walk is printed and exits 1;
+  - the run's payment flag comes from the first outcome of an id;
+  - a reported package must still be a file;
+  - import and prune check the scene against the directory's name;
+  - plan reads the bindings once.
+- **Round 3 (on `cbced03`, `medium`): four P2.**
+  - Fixed: the bindings snapshot skips unreadable entries; import and prune resolve the lock directory once; `ok` is false while a recovery waits to be retried.
+  - Dismissed: an entry already `locked` against a frame whose shown clip gained a newer take. The next build's render key differs, and the staleness check of `C6-D10` reports it.
+  - The review converged with this round.
+- **Logged to issue #2:**
+  - the CLI's regenerate and accept have no frame source;
+  - a plain SDK build, or an orphaned builder, writing into a run's `--out` is not excluded by the run's lock.
+- **For the design session:** the reviewer read the plan's amendments (end-to-end clip acceptance now split; the cap counting takes rather than submissions) as weakened against `fa2dbe3`. Both are the design session's own amendments.
+
+Owner scan: one hit in `examples/circle_area/scene.py`, judged generic by the design session and recorded in `judged.txt`.
+
+Final head checks. The local suite at `9a8d6f1` under `tools/env` gives 495 passed, 1 skipped, 12 deselected (the engine tests included). Gate run `20261209-075145-c6-8163cf9-93874` at `8163cf9` (mac only, since the L4 is reserved for C3's timed block): `materializer@mac` and `build@mac` passed, and `materializer-engine@mac` was queued for the mini's one gate slot when this report was written. (`8163cf9` was rewritten later; see below. Its code is unchanged.)
+
+Machines: the mini and the L4 each have this worktree synced at `~/c1/c6/`, with the release build from the gate's `build` job; nothing is running. Locally, the release build is in `build/release/` of the worktree.
+
+### After the review: #121, `main`, and `run` pushing the lock
+
+- **Merges.** `7a4d893a` merges `origin/c6/tex-entry` (PR #121, `161cd28b`). `82db5e04` merges `origin/main` (`e2e85984`). Folded where both sides touched the same code:
+  - conditioning's `_bound_blob(asset, lock, kind)` from #121 now gets the kind of each shown clip, because the shown-clip check passes `(id, kind)` pairs;
+  - `lock_push` and the widened `lock_verify`;
+  - `_check_requests`/`_check_acyclic`: `validate_requests` refuses a ring with `CONDITIONING_CYCLE`, and the ring case is in its parity test;
+  - code order: `CONDITIONING_CYCLE` comes after `CONDITIONING_UNSUPPORTED`, and `LOCK_KIND_MISMATCH` after `LOCK_INVALID`;
+  - the schemas were regenerated, with no diff;
+  - #121's `Plate.size` and its `REJECTED` carrying `LOCK_KIND_MISMATCH` are kept as they came. `LOCK_KIND_MISMATCH`, which round 1 dismissed because it was being built on `c6/tex-entry`, is now in the branch.
+- **A bug from the fold, fixed in `17d46af3`.** The per-id kind map was named `kinds`, which shadowed `materialize`'s kinds filter, so every filtered call raised. The full suite caught it, and the map is now `kind_of`.
+- **`run` pushes the lock (`17d46af3`).** After the package is closed and generation is done, `run` calls `lock_push` if a remote is configured and a lock directory exists. Having no remote, or no lock, is not an error. If the push fails, the run stops with `LOCK_BLOB_MISSING` or the remote's error, and `ok` is false. So `ok` now also means a clone with the same remote can build from the lock. A rerun pushes again; the puts are create-only, so this costs one existence check per blob. The new test, `test_the_run_ends_with_the_remote_holding_every_blob_the_lock_names`, checks that the remote holds the blob and the alignment, and that a run with no remote succeeds without a push step.
+- **Focused review (`medium`) of the merges and the `run` change.** The fold had no remaining defect, and the review found two P2 findings.
+  - Fixed: reading the lock for the push could raise a raw `OSError`, which the run did not catch. The CLI then exited with a traceback and left the previous run's `materialize.json` in place. Such an error now stops the run, and a test covers it.
+  - Logged to issue #2: `lock_push`, from #121, counts a blob the local store lacks as published once the remote has an object at its key. It does not check that object's size and hash. The keys are create-only and are written only after a hash check, and verifying them would mean downloading every blob that is only on the remote, on every run.
+- **History rewrite: the one exception to "never rebase".** By the coordinator's standing rule, repository text never says what an owner-scan match is. The report's scan passage, added in `8163cf96`, did say so, so every commit from `8163cf96` to the head was recreated with only that passage replaced: `8163cf96`, `9a8d6f17`, `b4d63ec1`, both merges and `fb20a65c` became `1e6c4e0d`, `01277bbb`, `78294f2d`, `7a4d893a`, `82db5e04` and `17d46af3`. Their trees differ from the originals only in that line. None of the old commits was pushed. The pushed tip `15cd8e21` comes before the rewrite, so the push is a fast-forward.

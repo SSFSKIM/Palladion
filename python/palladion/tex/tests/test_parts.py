@@ -153,8 +153,11 @@ def test_a_part_reads_and_moves_where_the_author_sees_it(fake) -> None:
         a = np.concatenate(ps)
         return (a.min(axis=0) + a.max(axis=0)) / 2
 
-    eq.scale(2).rotate(PI / 3).shift(3 * RIGHT)
-    pts = [(2 * p) @ _rot(PI / 3).T + 3 * RIGHT for p in pts]
+    turned = MathTex("a", "+", "b^2").rotate(PI / 3)  # off a quarter turn: a read of the glyphs is refused
+    with pytest.raises(NotImplementedError, match="not by a quarter turn"):
+        turned[2].get_center()
+    eq.scale(2).rotate(PI / 2).shift(3 * RIGHT)
+    pts = [(2 * p) @ _rot(PI / 2).T + 3 * RIGHT for p in pts]
     b = eq[2]
     assert np.allclose(b.get_center(), box_centre(pts[2:]))
     assert np.allclose(b.get_corner(UP + LEFT), np.concatenate(pts[2:]).min(axis=0) * [1, 0, 0]
@@ -789,3 +792,61 @@ def test_a_background_under_a_rigid_owner_inside_an_equation_is_put_back_by_the_
     centre = sq.get_center()
     sq.add_background_rectangle()
     assert np.allclose(sq.background_rectangle.get_center(), centre)
+
+
+# -- one rule for a turned glyph: an extent read that would reduce a glyph's ink box turned
+# off a quarter turn is refused, with the kernel's message, lazy or declared -------------------
+def _refusal(read) -> str:
+    with pytest.raises(NotImplementedError, match="not by a quarter turn") as e:
+        read()
+    return str(e.value)
+
+
+def test_a_turned_equation_refuses_the_same_reads_lazy_and_declared(fake) -> None:
+    from palladion.geometry import Dot, SurroundingRectangle
+
+    lazy = MathTex("O").rotate(PI / 4, about_point=ORIGIN)
+    message = _refusal(lambda: lazy.width)
+    assert not lazy.glyphs_declared and "MathTex 'O'" in message
+    eq = MathTex("O").rotate(PI / 4, about_point=ORIGIN)
+    eq.submobjects  # declares the glyphs
+    assert eq.glyphs_declared
+    for read in (lambda: eq.width, eq.get_center, lambda: eq.next_to(Dot(), RIGHT),
+                 lambda: SurroundingRectangle(eq), lambda: eq[0].width, lambda: eq[0][0].get_center()):
+        assert _refusal(read) == message
+
+
+def test_a_quarter_turn_a_flip_and_a_turn_out_of_the_plane_answer(fake) -> None:
+    for turn in (lambda m: m.rotate(PI / 2, about_point=ORIGIN), lambda m: m.flip(about_point=ORIGIN),
+                 lambda m: m.rotate(0.3, axis=RIGHT, about_point=ORIGIN)):
+        lazy, eq = turn(MathTex("a", "b")), turn(MathTex("a", "b"))
+        eq.declare_glyphs()
+        np.testing.assert_allclose(eq.get_critical_point(UP + RIGHT), lazy.get_critical_point(UP + RIGHT),
+                                   atol=1e-12)
+        assert eq[0].width > 0
+
+
+def test_one_turned_glyph_refuses_the_reads_that_reduce_it(fake) -> None:
+    eq = MathTex("a", "b")
+    eq[0][0].rotate(PI / 4, about_point=ORIGIN)
+    message = _refusal(lambda: eq.width)
+    assert message.startswith(f"MathTex {eq.node.source!r} is turned")
+    assert _refusal(lambda: eq[0].width) == message
+    assert eq[1].width > 0 and eq.select_tex("b").get_center() is not None
+
+
+def test_edits_that_read_no_extent_still_work_after_a_turn(fake) -> None:
+    from palladion.theme import BLUE
+
+    for declared in (False, True):
+        eq = MathTex("a", "b").rotate(PI / 4, about_point=ORIGIN)
+        if declared:
+            eq.declare_glyphs()
+            eq[0][0].rotate(0.3, about_point=ORIGIN)
+            eq[1].shift(UP).set_fill(BLUE)
+        eq.rotate(0.3, about_point=RIGHT).shift(LEFT).set_color(RED)
+        s = Scene()
+        s.add(eq)
+        s.to_wire()
+    # a default pivot is the centre, an extent read: refused, naming the rewrite
+    assert "about_point" in _refusal(lambda: eq[0].rotate(0.3))
