@@ -911,13 +911,18 @@ class Compiler(PresenceMixin):
         """Whether `a` ends before `b` begins by the timeline's structure alone: their
         nearest common item is a Sequential or Succession, and `a`'s branch is listed
         before `b`'s."""
+        paths = self.__dict__.setdefault("_paths", {})
+
         def path(item):  # (item, its index in its parent), from the root down
-            out = []
-            while item is not None:
-                place = self.places[id(item)]
-                out.append((item, place.index))
-                item = place.parent
-            return out[::-1]
+            got = paths.get(id(item))
+            if got is None:
+                out, x = [], item
+                while x is not None:
+                    place = self.places[id(x)]
+                    out.append((x, place.index))
+                    x = place.parent
+                got = paths[id(item)] = out[::-1]
+            return got
 
         pa, pb = path(a), path(b)
         k = 0

@@ -323,6 +323,53 @@ def test_introducing_what_is_on_screen_keeps_its_paint_place() -> None:
     assert root_order(s) == ["x", "y", "z"] and all(z_writes(model, k)[1] == [] for k in "xyz")
 
 
+def test_a_members_introduction_is_ordered_before_its_groups_cleanup() -> None:
+    """A Succession's removal sits on its end, which no member's start can follow: x, on
+    screen from the start, is introduced by the first member and keeps its place."""
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.Succession(Show(x), Hide(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_introductions_at_one_instant_are_taken_in_authored_order() -> None:
+    """Manim's `begin` of a group's members runs in their order: the third finds x on screen."""
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.timeline = TL.AnimationGroup(Show(x), Show(y), Show(x))
+    model = Model(s.to_wire())
+    assert root_order(s) == ["x", "y"] and z_writes(model, "x") == (0.0, []) and z_writes(model, "y") == (0.0, [])
+
+
+def test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number(monkeypatch) -> None:
+    from palladion.timeline import compile as C
+
+    calls = [0]
+    before = C.Compiler._before
+
+    def counted(self, a, b):
+        calls[0] += 1
+        return before(self, a, b)
+
+    monkeypatch.setattr(C.Compiler, "_before", counted)
+
+    def work(n: int, branch: bool) -> int:
+        x, y = subject("x"), subject("y")
+        s = TL.Scene(fps=30)
+        s.add(x, y)
+        run = TL.Sequential(*[(Hide if k % 2 == 0 else Show)(x, run_time=1 / 30) for k in range(n)])
+        s.timeline = TL.Parallel(Show(x).at(3.0), run) if branch else run  # an unordered branch beside the run
+        calls[0] = 0
+        s.to_wire()
+        return calls[0]
+
+    for branch in (False, True):
+        small, large = work(100, branch), work(400, branch)
+        assert large <= 5 * small  # linear: 4x the events, about 4x the questions (cubic is 64x)
+
+
 def test_a_scene_placed_once_writes_no_ranks() -> None:
     x, y = subject("x"), subject("y")
     s = TL.Scene(fps=30)
