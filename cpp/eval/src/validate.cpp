@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <limits>
 #include <optional>
 #include <string_view>
@@ -255,16 +256,6 @@ void each_path(const schema::ScenePackage& pkg, F&& visit) {
     if (const schema::Path2D* p = nodes->Get(i)->kind_as_Path2D()) visit(i, *p);
 }
 
-/// Calls `visit(track, clip index, Clip)` on every clip.
-template <class F>
-void each_clip(const schema::ScenePackage& pkg, F&& visit) {
-  const auto* tracks = pkg.composition() ? pkg.composition()->tracks() : nullptr;
-  if (tracks == nullptr) return;
-  for (std::uint32_t t = 0; t < tracks->size(); ++t)
-    if (const auto* clips = tracks->Get(t)->clips())
-      for (std::uint32_t c = 0; c < clips->size(); ++c) visit(t, c, *clips->Get(c));
-}
-
 /// Refuses the property by name when the package uses it.
 bool refuse_property(const schema::ScenePackage& pkg, schema::PropertyId id, const char* owner,
                      ir::Diagnostics& d) {
@@ -329,13 +320,24 @@ bool refuse_v1_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   ok = refuse_property(pkg, schema::PropertyId::StrokeScale, "C3 V1, M4", d) && ok;
+  return ok;
+}
+
+/// A Path2D's miter limit is finite and at least 1, Cairo's and SVG's range (below 1
+/// means nothing there). Its join and cap are enums, walked at load (reflect.cpp).
+bool check_stroke_styles(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  bool ok = true;
   each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    const std::string node = "node " + std::to_string(i);
-    if (p.source_type() == schema::PathSource::ExprPath)
-      ok = unimplemented(d, node + ": an ExprPath is not evaluated yet (C3 V1, M4)") && ok;
-    if (p.join() != schema::LineJoin::Miter || p.cap() != schema::LineCap::Butt || p.miter_limit() != 4.0)
-      ok = unimplemented(d, node + ": a Path2D's join, cap and miter limit other than Miter, Butt and 4 are not "
-                                   "evaluated yet (C3 V1, M4)") && ok;
+    const double limit = p.miter_limit();
+    if (std::isfinite(limit) && limit >= 1) return;
+    char value[32];  // the shortest form that reads back as `limit`, nan and inf included
+    const auto end = std::to_chars(value, value + sizeof value, limit).ptr;
+    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "node " + std::to_string(i) + ": a Path2D's miter_limit is " +
+                                                               std::string(value, end) + "; it must be finite and >= 1");
+    Context ctx;
+    ctx.node = i;
+    locate(x, pkg, ctx);
+    ok = false;
   });
   return ok;
 }
@@ -675,62 +677,33 @@ bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
   return false;
 }
 
-bool refuse_path_ops_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    if (p.dash() || p.trim_mode() != schema::TrimMode::Proportion)
-      ok = unimplemented(d, "node " + std::to_string(i) + ": a dash pattern or an arc-length trim is not evaluated "
-                                                          "yet (C3 V2)") && ok;
-  });
-  for (schema::PropertyId id : {schema::PropertyId::TrimStart, schema::PropertyId::TrimEnd,
-                                schema::PropertyId::DashOffset})
-    ok = refuse_property(pkg, id, "C3 V2", d) && ok;
-  each_clip(pkg, [&](std::uint32_t t, std::uint32_t c, const schema::Clip& clip) {
-    if (clip.content_type() == schema::ClipContent::WarpClip)
-      ok = unimplemented(d, "track " + std::to_string(t) + ", clip " + std::to_string(c) +
-                                ": a WarpClip is not evaluated yet (C3 V2)") && ok;
-  });
-  return ok;
-}
-
-bool refuse_morph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  each_path(pkg, [&](std::uint32_t i, const schema::Path2D& p) {
-    if (p.source_type() == schema::PathSource::Morph)
-      ok = unimplemented(d, "node " + std::to_string(i) + ": a Morph is not evaluated yet (C3 V2)") && ok;
-  });
-  ok = refuse_property(pkg, schema::PropertyId::MorphProgress, "C3 V2", d) && ok;
-  if (pkg.baked() && pkg.baked()->morphs() && pkg.baked()->morphs()->size())
-    ok = unimplemented(d, "Baked.morphs: a morph bake is not evaluated yet (C3 V2)") && ok;
-  return ok;
-}
-
-bool refuse_glyph_members(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
-  bool ok = true;
-  if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (nodes->Get(i)->kind_type() == schema::NodeKind::Glyph) {
-        ok = unimplemented(d, "node " + std::to_string(i) + ": a Glyph node is not evaluated yet (C3 V2)") && ok;
-        break;
-      }
-  if (pkg.baked() && pkg.baked()->typeset())
-    for (const schema::TypesetResult* r : *pkg.baked()->typeset())
-      if (r->items() && r->items()->size()) {
-        ok = unimplemented(d, "TypesetResult.items: typeset items are not evaluated yet (C3 V2)") && ok;
-        break;
-      }
-  return ok;
-}
+namespace {
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
+                          std::vector<NodeFacts>* through_out);
+}  // namespace
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute);
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr);
+}
+
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
+                          std::vector<NodeFacts>& through) {
+  through.clear();
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute, &through);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink) {
+  return validate_expressions(pkg, diagnostics, is_sink, nullptr);
+}
+
+namespace {
+bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
+                          std::vector<NodeFacts>* through_out) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
-  // C3's members not evaluated yet: each refused by name (validate.h).
+  // V1's members not evaluated yet, each refused by name (validate.h), and V2's checks.
   bool members = refuse_v1_members(pkg, diagnostics);
+  members = check_stroke_styles(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
   members = check_glyph_nodes(pkg, diagnostics) && members;
@@ -751,12 +724,24 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   }
   // Binding times through reads (reads.h), and the order they need: a cycle of
   // reads is EXPR_READ_CYCLE.
-  const auto through = facts_through_reads(pkg, graph, own, diagnostics);
+  auto through = facts_through_reads(pkg, graph, own, diagnostics);
   if (!through || !read_graph(pkg, graph, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = *through;
-  bool captured = false;  // any captured read (C3 AD7): valid only where a clip's start is
-  if (const auto* reads = comp->reads())
-    for (const schema::Read* r : *reads) captured = captured || r->captured();
+  if (through_out) *through_out = facts;
+  // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
+  // a clip's start is), in one pass: operands precede their users (validate()).
+  std::vector<char> holds_capture;
+  if (const auto* reads = comp->reads(); reads && std::any_of(reads->begin(), reads->end(), [](const schema::Read* r) {
+        return r->captured();
+      })) {
+    holds_capture.assign(graph.nodes.size(), 0);
+    for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {
+      const ExprNode& n = graph.nodes[i];
+      char h = n.op == ExprOp::Read && n.index < reads->size() && reads->Get(n.index)->captured();
+      for (std::uint32_t o : n.operands()) h = h || holds_capture[o];
+      holds_capture[i] = h;
+    }
+  }
   bool ok = true;
   Walker walker([&](std::span<const std::uint32_t> outputs, const Context& ctx) {
     auto invalid = [&](const std::string& what) {
@@ -767,9 +752,10 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     for (std::uint32_t o : outputs)
       if (o >= graph.nodes.size()) return invalid("expression node " + std::to_string(o) + " does not exist");
     // A misplaced capture in any output first: invalid, before any member gate below.
-    if (captured && !ctx.captures)
+    if (!holds_capture.empty() && !ctx.captures)
       for (std::uint32_t o : outputs) {
-        const std::uint32_t root[1] = {o};
+        if (!holds_capture[o]) continue;
+        const std::uint32_t root[1] = {o};  // the offending read, named
         for (std::uint32_t r : reads_of(graph, root))
           if (comp->reads()->Get(r)->captured())
             return invalid("expression node " + std::to_string(o) + " holds Composition.reads[" + std::to_string(r) +
@@ -814,6 +800,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
   return ok && refuse_spring_reads(pkg, diagnostics) && laid_out;
 }
+}  // namespace
 
 std::vector<BakedSink> baked_sinks(const schema::ScenePackage& pkg) {
   std::vector<BakedSink> out;

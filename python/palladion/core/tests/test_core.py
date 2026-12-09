@@ -39,6 +39,19 @@ def test_arrays_must_be_numeric() -> None:
         Path([0, 1], np.array([object(), object()], dtype=object))
 
 
+@pytest.mark.parametrize("limit,shown", [(0.5, "0.5"), (0.9999999, "0.9999999"), (0, "0.0"), (-1.0, "-1.0"),
+                                         (float("nan"), "nan"), (float("inf"), "inf"), (float("-inf"), "-inf")])
+def test_a_miter_limit_below_one_or_not_finite_is_refused_at_authoring(limit, shown) -> None:
+    with pytest.raises(ValueError) as e:
+        Path([0, 1], [[0, 0], [1, 1]], miter_limit=limit)
+    assert str(e.value) == f"miter_limit is {shown}; it must be finite and >= 1"
+
+
+def test_a_miter_limit_of_one_or_more_is_kept() -> None:
+    assert Path([0, 1], [[0, 0], [1, 1]], miter_limit=1).miter_limit == 1.0
+    assert Path([0, 1], [[0, 0], [1, 1]], miter_limit=10, join="round").miter_limit == 10.0
+
+
 def test_properties_check_components_and_trace_expressions() -> None:
     g = Group()
     g.scale = 2.0

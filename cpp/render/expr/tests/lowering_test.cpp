@@ -30,6 +30,7 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
         break;
       case SpirvForm::Composite:
       case SpirvForm::Control:
+      case SpirvForm::CpuOnly:
         EXPECT_FALSE(row->note.empty()) << op.name << ": a composite or control row says what it expands to";
         break;
       case SpirvForm::Leaf:
@@ -37,8 +38,11 @@ TEST(LoweringTable, EveryOperationHasACompleteRow) {
     }
     // Every op either has a tape instruction or is a register alias the compiler resolves.
     if (row->tape == TapeOp::None) {
-      EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult) << op.name;
+      EXPECT_TRUE(op.op == ExprOp::LoopState || op.op == ExprOp::LoopResult || row->spirv_form == SpirvForm::CpuOnly)
+          << op.name;
     }
+    // A CPU-only op is exactly one that reads a resource the graph binds.
+    EXPECT_EQ(row->spirv_form == SpirvForm::CpuOnly, (op.flags & pe::kResource) != 0) << op.name;
   }
   EXPECT_EQ(lowering_table().size(), ops.size()) << "a lowering row for an op the operation table does not have";
 }
@@ -61,6 +65,19 @@ Lowered must_lower(const pe::testing::ReferenceExpr& e) {
   return l ? *l : Lowered{};
 }
 }  // namespace
+
+// A sampled function is evaluated on the CPU only: lower() refuses it, naming the node.
+TEST(Lowering, ASampledFunctionIsRefused) {
+  pe::Builder b;
+  auto t = std::make_shared<pe::SampledTable>();
+  t->values = {0, 1, 4};
+  const auto u = b.param(0);
+  const auto y = b.sampled(t, 0, u);
+  const std::array<std::uint32_t, 3> out{u.id, y.id, b.constant(0).id};
+  std::string err;
+  EXPECT_FALSE(lower(b.graph, out, 1, err));
+  EXPECT_NE(err.find("expression node " + std::to_string(y.id) + " is a Sampled node"), std::string::npos) << err;
+}
 
 TEST(Lowering, EveryReferenceExpressionLowers) {
   for (const auto& e : pe::testing::reference_expressions()) {
