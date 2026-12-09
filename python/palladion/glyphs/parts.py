@@ -112,6 +112,10 @@ class TypesetGlyph(VectorFamily, Mobject):
         super()._copied()
         self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
 
+    def _copy_companions(self) -> list:
+        """Its typeset, which a copy of it copies with it: placed where it is drawn."""
+        return [self._equation]
+
     def _em(self) -> float:
         return self._equation.node.style.font_size
 
@@ -235,6 +239,10 @@ class GlyphSelection(VGroup):
     def _copied(self) -> None:
         super()._copied()
         self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
+
+    def _copy_companions(self) -> list:
+        """Its typeset, which a copy of it copies with it: placed where it is drawn."""
+        return [self._equation]
 
     def _taken_with(self) -> list:
         """Resolved, its members. Unresolved, its query is evaluated here only when the
