@@ -128,6 +128,18 @@ def test_spectral_puts_each_axiss_first_clear_coordinate_on_the_positive_side(ve
     np.testing.assert_array_equal(_first_clear_coordinate_positive(points - centre) + centre, points)
 
 
+@pytest.mark.parametrize("vertices", [list(range(4)), list(range(501))], ids=["dense", "iterative"])
+def test_spectrals_rule_is_on_the_positions_under_a_negative_scale_too(vertices):
+    """A negative `layout_scale` turns every axis over after the solve; the rule is stated on the
+    positions, so the first clear coordinate is on the positive side there as well."""
+    edges = [(i, i + 1) for i in range(len(vertices) - 1)]
+    centre = np.array([1.0, -2.0])
+    got = graph_layout(vertices, edges, "spectral", layout_scale=-2, layout_config={"center": list(centre)})
+    points = np.array([got[v][:2] for v in vertices])
+    assert np.abs(points - centre).max() == pytest.approx(2.0)
+    np.testing.assert_array_equal(_first_clear_coordinate_positive(points - centre) + centre, points)
+
+
 def test_a_layout_with_no_seed_is_the_layout_of_seed_0():
     """Manim draws a new `spring` or `random` layout each run; a build here is reproducible."""
     vertices, edges = list(range(6)), [(i, i + 1) for i in range(5)]

@@ -29,9 +29,10 @@ Differences from Manim, all because a layout here is baked into the package:
   axis has a sign fixed by a rule on the positions: the first vertex, in the order of
   `vertices`, whose coordinate on that axis is clear of the layout's centre (by more
   than 1e-6 of the axis's largest distance from it) lies on the positive side. A layout
-  here is therefore Manim's on some host up to a mirror on each axis, and the same on
-  every host where the eigenvalues are simple. It fixes a sign, not a basis: a repeated
-  eigenvalue stays the difference below.
+  here is therefore Manim's on some host up to a mirror on each axis, and does not
+  change with the sign a host gives an eigenvector. It fixes that sign and nothing
+  else: a repeated eigenvalue stays the difference below, and a graph whose first
+  vertices sit within rounding of that 1e-6 can still be mirrored between hosts.
 - `kamada_kawai`, `spectral` on a graph with a repeated eigenvalue, and `spring` run
   long are numerical solutions whose digits depend on the host's linear algebra, in
   Manim as here (the same library versions on two hosts differed by up to 7.8e-4 on
@@ -270,7 +271,10 @@ def _spectral(g, scale=2, center=None, dim=2, weight="weight", store_pos_as=None
         pos = np.real(vectors[:, np.argsort(values)[1:k]])  # the first is the zero eigenvalue's
     if pos.shape[1] < dim:
         pos = np.pad(pos, ((0, 0), (0, dim - pos.shape[1])), constant_values=0)
-    return dict(zip(g, layout.rescale_layout(_first_clear_coordinate_positive(pos), scale=scale) + center))
+    pos = _first_clear_coordinate_positive(pos)
+    if scale < 0:  # the rescaling turns every axis over, and the rule is on the positions
+        pos = -pos
+    return dict(zip(g, layout.rescale_layout(pos, scale=scale) + center))
 
 
 def _first_clear_coordinate_positive(vectors: np.ndarray) -> np.ndarray:
