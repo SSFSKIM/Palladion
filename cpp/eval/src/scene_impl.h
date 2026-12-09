@@ -236,6 +236,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::vector<std::uint8_t>> nan_bakes;
   std::optional<NodeReach> reach;
   std::vector<char> masked;  // per node: it reaches an unbaked spring, so its values are NaN (run_step)
+  std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
   std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
   /// For each unbaked spring one of `from` reaches, BAKE_INPUT_UNAVAILABLE naming the
   /// chain (one traversal); with `all`, `from` is every node and each spring is

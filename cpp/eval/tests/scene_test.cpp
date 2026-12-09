@@ -760,6 +760,47 @@ TEST(SceneEvaluation, EveryValueOfANodeReachingASpringNotBakedYetIsNaN) {
   }
 }
 
+TEST(SceneEvaluation, ABoxReadOfASubtreeHoldingANodeNotBakedYetIsNaN) {
+  // A group of two squares, the second moved by an unbaked spring; a reader takes the
+  // group's points box. The read is NaN in every component, not the first square's
+  // box alone, and bakes_available refuses the group (its box covers its subtree).
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = iv;
+  const auto g = s.group();
+  const auto still = s.path(g, unit_square());
+  const auto moved = s.path(g, unit_square());
+  s.spring(moved, P::Translation, iv, constant({2, 0, 0}), 120, 22);
+  std::vector<std::uint32_t> components;
+  for (std::uint32_t c = 0; c < 6; ++c) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = g;
+    r->channel = S::ReadChannel::PointsBox;
+    r->component = c;
+    s.pkg->composition->reads.push_back(std::move(r));
+    components.push_back(s.b.read(c).id);
+  }
+  const auto reader = s.group();
+  s.base(reader, P::Opacity, expr({components[0]}));
+  s.base(reader, P::Scale, expr({components[3], components[4], components[5]}));
+  s.base(reader, P::Translation, expr({components[1], components[2], s.b.constant(0).id}));
+  auto b = build(s, [](ir::PackageBuild& pb) { pb.object().baked->tracks.clear(); });
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(5 * s.frame);
+  for (std::size_t r = 0; r < 6; ++r) {
+    EXPECT_TRUE(sc.has_read[r]) << r;
+    EXPECT_TRUE(std::isnan(sc.reads[r])) << r;
+  }
+  EXPECT_FALSE(std::isnan(sc.nodes[still].world[12]));  // the still square is not masked
+  const std::uint32_t group[] = {g}, alone[] = {still};
+  ir::Diagnostics d, none;
+  EXPECT_FALSE(e->bakes_available(group, d));
+  EXPECT_NE(messages(d).find("BAKE_INPUT_UNAVAILABLE"), std::string::npos) << messages(d);
+  EXPECT_TRUE(e->bakes_available(alone, none));
+}
+
 TEST(SceneEvaluation, AFullyBakedPackageEvaluatesAloneAsWithoutTheDeferringOption) {
   // A turn of (0, 0, sqrt(1 - t), 1), NaN past t = 1 s, which the rotation rule makes
   // the identity, and a spring, baked: with the option, the same values and bytes.

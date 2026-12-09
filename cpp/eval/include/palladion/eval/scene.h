@@ -184,11 +184,12 @@ struct EvaluatorOptions {
   /// value can reach (reads.h NodeReach: the nodes queried, their ancestors and what
   /// their values read) refuses it as BAKE_INPUT_UNAVAILABLE, naming the chain of
   /// nodes from the query to the spring: `snapshot` (its draws, camera, lights and
-  /// cards), `bakes_available` (the nodes named), and `evaluate_in` (every node, which
-  /// reports each such spring). Nothing stands in for the missing bake: a node that
-  /// reaches such a spring (the spring's own included) has every property component,
-  /// its local and world transforms, its opacity and its bounds NaN at every instant,
-  /// in `evaluate` (which reports nothing) and in `evaluate_in`; every other node
+  /// cards), `bakes_available` (the nodes named, with their subtrees), and
+  /// `evaluate_in` (every node, which reports each such spring). Nothing stands in for
+  /// the missing bake: a node that reaches such a spring (the spring's own included)
+  /// has every property component, its local and world transforms, its opacity and its
+  /// bounds NaN at every instant, and so does a box read of any subtree holding it, in
+  /// `evaluate` (which reports nothing) and in `evaluate_in`; every other node
   /// evaluates exactly as without the option. A caller of `evaluate` asks
   /// `bakes_available` for the nodes it reads before it trusts their values.
   bool defer_missing_bakes = false;
@@ -233,10 +234,11 @@ class SceneEvaluator {
   /// caller refuses what depends on a property reported.
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
 
-  /// Whether the state of each of `nodes` (in range) can be evaluated: for each Spring
-  /// without a bake that one of them reaches (only under
+  /// Whether the state of each of `nodes` (in range) can be evaluated, its box over its
+  /// subtree included (a PointsBox or AnchorBox read of it): for each Spring without a
+  /// bake that one of them or a descendant reaches (only under
   /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
-  /// chain from one of them to the spring's node, and the spring. True when none does.
+  /// chain from one of those to the spring's node, and the spring. True when none does.
   bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
 
   /// The value computed once for clip `memo.clip` of Composition.tracks[`memo.track`]

@@ -478,6 +478,9 @@ bool Preparer::run(std::span<const double> inputs) {
     std::vector<std::uint32_t> springs;
     for (const auto& u : e_.unbaked) springs.push_back(u.node);
     e_.masked = e_.reach->reaching(springs);
+    e_.box_masked = e_.masked;  // parents precede children: one pass from the last node up
+    for (std::uint32_t i = count; i-- > 0;)
+      if (e_.box_masked[i] && e_.nodes[i].parent >= 0) e_.box_masked[std::size_t(e_.nodes[i].parent)] = 1;
   }
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
@@ -1234,6 +1237,7 @@ void SceneEvaluator::Impl::take_reads(const EvalStep& step, EvaluatedScene& scen
 }
 
 void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene) const {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   for (std::uint32_t r : reads) {
     if (scene.has_read[r]) continue;
     const ReadEntry& e = read_entries[r];
@@ -1245,7 +1249,10 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
         scene.reads[r] = scene.nodes[e.node].world[e.component];
         break;
       default: {
-        const std::array<double, 6> box = subtree_box(
+        // A subtree holding a node that reaches an unbaked spring has no box: NaN.
+        const std::array<double, 6> box = !box_masked.empty() && box_masked[e.node]
+            ? std::array<double, 6>{nan, nan, nan, nan, nan, nan}
+            : subtree_box(
             e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
             [&](std::uint32_t m) -> std::optional<LocalPath> {
               const NodeGeometry& g = scene.nodes[m].geometry;
@@ -1519,7 +1526,17 @@ bool SceneEvaluator::bakes_available(std::span<const std::uint32_t> nodes, ir::D
                       "node " + std::to_string(n) + " does not exist (" + std::to_string(e.nodes.size()) + " nodes)");
       return false;
     }
-  return e.unbaked.empty() || e.missing_bakes(nodes, diagnostics);
+  if (e.unbaked.empty()) return true;
+  // Each node with its subtree: its box (a box read, its bounds' union) covers it.
+  std::vector<std::uint32_t> from;
+  std::vector<std::uint32_t> stack(nodes.begin(), nodes.end());
+  while (!stack.empty()) {
+    const std::uint32_t x = stack.back();
+    stack.pop_back();
+    from.push_back(x);
+    stack.insert(stack.end(), e.nodes[x].children.begin(), e.nodes[x].children.end());
+  }
+  return e.missing_bakes(from, diagnostics);
 }
 
 const FrameGrid& SceneEvaluator::grid() const { return impl_->grid; }
