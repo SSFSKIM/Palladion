@@ -163,9 +163,10 @@ class Mobject(Placement, StyleMixin):
         neither the handle nor the list. It is one list per handle, kept current by every
         change of membership, so a reference kept to it reads the members as they are.
         Internal code reads `_submobjects`."""
+        members = self._submobjects  # read each time: a view's members catch up with its handle's
         view = self.__dict__.get("_members_view")
         if view is None or view._handle is not self:  # none yet, or a copy's original's
-            view = self._members_view = _Members(self, self._submobjects)
+            view = self._members_view = _Members(self, members)
         return view
 
     @submobjects.setter
