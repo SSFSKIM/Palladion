@@ -20,25 +20,83 @@ from palladion.timeline.animation import Animation, Change
 from . import golden
 
 CASES = golden.load("v5_creation_dashed")
-# Dashes laid by equal lengths on a curve: Manim places them by its ten-chord estimate,
-# the engine by exact arc length (V4's named difference, about 1e-4 units at the dash
-# ends); the static dashed goldens compare them at 1e-3 (`cpp/curve` Parity.ManimDashes).
-NAMED = 1e-3
 
 
 def _named(case) -> bool:
     return "of equal length" in case["name"]
 
 
+def _exact_arc_length(pts: np.ndarray, samples: int = 200_001):
+    """The path's points and parameters (a proportion of its curves) at `samples` per
+    curve, and the fraction of its arc length at each, by chords that fine."""
+    t = np.linspace(0.0, 1.0, samples)[:, None]
+    pos, par = [], []
+    for k in range(len(pts) // 4):
+        c = pts[4 * k:4 * k + 4]
+        b = (1 - t) ** 3 * c[0] + 3 * (1 - t) ** 2 * t * c[1] + 3 * (1 - t) * t ** 2 * c[2] + t ** 3 * c[3]
+        pos.append(b if k == 0 else b[1:])
+        par.append((k + t[:, 0]) if k == 0 else (k + t[1:, 0]))
+    P, T = np.concatenate(pos), np.concatenate(par) / (len(pts) // 4)
+    L = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))])
+    return P, T, L / L[-1]
+
+
+def _static_difference(d) -> float:
+    """How far Manim's dash ends lie from the engine's on dashed shape `d` laid by equal
+    lengths: Manim maps each end's fraction of the length through its ten-chord estimate
+    of each curve (`get_dash_proportions`), the engine through the exact arc length. V4's
+    named difference of the shape before any reveal; the reveal adds none (the moving end
+    is Manim's own, `test_the_trim_end_is_where_manims_dash_being_drawn_ends`)."""
+    from palladion.geometry.dashed import manim_dash_spans
+
+    pts = np.asarray(d._pts, dtype=float)
+    P, T, L = _exact_arc_length(pts)
+    starts, ends = manim_dash_spans(pts, d.node.dash.count, d.node.dash.ratio, d.node.dash_offset)
+    worst = 0.0
+    for (a, b), fracs in zip(d.get_dash_proportions(), zip(starts, ends, strict=True), strict=True):
+        for manim, frac in zip((a, b), fracs, strict=True):
+            exact = np.interp(frac, L, T)
+            at = [np.array([np.interp(x, T, P[:, i]) for i in range(3)]) for x in (manim, exact)]
+            worst = max(worst, float(np.linalg.norm(at[0] - at[1])))
+    return worst
+
+
+def _dash_tol(case) -> float | None:
+    """The tolerance a case's dashes are compared at: 1e-9 (None), or for dashes laid by
+    equal lengths on a curve where Manim's estimate misses, the shape's own static
+    difference (`_static_difference`), with a margin for the chords the comparison
+    measures by (`golden.drawn_apart`, some 6e-6 on these curves)."""
+    if not _named(case):
+        return None
+    d = golden.PROGRAMS.run(case["steps"], golden.Namespace(), Color, lambda step, v: None)["d"]
+    static = _static_difference(d)
+    return None if static < 1e-9 else 1.25 * static + 5e-5
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    ev, keys = golden.compare(case, pld_ir, tmp_path, dash_tol=NAMED if _named(case) else None)
+    ev, keys = golden.compare(case, pld_ir, tmp_path, dash_tol=_dash_tol(case))
     if case["steps"][-1][2] != "Create":
         return
     # A finished Create leaves each path whole: its range is exactly [0, 1].
     for key in keys:
         for frame in (1 + case["frames"], 2 + case["frames"]):
             assert ev.prop(key, "trim_start", frame) == [0.0] and ev.prop(key, "trim_end", frame) == [1.0]
+
+
+def test_the_static_difference_of_dashes_by_equal_lengths_is_the_shapes_own() -> None:
+    """What the named cases are compared at, without the engine: Manim's ten-chord
+    estimate is exact on a line and, by its symmetry, on a circle's quarters, and on one
+    cubic whose speed varies it puts a dash end some 0.035 units from the exact arc
+    length's (V4's docstring: "more on a curve whose speed varies sharply"). A fixed
+    1e-3 held the circle and not the curve; the circle is compared at 1e-9."""
+    by_name = {c["name"]: c for c in CASES}
+    line = golden.PROGRAMS.run(by_name["Create a DashedLine: five dashes one after another"]["steps"],
+                               golden.Namespace(), Color, lambda step, v: None)["d"]
+    assert _static_difference(line) < 1e-9
+    assert _dash_tol(by_name["Create a dashed circle, dashes of equal length"]) is None  # compared at 1e-9
+    curve = _dash_tol(by_name["Create a dashed open curve, dashes of equal length"])
+    assert 0.03 < curve < 0.05
 
 
 def _program(case):
