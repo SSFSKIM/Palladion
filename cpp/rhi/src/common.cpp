@@ -469,6 +469,29 @@ void markTablesSynced(std::span<BindGroup* const> groups, uint32_t shaderStages)
     for (BindGroup* g : groups) static_cast<const GroupBase*>(g)->tableSynced |= shaderStages;
 }
 
+Dependency tableRelease(std::span<BindGroup* const> groups, uint32_t shaderStages, StateOf stateOf) {
+    Dependency d;
+    for (BindGroup* g : groups) {
+        const auto* x = static_cast<const GroupBase*>(g);
+        if (!x || !x->hasTable) continue;
+        const uint32_t unsynced = shaderStages & ~x->tableSynced;
+        for (const GroupResource& r : x->resources) {
+            const uint32_t stages = shaderUseStages(r.visibility & unsynced);
+            if (!r.table || !stages || (!r.texture && !r.buffer)) continue;
+            Use u;
+            u.texture = rootOf(r.texture);
+            u.buffer = r.buffer;
+            const SyncLocal& L = stateOf(u).now.local[0];  // Metal derives every encoder on one queue
+            if (!L.writeStages) continue;
+            d.srcStages |= L.writeStages;
+            d.srcAccess |= L.writeAccess;
+            d.dstStages |= stages;
+            d.dstAccess |= r.type == BindingType::UniformBuffer ? kAccUniform : kAccShaderRead;
+        }
+    }
+    return d;
+}
+
 bool appendNativeUses(Errors& err, std::vector<Use>& out, const NativePassDesc& d, bool tileStage) {
     bool ok = true;
     for (const NativeUse& n : d.uses) {

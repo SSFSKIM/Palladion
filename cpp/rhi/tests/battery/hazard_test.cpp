@@ -602,6 +602,31 @@ Results runCases(Rig& r) {
             want[i] = Rig::kTableTexel[i % 4] + word(33, i % 4, acc);
         out["table>one group, four passes, three submissions"] = {readWords(enc, copies[0]), want};
     }
+    // A slow write into a table's buffer; a pass declares the table and dispatches nothing; the host waits for the
+    // submission; in the next one a reader of the table declares nothing of it. On Metal the reader's only ordering
+    // and visibility for that write is what settled the table at the idle pass (a producer barrier with device
+    // visibility; completion makes nothing visible), which the bytes do not show on the hardware measured (Apple M1
+    // Max): the symbolic checker's SyncTables case is the evidence.
+    {
+        Buffer* x = r.storage();
+        Buffer* o = r.storage();
+        CommandEncoder* enc = r.d.beginCommands();
+        r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(36, 256, ws), x), 0, 4);
+        BindGroup* table = r.table(x, o);
+        BindGroup* gs[] = {table};
+        if (ComputePass* c = enc->beginComputePass({gs, "table, idle"})) c->end();
+        r.d.wait(r.d.submit(enc));
+        enc = r.d.beginCommands();
+        ComputePass* c = enc->beginComputePass({gs, "table"});
+        c->setPipeline(r.readTable);
+        c->setBindGroup(3, table);
+        c->dispatch(4);
+        c->end();
+        const uint32_t acc = spin(36, ws);
+        std::vector<uint32_t> want(kWords, 0);
+        for (uint32_t i = 0; i < 1024; ++i) want[i] = Rig::kTableTexel[i % 4] + word(36, i % 4, acc);
+        out["table>declared by an idle pass, read after a completion"] = {readWords(enc, o), want};
+    }
     // A slow compute write, then a pass that declares a write of the buffer but runs no work in that stage, then a
     // reader. The reader must still wait for the compute write itself: no work ran in the declared stage to carry an
     // ordering through it (on Metal, two barriers do not combine through a stage in which nothing ran).

@@ -26,6 +26,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -40,6 +41,7 @@ struct CTex : TextureBase {
 struct CBuf : Buffer {
     SyncState sync;
 };
+struct CGroup : GroupBase {};
 SyncState& stateOf(const Use& u) {
     return u.texture ? static_cast<CTex*>(u.texture)->sync : static_cast<CBuf*>(u.buffer)->sync;
 }
@@ -163,6 +165,8 @@ public:
     Recording(const Config& c, uint32_t seed) : cfg(c), vk(c.api == sc::Api::Vulkan), rng(seed) {
         program.api = c.api;
         texStorage = coin(0.5);
+        table.hasTable = true;
+        table.resources.push_back({nullptr, &buf[1], BindingType::StorageBufferReadOnly, kStageCompute, true, 0, 0});
     }
     sc::Program run();
     std::set<int> uploadPasses;  // the pass ids of the uploads' copies
@@ -186,6 +190,12 @@ public:
     // A compute pass that samples the colour texture through a resource table whose first declaration is past: the
     // use is declared only with `declared` (rhi.h: no later use through a table is tracked).
     int tableSample(bool declared);
+    // A compute pass reading buffer 1 through a resource table, driven as MtlEnc::beginComputePass and
+    // VkEnc::beginComputePass drive it: the table's uses are declared while it is not synced for the compute stage
+    // (appendGroupUses); on Metal, tableRelease's dependency is a producer barrier after the pass's own barrier; then
+    // markTablesSynced. Without `release`, Metal's derivation before it, in a recording where every later reader of
+    // the table follows a completion the host saw: it settled the table by that completion and encoded no barrier.
+    int tableRead(bool ran, bool release = true);
     int idleNativeCopySource();  // an empty native pass declaring the colour texture a copy source
     int clearOther();            // a render pass that clears the other colour texture and draws nothing
     int copyColor(int b);        // the colour texture copied into buffer b
@@ -215,6 +225,8 @@ private:
     CBuf buf[2];
     CTex color, depth;
     CTex other;  // a second colour texture, for the recordings by hand
+    CGroup table;  // a resource table over buffer 1
+    std::optional<sc::Barrier> afterBarrier;  // encoded after the next pass's own barrier
     bool texStorage = false;  // the colour texture has storage usage: shaders read and write it in one state
     bool exact = false;       // a recording by hand: no random trace
 
@@ -329,6 +341,7 @@ void Recording::pass(std::vector<Part> parts, uint32_t ran, bool opaque) {
         open->cmds.push_back(beginEncoder());  // each pass and copy opens a Metal encoder of its own
     }
     barriers(open->cmds, d, d.transitions);
+    if (afterBarrier) open->cmds.push_back(syncCommand(*afterBarrier)), afterBarrier.reset();
     const int id = ++passes;
     constexpr uint32_t kShading = kVertexShading | kFragmentShading | kComputeShading | kTileShading;
     uint32_t touched = 0, ranStages = 0;  // stages, on this API
@@ -812,6 +825,20 @@ int Recording::tableSample(bool declaredUse) {
            {shaderPlace(kComputeShading, false, false, false)}};
     p.declared = declaredUse;
     pass({p}, kComputeShading);
+    return passes;
+}
+int Recording::tableRead(bool ran, bool release) {
+    BindGroup* groups[] = {&table};
+    std::vector<Use> uses;
+    appendGroupUses(uses, table, kStageCompute);
+    Part p{uses.empty() ? declared(&buf[1], kUseComputeShader, kAccShaderRead, false) : uses[0], 1,
+           {shaderPlace(kComputeShading, true, false, false)}};
+    p.declared = !uses.empty();
+    const Dependency d = tableRelease(groups, kStageCompute, stateOf);
+    markTablesSynced(groups, kStageCompute);
+    if (!vk && release && d.srcStages)
+        afterBarrier = barrier(sc::Barrier::Producer, mtlStagesOf(d.srcStages), 0, mtlStagesOf(d.dstStages), 0, true);
+    pass({p}, ran ? uint32_t(kComputeShading) : 0u);
     return passes;
 }
 int Recording::idleNativeCopySource() {
@@ -1444,6 +1471,43 @@ TEST(SyncTransitions, RoundThreesReprosAreOrdered) {
         const std::vector<sc::Violation> v = sc::check(r.recorded());
         EXPECT_TRUE(v.empty()) << "copy: " << (v.empty() ? "" : v[0].what) << "\n" << sc::describe(r.recorded());
     }
+}
+
+TEST(SyncTables, AMetalTableIsSettledByAProducerBarrierNotByCompletion) {
+    // The table hole traced on Metal (both MSL routes): compute writes the table's buffer; a pass declares the table
+    // and dispatches nothing, so its consumer barrier orders nothing; the host sees the submission complete; in the
+    // next encoder a reader of the table declares nothing of it. Settled by completion (the derivation before), the
+    // write is ordered (V5) but never made visible (M4): the negative control. Settled by tableRelease's producer
+    // barrier, it is, after a completion or within the submission. Vulkan's pipeline barrier is queue-wide already.
+    using K = sc::Violation::Kind;
+    auto run = [](const Config& c, bool release, bool completes) {
+        Recording r(c, 0);
+        r.begin(false);
+        const int w = r.computeWrite(1);
+        r.tableRead(false, release);
+        if (completes) {
+            r.submit();
+            r.observe(0);
+            r.begin(false);
+        }
+        const int read = r.tableRead(true, release);
+        r.submit();
+        return std::make_tuple(sc::check(r.recorded()), w, read, sc::describe(r.recorded()));
+    };
+    {
+        const auto [v, w, read, listing] = run(kMetal, false, true);
+        ASSERT_EQ(v.size(), 1u) << listing;
+        EXPECT_EQ(v[0].kind, K::ReadAfterWrite);
+        EXPECT_FALSE(v[0].unordered) << v[0].what;  // ordered by the completion, not made visible
+        EXPECT_EQ(v[0].earlier.pass, w);
+        EXPECT_EQ(v[0].later.pass, read);
+        EXPECT_EQ(v[0].later.resource, 1);
+    }
+    for (const Config& c : {kMetal, kVulkan})
+        for (const bool completes : {true, false}) {
+            const auto [v, w, read, listing] = run(c, true, completes);
+            EXPECT_TRUE(v.empty()) << (v.empty() ? "" : v[0].what) << "\n" << listing;
+        }
 }
 
 TEST(SyncTransitions, KsFrameCycleIsOrderedWithOrWithoutWorkBetweenItsChanges) {

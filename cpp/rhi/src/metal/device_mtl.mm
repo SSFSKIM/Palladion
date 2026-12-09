@@ -367,11 +367,12 @@ struct MtlEnc final : CommandEncoder {
     void barrier(id<MTL4CommandEncoder> enc, std::vector<Use>& uses, MTLStages stages) {
         plan(uses, stages).encode(enc);
     }
-    // A table's first declaration orders only its own encoder, so its stages count as synced (no further declaration
-    // of the table's uses) only once the submission holding that encoder has completed: every later encoder then
-    // runs after the writes.
-    void settleTables(std::span<BindGroup* const> groups);
-    void markTablesPending(std::span<BindGroup* const> groups, uint32_t stages);
+    // A table's first declaration for some stages: its uses' consumer barrier orders only this encoder, so a producer
+    // barrier with device visibility (tableRelease) orders the earlier writes of the table's resources before every
+    // later encoder, which declares nothing of the table from then on. Completion would make nothing visible (the
+    // sync model's M4). Returns the dependency, encoded by settleTables(enc, ...) once the encoder is open.
+    Dependency releaseTables(std::span<BindGroup* const> groups, uint32_t stages);
+    void settleTables(id<MTL4CommandEncoder> enc, const Dependency& release);
     // admitUses, and the readback buffers the admitted uses write (their writer is the submission).
     bool admit(std::vector<Use>& uses, const char* label) {
         if (!admitUses(errors(), uses, stateOf, label, false)) return false;
@@ -1866,25 +1867,18 @@ void MtlDev::collect() {
 // Recording
 // ---------------------------------------------------------------------------------------------------------------------
 
-void MtlEnc::settleTables(std::span<BindGroup* const> groups) {
-    for (BindGroup* g : groups) {
-        const auto* x = static_cast<const GroupBase*>(g);
-        if (!x) continue;
-        for (uint32_t i = 0; i < std::size(x->tablePendingSerial); ++i)  // each stage on its own
-            if (x->tablePendingSerial[i] && dev->completed(x->tablePendingSerial[i])) {
-                x->tableSynced |= 1u << i;
-                x->tablePendingSerial[i] = 0;
-            }
-    }
+Dependency MtlEnc::releaseTables(std::span<BindGroup* const> groups, uint32_t stages) {
+    // The oracle's full barrier at every encoder orders and makes visible every earlier write already.
+    const Dependency d = dev->oracle() ? Dependency{} : tableRelease(groups, stages, stateOf);
+    markTablesSynced(groups, stages);
+    return d;
 }
-void MtlEnc::markTablesPending(std::span<BindGroup* const> groups, uint32_t stages) {
-    for (BindGroup* g : groups) {
-        const auto* x = static_cast<const GroupBase*>(g);
-        if (!x->hasTable) continue;
-        for (uint32_t i = 0; i < std::size(x->tablePendingSerial); ++i)
-            if ((stages >> i & 1) && !(x->tableSynced >> i & 1) && !x->tablePendingSerial[i])
-                x->tablePendingSerial[i] = dev->nextSerial();  // the earliest: later ones complete after it
-    }
+void MtlEnc::settleTables(id<MTL4CommandEncoder> enc, const Dependency& release) {
+    if (!release.srcStages || dev->sync == SyncMode::DropBarriers) return;
+    [enc barrierAfterStages:mtlStages(release.srcStages)
+          beforeQueueStages:mtlStages(release.dstStages)
+          visibilityOptions:MTL4VisibilityOptionDevice];
+    dev->tally([](SyncCounters& k) { ++k.barriers, ++k.memoryDependencies; });
 }
 
 RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
@@ -1898,13 +1892,12 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
         return nullptr;
     }
     std::vector<Use> uses;
-    settleTables(d.bindGroups);
     appendRenderPassUses(uses, d);
     if (!admit(uses, d.label)) {
         rules.end();
         return nullptr;
     }
-    markTablesPending(d.bindGroups, kStageVertex | kStageFragment);
+    const Dependency release = releaseTables(d.bindGroups, kStageVertex | kStageFragment);
     MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
     for (size_t i = 0; i < d.color.size(); ++i) {
         const ColorAttachment& c = d.color[i];
@@ -1934,6 +1927,7 @@ RenderPass* MtlEnc::beginRenderPass(const RenderPassDesc& d) {
     rp.pipe = nullptr;
     rp.indexAddress = 0;
     barrier(rp.re, uses, MTLStageVertex | MTLStageFragment);
+    settleTables(rp.re, release);
     rp.table = table;
     [rp.re setArgumentTable:rp.table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
     return &rp;
@@ -1950,18 +1944,18 @@ ComputePass* MtlEnc::beginComputePass(const ComputePassDesc& d) {
         return nullptr;
     }
     std::vector<Use> uses;
-    settleTables(d.bindGroups);
     appendComputePassUses(uses, d);
     if (!admit(uses, d.label)) {
         rules.end();
         return nullptr;
     }
-    markTablesPending(d.bindGroups, kStageCompute);
+    const Dependency release = releaseTables(d.bindGroups, kStageCompute);
     cp.ce = [cmd computeCommandEncoder];
     cp.ce.label = str(d.label);
     noteLabel(d.label);
     cp.pipe = nullptr;
     barrier(cp.ce, uses, MTLStageDispatch);
+    settleTables(cp.ce, release);
     cp.table = table;
     [cp.ce setArgumentTable:cp.table];
     return &cp;

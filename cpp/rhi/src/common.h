@@ -83,10 +83,6 @@ struct GroupBase : BindGroup {
                                            // or buffer)
     bool hasTable = false;
     mutable uint32_t tableSynced = 0;  // ShaderStage bits whose earlier writes to the table's resources are waited for
-    // Metal: per ShaderStage bit, the earliest submission whose pass declared the table for that stage (0: none), its
-    // barrier having ordered only its own encoder. The stage joins tableSynced once that submission has completed;
-    // until then every pass declares the table's uses for it.
-    mutable SubmitSerial tablePendingSerial[3] = {};
 };
 
 struct RenderPipelineBase : RenderPipeline {
@@ -351,6 +347,12 @@ bool admitUses(Errors&, std::vector<Use>& uses, StateOf, const char* what, bool 
 bool checkUploadTarget(Errors&, const SyncState&, const char* label);
 // Marks the resources of a group's array bindings as table resources: read-only by shaders from now on.
 void markTables(const GroupBase&, StateOf);
+// Metal: the dependency that settles the tables a pass declares for `shaderStages` for every later encoder, called
+// before markTablesSynced. The pass's own barrier (a consumer barrier) orders only its encoder, and completion makes
+// nothing visible (the sync model's M4), so the backend also encodes this as a producer barrier with device
+// visibility: from the stages of every write of a table resource on the queue to the stages that read it through a
+// table not yet synced for them (srcStages 0: nothing to settle).
+Dependency tableRelease(std::span<BindGroup* const>, uint32_t shaderStages, StateOf);
 
 // Test-only: each value reinstates one known hole of the derivation, which the symbolic checker (sync_check_test.cpp)
 // and the GPU differential test (SyncMode::Mutation*) must catch. Never set outside them.
