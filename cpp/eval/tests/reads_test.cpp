@@ -782,10 +782,23 @@ TEST(ReadFrame, AFramesPlaceFromAReadInItIsNoCycle) {
   EXPECT_TRUE(refused(s).contains("EXPR_READ_CYCLE"));
 }
 
+/// A WarpClip on `node` over `interval`: (x, y) to (x + progress y, y).
+void warp(Package& s, std::uint32_t node, std::uint32_t interval) {
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {(s.b.param(1) + s.b.param(0) * s.b.param(2)).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(node, P::Geometry, interval, std::move(u));
+}
+
 TEST(ReadFrame, ReachStopsBelowTheFrame) {
   // root 0 > top > view > g > {sq, plot}; m reads in the view's coordinates. What it
-  // reaches stops below the view, but a curve's box brings every ancestor of the curve.
-  for (int which = 0; which < 4; ++which) {
+  // reaches stops below the view, but a curve's box brings every ancestor of the curve,
+  // and a warp on the screen's every ancestor of the warped node (it captured its world).
+  // A read in its own node's frame brings none of the node's ancestors: a world one
+  // nothing at all, a box its subtree.
+  for (int which = 0; which < 7; ++which) {
     Package s;
     s.t().root = s.frames(10);
     const auto top = s.group();
@@ -810,8 +823,21 @@ TEST(ReadFrame, ReachStopsBelowTheFrame) {
         want = {0, top, view, g, sq, plot};
         break;
       }
-      default:
+      case 3:
         s.base(m, P::Opacity, expr({framed(s, sq, C::World, 12, kWorldFrame).id}));
+        want = {0, top, view, g, sq};
+        break;
+      case 4:
+        s.base(m, P::Opacity, expr({framed(s, sq, C::World, 12, sq).id}));
+        want = {0};
+        break;
+      case 5:
+        s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, g).id}));
+        want = {0, g, sq};
+        break;
+      default:
+        warp(s, sq, s.t().root);
+        s.base(m, P::Opacity, expr({framed(s, g, C::PointsBox, 3, view).id}));
         want = {0, top, view, g, sq};
     }
     std::sort(want.begin(), want.end());
@@ -819,6 +845,170 @@ TEST(ReadFrame, ReachStopsBelowTheFrame) {
     const auto out = reached(s, m, d);
     ASSERT_TRUE(out) << messages(d);
     EXPECT_EQ(*out, want) << which;
+  }
+}
+
+TEST(ReadFrame, ABoxInItsOwnFrameReadsNothingOfItsOwnTransform) {
+  // A square placed by its own box in its own coordinates, and a group by its own: R of
+  // the frame is the identity, so neither read waits for the transform it drives.
+  {
+    Package s;
+    s.t().root = s.frames(4);
+    const auto sq = s.path(0, unit_square());
+    s.base(sq, P::Translation, expr({framed(s, sq, C::PointsBox, 3, sq).id, s.b.constant(0).id, s.b.constant(0).id}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    EXPECT_EQ(e->evaluate(0).nodes[sq].world[12], 1);
+  }
+  Package s;
+  s.t().root = s.frames(4);
+  const auto g = s.group();
+  s.base(g, P::Scale, constant({2, 2, 1}));
+  const auto sq = s.path(g, unit_square());
+  s.base(sq, P::Translation, constant({0.5, 0, 0}));
+  s.base(g, P::Translation, expr({framed(s, g, C::AnchorBox, 3, g).id, s.b.constant(0).id, s.b.constant(0).id}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  EXPECT_EQ(sc.nodes[g].world[12], 1.5);
+  EXPECT_EQ(sc.nodes[sq].bounds.max[0], 1.5 + 2 * 1.5);
+}
+
+TEST(ReadFrame, AWarpsCapturedPlacementIsInAFramedBoxsBindingTime) {
+  // A runtime input moves a group above the view; a square under the view warps on the
+  // screen, through the world transform it captures at its start, which the input moves.
+  // Its box in the view's coordinates carries the input; a plain square's does not.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = iv;
+  const auto top = s.group();
+  s.base(top, P::Translation, expr({s.slider("k").id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto view = s.group(top);
+  const auto warped = s.path(view, unit_square());
+  warp(s, warped, iv);
+  const auto plain = s.path(view, unit_square());
+  const E a = framed(s, warped, C::PointsBox, 3, view), b = framed(s, plain, C::PointsBox, 3, view);
+  take_all(s, {a, b});
+  const S::ScenePackage& pkg = s.pack();
+  const Graph gr = from_schema(pkg.composition()->expr());
+  std::string err;
+  const auto plain_facts = validate(gr, 1, err);
+  ASSERT_FALSE(plain_facts.empty()) << err;
+  ir::Diagnostics d;
+  const auto through = facts_through_reads(pkg, gr, plain_facts, d);
+  ASSERT_TRUE(through) << messages(d);
+  EXPECT_TRUE((*through)[a.id].has_runtime_input);
+  EXPECT_FALSE((*through)[b.id].has_runtime_input);
+}
+
+TEST(ReadFrame, AnInWorldCardFollowsAWarpedBoxInItsOwnCoordinates) {
+  // A card's translation follows the box, in the card's coordinates, of a square on it
+  // that warps: the warp captured its placement in the card, below the card's root, so
+  // the card's own place is not in it. The warped points equal those of the same scene
+  // with the card held still.
+  auto make = [](bool follow, std::uint32_t& sq) {
+    auto s = std::make_unique<Package>();
+    const auto iv = s->frames(10);
+    s->t().root = s->seq({s->frames(2), iv, s->frames(2)});
+    s->camera();
+    s->light();
+    const auto card = s->group(0, S::Embedding::PlanarInWorld);
+    sq = s->path(card, unit_square());
+    s->base(sq, P::Translation, constant({0.5, 0.25, 0}));
+    s->base(sq, P::Angle, constant({0.3}));
+    warp(*s, sq, iv);
+    if (follow)
+      s->base(card, P::Translation,
+              expr({framed(*s, sq, C::PointsBox, 3, card).id, s->b.constant(0).id, s->b.constant(0).id}));
+    return s;
+  };
+  std::uint32_t sq = 0, still_sq = 0;
+  auto s = make(true, sq);
+  auto still = make(false, still_sq);
+  auto built = build(*s), built_still = build(*still);
+  ASSERT_TRUE(built && built_still);
+  auto e = evaluator(*built), es = evaluator(*built_still);
+  ASSERT_TRUE(e && es);
+  for (std::int64_t f : {3, 7, 13}) {
+    const EvaluatedScene sc = e->evaluate(f * s->frame), sc_still = es->evaluate(f * s->frame);
+    ASSERT_TRUE(sc.nodes[sq].geometry.path && sc_still.nodes[still_sq].geometry.path) << f;
+    EXPECT_EQ(sc.nodes[sq].geometry.path->points, sc_still.nodes[still_sq].geometry.path->points) << f;
+    double right = -1e300;
+    const auto& pts = sc.nodes[sq].geometry.path->points;
+    const Mat4& l = sc.nodes[sq].local;
+    for (std::size_t k = 0; k + 1 < pts.size(); k += 2) right = std::max(right, l[0] * pts[k] + l[4] * pts[k + 1] + l[12]);
+    EXPECT_NEAR(sc.nodes[sq - 1].world[12], right, 1e-12) << f;
+  }
+}
+
+TEST(ReadFrame, ACurvesBoxInAFrameDoesNotFollowATranslationAbove) {
+  // A curve under a scaled view under a group whose translation runs out of range after
+  // the first instant. The curve is sampled at the stretch of its linear part, which the
+  // translation does not touch, so its points, and its box in the view's coordinates,
+  // hold, as its binding time says.
+  Package s;
+  s.t().root = s.frames(10);
+  const auto top = s.group();
+  s.base(top, P::Translation, expr({(s.b.time() * 1e308 * 1e308).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto view = s.group(top);
+  s.base(view, P::Scale, constant({64, 64, 1}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t, sin(t * 3.0), 0, 2);
+  std::vector<std::uint32_t> reads(6);
+  std::vector<E> leaves;
+  for (std::uint32_t c = 0; c < 6; ++c) leaves.push_back(framed(s, plot, C::PointsBox, c, view, &reads[c]));
+  take_all(s, leaves);
+  {
+    const S::ScenePackage& pkg = s.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, 0, err);
+    ir::Diagnostics d;
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    for (const E& l : leaves) EXPECT_FALSE((*through)[l.id].has_time);
+  }
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene first = e->evaluate(0), later = e->evaluate(3 * s.frame);
+  ASSERT_FALSE(std::isfinite(later.nodes[plot].world[12]));
+  ASSERT_TRUE(first.nodes[plot].geometry.path && later.nodes[plot].geometry.path);
+  EXPECT_EQ(later.nodes[plot].geometry.path->points, first.nodes[plot].geometry.path->points);
+  for (std::uint32_t r : reads)
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(later.reads[r]), std::bit_cast<std::uint64_t>(first.reads[r])) << r;
+}
+
+TEST(ReadFrame, CapturesInAFrameAtManyInstantsEachTakeTheirOwn) {
+  // Twelve clips, one after another, each capture a rising square's place in a panning
+  // view at its start: more instants than the evaluator keeps states for, so scenes are
+  // given back and taken again. Each capture is its own instant's.
+  Package s;
+  std::vector<std::uint32_t> clips;
+  for (int k = 0; k < 12; ++k) clips.push_back(s.frames(3));
+  const auto whole = s.frames(36);
+  s.t().root = s.par({whole, s.seq(clips)});
+  const auto view = s.group();
+  s.tween(view, P::Translation, whole, constant({0, 0, 0}), constant({6, 0, 0}));
+  const auto sq = s.path(view, unit_square());
+  s.tween(sq, P::Translation, whole, constant({0.5, 0, 0}), constant({0.5, 3.6, 0}));
+  const auto follower = s.path(0, unit_square());
+  for (std::uint32_t iv : clips)
+    progress(s, follower, P::Translation, iv,
+             {s.b.param(1), framed(s, sq, C::World, 13, view, nullptr, true), s.b.param(3)});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 35; f >= 0; --f) {  // backwards: each clip's capture computed when first asked
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    const double at_start = e->evaluate((f / 3 * 3) * s.frame).nodes[sq][P::Translation][1];
+    EXPECT_EQ(sc.nodes[follower].world[13], at_start) << f;
   }
 }
 

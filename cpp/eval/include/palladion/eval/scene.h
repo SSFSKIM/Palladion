@@ -70,6 +70,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/eval/time.h"
@@ -155,6 +156,10 @@ struct EvaluatedScene {
   /// (a captured one, say) holds 0 and is unmarked.
   std::vector<double> reads;
   std::vector<char> has_read;
+  /// R(n) of the reads in a frame (Read.frame) taken in this state, by frame << 32 | n:
+  /// the evaluator's, dropped with the reads taken (a copy for another instant, a
+  /// scratch scene given back), so no two states share one.
+  std::unordered_map<std::uint64_t, Mat4> in_frame;
 };
 
 /// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics

@@ -331,8 +331,9 @@ E framed(Package& s, std::uint32_t node, C channel, std::uint32_t component, std
 TEST(StaticPath, ReadsInAMovingFrame) {
   // A camera's content group pans, zooms and turns. A path placed in it by reads in its
   // coordinates, one placed in the world by such a read, and the box of a plot under a
-  // panning group all hold while it moves; a capture in its coordinates, and the box of a
-  // plot under a zooming group (its sampling follows the zoom), are there too.
+  // panning group all hold while it moves, and move while what they read turns under it;
+  // a capture in its coordinates, and the box of a plot under a zooming group (its
+  // sampling follows the zoom), are there too.
   using PV = S::PathVerb;
   Package s;
   Spans span{s, {}};
@@ -342,6 +343,7 @@ TEST(StaticPath, ReadsInAMovingFrame) {
   s.tween(view, P::Angle, span(8, 10), constant({0}), constant({0.6}));
   const auto g = s.group(view);
   s.base(g, P::Translation, constant({1, 0.5, 0}));
+  s.tween(g, P::Angle, span(14, 8), constant({0}), constant({0.5}));  // reads in the view move here
   const auto sq = s.path(g, unit_square());
   const auto label = s.path(view, unit_square());
   s.base(label, P::Translation,

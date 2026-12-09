@@ -185,9 +185,13 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   auto out = std::make_shared<Walk>();
   std::vector<std::uint32_t> seeds, in;
   for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
-  if (geometry_of >= 0) {  // what the node's geometry step waits for
+  if (geometry_of >= 0) {  // what the node's geometry step waits for, and its placement
     const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
     seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
+    if (!steps_.warp_waits.empty()) {
+      const auto& w = steps_.warp_waits[std::size_t(geometry_of)];
+      seeds.insert(seeds.end(), w.begin(), w.end());
+    }
   }
   // A step waits only for earlier positions: taken latest first, each position
   // comes out once, after every step that waits for it.
@@ -469,6 +473,7 @@ class Lease {
     for (std::uint32_t i : touched) scene->nodes[i] = e.blank;
     std::fill(scene->reads.begin(), scene->reads.end(), 0.0);
     std::fill(scene->has_read.begin(), scene->has_read.end(), 0);
+    scene->in_frame.clear();
     std::lock_guard lock(e.scratch.mutex);
     e.scratch.free.push_back(std::move(scene));
   }
@@ -499,13 +504,15 @@ std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, co
 
 /// Node i's transform into its embedding's coordinates: its world transform for
 /// Screen content; on an in-world card, the local transforms from just below the
-/// card's root down to i (frame_snapshot.cpp's in_card_frame).
-Mat4 embedding_frame(const SceneEvaluator::Impl& e, const EvaluatedScene& sc, std::uint32_t i) {
+/// card's root down to i (frame_snapshot.cpp's in_card_frame), from their properties
+/// (local_of), which is all the capture waits for there (ReadGraph::warp_waits).
+Mat4 embedding_frame(const SceneEvaluator::Impl& e, const EvaluatedScene& sc, std::uint32_t i,
+                     const Activation& activation) {
   const NodePrep& p = e.nodes[i];
   if (p.embedding != S::Embedding::PlanarInWorld || p.card < 0) return sc.nodes[i].world;
   Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   for (std::uint32_t j = i; j != std::uint32_t(p.card); j = std::uint32_t(e.nodes[j].parent))
-    m = multiply(sc.nodes[j].local, m);
+    m = multiply(e.local_of(sc.nodes[j], j, sc.time, activation), m);
   return m;
 }
 
@@ -774,7 +781,7 @@ void SceneEvaluator::Impl::make_captures(const TrackEval& tr, const ClipEval& c)
       take_reads(order[std::size_t(order_of[g])], sc, activation);
       run_geometry(sc, tr.node, c.start, activation, false);
       c.memo->warp_start = points_of(*this, sc.nodes[tr.node], tr.node);
-      c.memo->warp_frame = embedding_frame(*this, sc, tr.node);
+      c.memo->warp_frame = embedding_frame(*this, sc, tr.node, activation);
     }
   });
 }

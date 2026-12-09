@@ -307,8 +307,10 @@ struct SceneEvaluator::Impl {
   /// above it (below()), top-down as the transform step composes the world transform, so
   /// that relative(n, kWorldFrame) is world(n) bit for bit; the identity for n = frame.
   /// From the nodes' properties alone: no transform step need have run.
-  Mat4 relative(const EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
-                const Activation& activation) const;
+  /// Each product it composes is kept in `scene.in_frame`, so a chain or a subtree costs
+  /// one product per node in a state, whatever reads it.
+  const Mat4& relative(EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
+                       const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
   void run_geometry(EvaluatedScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
                     bool ops) const;

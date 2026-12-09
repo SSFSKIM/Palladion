@@ -1393,16 +1393,23 @@ Mat4 SceneEvaluator::Impl::local_of(const EvaluatedNode& n, std::uint32_t i, std
   return local;
 }
 
-Mat4 SceneEvaluator::Impl::relative(const EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
-                                    const Activation& activation) const {
-  std::vector<std::uint32_t> chain;  // n up to just below `frame`
-  for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != frame; m = nodes[std::size_t(m)].parent)
+const Mat4& SceneEvaluator::Impl::relative(EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
+                                           const Activation& activation) const {
+  if (n == frame) return kIdentity;
+  auto key = [frame](std::uint32_t m) { return (std::uint64_t(frame) << 32) | m; };
+  // n up to the nearest node whose product this state holds, or to just below `frame`.
+  std::vector<std::uint32_t> chain;
+  const Mat4* above = nullptr;
+  for (std::int32_t m = std::int32_t(n); m >= 0 && std::uint32_t(m) != frame; m = nodes[std::size_t(m)].parent) {
+    if (auto it = scene.in_frame.find(key(std::uint32_t(m))); it != scene.in_frame.end()) {
+      above = &it->second;
+      break;
+    }
     chain.push_back(std::uint32_t(m));
-  if (chain.empty()) return kIdentity;
-  Mat4 out = below(nullptr, local_of(scene.nodes[chain.back()], chain.back(), scene.time, activation));
-  for (std::size_t k = chain.size() - 1; k-- > 0;)
-    out = below(&out, local_of(scene.nodes[chain[k]], chain[k], scene.time, activation));
-  return out;
+  }
+  for (std::size_t k = chain.size(); k-- > 0;)
+    above = &(scene.in_frame[key(chain[k])] = below(above, local_of(scene.nodes[chain[k]], chain[k], scene.time, activation)));
+  return *above;
 }
 
 void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene,
@@ -1427,27 +1434,13 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
         if (e.frame == kWorldFrame) {
           scene.reads[r] = scene.nodes[e.node].world[e.component];
         } else {  // from the properties of the nodes below the frame (reads.h)
-          const Mat4 m = relative(scene, e.node, e.frame, activation);
+          const Mat4& m = relative(scene, e.node, e.frame, activation);
           take_group([&](std::uint32_t c) { return m[c]; });
         }
         break;
       default: {
-        // In a frame: R(m) of each node of the subtree, from R of its node down, one
-        // product of locals per node (relative's composition, continued).
-        std::unordered_map<std::uint32_t, Mat4> in_frame;
-        if (e.frame != kWorldFrame) {
-          std::vector<std::uint32_t> stack{e.node};
-          in_frame.emplace(e.node, relative(scene, e.node, e.frame, activation));
-          while (!stack.empty()) {
-            const std::uint32_t x = stack.back();
-            stack.pop_back();
-            for (std::uint32_t c : children[x]) {
-              const Mat4 local = local_of(scene.nodes[c], c, scene.time, activation);
-              in_frame.emplace(c, below(&in_frame.at(x), local));
-              stack.push_back(c);
-            }
-          }
-        }
+        // In a frame: R(m) of each node of the subtree, one product of locals per node
+        // (relative continues from its parent's, which this state holds).
         const std::array<double, 6> box = subtree_box(
             e.node, e.channel == S::ReadChannel::AnchorBox, scene, children,
             [&](std::uint32_t m) -> std::optional<LocalPath> {
@@ -1462,8 +1455,9 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
               }
               return std::nullopt;
             },
-            e.frame == kWorldFrame ? std::function<const Mat4&(std::uint32_t)>{}
-                                   : [&](std::uint32_t m) -> const Mat4& { return in_frame.at(m); });
+            e.frame == kWorldFrame
+                ? std::function<const Mat4&(std::uint32_t)>{}
+                : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); });
         take_group([&](std::uint32_t c) { return box[c]; });
       }
     }
@@ -1552,8 +1546,24 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     // y rows; card and in-world content through the map of local x and y into
     // world x, y and z (a card turned about X stretches the curve along Z).
     const double z = p.embedding == S::Embedding::Screen ? 0.0 : 1.0;
-    const double u[3] = {n.world[0], n.world[1], z * n.world[2]};  // the image of local x
-    const double v[3] = {n.world[4], n.world[5], z * n.world[6]};  // and of local y
+    Mat4 linear = n.world;
+    if (!std::isfinite(linear[0]) || !std::isfinite(linear[1]) || !std::isfinite(linear[2]) ||
+        !std::isfinite(linear[4]) || !std::isfinite(linear[5]) || !std::isfinite(linear[6])) {
+      // A translation that is not finite makes the world product's translation * 0 NaN
+      // in the linear columns: the stretch is the linear parts' alone, so that it
+      // follows only what reads.h counts for a curve (rotation, angle and scale).
+      std::vector<std::uint32_t> chain;
+      for (std::int32_t m = std::int32_t(i); m >= 0; m = nodes[std::size_t(m)].parent) chain.push_back(std::uint32_t(m));
+      auto linear_of = [&](std::uint32_t m) {
+        Mat4 l = scene.nodes[m].local;
+        l[12] = l[13] = l[14] = 0;
+        return l;
+      };
+      linear = linear_of(chain.back());
+      for (std::size_t k = chain.size() - 1; k-- > 0;) linear = multiply(linear, linear_of(chain[k]));
+    }
+    const double u[3] = {linear[0], linear[1], z * linear[2]};  // the image of local x
+    const double v[3] = {linear[4], linear[5], z * linear[6]};  // and of local y
     const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
     const double tr = uu + vv, det = uu * vv - uv * uv;

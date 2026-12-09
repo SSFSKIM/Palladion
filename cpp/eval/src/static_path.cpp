@@ -183,6 +183,7 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, s
     scene.time = times[k];
     // Each step that runs again takes its reads anew, as at the first step.
     std::fill(scene.has_read.begin(), scene.has_read.end(), 0);
+    scene.in_frame.clear();
     for (std::uint32_t s : rerun) run_step(scene, s, times[k], {});
     out.push_back(std::move(scene));
   }
