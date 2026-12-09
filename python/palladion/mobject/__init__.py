@@ -7,6 +7,9 @@
 - `Owner`, `LayoutOwner`: handles whose node's children are their members' nodes.
 - `Typeset` with a measure provider: an equation or a text as one node.
 - `Vector`, `point`: values and points (AD3).
+- `ValueTracker`, `ComplexValueTracker`: numbers the scene's expressions read (AD6).
+- `mob.animate`, `mob.live`, `mob.always`: a change on the timeline, the handle read
+  through the engine, continuous anchoring (`animate.py`).
 """
 
 import numpy as _np
@@ -19,6 +22,7 @@ from .style import STROKE_WIDTH_UNIT, apply_style
 from .typeset import (MeasureProvider, MeasureProviderUnavailable, MeasureProviderUnset, RecordedBoxes, Typeset,
                       TypesetMeasureError, TypesetRequest, current_measure_provider, measure_provider,
                       register_default_measure_provider, set_measure_provider, using_measure_provider)
+from .tracker import ComplexValueTracker, ValueTracker
 from .values import Vector, as_point, point
 from .vmobject import VectorizedPoint, VMobject
 
@@ -28,4 +32,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "np"]
+           "InWorld", "ValueTracker", "ComplexValueTracker", "np"]

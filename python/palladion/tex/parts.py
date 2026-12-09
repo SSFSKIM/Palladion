@@ -28,7 +28,7 @@ from palladion.core.properties import P
 from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
-from palladion.mobject.handle import Mobject
+from palladion.mobject.handle import Mobject, is_taken, settling, take_with
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -122,21 +122,49 @@ class TexSelection(VGroup):
         self.node = None
         self.__dict__["_lazy"] = False
         self._init_family()
+        equation._register(self)
         self._equation = equation
         self._find = find
         self.tex_string = tex_string
         self._what = what or repr(tex_string)
         self._site = call_site()
         self.__dict__["_lazy"] = True
+        take_with(equation, self)  # a selection of a taken equation is the timeline's too
 
     @property
     def _submobjects(self) -> list:
         if self.__dict__.get("_lazy"):
             # Declaring the equation's glyphs walks its parts, this one among them: the
             # walk resolves it in a nested call, and this call then stores the same members.
-            members = self._equation._select(self)
+            with settling():  # resolving declares; it edits nothing the author drew
+                members = self._equation._select(self)
             self.__dict__["_members"], self.__dict__["_lazy"] = members, False
+            # One loaded beside its equation and held outside it comes back lazy and
+            # unregistered: it is the equation's selection from here, and the timeline's if
+            # the equation is.
+            self._equation._register(self)
+            take_with(self._equation, self)
+            take_with(self, *members)  # taken while lazy: its glyphs are taken with it
         return self.__dict__["_members"]
+
+    def _taken_with(self) -> list:
+        """Resolved, its members. Unresolved, its query is evaluated here only when the
+        timeline took it on its own and its equation's glyphs exist (no provider is
+        asked): it then passes its mark to the glyphs it selects, and when they do not
+        exist yet the equation's declaration passes it. Taken with its equation it passes
+        nothing, since every glyph of the equation is taken; and one that is not taken
+        answers nothing, so a view of the equation never evaluates a selection that was
+        never used (it may name what the equation does not hold)."""
+        if not self.__dict__.get("_lazy"):
+            return list(self._submobjects)
+        if not is_taken(self) or is_taken(self._equation) or self._equation._glyphs is None:
+            return []
+        return list(self._submobjects)
+
+    def _resolve_for_view(self) -> None:
+        """A view of a selection copies its members: they are resolved first, on the
+        real selection, so the view never resolves against the real equation."""
+        self._submobjects
 
     @_submobjects.setter
     def _submobjects(self, members) -> None:

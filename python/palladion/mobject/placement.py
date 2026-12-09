@@ -303,6 +303,7 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
+        _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
         for m in self._carriers():
             m._shift_own(m._shift_in(total))
@@ -330,6 +331,7 @@ class Placement:
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
+        _guard_family(self)
         if about_point is None:
             if about_edge is None:
                 about_edge = C.ORIGIN
@@ -426,12 +428,17 @@ class Placement:
 
     def rescale_to_fit(self, length, dim: int, stretch: bool = False, **kwargs) -> Placement:
         old_length = fold(self.length_over_dim(dim))
-        if not is_expr(old_length) and old_length == 0:
-            return self
+        if not is_expr(old_length):
+            if old_length == 0:  # Manim leaves a shape of no extent as it is
+                return self
+            factor = length / old_length
+        else:  # the extent is known when it is read (an earlier clip may have collapsed it): the same rule there
+            empty = X.eq(old_length, 0.0)
+            factor = X.where(empty, 1.0, length / X.where(empty, 1.0, old_length))
         if stretch:
-            self.stretch(length / old_length, dim, **kwargs)
+            self.stretch(factor, dim, **kwargs)
         else:
-            self.scale(length / old_length, **kwargs)
+            self.scale(factor, **kwargs)
         return self
 
     def scale_to_fit_width(self, width, **kwargs) -> Placement:
@@ -650,6 +657,7 @@ class Placement:
         """The family's members with points, for an edit of their control points: each
         must be a path. One whose outlines the build draws (a typeset node, a wrapped
         node) is refused before any member changes: that edit is not available yet."""
+        _guard_family(self)
         members = self.family_members_with_points()
         for m in members:
             if not getattr(m, "_PATH", False):
@@ -782,3 +790,8 @@ def _row(groups, index: int):
     pts = _stack(groups)
     return point(list(pts[index])) if pts.dtype == object else np.array(pts[index])
 
+
+def _guard_family(handle) -> None:
+    from .handle import guard_family
+
+    guard_family(handle)
