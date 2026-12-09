@@ -1174,3 +1174,120 @@ TEST(LayoutMembers, AnEmptyNestedContainerTakesItsSizeAndPadding) {
 }
 
 }  // namespace
+
+namespace {
+
+// The shapes the stage once refused as limits of the layout library, laid out as CSS has them now
+// that the library takes a line's gaps from the free space once and lays an empty container out by
+// its own algorithm.
+
+// Fractional flex factors beside a gap. A row 10 wide, aligned to the start, gap 2, two 2-wide
+// items: the free space is 10 - (2 + 2 + 2) = 4.
+// - grow 0.5 each: the factors sum to 1, so all 4 is shared, 2 each: both 4 wide, [-5, -1] and
+//   [-1 + 2, 5] = [1, 5].
+// - grow 0.5 on the first only: the sum is 0.5 < 1, so 4 * 0.5 = 2 is shared, all to it: 4 wide,
+//   [-5, -1]; the second keeps 2, [1, 3], and 2 is left at the end.
+TEST(LayoutMembers, FractionalFactorsBesideAGapShareTheFreeSpaceOnce) {
+  for (const bool both : {true, false}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({2}), S::FlexAlign::Start);
+    flex_of(p, row).width = et::constant({10});
+    const std::uint32_t a = p.path(row, rect(2, 2)), b = p.path(row, rect(2, 2));
+    item(p, a).grow = 0.5;
+    if (both) item(p, b).grow = 0.5;
+    p.t().root = p.seq({p.frames(1)});
+    auto l = built(p);
+    ASSERT_TRUE(l);
+    SCOPED_TRACE(both);
+    expect_box(*l, a, {-5, -1, -1, 1});
+    expect_box(*l, b, both ? std::array<double, 4>{1, -1, 5, 1} : std::array<double, 4>{1, -1, 3, 1});
+  }
+}
+
+// An item that freezes during the solve. A row 12 wide, aligned to the start, gap 2, holds a
+// nested grid (one fixed 4-wide track and a 1 by 1 item, basis 0, shrink 0.5) and a 10 by 1 path
+// (shrink 0.5). CSS (css-flexbox 9.7): the grid's hypothetical size is its basis 0 floored at its
+// automatic minimum, its min-content width 4; the hypothetical sizes 4 + 2 + 10 = 16 exceed 12,
+// so the line shrinks, and the grid, whose base 0 is below its hypothetical 4, is frozen at 4.
+// The initial free space is 12 - (4 + 2 + 10) = -4; the unfrozen factors sum to 0.5 < 1, so
+// -4 * 0.5 = -2 is distributed, all to the path: 8 wide. Grid [-6, -2], gap, path [0, 8] (it
+// overflows the row's end at 6 by 2, as CSS has it).
+TEST(LayoutMembers, AnItemFrozenAtItsMinimumLeavesTheRestToTheOthers) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({2}), S::FlexAlign::Start);
+  flex_of(p, row).width = et::constant({12});
+  const std::uint32_t g = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
+  track(grid_of(p, g).column_tracks, S::TrackSizing::Fixed, 4);
+  p.path(g, rect(1, 1));
+  item(p, g).basis = et::constant({0});
+  item(p, g).shrink = 0.5;
+  const std::uint32_t path = p.path(row, rect(10, 1));
+  item(p, path).shrink = 0.5;
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, g, {-6, -0.5, -2, 0.5});
+  expect_box(*l, path, {0, -0.5, 8, 0.5});
+}
+
+// An empty nested grid takes the room of its tracks, as an item of a row aligned to the start
+// beside a 1 by 1 square.
+// - Column tracks 2 and 3 with a column gap of 0.5, one row track of 1.5: 2 + 0.5 + 3 = 5.5 by
+//   1.5. The row is 6.5 by 1.5: the grid [-3.25, 2.25] x [-0.75, 0.75], the square [2.25, 3.25]
+//   at the top, [-0.25, 0.75].
+// - A count of 2 columns and a column gap of 0.5: two empty auto tracks of 0 and the gutter
+//   between them, 0.5 wide, and no row, 0 tall. The row is 1.5 by 1: the grid [-0.75, -0.25] at
+//   the top, y = 0.5; the square [-0.25, 0.75] x [-0.5, 0.5].
+TEST(LayoutMembers, AnEmptyNestedGridTakesTheRoomOfItsTracks) {
+  for (const bool tracks : {true, false}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    const std::uint32_t g = jt::grid(p, row, tracks ? 0 : 2, 0, et::constant({0.5}), et::constant({0}));
+    if (tracks) {
+      S::GridContainerT& gc = grid_of(p, g);
+      track(gc.column_tracks, S::TrackSizing::Fixed, 2);
+      track(gc.column_tracks, S::TrackSizing::Fixed, 3);
+      track(gc.row_tracks, S::TrackSizing::Fixed, 1.5);
+    }
+    const std::uint32_t sq = p.path(row, rect(1, 1));
+    p.t().root = p.seq({p.frames(1)});
+    auto l = built(p);
+    ASSERT_TRUE(l);
+    SCOPED_TRACE(tracks);
+    if (tracks) {
+      expect_box(*l, g, {-3.25, -0.75, 2.25, 0.75});
+      expect_box(*l, sq, {2.25, -0.25, 3.25, 0.75});
+    } else {
+      expect_box(*l, g, {-0.75, 0.5, -0.25, 0.5});
+      expect_box(*l, sq, {-0.25, -0.5, 0.75, 0.5});
+    }
+  }
+}
+
+// An empty nested grid that states its size and its tracks, and may shrink, does not shrink below
+// its tracks. A row 2 wide, aligned to the start, gap 0, holds the grid (width 5, height 1, one
+// fixed column track of 3, shrink 1, no item) and a 1 by 1 square (shrink 0). CSS
+// (css-flexbox 4.5, automatic minimum size): the grid's minimum is its content-based minimum, the
+// smaller of its specified size suggestion (5) and its content size suggestion (its min-content
+// width, the track: 3), so 3. The line overflows by 5 + 1 - 2 = 4; the grid alone shrinks, from 5
+// toward 1, and is floored at 3. So the grid is [-1, 2] and the square [2, 3], overflowing the
+// row's end at 1.
+TEST(LayoutMembers, AnEmptyNestedGridDoesNotShrinkBelowItsTracks) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+  flex_of(p, row).width = et::constant({2});
+  const std::uint32_t g = jt::grid(p, row, 0, 0, et::constant({0}), et::constant({0}));
+  S::GridContainerT& gc = grid_of(p, g);
+  gc.width = et::constant({5});
+  gc.height = et::constant({1});
+  track(gc.column_tracks, S::TrackSizing::Fixed, 3);
+  item(p, g).shrink = 1;
+  const std::uint32_t sq = p.path(row, rect(1, 1));
+  p.t().root = p.seq({p.frames(1)});
+  auto l = built(p);
+  ASSERT_TRUE(l);
+  expect_box(*l, g, {-1, -0.5, 2, 0.5});
+  expect_box(*l, sq, {2, -0.5, 3, 0.5});
+}
+
+}  // namespace
