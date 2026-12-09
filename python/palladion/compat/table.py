@@ -707,7 +707,7 @@ ROWS = (
         'classification-classes.txt:263'),
     Row('Restore', 'animations', 'transforms', 'general', 'tween', 'raise',
         'top', 'call', 'V3',
-        "`save_state` and `Restore` raise MANIM_IDIOM. Keep the values to come back to and animate `mob` back to them by the properties the scene changed (`mob.animate.move_to(p).scale(k).set_color(c)`), so `mob` stays on screen, as Manim's `Restore`, a transform of `mob` itself, keeps it. A copy holds `mob`'s state before the timeline, not a pose an animation reached: `saved = mob.copy()` where `save_state()` was serves only for a pose set before the timeline, and a pose reached by animation is kept as its values, written out. A morph back to a copy (`ReplacementTransform`) replaces `mob`, which is not what `Restore` does",
+        "`save_state` and `Restore` raise MANIM_IDIOM. Keep the values to come back to and animate `mob` back to them by the properties the scene changed (`mob.animate.move_to(p).scale_to_fit_width(w).set_color(c)`, with `p`, `w` and `c` the kept centre, width and colour), so `mob` stays on screen, as Manim's `Restore`, a transform of `mob` itself, keeps it. A copy holds `mob`'s state before the timeline, not a pose an animation reached: `saved = mob.copy()` where `save_state()` was serves only for a pose set before the timeline, and a pose reached by animation is kept as its values, written out. A morph back to a copy (`ReplacementTransform`) replaces `mob`, which is not what `Restore` does",
         'classification-classes.txt:264'),
     Row('CyclicReplace', 'animations', 'transforms', 'same', 'CyclicReplace', 'construct',
         'top', 'call', 'V5',
