@@ -235,6 +235,26 @@ def check_held(container, name: str, call: str, xs) -> None:
                     f"(`{_members.var(owner)}.animate...`)")
 
 
+def check_not_on_screen(container, call: str, x) -> None:
+    """Refuses a pose that joins an object (`is_one_object`) already on a scene: the
+    hand-over would adopt it under a new group, which the timeline counts as structure,
+    absent until the pose, so the object drawn from frame 0 would vanish until then (a
+    named limit, until V3's adoption carries a grouping owner's presence from its members).
+    A plain item on screen is adopted and stays drawn; a base `add` of the object adopts it
+    too. Refused before anything changes."""
+    for n in family_nodes([x], call):
+        top = n
+        while top.parent is not None:
+            top = top.parent
+        if top is not n and top.type_name == "Scene":
+            raise TypeError(
+                f"{call}: {_members.label(x)} is on the scene already, and a pose that joins it to "
+                f"{_members.label(container)} would hide it until the pose (its pieces go under a new group the "
+                f"timeline counts as absent until then): add it to the container before the timeline "
+                f"(`{_members.var(container)}.add(obj)`), or remove it from the scene first (`scene.remove(obj)`) and "
+                "let the pose bring it on")
+
+
 def no_item(call: str, container) -> TypeError:
     return TypeError(f"{call}: None is no item: the container's own members are given without one, "
                      f"`{_members.var(container)}.layout(width=...)`, and an item's with the item first")
@@ -439,6 +459,9 @@ def adopt(container, calls):
             for x in xs:  # the last membership call of the chain wins
                 known[id(x)] = (x, name != "remove")
             if name in _JOINING:
+                for x in xs:
+                    if is_one_object(x) and not any(x is h for h in items):
+                        check_not_on_screen(container, call, x)
                 new.extend(m for m in xs if not any(m is h for h in [*items, *new]))
         elif name == "reorder":
             _check_known(container, xs, known, call)

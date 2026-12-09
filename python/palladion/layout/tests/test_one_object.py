@@ -476,12 +476,24 @@ def test_f3_an_object_on_the_scene_beside_its_container_is_adopted_as_a_plain_it
     assert Package(s.to_wire()).children("t") == pieces(t)
 
 
-def test_f3_an_object_on_screen_joins_its_container_on_animate() -> None:
-    t, a = table(), rect(key="a")
-    row = Flex(a, key="row")
-    p, _ = emitted(row, t, timeline=TL.Sequential(TL.Wait(1), row.animate.add(t)))
-    assert p.children("row") == ["a", "t"] and p.children("") == ["row"]
-    assert p.poses()[0].sets == {"a": {"order": 0}, "t": {"in_flow": True, "order": 1}}
+def test_f3_an_object_on_screen_joined_on_animate_is_refused_until_v3s_adoption_keeps_it_drawn() -> None:
+    """A named limit: the hand-over would hide it until the pose (see the strict xfail
+    below), so the join is refused at the hand-over, before anything changes."""
+    for join in (lambda row, t: row.animate.add(t), lambda row, t: row.animate.insert(0, t),
+                 lambda row, t: row.animate.add_to_back(t)):
+        t, a = table(), rect(key="a")
+        row = Flex(a, key="row")
+        s = TL.Scene(fps=30)
+        s.add(row, t)
+        s.timeline = TL.Sequential(TL.Wait(1), join(row, t))
+        with pytest.raises(TypeError, match=r"Table 't' is on the scene already.*hide it until the pose.*"
+                                            r"`row.add\(obj\)`.*scene.remove\(obj\)"):
+            s.to_wire()
+        assert row.submobjects == [a] and _groups_of(t) == [] and [n.key for n in row.node.children] == ["a"]
+        assert [n.key for n in s.core.root.children] == ["row", *pieces(t)]
+        s.remove(t)  # the way through: off the scene, and the pose brings it on
+        p = Package(s.to_wire())
+        assert p.children("row") in (["a", "t"], ["t", "a"]) and p.children("") == ["row"]
 
 
 def test_f4_a_member_that_is_also_a_piece_of_an_object_is_refused() -> None:
@@ -573,7 +585,8 @@ def test_r1_a_plain_item_on_screen_joined_on_animate_stays_drawn() -> None:
 
 
 @pytest.mark.xfail(strict=True, reason="Ask (V3): AnimationBuilder._adopt counts the new grouping owner as "
-                                       "structure, so its subtree is absent until the pose")
+                                       "structure, so its subtree is absent until the pose; until then the join is "
+                                       "refused (relayout.check_not_on_screen)")
 def test_r1_an_object_on_screen_joined_on_animate_stays_drawn_as_a_plain_item_does() -> None:
     t, a = table(), rect(key="a")
     row = Flex(a, key="row")
