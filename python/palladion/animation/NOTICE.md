@@ -16,6 +16,10 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 | `fading.py` | `manim/animation/fading.py` | The fade is the node's opacity; the shift and scale are recorded on the kernel's view of the subject |
 | `rotation.py` | `manim/animation/rotation.py` | A turn of each node about the point, read when the animation starts |
 | `creation.py` | `manim/animation/creation.py` | A partial path is the path's visible range (the engine's trim), asked of each drawn member |
+| `growing.py` | `manim/animation/growing.py` | The shrunk start is recorded on the kernel's view and run backwards; `SpinInFromNothing`'s spiral path is each node's scale, turn and translation, written directly |
+| `transform.py` (`FadeToColor`, `ScaleInPlace`, `ShrinkToCenter`, `CyclicReplace`, `Swap`) | `manim/animation/transform.py` | The method is recorded on the kernel's view; `CyclicReplace`'s arc is each node's translation along it, from the centres read when it starts |
+| `rotation.py` (`Rotating`; `Rotate` out of the plane) | `manim/animation/rotation.py` | A turn about another axis than OUT is each node's rotation (a quaternion) and translation on the arc, written directly |
+| `add.py` | `manim/animation/animation.py` (`Add`) | An introduction at the leaf's start, and no clip |
 
 The frames equal the pinned release's (goldens `tests/parity/goldens/v5_*.json`, compared
 in evaluation of the built package by `tests/golden.py`).
