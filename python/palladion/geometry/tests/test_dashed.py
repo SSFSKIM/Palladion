@@ -57,3 +57,51 @@ def test_the_sdk_still_walks_a_dashed_shapes_tips() -> None:
     m = G.DashedVMobject(G.Arrow())
     m.set_color(RED)
     assert m.tip.get_fill_color() == RED and m.get_stroke_color() == RED
+
+
+def test_dash_reads_place_the_dashes_before_the_nodes_own_transform_as_the_engine_does() -> None:
+    from palladion.mobject import VMobject
+
+    corner = G.DashedVMobject(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)]),
+                              num_dashes=2)
+    corner.node.scale = (3.0, 1.0, 1.0)
+    assert corner.get_dash_pieces()[0][-1] == pytest.approx([1.5, 0.0, 0.0])
+
+
+def test_an_index_into_the_dashes_is_refused_from_a_placement_too() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
+        G.DashedLine().next_to((0, 0, 0), index_of_submobject_to_align=0)
+
+
+def test_a_dash_read_under_an_expression_translation_keeps_the_expression_behaviour() -> None:
+    import numpy as np
+
+    from palladion.ir.diagnostics import DiagnosticError
+
+    line = G.DashedLine().shift((X.time(), 0, 0))
+    np.sin(line.get_start())
+    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        bool(line.get_start()[0] > 0)
+
+
+def test_a_tips_end_is_read_without_the_dash_offset() -> None:
+    line = G.DashedLine().add_tip()
+    line.node.dash_offset = X.time()
+    assert line.get_end() == pytest.approx(line.tip.get_end())
+
+
+def test_a_dash_pattern_set_on_the_node_is_not_read_as_manims_dashes() -> None:
+    line = G.DashedLine()
+    line.node.dash = Dash(pattern=(1.0, 1.0))
+    with pytest.raises(ValueError, match="pattern"):
+        line.get_dash_pieces()
+
+
+def test_the_sources_other_members_are_kept_whole_and_keyed_and_its_z_index_drawn() -> None:
+    m = G.DashedVMobject(G.Rectangle(grid_xstep=1.0, key="r", z_index=4), num_dashes=2, key="d")
+    lines = [x for x in m.get_family()[1:] if x.node is not None]
+    assert [x.key for x in lines] == ["d.grid_x1", "d.grid_x2", "d.grid_x3"]
+    assert all(x.node.dash is None and len(x.get_all_points()) == 4 for x in lines)
+    assert m.z_index == 4

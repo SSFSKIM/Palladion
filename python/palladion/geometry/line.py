@@ -138,29 +138,33 @@ class DashedLine(_Dashed, Line):
     def _calculate_num_dashes(self) -> int:
         return max(2, int(np.ceil((self.get_length() / self.dash_length) * self.dashed_ratio)))
 
-    def _first_and_last(self) -> tuple[np.ndarray | None, object]:
-        """Manim's first and last submobject: its first dash, and its last tip or dash."""
-        pieces = self.get_dash_pieces() if self.node.dash is not None else []
-        first = pieces[0] if pieces else None
-        last = self.submobjects[-1] if self.submobjects else (pieces[-1] if pieces else None)
-        return first, last
+    def _first(self):
+        """Manim's first submobject: its first dash (None with no dashes)."""
+        pieces = self.get_dash_pieces()
+        return pieces[0] if pieces else None
+
+    def _last(self):
+        """Manim's last submobject: its last tip, else its last dash."""
+        if self._submobjects:
+            return self._submobjects[-1]
+        pieces = self.get_dash_pieces()
+        return pieces[-1] if pieces else None
 
     def get_start(self):
-        first, _ = self._first_and_last()
+        first = self._first()
         return super().get_start() if first is None else first[0]
 
     def get_end(self):
-        _, last = self._first_and_last()
+        last = self._last()
         if last is None:
             return super().get_end()
         return last.get_end() if isinstance(last, Mobject) else last[-1]
 
     def get_first_handle(self) -> np.ndarray:
-        first, _ = self._first_and_last()
-        return first[1]
+        return self._first()[1]
 
     def get_last_handle(self) -> np.ndarray:
-        _, last = self._first_and_last()
+        last = self._last()
         return last.points[2] if isinstance(last, Mobject) else last[2]
 
 
