@@ -65,6 +65,14 @@ const PropertyInfo* property_info(schema::PropertyId id) {
 
 std::span<const PropertyInfo> properties() { return kRows; }
 
+namespace {
+// Separate calls, so that the two are never fused into a sincos (expr_ops.cpp's lsin, lcos).
+[[gnu::noinline]] double turn_sin(double x) { return std::sin(x); }
+[[gnu::noinline]] double turn_cos(double x) { return std::cos(x); }
+}  // namespace
+
+Turn turn_of(double angle) { return {turn_cos(angle), turn_sin(angle)}; }
+
 std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
   const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
   if (!(length > 0) || !std::isfinite(length)) return {0, 0, 0, 1};

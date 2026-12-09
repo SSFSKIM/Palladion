@@ -83,6 +83,14 @@ requirements and never relaxes a plan.
   `tools/on l4 '<command line>'` (`tools/on` takes a host or any ssh alias). It syncs this
   worktree to `~/c1/<worktree>/` there and runs the line inside `tools/env`. The same
   works for `tools/on mini` (the Metal Mac).
+  - `palladion-cpu` (32 cores) is shared by every session's builds, so three rules hold there.
+    A build passes ninja a load limit, `cmake --build --preset <p> -- -l 32`: without it a dozen
+    builds at once each take ten times as long. One build or test run per checkout at a time:
+    ninja does not lock a build directory, and a remote run outlives a local command that timed
+    out or was stopped, so look for processes under your checkout first and wait for them or
+    stop them by pid. Never stop processes or delete files by a pattern that does not name your
+    own checkout or directory: `pkill -f` on a command name, or `rm -rf /dev/shm/tmp*`, reaches
+    every session's.
 
 ## Gate
 
@@ -196,6 +204,38 @@ requirements and never relaxes a plan.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the
    lock file is unlinked on exit and the next two writers lock different files):
    `lockf -k -t 300 "$(git rev-parse --path-format=absolute --git-common-dir)/palladion-land.lock" <command>`.
+
+## The L4 pauses itself
+
+Armed 2026-12-09. This section stands until the hold's branch lands `tools/l4`, whose verbs
+replace the raw commands below.
+
+- The L4 pauses itself after 20 minutes in which nothing of ours used it. The first
+  `ssh palladion-l4` after that resumes it: the command waits about a minute and then runs. A login
+  refused while the machine is going down shows a "palladion-l4 is pausing" line or a bare
+  connection close. Rerun it a minute later.
+- Before a gate run with jobs there, make the first contact a plain `ssh palladion-l4 true` and let
+  it return. The gate does not yet bring the machine up itself, so a run whose first sync meets a
+  paused machine can fail on its own time limit. Once a run is going it counts as use.
+- Before a `premerge`, the lander keeps it up with a hold sized to the run's deadline:
+  `ssh palladion-l4 'python3 /opt/palladion-l4/l4agent.py hold add --until $(( $(date +%s) + 4*3600 )) --reason "premerge <branch>" --by lander'`.
+  This prints the hold's id. After the merge, release it with
+  `ssh palladion-l4 python3 /opt/palladion-l4/l4agent.py hold release <id>`. A hold nobody releases
+  ends at its `--until`, at most 12 hours ahead. On a paused machine the same command resumes it
+  first.
+- What counts as use: an open ssh session and anything running inside it, the measurement lock
+  while it is held, a hold, GPU utilisation, and detached work under `~/c1`, under a gate run's
+  directory, or on the GPU. Anything else that is detached (a tmux or screen server, `nohup sleep`,
+  a process run as root) counts only while it uses CPU. When it sits idle, the machine pauses under
+  it and the process is gone.
+- A pause is a reboot. After a resume, `/run` is empty and `/tmp` probably is too. palladiond and
+  the compiler-cache server start cold; the cache itself is kept. The machine may come back on
+  other hardware and at a new address; the alias follows on this Mac. Its ssh host keys are kept
+  across a resume (the key files were untouched by the armed resume of 2026-12-09), so a host-key
+  error for `palladion-l4` means something is wrong. Never override it (no `ssh-keygen -R`, no
+  `StrictHostKeyChecking=no`); stop and report it.
+- Timings across a pause are not comparable. Compare a before-and-after pair only when both halves
+  carry the same `cat /proc/sys/kernel/random/boot_id`.
 
 ## Public repository
 
