@@ -62,7 +62,7 @@ def test_the_target_family_takes_the_slot_in_its_own_order(pld_ir, tmp_path) -> 
     assert drawn(31) == ["under", "b0", "b1", "b2", "over"]
 
 
-def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused() -> None:
+def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused(pld_ir, tmp_path) -> None:
     """Manim's repeat starts at opacity 0 in fill and stroke alike; the morph node's one
     opacity can take both there only where they keep one ratio between the two ends."""
     from palladion import Circle, ReplacementTransform, Square, VGroup
@@ -75,9 +75,12 @@ def test_a_faded_copy_whose_fill_and_stroke_keep_no_one_ratio_is_refused() -> No
     with pytest.raises(NotImplementedError, match=r"keep no one ratio \(fill 0\.5 to 1\.0, stroke 1\.0 to 1\.0\)"):
         scene.to_wire()
     a = VGroup(Square(fill_opacity=0.5).set_stroke(opacity=0.5))  # in one ratio with the circles' 1 and 1: builds
+    scene = Scene(fps=30)
     scene.add(a)
-    scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0))))
-    scene.to_wire()
+    scene.timeline = Sequential(ReplacementTransform(a, VGroup(Circle(fill_opacity=1.0), Circle(fill_opacity=1.0)),
+                                                     key="m"))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    assert ev.visible("m.morph.1", 15)
 
 
 def test_a_faded_copys_paint_changed_before_the_morph_is_refused() -> None:

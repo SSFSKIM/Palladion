@@ -202,7 +202,7 @@ def _expression_path(scene):
     return VMobject(expression_points=True).set_points_as_corners([point([r, 0, 0]), UP, RIGHT])
 
 
-def test_a_member_with_no_shape_key_is_refused_unless_key_map_pairs_it() -> None:
+def test_a_member_with_no_shape_key_is_refused_unless_key_map_pairs_it(pld_ir, tmp_path) -> None:
     """AD8: a shape whose base points are expressions has no key and pairs only by
     `key_map`, which names it by its handle; unpaired, it is refused."""
     from palladion import Square, TransformMatchingShapes, Triangle, VGroup
@@ -217,10 +217,11 @@ def test_a_member_with_no_shape_key_is_refused_unless_key_map_pairs_it() -> None
     scene = Scene(fps=30)
     square, triangle = Square(), Triangle()
     a, b = VGroup(square, triangle), VGroup(Square(2.0), _expression_path(scene))
-    t = TransformMatchingShapes(a, b, key_map={triangle: b[1]})
+    t = TransformMatchingShapes(a, b, key_map={triangle: b[1]}, key="t")
     scene.add(a)
-    scene.timeline = Sequential(t)
-    scene.to_wire()
+    scene.timeline = Sequential(Wait(1 / 30), t, Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    assert ev.visible("t.part.0.target.0", 15) and not ev.visible("t.part.0.target.0", 31)
     morphed, inner = t._ready()
     assert morphed and [type(x).__name__ for x in inner] == ["FadeTransformPieces"]
     assert [m for g in inner[0].mobject.submobjects for m in g.submobjects] == [triangle]

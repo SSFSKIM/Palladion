@@ -89,13 +89,17 @@ def test_the_play_puts_the_source_and_then_the_target_on_top(pld_ir, tmp_path) -
     assert _drawn(ev, 16) == ["over", "b"]
 
 
-def test_an_arc_or_pieces_that_do_not_zip_are_refused_and_their_neighbours_build() -> None:
+def test_an_arc_or_pieces_that_do_not_zip_are_refused_and_their_neighbours_build(pld_ir, tmp_path) -> None:
     from palladion import Circle, FadeTransform, FadeTransformPieces, Square, VGroup
     from palladion.timeline import Scene, Sequential
 
     with pytest.raises(NotImplementedError, match="path_arc moves the points of a stretch along arcs"):
         FadeTransform(Square(), Circle(), path_arc=1.0)
-    FadeTransform(Square(), Circle(), path_arc=0.0)  # a straight path: Manim's default
+    a = Square()
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(FadeTransform(a, Circle(), path_arc=0.0, key="f"))  # straight: Manim's default
+    assert golden.Evaluated(pld_ir, scene, tmp_path, name="straight").visible("f.target.0", 15)
     a, b = VGroup(VGroup(Square(), Square()), Square()), VGroup(Circle(), Circle())
     scene = Scene(fps=30)
     scene.add(a)
@@ -103,12 +107,13 @@ def test_an_arc_or_pieces_that_do_not_zip_are_refused_and_their_neighbours_build
     with pytest.raises(ValueError, match="Manim zips strictly"):
         scene.to_wire()
     a = VGroup(Square(), Square())
+    scene = Scene(fps=30)
     scene.add(a)
-    scene.timeline = Sequential(FadeTransformPieces(a, b))  # pieces of one shape zip
-    scene.to_wire()
+    scene.timeline = Sequential(FadeTransformPieces(a, b, key="f"))  # pieces of one shape zip
+    assert golden.Evaluated(pld_ir, scene, tmp_path, name="zip").visible("f.target.1", 15)
 
 
-def test_a_member_with_points_and_members_under_a_lag_is_refused_and_without_one_builds() -> None:
+def test_a_member_with_points_and_members_under_a_lag_is_refused_and_without_one_builds(pld_ir, tmp_path) -> None:
     from palladion import Arrow, Circle, FadeTransform, Line
     from palladion.timeline import Scene, Sequential
 
@@ -116,20 +121,20 @@ def test_a_member_with_points_and_members_under_a_lag_is_refused_and_without_one
         a = Arrow()  # a line with its tip as a member
         scene = Scene(fps=30)
         scene.add(a)
-        scene.timeline = Sequential(FadeTransform(a, Circle(), lag_ratio=lag))
+        scene.timeline = Sequential(FadeTransform(a, Circle(), lag_ratio=lag, key="f"))
         if refused:
             with pytest.raises(NotImplementedError, match="has points of its own and members with points"):
                 scene.to_wire()
         else:
-            scene.to_wire()
+            assert golden.Evaluated(pld_ir, scene, tmp_path, name="unlagged").visible("f.target.0", 15)
     scene = Scene(fps=30)
     a = Line()
     scene.add(a)
-    scene.timeline = Sequential(FadeTransform(a, Circle(), lag_ratio=0.3))
-    scene.to_wire()
+    scene.timeline = Sequential(FadeTransform(a, Circle(), lag_ratio=0.3, key="f"))
+    assert golden.Evaluated(pld_ir, scene, tmp_path, name="line").visible("f.target.0", 15)
 
 
-def test_a_target_moved_before_the_fade_is_refused_and_one_moved_back_builds() -> None:
+def test_a_target_moved_before_the_fade_is_refused_and_one_moved_back_builds(pld_ir, tmp_path) -> None:
     """The play fades in a copy of the target as authored (Manim copies it as it stands)."""
     from palladion import RIGHT, Circle, FadeTransform, Square
     from palladion.timeline import Scene, Sequential
@@ -143,5 +148,5 @@ def test_a_target_moved_before_the_fade_is_refused_and_one_moved_back_builds() -
     a, b = Square(), Circle()
     scene = Scene(fps=30)
     scene.add(a, b)
-    scene.timeline = Sequential(b.animate.shift(RIGHT), b.animate.shift(-RIGHT), FadeTransform(a, b))
-    scene.to_wire()
+    scene.timeline = Sequential(b.animate.shift(RIGHT), b.animate.shift(-RIGHT), FadeTransform(a, b, key="f"))
+    assert golden.Evaluated(pld_ir, scene, tmp_path).visible("f.target.0", 75)
