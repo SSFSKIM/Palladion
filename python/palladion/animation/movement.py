@@ -22,9 +22,10 @@ runs.
   the path's world transform is the one it was built under, so it is read as built:
   Manim's length table of its points, and the walk takes the side Manim takes at every
   proportion, a boundary between subpaths apart included. A path under a placed owner
-  that nothing moves is covered. Where nothing moves the path during the move this is
-  decided on the transforms captured at the move's start; else at each instant, so a
-  path the timeline moves away and back is read as built again.
+  that nothing moves is covered; a layout container's item is not (the layout places it
+  at build), and takes the captured or live reading. Where nothing moves the path
+  during the move this is decided on the transforms captured at the move's start; else
+  at each instant, so a path the timeline moves away and back is read as built again.
 - **Captured.** Where nothing moves the path during the move but it stands elsewhere
   (something earlier on the timeline moved it), it is read through its node's world
   transform captured at the move's start, with the length table of its own points under
@@ -101,6 +102,7 @@ class MoveAlongPath(Animation):
         ancestor's, may change while the move runs (`compiler.may_change_during`), which
         decides between reading the path where it stands at the move's start and reading
         it at each instant; and the path as built, taken while no clip is on it."""
+        _local_curves(self.path, type(self).__name__)
         self._path_moves = bool(compiler.may_change_during(self.path.node, self))
         self._as_built = _as_built(self.path)
 
@@ -138,17 +140,10 @@ def _path_point(path, name: str, moves: bool, as_built):
     that is the scene's child."""
     from palladion.mobject.membership import _is_root
 
+    curves = _local_curves(path, name)
     top = path.node
     while top is not None and top.parent is not None:
         top = top.parent
-    local = getattr(path, "_local_points", None)
-    if local is None:
-        raise NotImplementedError(f"{name} along {path!r}: its geometry is the build's (not points Python holds), so "
-                                  "its curves and their lengths are not known here; move along a path")
-    curves = np.asarray(local(False), dtype=float)
-    if not len(curves):  # Manim's point_from_proportion refuses it (its handle's points are not read here: an
-        # earlier animation may have written clips on its node)
-        raise Exception("Cannot call Mobject.point_from_proportion for a Mobject with no points")
     if not _is_root(top):
         curves, off = path._scene_curves()
         return _built(np.asarray(curves, dtype=float), off)
@@ -172,13 +167,35 @@ def _path_point(path, name: str, moves: bool, as_built):
     return at
 
 
+def _local_curves(path, name: str) -> np.ndarray:
+    """The path's control points in its node's own coordinates, where it is a path whose
+    points Python holds; else the move is refused, planned or not. Its handle's points are
+    not read here: an earlier animation may have written clips on its node."""
+    local = getattr(path, "_local_points", None)
+    if local is None:
+        raise NotImplementedError(f"{name} along {path!r}: its geometry is the build's (not points Python holds), so "
+                                  "its curves and their lengths are not known here; move along a path")
+    curves = np.asarray(local(False), dtype=float)
+    if not len(curves):  # Manim's point_from_proportion refuses it
+        raise Exception("Cannot call Mobject.point_from_proportion for a Mobject with no points")
+    return curves
+
+
 def _as_built(path):
     """The path on the scene as built, before the compile writes clips: its points in the
     scene (what the handle holds: Manim's points) and each node from the path's up to
-    the scene with its base transform; None off the scene, or where a translation or a
-    transform is an expression."""
-    from palladion.mobject.membership import _is_root
+    the scene with its base transform. None where there is no such read, and the path is
+    read through its world transform alone: off the scene, where a translation or a
+    transform is an expression, or where a layout container places it at build (its slot
+    is not a node's property, and the handle cannot read where it is)."""
+    from palladion.mobject.membership import _is_root, owner_of
+    from palladion.mobject.owner import LayoutOwner
 
+    h = path
+    while (o := owner_of(h)) is not None:
+        if isinstance(o, LayoutOwner):
+            return None
+        h = o
     chain, n = [], path.node
     while n is not None and not _is_root(n):
         base = _base_values(n)

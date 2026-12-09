@@ -74,3 +74,49 @@ def test_the_path_is_read_at_each_instant_only_where_it_may_move_during_the_move
     if answer is not None:
         move._plan(golden.Planner(answer))
     assert [_live(c) for c in move.changes()] == [answer is not False]
+
+
+@pytest.mark.parametrize("planned", [False, True], ids=["unplanned", "planned"])
+def test_a_move_along_a_path_whose_points_are_the_builds_is_refused_planned_or_not(planned) -> None:
+    dot, text = palladion.Dot(), palladion.Text("a")
+    scene = Scene(fps=30)
+    scene.add(dot, text)
+    move = palladion.MoveAlongPath(dot, text)
+    with pytest.raises(NotImplementedError, match="its geometry is the build's"):
+        if planned:
+            move._plan(golden.Planner(False))
+        move.changes()
+
+
+def test_a_layout_items_path_is_read_where_the_layout_placed_it_captured_at_the_moves_start(pld_ir, tmp_path) -> None:
+    """A layout container's item has no as-built reading (its slot is placed at build):
+    the move reads its world transform as the evaluator gives it, captured at the move's
+    start, and walks Manim's table of its points under it."""
+    import numpy as np
+
+    from palladion.layout import Flex
+    from palladion.rate import smooth
+    from palladion.timeline import Wait
+    from palladion.timeline.composition import _live
+
+    from .._proportion import curve_lengths, point_at
+
+    dot, path = _dot_and_path()
+    dot.node.key, path.node.key = "dot", "path"
+    row = Flex(palladion.Square(side_length=0.5), path, gap=0.3, key="row").shift((0.4, -0.7, 0.0))
+    scene = Scene(fps=30)
+    scene.add(dot, row)
+    move = palladion.MoveAlongPath(dot, path)
+    move._plan(golden.Planner(False))
+    assert move._as_built is None and [_live(c) for c in move.changes()] == [False]
+    start, centre = np.array([float(c) for c in dot.node.translation]), np.asarray(dot.get_center(), dtype=float)
+    scene.timeline = Sequential(Wait(1 / 30), move, Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    w = golden._hex(ev.node("path", 1)["world"]).reshape(4, 4).T  # column-major
+    assert np.any(w[:3, 3] != 0)  # the layout placed it
+    curves = path._local_points(False) @ w[:3, :3].T + w[:3, 3]
+    lengths = curve_lengths(curves)
+    for k in range(31):
+        expected = start + np.asarray(point_at(curves, smooth(k / 30), lengths), dtype=float) - centre
+        np.testing.assert_allclose(ev.prop("dot", "translation", 1 + k), expected, rtol=0, atol=golden.TOL,
+                                   err_msg=f"frame {k}")
