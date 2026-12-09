@@ -27264,6 +27264,3801 @@
    ]
   },
   {
+   "name": "a member reads where its groups put it",
+   "points": {
+    "b": {
+     "f64le": "PlkShHXqD0A5kh6Ab9buvwAAAAAAAAAAtvmH0PaCA0AmOR3SaA4EQAAAAAAAAAAAYpRp0mGkH0AI28uhdTr5vwAAAAAAAAAAroI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    "p": {
+     "f64le": "xd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAAGgjI9uqAUAa2Q/kQH/tvwAAAAAAAAAAoOCaU6jKB0B+oj9xzCHhvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAjl3lI9AWDUCBco7b7FXjPwAAAAAAAAAA3mG4wypDDEBxKMbaGLj1PwAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAASjD2LV6kBEDijsqRUS4BQAAAAAAAAAAAxvTB8G2y+z/ykbJ/BXoBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAJsBVDXP04D8earNCLef2PwAAAAAAAAAAOLnxPZzCxj9oVGNUz4XkPwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAATKROSUlZ1z/YzAqwuSDhvwAAAAAAAAAA2IerN27s7D9GbnWDt37tvwAAAAAAAAAAxd5X5RsW9z/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      20,
+      3
+     ]
+    }
+   },
+   "results": [
+    {
+     "f64le": "XCB7SKyF/D9SRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "IJKpvz5PD0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "8JhSw+Y8DEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr9SRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PlkShHXqDUBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "XCB7SKyF/D8ClZptucUBQAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "XCB7SKyF/D/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PlkShHXqDUAClZptucUBQAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PlkShHXqDUBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "XCB7SKyF/D/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "XCB7SKyF/D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "UkSKXzA63T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ApWabbnFAUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "XCB7SKyF/D9SRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "XCB7SKyF/D9SRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "IJKpvz5PD0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "kkr/JobS/T/c+AAEt3LhPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "LmaLY4VvC0DSi+KjneIAQAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "xd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAAGgjI9uqAUAa2Q/kQH/tvwAAAAAAAAAAoOCaU6jKB0B+oj9xzCHhvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAjl3lI9AWDUCBco7b7FXjPwAAAAAAAAAA3mG4wypDDEBxKMbaGLj1PwAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAASjD2LV6kBEDijsqRUS4BQAAAAAAAAAAAxvTB8G2y+z/ykbJ/BXoBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAJsBVDXP04D8earNCLef2PwAAAAAAAAAAOLnxPZzCxj9oVGNUz4XkPwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAATKROSUlZ1z/YzAqwuSDhvwAAAAAAAAAA2IerN27s7D9GbnWDt37tvwAAAAAAAAAAxd5X5RsW9z/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      20,
+      3
+     ]
+    },
+    {
+     "f64le": "xd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAxd5X5RsW9z/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      10,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAANEA=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "IJKpvz5PD0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "8JhSw+Y8DEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ApWabbnFAUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr8=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "II5zuZNMxr+qrYBy7wrDvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FECmiBS/YHTKPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "h5claubiFUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "VZOB0dFVEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "PlkShHXqD0CmiBS/YHTKPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkCmiBS/YHTKPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FEBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FEA5kh6Ab9buvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PlkShHXqD0A5kh6Ab9buvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkCmiBS/YHTKPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FEA5kh6Ab9buvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "pogUv2B0yj8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "PlkShHXqD0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "RmvU708I9j8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FECmiBS/YHTKPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "ptchyYj+FECmiBS/YHTKPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "h5claubiFUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "IlA8s7vYFEBuuTMydH/VPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PlkShHXqD0A5kh6Ab9buvwAAAAAAAAAAtvmH0PaCA0AmOR3SaA4EQAAAAAAAAAAAYpRp0mGkH0AI28uhdTr5vwAAAAAAAAAAroI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    {
+     "f64le": "PlkShHXqD0A5kh6Ab9buvwAAAAAAAAAAroI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      2,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAEEA=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "h5claubiFUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "VZOB0dFVEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "RmvU708I9j8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "PlkShHXqD0A=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "PlkShHXqD0A5kh6Ab9buvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "apgaOGMrIEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "VZOB0dFVEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr9SRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUAClZptucUBQAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUDbB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkAClZptucUBQAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr/bB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUDbB3CrWu70vwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "UkSKXzA63T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ApWabbnFAUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "PeZuMnJVCUBSRIpfMDrdPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "apgaOGMrIEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "cySpdvZfA0CByS8y4lTgPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "roI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "xd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAAGgjI9uqAUAa2Q/kQH/tvwAAAAAAAAAAoOCaU6jKB0B+oj9xzCHhvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAjl3lI9AWDUCBco7b7FXjPwAAAAAAAAAA3mG4wypDDEBxKMbaGLj1PwAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAASjD2LV6kBEDijsqRUS4BQAAAAAAAAAAAxvTB8G2y+z/ykbJ/BXoBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAJsBVDXP04D8earNCLef2PwAAAAAAAAAAOLnxPZzCxj9oVGNUz4XkPwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAATKROSUlZ1z/YzAqwuSDhvwAAAAAAAAAA2IerN27s7D9GbnWDt37tvwAAAAAAAAAAxd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAPlkShHXqD0A5kh6Ab9buvwAAAAAAAAAAtvmH0PaCA0AmOR3SaA4EQAAAAAAAAAAAYpRp0mGkH0AI28uhdTr5vwAAAAAAAAAAroI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      24,
+      3
+     ]
+    },
+    {
+     "f64le": "xd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAAPlkShHXqDUCGr735XxHDvwAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAALmaLY4VvC0DSi+KjneIAQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAABIvCz847D8ClZptucUBQAAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAII5zuZNMxr+qrYBy7wrDvwAAAAAAAAAAxd5X5RsW9z/bB3CrWu70vwAAAAAAAAAAPlkShHXqD0A5kh6Ab9buvwAAAAAAAAAAroI60NYHGkBGa9TvTwj2PwAAAAAAAAAA",
+     "shape": [
+      12,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "apgaOGMrIEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "VZOB0dFVEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ApWabbnFAUA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "II5zuZNMxr8=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "II5zuZNMxr+qrYBy7wrDvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "new",
+     "p",
+     "VMobject"
+    ],
+    [
+     "do",
+     "p",
+     "set_points_as_corners",
+     [
+      [
+       [
+        0.0,
+        0.0,
+        0.0
+       ],
+       [
+        1.5,
+        -0.2,
+        0.0
+       ],
+       [
+        2.1,
+        1.0,
+        0.0
+       ],
+       [
+        0.9,
+        1.9,
+        0.0
+       ],
+       [
+        -0.4,
+        1.1,
+        0.0
+       ],
+       [
+        0.0,
+        0.0,
+        0.0
+       ]
+      ]
+     ]
+    ],
+    [
+     "new",
+     "b",
+     "VMobject"
+    ],
+    [
+     "do",
+     "b",
+     "start_new_path",
+     [
+      [
+       0.0,
+       0.0,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "do",
+     "b",
+     "add_cubic_bezier_curve_to",
+     [
+      [
+       0.4,
+       2.2,
+       0.0
+      ],
+      [
+       1.7,
+       -1.6,
+       0.0
+      ],
+      [
+       2.0,
+       0.3,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "new",
+     "vg",
+     "VGroup",
+     "$p",
+     "$b"
+    ],
+    [
+     "new",
+     "outer",
+     "VGroup",
+     "$vg"
+    ],
+    [
+     "do",
+     "vg",
+     "shift",
+     [
+      [
+       1.0,
+       -0.5,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "do",
+     "vg",
+     "rotate",
+     [
+      0.6
+     ]
+    ],
+    [
+     "do",
+     "outer",
+     "scale",
+     [
+      1.7
+     ]
+    ],
+    [
+     "do",
+     "b",
+     "next_to",
+     [
+      "$p",
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "do",
+     "p",
+     "shift",
+     [
+      [
+       0.0,
+       0.25,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_center"
+    ],
+    [
+     "get",
+     "p",
+     "width"
+    ],
+    [
+     "get",
+     "p",
+     "height"
+    ],
+    [
+     "get",
+     "p",
+     "depth"
+    ],
+    [
+     "get",
+     "p",
+     "get_left"
+    ],
+    [
+     "get",
+     "p",
+     "get_right"
+    ],
+    [
+     "get",
+     "p",
+     "get_top"
+    ],
+    [
+     "get",
+     "p",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "p",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_x"
+    ],
+    [
+     "get",
+     "p",
+     "get_y"
+    ],
+    [
+     "get",
+     "p",
+     "get_z"
+    ],
+    [
+     "get",
+     "p",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "p",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "p",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "p",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "p",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "p",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "p",
+     "has_points"
+    ],
+    [
+     "get",
+     "p",
+     "get_width"
+    ],
+    [
+     "get",
+     "p",
+     "get_height"
+    ],
+    [
+     "get",
+     "p",
+     "get_depth"
+    ],
+    [
+     "get",
+     "p",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "p",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "p",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "p",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_center"
+    ],
+    [
+     "get",
+     "b",
+     "width"
+    ],
+    [
+     "get",
+     "b",
+     "height"
+    ],
+    [
+     "get",
+     "b",
+     "depth"
+    ],
+    [
+     "get",
+     "b",
+     "get_left"
+    ],
+    [
+     "get",
+     "b",
+     "get_right"
+    ],
+    [
+     "get",
+     "b",
+     "get_top"
+    ],
+    [
+     "get",
+     "b",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "b",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_x"
+    ],
+    [
+     "get",
+     "b",
+     "get_y"
+    ],
+    [
+     "get",
+     "b",
+     "get_z"
+    ],
+    [
+     "get",
+     "b",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "b",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "b",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "b",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "b",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "b",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "b",
+     "has_points"
+    ],
+    [
+     "get",
+     "b",
+     "get_width"
+    ],
+    [
+     "get",
+     "b",
+     "get_height"
+    ],
+    [
+     "get",
+     "b",
+     "get_depth"
+    ],
+    [
+     "get",
+     "b",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "b",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "b",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "b",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_center"
+    ],
+    [
+     "get",
+     "vg",
+     "width"
+    ],
+    [
+     "get",
+     "vg",
+     "height"
+    ],
+    [
+     "get",
+     "vg",
+     "depth"
+    ],
+    [
+     "get",
+     "vg",
+     "get_left"
+    ],
+    [
+     "get",
+     "vg",
+     "get_right"
+    ],
+    [
+     "get",
+     "vg",
+     "get_top"
+    ],
+    [
+     "get",
+     "vg",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "vg",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_x"
+    ],
+    [
+     "get",
+     "vg",
+     "get_y"
+    ],
+    [
+     "get",
+     "vg",
+     "get_z"
+    ],
+    [
+     "get",
+     "vg",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "vg",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "vg",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "vg",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "vg",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "vg",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "vg",
+     "has_points"
+    ],
+    [
+     "get",
+     "vg",
+     "get_width"
+    ],
+    [
+     "get",
+     "vg",
+     "get_height"
+    ],
+    [
+     "get",
+     "vg",
+     "get_depth"
+    ],
+    [
+     "get",
+     "vg",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "vg",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "vg",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "vg",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "VDict: members by key",
+   "points": {
+    "b": {
+     "f64le": "mqqkAbl4BEA2MzMzMzPDvwAAAAAAAAAAzt3XNOyrB0BnZmZmZmYAQAAAAAAAAAAAGiKfTSkJEUABAAAAAAD8vwAAAAAAAAAATlXSgFw8EkAyMzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    "p": {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAMvwQDMDVCsCOWj64gZvuvwAAAAAAAAAA9uF+IyPbBsCWm58LzOrrvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAJiqaBE9LAsDRJR3D6zbWvwAAAAAAAAAAlIxHzhe2AcBith3fVBm4PwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA9NZjfA7lBMAwXtiHRIXmPwAAAAAAAAAA6b7SYDypCMDeu1r2vejrPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAAHKhi2dkbD8C+kF/UMQzlPwAAAAAAAAAArtTBtiTlEMDgD8SHWJjRPwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAAm7z80/dKEcDTvGKpRs3avwAAAAAAAAAA6SMnJ5NZEMD4O8dcbVnnvwAAAAAAAAAAbhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      20,
+      3
+     ]
+    },
+    "pa": {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAMvwQDMDVCsCOWj64gZvuvwAAAAAAAAAA9uF+IyPbBsCWm58LzOrrvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAJiqaBE9LAsDRJR3D6zbWvwAAAAAAAAAAlIxHzhe2AcBith3fVBm4PwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA9NZjfA7lBMAwXtiHRIXmPwAAAAAAAAAA6b7SYDypCMDeu1r2vejrPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAAHKhi2dkbD8C+kF/UMQzlPwAAAAAAAAAArtTBtiTlEMDgD8SHWJjRPwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAAm7z80/dKEcDTvGKpRs3avwAAAAAAAAAA6SMnJ5NZEMD4O8dcbVnnvwAAAAAAAAAAbhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      20,
+      3
+     ]
+    },
+    "w": {
+     "f64le": "AN7pL8FB/r82MzMzMzPDvwAAAAAAAAAAJCd8VArU+L8hIiIiIiLWPwAAAAAAAAAASnAOeVNm87/w7u7u7u7qPwAAAAAAAAAAALzTX4KD7L/MzMzMzMzkPwAAAAAAAAAAALzTX4KD7L/MzMzMzMzkPwAAAAAAAAAAcJeKzV064r9TVVVVVVXdPwAAAAAAAAAAAHinvwQH0b/z7u7u7u7avwAAAAAAAAAAACBiAe3juz/PzMzMzMzcvwAAAAAAAAAAACBiAe3juz/PzMzMzMzcvwAAAAAAAAAAAIhYQPv43j+rqqqqqqrevwAAAAAAAAAAkGh1MqLF7T/b3d3d3d3VPwAAAAAAAAAANFVJA3Lx9D/LzMzMzMzcPwAAAAAAAAAANFVJA3Lx9D/LzMzMzMzcPwAAAAAAAAAAIPZX7RIA+z/e3d3d3d3hPwAAAAAAAAAAqKVQeML4/z94d3d3d3envwAAAAAAAAAAmqqkAbl4AkDOzMzMzMzkvwAAAAAAAAAA",
+     "shape": [
+      16,
+      3
+     ]
+    }
+   },
+   "results": [
+    {
+     "f64le": "AAAAAAAAAEA=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    false,
+    {
+     "f64le": "NDMzMzMz4z80MzMzMzPTvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDwAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TlXSgFw8IkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "aGZmZmZmDkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TlXSgFw8EkAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDzEjG6yG6bwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDzEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TlXSgFw8EkDEjG6yG6bwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TlXSgFw8EkAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDzEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDw=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "xIxushum8D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDwAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAwDwAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TlXSgFw8IkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "s8qWLrFr879Teo+c+3yYPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TlXSgFw8EkAyMzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAMvwQDMDVCsCOWj64gZvuvwAAAAAAAAAA9uF+IyPbBsCWm58LzOrrvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAJiqaBE9LAsDRJR3D6zbWvwAAAAAAAAAAlIxHzhe2AcBith3fVBm4PwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA9NZjfA7lBMAwXtiHRIXmPwAAAAAAAAAA6b7SYDypCMDeu1r2vejrPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAAHKhi2dkbD8C+kF/UMQzlPwAAAAAAAAAArtTBtiTlEMDgD8SHWJjRPwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAAm7z80/dKEcDTvGKpRs3avwAAAAAAAAAA6SMnJ5NZEMD4O8dcbVnnvwAAAAAAAAAAbhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAAN7pL8FB/r82MzMzMzPDvwAAAAAAAAAAJCd8VArU+L8hIiIiIiLWPwAAAAAAAAAASnAOeVNm87/w7u7u7u7qPwAAAAAAAAAAALzTX4KD7L/MzMzMzMzkPwAAAAAAAAAAALzTX4KD7L/MzMzMzMzkPwAAAAAAAAAAcJeKzV064r9TVVVVVVXdPwAAAAAAAAAAAHinvwQH0b/z7u7u7u7avwAAAAAAAAAAACBiAe3juz/PzMzMzMzcvwAAAAAAAAAAACBiAe3juz/PzMzMzMzcvwAAAAAAAAAAAIhYQPv43j+rqqqqqqrevwAAAAAAAAAAkGh1MqLF7T/b3d3d3d3VPwAAAAAAAAAANFVJA3Lx9D/LzMzMzMzcPwAAAAAAAAAANFVJA3Lx9D/LzMzMzMzcPwAAAAAAAAAAIPZX7RIA+z/e3d3d3d3hPwAAAAAAAAAAqKVQeML4/z94d3d3d3envwAAAAAAAAAAmqqkAbl4AkDOzMzMzMzkvwAAAAAAAAAAmqqkAbl4BEA2MzMzMzPDvwAAAAAAAAAAzt3XNOyrB0BnZmZmZmYAQAAAAAAAAAAAGiKfTSkJEUABAAAAAAD8vwAAAAAAAAAATlXSgFw8EkAyMzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      40,
+      3
+     ]
+    },
+    {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAAbhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAAN7pL8FB/r82MzMzMzPDvwAAAAAAAAAAALzTX4KD7L/MzMzMzMzkPwAAAAAAAAAAALzTX4KD7L/MzMzMzMzkPwAAAAAAAAAAACBiAe3juz/PzMzMzMzcvwAAAAAAAAAAACBiAe3juz/PzMzMzMzcvwAAAAAAAAAANFVJA3Lx9D/LzMzMzMzcPwAAAAAAAAAANFVJA3Lx9D/LzMzMzMzcPwAAAAAAAAAAmqqkAbl4AkDOzMzMzMzkvwAAAAAAAAAAmqqkAbl4BEA2MzMzMzPDvwAAAAAAAAAATlXSgFw8EkAyMzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      20,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "TlXSgFw8IkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "aGZmZmZmDkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "xIxushum8D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsA=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "mruvadhXA0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "xIxushumAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AO/0l+AgAcAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsDEjG6yG6bwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AO/0l+AgAcDEjG6yG6bwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AO/0l+AgAcAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "xIxushum8D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMCsAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "mruvadhXA0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "UzniAvtXCsCJYT0d1HmyvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAMvwQDMDVCsCOWj64gZvuvwAAAAAAAAAA9uF+IyPbBsCWm58LzOrrvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAJiqaBE9LAsDRJR3D6zbWvwAAAAAAAAAAlIxHzhe2AcBith3fVBm4PwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA9NZjfA7lBMAwXtiHRIXmPwAAAAAAAAAA6b7SYDypCMDeu1r2vejrPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAAHKhi2dkbD8C+kF/UMQzlPwAAAAAAAAAArtTBtiTlEMDgD8SHWJjRPwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAAm7z80/dKEcDTvGKpRs3avwAAAAAAAAAA6SMnJ5NZEMD4O8dcbVnnvwAAAAAAAAAAbhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      20,
+      3
+     ]
+    },
+    {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAusfsOobgAsCc3ABfFjrpvwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAAAO/0l+AgAcCCAFYZyyHhPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAA3aZBRWptDMDEjG6yG6bwPwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAATVXSgFw8EsDsBtxkyp67vwAAAAAAAAAAbhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      10,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAANEA=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "mruvadhXA0A=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "xIxushumAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "xIxushum8D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "TVXSgFw8EsA=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "bhaj9FzQDsDEjG6yG6bwvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "new",
+     "p",
+     "VMobject"
+    ],
+    [
+     "do",
+     "p",
+     "set_points_as_corners",
+     [
+      [
+       [
+        0.0,
+        0.0,
+        0.0
+       ],
+       [
+        1.5,
+        -0.2,
+        0.0
+       ],
+       [
+        2.1,
+        1.0,
+        0.0
+       ],
+       [
+        0.9,
+        1.9,
+        0.0
+       ],
+       [
+        -0.4,
+        1.1,
+        0.0
+       ],
+       [
+        0.0,
+        0.0,
+        0.0
+       ]
+      ]
+     ]
+    ],
+    [
+     "new",
+     "b",
+     "VMobject"
+    ],
+    [
+     "do",
+     "b",
+     "start_new_path",
+     [
+      [
+       0.0,
+       0.0,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "do",
+     "b",
+     "add_cubic_bezier_curve_to",
+     [
+      [
+       0.4,
+       2.2,
+       0.0
+      ],
+      [
+       1.7,
+       -1.6,
+       0.0
+      ],
+      [
+       2.0,
+       0.3,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "new",
+     "w",
+     "VMobject"
+    ],
+    [
+     "do",
+     "w",
+     "set_points_smoothly",
+     [
+      [
+       [
+        -2.0,
+        0.0,
+        0.0
+       ],
+       [
+        -1.0,
+        0.8,
+        0.0
+       ],
+       [
+        0.0,
+        -0.3,
+        0.0
+       ],
+       [
+        1.2,
+        0.6,
+        0.0
+       ],
+       [
+        2.2,
+        -0.5,
+        0.0
+       ]
+      ]
+     ]
+    ],
+    [
+     "new",
+     "d",
+     "VDict",
+     {
+      "list": [
+       {
+        "list": [
+         "a",
+         "$p"
+        ]
+       },
+       {
+        "list": [
+         "b",
+         "$b"
+        ]
+       }
+      ]
+     },
+     {}
+    ],
+    [
+     "get",
+     "d",
+     "__len__"
+    ],
+    [
+     "get",
+     "d",
+     "__contains__",
+     [
+      "a"
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "__contains__",
+     [
+      "c"
+     ]
+    ],
+    [
+     "do",
+     "d",
+     "__setitem__",
+     [
+      "c",
+      "$w"
+     ]
+    ],
+    [
+     "do",
+     "d",
+     "shift",
+     [
+      [
+       0.5,
+       -1.0,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_center"
+    ],
+    [
+     "do",
+     "d",
+     "remove",
+     [
+      "b"
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "__len__"
+    ],
+    [
+     "let",
+     "pa",
+     "d",
+     "__getitem__",
+     [
+      "a"
+     ]
+    ],
+    [
+     "do",
+     "pa",
+     "rotate",
+     [
+      0.3
+     ]
+    ],
+    [
+     "do",
+     "d",
+     "add",
+     [
+      {
+       "list": [
+        {
+         "list": [
+          "b",
+          "$b"
+         ]
+        }
+       ]
+      }
+     ]
+    ],
+    [
+     "do",
+     "d",
+     "arrange",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_center"
+    ],
+    [
+     "get",
+     "d",
+     "width"
+    ],
+    [
+     "get",
+     "d",
+     "height"
+    ],
+    [
+     "get",
+     "d",
+     "depth"
+    ],
+    [
+     "get",
+     "d",
+     "get_left"
+    ],
+    [
+     "get",
+     "d",
+     "get_right"
+    ],
+    [
+     "get",
+     "d",
+     "get_top"
+    ],
+    [
+     "get",
+     "d",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "d",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_x"
+    ],
+    [
+     "get",
+     "d",
+     "get_y"
+    ],
+    [
+     "get",
+     "d",
+     "get_z"
+    ],
+    [
+     "get",
+     "d",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "d",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "d",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "d",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "d",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "d",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "d",
+     "has_points"
+    ],
+    [
+     "get",
+     "d",
+     "get_width"
+    ],
+    [
+     "get",
+     "d",
+     "get_height"
+    ],
+    [
+     "get",
+     "d",
+     "get_depth"
+    ],
+    [
+     "get",
+     "d",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "d",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "d",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "d",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_center"
+    ],
+    [
+     "get",
+     "pa",
+     "width"
+    ],
+    [
+     "get",
+     "pa",
+     "height"
+    ],
+    [
+     "get",
+     "pa",
+     "depth"
+    ],
+    [
+     "get",
+     "pa",
+     "get_left"
+    ],
+    [
+     "get",
+     "pa",
+     "get_right"
+    ],
+    [
+     "get",
+     "pa",
+     "get_top"
+    ],
+    [
+     "get",
+     "pa",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "pa",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_x"
+    ],
+    [
+     "get",
+     "pa",
+     "get_y"
+    ],
+    [
+     "get",
+     "pa",
+     "get_z"
+    ],
+    [
+     "get",
+     "pa",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "pa",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "pa",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "pa",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "pa",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "pa",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "pa",
+     "has_points"
+    ],
+    [
+     "get",
+     "pa",
+     "get_width"
+    ],
+    [
+     "get",
+     "pa",
+     "get_height"
+    ],
+    [
+     "get",
+     "pa",
+     "get_depth"
+    ],
+    [
+     "get",
+     "pa",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "pa",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "pa",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "pa",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "CurvesAsSubmobjects: a part per curve",
+   "points": {
+    "b": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAmpmZmZmZ2T+amZmZmZkBQAAAAAAAAAAAMzMzMzMz+z+amZmZmZn5vwAAAAAAAAAAAAAAAAAAAEAzMzMzMzPTPwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    "c0": {
+     "f64le": "AAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAJUmSJEmS+r+9u7u7u7vfPwAAAAAAAAAASpIkSZIk9b+9u7u7u7vvPwAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    "c2": {
+     "f64le": "AAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAAAAAAAAA2D8QERERERHVvwAAAAAAAAAAkCRJkiRJ6j92d3d3d3ffPwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    "w": {
+     "f64le": "AAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAJUmSJEmS+r+9u7u7u7vfPwAAAAAAAAAASpIkSZIk9b+9u7u7u7vvPwAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAAbdu2bdu25b93d3d3d3fjPwAAAAAAAAAAAAAAAAAA2L9WVVVVVVXRvwAAAAAAAAAAAAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAAAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAAAAAAAAA2D8QERERERHVvwAAAAAAAAAAkCRJkiRJ6j92d3d3d3ffPwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAAHtRBHdRB+T+rqqqqqqrmPwAAAAAAAAAAqYM6qIM6/j+sqqqqqqq6PwAAAAAAAAAAmpmZmZmZAUAAAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      16,
+      3
+     ]
+    }
+   },
+   "results": [
+    {
+     "f64le": "AAAAAAAAEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "background_image": {
+      "none": true
+     },
+     "background_stroke_color": {
+      "rgb": {
+       "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+       "shape": [
+        1,
+        3
+       ]
+      }
+     },
+     "background_stroke_opacity": {
+      "f64le": "AAAAAAAA8D8=",
+      "shape": [
+       1
+      ]
+     },
+     "background_stroke_width": {
+      "f64le": "AAAAAAAAAAA=",
+      "shape": [
+       1
+      ]
+     },
+     "fill_color": {
+      "rgb": {
+       "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/",
+       "shape": [
+        1,
+        3
+       ]
+      }
+     },
+     "fill_opacity": {
+      "f64le": "AAAAAAAAAAA=",
+      "shape": [
+       1
+      ]
+     },
+     "sheen_direction": {
+      "f64le": "AAAAAAAA8L8AAAAAAADwPwAAAAAAAAAA",
+      "shape": [
+       3
+      ]
+     },
+     "sheen_factor": {
+      "f64le": "AAAAAAAAAAA=",
+      "shape": [
+       1
+      ]
+     },
+     "stroke_color": {
+      "rgb": {
+       "f64le": "cHBwcHBw4D84ODg4ODjoP9rZ2dnZ2dk/",
+       "shape": [
+        1,
+        3
+       ]
+      }
+     },
+     "stroke_opacity": {
+      "f64le": "AAAAAAAA4D8=",
+      "shape": [
+       1
+      ]
+     },
+     "stroke_width": {
+      "f64le": "AAAAAAAAHEA=",
+      "shape": [
+       1
+      ]
+     }
+    },
+    {
+     "f64le": "AAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "VjfAJImW578sTPtwtJPgPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZAUAAAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "rgb": {
+      "f64le": "kjznkTzn4T/UKX/UKX/kP7ZgC7ZgC+Y/",
+      "shape": [
+       3
+      ]
+     }
+    },
+    {
+     "f64le": "oJmZmZmZuT80MzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "3t3d3d3d9z8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMA0MzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZAUA0MzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "oJmZmZmZuT+amZmZmZnpPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "oJmZmZmZuT8AAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZAUCamZmZmZnpPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMAAAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZAUA0MzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "oJmZmZmZuT8AAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "oJmZmZmZuT8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "NDMzMzMzwz8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZ6T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "oJmZmZmZuT80MzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "oJmZmZmZuT80MzMzMzPDPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "zczMzMzMEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "hDqogzqosz8AAAAAAADSPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "MzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAJUmSJEmS+r+9u7u7u7vfPwAAAAAAAAAASpIkSZIk9b+9u7u7u7vvPwAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAAbdu2bdu25b93d3d3d3fjPwAAAAAAAAAAAAAAAAAA2L9WVVVVVVXRvwAAAAAAAAAAAAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAAAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAAAAAAAAA2D8QERERERHVvwAAAAAAAAAAkCRJkiRJ6j92d3d3d3ffPwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAAHtRBHdRB+T+rqqqqqqrmPwAAAAAAAAAAqYM6qIM6/j+sqqqqqqq6PwAAAAAAAAAAmpmZmZmZAUAAAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      16,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAAAAAAAAAA8L+amZmZmZnpPwAAAAAAAAAAAAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAAAAAAAAAAAAzMzMzMzPTvwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAAMzMzMzMz8z8zMzMzMzPjPwAAAAAAAAAAmpmZmZmZAUAAAAAAAADgvwAAAAAAAAAA",
+     "shape": [
+      8,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "zczMzMzMEEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "3t3d3d3d9z8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "mpmZmZmZ6T8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAMA=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "AAAAAAAAAMAAAAAAAAAAAAAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEBmZmZmZmbyPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "Z2ZmZmZmDkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA8D9mZmZmZmbyPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAACEBmZmZmZmbyPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEDNzMzMzMz0PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEAAAAAAAADwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAACEDNzMzMzMz0PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAACEBmZmZmZmbyPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEAAAAAAAADwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "ZmZmZmZm8j8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA8D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "zczMzMzM9D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEBmZmZmZmbyPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEBmZmZmZmbyPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "MzMzMzMzAECamZmZmZnzPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAACEDNzMzMzMz0PwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAZmZmZmZm9j+amZmZmZkJQAAAAAAAAAAAmpmZmZmZBUA0MzMzMzPjvwAAAAAAAAAAAAAAAAAACEDNzMzMzMz0PwAAAAAAAAAA",
+     "shape": [
+      4,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAACEDNzMzMzMz0PwAAAAAAAAAA",
+     "shape": [
+      2,
+      3
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    false,
+    {
+     "f64le": "AAAAAAAAAEA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "Z2ZmZmZmDkA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAAAAA=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "zczMzMzM9D8=",
+     "shape": [
+      1
+     ]
+    },
+    {
+     "f64le": "AAAAAAAA8D8=",
+     "shape": [
+      1
+     ]
+    },
+    true,
+    {
+     "f64le": "AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAA",
+     "shape": [
+      3
+     ]
+    }
+   ],
+   "steps": [
+    [
+     "new",
+     "w",
+     "VMobject"
+    ],
+    [
+     "do",
+     "w",
+     "set_points_smoothly",
+     [
+      [
+       [
+        -2.0,
+        0.0,
+        0.0
+       ],
+       [
+        -1.0,
+        0.8,
+        0.0
+       ],
+       [
+        0.0,
+        -0.3,
+        0.0
+       ],
+       [
+        1.2,
+        0.6,
+        0.0
+       ],
+       [
+        2.2,
+        -0.5,
+        0.0
+       ]
+      ]
+     ]
+    ],
+    [
+     "new",
+     "b",
+     "VMobject"
+    ],
+    [
+     "do",
+     "b",
+     "start_new_path",
+     [
+      [
+       0.0,
+       0.0,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "do",
+     "b",
+     "add_cubic_bezier_curve_to",
+     [
+      [
+       0.4,
+       2.2,
+       0.0
+      ],
+      [
+       1.7,
+       -1.6,
+       0.0
+      ],
+      [
+       2.0,
+       0.3,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "do",
+     "w",
+     "set_stroke",
+     [
+      {
+       "color": "#83C167"
+      },
+      7,
+      0.5
+     ]
+    ],
+    [
+     "new",
+     "c",
+     "CurvesAsSubmobjects",
+     "$w"
+    ],
+    [
+     "get",
+     "c",
+     "__len__"
+    ],
+    [
+     "let",
+     "c0",
+     "c",
+     "__getitem__",
+     [
+      0
+     ]
+    ],
+    [
+     "let",
+     "c2",
+     "c",
+     "__getitem__",
+     [
+      2
+     ]
+    ],
+    [
+     "get",
+     "c0",
+     "get_style"
+    ],
+    [
+     "get",
+     "c",
+     "point_from_proportion",
+     [
+      0.0
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "point_from_proportion",
+     [
+      0.3
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "point_from_proportion",
+     [
+      1.0
+     ]
+    ],
+    [
+     "do",
+     "c",
+     "set_color_by_gradient",
+     [
+      {
+       "color": "#FC6255"
+      },
+      {
+       "color": "#58C4DD"
+      }
+     ]
+    ],
+    [
+     "get",
+     "c2",
+     "get_color"
+    ],
+    [
+     "new",
+     "cb",
+     "CurvesAsSubmobjects",
+     "$b"
+    ],
+    [
+     "do",
+     "cb",
+     "shift",
+     [
+      [
+       1.0,
+       1.0,
+       0.0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_center"
+    ],
+    [
+     "get",
+     "c",
+     "width"
+    ],
+    [
+     "get",
+     "c",
+     "height"
+    ],
+    [
+     "get",
+     "c",
+     "depth"
+    ],
+    [
+     "get",
+     "c",
+     "get_left"
+    ],
+    [
+     "get",
+     "c",
+     "get_right"
+    ],
+    [
+     "get",
+     "c",
+     "get_top"
+    ],
+    [
+     "get",
+     "c",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "c",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_x"
+    ],
+    [
+     "get",
+     "c",
+     "get_y"
+    ],
+    [
+     "get",
+     "c",
+     "get_z"
+    ],
+    [
+     "get",
+     "c",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "c",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "c",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "c",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "c",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "c",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "c",
+     "has_points"
+    ],
+    [
+     "get",
+     "c",
+     "get_width"
+    ],
+    [
+     "get",
+     "c",
+     "get_height"
+    ],
+    [
+     "get",
+     "c",
+     "get_depth"
+    ],
+    [
+     "get",
+     "c",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "c",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "c",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "c",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_center"
+    ],
+    [
+     "get",
+     "cb",
+     "width"
+    ],
+    [
+     "get",
+     "cb",
+     "height"
+    ],
+    [
+     "get",
+     "cb",
+     "depth"
+    ],
+    [
+     "get",
+     "cb",
+     "get_left"
+    ],
+    [
+     "get",
+     "cb",
+     "get_right"
+    ],
+    [
+     "get",
+     "cb",
+     "get_top"
+    ],
+    [
+     "get",
+     "cb",
+     "get_bottom"
+    ],
+    [
+     "get",
+     "cb",
+     "get_corner",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_corner",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_critical_point",
+     [
+      [
+       1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_edge_center",
+     [
+      [
+       0,
+       -1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_x"
+    ],
+    [
+     "get",
+     "cb",
+     "get_y"
+    ],
+    [
+     "get",
+     "cb",
+     "get_z"
+    ],
+    [
+     "get",
+     "cb",
+     "get_x",
+     [
+      [
+       -1,
+       0,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_y",
+     [
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_zenith"
+    ],
+    [
+     "get",
+     "cb",
+     "get_nadir"
+    ],
+    [
+     "get",
+     "cb",
+     "length_over_dim",
+     [
+      0
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_center_of_mass"
+    ],
+    [
+     "get",
+     "cb",
+     "get_boundary_point",
+     [
+      [
+       1,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_all_points"
+    ],
+    [
+     "get",
+     "cb",
+     "get_points_defining_boundary"
+    ],
+    [
+     "get",
+     "cb",
+     "get_num_points"
+    ],
+    [
+     "get",
+     "cb",
+     "has_points"
+    ],
+    [
+     "get",
+     "cb",
+     "get_width"
+    ],
+    [
+     "get",
+     "cb",
+     "get_height"
+    ],
+    [
+     "get",
+     "cb",
+     "get_depth"
+    ],
+    [
+     "get",
+     "cb",
+     "get_coord",
+     [
+      1,
+      [
+       0,
+       1,
+       0
+      ]
+     ]
+    ],
+    [
+     "get",
+     "cb",
+     "get_extremum_along_dim",
+     [],
+     {
+      "dim": 0,
+      "key": -1
+     }
+    ],
+    [
+     "get",
+     "cb",
+     "has_no_points"
+    ],
+    [
+     "get",
+     "cb",
+     "get_boundary_point",
+     [
+      [
+       -1,
+       -1,
+       0
+      ]
+     ]
+    ]
+   ]
+  },
+  {
    "name": "style",
    "points": {
     "b": {

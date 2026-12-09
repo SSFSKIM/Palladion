@@ -1,10 +1,11 @@
 """`Axes`: two number lines and the map between axis and scene coordinates (C3 AD12; V7 owns plots).
 
-Ported from `manim/mobject/graphing/coordinate_systems.py` (`Axes`, `_origin_shift`)
-and `manim/mobject/graphing/number_line.py` (`NumberLine`: its length, tip and ticks)
-of Manim CE 0.20.1 (MIT, licence in MANIM-LICENSE.txt beside this file): the arithmetic
-that places the axes, their tips and ticks, and `c2p`/`p2c`, for linear axes. Numbers,
-labels and other scalings are V7's.
+Ported from `manim/mobject/graphing/coordinate_systems.py` (`Axes`, `_origin_shift`) and
+`manim/mobject/graphing/number_line.py` (`NumberLine`: its length, tip and ticks) of
+Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community developers,
+MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file): the arithmetic that
+places the axes, their tips and ticks, and `c2p`/`p2c`, for linear axes. Numbers, labels
+and other scalings are V7's.
 
 The axes own their number lines (a grouping owner: its node scopes their identities,
 and a base edit reaches their paths, as Manim's `VGroup` does); `c2p` follows the

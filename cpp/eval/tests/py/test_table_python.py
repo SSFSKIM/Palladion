@@ -50,6 +50,11 @@ def test_every_op_has_a_row_with_its_four_rules() -> None:
         assert row["rules"]["decide"] == ("decision" in row["flags"]), name
 
 
+# A sampled function of two components over [-1, 2], uneven, for the Sampled rows.
+TABLE = E.SampledTable(-1.0, 2.0, [[0.0, 5.0], [1.0, -2.0], [-0.5, 0.25], [3.0, 3.0], [0.1, -7.0], [2.5, 1e-3],
+                                   [1e10, -1e-10]])
+
+
 def traced_ops() -> dict[int, E.Expr]:
     """One node per op, each built the way an author's code builds it."""
     x, y = E.param(0), E.param(1)
@@ -60,7 +65,7 @@ def traced_ops() -> dict[int, E.Expr]:
              np.sin(x), np.cos(x), np.tan(x), np.arcsin(x), np.arccos(x), np.arctan(x), np.arctan2(x, y),
              np.sinh(x), np.cosh(x), np.tanh(x), np.exp(x), np.log(x), np.sqrt(x), abs(x), np.floor(x), np.ceil(x),
              np.minimum(x, y), np.maximum(x, y), c, x <= y, E.eq(x, y), ~c, c & (x > 0), c | (x > 0),
-             np.where(c, x, y), loop, loop_result, E.read("a read's target")]
+             np.where(c, x, y), loop, loop_result, E.read("a read's target"), x % y, E.sampled(TABLE, x)]
     nodes = {e.op: e for e in built}
     g = E.Graph()
     g.index(loop_result)
@@ -84,18 +89,25 @@ def test_the_tracer_emits_what_the_table_states() -> None:
         for arg, want in zip(e.args, row["operands"]):
             assert want == "any" and arg.type in (E.Type.F64, E.Type.Bool) or type_name[arg.type] == want, row["name"]
         assert row["result"] == "any" or type_name[e.type] == row["result"], row["name"]
+        assert ("resource" in row["flags"]) == (e.op == E.Op.Sampled), row["name"]  # reads a package resource
 
 
 # ---------------------------------------------------------------- evaluation through pld-ir
 
 def evaluate(exprs: list[E.Expr], points: list[tuple[float, ...]], tmp_path: Path) -> np.ndarray:
-    """Each expression's C++ value at each point (Param i = point[i])."""
+    """Each expression's C++ value at each point (Param i = point[i]); a sampled
+    function's table is given to `pld-ir eval` as a resource file."""
     g = E.Graph()
     index = [g.index(e) for e in exprs]
+    tables = {t: i for i, t in enumerate(g.tables)}
+    args = []
+    for t, i in tables.items():
+        (tmp_path / f"table{i}.bin").write_bytes(t.resource_bytes())
+        args += ["--resource", f"{i}={tmp_path / f'table{i}.bin'}"]
     path = tmp_path / "graph.bin"
-    path.write_bytes(g.to_bytes())
+    path.write_bytes(g.to_bytes(tables))
     lines = "".join("p=" + ",".join(float(v).hex() for v in p) + "\n" for p in points)
-    out = subprocess.run([PLD_IR, "eval", str(path)], input=lines, capture_output=True, text=True)
+    out = subprocess.run([PLD_IR, "eval", str(path), *args], input=lines, capture_output=True, text=True)
     assert out.returncode == 0, out.stderr
     rows = [line.split() for line in out.stdout.splitlines()]
     return np.array([[float.fromhex(r[i]) for i in index] for r in rows])
@@ -106,7 +118,7 @@ SPECIALS = [0.0, -0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.5, 3.0, math.pi / 2, 1e300,
 # calls, which NumPy may route through its own SIMD code: within a few ulps.
 EXACT = {np.add, np.subtract, np.multiply, np.true_divide, np.negative, np.positive, np.absolute, np.fabs, np.sqrt,
          np.floor, np.ceil, np.minimum, np.maximum, np.square, np.less, np.less_equal, np.greater,
-         np.greater_equal, np.equal, np.logical_not, np.logical_and, np.logical_or}
+         np.greater_equal, np.equal, np.logical_not, np.logical_and, np.logical_or, np.remainder, np.floor_divide}
 
 
 # NumPy's own result for an equal pair of zeros differs by host (arm64 orders -0 below
@@ -147,6 +159,8 @@ def test_numpy_functions_trace_faithfully(tmp_path: Path) -> None:
     rng = np.random.default_rng(20261206)
     x, y = E.param(0), E.param(1)
     for ufunc, fn in E.UFUNCS.items():
+        if ufunc.nout > 1:
+            continue  # np.divmod: its outputs are np.floor_divide's and np.remainder's
         bool_in = ufunc in (np.logical_not, np.logical_and, np.logical_or)
         args = (x > 0, y > 0)[: ufunc.nin] if bool_in else (x, y)[: ufunc.nin]
         traced = fn(*args)
@@ -175,12 +189,38 @@ def test_constant_evaluation_agrees_with_the_cpp_evaluator(tmp_path: Path) -> No
         for b in SPECIALS[::2]:
             ca = E.const(a)
             exprs += [ca + b, ca - b, ca * b, ca / b, ca ** b, E.arctan2(a, b), E.minimum(a, b), E.maximum(a, b),
-                      E.where(ca < b, 1.0, 0.0), E.where(ca <= b, 1.0, 0.0), E.where(E.eq(a, b), 1.0, 0.0)]
+                      E.where(ca < b, 1.0, 0.0), E.where(ca <= b, 1.0, 0.0), E.where(E.eq(a, b), 1.0, 0.0),
+                      ca % b, ca // b]
     exprs.append(E.loop(5, (1.0, 0.0), lambda k, p, s: (p * 0.5, s + p * k))[1])
     got = evaluate(exprs, [()], tmp_path)[0]
     want = np.array([float(e) for e in exprs])
     for i, e in enumerate(exprs):  # both call the same libm: bit for bit
         agree(got[i:i + 1], want[i:i + 1], True, repr(e))
+
+
+def test_sampled_constants_agree_with_the_cpp_evaluator_bit_for_bit(tmp_path: Path) -> None:
+    """Python's constant evaluator and the engine run one rule op for op: at both ends
+    of the domain and one ulp inside and outside each, at every knot and one ulp around
+    it, outside the domain, at NaN and the infinities, and at random points."""
+    lo, hi, n = TABLE.domain_min, TABLE.domain_max, TABLE.values.shape[0]
+    xs = [lo, hi, -math.inf, math.inf, math.nan, -5.0, 9.0]
+    for k in range(n):
+        knot = lo + (hi - lo) * k / (n - 1)
+        xs += [knot, math.nextafter(knot, -math.inf), math.nextafter(knot, math.inf)]
+    xs += list(np.random.default_rng(20261207).uniform(lo - 0.5, hi + 0.5, 300))
+    x = E.param(0)
+    exprs = [E.sampled(TABLE, x, c) for c in range(TABLE.dims)]
+    got = evaluate(exprs, [(v,) for v in xs], tmp_path)
+    for i, v in enumerate(xs):
+        want = np.array([float(E.sampled(TABLE, v, c)) for c in range(TABLE.dims)])
+        agree(got[i], want, True, f"sampled at {v!r}")
+    # A bare graph refuses a Sampled node it is given no table for.
+    g = E.Graph()
+    g.index(exprs[0])
+    path = tmp_path / "bare.bin"
+    path.write_bytes(g.to_bytes({TABLE: 0}))
+    p = subprocess.run([PLD_IR, "eval", str(path)], input="p=0\n", capture_output=True, text=True)
+    assert p.returncode != 0 and "--resource 0=" in p.stderr
 
 
 # ---------------------------------------------------------------- binding times, end to end

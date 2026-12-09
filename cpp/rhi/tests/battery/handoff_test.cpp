@@ -237,17 +237,23 @@ public:
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, "palladion-consumer", 0, nullptr, 0,
                               VK_API_VERSION_1_3};
         const char* layer = "VK_LAYER_KHRONOS_validation";
-        const char* ext = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+        const char* iexts[] = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME};
         VkValidationFeatureEnableEXT enables[] = {VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
         VkDebugUtilsMessengerCreateInfoEXT mi{VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
         mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
         mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
         mi.pfnUserCallback = onMessage;
         mi.pUserData = this;
-        VkValidationFeaturesEXT vf{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT, &mi, 1, enables, 0, nullptr};
+        // As the backend's devices (device_vk.cpp): synchronisation validation that sees shader accesses through
+        // descriptors, by the layer's own extension, which the pinned layer has.
+        const VkBool32 heuristic = VK_TRUE;
+        VkLayerSettingEXT setting{layer, "syncval_shader_accesses_heuristic", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1,
+                                  &heuristic};
+        VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT, &mi, 1, &setting};
+        VkValidationFeaturesEXT vf{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT, &ls, 1, enables, 0, nullptr};
         const bool validate = validating();
         VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, validate ? &vf : nullptr, 0, &app,
-                                validate ? 1u : 0u, &layer, validate ? 1u : 0u, &ext};
+                                validate ? 1u : 0u, &layer, validate ? 2u : 0u, iexts};
         if (vkCreateInstance(&ii, nullptr, &instance_) != VK_SUCCESS) {
             ADD_FAILURE() << "the consumer's instance" << (validate ? " (with the validation layer)" : "");
             return false;

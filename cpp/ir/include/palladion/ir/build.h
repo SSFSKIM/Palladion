@@ -112,7 +112,8 @@ std::optional<BuiltPackage> build_package(std::span<const std::uint8_t> wire, Di
 /// Structural checks every IR buffer passes before any stage reads it (the schema
 /// version is parse_container's): the frame rate (positive, a whole number of Flicks
 /// per frame, num and den at most 2^20), parents before children, no empty
-/// key, expressions in topological order, the blob table sorted. Each stage checks
+/// key or LayoutItem.area (each would repack as absent), expressions in topological
+/// order, the blob table sorted. Each stage checks
 /// the indices it reads.
 bool check_structure(const schema::ScenePackage& package, Diagnostics& diagnostics);
 

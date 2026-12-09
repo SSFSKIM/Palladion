@@ -89,7 +89,7 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
             p.preferences.push_back(std::make_unique<schema::PassPreferenceT>(line));
         p.tuning = std::make_unique<schema::TuningT>();
         p.tuning->frames_in_flight = 3;
-        p.tuning->copy_queue = false;  // an opt-in (preset.h)
+        p.tuning->copy_queue = true;
         p.tuning->worker_threads = 0;
         return p;
     }

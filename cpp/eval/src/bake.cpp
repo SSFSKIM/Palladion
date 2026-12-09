@@ -266,7 +266,7 @@ void sample_baked(const schema::BakedTrackData& data, std::int64_t local, std::s
   }
 }
 
-std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package,
+std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& package, const PackageResources& resources,
                                                std::span<const schema::SolvedInterval> solved,
                                                std::span<const Predecessor> predecessors, unsigned threads,
                                                ir::Diagnostics& diagnostics) {
@@ -285,7 +285,16 @@ std::optional<std::vector<Bake>> bake_stateful(const schema::ScenePackage& packa
   }
   if (work.empty()) return out;
 
-  const Graph graph = from_schema(comp->expr());
+  const Graph graph = package_graph(package, resources);
+  // A Sampled node left unbound (its table not valid) would fail a program the bake
+  // relies on: refused here, so the bake never runs without its tables.
+  for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
+    if (const ExprNode& e = graph.nodes[i];
+        e.op == ExprOp::Sampled && (!graph.tables.count(e.resource) || e.index >= graph.tables.at(e.resource)->dims)) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"), "expression node " + std::to_string(i) +
+                                                       " (Sampled) is not bound to a valid sampled function");
+      return std::nullopt;
+    }
   std::vector<double> inputs;
   if (package.runtime_inputs())
     for (const S::RuntimeInputSlot* s : *package.runtime_inputs()) inputs.push_back(s->default_value());
