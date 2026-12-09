@@ -846,7 +846,7 @@ class Materializer:
         project, scene = manifest["project"], manifest["scene"]
         self.scope(project, scene, lock_dir)
         before = dict(bound_before) if bound_before is not None else bindings(lock_dir)
-        kinds = {r["id"]: r["kind"] for r in manifest["requests"]}
+        kind_of = {r["id"]: r["kind"] for r in manifest["requests"]}
         shows: dict[str, list[str]] = {}
         if kinds is None or kinds & {"image", "video"}:
             shows = self.shows(manifest)
@@ -857,7 +857,7 @@ class Materializer:
             if (ids is not None and request["id"] not in ids) or (kinds is not None and request["kind"] not in kinds):
                 continue
             report.add(self._materialize_one(request, lock, project, scene, regenerate=regenerate,
-                                             shows=[(b, kinds[b]) for b in shows.get(request["id"], ())],
+                                             shows=[(b, kind_of[b]) for b in shows.get(request["id"], ())],
                                              bound_before=before))
         return report
 

@@ -38,12 +38,26 @@ def test_steps_run_in_order(tmp_path):
     with _materializer(tmp_path) as m:
         log = run(FakeBuilder(lambda bound: ([speech(), image()], True), lock), m, lock)
         assert log.ok and log.stopped is None
-        assert [s["step"] for s in log.steps] == ["build", "speech", "build", "generation", "done"]
+        assert [s["step"] for s in log.steps] == ["build", "speech", "build", "generation", "push", "done"]
         assert [s["status"] for s in log.builds] == [4, 0]
         assert [o["outcome"] for o in log.steps[1]["outcomes"]] == ["locked"]
         assert [o["outcome"] for o in log.steps[3]["outcomes"]] == ["candidate"]
         assert [k for k, _ in _calls(m)] == ["speech", "image"]
     assert list(read_lock(lock).assets) == ["narr/intro"]
+
+
+def test_the_run_ends_with_the_remote_holding_every_blob_the_lock_names(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([speech()], True), lock), m, lock)
+        entry = read_lock(lock).assets["narr/intro"]
+        named = sorted({entry["blob"], entry["speech"]["alignment_blob"]})
+        assert log.ok and log.steps[-2] == {"step": "push", "ids": named}
+        assert all(m.remote.has_blob(i) is not None for i in named)
+    store = BlobStore(tmp_path / "blobs")  # no remote: nothing to push, and the run still succeeds
+    with Materializer(home=tmp_path / "home", store=store, remote=None, adapters=[MockAdapter(store, tmp_path / "mock")]) as m:
+        log = run(FakeBuilder(lambda bound: ([speech()], True), lock), m, lock)
+        assert log.ok and [s["step"] for s in log.steps] == ["build", "done"]
 
 
 def test_an_utterance_that_changes_once_bound_is_drift_and_nothing_is_spent_on_it(tmp_path):

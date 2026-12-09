@@ -130,7 +130,7 @@ def test_a_copy_of_the_example_scene_is_taken_to_a_closed_package(world, fake):
     shutil.copyfile(EXAMPLE, script)  # a copy of a real narrated scene, with no lock directory
     p, log = _run(world, script)
     assert p.returncode == 0, p.stdout + p.stderr
-    assert _steps(log) == ["build", "speech", "build", "done"]
+    assert _steps(log) == ["build", "speech", "build", "push", "done"]
     assert [b["status"] for b in log["steps"] if b["step"] == "build"] == [4, 0]
     assert [(o["asset"], o["outcome"]) for o in log["steps"][1]["outcomes"]] == [("narr/area", "locked")]
     assert len(fake.charged()) == 1  # one call per utterance
@@ -142,7 +142,7 @@ def test_a_copy_of_the_example_scene_is_taken_to_a_closed_package(world, fake):
     assert [(b["id"], b["present"]) for b in blobs] == [(entry["blob"], True)]  # closed: its blob is in the store
     assert json.loads((world.proj / "scene.out" / "materialize.json").read_text())["steps"] == log["steps"]
     p, log = _run(world, script)  # a rerun: one build, nothing to do, no call
-    assert p.returncode == 0 and _steps(log) == ["build", "done"] and len(fake.charged()) == 1
+    assert p.returncode == 0 and _steps(log) == ["build", "push", "done"] and len(fake.charged()) == 1
 
 
 def test_lengths_read_at_module_level_at_two_places_take_three_builds(world, fake):
@@ -323,7 +323,7 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
     with materializer() as m:
         log = run(builder, m, root / "scene.lock", frames=frames)
         assert log.ok, log.as_json()
-        (o,) = log.steps[-2]["outcomes"]
+        (o,) = [s for s in log.steps if s["step"] == "generation"][0]["outcomes"]
         assert o["outcome"] == "candidate"
         assert made[0].renders == 1  # the conditioning frame, rendered by the engine and frozen
         assert m.approve("gen/clip", o["blob"], "tester", root / "scene.lock").outcome == "locked"

@@ -121,15 +121,19 @@ def test_each_run_reads_the_frames_of_its_own_last_build(m, tmp_path):
                 row["within"] = ["gen/a"] if self.package.name == "pkg1" else []
             return row
 
+    def _generation(log):
+        (step,) = [s for s in log.steps if s["step"] == "generation"]
+        return step
+
     def frames(package):
         made.append(Rows(package))
         return made[-1]
 
     builder = FakeBuilder(lambda bound: (doc["requests"], True), lock)
     log = run(builder, m, lock, frames=frames)
-    assert {o["asset"]: o["outcome"] for o in log.steps[-2]["outcomes"]}["gen/b"] == "waiting"
+    assert {o["asset"]: o["outcome"] for o in _generation(log)["outcomes"]}["gen/b"] == "waiting"
     log = run(builder, m, lock, frames=frames)
-    assert {o["asset"]: o["outcome"] for o in log.steps[-2]["outcomes"]}["gen/b"] == "candidate"
+    assert {o["asset"]: o["outcome"] for o in _generation(log)["outcomes"]}["gen/b"] == "candidate"
     assert [f.package.name for f in made] == ["pkg1", "pkg2"] and made[0] is not made[1]
 
 

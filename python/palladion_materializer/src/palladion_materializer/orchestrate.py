@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from .blobstore.remote import RemoteError
 from .codes import MaterializerError
 from .conditioning import FrameSource
 from .core import RETRYABLE, Materializer, Outcome, bindings
@@ -102,6 +103,8 @@ class RunLog:
                            + (f"; it cost {cost['amount']} {cost['unit']}" if cost else ""))
             elif k == "stop":
                 out.append(f"stopped: {s['reason']}" + (f" ({', '.join(s['ids'])})" if s["ids"] else ""))
+            elif k == "push":
+                out.append(f"push: the remote holds the lock's {len(s['ids'])} blobs")
             elif k == "done":
                 out.append(f"done: {s['package']}")
         return out
@@ -114,7 +117,8 @@ def run(
     *,
     frames: Callable[[Path], FrameSource] | None = None,
 ) -> RunLog:
-    """Take a scene script to locked speech and a closed package, then steps 7 and 8.
+    """Take a scene script to locked speech and a closed package, then steps 7 and 8, and end by
+    pushing every blob the lock names when a remote is configured (none is not an error).
 
     ``frames`` makes the frame source over the successful build's package; without it a
     render conditioning source waits. A drift stops the run with ``code``
@@ -199,6 +203,16 @@ def run(
         waiting = [o for o in rep.outcomes if o.code or o.outcome not in ("locked", "adopted", "candidate")]
         if waiting:
             return log.stop("generation is not done", [o.asset for o in waiting], waiting)
+    # A clone builds from the lock: the remote holds what it names (C6-D7). No lock names nothing.
+    if materializer.remote is not None and lock.header_path.is_file():
+        try:
+            pushed = materializer.lock_push(lock_dir)
+        except MaterializerError as e:  # LOCK_BLOB_MISSING: a blob in neither the store nor the remote
+            log.code = e.code
+            return log.stop(f"{e.code}: {e.message}", list(e.ids))
+        except RemoteError as e:
+            return log.stop(f"the lock's blobs did not all reach the remote: {e}")
+        log.step("push", ids=pushed)
     log.step("done", package=log.package)
     log.ok = not log.retry  # a recovery left to retry is not success, though the package is built
     return log
