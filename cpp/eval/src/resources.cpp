@@ -1,6 +1,13 @@
 #include "palladion/eval/resources.h"
 
 #include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "palladion/eval/expr_graph.h"
+
+#include "palladion/eval/expr_path.h"
 
 namespace palladion::eval {
 
@@ -50,6 +57,35 @@ std::string sampled_function_problem(std::span<const std::uint8_t> bytes) {
   return {};
 }
 
+std::string sampled_expression_problem(std::span<const std::uint8_t> bytes) {
+  const auto* f = verified<S::SampledFunction>(bytes);
+  if (!f) return "is not a SampledFunction buffer";
+  const std::uint32_t dims = f->dims();
+  const std::size_t values = f->values() ? f->values()->size() : 0;
+  if (dims == 0 || values % dims != 0 || values / dims < 2)
+    return "holds fewer than 2 samples, or a number of values that is not a multiple of its dims";
+  if (!(f->domain_min() < f->domain_max() && std::isfinite(f->domain_max() - f->domain_min())))
+    return "has a domain that is not finite with its minimum below its maximum and a finite width";
+  const auto& v = *f->values();
+  for (std::uint32_t k = 0; k < v.size(); ++k) {
+    if (!std::isfinite(v[k])) return "holds a sample that is not finite";
+    // Interpolation takes the difference of neighbouring samples of one component.
+    if (k >= dims && !std::isfinite(v[k] - v[k - dims])) return "holds neighbouring samples whose difference overflows";
+  }
+  return {};
+}
+
+std::optional<SampledTable> sampled_table(std::span<const std::uint8_t> bytes) {
+  if (!sampled_expression_problem(bytes).empty()) return std::nullopt;
+  const auto* f = flatbuffers::GetRoot<S::SampledFunction>(bytes.data());
+  SampledTable t;
+  t.domain_min = f->domain_min();
+  t.domain_max = f->domain_max();
+  t.dims = f->dims();
+  t.values.assign(f->values()->begin(), f->values()->end());
+  return t;
+}
+
 std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   const auto* mesh = verified<S::MeshData>(bytes);
   if (!mesh) return "is not a MeshData buffer";
@@ -65,21 +101,88 @@ std::string mesh_data_problem(std::span<const std::uint8_t> bytes) {
   return ok ? std::string() : "is malformed (counts, or an index past its vertices)";
 }
 
+bool check_sampled_expressions(const S::ScenePackage& package, std::uint32_t count,
+                               const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
+                               ir::Diagnostics& diagnostics) {
+  const S::Composition* comp = package.composition();
+  const auto* expr = comp ? comp->expr() : nullptr;
+  if (expr == nullptr || expr->nodes() == nullptr) return true;
+  const auto& nodes = *expr->nodes();
+  bool ok = true;
+  bool any = false;
+  std::map<std::uint32_t, std::string> problems;  // by resource: a table read by many nodes is checked once
+  for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+    const S::ExprNode& e = *nodes.Get(i);
+    if (e.op() != S::ExprOp::Sampled) continue;
+    any = true;
+    const S::ResourceRef* ref = e.resource();
+    std::string p;
+    if (ref == nullptr || ref->index() >= count) {
+      p = "names a resource that is missing or out of range";
+    } else {
+      auto [at, fresh] = problems.try_emplace(ref->index());
+      if (fresh) at->second = sampled_expression_problem(resource(ref->index()));
+      if (!at->second.empty()) {
+        p = "names a sampled function that " + at->second;
+      } else if (const auto* f = flatbuffers::GetRoot<S::SampledFunction>(resource(ref->index()).data());
+                 e.index() >= f->dims()) {
+        p = "reads component " + std::to_string(e.index()) + " of a sampled function of " + std::to_string(f->dims());
+      }
+    }
+    if (p.empty()) continue;
+    diagnostics.add(ir::code("PACKAGE_INVALID"), "expression node " + std::to_string(i) + " (Sampled) " + p);
+    ok = false;
+  }
+  if (!any) return ok;
+  const auto* pnodes = comp->nodes();
+  if (pnodes == nullptr) return ok;
+  for (std::uint32_t k = 0; k < pnodes->size(); ++k) {
+    const S::Node& n = *pnodes->Get(k);
+    const S::Surface* s = n.kind_as_Surface();
+    const S::ParametricSurface* ps = s ? s->source_as_ParametricSurface() : nullptr;
+    if (ps == nullptr) continue;
+    // The first Sampled node the surface's outputs reach, depth first.
+    std::vector<std::uint32_t> stack{ps->x(), ps->y(), ps->z()};
+    std::vector<char> seen(nodes.size(), 0);
+    std::uint32_t found = kNone;
+    while (!stack.empty() && found == kNone) {
+      const std::uint32_t x = stack.back();
+      stack.pop_back();
+      if (x >= nodes.size() || seen[x]) continue;
+      seen[x] = 1;
+      const S::ExprNode& e = *nodes.Get(x);
+      if (e.op() == S::ExprOp::Sampled) found = x;
+      for (std::uint32_t o : {e.a(), e.b(), e.c()})
+        if (o != kNone) stack.push_back(o);
+      if (e.args())
+        for (std::uint32_t o : *e.args()) stack.push_back(o);
+    }
+    if (found == kNone) continue;
+    ir::Diagnostic& d = diagnostics.add(
+        ir::code("EXPR_SAMPLED_IN_KERNEL"),
+        (n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(k) +
+            "): its parametric surface reaches expression node " + std::to_string(found) +
+            ", a sampled function, which only the CPU evaluates; the surface's position is evaluated on the GPU");
+    d.node_id = n.id();
+    if (const auto* pv = n.provenance()) {
+      if (pv->file()) d.file = pv->file()->str();
+      d.line = pv->line();
+    }
+    ok = false;
+  }
+  return ok;
+}
+
 bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t count,
                               const std::function<std::span<const std::uint8_t>(std::uint32_t)>& resource,
                               ir::Diagnostics& diagnostics) {
+  bool ok = check_sampled_expressions(package, count, resource, diagnostics);
   const auto* nodes = package.composition() ? package.composition()->nodes() : nullptr;
-  if (nodes == nullptr) return true;
-  bool ok = true;
+  if (nodes == nullptr) return ok;
   for (std::uint32_t i = 0; i < nodes->size(); ++i) {
     const S::Node& n = *nodes->Get(i);
-    auto check = [&](const S::ResourceRef* ref, const char* what, std::string (*problem)(std::span<const std::uint8_t>)) {
-      std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
-                                                              : problem(resource(ref->index()));
-      if (p.empty()) return;
-      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), (n.type_name() ? n.type_name()->str() : "node") +
-                                                                           " (node " + std::to_string(i) + "): its " +
-                                                                           what + " resource " + p);
+    auto refuse = [&](const std::string& message) {
+      ir::Diagnostic& d = diagnostics.add(ir::code("PACKAGE_INVALID"), message);
       d.node_id = n.id();
       if (const auto* pv = n.provenance()) {
         if (pv->file()) d.file = pv->file()->str();
@@ -87,8 +190,19 @@ bool check_geometry_resources(const S::ScenePackage& package, std::uint32_t coun
       }
       ok = false;
     };
+    auto check = [&](const S::ResourceRef* ref, const char* what, std::string (*problem)(std::span<const std::uint8_t>)) {
+      std::string p = ref == nullptr || ref->index() >= count ? std::string("is missing or out of range")
+                                                              : problem(resource(ref->index()));
+      if (!p.empty())
+        refuse((n.type_name() ? n.type_name()->str() : "node") + " (node " + std::to_string(i) + "): its " + what +
+               " resource " + p);
+    };
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       if (const auto* r = path->source_as_PathResource()) check(r->data(), "path", path_data_problem);
+      if (const auto* e = path->source_as_ExprPath())  // as evaluation words it (expr_path.h), the key in the name
+        if (auto why = expr_path_refusal(*e, count, resource); !why.empty())
+          refuse((n.type_name() ? n.type_name()->str() : "node") + (n.key() ? "[" + n.key()->str() + "]" : "") +
+                 " (node " + std::to_string(i) + "): " + why);
       if (const auto* c = path->source_as_SampledCurve()) check(c->data(), "sampled function", sampled_function_problem);
     } else if (const S::Surface* s = n.kind_as_Surface()) {
       if (const auto* m = s->source_as_MeshResource()) check(m->data(), "mesh", mesh_data_problem);

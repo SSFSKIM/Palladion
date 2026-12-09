@@ -4,9 +4,11 @@
 // clip's start, captured before activation; steps that capture one another refused;
 // a shard starting late in a chain of captured clips; end values that agree between
 // evaluation, preparation and a spring; released clips (Clip.release), absent from
-// their ends; the states of an instant before activation (evaluate_in).
+// their ends; a clip's once-per-clip values asked (clip_memo); the states of an
+// instant before activation (evaluate_in).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -18,6 +20,7 @@
 
 #include <pthread.h>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/timing.h"
 #include "palladion/eval/tracks.h"
@@ -997,11 +1000,106 @@ TEST(Captures, AChainOfClipsIsComputedWithoutAStackFramePerClip) {
 // --gtest_also_run_disabled_tests --gtest_filter='*ChainDepth*'.
 TEST(Captures, DISABLED_ChainDepth) { late_in_chain_on_a_small_stack(20000); }
 
+// The static path's cost on the chain (K1.e): per frame, a snapshot at 1 and 8 shutter
+// steps through the static path and through the reference path (set_static_path),
+// over 50 frames spread along the first 5,000 clips of a chain of 20,000 per node
+// (its values overflow float32 after about 5,700), every clip's memo made first. Run by hand: --gtest_also_run_disabled_tests --gtest_filter='*ChainSnapshotCost*'.
+TEST(Captures, DISABLED_ChainSnapshotCost) {
+  const std::uint32_t n = 20000;
+  auto s = chain(n, 2);
+  auto built = build(*s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  (void)e->evaluate((std::int64_t(n) * 2 + 1) * s->frame);  // every memo made
+  std::vector<std::int64_t> frames;
+  for (std::uint32_t k = 0; k < 5000; k += 100) frames.push_back(std::int64_t(k) * 2 + 1);
+  using clock = std::chrono::steady_clock;
+  for (std::uint32_t steps : {1u, 8u})
+    for (bool fast : {false, true}) {
+      std::vector<double> runs;
+      for (int r = 0; r < 5; ++r) {
+        set_static_path(fast);
+        const auto t0 = clock::now();
+        for (std::int64_t f : frames) (void)snapshot_of(*e, f, steps);
+        runs.push_back(std::chrono::duration<double, std::milli>(clock::now() - t0).count() / double(frames.size()));
+        set_static_path(true);
+      }
+      std::sort(runs.begin(), runs.end());
+      std::printf("chain %u clips per node, %u steps, %s path: %.3f ms per frame (median of 5)\n", n, steps,
+                  fast ? "static" : "reference", runs[2]);
+    }
+}
+
 // ------------------------------------------------------------------ released clips
 
 /// Marks clip `clip` of (node, property) released (Clip.release).
 void release(Package& s, std::uint32_t node, P property, std::uint32_t clip) {
   s.track(node, property).clips[clip]->release = true;
+}
+
+TEST(Captures, AClipsOnceValuesAreWhatAFrameStateGives) {
+  // A tracker tweened (0, 0) -> (4, 0) over frames 0 to 10. `b` moves from where it is
+  // to the tracker's x over 10 to 20 (a from_current() tween that reads: its start and
+  // end are memos), then is released over 20 to 30 (its end reads too: a memo no frame needs). `c`'s opacity follows the
+  // tracker's x captured at frame 5.
+  Package s;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const auto t = s.add(std::move(k), 0, "Tracker");
+  const auto first = s.frames(10), second = s.frames(10), third = s.frames(10), lead = s.frames(5),
+             held = s.frames(10);
+  s.t().root = s.par({s.seq({first, second, third}), s.seq({lead, held})});
+  s.base(t, P::Value, constant({0, 0}));
+  s.tween(t, P::Value, first, constant({0, 0}), constant({4, 0}));
+  const auto b = s.group();
+  s.base(b, P::Translation, constant({1, 2, 0}));
+  s.tween(b, P::Translation, second, from_current(),
+          expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.tween(b, P::Translation, third, constant({0, 0, 0}),
+          expr({read(s, t, C::Property, 1, P::Value).id, s.b.constant(1).id, s.b.constant(0).id}));
+  release(s, b, P::Translation, 1);
+  const auto c = s.path(0, unit_square());
+  progress(s, c, P::Opacity, held, {captured(s, t, C::Property, 0, P::Value) * 0.25});
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t f = s.frame;
+  // Composition.tracks: the tracker's (0), b's (1), c's (2).
+  auto state = [&](std::int64_t at, InstantState st, std::uint32_t node, P p) {
+    ir::Diagnostics d;
+    const EvaluatedScene sc = e->evaluate_in(at, st, d);
+    EXPECT_TRUE(d.items().empty()) << messages(d);
+    const auto& v = sc.nodes[node][p];
+    return std::vector<double>(v.begin(), v.begin() + (p == P::Translation ? 3 : 2));
+  };
+  const auto start = e->clip_memo({Memo::Kind::Start, 1, 0});
+  ASSERT_TRUE(start);
+  EXPECT_EQ(start->values, state(10 * f, InstantState::StepsApplied, b, P::Translation));
+  EXPECT_EQ(start->values, (std::vector<double>{1, 2, 0}));
+  const auto end = e->clip_memo({Memo::Kind::End, 1, 0});
+  ASSERT_TRUE(end);
+  EXPECT_EQ(end->values, state(20 * f, InstantState::LeftLimit, b, P::Translation));
+  EXPECT_EQ(end->values, (std::vector<double>{4, 0, 0}));
+  const auto tracker_end = e->clip_memo({Memo::Kind::End, 0, 0});
+  ASSERT_TRUE(tracker_end);
+  EXPECT_EQ(tracker_end->values, state(10 * f, InstantState::LeftLimit, t, P::Value));
+  const auto capture = e->clip_memo({Memo::Kind::Capture, 2, 0});
+  ASSERT_TRUE(capture);
+  EXPECT_EQ(capture->values, (std::vector<double>{state(5 * f, InstantState::StepsApplied, t, P::Value)[0]}));
+  EXPECT_EQ(capture->values, (std::vector<double>{2}));
+  EXPECT_EQ(capture->geometry, nullptr);
+  // The frame uses the same value: c's opacity is the captured x / 4.
+  EXPECT_EQ(e->evaluate(8 * f).nodes[c][P::Opacity][0], 0.5);
+  // What no frame state needs, nothing: a released clip's end, a start of a clip that
+  // does not start from the current value, a capture of a clip that captures nothing,
+  // and what does not exist.
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 1}));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Start, 0, 0}));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::Capture, 1, 0}));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 3, 0}));
+  EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 2}));
 }
 
 TEST(Release, AnAbsoluteClipReturnsToTheBaseOrTheEarlierHold) {

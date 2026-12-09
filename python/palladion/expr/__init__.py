@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import contextvars
 import functools
+import hashlib
 import math
+import operator
 import struct
 import sys
 import weakref
@@ -49,7 +51,8 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide",
+    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide", "SampledTable",
+    "sampled", "sampled_function_bytes",
 ]
 
 _PKG = str(Path(__file__).resolve().parents[1])
@@ -150,6 +153,8 @@ class Expr:
                 args.append("…")
                 break
             args.append(a._render(sub, budget))
+        if self.op == Op.Sampled:
+            return f"sampled({self.owner!r}, {args[0] if args else '…'}, {self.index})"
         if self.op == Op.Loop:
             m = min(len(self.args) // 2, len(args))
             return f"Loop({self.index}, init=({', '.join(args[:m])}), update=({', '.join(args[m:])}))"
@@ -366,6 +371,103 @@ def read(target) -> Expr:
     """A Read leaf of `target`, a hashable description of what it reads (the core's
     `ReadTarget`), which the emitter writes into Composition.reads."""
     return Expr(Op.Read, Type.F64, (), 0.0, 0, target)
+
+
+def sampled_function_bytes(domain_min: float, domain_max: float, values) -> bytes:
+    """A SampledFunction resource's bytes: `values` of shape (count,) or (count, dims),
+    float64, sample-major. The one builder of that resource (a SampledCurve's and a
+    SampledTable's), so equal samples are one resource whatever wrote them."""
+    import flatbuffers
+
+    from palladion.ir import schema_fb as fb
+
+    vals = np.asarray(values, dtype=np.float64)
+    vals = vals.reshape(vals.shape[0], -1)
+    flat = np.ascontiguousarray(vals.reshape(-1), dtype="<f8")
+    rb = flatbuffers.Builder(1024 + flat.nbytes)
+    rb.ForceDefaults(True)
+    vec = rb.CreateNumpyVector(flat)
+    fb.SampledFunctionStart(rb)
+    fb.SampledFunctionAddDomainMin(rb, float(domain_min))
+    fb.SampledFunctionAddDomainMax(rb, float(domain_max))
+    fb.SampledFunctionAddDims(rb, vals.shape[1])
+    fb.SampledFunctionAddValues(rb, vec)
+    rb.Finish(fb.SampledFunctionEnd(rb))
+    return bytes(rb.Output())
+
+
+class SampledTable:
+    """A sampled function (C3 B2): `count` >= 2 uniform samples of `dims` components
+    over [domain_min, domain_max], both ends included. Immutable; its identity is its
+    content: equal and hashed by the digest of `resource_bytes()`, the exact buffer the
+    package stores, so equal tables are one node and one resource.
+
+    Read with `sampled(table, x, component)`."""
+
+    __slots__ = ("domain_min", "domain_max", "dims", "_values", "_bytes", "_digest")
+
+    def __init__(self, domain_min: float, domain_max: float, values) -> None:
+        lo, hi = float(domain_min), float(domain_max)
+        vals = np.array(values, dtype=np.float64)
+        if vals.ndim == 1:
+            vals = vals.reshape(-1, 1)
+        if vals.ndim != 2 or vals.shape[0] < 2 or vals.shape[1] < 1:
+            raise ValueError(f"a sampled function has at least 2 samples of at least 1 component, not shape {vals.shape}")
+        if not (lo < hi and math.isfinite(hi - lo)):
+            raise ValueError(f"a sampled function's domain is finite with its minimum below its maximum and a finite "
+                             f"width, not [{lo}, {hi}]")
+        if not np.isfinite(vals).all():
+            raise ValueError("a sampled function's samples are finite")
+        with np.errstate(over="ignore", invalid="ignore"):
+            if not np.isfinite(np.diff(vals, axis=0)).all():
+                raise ValueError("a sampled function's neighbouring samples have a finite difference")
+        data = sampled_function_bytes(lo, hi, vals)
+        # Read from a copy of the stored samples that no one can make writable.
+        vals = np.frombuffer(vals.astype("<f8").tobytes(), dtype="<f8").reshape(vals.shape)
+        for name, v in (("domain_min", lo), ("domain_max", hi), ("dims", vals.shape[1]), ("_values", vals),
+                        ("_bytes", data), ("_digest", hashlib.sha256(data).digest())):
+            object.__setattr__(self, name, v)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("a SampledTable is immutable")
+
+    @property
+    def values(self) -> np.ndarray:
+        """The samples, (count, dims), read-only: a fresh view, so nothing done to it
+        reaches what the table evaluates."""
+        return self._values.view()
+
+    def resource_bytes(self) -> bytes:
+        return self._bytes
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, SampledTable) and self._digest == other._digest
+
+    def __hash__(self) -> int:
+        return hash(self._digest)
+
+    def __repr__(self) -> str:
+        return (f"SampledTable([{self.domain_min}, {self.domain_max}], {self.values.shape[0]} x {self.dims}, "
+                f"{self._digest.hex()[:12]})")
+
+
+def sampled(table: SampledTable, x, component: int = 0) -> Expr:
+    """Component `component` of `table` at `x`: linear between samples, held at the
+    nearest end outside the domain, NaN at a NaN or infinite `x` (ExprIR's Sampled).
+    A sample comes back exactly only at the domain's two ends: at an interior sample's
+    own argument the rounded position may fall just below it, giving the left segment
+    at a fraction just under 1, so a caller that needs the sample itself reads the
+    table, not this. Its binding
+    time is `x`'s. Evaluated on the CPU only: a parametric surface may not reach it."""
+    if not isinstance(table, SampledTable):
+        raise TypeError(f"sampled() reads a SampledTable, not {type(table).__name__}")
+    try:
+        c = operator.index(component) if not isinstance(component, bool) else -1
+    except TypeError:
+        c = -1
+    if not 0 <= c < table.dims:
+        raise ValueError(f"component {component!r} of a sampled function of {table.dims}")
+    return Expr(Op.Sampled, Type.F64, (_f64(x),), 0.0, c, table)
 
 
 def runtime_input(slot: int, owner: object = None) -> Expr:
@@ -704,6 +806,28 @@ _EVAL = {
 }
 
 
+def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
+    """The engine's Sampled value rule (cpp/eval expr_ops sampled_value), op for op."""
+    x = _f(x)
+    if not np.isfinite(x):
+        return _f(math.nan)
+    v = t._values
+    n = v.shape[0]
+    lo, hi = _f(t.domain_min), _f(t.domain_max)
+    if x <= lo:
+        return v[0, c]
+    if x >= hi:
+        return v[n - 1, c]
+    n1 = _f(n - 1)
+    s = (x - lo) / (hi - lo) * n1
+    fi = min(np.floor(s), n1 - _f(1))
+    f = s - fi
+    i = int(fi)
+    a, b = v[i, c], v[i + 1, c]
+    r = a + f * (b - a)
+    return min(max(r, min(a, b)), max(a, b))
+
+
 def _evaluate(e: Expr) -> float:
     """The value of an expression with no free variable (time, inputs, parameters
     and loop leaves bound inside their loops only)."""
@@ -733,6 +857,8 @@ class _Eval:
             v = self.value(e.args[1], frame) if c != 0 else self.value(e.args[2], frame)
         elif e.op == Op.LoopResult:
             v = self.loop(e.args[0], frame)[e.index]
+        elif e.op == Op.Sampled:
+            v = _sampled_value(e.owner, e.index, self.value(e.args[0], frame))
         else:
             v = _f(_EVAL[e.op](*(self.value(a, frame) for a in e.args)))
         memo[id(e)] = v
@@ -758,10 +884,15 @@ class Graph:
 
     NONE = 0xFFFFFFFF
 
-    def write(self, b) -> int:
-        """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`."""
+    def write(self, b, tables=None) -> int:
+        """Writes the nodes as an ExprGraph table into the FlatBuffers builder `b`.
+        `tables` maps each SampledTable in `self.tables` to its resource index (the
+        emitter's); a graph with a Sampled node is refused without it."""
         from palladion.ir import schema_fb as fb
 
+        if self.tables and tables is None:
+            raise ValueError("a graph that reads a sampled function needs each table's resource index "
+                             "(Graph.write(b, tables)); a bare graph has no resources")
         index = self._index
         offs = []
         for e in self.nodes:
@@ -781,6 +912,8 @@ class Graph:
             fb.ExprNodeAddIndex(b, self._read_index[e.owner] if e.op == Op.Read else e.index)
             if args is not None:
                 fb.ExprNodeAddArgs(b, args)
+            if e.op == Op.Sampled:
+                fb.ExprNodeAddResource(b, fb.CreateResourceRef(b, tables[e.owner]))
             offs.append(fb.ExprNodeEnd(b))
         fb.ExprGraphStartNodesVector(b, len(offs))
         for off in reversed(offs):
@@ -790,14 +923,14 @@ class Graph:
         fb.ExprGraphAddNodes(b, vec)
         return fb.ExprGraphEnd(b)
 
-    def to_bytes(self) -> bytes:
+    def to_bytes(self, tables=None) -> bytes:
         """The graph as a buffer whose root is ExprGraph (the kernel-resource form,
-        and what `pld-ir eval` reads)."""
+        and what `pld-ir eval` reads); `tables` as for write()."""
         import flatbuffers
 
         b = flatbuffers.Builder(1024)
         b.ForceDefaults(True)
-        b.Finish(self.write(b))
+        b.Finish(self.write(b, tables))
         return bytes(b.Output())
 
     def __init__(self) -> None:
@@ -805,6 +938,8 @@ class Graph:
         self._index: dict[int, int] = {}
         self.reads: list = []  # the targets of Read leaves, in order of first use
         self._read_index: dict = {}
+        self.tables: list[SampledTable] = []  # the tables of Sampled nodes, in order of first use
+        self._table_set: set = set()
 
     def index(self, e: Expr) -> int:
         i = self._index.get(id(e))
@@ -821,6 +956,9 @@ class Graph:
                 if x.op == Op.Read and x.owner not in self._read_index:
                     self._read_index[x.owner] = len(self.reads)
                     self.reads.append(x.owner)
+                if x.op == Op.Sampled and x.owner not in self._table_set:
+                    self._table_set.add(x.owner)
+                    self.tables.append(x.owner)
             else:
                 stack.append((x, True))
                 stack.extend((a, False) for a in reversed(x.args) if id(a) not in self._index)

@@ -263,9 +263,15 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (roots.tracked.count(Roots::key(node, p))) t.time = true;
     of_roots(roots.of(node, p), t);
   };
+  // The nodes a travel places (Baked.layout_travel): their layout origin moves with time.
+  std::vector<char> travels(nodes, 0);
+  if (const auto* rows = pkg.baked() ? pkg.baked()->layout_travel() : nullptr)
+    for (const S::LayoutTravel* row : *rows)
+      if (row->node() < nodes) travels[row->node()] = 1;
   auto of_world = [&](std::uint32_t node, Taint& t) {
     for (std::int32_t m = std::int32_t(node); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
       for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p, t);
+      if (travels[std::size_t(m)]) t.time = true;
       const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
       if (parent >= 0) {
         const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
@@ -542,6 +548,34 @@ std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node,
     for (std::uint32_t x : targets_[m]) visit(x);
   }
   std::sort(out.begin(), out.end());
+  return out;
+}
+
+std::vector<std::uint32_t> NodeReach::chain(std::span<const std::uint32_t> from, std::uint32_t target) const {
+  // Breadth first from every node of `from` at once, each node's first visitor kept.
+  constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
+  std::vector<std::uint32_t> by(parent_.size(), kUnseen);
+  std::vector<std::uint32_t> queue;
+  for (std::uint32_t n : from)
+    if (by[n] == kUnseen) {
+      by[n] = kStart;
+      queue.push_back(n);
+    }
+  for (std::size_t k = 0; k < queue.size() && by[target] == kUnseen; ++k) {
+    const std::uint32_t m = queue[k];
+    auto visit = [&](std::uint32_t x) {
+      if (by[x] != kUnseen) return;
+      by[x] = m;
+      queue.push_back(x);
+    };
+    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]));
+    if (!targets_.empty())
+      for (std::uint32_t x : targets_[m]) visit(x);
+  }
+  std::vector<std::uint32_t> out;
+  if (by[target] == kUnseen) return out;
+  for (std::uint32_t x = target; x != kStart; x = by[x]) out.push_back(x);
+  std::reverse(out.begin(), out.end());
   return out;
 }
 

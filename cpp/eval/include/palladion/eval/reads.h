@@ -29,7 +29,8 @@
 // transitively (AD6): a property read, the union over the property's base value and
 // every clip on it (a clip makes it time-varying), and what those read; a world
 // read, that of the transform properties of the node and its ancestors (and time
-// where an ancestor lays out its children); a box read, that of the world and of
+// where an ancestor lays out its children, or a travel places it or an ancestor:
+// Baked.layout_travel); a box read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree.
 // They are computed to a fixpoint over the graph.
 #pragma once
@@ -125,6 +126,12 @@ class NodeReach {
   /// package without reads follows the parent chain. PACKAGE_INVALID, and nothing,
   /// for a node past the package's node count.
   std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
+
+  /// A shortest chain from one of `from` to `target`, `target` last: each node reaches
+  /// the next through what `reached` follows (its parent, or a node its values' reads
+  /// target). Empty when none of `from` reaches `target`; one node when `from` holds it.
+  /// Every node is in range.
+  std::vector<std::uint32_t> chain(std::span<const std::uint32_t> from, std::uint32_t target) const;
 
  private:
   std::vector<std::int32_t> parent_;

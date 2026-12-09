@@ -100,7 +100,7 @@ struct Bounds {
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when a curve's sampling ran out of its limits (scene.cpp sample_curve):
+  /// False when a curve's sampling ran out of its limits (plot.h sample_curve):
   /// the points are then not the curve, and no snapshot draws them (PLOT_UNRESOLVED).
   bool complete = true;
 };
@@ -110,7 +110,7 @@ struct NodeGeometry {
   enum class Kind : std::uint8_t {
     None,          // a group, container, camera or light
     PathResource,  // a PathData resource of the package: a Path2D's, or a Text's or Equation's outlines
-    Path,          // evaluated for this instant: a ParametricCurve or a SampledCurve
+    Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve or an ExprPath
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
   };
@@ -149,9 +149,49 @@ struct EvaluatedScene {
   std::vector<char> has_read;
 };
 
+struct Memo;  // captures.h
+
+/// A value the evaluator computes once per clip (captures.h Memo), as frames use it.
+struct ClipMemoValue {
+  /// A Start or an End: the property's value, its components. A Capture: the values of
+  /// the clip's captured reads, in ClipGraph::Clip::captured's order.
+  std::vector<double> values;
+  /// A WarpClip's, whose values are geometry: its End, the geometry after it; its
+  /// Capture, the geometry at its start (local units), and `frame`, the node's
+  /// transform into its embedding then.
+  std::shared_ptr<const EvaluatedPath> geometry;
+  Mat4 frame{};
+};
+
+/// Whether SceneEvaluator::snapshot draws a 2D node, from its evaluated values (one
+/// definition of each test, which the snapshot calls): its inherited opacity shows,
+/// and then a fill, a stroke or both. An opacity is clamped to [0, 1] and each value
+/// rounded to f32 first, as the snapshot holds it: a value that rounds to 0 draws
+/// nothing.
+bool opacity_shows(double opacity);
+bool fill_shows(double fill_opacity);
+bool stroke_shows(double stroke_width, double stroke_opacity);
+
 /// S1 and S2 of an instant, for SceneEvaluator::evaluate_in (the track-semantics
 /// paragraph above).
 enum class InstantState { LeftLimit, StepsApplied };
+
+/// How SceneEvaluator::create takes a package.
+struct EvaluatorOptions {
+  /// For a build stage that runs before the spring bake (the layout stage), never for
+  /// a package that is rendered. A Spring clip without its bake is then accepted at
+  /// creation instead of refused (PACKAGE_INVALID), and each query whose result its
+  /// value can reach (reads.h NodeReach: the nodes queried, their ancestors and what
+  /// their values read) refuses it as BAKE_INPUT_UNAVAILABLE, naming the chain of
+  /// nodes from the query to the spring: `snapshot` (its draws, camera, lights and
+  /// cards), `bakes_available` (the nodes named), and `evaluate_in` (every node, which
+  /// reports each such spring). Nothing stands in for the missing bake: wherever the
+  /// spring would set its property the value is NaN in every component, and so is
+  /// whatever reaches it, in `evaluate` (which reports nothing) and in `evaluate_in`;
+  /// a caller of `evaluate` asks `bakes_available` for the nodes it reads before it
+  /// trusts their values.
+  bool defer_missing_bakes = false;
+};
 
 class SceneEvaluator {
  public:
@@ -163,7 +203,7 @@ class SceneEvaluator {
   /// PACKAGE_INVALID, or EVAL_UNSUPPORTED for content evaluation does not support yet,
   /// and returns nothing on error. `package` and its bytes must outlive the evaluator.
   static std::optional<SceneEvaluator> create(const ir::Container& package, ir::Diagnostics& diagnostics,
-                                              std::span<const double> inputs = {});
+                                              std::span<const double> inputs = {}, EvaluatorOptions options = {});
   SceneEvaluator(SceneEvaluator&&) noexcept;
   SceneEvaluator& operator=(SceneEvaluator&&) noexcept;
   ~SceneEvaluator();
@@ -174,6 +214,8 @@ class SceneEvaluator {
   std::span<const double> inputs() const;
 
   /// The scene at `flicks`: S3, what a frame shows (the track-semantics paragraph above).
+  /// Under EvaluatorOptions::defer_missing_bakes, a node that reaches a Spring without
+  /// its bake holds NaN where that spring's value reaches it: check `bakes_available`.
   EvaluatedScene evaluate(std::int64_t flicks) const;
 
   /// The scene at `t` in S1 (LeftLimit) or S2 (StepsApplied), the states of an
@@ -189,6 +231,22 @@ class SceneEvaluator {
   /// two. Nothing is added for a property this state does not hold that way. The
   /// caller refuses what depends on a property reported.
   EvaluatedScene evaluate_in(std::int64_t t, InstantState state, ir::Diagnostics& diagnostics) const;
+
+  /// Whether the state of each of `nodes` (in range) can be evaluated: for each Spring
+  /// without a bake that one of them reaches (only under
+  /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
+  /// chain from one of them to the spring's node, and the spring. True when none does.
+  bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
+
+  /// The value computed once for clip `memo.clip` of Composition.tracks[`memo.track`]
+  /// that frames use: the same value, made by the same computation into the same
+  /// store, so asking computes nothing a frame would not, and nothing twice. Each kind
+  /// is taken in the state and at the instant captures.h's header gives it. Pure and
+  /// thread-safe, as evaluate is. Nothing, and nothing computed, for a memo no frame
+  /// state can need: the Start of a clip that does not start from the current value,
+  /// the End of a released clip, the Capture of a clip with neither a captured read
+  /// nor a warp, or a track or clip out of range.
+  std::optional<ClipMemoValue> clip_memo(const Memo& memo) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

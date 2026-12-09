@@ -2,9 +2,12 @@
 // narrowed to float32, in its one encoding (snapshot.fbs header):
 //
 // - Steps: the scene is evaluated at each of the preset's shutter steps
-//   (step_times). Every per-step vector collapses on its own to one entry when its
-//   entries are bit-identical as stored; overlay steps compare whole step tables by
-//   canonical encoding, a kernel's params per step slice.
+//   (step_times), a step of evaluation that holds over the frame only once
+//   (static_path.cpp); a frame in which none varies is realized from one scene.
+//   Every per-step vector collapses on its own to one entry when its entries are
+//   bit-identical as stored; overlay steps compare whole step tables as their
+//   canonical encodings do (every field but the entity, scalars by their bits), a
+//   kernel's params per step slice.
 // - What is not per step (the background, exposure, lights, materials, which Tier-1
 //   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
@@ -21,11 +24,16 @@
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
 //   roughness.
 #include <algorithm>
+#include <atomic>
 #include <optional>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
 
 #include "palladion/ir/hash.h"
+#include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_impl.h"
 
@@ -53,10 +61,64 @@ void collapse(std::vector<S::Mat4f>& v) {
 
 double z_order(double z) { return std::isnan(z) ? 0.0 : z; }
 
+template <class T>
+bool same_bits(const T& a, const T& b) {
+  return std::memcmp(&a, &b, sizeof(T)) == 0;
+}
+template <class T>
+bool same_bits(const std::unique_ptr<T>& a, const std::unique_ptr<T>& b) {
+  return !a == !b && (!a || same_bits(*a, *b));
+}
+
+// What same_draw compares: every member a canonical encoding of a Draw2D holds
+// (static_path_test.cpp checks the schema's fields against this list).
+static_assert(S::Geometry2D::MAX == S::Geometry2D::InlinePath, "same_draw: a new Geometry2D member");
+static_assert(S::Paint2D::MAX == S::Paint2D::SolidPaint, "same_draw: a new Paint2D member");
+
+/// Whether two draws have the same canonical encoding: every field but the
+/// non_semantic entity, each scalar by its bits.
+bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
+  if (a.geometry.type != b.geometry.type || a.paint.type != b.paint.type || a.fill_rule != b.fill_rule ||
+      !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) || !a.stroke != !b.stroke)
+    return false;
+  if (const auto* x = a.geometry.AsPathGeometry()) {
+    const auto* y = b.geometry.AsPathGeometry();
+    if (!x != !y || (x && !same_bits(x->path, y->path))) return false;
+  }
+  if (const auto* x = a.geometry.AsInlinePath()) {
+    const auto* y = b.geometry.AsInlinePath();
+    if (!y || x->verbs != y->verbs || x->points.size() != y->points.size() ||
+        (!x->points.empty() && std::memcmp(x->points.data(), y->points.data(), x->points.size() * sizeof(S::Vec2f)) != 0))
+      return false;
+  }
+  if (const auto* x = a.paint.AsSolidPaint()) {
+    const auto* y = b.paint.AsSolidPaint();
+    if (!y || !same_bits(x->color, y->color)) return false;
+  }
+  if (a.stroke) {
+    const S::StrokeT &x = *a.stroke, &y = *b.stroke;
+    if (!same_bits(x.width, y.width) || x.join != y.join || x.cap != y.cap || !same_bits(x.miter_limit, y.miter_limit))
+      return false;
+  }
+  return true;
+}
+
+bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
+  if (a.draws.size() != b.draws.size()) return false;
+  for (std::size_t k = 0; k < a.draws.size(); ++k)
+    if (!same_draw(*a.draws[k], *b.draws[k])) return false;
+  return true;
+}
+
 class Realizer {
  public:
-  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times) : e_(e) {
-    for (std::int64_t t : times) scenes_.push_back(e.evaluate(t));
+  /// `reference`: the overlay's steps compared by canonical encoding (set_static_path).
+  Realizer(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference)
+      : e_(e), reference_(reference), times_(times) {
+    if (reference)
+      for (std::int64_t t : times) scenes_.push_back(e.evaluate(t));
+    else
+      e.evaluate_steps(times, scenes_);
     if (e.camera >= 0) {
       const Mat4& cam = scenes_[0].nodes[std::size_t(e.camera)].world;
       origin_ = {cam[12], cam[13], cam[14]};
@@ -75,7 +137,7 @@ class Realizer {
   }
 
  private:
-  std::size_t steps() const { return scenes_.size(); }
+  std::size_t steps() const { return scenes_.size(); }  // 1 for a held frame, however many shutter steps
   const NodePrep& prep(std::uint32_t i) const { return e_.nodes[i]; }
 
   /// A world matrix in the view-relative frame.
@@ -121,14 +183,35 @@ class Realizer {
     if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
     // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
     // cannot hold, as with a non-finite one, is left out and ends the run; the next
-    // segment starts a new one at its end point.
+    // segment starts a new one where the pen is: at the left-out segment's end when
+    // that point holds (a curve lost to a handle), else at its own end.
+    //
+    // A Close returns the pen to where the authored subpath started (`sub`). When the
+    // emitted run starts there, it is a Close. When a segment of the subpath was left
+    // out, the run starts elsewhere, and its closing edge is drawn as a line to `sub`
+    // (from the pen, when the left-out segment was the last before the Close), with no
+    // Close: closing the run would draw an edge the path does not have. The subpath's
+    // first run (from `sub` to the first left-out segment) then follows that line, so
+    // the closed subpath stays one run with its one break where the segment was: a fill
+    // closes each run, and two would fill a region the path does not bound.
     S::InlinePathT g;
     const EvaluatedPath& p = *n.geometry.path;
     bool open = false;
-    std::size_t at = 0;  // the next point
-    // After a Close, a segment that does not move first starts where the closed
-    // subpath started (where the pen is); after a dropped segment, at its own end.
-    std::optional<S::Vec2f> start, resume;
+    bool run_is_sub = false;  // the open run starts at `sub`
+    bool dropped = false;     // a segment of the current subpath was left out
+    std::size_t at = 0;       // the next point
+    std::optional<S::Vec2f> sub, run_start, resume;
+    // Where the subpath's first run starts and ends in `g` (verb, point), when it starts at `sub`.
+    std::optional<std::pair<std::size_t, std::size_t>> prefix, prefix_end;
+    auto move = [&](const S::Vec2f& q) {
+      g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
+      g.points.push_back(q);
+      run_start = q;
+    };
+    auto first_run = [&] {  // a run that starts at `sub` with nothing of the subpath left out
+      prefix.emplace(g.verbs.size() - 1, g.points.size() - 1);
+      prefix_end.reset();
+    };
     for (std::size_t k = 0; k < p.verbs.size(); ++k) {
       const auto verb = S::PathVerb(p.verbs[k]);
       const std::size_t count = verb == S::PathVerb::Close     ? 0
@@ -137,9 +220,33 @@ class Realizer {
                                                                : 1;
       if (2 * (at + count) > p.points.size()) break;  // a malformed tail draws nothing
       if (verb == S::PathVerb::Close) {
-        if (open) g.verbs.push_back(std::uint8_t(verb));
+        if (open && run_is_sub) {
+          g.verbs.push_back(std::uint8_t(verb));
+        } else if (dropped && sub) {
+          if (!open && resume) move(*resume);
+          if (open || resume) {
+            g.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+            g.points.push_back(*sub);
+            if (prefix && prefix_end) {  // the first run's segments follow, its MoveTo dropped
+              const auto [bv, bp] = *prefix;
+              const auto [ev, ep] = *prefix_end;
+              const std::vector<std::uint8_t> verbs(g.verbs.begin() + std::ptrdiff_t(bv + 1),
+                                                    g.verbs.begin() + std::ptrdiff_t(ev));
+              const std::vector<S::Vec2f> points(g.points.begin() + std::ptrdiff_t(bp + 1),
+                                                 g.points.begin() + std::ptrdiff_t(ep));
+              g.verbs.erase(g.verbs.begin() + std::ptrdiff_t(bv), g.verbs.begin() + std::ptrdiff_t(ev));
+              g.points.erase(g.points.begin() + std::ptrdiff_t(bp), g.points.begin() + std::ptrdiff_t(ep));
+              g.verbs.insert(g.verbs.end(), verbs.begin(), verbs.end());
+              g.points.insert(g.points.end(), points.begin(), points.end());
+            }
+          }
+        } else if (open) {  // where the subpath started is not known: the run closes
+          g.verbs.push_back(std::uint8_t(verb));
+        }
         open = false;
-        resume = start;
+        dropped = false;
+        prefix.reset();
+        resume = sub ? sub : run_start;
         continue;
       }
       bool finite = true;
@@ -150,19 +257,38 @@ class Realizer {
       }
       at += count;
       if (!finite) {
+        if (prefix && !prefix_end && !dropped) prefix_end.emplace(g.verbs.size(), g.points.size());
         open = false;
-        resume.reset();
+        dropped = true;
+        const S::Vec2f& end = pts[count - 1];
+        if (verb != S::PathVerb::MoveTo && std::isfinite(end.x()) && std::isfinite(end.y()))
+          resume = end;
+        else
+          resume.reset();
+        if (verb == S::PathVerb::MoveTo) {  // where this subpath starts is not known
+          sub.reset();
+          prefix.reset();
+        }
         continue;
       }
-      if (verb == S::PathVerb::MoveTo || (!open && !resume)) {
-        g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
-        g.points.push_back(pts[count - 1]);
-        start = pts[count - 1];
+      if (verb == S::PathVerb::MoveTo) {
+        move(pts[0]);
+        sub = pts[0];
+        run_is_sub = true;
+        dropped = false;
+        first_run();
+      } else if (!open && !resume) {  // no pen: the segment only places it
+        move(pts[count - 1]);
+        run_is_sub = !dropped;
+        if (!dropped) {
+          sub = pts[count - 1];
+          first_run();
+        }
       } else {
-        if (!open) {  // after a Close: the pen is at the closed subpath's start
-          g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
-          g.points.push_back(*resume);
-          start = resume;
+        if (!open) {  // after a Close, or a left-out segment: the pen is at `resume`
+          move(*resume);
+          run_is_sub = !dropped;
+          if (!dropped) first_run();
         }
         g.verbs.push_back(std::uint8_t(verb));
         g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
@@ -179,12 +305,14 @@ class Realizer {
   /// identity for the screen).
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
+    if (!opacity_shows(n.opacity)) return;
     const float opacity = f32(clamp01(n.opacity));
-    if (!(opacity > 0)) return;
+    const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
+    const bool strokes = stroke_shows(n[S::PropertyId::StrokeWidth][0], n[S::PropertyId::StrokeOpacity][0]);
+    if (!fills && !strokes) return;
     const float fill = f32(clamp01(n[S::PropertyId::FillOpacity][0]));
     const float width = f32(n[S::PropertyId::StrokeWidth][0]);
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
-    if (!(fill > 0) && !(width > 0 && stroke > 0)) return;
     if (n.geometry.path && !n.geometry.path->complete) {
       unresolved_.emplace_back(i, time);
       return;
@@ -206,18 +334,23 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fill > 0) {
+    if (fills) {
       auto d = make(S::PropertyId::FillColor, fill);
       d->fill_rule = prep(i).fill_rule;
       out.push_back(std::move(d));
     }
-    if (width > 0 && stroke > 0) {
+    if (strokes) {
       auto d = make(S::PropertyId::StrokeColor, stroke);
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = width;
-      d->stroke->join = S::LineJoin::Miter;
-      d->stroke->cap = S::LineCap::Butt;
+      d->stroke->join = prep(i).join;
+      d->stroke->cap = prep(i).cap;
+      // The limit is read only by a Miter join, and holds its default otherwise
+      // (snapshot.fbs), so a limit no join reads changes no byte. A limit past float's
+      // range is written as float's largest, which bevels the same corners.
+      if (prep(i).join == S::LineJoin::Miter)
+        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
       out.push_back(std::move(d));
     }
   }
@@ -225,13 +358,14 @@ class Realizer {
   std::unique_ptr<S::OverlaySectionT> overlay() const {
     auto o = std::make_unique<S::OverlaySectionT>();
     std::vector<std::vector<std::uint8_t>> encodings;
+    const std::size_t first = unresolved_.size();
     for (const EvaluatedScene& sc : scenes_) {
       auto step = std::make_unique<S::OverlayStepT>();
       paint(sc, e_.roots, [&](std::uint32_t i) {
         if (prep(i).draws_2d() && prep(i).embedding == S::Embedding::Screen)
           draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, step->draws);
       });
-      if (steps() > 1) {
+      if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
         fbb.ForceDefaults(true);
         fbb.Finish(S::OverlayStep::Pack(fbb, step.get()));
@@ -240,8 +374,19 @@ class Realizer {
       }
       o->steps.push_back(std::move(step));
     }
-    if (std::all_of(encodings.begin(), encodings.end(), [&](const auto& e) { return e == encodings[0]; }))
-      o->steps.resize(1);
+    const bool held =
+        reference_ ? std::all_of(encodings.begin(), encodings.end(), [&](const auto& e) { return e == encodings[0]; })
+                   : std::all_of(o->steps.begin() + 1, o->steps.end(),
+                                 [&](const auto& step) { return same_step(*step, *o->steps[0]); });
+    if (held) o->steps.resize(1);
+    // A held frame's one scene stands for every shutter step: the curves its draws
+    // read unresolved are so at each step's time, as the reference path names them.
+    const std::size_t last = unresolved_.size();
+    for (std::size_t k = scenes_.size(); k < times_.size(); ++k)
+      for (std::size_t u = first; u < last; ++u) {
+        const std::uint32_t node = unresolved_[u].first;
+        unresolved_.emplace_back(node, times_[k]);
+      }
     return o;
   }
 
@@ -417,12 +562,50 @@ class Realizer {
   }
 
   const SceneEvaluator::Impl& e_;
+  const bool reference_;
+  const std::span<const std::int64_t> times_;
   std::vector<EvaluatedScene> scenes_;
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
 };
 
+std::atomic<bool> g_static_path{true};
+
+/// Which frames the self-check also realizes through the reference path: every frame
+/// while this is 1, else those whose index is a multiple of it. A pure function of the
+/// frame, so a run checks the same frames in any order and from any thread; frame 0,
+/// which most tests snapshot, is always among them.
+constexpr std::int64_t kReferenceEvery = 1;
+bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || frame % kReferenceEvery == 0; }
+
+/// A frame realized and serialized, or the curves it read unresolved.
+struct Realized {
+  std::vector<std::uint8_t> bytes;
+  std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved;
+};
+
+Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
+  const Realizer realizer(e, times, reference);
+  const auto snapshot = realizer.run();
+  Realized out;
+  out.unresolved = realizer.unresolved();
+  if (!out.unresolved.empty()) return out;
+  flatbuffers::FlatBufferBuilder fbb(4096);
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
+  out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  return out;
+}
+
 }  // namespace
+
+bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
+bool fill_shows(double fill_opacity) { return f32(clamp01(fill_opacity)) > 0; }
+bool stroke_shows(double stroke_width, double stroke_opacity) {
+  return f32(stroke_width) > 0 && f32(clamp01(stroke_opacity)) > 0;
+}
+
+void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
                                                                   ir::Diagnostics& diagnostics) const {
@@ -435,21 +618,30 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
                     "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
     return std::nullopt;
   }
+  // A spring without its bake that the frame reaches (EvaluatorOptions::defer_missing_bakes).
+  if (!impl_->unbaked.empty() && !impl_->missing_bakes(impl_->snapshot_nodes, diagnostics)) return std::nullopt;
   const std::vector<std::int64_t> times = step_times(frame, shutter_steps);
-  const Realizer realizer(*impl_, times);
-  const auto snapshot = realizer.run();
+  const bool fast = g_static_path.load(std::memory_order_relaxed);
+  Realized r = realize(*impl_, times, !fast);
+  // The reference path gives the same bytes and the same curves unresolved: checked
+  // where a defect would be found (ir/self_check.h).
+  if (fast && ir::self_check() && reference_checked(frame)) {
+    const Realized want = realize(*impl_, times, true);
+    if (r.bytes != want.bytes || r.unresolved != want.unresolved) {
+      std::fprintf(stderr, "palladion: frame %lld at %u shutter steps differs from the reference path's\n",
+                   static_cast<long long>(frame), shutter_steps);
+      std::abort();
+    }
+  }
   // A curve's points stand only where they are complete: a draw that would read an
   // unresolved curve refuses the frame (geometry nothing draws does not).
-  for (const auto& [node, time] : realizer.unresolved())
+  for (const auto& [node, time] : r.unresolved)
     diagnostics.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " +
                                                      std::to_string(node) +
                                                      ": its curve was not resolved within the sampling limits at t = " +
                                                      std::to_string(time) + " Flicks");
-  if (!realizer.unresolved().empty()) return std::nullopt;
-  flatbuffers::FlatBufferBuilder fbb(4096);
-  fbb.ForceDefaults(true);
-  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
-  std::vector<std::uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  if (!r.unresolved.empty()) return std::nullopt;
+  std::vector<std::uint8_t> bytes = std::move(r.bytes);
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing
   // scale, a camera of zero scale) or a package value no snapshot holds is the scene's;
   // any other failure is the evaluator's defect. The self-check (ir/self_check.h) adds
