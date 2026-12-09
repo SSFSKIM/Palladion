@@ -17,9 +17,11 @@ base class and Manim's composition on them without changing these constructors.
 
 from __future__ import annotations
 
+import copy as _copy
 import math
 from fractions import Fraction
 
+from palladion.compat import idioms
 from palladion.expr import call_site
 from palladion.rate import linear, smooth
 
@@ -74,6 +76,24 @@ class Item:
         self._at = point
         return self
 
+    def copy(self):
+        """Manim's `copy`: an item with the same values and an identity of its own (so it
+        is a second place on the timeline), acting on the same handles. A group's items
+        are copied with it; an anchor to an item inside the copied tree points to that
+        item's copy, and one to an item outside stays."""
+        made: dict[int, Item] = {}
+        new = self._copy_tree(made)
+        for it in made.values():
+            at = it._at
+            if isinstance(at, TimePoint) and id(at.item) in made:
+                it._at = TimePoint(made[id(at.item)], at.which)
+        return new
+
+    def _copy_tree(self, made: dict):
+        new = _copy.copy(self)
+        made[id(self)] = new
+        return new
+
     @property
     def start(self) -> TimePoint:
         return TimePoint(self, "start")
@@ -91,6 +111,9 @@ class Animation(Item):
     weight = 1.0
 
     def __init__(self, *mobjects, run_time=1.0, rate_func=smooth, key: str | None = None):
+        # An author's subclass whose behaviour is a Manim per-frame hook (`interpolate_mobject`,
+        # ...) and that writes no clips of its own: a function of progress here (MANIM_IDIOM).
+        idioms.hook_in_use(self, "Animation", unless=lambda cls: cls.emit is not Animation.emit)
         super().__init__()
         self.mobjects = mobjects
         self.length = _length(run_time, f"{type(self).__name__}.run_time")
@@ -102,11 +125,17 @@ class Animation(Item):
         return ()
 
     def subjects(self):
-        """The nodes this animation acts on."""
-        return [m.node for m in self.mobjects]
+        """The nodes this animation acts on: its subjects' families' (a collection's members')."""
+        from palladion.mobject.handle import family_nodes
+
+        return family_nodes(self.mobjects, type(self).__name__)
 
     def emit(self, compiler, interval) -> None:
         """Writes this animation's clips over `interval` (a core interval)."""
+
+
+# Manim's per-frame and lifecycle methods of an animation raise MANIM_IDIOM (compat/).
+idioms.install(Animation, "Animation")
 
 
 class Wait(Animation):
@@ -131,6 +160,11 @@ class _Group(Item):
         super().__init__()
         self.items: list[Item] = []
         self.add(*items)
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.items = [it._copy_tree(made) for it in self.items]
+        return new
 
     def add(self, *items):
         """Appends `items`; returns the group."""

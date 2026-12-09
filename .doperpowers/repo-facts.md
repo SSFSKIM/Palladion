@@ -25,6 +25,10 @@ requirements and never relaxes a plan.
   It puts the install, the venv's `python3`/`pytest`, the pinned `cmake`/`ninja` (Linux),
   `slangc`, `flatc`, `ffmpeg` and `$VULKAN_SDK` on the paths, and puts `python/` and
   `python/palladion_materializer/src` on `PYTHONPATH`.
+- Release `ctest` runs with `PALLADION_SELF_CHECK=1` (the test preset sets it; debug and
+  sanitizer builds have it always): every snapshot is checked in full where it is produced,
+  and every canonical encoding the frame key's plan writes is compared with the reflective
+  encoder's, aborting on a difference (`cpp/ir/include/palladion/ir/self_check.h`).
 - Build: `tools/env cmake --preset release && tools/env cmake --build --preset release`.
   The sanitizer build is the `sanitize` preset (address and undefined-behaviour).
   Under it, ASan's container-overflow detection stays on for our code.
@@ -75,14 +79,23 @@ requirements and never relaxes a plan.
   - If `gpu-smoke` reports no Metal device, the mini is logged out. A session does not touch the
     mini's login settings; it reports it.
   - `linux`: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop.
-  - The mini is shared. Its gate jobs run at `nice 10` (`timed = true` in a job entry opts out).
-    Before each job there the gate itself reads its quiet file on the mini (`quiet_file` in
-    `ci/hosts.toml`, `~/.local/state/ci-quiet`; another session's, never written) and waits out
-    any line in force, re-reading while it waits.
-  - By hand (`tools/on mini …`), read that file first
-    (`ssh mini 'date -u +%FT%RZ; cat ~/.local/state/ci-quiet'`) and start nothing while a line is in
-    force, unless every such line carries `niced-ok` and you run under
-    `PALLADION_SCCACHE_NICE=10 nice -n 10 …` (the variable sends compiles to a niced sccache server).
+  - The mini is shared with other projects' CI, and Palladion's jobs come first there (the
+    owner's ruling of 2026-12-08). The gate's jobs run at normal priority and wait for no line
+    of the mini's quiet file (`~/.local/state/ci-quiet`).
+  - Instead, the gate announces itself so that the other projects' CI yields to it. From a
+    run's first node on the mini to its last, the gate keeps one line in
+    `~/.local/state/ci-quiet.d/palladion` (`announce_file` in `ci/hosts.toml`,
+    `tools/lib/gate_announce.py`). The line is in force for 25 minutes and is refreshed every
+    5 while a node runs, up to that node's timeout. The file is removed when the run has no
+    more nodes on the mini, or when the gate's own process on a node dies of an exception or a
+    signal; a job that fails or times out leaves it. A killed run's line expires on its own.
+    The gate never reads `ci-quiet.d`.
+  - A by-hand run on the mini (`tools/on mini …`) waits for no quiet line either. It is not
+    announced, so the other projects' CI may run beside it. Run anything longer than a few
+    minutes, and anything timed, as a gate job.
+  - Never write `~/.local/state/ci-quiet`. Leave the other project's processes and app on the
+    mini alone.
+  - The measurement lock and the mini's one gate slot are unchanged.
   - `l4`: the L4's GPU.
   - `cross`: comparisons over other hosts' artifacts, on the L4.
   - Before a run starts jobs on a machine, the gate checks its free disk against
@@ -133,6 +146,9 @@ requirements and never relaxes a plan.
    - a head missing any green premerge context;
    - a head that lacks a commit of `origin/main` touching anything outside `docs/`.
    It merges with a merge commit pinned to the tested head.
+   If `tools/land` stops at `ci/hosts.toml: bad host … or keys ['announce_file']`,
+   the checkout predates the gate's announcement on the mini. Merge `main`, which landing needs
+   anyway.
 4. When the L4 is down, `--owe l4` lands without that context. The debt is written on the
    pull request and must be cleared before the child closes.
 5. Documents go to `main` directly under the same lock, always with `-k` (without it the

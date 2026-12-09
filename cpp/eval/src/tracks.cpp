@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 
+#include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
@@ -38,9 +40,10 @@ class Resolver {
     return {s.start(), s.end()};
   }
   bool absolute(std::uint32_t t, std::uint32_t c) const { return clip(t, c).mode() == S::ClipMode::Absolute; }
-  /// Whether the clip starts from the current value: a Tween from from_current(), or a Spring.
+  /// Whether the clip starts from the current value: a Tween from from_current(), a
+  /// Spring, or a ProgressClip (C3 AD7).
   bool reads_current(const S::Clip& c) const {
-    if (c.content_type() == S::ClipContent::Spring) return true;
+    if (c.content_type() == S::ClipContent::Spring || c.content_type() == S::ClipContent::ProgressClip) return true;
     const auto* tw = c.content_as_Tween();
     return tw && tw->from_type() == S::Value::FromCurrent;
   }
@@ -166,6 +169,10 @@ bool Resolver::check_structure() {
           return node_invalid(i, what + " (" + std::string(info->name) +
                                      ") is out of order or repeated; a node's properties are sorted by id and unique");
         previous = int(p->id());
+        if (p->id() == S::PropertyId::Geometry) {
+          ok = node_invalid(i, what + " (geometry) has no base value: only a WarpClip writes it") && ok;
+          continue;
+        }
         std::size_t n = 0;
         if (p->value_type() == S::Value::Constant && p->value_as_Constant()->values())
           n = p->value_as_Constant()->values()->size();
@@ -184,6 +191,15 @@ bool Resolver::check_structure() {
     }
   if (!comp_.tracks()) return ok;
   std::set<std::pair<std::uint32_t, int>> seen;
+  std::optional<std::set<std::int32_t>> glyph_parents;  // C3 AD9: nodes their Glyph children draw
+  auto glyph_parent = [&](std::uint32_t node) {
+    if (!glyph_parents) {
+      glyph_parents.emplace();
+      for (std::uint32_t i = 0; i < node_count; ++i)
+        if (nodes->Get(i)->kind_type() == S::NodeKind::Glyph) glyph_parents->insert(nodes->Get(i)->parent());
+    }
+    return glyph_parents->count(std::int32_t(node)) > 0;
+  };
   for (std::uint32_t t = 0; t < comp_.tracks()->size(); ++t) {
     const S::Track& tr = track(t);
     if (tr.node() >= node_count) return invalid(t, -1, "node " + std::to_string(tr.node()) + " does not exist");
@@ -191,6 +207,19 @@ bool Resolver::check_structure() {
     if (!seen.insert({tr.node(), int(tr.property())}).second)
       return invalid(t, -1, "a second track for " + subject(t) + "; one (node, property) has one track");
     if (!tr.clips()) continue;
+    if (tr.property() == S::PropertyId::Geometry && tr.clips()->size()) {  // C3 AD8: a warp maps points
+      const S::NodeKind kind = nodes->Get(tr.node())->kind_type();
+      if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
+          kind != S::NodeKind::Glyph)
+        ok = invalid(t, 0, "a WarpClip maps a node's control points, and " + subject(t) + " is a " +
+                               std::string(S::EnumNameNodeKind(kind)) + ", which has none") &&
+             ok;
+      else if ((kind == S::NodeKind::Text || kind == S::NodeKind::Equation) && glyph_parent(tr.node()))
+        ok = invalid(t, 0, "a WarpClip maps a node's control points, and " + subject(t) + " is a " +
+                               std::string(S::EnumNameNodeKind(kind)) +
+                               " drawn by its Glyph children, which has none of its own; warp the glyphs") &&
+             ok;
+    }
     for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
       const S::Clip& cl = clip(t, c);
       if (cl.interval() >= intervals)
@@ -198,6 +227,10 @@ bool Resolver::check_structure() {
       if (cl.mode() != S::ClipMode::Absolute && cl.mode() != S::ClipMode::Additive)
         return invalid(t, c, "unknown clip mode");
       if (cl.blend() != S::ClipBlend::None) return invalid(t, c, "unknown blend mode");
+      if (cl.content() == nullptr) {  // a tag without its table
+        ok = invalid(t, c, "the clip has no content") && ok;
+        continue;
+      }
       switch (cl.content_type()) {
         case S::ClipContent::Tween: {
           const S::Tween& tw = *cl.content_as_Tween();
@@ -226,8 +259,28 @@ bool Resolver::check_structure() {
             ok = invalid(t, c, "a Spring needs a finite positive stiffness and mass and a finite non-negative damping") && ok;
           break;
         }
+        case S::ClipContent::ProgressClip: {  // C3 AD7
+          const S::ProgressClip& pc = *cl.content_as_ProgressClip();
+          if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a ProgressClip is an absolute clip") && ok;
+          ok = (pc.value() ? check_value(t, c, S::Value::ExprRef, pc.value(), "the ProgressClip's value")
+                           : invalid(t, c, "the ProgressClip has no value")) &&
+               ok;
+          break;
+        }
+        case S::ClipContent::WarpClip: {  // C3 AD8: a map of a point, on the Geometry track only
+          const S::WarpClip& wc = *cl.content_as_WarpClip();
+          if (cl.mode() != S::ClipMode::Absolute) ok = invalid(t, c, "a WarpClip is an absolute clip") && ok;
+          const std::size_t n = wc.map() && wc.map()->outputs() ? wc.map()->outputs()->size() : 0;
+          if (n != 2) ok = invalid(t, c, "a WarpClip's map has 2 outputs (x, y), not " + std::to_string(n)) && ok;
+          break;
+        }
         default: ok = invalid(t, c, "the clip has no content") && ok;
       }
+      const bool geometry = track(t).property() == S::PropertyId::Geometry;
+      if (geometry != (cl.content_type() == S::ClipContent::WarpClip))
+        ok = invalid(t, c, geometry ? "the Geometry track holds WarpClips only"
+                                    : "a WarpClip is on the Geometry track") &&
+             ok;
     }
   }
   return ok;
@@ -368,6 +421,10 @@ std::optional<std::uint32_t> Resolver::input_of_end(std::uint32_t t, std::int32_
         break;
       }
       case S::ClipContent::ExprClip: in = input_of(S::Value::ExprRef, cl.content_as_ExprClip()->value()); break;
+      case S::ClipContent::ProgressClip:
+        in = from_current();
+        if (!in) in = input_of(S::Value::ExprRef, cl.content_as_ProgressClip()->value());
+        break;
       case S::ClipContent::Spring: {
         const S::Spring& sp = *cl.content_as_Spring();
         in = from_current();
@@ -427,6 +484,8 @@ std::optional<std::vector<Predecessor>> Resolver::run() {
             ". Give the property a value independent of the runtime input before the spring.");
   }
   if (d_.items().size() != before) return std::nullopt;
+  // Captures (C3 AD7): computations that need one another at one instant.
+  if (!check_captures(pkg_, solved_, out, d_)) return std::nullopt;
   return out;
 }
 

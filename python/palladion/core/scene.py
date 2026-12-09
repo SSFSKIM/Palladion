@@ -8,6 +8,7 @@ baked result are the build's.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import os
 import struct
@@ -55,6 +56,8 @@ class Scene:
         self._inputs: list[tuple[str, float, float, float, str]] = []
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
+        self._compiling = False
+        self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
 
     @property
@@ -91,13 +94,14 @@ class Scene:
         self._blobs[digest] = (int(size), role)
 
     def narration(self, sha256: str, *, size: int, duration_flicks: int, key: str | None = None,
-                  label: str = "") -> T.Interval:
+                  label: str = "", site=None) -> T.Interval:
         """A narration's audio on the timeline (package.fbs `NarrationClip`): names the blob
         (role "narration") and returns the leaf it plays from, fixed at `duration_flicks` (the
         audio's exact length, in Flicks as the lock entry's `media.duration_flicks` gives it)
         rounded up to the frame grid; place it like any interval. Pin a word at
         `offset_flicks` into the audio with `constrain(leaf.start, item.start, lo=o, hi=o)`,
         `o = scene.frame_offset(offset_flicks)` (a `Flicks`, so `constrain` reads it as such)."""
+        site = T.site_of(site)  # checked before anything changes
         duration = duration_flicks
         if isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0:
             raise ValueError(f"a narration's duration_flicks is a positive whole number of Flicks, got {duration!r}")
@@ -107,7 +111,7 @@ class Scene:
         self.blob(sha256, size=size, role="narration")
         f = self.frame
         length = -(-duration // f) * f
-        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f)
+        iv = T.make_interval(T.Flicks(length), label=label or (key or "narration"), frame=f, site=site)
         self._intervals.append(iv)
         self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
         return iv
@@ -120,16 +124,19 @@ class Scene:
         return T.Flicks((2 * int(offset_flicks) + f) // (2 * f) * f)
 
     # -- time ------------------------------------------------------------------
-    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "") -> T.Interval:
+    def beat(self, duration=None, *, min=None, max=None, weight: float = 1.0, label: str = "",
+             site=None) -> T.Interval:
         """An interval of `duration` seconds. Fixed when that is a whole number of
         frames; otherwise free between the frames either side of it, preferring the
         exact duration. `min`/`max` replace either bound (hard, exact). `weight` is
         what a second off the preferred duration costs, relative to other beats."""
-        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame)
+        iv = T.make_interval(duration, min=min, max=max, weight=weight, label=label, frame=self.frame,
+                             site=site)
         self._intervals.append(iv)
         return iv
 
-    def _group(self, kind: int, items, label: str) -> T.Interval:
+    def _group(self, kind: int, items, label: str, site) -> T.Interval:
+        site = T.site_of(site)  # checked before anything changes
         if len({id(it) for it in items}) != len(items):
             raise ValueError("an interval appears twice in one group")
         for it in items:
@@ -140,37 +147,139 @@ class Scene:
         for it in items:
             self._grouped.add(id(it))
         # A group's own duration has no preference: its children's set it (weight 0).
-        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items)
+        iv = T.make_interval(None, weight=0.0, label=label, group=kind, children=items, site=site)
         self._intervals.append(iv)
         return iv
 
-    def seq(self, *items: T.Interval, label: str = "") -> T.Interval:
+    def seq(self, *items: T.Interval, label: str = "", site=None) -> T.Interval:
         """Runs `items` back to back. The sequence ends with the last, or later if a
         constraint holds it, and only when none of `items` can stretch to meet it."""
-        return self._group(T.SEQUENTIAL, items, label)
+        return self._group(T.SEQUENTIAL, items, label, site)
 
-    def par(self, *items: T.Interval, label: str = "") -> T.Interval:
+    def par(self, *items: T.Interval, label: str = "", site=None) -> T.Interval:
         """Starts `items` together. The group ends with the item of the latest preferred
         end (the first such), which stretches before the group holds; the others
         finish when they finish."""
-        return self._group(T.PARALLEL, items, label)
+        return self._group(T.PARALLEL, items, label, site)
 
-    def cue(self, name: str, time) -> T.Cue:
-        c = T.Cue(name, T.to_flicks(time))
+    def cue(self, name: str, time, *, site=None) -> T.Cue:
+        c = T.Cue(name, T.to_flicks(time), T.site_of(site))
         self._cues.append(c)
         return c
 
-    def constrain(self, a, b, *, lo=None, hi=None, label: str = "") -> T.Constraint:
+    def constrain(self, a, b, *, lo=None, hi=None, label: str = "", site=None) -> T.Constraint:
         """Requires `b - a` in [lo, hi] (seconds or Flicks; None is unbounded)."""
         pa, pb = (x.point if isinstance(x, T.Cue) else x for x in (a, b))
         c = T.Constraint(pa, pb, T.INT64_MIN if lo is None else T.to_flicks(lo),
-                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, call_site())
+                         T.INT64_MAX if hi is None else T.to_flicks(hi), label, T.site_of(site))
         self._constraints.append(c)
         return c
+
+    # -- transactions ------------------------------------------------------------
+    # The scene's own state a compile may change, restored by `compiling()`; the rest
+    # of its attributes are fixed at construction (tests enumerate both).
+    _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
+                 "_inputs", "_blobs", "_narrations")
+    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
+
+    @contextlib.contextmanager
+    def compiling(self, also=()):
+        """A transaction over the scene: when the block raises, the scene and every node
+        in its tree are as they were before it (nodes it attached are detached again),
+        and the exception propagates. `also` names nodes outside the tree the block may
+        change or attach (a timeline's own nodes): they and their subtrees are restored
+        the same way. Not re-entrant. If restoring itself fails, the scene is unusable:
+        `to_wire()` raises, naming that failure. Costs nothing unless used; on entry it
+        copies each node's state once."""
+        if self._compiling:
+            raise RuntimeError("Scene.compiling() is not re-entrant")
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
+        self._compiling = True
+        try:
+            saved = self._save(also)
+            try:
+                yield self
+            except BaseException as failure:
+                try:
+                    self._restore(saved)
+                except Exception as e:  # noqa: BLE001 - recorded, then the original propagates
+                    self._broken = (f"restoring it after {type(failure).__name__} in compiling() failed: "
+                                    f"{type(e).__name__}: {e}")
+                raise
+        finally:
+            self._compiling = False
+
+    @staticmethod
+    def _copied(v):
+        """A container or array copied, nested ones inside tuples included (Surface.mesh)."""
+        if isinstance(v, (list, set, dict, np.ndarray)):
+            return v.copy()
+        if isinstance(v, tuple) and any(isinstance(x, (list, set, dict, np.ndarray, tuple)) for x in v):
+            return tuple(Scene._copied(x) for x in v)
+        return v
+
+    def _save(self, also=()):
+        also = list(also)
+        scene = {}
+        for name in self._RESTORED:
+            v = getattr(self, name)
+            scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
+        # The scene's intervals, constraints and cues, and every clip, keep their identity
+        # (clips and constraints name intervals by it) and get their fields back.
+        records = [x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)]
+        nodes = []
+        seen = set()
+        stack = [self.root, *also]
+        while stack:
+            n = stack.pop()
+            if not isinstance(n, N.Node):
+                raise TypeError(f"compiling(also=...) takes nodes, not {type(n).__name__}")
+            if id(n) in seen:
+                continue
+            seen.add(id(n))
+            state = dict(vars(n))
+            for k, v in state.items():
+                state[k] = self._copied(v)
+            nodes.append((n, state))
+            records.extend(n._clips)
+            stack.extend(n.children)
+        fields = []
+        for x in records:
+            state = dict(vars(x))
+            for k, v in state.items():
+                state[k] = self._copied(v)
+            fields.append((x, state))
+        return scene, nodes, fields, list(also)
+
+    def _restore(self, saved) -> None:
+        scene, nodes, fields, also = saved
+        before = {id(n) for n, _ in nodes}
+        stack, walked = [self.root, *also], set()
+        while stack:  # nodes the block attached go back to having no parent
+            n = stack.pop()
+            if id(n) in walked:
+                continue
+            walked.add(id(n))
+            stack.extend(n.children)
+            if id(n) not in before and n.parent is not None and id(n.parent) in before:
+                n.parent = None
+        for n, state in nodes:
+            d = vars(n)
+            d.clear()
+            d.update(state)
+        for x, state in fields:
+            d = vars(x)
+            d.clear()
+            d.update(state)
+        for name, v in scene.items():
+            setattr(self, name, v)
 
     # -- output ------------------------------------------------------------------
     def to_wire(self) -> bytes:
         """The wire container for `pld-ir`."""
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
         return _Emitter(self).emit()
 
     def write_wire(self, path) -> None:
@@ -275,7 +384,28 @@ class _Emitter:
             r = self.resource(data)
             fb.PathResourceStart(b)
             fb.PathResourceAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n.fill_rule)
+            return self.path2d(fb.PathSource.PathResource, fb.PathResourceEnd(b), n)
+        if isinstance(n, N.ExprPath):
+            data = self._flat_resource(fb.PathVerbsStart, [(fb.PathVerbsAddVerbs, n.verbs)], fb.PathVerbsEnd)
+            r = self.resource(data)
+            points = self.expr_ref(n.points)
+            fb.ExprPathStart(b)
+            fb.ExprPathAddVerbs(b, fb.CreateResourceRef(b, r))
+            fb.ExprPathAddPoints(b, points)
+            return self.path2d(fb.PathSource.ExprPath, fb.ExprPathEnd(b), n)
+        if isinstance(n, N.Morph):
+            for end in (n.source, n.target):
+                if id(end) not in self.node_index:
+                    raise ValueError("a morph's source and target are nodes of this scene")
+            if id(n.during) not in self.interval_index:
+                raise ValueError("a morph runs during an interval of this scene")
+            fb.MorphStart(b)
+            fb.MorphAddSource(b, self.node_index[id(n.source)])
+            fb.MorphAddTarget(b, self.node_index[id(n.target)])
+            fb.MorphAddInterval(b, self.interval_index[id(n.during)])
+            fb.MorphAddPathArc(b, n.path_arc)
+            fb.MorphAddRule(b, n.rule)
+            return self.path2d(fb.PathSource.Morph, fb.MorphEnd(b), n)
         if isinstance(n, N.ParametricCurve):
             idx = [self.expr_index(e) for e in n.components]
             fb.ParametricCurveStart(b)
@@ -284,7 +414,7 @@ class _Emitter:
             fb.ParametricCurveAddZ(b, idx[2] if len(idx) == 3 else Graph.NONE)
             fb.ParametricCurveAddTMin(b, n.t_range[0])
             fb.ParametricCurveAddTMax(b, n.t_range[1])
-            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n.fill_rule)
+            return self.path2d(fb.PathSource.ParametricCurve, fb.ParametricCurveEnd(b), n)
         if isinstance(n, N.SampledCurve):
             vals = n.values.reshape(n.values.shape[0], -1)
             data = self._flat_resource(fb.SampledFunctionStart, [
@@ -294,7 +424,7 @@ class _Emitter:
             r = self.resource(data)
             fb.SampledCurveStart(b)
             fb.SampledCurveAddData(b, fb.CreateResourceRef(b, r))
-            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), fb.FillRule.NonZero)
+            return self.path2d(fb.PathSource.SampledCurve, fb.SampledCurveEnd(b), n)
         if isinstance(n, (N.Text, N.Equation)):
             src = self.string(n.source)
             style = self.style(n.style)
@@ -361,6 +491,16 @@ class _Emitter:
             fb.CameraStart(b)
             fb.CameraAddProjection(b, n.projection)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
+        if isinstance(n, N.Glyph):
+            fb.GlyphStart(b)
+            fb.GlyphAddSourceStart(b, n.source_range[0])
+            fb.GlyphAddSourceEnd(b, n.source_range[1])
+            fb.GlyphAddOrdinal(b, n.ordinal)
+            fb.GlyphAddItem(b, N.Glyph.UNKNOWN)
+            return fb.NodeKind.Glyph, fb.GlyphEnd(b)
+        if isinstance(n, N.Tracker):
+            fb.TrackerStart(b)
+            return fb.NodeKind.Tracker, fb.TrackerEnd(b)
         if isinstance(n, N.Light):
             fb.LightStart(b)
             fb.LightAddKind(b, n.light_kind)
@@ -368,12 +508,27 @@ class _Emitter:
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
 
-    def path2d(self, source_type: int, source: int, fill_rule: int) -> tuple[int, int]:
+    def path2d(self, source_type: int, source: int, n: N._Path2D) -> tuple[int, int]:
         b = self.b
+        dash = None
+        if n.dash is not None:
+            pattern = b.CreateNumpyVector(np.asarray(n.dash.pattern, dtype=np.float64))
+            fb.DashStart(b)
+            fb.DashAddCount(b, int(n.dash.count))
+            fb.DashAddRatio(b, float(n.dash.ratio))
+            fb.DashAddEqualLengths(b, bool(n.dash.equal_lengths))
+            fb.DashAddPattern(b, pattern)
+            dash = fb.DashEnd(b)
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
         fb.Path2DAddSource(b, source)
-        fb.Path2DAddFillRule(b, fill_rule)
+        fb.Path2DAddFillRule(b, n.fill_rule)
+        fb.Path2DAddJoin(b, n.join)
+        fb.Path2DAddCap(b, n.cap)
+        fb.Path2DAddMiterLimit(b, n.miter_limit)
+        fb.Path2DAddTrimMode(b, n.trim_mode)
+        if dash is not None:
+            fb.Path2DAddDash(b, dash)
         return fb.NodeKind.Path2D, fb.Path2DEnd(b)
 
     def style(self, st: N.TextStyle) -> int:
@@ -488,6 +643,18 @@ class _Emitter:
             clip_offsets.append(fb.NarrationClipEnd(b))
 
         expr = self.expr_graph()  # after every value has been indexed
+        reads = []
+        for r in self.graph.reads:
+            if id(r.node) not in self.node_index:
+                raise ValueError(f"{r!r} reads a node that is not in this scene")
+            fb.ReadStart(b)
+            fb.ReadAddNode(b, self.node_index[id(r.node)])
+            fb.ReadAddChannel(b, N.READ_CHANNELS[r.channel])
+            fb.ReadAddProperty(b, r.property)
+            fb.ReadAddComponent(b, r.component)
+            fb.ReadAddCaptured(b, r.captured)
+            reads.append(fb.ReadEnd(b))
+        reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
@@ -502,6 +669,7 @@ class _Emitter:
         fb.CompositionAddFrameSize(b, fb.CreateVec2(b, *s.frame_size))
         if clips_vec is not None:
             fb.CompositionAddNarrations(b, clips_vec)
+        fb.CompositionAddReads(b, reads_vec)
         composition = fb.CompositionEnd(b)
 
         inputs = []
@@ -574,6 +742,17 @@ class _Emitter:
                 fb.ExprClipStart(b)
                 fb.ExprClipAddValue(b, ref)
                 ct, co = fb.ClipContent.ExprClip, fb.ExprClipEnd(b)
+            elif c.kind == "progress":
+                ref = self.expr_ref(c.expr)
+                fb.ProgressClipStart(b)
+                fb.ProgressClipAddValue(b, ref)
+                ct, co = fb.ClipContent.ProgressClip, fb.ProgressClipEnd(b)
+            elif c.kind == "warp":
+                ref = self.expr_ref(c.expr)
+                fb.WarpClipStart(b)
+                fb.WarpClipAddMap(b, ref)
+                fb.WarpClipAddSmoothHandles(b, c.smooth_handles)
+                ct, co = fb.ClipContent.WarpClip, fb.WarpClipEnd(b)
             else:
                 tt, to = self.value(c.end)
                 fb.SpringStart(b)

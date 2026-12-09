@@ -53,12 +53,53 @@ enum PropertyId : ushort {
   NearClip = 20,      // 1: metres
   FarClip = 21,       // 1: metres
   ExposureEv100 = 22, // 1
+  Value = 23,         // 2: a Tracker's value (C3 AD6); the second component is a complex value's imaginary part
+  StrokeScale = 24,   // 1: multiplies the stroke width of the node and its subtree, inherited as Opacity is
+                      //    (the camera content's zoom, C3 AD4)
+  TrimStart = 25,     // 1: the start of a Path2D's visible range, measured by its trim_mode (C3 AD8)
+  TrimEnd = 26,       // 1: the end of that range
+  DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
+  MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
+  Geometry = 29,      // 0: a node's geometry; only a Warp clip writes it, and it has no base value
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
 table Property {
   id:PropertyId (id: 0);
   value:Value (id: 2);
+}
+
+// ---------------------------------------------------------------- reads
+
+/// What a Read reads of a node (C3 AD6), at the instant being evaluated.
+enum ReadChannel : ubyte {
+  /// Component `component` of `property`, every track applied (absolute and additive).
+  Property = 0,
+  /// Element `component` (0-15, column-major as Mat4f) of the node's world transform,
+  /// its ancestors' layout origins included.
+  World = 1,
+  /// Component `component` of the box over the anchors (the on-curve points) of the
+  /// node and its descendants' evaluated geometry, in world coordinates: 0-2 the
+  /// minimum x, y, z, 3-5 the maximum. Visibility and opacity do not count. Zero in
+  /// every component when no node of the subtree has geometry (Manim's empty box).
+  AnchorBox = 2,
+  /// The same box over every control point, handles included.
+  PointsBox = 3,
+}
+
+/// An entry of Composition.reads, which a Read leaf names by its index.
+table Read {
+  node:uint (id: 0);
+  channel:ReadChannel (id: 1);
+  property:PropertyId (id: 2);   // channel Property only; Translation otherwise
+  component:uint (id: 3);
+  /// Taken once, at the start of the clip whose expression holds it, before
+  /// activation: the value at that instant with every clip of positive length that
+  /// starts then left out (an absolute one leaves its property at its current value,
+  /// an additive one adds nothing), clips that end then included. Valid only inside
+  /// a ProgressClip's or a Warp's expression. A captured read is no edge of the
+  /// read-cycle check: a capture looks only backwards (C3 AD7).
+  captured:bool (id: 4);
 }
 
 // ---------------------------------------------------------------- node kinds
@@ -85,11 +126,70 @@ table SampledCurve { data:ResourceRef (id: 0); }
 
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
-union PathSource { PathResource, ParametricCurve, SampledCurve }
+/// A path whose control points are expressions (C3 AD6): `verbs` names a PathVerbs
+/// resource, and `points` holds two outputs (x, y) per point the verbs consume, in
+/// local units. Evaluated on the CPU per frame into the snapshot's inline path with
+/// its verbs kept; realized once when no output varies with time. Runtime inputs are
+/// allowed: nothing of it is baked.
+table ExprPath {
+  verbs:ResourceRef (id: 0);
+  points:ExprRef (id: 1);
+}
 
+enum MorphRule : ubyte {
+  Manim = 0,     // Manim's alignment: subpaths paired, curves subdivided to equal counts
+  Topology = 1,  // the topology-aware rule, no self-intersection pop (opt-in)
+}
+
+/// A morph (C3 AD8) from node `source`'s geometry and style at the start of timing
+/// interval `interval`, taken before activation (C3 AD7), to node `target`'s
+/// evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
+/// Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
+/// `path_arc` radians) and style (in encoded sRGB).
+table Morph {
+  source:uint (id: 0);
+  target:uint (id: 1);
+  interval:uint (id: 2);
+  path_arc:double (id: 3);
+  rule:MorphRule (id: 4);
+}
+
+/// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
+/// is an appended member, and what a path is does not change.
+union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph }
+
+/// How TrimStart and TrimEnd measure a path (C3 AD8).
+enum TrimMode : ubyte {
+  Proportion = 0,  // Manim's proportion of curves (pointwise_become_partial)
+  ArcLength = 1,   // a proportion of the arc length
+}
+
+/// A dash pattern (C3 AD8). With `pattern` empty, Manim's DashedVMobject: `count`
+/// dashes, each `ratio` of its period dashed, of equal arc length when
+/// `equal_lengths`, else of equal parameter steps; DashOffset shifts it by that
+/// fraction of a period (Manim's dash_offset). With `pattern` set, on and off
+/// lengths in turn, in local units of arc length, repeated along the path; DashOffset
+/// shifts it by that length.
+table Dash {
+  count:uint (id: 0);
+  ratio:double = 0.5 (id: 1);
+  equal_lengths:bool = true (id: 2);
+  pattern:[double] (id: 3);
+}
+
+/// A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp
+/// clips on Geometry); the dash pattern is laid along the whole path, and the trim
+/// cuts what it leaves. Absent `dash` draws the path whole.
 table Path2D {
   source:PathSource (id: 1);
   fill_rule:FillRule (id: 2);
+  /// The stroke's join, cap and miter limit (the snapshot's Stroke); the limit is
+  /// read only for a Miter join. Manim's theme writes Miter, Butt and 10.
+  join:LineJoin (id: 3);
+  cap:LineCap (id: 4);
+  miter_limit:double = 4.0 (id: 5);
+  trim_mode:TrimMode (id: 6);
+  dash:Dash (id: 7);
 }
 
 table TextStyle {
@@ -162,6 +262,24 @@ table Surface {
 
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
+/// A value tracker (C3 AD6): a node with no geometry whose one property, Value, other
+/// expressions read.
+table Tracker {}
+
+/// A typeset item of its parent Text or Equation as a node of its own (C3 AD9),
+/// declared with the key of the item of that request it stands for: the item's
+/// source byte range [source_start, source_end) in the typeset node's source, and its
+/// ordinal among the items that share that range, in the typesetter's order. An item
+/// whose range is unknown has source_start = source_end = 0xFFFFFFFF. `item` is the
+/// index of the bound item in the parent's TypesetResult.items, written by the
+/// build; 0xFFFFFFFF in the wire form.
+table Glyph {
+  source_start:uint (id: 0);
+  source_end:uint (id: 1);
+  ordinal:uint (id: 2);
+  item:uint = 4294967295 (id: 3);
+}
+
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
 /// Camera node in node order.
 table Camera { projection:Projection (id: 0); }
@@ -183,6 +301,7 @@ table AudioStemNode {}
 union NodeKind {
   Group, Path2D, Text, Equation, FlexContainer, GridContainer, Surface, Camera, Light,
   SubdivMesh, VolumeField, PointSplatCloud, ImplicitExpr, Sliced4D, SpaceDescriptor, AudioStemNode,
+  Tracker, Glyph,
 }
 
 /// How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -298,7 +417,33 @@ table Spring {
   mass:double = 1.0 (id: 4);
 }
 
-union ClipContent { Tween, ExprClip, Spring }
+/// The property follows an expression of the clip's progress and of the state at its
+/// start (C3 AD7): Param 0 is the clip's linear progress in [0, 1], and Params 1..n
+/// the n components of the property's current value on the absolute layer, exactly
+/// what a FromCurrent gives (Baked.resolved_from names it). Param n+1 is the time
+/// since the clip's start (C3 AD13): (t - start) in integer Flicks, then one division
+/// by 705,600,000 into seconds, as ExprClip's Param 0, so a whole-frame shift keeps
+/// it bit-identical. Read leaves marked captured are taken at the clip's start.
+/// Absolute only. The end value is the expression at progress 1 with the same
+/// captured values, and Param n+1 at the clip's length in seconds, held as a Tween's
+/// is. An expression reading Param n+1 is time-varying.
+table ProgressClip { value:ExprRef (id: 0); }
+
+/// A pointwise map of the node's geometry over the clip (C3 AD8), on its Geometry
+/// track: each control point becomes `map`'s two outputs, an expression of Param 0,
+/// the clip's linear progress, and Params 1 and 2, the point's x and y captured at the
+/// clip's start in the coordinates of the node's embedding (the scene's frame, or its
+/// in-world plane), carried back through the node's transform into those coordinates
+/// then. Captured reads are taken at the start; Time, runtime inputs and live reads
+/// are the shutter step's. After the clip the geometry holds the map at progress 1.
+/// `smooth_handles` recomputes handles by Manim's smoothing; otherwise every control
+/// point maps as a point and the verbs are kept.
+table WarpClip {
+  map:ExprRef (id: 0);
+  smooth_handles:bool (id: 1);
+}
+
+union ClipContent { Tween, ExprClip, Spring, ProgressClip, WarpClip }
 
 /// A clip spans the solved [start, end) of its timing interval, half-open; a
 /// track's last clip holds its end value.
@@ -344,6 +489,8 @@ table Composition {
   /// origin at the centre, +X right, +Y up.
   frame_size:Vec2 (id: 6);
   narrations:[NarrationClip] (id: 7);
+  /// What the scene's Read leaves read (C3 AD6), by their `index`.
+  reads:[Read] (id: 8);
 }
 
 /// A run-time input (root I2): a slider the player sets; never baked.
@@ -397,6 +544,18 @@ table BakedTrack {
   data:ResourceRef (id: 2);
 }
 
+/// A typeset item (C3 AD9): its outline (a PathData resource, in its own units),
+/// placed by `transform` (an affine [a b c d e f] as Affine2f's, outline units to the
+/// typeset node's frame units), with its key (Glyph's) and flags (bit 0: a rule).
+struct TypesetItem {
+  outline:ResourceRef;
+  transform:[double:6];
+  source_start:uint;
+  source_end:uint;
+  ordinal:uint;
+  flags:uint;
+}
+
 /// A typeset Text or Equation (K3's outlines as package resources).
 table TypesetResult {
   node:uint (id: 0);
@@ -405,6 +564,9 @@ table TypesetResult {
   width:double (id: 3);
   height:double (id: 4);
   depth:double (id: 5);
+  /// The items, in the typesetter's order, when the node declares Glyph children
+  /// (C3 AD9); empty when it declares none, and the node draws as one path.
+  items:[TypesetItem] (id: 6);
 }
 
 /// A node's laid-out box at a key pose: `frame` is a frame of the scene's grid, and
@@ -431,6 +593,13 @@ table LayoutBox {
   origin:Vec2 (id: 5);
 }
 
+/// A Morph's aligned endpoints and both styles, baked by the morph stage (C3 AD8):
+/// `data` names a MorphData resource.
+table MorphBake {
+  node:uint (id: 0);
+  data:ResourceRef (id: 1);
+}
+
 /// What the build bakes (FD3): absent in the wire form.
 table Baked {
   solved:[SolvedInterval] (id: 0);   // parallel to Timing.intervals
@@ -438,6 +607,7 @@ table Baked {
   tracks:[BakedTrack] (id: 2);
   typeset:[TypesetResult] (id: 3);
   layout:[LayoutBox] (id: 4);
+  morphs:[MorphBake] (id: 5);        // by node
 }
 
 table BuildInfo {

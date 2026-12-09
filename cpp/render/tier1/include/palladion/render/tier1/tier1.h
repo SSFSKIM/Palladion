@@ -2,10 +2,21 @@
 // over through the interface ledger). The frame entry point (palladion/render/frame/frame.h) drives
 // it; nothing else needs to.
 //
-// Per shutter step: an opaque forward pass at 4x with reversed Z (depth 1 near, 0 far); the
-// transparency variant `abuf_px_cs` (a per-pixel A-buffer, its list resolve fused with the 3D resolve
-// in one compute pass, no count pass; on Metal its build is gated to one sample per fragment); and the
-// 3D resolve of root I4 into Y10.
+// Per shutter step: opaque geometry at 4x with reversed Z (depth 1 near, 0 far), exact transparency
+// and the 3D resolve of root I4 into Y10, by the preset's variant of `tier1.transparency` (FD8):
+//   abuf_px_cs  an opaque forward pass; a per-pixel A-buffer, its list resolve fused with the 3D
+//               resolve in one compute pass, no count pass; on Metal the build is gated to one sample
+//               per fragment. Every backend.
+//   tile        Metal 4 tile memory (S3's `tiler`, src/tile_mtl.mm): per band one native pass holds the
+//               opaque geometry, per-sample fragment lists in tile memory with an exact overflow list
+//               in device memory, and a tile kernel resolving them into Y10; its 4x attachments are
+//               memoryless. Its sample and pixel arithmetic is the shared path's own Slang
+//               (shaders/tier1/tier1_list.slang), so it writes the same Y10 except where the
+//               unresolved-sample store's slots are taken in another order (edge indices and the
+//               store's layout differ; what they hold per pixel does not). Measured bit-identical to
+//               abuf_px_cs in every frame the tests compare; FD15 asks within one code.
+// Both refuse a sample list longer than 4096 fragments (abuf_px_cs counts a pixel's list, tile a
+// sample's).
 //
 // Ties at equal depth (snapshot.fbs: the later draw is in front), and exactly where they hold:
 //   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw, always.
@@ -23,7 +34,8 @@
 //   s       RGBA16Float  S3 (rgb), 0
 //   edge    R32Uint      0 when the pixel's 4 samples are equal, else 1 + its index in `store`
 //   entity  R32Uint      FD5 at 3D sample 0: the frontmost translucent layer with alpha > 0 there,
-//                        else the opaque draw, else 0 (the draw's entity index; never read for colour)
+//                        else the opaque draw, else 0 (the draw's entity index, a card glyph's own
+//                        Draw2D.entity or else its card's; never read for colour)
 //   depth   R32Float     the opaque depth at sample 0, reversed (1 at near, 0 far and where nothing is)
 //   store   storage buffer, per unresolved pixel 64 bytes: for each sample s = 0..3, four words of two
 //           halves each: (O.r | O.g << 16), (O.b | W << 16), (S.r | S.g << 16), (S.b)
@@ -48,6 +60,14 @@
 // premultiplies that by base_color.a (straight alpha). An opaque draw ignores base_color.a. v points
 // to the camera's position (perspective) or along the camera's +Z (orthographic). Back faces are
 // culled unless the draw is double-sided, which shades them with the normal flipped.
+//
+// Cards (FD10, snapshot.fbs InWorldCard): each Draw2D of a card is a quad on the card's plane, both
+// faces drawn, after the translucent meshes, riding the transparency pass with key (card's draw
+// index, its position in the card) and alpha = paint alpha x opacity x coverage. Coverage is Slug's
+// (tier1_card.slang) from the path's curves, cubic segments converted to quadratics within 1/8192 of
+// the path's extent; a fragment of alpha 0 adds no layer. A DisplayReferred card shows its paint as
+// display-linear colour (sRGB-decoded); a SceneReferred one is lit as a surface of the paint's colour,
+// roughness 1, no metal, the card's +Z its normal. Fills only, solid paints only.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -60,6 +80,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
+#include "palladion/render/expr/prepass.h"
 #include "palladion/rhi/preset.h"
 #include "palladion/rhi/rhi.h"
 
@@ -67,9 +88,11 @@ namespace palladion::render::tier1 {
 
 inline constexpr std::string_view kTransparencyPass = "tier1.transparency";
 inline constexpr std::string_view kAbufPxCs = "abuf_px_cs";
+inline constexpr std::string_view kTile = "tile";
 
 // Registers Tier 1's pass variants and the built-in presets' preference lines (rhi/preset.h):
-// `tier1.transparency` = `abuf_px_cs` on both backends. The tile variant joins at K6.b.
+// `tier1.transparency` has `abuf_px_cs` (both backends) and `tile` (Metal with tile memory); Vulkan
+// presets list abuf_px_cs, Metal presets tile then abuf_px_cs (FD8).
 void registerTier1Variants(rhi::VariantRegistry&);
 
 // The bytes of a resource the snapshot names by hash (a MeshData), or an empty span when absent.
@@ -125,7 +148,9 @@ class Tier1Pass {
   // Pipelines for `device` and targets for `width` x `height` (the preset's output); `slots` frames
   // in flight. Throws std::runtime_error when the device lacks what the pass needs (4x samples,
   // 32-wide subgroups) or refuses a pipeline.
-  Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {});
+  // `evaluator`: the expression pre-pass's, from the resolved preset (FD8, FD11), for KernelGeometry.
+  Tier1Pass(rhi::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t slots, Limits = {},
+            std::string_view variant = kAbufPxCs, expr::Evaluator evaluator = expr::Evaluator::Tape);
   ~Tier1Pass();
   Tier1Pass(const Tier1Pass&) = delete;
   Tier1Pass& operator=(const Tier1Pass&) = delete;
@@ -140,15 +165,27 @@ class Tier1Pass {
   // pass (C1 FD9: no pixel changes code on the frame a 3D object appears elsewhere).
   static std::array<float, 3> background_linear(const schema::ViewSection&);
 
-  // The CPU half of a frame: draw records per step, meshes uploaded (cached by hash), lights and
-  // exposure. `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for what
-  // K6.a does not draw (a KernelGeometry draw, a card with draws, more than 8 lights, more than
-  // 65535 draws) and for a mesh missing or malformed.
+  // The CPU half of a frame: draw records per step, meshes uploaded (cached by hash), each
+  // KernelGeometry's surface prepared for the pre-pass (K8, Y7: its ExprGraph resource by hash;
+  // under a kernel preset its kernel compiles now, or was compiled for its structure before), lights
+  // and exposure; each card's glyph records, with the Slug data of their paths (built once per path
+  // hash and cached). `snapshot` has passed validate_snapshot for `shutter_steps`. Throws Refused for
+  // what this build does not draw (a card draw it cannot fill, TIER1_CARD_UNSUPPORTED; more than 8
+  // lights; more than 65535 draws and cards), for a mesh, path or kernel resource missing or
+  // malformed (TIER1_RESOURCE_INVALID) and for a KernelGeometry the pre-pass refuses
+  // (TIER1_KERNEL_GEOMETRY_INVALID).
   PreparedPtr prepare(const schema::FrameSnapshot& snapshot, std::uint32_t shutter_steps, const ResourceFn& resources);
   // The number of distinct 3D steps: 1 when every per-step vector of the view and the Tier-1
   // section has length 1 (the 3D result is the same at every step), else the shutter steps.
   static std::uint32_t steps_3d(const Prepared&);
 
+  // Records the pre-pass of the frame's KernelGeometry draws into `encoder` (nothing without one)
+  // and points their draws at its streams, which are drawn as given (FD11: a non-finite position's
+  // triangles are already degenerate). Once per submission of the frame, before its steps are
+  // recorded into that submission: the pre-pass rewrites a surface's streams at every recording.
+  // Every job was checked by prepare; throws std::runtime_error, carrying the pre-pass's reason, when
+  // the device fails one (a buffer, bind group or pass it does not create).
+  void prepass(rhi::CommandEncoder& encoder, Prepared&);
   // Uploads the frame's records into the slot (call before recording any step of it, and again
   // before recording it again after an overflow).
   void begin(std::uint32_t slot, const Prepared&);
@@ -166,6 +203,10 @@ class Tier1Pass {
   std::uint32_t bands() const;
   std::uint64_t node_capacity() const;
   std::uint64_t store_capacity() const;
+  // Device memory the pass holds now, by its own allocations (textures at their texel size, sample
+  // count included; a memoryless attachment holds none): its targets, Y10 and the store, the node
+  // pool and the A-buffer's heads. Meshes, per-slot records and pipelines are not counted.
+  std::uint64_t device_bytes() const;
   // Whether the mesh cache holds the mesh `hash` (tests: pinning and eviction).
   bool caches_mesh(const ir::Hash& hash) const;
 

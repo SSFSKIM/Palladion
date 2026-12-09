@@ -234,6 +234,166 @@ TEST(Container, RefusesMalformedInput) {
   EXPECT_TRUE(refused(built, Verify::Full));
 }
 
+// FlatBuffers verifies a union whose tag names a member and whose value is absent;
+// the build's object API, and every reader after it, would dereference it.
+TEST(Container, RefusesAUnionTagWithoutItsValue) {
+  auto set_tag = [](const void* table, flatbuffers::voffset_t field, std::uint8_t tag) {
+    auto* t = reinterpret_cast<flatbuffers::Table*>(const_cast<void*>(table));
+    return t->SetField<std::uint8_t>(field, tag, 0);
+  };
+  // The wire: a clip whose content is NONE (stored, as every builder stores it),
+  // then tagged Tween in place.
+  auto pkg = test::minimal_package();
+  pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+  auto track = std::make_unique<S::TrackT>();
+  track->property = S::PropertyId::Opacity;
+  track->clips.push_back(std::make_unique<S::ClipT>());
+  pkg->composition->tracks.push_back(std::move(track));
+  auto w = test::wire(*pkg, {});
+  {
+    Diagnostics d;
+    const auto c = parse_container(w, Verify::Structure, d);
+    ASSERT_TRUE(c) << d.items().front().message;
+    ASSERT_TRUE(set_tag(c->package()->composition()->tracks()->Get(0)->clips()->Get(0), S::Clip::VT_CONTENT_TYPE,
+                        std::uint8_t(S::ClipContent::Tween)));
+  }
+  Diagnostics d;
+  EXPECT_FALSE(parse_container(w, Verify::Structure, d));
+  ASSERT_TRUE(d.contains("PACKAGE_INVALID"));
+  EXPECT_NE(d.items().front().message.find("composition.tracks[0].clips[0].content"), std::string::npos)
+      << d.items().front().message;
+  Diagnostics db;
+  EXPECT_FALSE(build_package(w, db));
+  EXPECT_TRUE(db.contains("PACKAGE_INVALID"));
+
+  // A built package: a node whose kind is NONE, tagged Path2D in place.
+  auto built_pkg = test::minimal_package();
+  built_pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+  built_pkg->composition->nodes[0]->kind.Reset();
+  auto file = build_ok(test::wire(*built_pkg, {})).file;
+  {
+    Diagnostics d0;
+    const auto c = parse_container(file, Verify::Structure, d0);
+    ASSERT_TRUE(c);
+    ASSERT_TRUE(set_tag(c->package()->composition()->nodes()->Get(0), S::Node::VT_KIND_TYPE,
+                        std::uint8_t(S::NodeKind::Path2D)));
+  }
+  Diagnostics dp;
+  EXPECT_FALSE(parse_container(file, Verify::Structure, dp));
+  EXPECT_TRUE(dp.contains("PACKAGE_INVALID"));
+}
+
+/// The message of a wire's refusal at parse_container, or empty when it loads.
+std::string refusal(const std::vector<std::uint8_t>& w) {
+  Diagnostics d;
+  if (parse_container(w, Verify::Structure, d)) return {};
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID"));
+  return d.items().empty() ? std::string("?") : d.items().front().message;
+}
+
+TEST(Container, RefusesAnEnumValueNoMemberDeclares) {
+  // A table's field: a track's property.
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId(999);
+    pkg->composition->tracks.push_back(std::move(track));
+    const auto w = test::wire(*pkg, {});
+    EXPECT_NE(refusal(w).find("composition.tracks[0].property: 999, not a member of PropertyId"), std::string::npos)
+        << refusal(w);
+    Diagnostics db;
+    EXPECT_FALSE(build_package(w, db));  // the build reads the wire through the same check
+    EXPECT_TRUE(db.contains("PACKAGE_INVALID"));
+  }
+  // A struct's field: a constraint's anchor.
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto c = std::make_unique<S::ConstraintT>();
+    c->a = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind(9), 0);
+    c->b = std::make_unique<S::TimeAnchor>(S::TimeAnchorKind::SceneStart, 0);
+    pkg->composition->timing = std::make_unique<S::TimingT>();
+    pkg->composition->timing->constraints.push_back(std::move(c));
+    EXPECT_NE(refusal(test::wire(*pkg, {})).find("composition.timing.constraints[0].a.kind: 9, not a member of TimeAnchorKind"),
+              std::string::npos)
+        << refusal(test::wire(*pkg, {}));
+  }
+  // A union's tag naming no member, its value present: a clip tagged 200 in place.
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId::Opacity;
+    auto clip = std::make_unique<S::ClipT>();
+    clip->content.Set(S::TweenT());
+    track->clips.push_back(std::move(clip));
+    pkg->composition->tracks.push_back(std::move(track));
+    auto w = test::wire(*pkg, {});
+    {
+      Diagnostics d;
+      const auto c = parse_container(w, Verify::Structure, d);
+      ASSERT_TRUE(c) << d.items().front().message;  // loads until the tag is broken
+      auto* t = reinterpret_cast<flatbuffers::Table*>(
+          const_cast<S::Clip*>(c->package()->composition()->tracks()->Get(0)->clips()->Get(0)));
+      ASSERT_TRUE(t->SetField<std::uint8_t>(S::Clip::VT_CONTENT_TYPE, 200, 0));
+    }
+    EXPECT_NE(refusal(w).find("composition.tracks[0].clips[0].content: 200, not a member of ClipContent"),
+              std::string::npos)
+        << refusal(w);
+  }
+  // The same tag with no value is named for its tag, not as a member without a value.
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId::Opacity;
+    track->clips.push_back(std::make_unique<S::ClipT>());
+    pkg->composition->tracks.push_back(std::move(track));
+    auto w = test::wire(*pkg, {});
+    {
+      Diagnostics d;
+      const auto c = parse_container(w, Verify::Structure, d);
+      ASSERT_TRUE(c);
+      auto* t = reinterpret_cast<flatbuffers::Table*>(
+          const_cast<S::Clip*>(c->package()->composition()->tracks()->Get(0)->clips()->Get(0)));
+      ASSERT_TRUE(t->SetField<std::uint8_t>(S::Clip::VT_CONTENT_TYPE, 200, 0));
+    }
+    EXPECT_NE(refusal(w).find("composition.tracks[0].clips[0].content: 200, not a member of ClipContent"),
+              std::string::npos)
+        << refusal(w);
+  }
+  // A built package is read by the same check at load: a track's property set in place.
+  {
+    auto pkg = test::minimal_package();
+    pkg->composition->nodes.push_back(test::node(-1, "Scene"));
+    auto track = std::make_unique<S::TrackT>();
+    track->property = S::PropertyId::Opacity;
+    pkg->composition->tracks.push_back(std::move(track));
+    auto file = build_ok(test::wire(*pkg, {})).file;
+    EXPECT_EQ(refusal(file), "");
+    {
+      Diagnostics d;
+      const auto c = parse_container(file, Verify::Structure, d);
+      ASSERT_TRUE(c);
+      auto* t = reinterpret_cast<flatbuffers::Table*>(const_cast<S::Track*>(c->package()->composition()->tracks()->Get(0)));
+      ASSERT_TRUE(t->SetField<std::uint16_t>(S::Track::VT_PROPERTY, 999, 0));
+    }
+    EXPECT_NE(refusal(file).find("composition.tracks[0].property: 999"), std::string::npos) << refusal(file);
+  }
+}
+
+TEST(Container, NoSchemaHasAVectorOfUnions) {
+  // first_invalid_enum_or_union (reflect.cpp) checks a vector of unions' tags as
+  // enum values but does not follow its values or find a tag without one. A schema
+  // diff that adds such a field extends that walk, and this test, in the same diff.
+  for (const reflection::Object* o : *schema().objects())
+    for (const reflection::Field* f : *o->fields())
+      EXPECT_FALSE(f->type()->base_type() == reflection::Vector && f->type()->element() == reflection::Union)
+          << o->name()->str() << "." << f->name()->str()
+          << " is a vector of unions: extend first_invalid_enum_or_union to follow it";
+}
+
 TEST(Container, BuildRefusesBadReferencesVersionsAndPackages) {
   auto expect_refused = [](const std::vector<std::uint8_t>& w, const char* why) {
     Diagnostics d;

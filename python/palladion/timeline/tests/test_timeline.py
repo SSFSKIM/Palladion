@@ -13,7 +13,7 @@ import pytest
 
 from palladion.animation import FadeIn, SpringTo
 from palladion.core import Path as CorePath
-from palladion.mobject import Mobject
+from palladion.mobject import Mobject, RecordedBoxes, using_measure_provider
 from palladion.rate import smooth
 from palladion.timeline import Hold, Parallel, Scene, Sequential, Wait
 from palladion_materializer.blobstore.local import BlobStore
@@ -204,7 +204,9 @@ def test_the_fixture_scene_builds_with_its_cues_as_constants(pld_ir) -> None:
         narr,
         Sequential(FadeIn(eq, key="eq_in"), Wait(0.5), FadeIn(label, key="label_in").at(curve), Hold(),
                    SpringTo(eq, (3, 2), stiffness=120, damping=18, key="spring").at(strips)))
-    p = pld_ir.build(s)
+    # Until K9 wires the daemon's measure, typeset sizes come from recorded boxes (em).
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 3.0, 0.75))):
+        p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     words = json.loads((FIXTURE / "riemann.lock" / "assets" / "narr" / "seg1.json").read_text())["speech"]["words"]
@@ -252,3 +254,30 @@ def test_a_word_half_a_frame_past_a_frame_pins_to_the_later_frame(pld_ir, tmp_pa
     assert p.returncode == 0, p.stderr
     got = by_label(pld_ir.spans())
     assert got[req["id"]][0] == 30 and got["A"][0] == 30 + 8
+
+
+def test_a_copy_of_an_item_is_a_new_item_on_the_same_mobjects() -> None:
+    """Manim's `Animation.copy`: the same values with an identity of its own, so a copy
+    is placed on the timeline as a second leaf; it animates the same handles."""
+    a = square("a")
+    fade = FadeIn(a, run_time=2).at(1.0)
+    twin = fade.copy()
+    assert twin is not fade and twin.mobjects == fade.mobjects and twin.mobjects[0] is a
+    assert (twin.length, twin._at) == (fade.length, fade._at)
+    seq = Sequential(fade, Wait(1))
+    other = seq.copy()
+    assert other.items[0] is not fade and other.items[0].mobjects[0] is a and len(other.items) == 2
+    seq.add(Wait(2))
+    assert len(other.items) == 2
+
+
+def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> None:
+    outside = Wait(3)
+    a = Wait(1)
+    g = Sequential(a, Wait(2).at(a.end), Wait(1).at(outside.start))
+    c = g.copy()
+    assert c.items[1]._at.item is c.items[0] and c.items[1]._at.which == "end"
+    assert c.items[2]._at.item is outside
+    s = Scene()
+    s.timeline = Sequential(outside, c)
+    s.to_wire()

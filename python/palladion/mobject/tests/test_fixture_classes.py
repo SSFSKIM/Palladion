@@ -67,7 +67,7 @@ def test_a_star_import_gives_exactly_the_export_list() -> None:
     import sys
 
     code = ("import palladion.text, palladion.plot; ns = {}; exec('from palladion import *', ns); "
-            "import palladion.vocabulary as v; print(sorted(set(ns) - {'__builtins__'}) == sorted(v.__all__))")
+            "import palladion.vocabulary as v; print(sorted(set(ns) - {'__builtins__'}) == sorted([*v.__all__, 'run']))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "True"
 
@@ -83,6 +83,8 @@ def test_the_core_imports_without_the_materializer() -> None:
     # builds to its wire form without it (the engine's Python tests run this way).
     code = ("import sys; sys.modules['palladion_materializer'] = None; import palladion.core; import palladion\n"
             "from palladion import *\n"
+            "from palladion.mobject import RecordedBoxes, set_measure_provider\n"
+            "set_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75)))\n"
             "s = Scene(fps=30); t = Text('x', key='t'); s.add(t, MathTex('y'))\n"
             "s.timeline = Sequential(FadeIn(Text('z')), Wait(1)); assert s.to_wire()[:4] == b'PLDN'")
     subprocess.run([sys.executable, "-c", code], env=env, check=True)

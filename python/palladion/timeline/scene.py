@@ -1,11 +1,19 @@
 """The scene: its content, its narration and its timeline tree, compiled to the core
 scene when it is handed over (C3 AD5, AD12; owner V3).
 
-`Scene(fps, background=BLACK, frame_height=8.0, aspect=16/9)` lowers to the core
-scene (`scene.core`). `scene.add(*mobjects)` puts handles' nodes on screen from frame 0;
-`scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
+`Scene(fps, background=BLACK, frame_height=8.0, aspect=16/9)` (the current theme's,
+when not given) lowers to the core scene (`scene.core`). `scene.add(*mobjects)` puts
+handles' nodes on screen from frame 0; `scene.timeline` is the root of the timeline tree. `to_wire()` compiles the tree into
 the core's intervals, groups, constraints, cues and clips, emits the wire, and leaves
 the scene as it was, so it can be emitted again. The solve stays the build's.
+
+`Scene.remove` and `Scene.replace` are ported from `manim/scene/scene.py` of Manim CE
+0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community developers,
+MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file). Changed from
+Manim's code: they edit the handles the scene was given and settle its root, as one
+edit that changes nothing when it fails; one renderer, so no OpenGL branch or
+foreground list; and `remove` keeps an owner, taking what is removed out of its
+family, where Manim dissolves a group.
 """
 
 from __future__ import annotations
@@ -15,11 +23,13 @@ import tempfile
 from fractions import Fraction
 from pathlib import Path
 
+from palladion.compat import idioms
 from palladion.core import Node
 from palladion.core import Scene as CoreScene
 from palladion.core import timing as T
 from palladion.expr import call_site
-from palladion.theme.colors import BLACK, color
+from palladion.theme.colors import color
+from palladion.theme.default import current_theme
 
 from .animation import Animation, Item, Parallel, Sequential, TimePoint
 
@@ -27,12 +37,32 @@ INT64_MAX = T.INT64_MAX
 
 
 class Scene:
-    def __init__(self, fps=60, *, background=BLACK, frame_height: float = 8.0, aspect=Fraction(16, 9),
+    def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
                  key: str | None = None):
+        """`background`, `frame_height` and `aspect` not given are the current theme's
+        (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
+        placement reads (`to_edge`, ...): a frame given here must be the theme's, and
+        another one is refused, naming how to set it on the theme."""
+        theme = current_theme()
+        theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
+        if frame_height is not None and float(frame_height) != theme.frame_height:
+            raise ValueError(f"Scene(frame_height={frame_height}): the frame is the theme's, which placement reads, "
+                             f"and the current theme's is {theme.frame_height}: set it there first, "
+                             f"set_theme(dataclasses.replace(current_theme(), frame_height={frame_height}))")
+        if aspect is not None and abs(float(aspect) - float(theme_aspect)) > 1e-12 * float(theme_aspect):
+            raise ValueError(f"Scene(aspect={aspect}): the frame is the theme's, which placement reads, and the "
+                             f"current theme's aspect is {theme.pixel_width}:{theme.pixel_height}: set it there "
+                             "first, set_theme(dataclasses.replace(current_theme(), pixel_width=..., "
+                             "pixel_height=...))")
+        background = theme.background if background is None else background
+        frame_height = theme.frame_height
+        aspect = theme_aspect
         self.core = CoreScene(fps, background=color(background), frame_height=frame_height, aspect=aspect,
                               key=key)
         self.timeline: Item | None = None
         self.narrations: list = []
+        self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        self._placed: set[int] = set()  # the root's children those handles put there
         file, _ = call_site()
         # The scene's lock directory, read when a narration is declared (C6: `<stem>.lock/`
         # beside the scene's script); set it before `narrate` to read another.
@@ -63,11 +93,117 @@ class Scene:
         return self.core.frame_rate
 
     def add(self, *mobjects) -> Scene:
-        """Puts `mobjects` on screen from frame 0, painted in this order after what is there."""
-        from palladion.mobject.handle import nodes_of
+        """Puts `mobjects` (each with its family; a collection's members) on screen from
+        frame 0, painted in this order after what is there; a handle added again moves
+        to the top, as in Manim. The scene keeps the handles, so its root's children
+        follow their families (`expand`): now, and again at the hand-over."""
+        from palladion.mobject.handle import family_nodes
 
-        self.core.add(*nodes_of(mobjects, "Scene.add"))
+        family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
+        return self._edit([h for h in self._handles if not any(h is m for m in mobjects)] + list(mobjects),
+                          "Scene.add")
+
+    def remove(self, *mobjects) -> Scene:
+        """Takes `mobjects` and their families off, as Manim's `restructure_mobjects`
+        does: a collection whose family holds one of them is dissolved into its other
+        members, in its place. An owner is not dissolved (its node draws its members):
+        it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
+        `scene/scene.py`; licences and notice beside this file)."""
+        gone = {id(f) for m in mobjects for f in m.get_family()}
+        edits: list = []
+
+        def take_out(owner) -> None:
+            """Prunes the surviving graph's links to what is removed, following only links
+            that survive, so a removed branch (reached through any alias) stays whole and
+            reusable."""
+            seen, stack = set(), [owner]
+            while stack:
+                h = stack.pop()
+                if id(h) in seen:
+                    continue
+                seen.add(id(h))
+                if any(id(m) in gone for m in h.submobjects):
+                    edits.append((h, h.submobjects))
+                stack.extend(m for m in h.submobjects if id(m) not in gone)
+
+        def keep(handles) -> list:
+            out = []
+            for h in handles:
+                if id(h) in gone:
+                    continue
+                if not any(id(f) in gone for f in h.get_family()):
+                    out.append(h)
+                elif h._owns_members():
+                    take_out(h)
+                    out.append(h)
+                else:
+                    out.extend(keep(h.submobjects))
+            return out
+
+        handles = keep(self._handles)
+        new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
+        return self._edit(handles, "Scene.remove", new_members)
+
+    def replace(self, old_mobject, new_mobject) -> None:
+        """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
+        the first handle (breadth first) whose members hold it, which changes that
+        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`;
+        licences and notice beside this file). Nothing changes when it fails."""
+        if old_mobject is None or new_mobject is None:
+            raise ValueError("Specified mobjects cannot be None")
+        if old_mobject is new_mobject:
+            return
+        handles = [h for h in self._handles if h is not new_mobject]
+        for i, h in enumerate(handles):
+            if h is old_mobject:
+                handles[i] = new_mobject
+                self._edit(handles, "Scene.replace")
+                return
+        layer = handles
+        while layer:
+            for h in layer:
+                members = h.submobjects
+                for i, m in enumerate(members):
+                    if m is old_mobject:
+                        self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
+                        return
+            layer = [m for h in layer for m in h.submobjects]
+        raise ValueError(f"Could not find {old_mobject} in scene")
+
+    def clear(self) -> Scene:
+        """Takes everything off the scene."""
+        return self._edit([], "Scene.clear")
+
+    def _edit(self, handles: list, what: str, members=()) -> Scene:
+        """One edit of the scene: the handles' members (`members`, pairs of a handle and
+        its new members) and the scene's own handles, applied together or not at all."""
+        old_handles, done = self._handles, []
+        try:
+            for h, new in members:
+                done.append((h, h.submobjects))
+                h.submobjects = new
+            self._handles = handles
+            self._sync_root(what)
+        except BaseException:
+            self._handles = old_handles
+            for h, old in reversed(done):
+                h.submobjects = old
+            raise
         return self
+
+    def _sync_root(self, what: str = "Scene.add") -> None:
+        from palladion.mobject.membership import settle
+
+        self._placed = settle(self._handles, root=self.core.root, placed=self._placed, also=self._timeline_handles(),
+                              what=what)
+
+    def _timeline_handles(self) -> list:
+        out, items = [], [self.timeline] if self.timeline is not None else []
+        while items:
+            it = items.pop()
+            out.extend(getattr(it, "mobjects", ()))
+            items.extend(getattr(it, "items", ()))
+        return out
 
     def narrate(self, asset_id: str, text: str, *, key: str | None = None, **spec):
         """Declares a speech request (`spec` is the provider's: voice, model, ...) and
@@ -95,15 +231,31 @@ class Scene:
     def to_wire(self) -> bytes:
         from palladion.narration.narration import UnboundSpeech
 
+        # A Manim scene class handed over with its body in `construct`, empty: nothing added
+        # and no timeline (a scene whose own code ran `construct` and added content is content).
+        idioms.hook_in_use(self, "Scene", unless=lambda cls: (self.timeline is not None or bool(self._handles)
+                                                              or bool(self.core.root.children)))
         unbound = [n for n in self.narrations if not n.bound]
         if unbound:
             raise UnboundSpeech(unbound)
+        self._hand_over()
         journal = _Journal(self.core)
         try:
             _Compiler(self, journal).compile()
             return self.core.to_wire()
         finally:
             journal.restore()
+
+    def _hand_over(self) -> None:
+        """Settles the scene's tree (every owner's members and the root's children, from
+        the handles as they stand now), then what a handle leaves until it is needed (a
+        typeset node's centring on its ink box), for every handle the scene was given
+        or the timeline names."""
+        from palladion.mobject.membership import reachable
+
+        self._sync_root()
+        for m in reachable(list(self._handles) + self._timeline_handles()):
+            m._hand_over()
 
     def write_wire(self, path) -> None:
         data = self.to_wire()
@@ -115,6 +267,11 @@ class Scene:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+
+# Manim's `play`, `wait`, scene updaters and the rest of its stateful scene: each raises
+# MANIM_IDIOM, naming the timeline form (compat/).
+idioms.install(Scene, "Scene")
 
 
 class _Journal:
@@ -354,8 +511,12 @@ class _Compiler:
                              "add its container to the scene")
         self.node(node)
         self.core.root.add(node)
+        # Presence is a constant step to 1 at the introduction. A constant authored base is
+        # ANDed into it (exact); an authored expression is M3's live presence's to combine.
+        authored = node.visible
+        step = authored if isinstance(authored, float) else 1.0
         node.visible = 0.0
-        self.tween(node, "visible", start=1.0, to=1.0, during=interval)
+        self.tween(node, "visible", start=step, to=step, during=interval)
         stack = [node]
         while stack:
             n = stack.pop()

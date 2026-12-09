@@ -116,6 +116,11 @@ int eval(const char* path) {
     std::fprintf(stderr, "pld-ir: %s\n", error.c_str());
     return 1;
   }
+  for (const ev::ExprNode& n : graph.nodes)
+    if (n.op == ev::ExprOp::Read) {  // a read's value comes from a scene, which eval has none of
+      std::fprintf(stderr, "pld-ir: a Read leaf reads a scene's evaluated state; evaluate it with keys or snapshot\n");
+      return 1;
+    }
   std::vector<std::uint32_t> outputs;
   std::uint32_t params = 0, inputs = 0;
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i) {

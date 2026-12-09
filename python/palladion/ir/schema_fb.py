@@ -24,6 +24,19 @@ class FillRule(object):
     EvenOdd = 1
 
 
+# A stroke's join and cap: a package's Path2D and a snapshot's Stroke.
+class LineJoin(object):
+    Miter = 0
+    Round = 1
+    Bevel = 2
+
+
+class LineCap(object):
+    Butt = 0
+    Round = 1
+    Square = 2
+
+
 # How a node's colour values are interpreted (root I4).
 class RadiometricDomain(object):
     Inherit = 0
@@ -71,6 +84,7 @@ class ExprOp(object):
     LoopState = 36
     Loop = 37
     LoopResult = 38
+    Read = 39
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -115,6 +129,34 @@ class PropertyId(object):
     NearClip = 20
     FarClip = 21
     ExposureEv100 = 22
+    Value = 23
+    StrokeScale = 24
+    TrimStart = 25
+    TrimEnd = 26
+    DashOffset = 27
+    MorphProgress = 28
+    Geometry = 29
+
+
+# What a Read reads of a node (C3 AD6), at the instant being evaluated.
+class ReadChannel(object):
+    # Component `component` of `property`, every track applied (absolute and additive).
+    Property = 0
+    # Element `component` (0-15, column-major as Mat4f) of the node's world transform,
+    # its ancestors' layout origins included.
+    World = 1
+    # Component `component` of the box over the anchors (the on-curve points) of the
+    # node and its descendants' evaluated geometry, in world coordinates: 0-2 the
+    # minimum x, y, z, 3-5 the maximum. Visibility and opacity do not count. Zero in
+    # every component when no node of the subtree has geometry (Manim's empty box).
+    AnchorBox = 2
+    # The same box over every control point, handles included.
+    PointsBox = 3
+
+
+class MorphRule(object):
+    Manim = 0
+    Topology = 1
 
 
 # Geometry sources are an extensible union (FD4): a path deformed through ExprIR
@@ -124,6 +166,14 @@ class PathSource(object):
     PathResource = 1
     ParametricCurve = 2
     SampledCurve = 3
+    ExprPath = 4
+    Morph = 5
+
+
+# How TrimStart and TrimEnd measure a path (C3 AD8).
+class TrimMode(object):
+    Proportion = 0
+    ArcLength = 1
 
 
 class TexEngine(object):
@@ -187,6 +237,8 @@ class NodeKind(object):
     Sliced4D = 14
     SpaceDescriptor = 15
     AudioStemNode = 16
+    Tracker = 17
+    Glyph = 18
 
 
 # How 2D content sits in the frame. Inherit takes the parent's; a root that
@@ -231,6 +283,8 @@ class ClipContent(object):
     Tween = 1
     ExprClip = 2
     Spring = 3
+    ProgressClip = 4
+    WarpClip = 5
 
 
 class Tier1Geometry(object):
@@ -249,18 +303,6 @@ class Geometry2D(object):
 class Paint2D(object):
     NONE = 0
     SolidPaint = 1
-
-
-class LineJoin(object):
-    Miter = 0
-    Round = 1
-    Bevel = 2
-
-
-class LineCap(object):
-    Butt = 0
-    Round = 1
-    Square = 2
 
 
 class Backend(object):
@@ -1091,6 +1133,93 @@ def PropertyEnd(builder):
 
 
 
+# An entry of Composition.reads, which a Read leaf names by its index.
+class Read(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Read()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsRead(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ReadBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Read
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Read
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Read
+    def Channel(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Read
+    def Property(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, o + self._tab.Pos)
+        return 0
+
+    # Read
+    def Component(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Taken once, at the start of the clip whose expression holds it, before
+    # activation: the value at that instant with every clip of positive length that
+    # starts then left out (an absolute one leaves its property at its current value,
+    # an additive one adds nothing), clips that end then included. Valid only inside
+    # a ProgressClip's or a Warp's expression. A captured read is no edge of the
+    # read-cycle check: a capture looks only backwards (C3 AD7).
+    # Read
+    def Captured(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def ReadStart(builder):
+    builder.StartObject(5)
+
+def ReadAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def ReadAddChannel(builder, channel):
+    builder.PrependUint8Slot(1, channel, 0)
+
+def ReadAddProperty(builder, property):
+    builder.PrependUint16Slot(2, property, 0)
+
+def ReadAddComponent(builder, component):
+    builder.PrependUint32Slot(3, component, 0)
+
+def ReadAddCaptured(builder, captured):
+    builder.PrependBoolSlot(4, captured, 0)
+
+def ReadEnd(builder):
+    return builder.EndObject()
+
+
+
 class Group(object):
     __slots__ = ['_tab']
 
@@ -1293,6 +1422,256 @@ def SampledCurveEnd(builder):
 
 
 
+# Geometry sources are an extensible union (FD4): a path deformed through ExprIR
+# is an appended member, and what a path is does not change.
+# A path whose control points are expressions (C3 AD6): `verbs` names a PathVerbs
+# resource, and `points` holds two outputs (x, y) per point the verbs consume, in
+# local units. Evaluated on the CPU per frame into the snapshot's inline path with
+# its verbs kept; realized once when no output varies with time. Runtime inputs are
+# allowed: nothing of it is baked.
+class ExprPath(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ExprPath()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsExprPath(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ExprPathBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ExprPath
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ExprPath
+    def Verbs(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # ExprPath
+    def Points(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ExprPathStart(builder):
+    builder.StartObject(2)
+
+def ExprPathAddVerbs(builder, verbs):
+    builder.PrependStructSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
+
+def ExprPathAddPoints(builder, points):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(points), 0)
+
+def ExprPathEnd(builder):
+    return builder.EndObject()
+
+
+
+# A morph (C3 AD8) from node `source`'s geometry and style at the start of timing
+# interval `interval`, taken before activation (C3 AD7), to node `target`'s
+# evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
+# Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
+# `path_arc` radians) and style (in encoded sRGB).
+class Morph(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Morph()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMorph(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def MorphBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Morph
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Morph
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Morph
+    def Target(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Morph
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Morph
+    def PathArc(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # Morph
+    def Rule(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+def MorphStart(builder):
+    builder.StartObject(5)
+
+def MorphAddSource(builder, source):
+    builder.PrependUint32Slot(0, source, 0)
+
+def MorphAddTarget(builder, target):
+    builder.PrependUint32Slot(1, target, 0)
+
+def MorphAddInterval(builder, interval):
+    builder.PrependUint32Slot(2, interval, 0)
+
+def MorphAddPathArc(builder, pathArc):
+    builder.PrependFloat64Slot(3, pathArc, 0.0)
+
+def MorphAddRule(builder, rule):
+    builder.PrependUint8Slot(4, rule, 0)
+
+def MorphEnd(builder):
+    return builder.EndObject()
+
+
+
+# A dash pattern (C3 AD8). With `pattern` empty, Manim's DashedVMobject: `count`
+# dashes, each `ratio` of its period dashed, of equal arc length when
+# `equal_lengths`, else of equal parameter steps; DashOffset shifts it by that
+# fraction of a period (Manim's dash_offset). With `pattern` set, on and off
+# lengths in turn, in local units of arc length, repeated along the path; DashOffset
+# shifts it by that length.
+class Dash(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Dash()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsDash(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def DashBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Dash
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Dash
+    def Count(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Dash
+    def Ratio(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.5
+
+    # Dash
+    def EqualLengths(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
+    # Dash
+    def Pattern(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # Dash
+    def PatternAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # Dash
+    def PatternLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Dash
+    def PatternIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+def DashStart(builder):
+    builder.StartObject(4)
+
+def DashAddCount(builder, count):
+    builder.PrependUint32Slot(0, count, 0)
+
+def DashAddRatio(builder, ratio):
+    builder.PrependFloat64Slot(1, ratio, 0.5)
+
+def DashAddEqualLengths(builder, equalLengths):
+    builder.PrependBoolSlot(2, equalLengths, 1)
+
+def DashAddPattern(builder, pattern):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(pattern), 0)
+
+def DashStartPatternVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def DashEnd(builder):
+    return builder.EndObject()
+
+
+
+# A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp
+# clips on Geometry); the dash pattern is laid along the whole path, and the trim
+# cuts what it leaves. Absent `dash` draws the path whole.
 class Path2D(object):
     __slots__ = ['_tab']
 
@@ -1339,8 +1718,48 @@ class Path2D(object):
             return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
         return 0
 
+    # The stroke's join, cap and miter limit (the snapshot's Stroke); the limit is
+    # read only for a Miter join. Manim's theme writes Miter, Butt and 10.
+    # Path2D
+    def Join(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Path2D
+    def Cap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Path2D
+    def MiterLimit(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 4.0
+
+    # Path2D
+    def TrimMode(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Path2D
+    def Dash(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Dash()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def Path2DStart(builder):
-    builder.StartObject(3)
+    builder.StartObject(8)
 
 def Path2DAddSourceType(builder, sourceType):
     builder.PrependUint8Slot(0, sourceType, 0)
@@ -1350,6 +1769,21 @@ def Path2DAddSource(builder, source):
 
 def Path2DAddFillRule(builder, fillRule):
     builder.PrependUint8Slot(2, fillRule, 0)
+
+def Path2DAddJoin(builder, join):
+    builder.PrependUint8Slot(3, join, 0)
+
+def Path2DAddCap(builder, cap):
+    builder.PrependUint8Slot(4, cap, 0)
+
+def Path2DAddMiterLimit(builder, miterLimit):
+    builder.PrependFloat64Slot(5, miterLimit, 4.0)
+
+def Path2DAddTrimMode(builder, trimMode):
+    builder.PrependUint8Slot(6, trimMode, 0)
+
+def Path2DAddDash(builder, dash):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(dash), 0)
 
 def Path2DEnd(builder):
     return builder.EndObject()
@@ -1983,6 +2417,115 @@ def SurfaceAddDoubleSided(builder, doubleSided):
     builder.PrependBoolSlot(2, doubleSided, 0)
 
 def SurfaceEnd(builder):
+    return builder.EndObject()
+
+
+
+# A value tracker (C3 AD6): a node with no geometry whose one property, Value, other
+# expressions read.
+class Tracker(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Tracker()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsTracker(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def TrackerBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Tracker
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+def TrackerStart(builder):
+    builder.StartObject(0)
+
+def TrackerEnd(builder):
+    return builder.EndObject()
+
+
+
+# A typeset item of its parent Text or Equation as a node of its own (C3 AD9),
+# declared with the key of the item of that request it stands for: the item's
+# source byte range [source_start, source_end) in the typeset node's source, and its
+# ordinal among the items that share that range, in the typesetter's order. An item
+# whose range is unknown has source_start = source_end = 0xFFFFFFFF. `item` is the
+# index of the bound item in the parent's TypesetResult.items, written by the
+# build; 0xFFFFFFFF in the wire form.
+class Glyph(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Glyph()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGlyph(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GlyphBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Glyph
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Glyph
+    def SourceStart(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Glyph
+    def SourceEnd(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Glyph
+    def Ordinal(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # Glyph
+    def Item(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def GlyphStart(builder):
+    builder.StartObject(4)
+
+def GlyphAddSourceStart(builder, sourceStart):
+    builder.PrependUint32Slot(0, sourceStart, 0)
+
+def GlyphAddSourceEnd(builder, sourceEnd):
+    builder.PrependUint32Slot(1, sourceEnd, 0)
+
+def GlyphAddOrdinal(builder, ordinal):
+    builder.PrependUint32Slot(2, ordinal, 0)
+
+def GlyphAddItem(builder, item):
+    builder.PrependUint32Slot(3, item, 4294967295)
+
+def GlyphEnd(builder):
     return builder.EndObject()
 
 
@@ -3106,6 +3649,121 @@ def SpringEnd(builder):
 
 
 
+# The property follows an expression of the clip's progress and of the state at its
+# start (C3 AD7): Param 0 is the clip's linear progress in [0, 1], and Params 1..n
+# the n components of the property's current value on the absolute layer, exactly
+# what a FromCurrent gives (Baked.resolved_from names it). Param n+1 is the time
+# since the clip's start (C3 AD13): (t - start) in integer Flicks, then one division
+# by 705,600,000 into seconds, as ExprClip's Param 0, so a whole-frame shift keeps
+# it bit-identical. Read leaves marked captured are taken at the clip's start.
+# Absolute only. The end value is the expression at progress 1 with the same
+# captured values, and Param n+1 at the clip's length in seconds, held as a Tween's
+# is. An expression reading Param n+1 is time-varying.
+class ProgressClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ProgressClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsProgressClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def ProgressClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # ProgressClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ProgressClip
+    def Value(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def ProgressClipStart(builder):
+    builder.StartObject(1)
+
+def ProgressClipAddValue(builder, value):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(value), 0)
+
+def ProgressClipEnd(builder):
+    return builder.EndObject()
+
+
+
+# A pointwise map of the node's geometry over the clip (C3 AD8), on its Geometry
+# track: each control point becomes `map`'s two outputs, an expression of Param 0,
+# the clip's linear progress, and Params 1 and 2, the point's x and y captured at the
+# clip's start in the coordinates of the node's embedding (the scene's frame, or its
+# in-world plane), carried back through the node's transform into those coordinates
+# then. Captured reads are taken at the start; Time, runtime inputs and live reads
+# are the shutter step's. After the clip the geometry holds the map at progress 1.
+# `smooth_handles` recomputes handles by Manim's smoothing; otherwise every control
+# point maps as a point and the verbs are kept.
+class WarpClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = WarpClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsWarpClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def WarpClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # WarpClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # WarpClip
+    def Map(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = ExprRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # WarpClip
+    def SmoothHandles(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
+def WarpClipStart(builder):
+    builder.StartObject(2)
+
+def WarpClipAddMap(builder, map):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(map), 0)
+
+def WarpClipAddSmoothHandles(builder, smoothHandles):
+    builder.PrependBoolSlot(1, smoothHandles, 0)
+
+def WarpClipEnd(builder):
+    return builder.EndObject()
+
+
+
 # A clip spans the solved [start, end) of its timing interval, half-open; a
 # track's last clip holds its end value.
 class Clip(object):
@@ -3522,8 +4180,33 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         return o == 0
 
+    # What the scene's Read leaves read (C3 AD6), by their `index`.
+    # Composition
+    def Reads(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = Read()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def ReadsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def ReadsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -3559,6 +4242,12 @@ def CompositionAddNarrations(builder, narrations):
     builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(narrations), 0)
 
 def CompositionStartNarrationsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def CompositionAddReads(builder, reads):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
+
+def CompositionStartReadsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
@@ -3992,6 +4681,69 @@ def BakedTrackEnd(builder):
 
 
 
+# A typeset item (C3 AD9): its outline (a PathData resource, in its own units),
+# placed by `transform` (an affine [a b c d e f] as Affine2f's, outline units to the
+# typeset node's frame units), with its key (Glyph's) and flags (bit 0: a rule).
+class TypesetItem(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 72
+
+    # TypesetItem
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # TypesetItem
+    def Outline(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 0)
+        return obj
+
+    # TypesetItem
+    def Transform(self, j = None):
+        if j is None:
+            return [self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8 + i * 8)) for i in range(self.TransformLength())]
+        elif j >= 0 and j < self.TransformLength():
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8 + j * 8))
+        else:
+            return None
+
+    # TypesetItem
+    def TransformAsNumpy(self):
+        return self._tab.GetArrayAsNumpy(flatbuffers.number_types.Float64Flags, self._tab.Pos + 8, self.TransformLength())
+
+    # TypesetItem
+    def TransformLength(self):
+        return 6
+
+    # TypesetItem
+    def TransformIsNone(self):
+        return False
+
+    # TypesetItem
+    def SourceStart(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(56))
+    # TypesetItem
+    def SourceEnd(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(60))
+    # TypesetItem
+    def Ordinal(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(64))
+    # TypesetItem
+    def Flags(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(68))
+
+def CreateTypesetItem(builder, outline_index, transform, sourceStart, sourceEnd, ordinal, flags):
+    builder.Prep(8, 72)
+    builder.PrependUint32(flags)
+    builder.PrependUint32(ordinal)
+    builder.PrependUint32(sourceEnd)
+    builder.PrependUint32(sourceStart)
+    for _idx0 in range(6 , 0, -1):
+        builder.PrependFloat64(transform[_idx0-1])
+    builder.Pad(4)
+    builder.Prep(4, 4)
+    builder.PrependUint32(outline_index)
+    return builder.Offset()
+
+
 # A typeset Text or Equation (K3's outlines as package resources).
 class TypesetResult(object):
     __slots__ = ['_tab']
@@ -4063,8 +4815,33 @@ class TypesetResult(object):
             return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
         return 0.0
 
+    # The items, in the typesetter's order, when the node declares Glyph children
+    # (C3 AD9); empty when it declares none, and the node draws as one path.
+    # TypesetResult
+    def Items(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 72
+            obj = TypesetItem()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # TypesetResult
+    def ItemsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # TypesetResult
+    def ItemsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def TypesetResultStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def TypesetResultAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -4083,6 +4860,12 @@ def TypesetResultAddHeight(builder, height):
 
 def TypesetResultAddDepth(builder, depth):
     builder.PrependFloat64Slot(5, depth, 0.0)
+
+def TypesetResultAddItems(builder, items):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(items), 0)
+
+def TypesetResultStartItemsVector(builder, numElems):
+    return builder.StartVector(72, numElems, 8)
 
 def TypesetResultEnd(builder):
     return builder.EndObject()
@@ -4199,6 +4982,61 @@ def LayoutBoxAddOrigin(builder, origin):
     builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(origin), 0)
 
 def LayoutBoxEnd(builder):
+    return builder.EndObject()
+
+
+
+# A Morph's aligned endpoints and both styles, baked by the morph stage (C3 AD8):
+# `data` names a MorphData resource.
+class MorphBake(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MorphBake()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMorphBake(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def MorphBakeBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # MorphBake
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MorphBake
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # MorphBake
+    def Data(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def MorphBakeStart(builder):
+    builder.StartObject(2)
+
+def MorphBakeAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def MorphBakeAddData(builder, data):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(data), 0)
+
+def MorphBakeEnd(builder):
     return builder.EndObject()
 
 
@@ -4345,8 +5183,32 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
         return o == 0
 
+    # Baked
+    def Morphs(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = MorphBake()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def MorphsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def MorphsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -4376,6 +5238,12 @@ def BakedAddLayout(builder, layout):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(layout), 0)
 
 def BakedStartLayoutVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakedAddMorphs(builder, morphs):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(morphs), 0)
+
+def BakedStartMorphsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def BakedEnd(builder):
@@ -5120,6 +5988,270 @@ def BakedTrackDataEnd(builder):
 
 
 
+# The verbs of an ExprPath (package.fbs, C3 AD6): PathVerb values, whose points
+# are the path's expressions.
+class PathVerbs(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = PathVerbs()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsPathVerbs(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def PathVerbsBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # PathVerbs
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # PathVerbs
+    def Verbs(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # PathVerbs
+    def VerbsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # PathVerbs
+    def VerbsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # PathVerbs
+    def VerbsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def PathVerbsStart(builder):
+    builder.StartObject(1)
+
+def PathVerbsAddVerbs(builder, verbs):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
+
+def PathVerbsStartVerbsVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def PathVerbsEnd(builder):
+    return builder.EndObject()
+
+
+
+# A Morph's bake (package.fbs MorphBake, C3 AD8): the source and target aligned to
+# one verb list, x and y interleaved in the morph node's parent space, and each
+# endpoint's style as fill colour (3, sRGB-encoded), fill opacity, stroke colour
+# (3), stroke opacity and stroke width: 9 values.
+class MorphData(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MorphData()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMorphData(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def MorphDataBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # MorphData
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MorphData
+    def Verbs(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 1))
+        return 0
+
+    # MorphData
+    def VerbsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint8Flags, o)
+        return 0
+
+    # MorphData
+    def VerbsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MorphData
+    def VerbsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # MorphData
+    def SourcePoints(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MorphData
+    def SourcePointsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MorphData
+    def SourcePointsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MorphData
+    def SourcePointsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # MorphData
+    def TargetPoints(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MorphData
+    def TargetPointsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MorphData
+    def TargetPointsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MorphData
+    def TargetPointsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+    # MorphData
+    def SourceStyle(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MorphData
+    def SourceStyleAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MorphData
+    def SourceStyleLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MorphData
+    def SourceStyleIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # MorphData
+    def TargetStyle(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
+        return 0
+
+    # MorphData
+    def TargetStyleAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Float64Flags, o)
+        return 0
+
+    # MorphData
+    def TargetStyleLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MorphData
+    def TargetStyleIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
+def MorphDataStart(builder):
+    builder.StartObject(5)
+
+def MorphDataAddVerbs(builder, verbs):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(verbs), 0)
+
+def MorphDataStartVerbsVector(builder, numElems):
+    return builder.StartVector(1, numElems, 1)
+
+def MorphDataAddSourcePoints(builder, sourcePoints):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(sourcePoints), 0)
+
+def MorphDataStartSourcePointsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MorphDataAddTargetPoints(builder, targetPoints):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(targetPoints), 0)
+
+def MorphDataStartTargetPointsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MorphDataAddSourceStyle(builder, sourceStyle):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(sourceStyle), 0)
+
+def MorphDataStartSourceStyleVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MorphDataAddTargetStyle(builder, targetStyle):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(targetStyle), 0)
+
+def MorphDataStartTargetStyleVector(builder, numElems):
+    return builder.StartVector(8, numElems, 8)
+
+def MorphDataEnd(builder):
+    return builder.EndObject()
+
+
+
 class CameraStep(object):
     __slots__ = ['_tab']
 
@@ -5500,7 +6632,7 @@ class KernelGeometry(object):
         return o == 0
 
     # The leaf values per shutter step, step-major: step s's value of leaf i (the
-    # graph's Time and RuntimeInput nodes in node order) at s * leaf_count + i. The
+    # graph's Time, RuntimeInput and Read nodes in node order) at s * leaf_count + i. The
     # steps collapse as every per-step vector does (header): leaf_count values when
     # every step's values are bit-identical, leaf_count * n otherwise, so an animated
     # surface moves within the shutter as Tier1Draw.model does. How K8's pre-pass

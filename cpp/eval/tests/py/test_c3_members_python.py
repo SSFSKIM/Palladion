@@ -1,0 +1,388 @@
+"""C3's schema members (C3 AD6-AD9, schema version after 5): the core SDK writes each
+one into the wire form and reads back what it wrote, and `pld-ir build` refuses
+each, by SCHEMA_MEMBER_UNIMPLEMENTED naming it, until the engine evaluates it.
+
+Run by ctest (`pld_eval_python`), which passes the built `pld-ir` in PALLADION_PLD_IR.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path as FsPath
+
+import pytest
+
+from palladion.core import (Dash, Equation, ExprPath, Glyph, Group, Morph, Path, Scene, TextStyle, Tracker)
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
+
+PLD_IR = os.environ.get("PALLADION_PLD_IR", "")
+if not PLD_IR:
+    pytest.fail("PALLADION_PLD_IR is not set: this test runs under ctest (pld_eval_python)", pytrace=False)
+
+V = fb.PathVerb
+SQUARE = ([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [[0, 0], [1, 0], [1, 1], [0, 1]])
+
+
+def package(scene: Scene):
+    c = container.read(scene.to_wire())
+    return fb.ScenePackage.GetRootAs(c.ir, 0), c
+
+
+def every_member() -> tuple[Scene, dict]:
+    """A scene that uses every member once."""
+    s = Scene(fps=30)
+    k = s.runtime_input("k", 0.5)
+    tracker = Tracker(key="t")
+    a = Path(*SQUARE, key="a", join="round", cap="square", miter_limit=10.0, trim_mode="arc_length",
+             dash=Dash(count=7, ratio=0.25, equal_lengths=False, pattern=(0.1, 0.2)))
+    a.stroke_scale = 2.0
+    a.trim_start, a.trim_end, a.dash_offset = 0.25, 0.75, 0.5
+    curve = ExprPath([V.MoveTo, V.CubicTo], [(0, 0), (tracker.read("value"), 1), (2, k), (3, 0)], key="e")
+    eq = Equation("x+y", Glyph((0, 1), key="x"), Glyph(None, 2, key="u"), style=TextStyle(font_size=0.5))
+    b1, b2 = s.beat(1), s.beat(1)
+    s.timeline = s.seq(b1, b2)
+    morph = Morph(a, curve, during=b2, path_arc=1.5, rule="topology", key="m")
+    s.add(tracker, Group(a, curve, key="g"), eq, morph)
+    tracker.tween("value", to=(3.0, 0.0), during=b1)
+    # A scale by 2 of the current value about the group's captured centre x.
+    centre = a.read_box("anchor", 0, captured=True)
+    a.progress("scale", lambda p, x, y, z: (x * (1 + p), y + centre, z), during=b2)
+    a.translation = (curve.read_world(12), tracker.read("value", 1), 0.0)
+    curve.warp(lambda p, x, y: (x + p * y, y), during=b2, smooth_handles=True)
+    morph.morph_progress = 0.0
+    return s, {"tracker": tracker, "a": a, "curve": curve, "eq": eq, "morph": morph}
+
+
+def nodes_by_key(comp) -> dict:
+    return {comp.Nodes(i).Key().decode(): i for i in range(comp.NodesLength()) if comp.Nodes(i).Key()}
+
+
+def test_every_member_round_trips_through_the_wire() -> None:
+    s, _ = every_member()
+    pkg, c = package(s)
+    comp = pkg.Composition()
+    at = nodes_by_key(comp)
+
+    # The tracker: its kind, and its Value written by a tween.
+    assert comp.Nodes(at["t"]).KindType() == fb.NodeKind.Tracker
+
+    # The path's stroke, trim and dash fields, and its new properties.
+    a = comp.Nodes(at["a"])
+    p = fb.Path2D()
+    p.Init(a.Kind().Bytes, a.Kind().Pos)
+    assert (p.Join(), p.Cap(), p.MiterLimit(), p.TrimMode()) == (
+        fb.LineJoin.Round, fb.LineCap.Square, 10.0, fb.TrimMode.ArcLength)
+    d = p.Dash()
+    assert (d.Count(), d.Ratio(), d.EqualLengths(), list(d.PatternAsNumpy())) == (7, 0.25, False, [0.1, 0.2])
+    ids = {a.Properties(i).Id() for i in range(a.PropertiesLength())}
+    assert {fb.PropertyId.StrokeScale, fb.PropertyId.TrimStart, fb.PropertyId.TrimEnd,
+            fb.PropertyId.DashOffset} <= ids
+
+    # The expression path: verbs as a resource, two outputs per point.
+    e = comp.Nodes(at["e"])
+    p.Init(e.Kind().Bytes, e.Kind().Pos)
+    assert p.SourceType() == fb.PathSource.ExprPath
+    src = fb.ExprPath()
+    src.Init(p.Source().Bytes, p.Source().Pos)
+    verbs = fb.PathVerbs.GetRootAs(c.resources[src.Verbs().Index()][1], 0)
+    assert list(verbs.VerbsAsNumpy()) == [V.MoveTo, V.CubicTo]
+    assert src.Points().OutputsLength() == 8
+
+    # The morph: its ends, span, arc and rule.
+    m = comp.Nodes(at["m"])
+    p.Init(m.Kind().Bytes, m.Kind().Pos)
+    assert p.SourceType() == fb.PathSource.Morph
+    mo = fb.Morph()
+    mo.Init(p.Source().Bytes, p.Source().Pos)
+    assert (mo.Source(), mo.Target(), mo.PathArc(), mo.Rule()) == (at["a"], at["e"], 1.5, fb.MorphRule.Topology)
+    assert mo.Interval() == 1
+
+    # Glyphs: their keys, the unknown range, the unbound item.
+    for key, want in (("x", (0, 1, 0)), ("u", (0xFFFFFFFF, 0xFFFFFFFF, 2))):
+        n = comp.Nodes(at[key])
+        assert n.KindType() == fb.NodeKind.Glyph
+        assert comp.Nodes(n.Parent()).KindType() == fb.NodeKind.Equation
+        g = fb.Glyph()
+        g.Init(n.Kind().Bytes, n.Kind().Pos)
+        assert (g.SourceStart(), g.SourceEnd(), g.Ordinal(), g.Item()) == (*want, 0xFFFFFFFF)
+
+    # Reads: one entry per distinct target, each Read leaf naming its own.
+    reads = [comp.Reads(i) for i in range(comp.ReadsLength())]
+    got = {(r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured()) for r in reads}
+    assert got == {
+        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 0, False),
+        (at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 1, False),
+        (at["a"], fb.ReadChannel.AnchorBox, fb.PropertyId.Translation, 0, True),
+        (at["e"], fb.ReadChannel.World, fb.PropertyId.Translation, 12, False),
+    }
+    graph = comp.Expr()
+    leaves = [graph.Nodes(i).Index() for i in range(graph.NodesLength()) if graph.Nodes(i).Op() == fb.ExprOp.Read]
+    assert sorted(leaves) == list(range(len(reads)))
+    # The expression path's second point's x is the leaf that reads the tracker's value.
+    x1 = graph.Nodes(src.Points().Outputs(2))
+    assert x1.Op() == fb.ExprOp.Read
+    r = comp.Reads(x1.Index())
+    assert (r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured()) == (
+        at["t"], fb.ReadChannel.Property, fb.PropertyId.Value, 0, False)
+
+    # Clips: a progress clip with its expression, a warp on Geometry.
+    kinds = {}
+    for t in range(comp.TracksLength()):
+        tr = comp.Tracks(t)
+        kinds[(tr.Node(), tr.Property())] = [tr.Clips(i).ContentType() for i in range(tr.ClipsLength())]
+    assert kinds[(at["a"], fb.PropertyId.Scale)] == [fb.ClipContent.ProgressClip]
+    assert kinds[(at["e"], fb.PropertyId.Geometry)] == [fb.ClipContent.WarpClip]
+    assert kinds[(at["t"], fb.PropertyId.Value)] == [fb.ClipContent.Tween]
+
+    # Their payloads: the progress clip's three outputs read Params 0..3 (progress,
+    # then the current x, y, z), its y the captured box; the warp's map and flag.
+    def clip_of(node, prop):
+        for t in range(comp.TracksLength()):
+            tr = comp.Tracks(t)
+            if (tr.Node(), tr.Property()) == (node, prop):
+                return tr.Clips(0)
+
+    def params(i):
+        n, out, stack = graph.Nodes(i), set(), [i]
+        while stack:
+            n = graph.Nodes(stack.pop())
+            if n.Op() == fb.ExprOp.Param:
+                out.add(n.Index())
+            for o in (n.A(), n.B(), n.C()):
+                if o != 0xFFFFFFFF:
+                    stack.append(o)
+        return out
+
+    pc = fb.ProgressClip()
+    c = clip_of(at["a"], fb.PropertyId.Scale)
+    pc.Init(c.Content().Bytes, c.Content().Pos)
+    outs = [pc.Value().Outputs(i) for i in range(pc.Value().OutputsLength())]
+    assert [params(o) for o in outs] == [{0, 1}, {2}, {3}]
+
+    def reads_from(i):
+        out, stack = set(), [i]
+        while stack:
+            n = graph.Nodes(stack.pop())
+            if n.Op() == fb.ExprOp.Read:
+                r = comp.Reads(n.Index())
+                out.add((r.Node(), r.Channel(), r.Component(), r.Captured()))
+            stack.extend(o for o in (n.A(), n.B(), n.C()) if o != 0xFFFFFFFF)
+        return out
+
+    assert reads_from(outs[1]) == {(at["a"], fb.ReadChannel.AnchorBox, 0, True)}
+    wc = fb.WarpClip()
+    c = clip_of(at["e"], fb.PropertyId.Geometry)
+    wc.Init(c.Content().Bytes, c.Content().Pos)
+    assert wc.SmoothHandles() and wc.Map().OutputsLength() == 2
+    assert [params(wc.Map().Outputs(i)) for i in range(2)] == [{0, 1, 2}, {2}]
+
+
+def test_a_plain_path_keeps_todays_stroke() -> None:
+    s = Scene(fps=30)
+    s.add(Path(*SQUARE, key="a"))
+    pkg, _ = package(s)
+    n = pkg.Composition().Nodes(1)
+    p = fb.Path2D()
+    p.Init(n.Kind().Bytes, n.Kind().Pos)
+    assert (p.Join(), p.Cap(), p.MiterLimit(), p.TrimMode(), p.Dash()) == (
+        fb.LineJoin.Miter, fb.LineCap.Butt, 4.0, fb.TrimMode.Proportion, None)
+    assert pkg.Composition().ReadsLength() == 0
+
+
+def test_a_read_names_its_node_by_identity() -> None:
+    class Same(Group):
+        def __eq__(self, other):
+            return isinstance(other, Same)
+
+        __hash__ = None
+
+    a, b = Same(key="a"), Same(key="b")
+    s = Scene(fps=30)
+    s.add(a, b, Path(*SQUARE, key="p"))
+    p = s.root.children[2]
+    p.opacity = a.read("opacity") + b.read("opacity")
+    pkg, _ = package(s)
+    comp = pkg.Composition()
+    assert sorted(comp.Reads(i).Node() for i in range(comp.ReadsLength())) == [1, 2]
+
+
+def test_a_read_is_never_concrete_in_python() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        float(Tracker().read("value"))
+
+
+def build_fails(tmp: FsPath, scene: Scene) -> str:
+    wire = tmp / "s.wire"
+    scene.write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode != 0, "the build accepted a member the engine does not evaluate"
+    return p.stdout + p.stderr
+
+
+def one(member: str) -> Scene:
+    """A scene that uses one member."""
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    if member == "Read":
+        t = Tracker()
+        a = Path(*SQUARE)
+        a.opacity = t.read("value") * 0 + 1
+        s.add(t, a)
+    elif member == "Tracker":
+        s.add(Tracker())
+    elif member == "value":
+        g = Group()
+        g._props[fb.PropertyId.Value] = (1.0, 0.0)
+        s.add(g)
+    elif member == "stroke_scale":
+        g = Group()
+        g.stroke_scale = 2.0
+        s.add(g)
+    elif member == "ProgressClip":
+        a = Path(*SQUARE)
+        a.progress("opacity", lambda p, o: (o * p,), during=b)
+        s.add(a)
+    elif member == "ExprPath":
+        s.add(ExprPath([V.MoveTo, V.LineTo], [(0, 0), (1, 1)]))
+    elif member == "join":
+        s.add(Path(*SQUARE, join="round"))
+    elif member == "dash":
+        s.add(Path(*SQUARE, dash=Dash()))
+    elif member == "trim_start":
+        a = Path(*SQUARE)
+        a.trim_start = 0.5
+        s.add(a)
+    elif member == "WarpClip":
+        a = Path(*SQUARE)
+        a.warp(lambda p, x, y: (x, y + p), during=b)
+        s.add(a)
+    elif member == "Morph":
+        a, z = Path(*SQUARE), Path(*SQUARE)
+        s.add(a, z, Morph(a, z, during=b))
+    elif member == "Glyph":
+        s.add(Equation("x", Glyph((0, 1))))
+    elif member == "glyph_warp":
+        g = Glyph((0, 1))
+        g.warp(lambda p, x, y: (x, y * (1 + p)), during=b)
+        s.add(Equation("x", g))
+    return s
+
+
+@pytest.mark.parametrize("member,named", [
+    ("stroke_scale", "stroke_scale"),
+    ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
+    ("trim_start", "trim_start"), ("WarpClip", "WarpClip"), ("Morph", "Morph"), ("Glyph", "Glyph"),
+    ("glyph_warp", "WarpClip"),
+])
+def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
+    out = build_fails(tmp_path, one(member))
+    assert "SCHEMA_MEMBER_UNIMPLEMENTED" in out and named in out, out
+    # A well-formed member is refused only as not evaluated yet, never as malformed.
+    assert "PACKAGE_INVALID" not in out, out
+
+
+
+
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip"])
+def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
+    wire = tmp_path / "s.wire"
+    one(member).write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr
+
+
+def keys_of(tmp: FsPath, scene: Scene, name: str) -> list[str]:
+    wire, pkg = tmp / f"{name}.wire", tmp / f"{name}.pldn"
+    scene.write_wire(wire)
+    b = subprocess.run([PLD_IR, "build", str(wire), "-o", str(pkg)], capture_output=True, text=True)
+    assert b.returncode == 0, b.stdout + b.stderr
+    k = subprocess.run([PLD_IR, "keys", str(pkg)], capture_output=True, text=True)
+    assert k.returncode == 0, k.stderr
+    import json
+    return [json.loads(line)["frame_key"] for line in k.stdout.splitlines()]
+
+
+def test_a_tracker_drives_a_node_through_a_read_without_python(tmp_path: FsPath) -> None:
+    # ValueTracker(0) -> 3 driving x = 2 * value renders as a direct tween of x to 6:
+    # the package replays in pld-ir, with no Python, frame for frame.
+    def make(read: bool) -> Scene:
+        s = Scene(fps=30)
+        lead, b, tail = s.beat(0.2), s.beat(1), s.beat(0.2)
+        s.timeline = s.seq(lead, b, tail)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = 0.04
+        if read:
+            t = Tracker(key="t")
+            s.add(t, a)
+            t.tween("value", to=(3.0, 0.0), during=b)
+            a.translation = (t.read("value") * 2.0, 0.0, 0.0)
+        else:
+            s.add(a)
+            a.tween("translation", to=(6.0, 0.0, 0.0), during=b)
+        return s
+
+    via_read, direct = keys_of(tmp_path, make(True), "read"), keys_of(tmp_path, make(False), "direct")
+    assert via_read == direct
+    assert len(set(via_read)) > 20  # it moves
+
+
+def test_a_relative_clip_renders_as_the_tween_it_equals(tmp_path: FsPath) -> None:
+    # .animate.scale(2) as a clip of progress and the current value, about the centre
+    # a captured box gives: the frames of the tween to the same values, from pld-ir.
+    def make(relative: bool) -> Scene:
+        s = Scene(fps=30)
+        lead, b, tail = s.beat(0.2), s.beat(1), s.beat(0.2)
+        s.timeline = s.seq(lead, b, tail)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = 0.04
+        s.add(a)
+        if relative:
+            right = a.read_box("anchor", 3, captured=True)  # 1 at the start
+            a.progress("scale", lambda p, x, y, z: (x * (1 + p * right), y * (1 + p), z), during=b)
+        else:
+            a.tween("scale", to=(2.0, 2.0, 1.0), during=b)
+        return s
+
+    relative, direct = keys_of(tmp_path, make(True), "relative"), keys_of(tmp_path, make(False), "direct")
+    assert relative == direct
+    assert len(set(relative)) > 20  # it moves
+
+
+def test_a_progress_function_takes_elapsed_seconds_when_it_takes_one_more_argument(tmp_path: FsPath) -> None:
+    # fn(p, *current) keeps its arity; fn(p, *current, elapsed) gets Param n + 1 (C3 AD13).
+    s = Scene(fps=30)
+    b = s.beat(1)
+    s.timeline = b
+    a, c = Path(*SQUARE, key="a"), Path(*SQUARE, key="c")
+    s.add(a, c)
+    a.progress("opacity", lambda p, o: (o * p,), during=b)
+    c.progress("opacity", lambda p, o, elapsed: (o + elapsed,), during=b)
+    pkg, _ = package(s)
+    comp, graph = pkg.Composition(), pkg.Composition().Expr()
+    at = nodes_by_key(comp)
+
+    def params_of(node):
+        for t in range(comp.TracksLength()):
+            tr = comp.Tracks(t)
+            if tr.Node() == node:
+                pc = fb.ProgressClip()
+                pc.Init(tr.Clips(0).Content().Bytes, tr.Clips(0).Content().Pos)
+                out, stack = set(), [pc.Value().Outputs(0)]
+                while stack:
+                    n = graph.Nodes(stack.pop())
+                    if n.Op() == fb.ExprOp.Param:
+                        out.add(n.Index())
+                    stack += [o for o in (n.A(), n.B(), n.C()) if o != 0xFFFFFFFF]
+                return out
+
+    assert params_of(at["a"]) == {0, 1}
+    assert params_of(at["c"]) == {1, 2}  # opacity has one component: elapsed is Param 2
+    wire = tmp_path / "s.wire"
+    s.write_wire(wire)
+    p = subprocess.run([PLD_IR, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stdout + p.stderr

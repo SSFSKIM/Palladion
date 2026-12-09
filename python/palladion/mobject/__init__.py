@@ -1,11 +1,30 @@
-"""palladion.mobject — handles, values, placement, style, the path API (C3 AD1, AD2; owner V3).
+"""palladion.mobject — handles, values, placement, style, the path API (C3 AD1–AD4; owner V3, contract Z4).
 
-At V3's M1 this holds only what the fixture vocabulary of AD12 stands on: the handle,
-the style keywords and `InWorld`. M2 adds the base classes of the contract.
+- `Mobject`: a handle standing for a node (`Mobject(node)` wraps a core node);
+  Manim's placement, reads, style, grouping and copying, on its family.
+- `VMobject`: a path holding Manim's cubic control points, with Manim's path methods.
+- `Group`, `VGroup`: collections, which own nothing.
+- `Owner`, `LayoutOwner`: handles whose node's children are their members' nodes.
+- `Typeset` with a measure provider: an equation or a text as one node.
+- `Vector`, `point`: values and points (AD3).
 """
 
-from .embed import InWorld
-from .handle import Mobject
-from .style import STROKE_WIDTH_UNIT, apply_style
+import numpy as _np
 
-__all__ = ["Mobject", "InWorld", "STROKE_WIDTH_UNIT", "apply_style"]
+from .collection import CurvesAsSubmobjects, Group, VDict, VGroup
+from .embed import InWorld
+from .handle import Mobject, family_nodes
+from .owner import LayoutOwner, Owner
+from .style import STROKE_WIDTH_UNIT, apply_style
+from .typeset import (MeasureProvider, RecordedBoxes, Typeset, TypesetRequest, measure_provider,
+                      set_measure_provider, using_measure_provider)
+from .values import Vector, as_point, point
+from .vmobject import VectorizedPoint, VMobject
+
+# What `from palladion import *` gives authors (vocabulary.py); the rest is imported by name.
+# `np` is numpy, as Manim's `from manim import *` gives it: its ufuncs trace through
+# expressions (`Vector`, root I2).
+np = _np
+
+__all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
+           "InWorld", "np"]
