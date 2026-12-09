@@ -111,8 +111,7 @@ static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, dev
     device atomic_uint* c = stripes + stripe * 16u;
     const uint old = atomic_fetch_add_explicit(c, 1u, memory_order_relaxed);
     if (old >= cap - 1u) {
-        atomic_fetch_sub_explicit(c, 1u, memory_order_relaxed);
-        if (atomic_fetch_add_explicit(c + 1, 1u, memory_order_relaxed) == 0xFFFFFFFFu) atomic_fetch_add_explicit(c + 2, 1u, memory_order_relaxed);
+        atomic_fetch_add_explicit(c + 1, 1u, memory_order_relaxed);  // K6.d R (measurement only): no decrement, no carry
         return head;
     }
     const uint n = stripe * cap + old + 1u;
