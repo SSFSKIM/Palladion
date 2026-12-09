@@ -233,18 +233,23 @@ TEST(CurveReuse, ATrimOfAReusedCurveRunsAtEveryUse) {
   s.tween(plot, P::TrimEnd, span(2, 8), constant({0.25}), constant({1}));
   auto built = build(s);
   ASSERT_TRUE(built);
-  auto e = evaluator(*built);
-  ASSERT_TRUE(e);
-  std::vector<double> previous;
-  for (std::int64_t f = 0; f < 14; ++f) {
-    const auto got = path_at(*e, plot, f);
-    auto fresh = evaluator(*built);
-    const auto want = path_at(*fresh, plot, f);
-    ASSERT_TRUE(got && want) << f;
-    EXPECT_EQ(got->points, want->points) << f;
-    EXPECT_EQ(got->verbs, want->verbs) << f;
-    if (f >= 3 && f <= 10) EXPECT_NE(got->points, previous) << "the trim moves at frame " << f;
-    previous = got->points;
+  // Two walks: from frame 0, where the slot is first filled untrimmed (TrimEnd 1),
+  // and from frame 2, where it is first filled while TrimEnd is 0.25: a slot that
+  // kept the trimmed path would show it trimmed twice from frame 3.
+  for (std::int64_t from : {0, 2}) {
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    std::vector<double> previous;
+    for (std::int64_t f = from; f < 14; ++f) {
+      const auto got = path_at(*e, plot, f);
+      auto fresh = evaluator(*built);
+      const auto want = path_at(*fresh, plot, f);
+      ASSERT_TRUE(got && want) << "from " << from << " frame " << f;
+      EXPECT_EQ(got->points, want->points) << "from " << from << " frame " << f;
+      EXPECT_EQ(got->verbs, want->verbs) << "from " << from << " frame " << f;
+      if (f >= 3 && f <= 10) EXPECT_NE(got->points, previous) << "the trim moves at frame " << f;
+      previous = got->points;
+    }
   }
 }
 
