@@ -581,6 +581,16 @@ TEST_F(Failures, ARangeThatTimesOutFailsOnlyTheSerialsWithoutAnOutcome) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     ASSERT_EQ(metal_hooks::commitsReported(*d, a + 2), 2u) << "C's feedback was not in within 1 s of its commit";
     ASSERT_LT(std::chrono::steady_clock::now() - committed, std::chrono::seconds(2));
+    // What a table's settling is told meanwhile (detail::confirmTables): B, its completion event passed but its
+    // feedback missing, is pending, not succeeded (the event alone would settle a table a late error then fails); C,
+    // every feedback in, is succeeded already, before B's gap closes; A failed.
+    while (!d->completed(a + 2) && std::chrono::steady_clock::now() - committed < std::chrono::seconds(1))
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(d->completed(a + 1) && d->completed(a + 2)) << "the completion event had not passed B and C";
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, a + 1), 0) << "B: completed, feedback missing (0 pending)";
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, a + 2), 1) << "C: every feedback in (1 succeeded)";
+    EXPECT_EQ(metal_hooks::tableOutcome(*d, a), 2) << "A: failed (2)";
+    ASSERT_LT(std::chrono::steady_clock::now() - committed, std::chrono::seconds(2)) << "B's gap may have closed";
 #endif
     EXPECT_TRUE(d->failedBetween(a - 1, a + 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u) << "only B is closed";

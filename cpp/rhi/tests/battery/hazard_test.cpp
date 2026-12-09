@@ -773,6 +773,41 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
     EXPECT_GT(wrongCases + validationErrors, 0u) << "with no dependencies recorded, nothing looked wrong";
 }
 
+// Metal: a table's settling covers later passes of its own command buffer only, and a timestamp ends the command
+// buffer (writeTimestamp). A slow write into a table's buffer, then three dispatches through the table in one
+// submission: the first declares the table (its write joins the pass's barrier, and a producer barrier settles it);
+// the second, in the same command buffer, does not (it records one barrier fewer than the first); the third, after a
+// timestamp, declares it again (as many barriers as the first). Each also waits for the previous one's write of its
+// output, so every one records a barrier of its own.
+TEST_F(Hazards, ATablesSettlingCoversItsCommandBufferUntilATimestampEndsIt) {
+    if (dev().caps().backend != Backend::Metal || !dev().caps().timestamps) GTEST_SKIP() << "Metal, with timestamps";
+    Rig r(dev(), 2000, 0);
+    ASSERT_TRUE(r.ok());
+    Buffer* x = r.storage();
+    Buffer* o = r.storage();
+    BindGroup* table = r.table(x, o);
+    CommandEncoder* enc = r.d.beginCommands();
+    r.dispatch(enc, r.writeBuffer, r.writer(r.uniform(37, 256, 2000), x), 0, 4);
+    auto use = [&] {
+        const SyncCounters before = r.d.syncCounters();
+        BindGroup* gs[] = {table};
+        ComputePass* c = enc->beginComputePass({gs, "table"});
+        c->setPipeline(r.readTable);
+        c->setBindGroup(3, table);
+        c->dispatch(4);
+        c->end();
+        const SyncCounters after = r.d.syncCounters();
+        return std::pair{after.barriers - before.barriers, after.memoryDependencies - before.memoryDependencies};
+    };
+    const auto first = use(), same = use();
+    ASSERT_NE(enc->writeTimestamp(), ~0u);
+    const auto split = use();
+    r.d.wait(r.d.submit(enc));
+    EXPECT_EQ(same.first + 1, first.first) << "the same command buffer settled the table again";
+    EXPECT_EQ(split.first, first.first) << "after a timestamp the table was not declared again";
+    EXPECT_GT(split.second, same.second);
+}
+
 // Pass by pass, the barriers derived synchronisation records: none where nothing is pending, one stage-precise
 // barrier where something is, never a full one. On Metal a second reader of a write, in its own encoder, waits for it
 // again, with the cache flush (an execution-only barrier would not flush, and another encoder's flush is not ordered
