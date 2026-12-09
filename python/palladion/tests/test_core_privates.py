@@ -31,9 +31,10 @@ C1_OWNED = ("core/", "ir/", "expr/", "client/", "runner/")
 ALLOWED: dict[tuple[str, str], str] = {
     # V6's equations (#62): a node's set properties, snapshotted to undo a failed conversion
     # and copied from an equation to its glyphs; waits for a public accessor of a node's set
-    # properties (C1), or V6 moving to the per-property accessors.
-    ("tex/mathtex.py", "_props"): "a public read/write of a node's set properties (C1)",
-    ("tex/parts.py", "_props"): "a public read/write of a node's set properties (C1)",
+    # properties (C1), or V6 moving to the per-property accessors. Moved to glyphs/ with
+    # V6's M6 (the lazy base an equation and a text share).
+    ("glyphs/typeset.py", "_props"): "a public read/write of a node's set properties (C1)",
+    ("glyphs/parts.py", "_props"): "a public read/write of a node's set properties (C1)",
     # #84's membership snapshot: every set property of each node in the trees a
     # conversion touches, restored when it fails.
     ("mobject/membership.py", "_props"): "a public read/write of a node's set properties (C1)",
