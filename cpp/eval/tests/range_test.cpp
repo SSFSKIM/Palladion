@@ -97,6 +97,30 @@ Later poses(std::vector<Pose> list) {
     }
   };
 }
+struct Travel {
+  std::uint32_t node;
+  std::int64_t start, end, until;
+  double fx, fy, tx, ty;
+  std::uint32_t rate = 0xFFFFFFFFu;
+};
+/// Layout travels written by the layout stage (sorted by node, then start, as the
+/// stage writes them), after `first`.
+Later travels(std::vector<Travel> list, Later first = {}) {
+  return [list = std::move(list), first = std::move(first)](ir::PackageBuild& pb) {
+    if (first) first(pb);
+    for (const Travel& t : list) {
+      auto row = std::make_unique<S::LayoutTravelT>();
+      row->node = t.node;
+      row->start = t.start;
+      row->end = t.end;
+      row->until = t.until;
+      row->from = std::make_unique<S::Vec2>(t.fx, t.fy);
+      row->to = std::make_unique<S::Vec2>(t.tx, t.ty);
+      row->rate = t.rate;
+      pb.object().baked->layout_travel.push_back(std::move(row));
+    }
+  };
+}
 /// A typeset result for a Text node: its outlines (the typeset stage's stand-in).
 Later typeset(std::uint32_t node, std::vector<std::uint8_t> outline) {
   return [node, outline = std::move(outline)](ir::PackageBuild& pb) {
@@ -175,7 +199,7 @@ struct Oracle {
   }
 };
 
-/// Every clip's start and end, and every layout pose's frame start, in Flicks.
+/// Every clip's start and end, and every layout pose's and travel's frames, in Flicks.
 std::vector<std::int64_t> boundaries(const Built& b, const SceneEvaluator& e) {
   const S::ScenePackage& pkg = *b.container->package();
   std::set<std::int64_t> out;
@@ -188,6 +212,9 @@ std::vector<std::int64_t> boundaries(const Built& b, const SceneEvaluator& e) {
       }
   if (pkg.baked() && pkg.baked()->layout())
     for (const S::LayoutBox* box : *pkg.baked()->layout()) out.insert(e.grid().frame_start(box->frame()));
+  if (pkg.baked() && pkg.baked()->layout_travel())
+    for (const S::LayoutTravel* tr : *pkg.baked()->layout_travel())
+      for (std::int64_t f : {tr->start(), tr->until(), tr->end()}) out.insert(e.grid().frame_start(f));
   return {out.begin(), out.end()};
 }
 
@@ -253,10 +280,6 @@ std::string show(const Interval& v) {
 void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, const std::string& label, Tally& tally,
              const std::set<std::uint32_t>& must = {}) {
   Oracle o(b, e);
-  ir::Diagnostics none;
-  const std::optional<RangeEvaluator> segments =
-      RangeEvaluator::create(*b.container, none, {{nullptr, [](double) { return false; }, nullptr}});
-  ASSERT_TRUE(segments) << messages(none);
   const std::vector<std::int64_t> bounds = boundaries(b, e);
   const std::uint32_t count = std::uint32_t(o.children.size());
   ++tally.packages;
@@ -329,12 +352,12 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
           }
         }
       }
-      // Footprints, whole (every draw test may) and by segment (no fill shows): every
-      // node of the subtree the evaluator draws a point of has a box, and each drawn
-      // point lies in one of its node's boxes.
-      for (const RangeEvaluator* fr : {&r, &*segments}) {
+      // Footprints (whole where a fill may show, by segment or run otherwise): every node
+      // of the subtree the evaluator draws a point of (a realized curve's included) has
+      // a box, and each drawn point lies in one of its node's boxes.
+      {
         ir::Diagnostics d;
-        const auto fp = fr->footprint(n, t0, t1, d);
+        const auto fp = r.footprint(n, t0, t1, d);
         if (!fp) {
           refused(n, d, "footprint");
           continue;
@@ -346,6 +369,13 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
         for (std::uint32_t m : sub)
           for (std::int64_t t : ts) {
             const EvaluatedScene& sc = o.at(t);
+            const EvaluatedNode& en = sc.nodes[m];
+            // What the snapshot draws there (its draw tests; a curve whose sampling did
+            // not complete is not drawn).
+            if (!opacity_shows(en.opacity) ||
+                !(fill_shows(en[P::FillOpacity][0]) || stroke_shows(en[P::StrokeWidth][0], en[P::StrokeOpacity][0])))
+              continue;
+            if (en.geometry.path && !en.geometry.path->complete) continue;
             const auto p = o.path(sc, m);
             if (!p) continue;
             const Mat4& w = sc.nodes[m].world;
@@ -358,8 +388,7 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
               for (const FootprintBox& f : *fp)
                 inside = inside || (f.node == m && f.min[0] <= wx && wx <= f.max[0] && f.min[1] <= wy && wy <= f.max[1]);
               if (!inside)
-                ADD_FAILURE() << where(m, t) << ": a drawn point (" << wx << ", " << wy << ") in no box of its node"
-                              << (fr == &r ? "" : " (by segment)");
+                ADD_FAILURE() << where(m, t) << ": a drawn point (" << wx << ", " << wy << ") in no box of its node";
             }
           }
       }
@@ -1214,7 +1243,9 @@ TEST(RangeRefusals, GeometryWhosePointsVaryIsRefused) {
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "WarpClip"})) << messages(d);
 }
 
-TEST(RangeRefusals, AFunctionCurveWaitsForItsSampling) {
+TEST(RangeRefusals, AFunctionCurveHasAFootprintAndNoBox) {
+  // Its realization's tolerance follows its transform: a box read of it, and box(),
+  // are refused by name; its footprint is answered (FunctionCurveFootprint below).
   Package s;
   const E t = s.b.param(0);
   const auto c = s.curve(0, t, t * t, -1, 1);
@@ -1222,8 +1253,10 @@ TEST(RangeRefusals, AFunctionCurveWaitsForItsSampling) {
   Subject x(s);
   ASSERT_TRUE(x.ok());
   const auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->box(c, 0, s.frame, d)); });
-  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 1)", "function curve", "sample_curve"}))
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 1)", "function curve", "box read"}))
       << messages(d);
+  ir::Diagnostics ok;
+  EXPECT_TRUE(x.r->footprint(c, 0, s.frame, ok)) << messages(ok);
 }
 
 TEST(RangeRefusals, InWorldAnd3DContentIsRefused) {
@@ -1276,9 +1309,10 @@ TEST(RangeRefusals, ARotationTrackIsRefused) {
   EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 1)", "Rotation track"})) << messages(d);
 }
 
-TEST(RangeRefusals, AStepThatCapturesWhatItWritesIsRefused) {
-  // A zero-length progress clip on a tracker capturing its own value: its state leaves
-  // it out of its own instant, which evaluate_in does not.
+TEST(RangeEvaluator, AStepThatCapturesWhatItWritesTakesTheEvaluatorsValue) {
+  // A zero-length progress clip on a tracker capturing its own value: clip_memo takes
+  // the capture in the state that leaves the reading clip out, so the step lands on
+  // 2 + 1 and the answer is contained.
   Package s;
   const auto y = tracker(s);
   s.base(y, P::Value, constant({2, 0}));
@@ -1287,9 +1321,13 @@ TEST(RangeRefusals, AStepThatCapturesWhatItWritesIsRefused) {
   progress(s, y, P::Value, step, {captured(s, y, C::Property, 0, P::Value) + 1.0, s.b.param(2)});
   Subject t(s);
   ASSERT_TRUE(t.ok());
-  const auto d =
-      refusal([&](ir::Diagnostics& d) { return bool(t.r->property(y, P::Value, 0, 5 * s.frame, 6 * s.frame, d)); });
-  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Tracker (node 1)", "captures what it writes"})) << messages(d);
+  ir::Diagnostics d;
+  const auto v = t.r->property(y, P::Value, 0, 5 * s.frame, 6 * s.frame, d);
+  ASSERT_TRUE(v) << messages(d);
+  EXPECT_TRUE(v->is_point()) << show(*v);
+  EXPECT_EQ(v->lo, 3);
+  Tally tally;
+  t.check("a step that captures what it writes", tally, {y});
 }
 
 // ------------------------------------------------------------------ no enumerator falls through
@@ -1403,19 +1441,27 @@ TEST(RangeEnums, EveryKindIsEnclosedOrRefusedByName) {
 // ------------------------------------------------------------------ an unrelated spring
 
 TEST(RangeEvaluator, AnUnrelatedSpringDoesNotStopAQueryThatReachesNone) {
-  // At layout the spring is not baked: the scene evaluator refuses the package, and a
-  // query that needs no value at an instant from it is answered, a sampled curve's box
-  // included (its polyline is its resource's).
+  // At layout the spring is not baked: the scene evaluator defers it, and a query is
+  // refused only when a value it takes at an instant reaches the spring (its chain
+  // named); a capture of another node, a sampled curve's box and the rest are answered.
   Package s;
   const auto a = s.path(0, unit_square());
   const auto spring = s.path(0, unit_square());
   const auto curve = s.sampled(0, -1, 1, 1, {0, 1, 0});
   const auto b = s.path(0, unit_square());
-  const auto iv = s.frames(20);
-  s.t().root = s.seq({iv, s.frames(5)});
+  const auto c = s.path(0, unit_square());
+  const auto iv = s.frames(20), later = s.frames(5);
+  s.t().root = s.seq({iv, later});
   s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({2, 0, 0}));
   s.spring(spring, P::Translation, iv, constant({3, 0, 0}), 40, 6);
   progress(s, b, P::Translation, iv, {captured(s, a, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  progress(s, c, P::Translation, later,
+           {captured(s, spring, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
+  // A capture of a node under the spring: the bake check is by node and its
+  // ancestors (reads.h NodeReach), so it is refused too, by the scene evaluator.
+  const auto kid = s.path(spring, unit_square());
+  const auto e = s.path(0, unit_square());
+  progress(s, e, P::Translation, later, {captured(s, kid, C::Property, 0) + s.b.param(0), s.b.param(2), s.b.param(3)});
   auto built = build_unbaked(s);
   ASSERT_TRUE(built);
   ir::Diagnostics none;
@@ -1423,20 +1469,37 @@ TEST(RangeEvaluator, AnUnrelatedSpringDoesNotStopAQueryThatReachesNone) {
   auto r = ranges(*built);
   ASSERT_TRUE(r);
   ir::Diagnostics d;
-  const auto box = r->box(a, 5 * s.frame, 6 * s.frame, d);
+  const std::int64_t f = s.frame;
+  const auto box = r->box(a, 5 * f, 6 * f, d);
   ASSERT_TRUE(box) << messages(d);
   EXPECT_LE(box->components[0].lo, -1 + 2.0 * 5 / 20);
   EXPECT_GE(box->components[3].hi, 1 + 2.0 * 6 / 20);
-  const auto cb = r->box(curve, 0, s.frame, d);
+  const auto cb = r->box(curve, 0, f, d);
   ASSERT_TRUE(cb) << messages(d);
   EXPECT_EQ(cb->components[0].lo, -1);
   EXPECT_EQ(cb->components[4].hi, 1);
-  // The spring itself is refused by name; a capture, which needs the scene evaluator,
-  // names the deferral it waits for.
-  auto refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(spring, 0, s.frame, d)); });
+  // A capture of a node that reaches no spring: the evaluator's value, its start.
+  const auto bx = r->property(b, P::Translation, 0, 0, 20 * f, d);
+  ASSERT_TRUE(bx) << messages(d);
+  EXPECT_EQ(bx->lo, 0);
+  EXPECT_GE(bx->hi, 0.9);
+  EXPECT_TRUE(r->footprint(b, 0, 20 * f, d)) << messages(d);
+  // The spring itself is refused by name; so is a capture of it, with its chain, and
+  // the scene's footprint, which reaches both.
+  auto refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(spring, 0, f, d)); });
   EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring"})) << messages(refused);
-  refused = refusal([&](ir::Diagnostics& d) { return bool(r->box(b, 0, s.frame, d)); });
-  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"unbaked Spring", "defer"})) << messages(refused);
+  refused = refusal([&](ir::Diagnostics& d) { return bool(r->property(c, P::Translation, 0, 20 * f, 21 * f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 2)", "Spring", "reached through Path (node 5)"}))
+      << messages(refused);
+  refused = refusal([&](ir::Diagnostics& d) { return bool(r->property(e, P::Translation, 0, 20 * f, 21 * f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 6)", "Path (node 2)", "not baked yet"}))
+      << messages(refused);
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Path (node 7)", "reaches a Spring without its bake"}))
+      << messages(refused);
+  refused = refusal([&](ir::Diagnostics& d) { return bool(r->footprint(0, 0, f, d)); });
+  EXPECT_TRUE(says(refused, "BAKE_INPUT_UNAVAILABLE", {"Spring"})) << messages(refused);
+  // Before the capture's clip starts, c holds its base: answered.
+  EXPECT_TRUE(r->property(c, P::Translation, 0, 0, f, d)) << messages(d);
 }
 
 // ------------------------------------------------------------------ placement and trials
@@ -1503,7 +1566,8 @@ TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
   Package plain, baked;
   const auto a = placed_scene(plain);
   placed_scene(baked);
-  Subject p(plain), b(baked, poses({{a, 0, 5, 0}, {a, 3, 6, 1}, {a, 12, 2, 2}}));
+  Subject p(plain),
+      b(baked, travels({{a, 13, 22, 18, 2, 2, 8, 4}}, poses({{a, 0, 5, 0}, {a, 3, 6, 1}, {a, 12, 2, 2}})));
   ASSERT_TRUE(p.ok() && b.ok());
   const std::int64_t f = plain.frame;
   const std::uint32_t count = 5;
@@ -1512,7 +1576,8 @@ TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
   ASSERT_TRUE(p.r->property(1, P::Translation, 0, 6 * f, 7 * f, d)) << messages(d);
   const PlacedPose first[2] = {{0, {5, 0}}, {3, {6, 1}}}, second[1] = {{12, {2, 2}}};
   ASSERT_TRUE(p.r->place(a, first, d)) << messages(d);
-  ASSERT_TRUE(p.r->place(a, second, d)) << messages(d);
+  const PlacedTravel moving[1] = {{13, 22, 18, {2, 2}, {8, 4}}};
+  ASSERT_TRUE(p.r->place(a, second, d, moving)) << messages(d);
   const auto spans = {std::pair{0 * f, 5 * f}, std::pair{4 * f, 6 * f}, std::pair{5 * f, 15 * f},
                       std::pair{11 * f, 13 * f}, std::pair{15 * f, 30 * f}, std::pair{0 * f, 30 * f}};
   same_answers(*p.r, *b.r, count, spans, "placed");
@@ -1521,6 +1586,10 @@ TEST(RangeEvaluator, APlacedPoseIsAnsweredAsABakedOne) {
   const PlacedPose dup[2] = {{20, {9, 9}}, {3, {1, 1}}}, nan[2] = {{20, {9, 9}}, {21, {std::nan(""), 0}}};
   EXPECT_FALSE(p.r->place(a, dup, d));
   EXPECT_FALSE(p.r->place(a, nan, d));
+  const PlacedTravel over[1] = {{16, 25, 25, {0, 0}, {1, 1}}};
+  const PlacedPose fine[1] = {{20, {9, 9}}};
+  EXPECT_FALSE(p.r->place(a, fine, d, over));
+  EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"two layout travels overlap at frame 16"})) << messages(d);
   EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"two layout boxes at frame 3"})) << messages(d);
   EXPECT_TRUE(says(d, "PACKAGE_INVALID", {"not finite"})) << messages(d);
   same_answers(*p.r, *b.r, count, spans, "after refused batches");
@@ -1709,20 +1778,35 @@ TEST(RangeEvaluator, ARateDefinedOnlyInsideTheClipIsAnsweredAtItsEnds) {
 // ------------------------------------------------------------------ footprints
 
 TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndHalfTheStroke) {
-  // A V of two chords whose half angle has sine 1/3.5: the snapshot's mitred tip
-  // reaches 3.5 half widths past the vertex (inside the miter limit of 4), past the
-  // footprint's half width: the named limit the caller's clearance margin covers.
+  // The engine's draw tests (scene.h opacity_shows, fill_shows, stroke_shows), asked of
+  // upper bounds. A V of two chords whose half angle has sine 1/3.5: the snapshot's
+  // mitred tip reaches 3.5 half widths past the vertex (inside the miter limit of 4),
+  // past the footprint's half width: the named limit the caller's clearance margin
+  // covers.
   Package s;
   const double half = std::asin(1 / 3.5);  // half the corner's angle
   const double dx = std::cos(half), dy = std::sin(half);
   using V = S::PathVerb;
   const auto v = s.path(0, path_data({V::MoveTo, V::LineTo, V::LineTo}, {-2 * dx, 2 * dy, 0, 0, -2 * dx, -2 * dy}));
-  s.base(v, P::StrokeWidth, constant({0.5}));
+  s.base(v, P::StrokeWidth, constant({0.5}));  // the default fill opacity, 0: no fill
   const auto sq = s.path(0, unit_square());
   s.base(sq, P::Translation, constant({5, 0, 0}));
   s.base(sq, P::StrokeWidth, constant({0.2}));
   const auto curve = s.sampled(0, 0, 20, 1, std::vector<double>(21, 0.0));
   s.base(curve, P::Translation, constant({0, 10, 0}));
+  const auto filled = s.path(0, unit_square());  // fill shows, a stroke too
+  s.base(filled, P::Translation, constant({5, 0, 0}));
+  s.base(filled, P::StrokeWidth, constant({0.2}));
+  s.base(filled, P::FillOpacity, constant({1}));
+  const auto fill_only = s.path(0, unit_square());  // fill shows, no stroke
+  s.base(fill_only, P::Translation, constant({5, 0, 0}));
+  s.base(fill_only, P::FillOpacity, constant({1}));
+  s.base(fill_only, P::StrokeOpacity, constant({0}));
+  const auto bare = s.path(0, unit_square());  // neither fill nor stroke
+  s.base(bare, P::StrokeWidth, constant({0}));
+  const auto hidden = s.path(0, unit_square());  // the node itself does not draw
+  s.base(hidden, P::FillOpacity, constant({1}));
+  s.base(hidden, P::Opacity, constant({0}));
   const auto mover = s.path(0, unit_square());
   const auto huge = s.path(0, unit_square());
   s.base(huge, P::StrokeWidth, constant({1e308}));
@@ -1733,95 +1817,82 @@ TEST(RangeEvaluator, AFootprintTakesTheDrawTestsAndHalfTheStroke) {
   ASSERT_TRUE(t.ok());
   const std::int64_t f = s.frame;
   const auto tip_x = 0.25 * 3.5;  // the tip, along the bisector (+x) from the vertex at 0
-  auto boxes_of = [](const std::vector<FootprintBox>& fp, std::uint32_t n) {
-    std::vector<FootprintBox> out;
-    for (const FootprintBox& b : fp)
-      if (b.node == n) out.push_back(b);
-    return out;
-  };
-  // Every test may: each node whole, inflated by half its stroke's width.
   ir::Diagnostics d;
-  {
-    const auto fp = t.r->footprint(v, 0, f, d);
-    ASSERT_TRUE(fp) << messages(d);
-    ASSERT_EQ(fp->size(), 1u);
-    EXPECT_GE((*fp)[0].max[0], 0.25);
-    EXPECT_LT((*fp)[0].max[0], 0.25 + 1e-12);
-    EXPECT_LT((*fp)[0].max[0], tip_x);  // the named limit
-  }
-  // A huge stroke's reach is not finite: refused by name.
-  auto refused = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(huge, 0, f, d)); });
-  EXPECT_TRUE(says(refused, "LAYOUT_UNSUPPORTED", {"Path (node 5)", "not finite"})) << messages(refused);
-  // A step inside the range: its box may jump.
-  const auto moved = t.r->footprint(mover, 4 * f, 6 * f, d);
-  ASSERT_TRUE(moved && moved->size() == 1) << messages(d);
-  EXPECT_TRUE((*moved)[0].may_jump);
-  EXPECT_LE((*moved)[0].min[1], -9.5);
-  const auto still = t.r->footprint(mover, 0, f, d);
-  ASSERT_TRUE(still && still->size() == 1);
-  EXPECT_FALSE((*still)[0].may_jump);
   // No fill shows: a box per segment (the V's two chords, the square's three and its
-  // close), a box per run of 8 chords of the sampled curve (20 chords: 3 runs).
-  const DrawTests no_fill{nullptr, [](double) { return false; }, nullptr};
-  auto r2 = RangeEvaluator::create(*t.built->container, d, {no_fill});
-  ASSERT_TRUE(r2) << messages(d);
+  // close), a box per run of 8 chords of the sampled curve (20 chords: 3 runs), each
+  // inflated by half its stroke's width.
+  for (auto [n, want] : {std::pair{v, 2u}, std::pair{sq, 4u}, std::pair{curve, 3u}}) {
+    const auto one = t.r->footprint(n, 0, f, d);
+    ASSERT_TRUE(one) << messages(d);
+    EXPECT_EQ(one->size(), want) << n;
+  }
   {
-    const auto fp = r2->footprint(0, 0, f, d);
-    ASSERT_FALSE(fp) << "the huge stroke is in the scene";
-    for (auto [n, want] : {std::pair{v, 2u}, std::pair{sq, 4u}, std::pair{curve, 3u}}) {
-      const auto one = r2->footprint(n, 0, f, d);
-      ASSERT_TRUE(one) << messages(d);
-      EXPECT_EQ(boxes_of(*one, n).size(), want) << n;
-    }
-    const auto vb = r2->footprint(v, 0, f, d);
+    const auto vb = t.r->footprint(v, 0, f, d);
     ASSERT_TRUE(vb) << messages(d);
     for (const FootprintBox& b : *vb) {
       EXPECT_GE(b.max[0], 0.25);
       EXPECT_LT(b.max[0], 0.25 + 1e-12);
+      EXPECT_LT(b.max[0], tip_x);  // the named limit
     }
-    const auto runs = *r2->footprint(curve, 0, f, d);
+    const auto runs = *t.r->footprint(curve, 0, f, d);
+    ASSERT_FALSE(runs.empty());
     EXPECT_LE(runs.front().min[0], 0);
     EXPECT_GE(runs.back().max[0], 20);
   }
-  // No stroke draws either: nothing; the node itself may not draw: nothing.
-  auto none = RangeEvaluator::create(*t.built->container, d,
-                                     {{nullptr, [](double) { return false; }, [](double, double) { return false; }}});
-  ASSERT_TRUE(none);
-  EXPECT_TRUE(none->footprint(v, 0, f, d)->empty());
-  auto hidden = RangeEvaluator::create(*t.built->container, d, {{[](double) { return false; }, nullptr, nullptr}});
-  ASSERT_TRUE(hidden);
-  EXPECT_TRUE(hidden->footprint(sq, 0, f, d)->empty());
-  // A fill that shows and no stroke: the whole box, not inflated.
-  auto fill_only = RangeEvaluator::create(*t.built->container, d, {{nullptr, nullptr, [](double, double) { return false; }}});
-  ASSERT_TRUE(fill_only);
-  const auto fo = fill_only->footprint(sq, 0, f, d);
-  ASSERT_TRUE(fo && fo->size() == 1) << messages(d);
-  EXPECT_EQ((*fo)[0].min[0], 4);
-  EXPECT_EQ((*fo)[0].max[0], 6);
-  // The draw tests are asked of upper bounds: the effective opacity (0.5 * 0.5 here).
+  // A fill that shows: the whole box, inflated by half the stroke; without a stroke,
+  // not inflated.
+  {
+    const auto fb = t.r->footprint(filled, 0, f, d);
+    ASSERT_TRUE(fb && fb->size() == 1) << messages(d);
+    EXPECT_LE((*fb)[0].min[0], 3.9);
+    EXPECT_GT((*fb)[0].min[0], 3.9 - 1e-8);  // the width as the snapshot narrows it
+    const auto fo = t.r->footprint(fill_only, 0, f, d);
+    ASSERT_TRUE(fo && fo->size() == 1) << messages(d);
+    EXPECT_EQ((*fo)[0].min[0], 4);
+    EXPECT_EQ((*fo)[0].max[0], 6);
+  }
+  // No stroke draws either: nothing; the node itself does not draw: nothing.
+  for (std::uint32_t n : {bare, hidden}) {
+    const auto e = t.r->footprint(n, 0, f, d);
+    ASSERT_TRUE(e) << messages(d);
+    EXPECT_TRUE(e->empty()) << n;
+  }
+  // A huge stroke's reach is not finite: refused by name, and so is the scene's.
+  auto refused = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(huge, 0, f, d)); });
+  EXPECT_TRUE(says(refused, "LAYOUT_UNSUPPORTED", {"not finite"})) << messages(refused);
+  EXPECT_FALSE(t.r->footprint(0, 0, f, d)) << "the huge stroke is in the scene";
+  // A step inside the range: its box may jump.
+  const auto moved = t.r->footprint(mover, 4 * f, 6 * f, d);
+  ASSERT_TRUE(moved && !moved->empty()) << messages(d);
+  for (const FootprintBox& x : *moved) EXPECT_TRUE(x.may_jump);
+  const auto still = t.r->footprint(mover, 0, f, d);
+  ASSERT_TRUE(still && !still->empty());
+  for (const FootprintBox& x : *still) EXPECT_FALSE(x.may_jump);
+  // The node test is asked of the effective opacity: 1e-30 under 1e-30 rounds to 0 in
+  // f32 and draws nothing, though each alone would show.
   Package o;
   const auto g = o.group();
-  o.base(g, P::Opacity, constant({0.5}));
+  o.base(g, P::Opacity, constant({1e-30}));
   const auto in = o.path(g, unit_square());
-  o.base(in, P::Opacity, constant({0.5}));
+  o.base(in, P::Opacity, constant({1e-30}));
+  o.base(in, P::FillOpacity, constant({1}));
+  const auto alone = o.path(0, unit_square());
+  o.base(alone, P::Opacity, constant({1e-30}));
+  o.base(alone, P::FillOpacity, constant({1}));
   o.t().root = o.frames(5);
   Subject u(o);
   ASSERT_TRUE(u.ok());
-  double asked = -1;
-  auto ask = RangeEvaluator::create(*u.built->container, d, {{[&](double x) {
-                                                               asked = x;
-                                                               return true;
-                                                             },
-                                                             nullptr, nullptr}});
-  ASSERT_TRUE(ask && ask->footprint(in, 0, o.frame, d)) << messages(d);
-  EXPECT_EQ(asked, 0.25);
+  const auto under = u.r->footprint(in, 0, o.frame, d), one = u.r->footprint(alone, 0, o.frame, d);
+  ASSERT_TRUE(under && one) << messages(d);
+  EXPECT_TRUE(under->empty());
+  EXPECT_EQ(one->size(), 1u);
 }
 
 TEST(RangeEvaluator, WhatDecidesAFootprintCarriesItsJump) {
-  // A fill that shows from frame 5 (a FillOpacity step from 0 to 1), no stroke, the
-  // engine's fill test: no box before, the whole box after, and a range across the step
-  // has the box marked as one that may jump; so does a step of the node's opacity or
-  // its stroke opacity under the node and stroke tests.
+  // A fill that shows from frame 5 (a FillOpacity step from 0 to 1), no stroke: no box
+  // before, the whole box after, and a range across the step has the box marked as one
+  // that may jump; so does a step of the node's opacity or its stroke opacity under the
+  // node and stroke tests.
   Package s;
   const auto a = s.path(0, unit_square()), b = s.path(0, unit_square()), c = s.path(0, unit_square());
   s.base(a, P::FillOpacity, constant({0}));
@@ -1839,15 +1910,10 @@ TEST(RangeEvaluator, WhatDecidesAFootprintCarriesItsJump) {
   Subject t(s);
   ASSERT_TRUE(t.ok());
   const std::int64_t f = s.frame;
-  auto shows = [](double x) { return float(std::clamp(x, 0.0, 1.0)) > 0; };
   ir::Diagnostics d;
-  auto r = RangeEvaluator::create(*t.built->container, d,
-                                  {{[&](double o) { return shows(o); }, [&](double x) { return shows(x); },
-                                    [&](double w, double o) { return w > 0 && shows(o); }}});
-  ASSERT_TRUE(r) << messages(d);
   for (std::uint32_t n : {a, b, c}) {
-    const auto before = r->footprint(n, 0, 4 * f, d), across = r->footprint(n, 4 * f, 6 * f, d),
-               after = r->footprint(n, 6 * f, 8 * f, d);
+    const auto before = t.r->footprint(n, 0, 4 * f, d), across = t.r->footprint(n, 4 * f, 6 * f, d),
+               after = t.r->footprint(n, 6 * f, 8 * f, d);
     ASSERT_TRUE(before && across && after) << messages(d);
     EXPECT_TRUE(before->empty()) << n;
     ASSERT_FALSE(across->empty()) << n;
@@ -1855,6 +1921,123 @@ TEST(RangeEvaluator, WhatDecidesAFootprintCarriesItsJump) {
     for (const FootprintBox& x : *across) EXPECT_TRUE(x.may_jump) << n;
     for (const FootprintBox& x : *after) EXPECT_FALSE(x.may_jump) << n;
   }
+  // A tween of the fill opacity from 0 to 1 over the range: its upper bound shows, the
+  // whole box.
+  Package q;
+  const auto e = q.path(0, unit_square());
+  q.base(e, P::StrokeWidth, constant({0}));
+  const auto iv = q.frames(10);
+  q.t().root = iv;
+  q.tween(e, P::FillOpacity, iv, constant({0}), constant({1}));
+  Subject w(q);
+  ASSERT_TRUE(w.ok());
+  const auto fade = w.r->footprint(e, 0, 2 * q.frame, d);
+  ASSERT_TRUE(fade) << messages(d);
+  EXPECT_EQ(fade->size(), 1u);
+}
+
+/// Each segment of the evaluator's realized polyline of `n` at instants inside each
+/// frame (at its ends and 3 points between) lies in a box of the node's footprint over
+/// that frame; returns the polyline's point count at each frame start.
+std::vector<std::size_t> realized_inside(Subject& t, std::uint32_t n, std::int64_t f, std::int64_t frames,
+                                         std::size_t& checks) {
+  Oracle o(*t.built, *t.e);
+  std::vector<std::size_t> counts;
+  for (std::int64_t k = 0; k < frames; ++k) {
+    ir::Diagnostics d;
+    const auto fp = t.r->footprint(n, k * f, (k + 1) * f, d);
+    if (!fp) {
+      ADD_FAILURE() << "node " << n << " frame " << k << ": " << messages(d);
+      return counts;
+    }
+    for (std::int64_t t0 : {k * f, k * f + f / 3, (k + 1) * f - 1}) {
+      const EvaluatedNode& en = o.at(t0).nodes[n];
+      if (!en.geometry.path || !en.geometry.path->complete) {
+        ADD_FAILURE() << "node " << n << " at " << t0 << ": no realized curve";
+        continue;
+      }
+      const auto& pts = en.geometry.path->points;
+      const auto& verbs = en.geometry.path->verbs;
+      if (t0 == k * f) counts.push_back(pts.size() / 2);
+      const Mat4& w = en.world;
+      auto inside = [&](double x, double y) {
+        const double wx = w[0] * x + w[4] * y + w[12], wy = w[1] * x + w[5] * y + w[13];
+        ++checks;
+        for (const FootprintBox& b : *fp)
+          if (b.node == n && b.min[0] <= wx && wx <= b.max[0] && b.min[1] <= wy && wy <= b.max[1]) return true;
+        ADD_FAILURE() << "node " << n << " at " << t0 << ": (" << wx << ", " << wy << ") in no box";
+        return false;
+      };
+      bool ok = true;
+      for (std::size_t j = 0; ok && j < verbs.size(); ++j) {
+        const double x1 = pts[2 * j], y1 = pts[2 * j + 1];
+        if (verbs[j] == std::uint8_t(S::PathVerb::LineTo) && j > 0) {
+          const double x0 = pts[2 * j - 2], y0 = pts[2 * j - 1];
+          for (int q = 1; ok && q < 4; ++q) ok = inside(x0 + (x1 - x0) * q / 4, y0 + (y1 - y0) * q / 4);
+        }
+        if (ok) ok = inside(x1, y1);
+      }
+    }
+  }
+  return counts;
+}
+
+TEST(RangeEvaluator, FunctionCurveFootprint) {
+  // Curves of their parameter alone under a scale that grows 0.02 to 60 (the evaluator
+  // realizes each at a tolerance its world's stretch sets) and under a still scale of
+  // 37: a wave stroked a nanometre wide (its chords in runs, with nothing but the
+  // slack between the realized curve and the boxes), a parabola at the default
+  // stroke, a filled circle (the whole box). Every realized segment, at instants of
+  // every frame, lies in the footprint over that frame.
+  Package s;
+  const E u = s.b.param(0);
+  const auto grow = s.group(), still = s.group();
+  s.base(still, P::Scale, constant({37, 37, 1}));
+  const auto wave = s.curve(grow, u, sin(u * 20.0) * 0.5, -1, 1);
+  s.base(wave, P::StrokeWidth, constant({1e-9}));
+  const auto parabola = s.curve(grow, u, u * u, -1, 1);
+  const auto circle = s.curve(grow, cos(u), sin(u), 0, 2 * std::numbers::pi);
+  s.base(circle, P::FillOpacity, constant({1}));
+  const auto fixed = s.curve(still, u * 0.1, sin(u * 20.0) * 0.05, -1, 1);
+  s.base(fixed, P::StrokeWidth, constant({1e-9}));
+  const auto iv = s.frames(20);
+  s.t().root = s.seq({iv, s.frames(3)});
+  s.tween(grow, P::Scale, iv, constant({0.02, 0.02, 1}), constant({60, 60, 1}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  std::size_t checks = 0;
+  for (std::uint32_t n : {wave, parabola, circle, fixed}) {
+    const auto counts = realized_inside(t, n, s.frame, 23, checks);
+    ASSERT_FALSE(counts.empty());
+    if (n != fixed) EXPECT_LT(counts.front(), counts.back()) << n << ": realized at one scale only";
+  }
+  EXPECT_GT(checks, 100000u);
+  ir::Diagnostics d;
+  const auto runs = t.r->footprint(wave, 21 * s.frame, 22 * s.frame, d);
+  ASSERT_TRUE(runs) << messages(d);
+  EXPECT_GT(runs->size(), 1u);  // runs of chords, not the whole box
+  const auto disc = t.r->footprint(circle, 21 * s.frame, 22 * s.frame, d);
+  ASSERT_TRUE(disc && disc->size() == 1) << messages(d);
+}
+
+TEST(RangeRefusals, AFunctionCurveWhosePointsMoveIsRefused) {
+  // Time, a tracker or a runtime input in x or y: refused by name, at the curve.
+  Package s;
+  const E u = s.b.param(0);
+  const auto y = tracker(s);
+  const auto timed = s.curve(0, u, u + s.b.time(), -1, 1);
+  const auto tracked = s.curve(0, u, u * read(s, y, C::Property, 0, P::Value), -1, 1);
+  const auto input = s.curve(0, u * s.slider("k"), u, -1, 1);
+  s.t().root = s.frames(10);
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  auto d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(timed, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 2)", "reads time"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(tracked, 0, f, d)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"ParametricCurve (node 3)", "a tracker"})) << messages(d);
+  d = refusal([&](ir::Diagnostics& d) { return bool(t.r->footprint(input, 0, f, d)); });
+  EXPECT_TRUE(says(d, "RUNTIME_INPUT_IN_BAKED_SINK", {"ParametricCurve (node 4)", "runtime input"})) << messages(d);
 }
 
 TEST(RangeEvaluator, ALongChainOfClipsCostsWhatItReaches) {
@@ -1967,8 +2150,48 @@ TEST(RangeEvaluator, AParentHidingWhereItsChildShowsIsNeverPresent) {
 }
 
 TEST(RangeEvaluator, ATravelIsOneMoreLayoutRow) {
-  GTEST_SKIP() << "waits for LayoutTravel in the schema (the ninth landing): a travel's origin over its span "
-                  "[start, until) from its take-over origin, through its rate, as one more row kind in origin()";
+  // sq: a pose at 0 and one at 4, where a step of its translation also lands and a
+  // travel (rate p^2) starts from that pose's origin; a second travel takes it over at
+  // 8 (before the first's end, 12), from the origin in force there, linear to the
+  // scene's last frame. A child rides on it, one node reads its world x, another its
+  // child's anchor box. Contained over every span, and the origin over a travel's
+  // frames is the formula's, not a pose's.
+  Package s;
+  const auto g = s.group();
+  const auto sq = s.path(g, unit_square());
+  const auto child = s.path(sq, unit_square());
+  s.base(child, P::Translation, constant({0, 1.5, 0}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({read(s, sq, C::World, 12).id, s.b.constant(1).id, s.b.constant(0).id}));
+  const auto boxer = s.path(0, unit_square());
+  s.base(boxer, P::Translation, expr({read(s, child, C::AnchorBox, 3).id, s.b.constant(-1).id, s.b.constant(0).id}));
+  const E p = s.b.param(0);
+  const std::uint32_t squared = (p * p).id;
+  const auto step = s.elastic(0);
+  s.t().root = s.seq({s.frames(4), step, s.frames(10)});
+  s.tween(sq, P::Translation, step, constant({0, 0.25, 0}), constant({0, 0.25, 0}));
+  const double at8 = 1 + 2 * 0.25, at8y = 0.5 * 0.25;  // the first travel at frame 8
+  Subject t(s, travels({{sq, 4, 12, 8, 1, 0, 3, 0.5, squared}, {sq, 8, 14, 14, at8, at8y, 4, 1}},
+                       poses({{sq, 0, 0, 0}, {sq, 4, 1, 0}})));
+  ASSERT_TRUE(t.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  // Over frame 6 the first travel: x in 1 + 2 * [1/4, 3/8]^2.
+  const auto x6 = t.r->property(reader, P::Translation, 0, 6 * f, 7 * f, d);
+  ASSERT_TRUE(x6) << messages(d);
+  EXPECT_LE(x6->lo, 1 + 2 * 0.0625);
+  EXPECT_GT(x6->lo, 1.1);
+  EXPECT_GE(x6->hi, 1 + 2 * 0.140625);
+  EXPECT_LT(x6->hi, 1.3);
+  // Over the second travel's last frame: x in at8 + (4 - at8) * [5/6, 1].
+  const auto x13 = t.r->property(reader, P::Translation, 0, 13 * f, 14 * f, d);
+  ASSERT_TRUE(x13) << messages(d);
+  EXPECT_LE(x13->lo, at8 + (4 - at8) * 5 / 6);
+  EXPECT_GT(x13->lo, 3.5);
+  EXPECT_GE(x13->hi, 4 - 1e-12);
+  Tally tally;
+  t.check("travels", tally, {sq, child, reader, boxer});
+  EXPECT_GT(tally.instants, 0u);
 }
 
 }  // namespace

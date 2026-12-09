@@ -22,10 +22,10 @@
 //   evaluator's value itself (a point), and for continuous tracks its excess shrinks
 //   with the range's length.
 // - What a clip computes once (the value it starts from, its captures, its held end) is
-//   taken as a point, by the same functions the evaluator uses (end_value_of, read),
-//   with any read it takes evaluated in the activation-aware state of its instant
-//   (SceneEvaluator::evaluate_in; captures.h), never by sampling a Flick before or
-//   after.
+//   taken as a point: the evaluator's own (SceneEvaluator::clip_memo), the value frames
+//   use, never sampled at a Flick before or after; and only once what it depends on,
+//   in the state of its instant (captures.h), has passed the refusals a range over it
+//   would make, and reaches no Spring without its bake (bakes_available).
 // - It never guesses: a construct not enclosed is a refusal with a diagnostic naming
 //   the node, the construct and the chain of reads that reached it (BAKE_INPUT_UNAVAILABLE
 //   for a later stage's output: a Spring, a Morph; RUNTIME_INPUT_IN_BAKED_SINK for a
@@ -94,19 +94,6 @@ struct PlacedPose {
   std::array<double, 2> origin{};
 };
 
-/// The engine's draw tests, asked of upper bounds over a range (each is monotone in
-/// its inputs, so false at the upper bounds is false throughout). Each one unset
-/// answers that it may draw: the conservative default, until the engine's own tests
-/// are callable here and replace these.
-struct DrawTests {
-  /// Whether the node may draw at its effective opacity (its own times its ancestors').
-  std::function<bool(double opacity)> node;
-  /// Whether its fill may show at its FillOpacity.
-  std::function<bool(double fill_opacity)> fill;
-  /// Whether its stroke may draw at its StrokeWidth and StrokeOpacity.
-  std::function<bool(double stroke_width, double stroke_opacity)> stroke;
-};
-
 /// What answers have cost so far, for tests and the performance record.
 struct RangeWork {
   /// Calls of the computations of what a clip takes once (its start, captures, end),
@@ -114,8 +101,14 @@ struct RangeWork {
   std::uint64_t memo_calls = 0;
 };
 
-struct RangeOptions {
-  DrawTests draws;
+/// A layout travel the stage writes after creation (LayoutTravel's fields): over
+/// frames [start, until) the node's origin is from + (to - from) * rate(p), p the
+/// progress from frame start to frame end; `rate` an expression node of the package
+/// (Param 0 = p) or 0xFFFFFFFF for linear.
+struct PlacedTravel {
+  std::int64_t start = 0, end = 0, until = 0;
+  std::array<double, 2> from{}, to{};
+  std::uint32_t rate = 0xFFFFFFFFu;
 };
 
 class RangeEvaluator {
@@ -124,8 +117,7 @@ class RangeEvaluator {
   /// baked). Checks what every answer relies on: its expressions, reads and read order
   /// (PACKAGE_INVALID, EXPR_READ_CYCLE). Content an answer cannot enclose is refused
   /// when an answer reaches it, not here. `so_far` must outlive the evaluator.
-  static std::optional<RangeEvaluator> create(const ir::Container& so_far, ir::Diagnostics& diagnostics,
-                                              RangeOptions options = {});
+  static std::optional<RangeEvaluator> create(const ir::Container& so_far, ir::Diagnostics& diagnostics);
   RangeEvaluator(RangeEvaluator&&) noexcept;
   RangeEvaluator& operator=(RangeEvaluator&&) noexcept;
   ~RangeEvaluator();
@@ -147,12 +139,14 @@ class RangeEvaluator {
 
   /// What `node`'s subtree may draw over [t0, t1): an obstacle's footprint, as
   /// FootprintBoxes. A path counts by its untrimmed points (a trimmed or dashed piece
-  /// lies in the hull of the segment it is cut from); the draw tests (RangeOptions)
-  /// decide whether a node, its fill and its stroke may draw. A box is inflated by half
-  /// the stroke's width (in frame units), the proxy for what a stroke covers. Named
-  /// limit: the snapshot draws Miter joins at limit 4, so a sharp corner's tip can
-  /// reach past half the width (up to 4 times it), as can an arrow's tip; the caller's
-  /// clearance margin stands in front of them.
+  /// lies in the hull of the segment it is cut from); the snapshot's draw tests
+  /// (scene.h opacity_shows, fill_shows, stroke_shows), applied to upper bounds, decide
+  /// whether a node, its fill and its stroke may draw. A function curve of its parameter
+  /// alone counts by chords sampled here, inflated by both sampling tolerances. A box is
+  /// inflated by half the stroke's width (in frame units), the proxy for what a stroke
+  /// covers. Named limit: the snapshot draws Miter joins at limit 4, so a sharp
+  /// corner's tip can reach past half the width (up to 4 times it), as can an arrow's
+  /// tip; the caller's clearance margin stands in front of them.
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                                      ir::Diagnostics& diagnostics) const;
 
@@ -160,13 +154,15 @@ class RangeEvaluator {
   std::optional<Presence> visible(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                   ir::Diagnostics& diagnostics) const;
 
-  /// Layout poses the stage wrote after creation (an avoiding node just placed), so
-  /// that later answers are those of a package with the same rows baked, the values
-  /// clips take once included. A travel (LayoutTravel) joins as another kind of row
-  /// when the schema has it. All or nothing: PACKAGE_INVALID, and no row placed, for a
-  /// node out of range, an origin that is not finite or a frame that already has a pose
-  /// (in the package or the batch); a Glyph's placement is its item's and is refused.
-  bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics);
+  /// Layout poses and travels the stage wrote after creation (an avoiding node just
+  /// placed), so that later answers are those of a package with the same rows baked,
+  /// the values clips take once included. All or nothing: PACKAGE_INVALID, and no row
+  /// placed, for a node out of range, an origin that is not finite, a frame that
+  /// already has a pose (in the package or the batch), a travel whose frames are out of
+  /// order, that overlaps another of the node's or whose rate reads; a Glyph's
+  /// placement is its item's and is refused.
+  bool place(std::uint32_t node, std::span<const PlacedPose> poses, ir::Diagnostics& diagnostics,
+             std::span<const PlacedTravel> travels = {});
 
   RangeWork work() const;
 
