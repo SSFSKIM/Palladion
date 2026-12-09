@@ -39,9 +39,13 @@ Manim, named:
 
 A bounded area's interval is the bounds within the bounded graph's range, as Manim's; one
 Manim refuses at the base values is refused, and one that moves apart later draws nothing
-there (every vertex one point). The edges are the graphs' as placed (a graph shifted after
-it was plotted shifts its edge), and a rectangle's sign is its plotted point's coordinate
-against the base, as Manim's.
+there (every vertex one point); one whose ends Python cannot evaluate (a read of geometry,
+a run-time input) is left to that test alone. An edge is the graph as drawn, as the constant
+area reads it: where the graph has moved relative to its axes since it was plotted, the
+function's points at the two ends and, between, the drawn curve over each x of the
+interval on the axes, within the graph's range; a graph turned or sheared relative to its
+axes is refused (its drawn x depends on its y). A rectangle's sign is its plotted point's
+coordinate against the base, as Manim's.
 
 Riemann rectangles of a moving graph keep their count and each x (the range and dx are
 numbers); each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
