@@ -109,9 +109,6 @@ struct TrackEval {
   std::uint32_t components = 0;
   std::vector<ClipEval> clips;
   ClipIndex index;  // of `clips`
-  /// Under EvaluatorOptions::defer_missing_bakes: a rotation made from a NaN stays NaN
-  /// (track_rotation, scene.cpp), where unit_quaternion would give the identity.
-  bool keep_nan = false;
 };
 
 /// An ExprIR surface as a kernel resource (snapshot.fbs KernelGeometry).
@@ -238,6 +235,7 @@ struct SceneEvaluator::Impl {
   std::vector<Unbaked> unbaked;
   std::vector<std::vector<std::uint8_t>> nan_bakes;
   std::optional<NodeReach> reach;
+  std::vector<char> masked;  // per node: it reaches an unbaked spring, so its values are NaN (run_step)
   std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
   /// For each unbaked spring one of `from` reaches, BAKE_INPUT_UNAVAILABLE naming the
   /// chain (one traversal); with `all`, `from` is every node and each spring is

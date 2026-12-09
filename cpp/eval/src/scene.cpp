@@ -475,6 +475,9 @@ bool Preparer::run(std::span<const double> inputs) {
   if (!e_.unbaked.empty()) {
     e_.reach = NodeReach::of(pkg, d_);
     if (!e_.reach) return false;
+    std::vector<std::uint32_t> springs;
+    for (const auto& u : e_.unbaked) springs.push_back(u.node);
+    e_.masked = e_.reach->reaching(springs);
   }
 
   // Reads (C3 AD6): the order of evaluation's steps, and what each read reads.
@@ -870,7 +873,6 @@ bool Preparer::tracks() {
     const S::Track& tr = *tracks->Get(t);
     const PropertyInfo* info = property_info(tr.property());
     TrackEval& out = e_.tracks[t];
-    out.keep_nan = e_.defer_missing_bakes;
     out.node = tr.node();
     out.property = info->id;
     out.components = info->components;
@@ -1017,26 +1019,6 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
   v.program->evaluate(Point{FrameGrid::seconds(t), inputs, {}, reads}, std::span<double>(out.data(), components));
 }
 
-namespace {
-
-bool has_nan(std::span<const double> v) {
-  return std::any_of(v.begin(), v.end(), [](double x) { return std::isnan(x); });
-}
-
-/// A track's tween between two values: NaN throughout where either is NaN on a track
-/// that keeps it (TrackEval::keep_nan), as nothing stands in for a missing bake; else
-/// tween_value, whose rotation would turn a NaN into the identity.
-void track_tween(const TrackEval& tr, std::span<const double> from, std::span<const double> to, double r,
-                 std::span<double> out) {
-  if (tr.keep_nan && tr.property == S::PropertyId::Rotation && (has_nan(from) || has_nan(to))) {
-    std::fill(out.begin(), out.end(), std::numeric_limits<double>::quiet_NaN());
-    return;
-  }
-  tween_value(tr.property, from, to, r, out);
-}
-
-}  // namespace
-
 void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_value, std::span<const double> inputs,
                   std::span<const double> reads, Vec4& out) {
   const std::uint32_t dims = tr.components;
@@ -1053,7 +1035,8 @@ void end_value_of(const TrackEval& tr, const ClipEval& ce, const Vec4& start_val
         const double one[1] = {1.0};
         ce.rate->evaluate(Point{FrameGrid::seconds(ce.end), inputs, one, reads}, std::span<double>(&r, 1));
       }
-      track_tween(tr, std::span(from).first(dims), std::span(to).first(dims), r, std::span(out).first(dims));
+      tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
+                  std::span(out).first(dims));
       return;
     }
     case S::ClipContent::ExprClip: {
@@ -1179,7 +1162,8 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
         const double p[1] = {r};
         c.rate->evaluate(Point{FrameGrid::seconds(t), inputs, p, reads}, std::span<double>(&r, 1));
       }
-      track_tween(tr, std::span(from).first(dims), std::span(to).first(dims), r, std::span(out).first(dims));
+      tween_value(tr.property, std::span(from).first(dims), std::span(to).first(dims), r,
+                  std::span(out).first(dims));
       return;
     }
     case S::ClipContent::ExprClip: {
@@ -1236,9 +1220,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
     } else {
       add = e.end_of(tr, c);
     }
-    if (tr.property == S::PropertyId::Rotation && tr.keep_nan && (has_nan(out) || has_nan(add)))
-      out.fill(std::numeric_limits<double>::quiet_NaN());
-    else if (tr.property == S::PropertyId::Rotation)
+    if (tr.property == S::PropertyId::Rotation)
       out = compose_rotations(out, add);
     else
       for (std::uint32_t j = 0; j < dims; ++j) out[j] = out[j] + add[j];
@@ -1327,9 +1309,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
         read(p.base[k], t, inputs, scene.reads, property_info(step.property)->components, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
       // spring, an additive clip, an authored value off unit length).
-      // Under EvaluatorOptions::defer_missing_bakes a NaN stays NaN: nothing stands in for a bake.
-      if (step.property == S::PropertyId::Rotation && !(defer_missing_bakes && has_nan(n.properties[k])))
-        n.properties[k] = unit_quaternion(n.properties[k]);
+      if (step.property == S::PropertyId::Rotation) n.properties[k] = unit_quaternion(n.properties[k]);
       break;
     }
     case EvalStep::Kind::Transform: {
@@ -1385,6 +1365,18 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     case EvalStep::Kind::Geometry:
       run_geometry(scene, std::uint32_t(i), t, activation, true);
       break;
+  }
+  if (!masked.empty() && masked[i]) {
+    // It reaches a Spring without its bake (EvaluatorOptions::defer_missing_bakes):
+    // nothing stands in for it, so every value of the node is NaN, and so is every
+    // value of a node that reads it (which reaches the spring too).
+    constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+    for (auto& v : n.properties) v.fill(nan);
+    n.local.fill(nan);
+    n.world.fill(nan);
+    n.opacity = nan;
+    n.bounds.min.fill(nan);
+    n.bounds.max.fill(nan);
   }
 }
 

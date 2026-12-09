@@ -142,6 +142,10 @@ class NodeReach {
   /// The chains from `from` (every node in range).
   Chains chains(std::span<const std::uint32_t> from) const;
 
+  /// Per node, whether it reaches one of `targets` or is one (every node in range):
+  /// what `reached` follows, walked backwards once from all of them.
+  std::vector<char> reaching(std::span<const std::uint32_t> targets) const;
+
  private:
   std::vector<std::int32_t> parent_;
   std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target; empty without reads

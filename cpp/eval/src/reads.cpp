@@ -575,6 +575,27 @@ NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
   return out;
 }
 
+std::vector<char> NodeReach::reaching(std::span<const std::uint32_t> targets) const {
+  // The edges reversed: a node is reached from its children and from what reads it.
+  std::vector<std::vector<std::uint32_t>> from(parent_.size());
+  for (std::uint32_t m = 0; m < parent_.size(); ++m) {
+    if (parent_[m] >= 0) from[std::uint32_t(parent_[m])].push_back(m);
+    if (!targets_.empty())
+      for (std::uint32_t x : targets_[m]) from[x].push_back(m);
+  }
+  std::vector<char> out(parent_.size(), 0);
+  std::vector<std::uint32_t> queue;
+  auto visit = [&](std::uint32_t x) {
+    if (out[x]) return;
+    out[x] = 1;
+    queue.push_back(x);
+  };
+  for (std::uint32_t t : targets) visit(t);
+  for (std::size_t k = 0; k < queue.size(); ++k)
+    for (std::uint32_t m : from[queue[k]]) visit(m);
+  return out;
+}
+
 std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
   std::vector<std::uint32_t> out;
   if (target >= by_.size() || by_[target] == kUnseen) return out;

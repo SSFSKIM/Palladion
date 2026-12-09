@@ -1135,6 +1135,48 @@ TEST(Captures, AStepAClipRunningAcrossItHidesIsNeededByNoFrame) {
   EXPECT_TRUE(none.items().empty()) << messages(none);
 }
 
+TEST(Captures, AStepARunningClipHidesIsNeededOnceItsReleaseExposesIt) {
+  // b's opacity tweens 0 -> 1 over frames 0 to 10, released; a step at 5 sets it to
+  // the tracker's x. At 10 the tween leaves without holding its end, and the step,
+  // the latest writer, holds. With a second step at 7, that one holds at 10 instead,
+  // and no frame needs the first's end.
+  for (const bool second : {false, true}) {
+    Package s;
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto t = s.add(std::move(k), 0, "Tracker");
+    const auto tween = s.frames(10), early = s.elastic(0), later = s.elastic(0);
+    s.t().root = s.par({tween, s.seq({s.frames(5), early}), s.seq({s.frames(7), later}), s.frames(20)});
+    s.base(t, P::Value, constant({3, 0}));
+    const auto b = s.group();
+    s.tween(b, P::Opacity, tween, constant({0}), constant({1}));
+    release(s, b, P::Opacity, 0);
+    const E x = read(s, t, C::Property, 0, P::Value);
+    s.tween(b, P::Opacity, early, constant({0}), expr({x.id}));
+    if (second) s.tween(b, P::Opacity, later, constant({0}), expr({(x * 2.0).id}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    ir::Diagnostics none;
+    const auto step = e->clip_memo({Memo::Kind::End, 0, 1}, none);
+    const double shown = e->evaluate(12 * s.frame).nodes[b][P::Opacity][0];
+    if (second) {
+      EXPECT_FALSE(step);
+      EXPECT_EQ(shown, 6);
+      const auto held = e->clip_memo({Memo::Kind::End, 0, 2}, none);
+      ASSERT_TRUE(held);
+      EXPECT_EQ(held->values, (std::vector<double>{6}));
+    } else {
+      ASSERT_TRUE(step);
+      EXPECT_EQ(step->values, (std::vector<double>{3}));
+      EXPECT_EQ(shown, 3);
+    }
+    EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 0, 0}, none));  // released
+    EXPECT_TRUE(none.items().empty()) << messages(none);
+  }
+}
+
 TEST(Release, AnAbsoluteClipReturnsToTheBaseOrTheEarlierHold) {
   for (bool released : {true, false}) {
     // a follows an expression of time; b holds an earlier clip's end. Each moves to 1

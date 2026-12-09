@@ -729,31 +729,39 @@ bool SceneEvaluator::Impl::needed(const Memo& m) const {
     auto add = [&](const Memo& x) {
       if (needed_memos.insert(key(x)).second) stack.push_back(x);
     };
-    // What the states of every instant select (track_value, ClipIndex::select): a
-    // clip's Start and Capture while it runs (an absolute clip of positive length
-    // runs over its span: they do not overlap); an additive clip's End after it; an
-    // absolute clip's End where it holds. Holding needs no running clip and nothing
-    // later ended, so it holds somewhere only if it holds at its end, in one of the
-    // three states there: a clip running across its end runs past every later
-    // instant until one that ends later outranks it.
+    // What the states of every instant select, by track_value's rule
+    // (ClipIndex::select): the running absolute clip's Start and Capture, else the
+    // held one's End; and each additive clip's Start and Capture while it runs, its
+    // End after it unless released. The selection changes only where a clip starts or
+    // ends (a released one's end included), so the three states of each such instant
+    // see every selection: between two of them it is that of the earlier one's S3.
     for (std::uint32_t t = 0; t < tracks.size(); ++t) {
       const TrackEval& tr = tracks[t];
+      auto runs = [&](std::uint32_t k) {
+        if (tracks[t].clips[k].starts_current) add({Memo::Kind::Start, t, k});
+        if (clip_graph && clip_graph->clip(t, k).captures()) add({Memo::Kind::Capture, t, k});
+      };
+      std::vector<std::int64_t> instants;
       for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
         const ClipEval& c = tr.clips[k];
-        if (c.end > c.start) {
-          if (c.starts_current) add({Memo::Kind::Start, t, k});
-          if (clip_graph && clip_graph->clip(t, k).captures()) add({Memo::Kind::Capture, t, k});
-        }
-        if (c.released) continue;
-        bool holds = !c.absolute;
-        for (int state = 0; state < 3 && !holds; ++state) {
-          const Activation a = state == 2 ? Activation{} : Activation{c.end, nullptr, state == 0};
-          const ClipIndex::Selection sel =
-              tr.index.select(tr.clips, c.end, [&](std::uint32_t x) { return a.leaves_out(tr.clips[x]); });
-          holds = sel.active < 0 && sel.held == std::int32_t(k);
-        }
-        if (holds) add({Memo::Kind::End, t, k});
+        instants.push_back(c.start);
+        instants.push_back(c.end);
+        if (c.absolute) continue;
+        if (c.end > c.start) runs(k);
+        if (!c.released) add({Memo::Kind::End, t, k});
       }
+      std::sort(instants.begin(), instants.end());
+      instants.erase(std::unique(instants.begin(), instants.end()), instants.end());
+      for (std::int64_t at : instants)
+        for (int state = 0; state < 3; ++state) {
+          const Activation a = state == 2 ? Activation{} : Activation{at, nullptr, state == 0};
+          const ClipIndex::Selection sel =
+              tr.index.select(tr.clips, at, [&](std::uint32_t x) { return a.leaves_out(tr.clips[x]); });
+          if (sel.active >= 0)
+            runs(std::uint32_t(sel.active));
+          else if (sel.held >= 0)
+            add({Memo::Kind::End, t, std::uint32_t(sel.held)});
+        }
     }
     // And what computing those needs, transitively.
     while (!stack.empty()) {
