@@ -14,10 +14,11 @@ import pytest
 from palladion import expr as X
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve, Tracker
-from palladion.geometry import Dot, Line
+from palladion.geometry import DashedLine, Dot, Line
 from palladion.mobject import Mobject, RecordedBoxes, Vector, using_measure_provider
 from palladion.plot import Axes, FunctionGraph, ImplicitFunction, ParametricCurve, ParametricFunction
 from palladion.theme.colors import BLUE, GREEN
+from palladion.theme.constants import DEFAULT_DASH_LENGTH
 from palladion.theme.default import current_theme
 from palladion.timeline import Scene
 
@@ -177,8 +178,13 @@ def test_an_area_given_colours_is_the_middle_of_their_gradient() -> None:
 def test_what_waits_for_another_child_says_so() -> None:
     ax = Axes()
     g = ax.plot(np.sin)
-    with pytest.raises(NotImplementedError, match="DashedLine"):
-        ax.get_vertical_line(ax.i2gp(1.0, g))
+    # Manim's default line: a DashedLine given only the color and stroke width, so its
+    # dashes are DashedLine's defaults.
+    line = ax.get_vertical_line(ax.i2gp(1.0, g))
+    assert isinstance(line, DashedLine)
+    assert line.dash_length == DEFAULT_DASH_LENGTH and line.dashed_ratio == 0.5
+    assert line.get_stroke_width() == 2
+    np.testing.assert_allclose(line.get_end(), ax.i2gp(1.0, g), atol=1e-12)
     assert isinstance(ax.get_vertical_line(ax.i2gp(1.0, g), line_func=Line), Line)
     with pytest.raises(NotImplementedError, match="gradient"):
         ax.plot(np.sin, colorscale=[BLUE, "#FF0000"])

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from palladion.geometry.line import DashedLine
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
@@ -134,12 +135,7 @@ class GraphMethods:
         """A line from the projection of `point` on axis `index` to the point (Manim's
         default is a `DashedLine`)."""
         if line_func is None:
-            from palladion import geometry
-
-            line_func = getattr(geometry, "DashedLine", None)
-            if line_func is None:
-                raise NotImplementedError("get_line_from_axis_to_point draws a DashedLine by default, which lands "
-                                          "with V4's dashed lines: pass line_func=Line until then")
+            line_func = DashedLine
         line_config = dict(line_config) if line_config is not None else {}
         if color is None:
             color = current_theme().color
