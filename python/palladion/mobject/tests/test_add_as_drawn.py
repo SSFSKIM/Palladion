@@ -112,3 +112,117 @@ def test_a_layout_container_is_refused() -> None:
     g = VGroup(tri("a"))
     Flex(g)
     _refused(g, placed(2.0), "layout")
+
+
+def _tree(*nodes) -> list:
+    """Each node's parent and children, to compare the scene graph before and after."""
+    return [(n.parent, list(n.children)) for n in nodes]
+
+
+def test_a_refusal_of_one_piece_leaves_every_piece_as_it_was() -> None:
+    # The text's turn under the card's stretch is a shear its node cannot hold: refused
+    # after the square was converted, which is undone with the membership.
+    from palladion.geometry import Square
+    from palladion.mobject import RecordedBoxes, using_measure_provider
+    from palladion.text import Text
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        g = VGroup()
+        w = InWorld(g, key="w")
+        w.node.scale = (2.0, 1.0, 1.0)
+        sq = Square().move_to(RIGHT)
+        t = Text("x")
+        t.node.angle = PI / 4
+        pts, props, tprops = sq.points.copy(), dict(sq.node._props), dict(t.node._props)
+        with pytest.raises(TypeError, match="shear"):
+            add_as_drawn(g, sq, t)
+        assert g.submobjects == [] and sq.node.parent is None and t.node.parent is None
+        assert np.array_equal(sq.points, pts) and sq.node._props == props and t.node._props == tprops
+
+
+def test_a_refusal_restores_the_members_their_order_and_the_nodes_parents() -> None:
+    from palladion.geometry import Square
+    from palladion.timeline import Scene
+
+    a, b = tri("a"), tri("b")
+    g = VGroup(a, b)
+    w = InWorld(g, key="w")
+    p = Square()
+    s = Scene()
+    s.add(w, p)  # p is on the scene's root
+    root = s.core.root
+    w.node.scale = (0.0, 1.0, 1.0)
+    before = _tree(root, w.node, a.node, b.node, p.node)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(g, a, p, Square())
+    assert g.submobjects == [a, b] and _tree(root, w.node, a.node, b.node, p.node) == before
+    assert p.node.parent is root
+
+
+def test_the_result_is_checked_against_the_plane_not_the_map() -> None:
+    from palladion.geometry import Square
+    from palladion.theme import OUT
+    from palladion.timeline import Scene
+
+    g = VGroup(tri("a"))
+    w = InWorld(g, key="w").shift(OUT)
+    sq = Square().shift(OUT)  # on the card's plane once converted: its depth there is 0
+    add_as_drawn(g, sq)
+    assert np.allclose(sq.get_center(), OUT)
+    s = Scene()
+    s.add(w)
+    s._hand_over()
+    g2 = VGroup(tri("b"))
+    InWorld(g2, key="w2")
+    _refused(g2, Square().shift(OUT), "plane")  # its depth there is 1: refused now, not at the build
+
+
+def test_a_surface_keeps_its_depth_under_a_turned_plane() -> None:
+    from palladion.three_d import ParametricSurface
+
+    g = Collection()
+    w = InWorld(g, key="w").rotate(0.3, axis=UP, about_point=ORIGIN)
+    surface = ParametricSurface(lambda u, v: (u, v, 0))
+    add_as_drawn(g, surface)
+    assert surface.node.parent is w.node
+
+
+def test_a_piece_whose_placing_owner_stays_reads_no_frame() -> None:
+    from palladion.geometry import Square
+
+    p = Square()
+    f = Flex(p)
+    g = VGroup()
+    assert add_as_drawn(g, p) is g and p in g.submobjects and p.node.parent is f.node
+
+
+def test_a_small_uniform_scale_is_not_collapsed() -> None:
+    from palladion.geometry import Square
+
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").node.scale = 1e-5
+    sq = Square().move_to(2 * RIGHT)
+    add_as_drawn(g, sq)
+    assert np.allclose(sq.get_center(), 2 * RIGHT) and sq.width == pytest.approx(2.0)
+
+
+def test_a_map_near_the_identity_is_applied() -> None:
+    from palladion.geometry import Square
+
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").node.scale = 1.000009
+    sq = Square().move_to(1e6 * RIGHT)
+    add_as_drawn(g, sq)
+    assert sq.get_center()[0] == pytest.approx(1e6, rel=1e-12, abs=1e-6)
+
+
+def test_a_list_is_added_as_vgroup_add_takes_it() -> None:
+    from palladion.geometry import Circle, Square
+
+    g = VGroup(tri("a"))
+    InWorld(g, key="w").shift(3 * RIGHT)
+    pieces = [Square().move_to(UP), Circle().move_to(2 * UP)]
+    centres = [m.get_center() for m in pieces]
+    add_as_drawn(g, pieces)
+    assert g.submobjects[1:] == pieces
+    assert all(np.allclose(m.get_center(), c) for m, c in zip(pieces, centres))

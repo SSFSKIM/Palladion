@@ -125,20 +125,35 @@ def add_as_drawn(collection, *mobjects):
     cell, a replaced label). A plain add into an in-world plane places in the plane's
     frame; this maps each handle whose owner changed by the inverse of its new owners'
     affine composed with its old. An owner that `KEEPS_MEMBERS_PLACED` converts in its own
-    hook and is left to. Refused, with nothing changed, where the map has no form: a
-    collapsed or varying owner chain, a result off its in-world plane, a layout container."""
-    from .embed import _card_above
+    hook and is left to. Refused where the map has no form (a collapsed or varying owner
+    chain, a layout container) or its result does (a piece drawn flat off its in-world
+    plane, a node transform that cannot hold it); a refusal leaves the scene graph and
+    every piece exactly as they were."""
+    from collections.abc import Iterable
+
+    from .embed import refuse_off_plane
+    from .handle import Mobject
     from .owner import LayoutOwner
     from .values import as_point, fold, is_expr
 
-    handles = [t for h in reachable(list(mobjects)) if h.node is not None for t in _targets(h)]
+    # A list among the pieces is taken as the collection's add takes it (VGroup's flattens one).
+    args = [m if isinstance(m, Mobject) or not isinstance(m, Iterable) else list(m) for m in mobjects]
+    pieces = [x for m in args for x in (m if isinstance(m, list) else [m]) if isinstance(x, Mobject)]
+    handles = [t for h in reachable(pieces) if h.node is not None for t in _targets(h)]
     handles = list({id(h): h for h in handles}.values())
-    before = {id(h): (_placing_owner(h), scene_affine(h)) for h in handles}
-    collection.add(*mobjects)
+    before = {}
+    for h in handles:
+        try:  # read only if its placing owner changes: a layout's item may not be read now
+            old, err = scene_affine(h), None
+        except Exception as e:
+            old, err = None, e
+        before[id(h)] = (_placing_owner(h), old, err)
+    undo = _Undo(collection, pieces)
     try:
+        collection.add(*args)
         edits = []
         for h in handles:
-            old_owner, old = before[id(h)]
+            old_owner, old, err = before[id(h)]
             new_owner = _placing_owner(h)
             if new_owner is old_owner:
                 continue
@@ -147,6 +162,8 @@ def add_as_drawn(collection, *mobjects):
             if isinstance(new_owner, LayoutOwner):
                 raise TypeError(f"add_as_drawn: {h!r} would be an item of a layout container, which places its items "
                                 "at build: add it to a collection outside the layout")
+            if err is not None:
+                raise err
             new = scene_affine(h)
             S, s = old if old is not None else (np.identity(3), [0.0, 0.0, 0.0])
             D, d = new if new is not None else (np.identity(3), [0.0, 0.0, 0.0])
@@ -154,24 +171,72 @@ def add_as_drawn(collection, *mobjects):
             if any(is_expr(v) for v in off):
                 raise ValueError(f"add_as_drawn: the owners above {h!r} place it by a value that varies; its place "
                                  "in their frame has no number: build it in their frame and add it with add()")
-            if abs(np.linalg.det(D)) < 1e-12:
+            sv = np.linalg.svd(D, compute_uv=False)
+            if not sv[0] > 0 or sv[-1] <= 1e-12 * sv[0]:
                 raise ValueError(f"add_as_drawn: an owner above {h!r} is collapsed (a zero scale): nothing maps back "
                                  "into its frame")
             Di = np.linalg.inv(D)
-            L, t = Di @ S, Di @ (np.array(off[:3], float) - np.array(off[3:], float))
-            if _card_above(h.node) is not None and (abs(L[2, 0]) > 1e-9 or abs(L[2, 1]) > 1e-9 or abs(t[2]) > 1e-9):
-                raise ValueError(f"add_as_drawn: {h!r} would leave its in-world plane, which is turned out of the "
-                                 "scene's: build it in the plane's coordinates and add it with add()")
-            edits.append((h, L, t))
+            edits.append((h, Di @ S, Di @ (np.array(off[:3], float) - np.array(off[3:], float))))
+        for h, L, t in edits:
+            if not np.array_equal(L, np.identity(3)):
+                h._affine_own(lambda p, L=L: p @ L.T, L, np.zeros(3))
+            if np.any(t != 0):
+                h._shift_own(as_point(t))
+        for h, _, _ in edits:  # the result, as the hand-over will check it
+            try:
+                refuse_off_plane(h)
+            except ValueError as e:
+                raise ValueError(f"add_as_drawn: {e}") from None
     except BaseException:
-        collection.remove(*mobjects)
+        undo.restore()
         raise
-    for h, L, t in edits:
-        if not np.allclose(L, np.identity(3)):
-            h._affine_own(lambda p, L=L: p @ L.T, L, np.zeros(3))
-        if np.any(np.abs(t) > 0):
-            h._shift_own(as_point(t))
     return collection
+
+
+class _Undo:
+    """What an add and the conversions after it may change, kept to put back whole: each
+    handle's state at or above the collection and in the pieces' families, and each node
+    in the trees their nodes are in (parent, children, properties)."""
+
+    def __init__(self, collection, pieces) -> None:
+        handles, stack = {}, [collection, *reachable(pieces), *reachable([collection])]
+        while stack:  # the handles whose members the collection is, as `follow` walks them
+            h = stack.pop()
+            if id(h) not in handles:
+                handles[id(h)] = h
+                stack.extend(p for ref in h._parents.values() if (p := ref()) is not None)
+        self.handles = [(h, {k: _kept(v) for k, v in vars(h).items() if k != "_members_view"})
+                        for h in handles.values()]
+        tops = {id(t): t for h in handles.values() if h.node is not None for t in [_top(h.node)]}
+        nodes, stack = [], list(tops.values())
+        while stack:
+            n = stack.pop()
+            nodes.append(n)
+            stack.extend(n.children)
+        self.nodes = [(n, list(n.children), dict(n._props), dict(vars(n))) for n in nodes]
+
+    def restore(self) -> None:
+        for n, children, props, state in self.nodes:
+            n.__dict__.update(state)  # its parent, and what was reassigned since
+            n.children[:] = children  # what was edited in place
+            n._props.clear()
+            n._props.update(props)
+        for h, state in self.handles:
+            view = h.__dict__.get("_members_view")
+            h.__dict__.clear()  # what a conversion set (a typeset's centring) goes too
+            h.__dict__.update(state)
+            if view is not None:
+                h._members_view = view
+                h._sync_members_view()
+
+
+def _kept(v):
+    """`v` apart from later in-place edits: an array, list or dict is copied (shallowly)."""
+    if isinstance(v, np.ndarray):
+        return v.copy()
+    if type(v) in (list, dict):
+        return type(v)(v)
+    return v
 
 
 def link(parent, old: list, new: list) -> None:
