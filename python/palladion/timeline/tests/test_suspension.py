@@ -279,13 +279,11 @@ def _followed_trim():
     return a, b
 
 
-@pytest.mark.parametrize("where", ["group", "sibling"])
-def test_a_member_that_does_not_suspend_writes_where_another_suspends_its_node(where) -> None:
+def test_a_member_that_does_not_suspend_writes_where_its_group_suspends_its_node() -> None:
     a, b = _followed_trim()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = (TL.AnimationGroup(SteadyTrim(a), Fade(b)) if where == "group"
-                  else TL.Parallel(SteadyTrim(a), Fade(a)))  # the group, or the sibling, suspends a
+    s.timeline = TL.AnimationGroup(SteadyTrim(a), Fade(b))  # the group suspends a over the member's window
     model = Model(s.to_wire())
     clips = model.clips(Played(s).order.index(a.node), P.TrimEnd)
     assert [(c.kind, c.release) for c in clips if c.kind == "tween"] == [("tween", True)]  # its clip, released
@@ -333,16 +331,19 @@ def test_the_effective_suspension_is_asked_once_per_write_and_twice_is_fine() ->
     a.node.trim_start = a.node.trim_end * 0.0  # follows the tracker too
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Parallel(SteadyTrim(a), SteadyStart(a), Fade(a))
+    s.timeline = TL.AnimationGroup(SteadyTrim(a), SteadyStart(a), Fade(a))
     assert _tween_releases(s, a, P.TrimEnd) == [True] and _tween_releases(s, a, P.TrimStart) == [True]
 
 
-def test_a_sibling_the_tree_does_not_start_with_the_writer_does_not_suspend_its_node() -> None:
+def test_a_suspender_pinned_elsewhere_may_still_overlap_and_is_refused() -> None:
+    """A pin need not keep the two apart (the solve places it): only the tree's order proves
+    them disjoint, and the clip is refused rather than guessed."""
     a, b = _followed_trim()
     s = TL.Scene(fps=30)
     s.add(a, b)
-    s.timeline = TL.Parallel(SteadyTrim(a), Fade(a).at(5.0))  # a pin: they need not overlap
-    assert _tween_releases(s, a, P.TrimEnd) == []
+    s.timeline = TL.Parallel(SteadyTrim(a), Fade(a).at(5.0))
+    with pytest.raises(NotImplementedError, match="suspends"):
+        s.to_wire()
 
 
 @pytest.mark.parametrize("timeline", [
@@ -356,3 +357,56 @@ def test_a_clip_on_a_followed_property_inside_a_longer_suspension_is_refused(tim
     s.timeline = timeline(a, b)
     with pytest.raises(NotImplementedError, match="suspends"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("timeline", [
+    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a)),  # a sibling: not a suspension proved to span it
+    lambda a, b: TL.Parallel(SteadyTrim(a, run_time=2), Fade(a)),  # the writer outlasts the suspender
+    lambda a, b: TL.Parallel(SteadyTrim(a), Fade(a).at(0)),  # one instant, named two ways
+    lambda a, b: TL.Parallel(SteadyTrim(a), TL.Succession(Fade(a, run_time=2), run_time=0.5))],
+    ids=["sibling", "writer outlasts", "pinned at its start", "retimed succession"])
+def test_a_non_suspending_writer_beside_a_suspender_it_may_overlap_is_refused(timeline) -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = timeline(a, b)
+    with pytest.raises(NotImplementedError, match="suspends"):
+        s.to_wire()
+
+
+def test_a_non_suspending_writer_disjoint_from_every_suspender_writes_nothing() -> None:
+    a, b = _followed_trim()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(Fade(a), SteadyTrim(a), Fade(a))
+    assert _tween_releases(s, a, P.TrimEnd) == []
+
+
+def test_suspenders_are_found_by_node_not_by_scanning_every_leaf(monkeypatch) -> None:
+    from palladion.timeline import compile as Cm
+
+    calls = [0]
+    for name in ("_holds", "_before"):
+        orig = getattr(Cm.Compiler, name)
+
+        def counted(self, a, b, orig=orig):
+            calls[0] += 1
+            return orig(self, a, b)
+
+        monkeypatch.setattr(Cm.Compiler, name, counted)
+
+    def work(n: int) -> int:
+        from palladion.mobject import ValueTracker
+
+        a = square()
+        t = ValueTracker(0.5)
+        a.node.opacity = t.value  # follows the tracker
+        s = TL.Scene(fps=30)
+        s.add(a)
+        s.timeline = TL.Sequential(*[Fade(a, run_time=1 / 30) for _ in range(n)])
+        calls[0] = 0
+        s.to_wire()
+        return calls[0]
+
+    small, large = work(100), work(400)
+    assert large <= 5 * small  # linear in the fades, not quadratic

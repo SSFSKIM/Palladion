@@ -549,68 +549,78 @@ class Compiler(PresenceMixin):
     def released(self, node: Node, prop: str, interval) -> bool | None:
         """Whether the animation being compiled writes `node.prop` as a released clip (see
         above); None where it writes nothing there (an interval of no frames, or a followed
-        property it does not suspend)."""
+        property no suspension it may overlap holds). The conservative rule: a writer that
+        suspends the node writes a released clip, refused where a lagged group holding it
+        suspends the node beyond its own window; one that does not suspend it writes
+        nothing where every suspending leaf on the node is proved disjoint from it
+        (`_before` either way), a released clip where those it may overlap are groups
+        holding it and it spans their window, and is refused otherwise, naming the
+        rewrite (`_refuse_uncovered`)."""
         if self.current is None or prop == "z_index" or not _follows(node, prop):
             return False
-        by = self._suspended_by(node, self.current)
-        if not by:
-            return None  # Manim's updater runs after the animation's frame: the expression keeps it
-        self._refuse_uncovered(node, prop, self.current, by)
+        item = self.current
+        suspenders = self._suspenders(node)
+        if id(node) in self._suspended_ids(item):  # it suspends the node itself
+            ids = self._suspender_ids(node)
+            groups = [x for x in self._ancestors(item) if id(x) in ids]
+            if groups and not self._spans(item):
+                self._refuse_uncovered(node, prop, item, groups[0])
+        else:  # a writer that does not suspend: only inside a suspension proved to span it
+            overlapping = [o for o in suspenders if o is not item and not self._before(o, item)
+                           and not self._before(item, o)]
+            if not overlapping:
+                return None  # Manim's updater runs after the animation's frame: the expression keeps it
+            if not self._spans(item) or not all(self._holds(o, item) for o in overlapping):
+                self._refuse_uncovered(node, prop, item, overlapping[0])
         return None if id(interval) in self.brief else True
 
-    def _suspended_by(self, node: Node, item: Item) -> list:
-        """What suspends `node`'s updating while `item` writes it, as `(how, leaf)`: `item`
-        itself ("self"), a suspending leaf that holds it ("group": a lagged group suspends
-        its whole group), or one the tree starts at `item`'s instant ("sibling": a
-        Parallel's member on the node). The node's effective suspension, not the writer's
-        flag alone; a leaf the tree does not prove to start with `item` (a pin) need not
-        overlap it, and is not counted."""
-        cache = self.__dict__.setdefault("_suspension_cache", {})
-        key = (id(node), id(item))
-        if key not in cache:
-            def suspends(x) -> bool:
-                return id(node) in {id(n) for n in self.suspended(x)}
+    def _suspender_ids(self, node: Node) -> set:
+        cache = self.__dict__.setdefault("_suspender_ids_of", {})
+        if id(node) not in cache:
+            cache[id(node)] = {id(o) for o in self._suspenders(node)}
+        return cache[id(node)]
 
-            out = [("self", item)] if suspends(item) else []
-            leaves = {id(a): a for a, _ in self.suspending}
-            x = self.places[id(item)].parent
-            while x is not None:
-                if id(x) in leaves and suspends(x):
-                    out.append(("group", x))
-                x = self.places[id(x)].parent
-            if id(item) in self.intervals:
-                at = self._start_instant(item)
-                out += [("sibling", o) for o in leaves.values() if o is not item and not self._holds(item, o)
-                        and not self._holds(o, item) and suspends(o) and id(o) in self.intervals
-                        and self._start_instant(o) == at]
-            cache[key] = out
-        return cache[key]
+    def _ancestors(self, item: Item) -> list:
+        out, x = [], self.places[id(item)].parent
+        while x is not None:
+            out.append(x)
+            x = self.places[id(x)].parent
+        return out
 
-    def _start_instant(self, item: Item) -> tuple:
-        return self._instant_of(item, "start")
+    def _suspended_ids(self, item: Item) -> set:
+        cache = self.__dict__.setdefault("_suspended_ids_of", {})
+        if id(item) not in cache:
+            cache[id(item)] = {id(n) for n in self.suspended(item)}
+        return cache[id(item)]
 
-    def _refuse_uncovered(self, node: Node, prop: str, item: Item, by: list) -> None:
-        """Refuses a clip of a followed property written inside a suspension that outlasts
-        it: a lagged group's member whose own interval is not the group's whole window,
-        or a sibling that may end after it. Its clip is released (from its end the
-        expression is back) where Manim holds the property until the suspension ends,
-        and the suspender's hold is not written beside a writer it does not order."""
-        for how, other in by:
-            if how == "self":
-                continue
-            if how == "group":
-                span = self.member_span.get(id(item))
-                if span is not None and span[0] == 0 and span[1] == span[2]:
-                    continue
-            elif item.length[0] == other.length[0] == "fixed" \
-                    and T.to_flicks(other.length[1]) <= T.to_flicks(item.length[1]):
-                continue
-            raise NotImplementedError(
-                f"{type(item).__name__} writes {_name(node)}'s {prop}, which follows an expression, while "
-                f"{type(other).__name__} suspends its updating for longer (its "
-                f"{'group' if how == 'group' else 'sibling'}): after the clip the property would follow the "
-                "expression again where Manim holds it until the suspension ends. Give the writer the whole "
-                "window of what suspends the node (a member spanning its group, a sibling no longer than it)")
+    def _suspenders(self, node: Node) -> list:
+        """The suspending leaves whose suspension holds `node`, indexed once per compile."""
+        index = self.__dict__.get("_suspenders_of")
+        if index is None:
+            index = self.__dict__["_suspenders_of"] = {}
+            for a, _ in self.suspending:
+                for nid in self._suspended_ids(a):
+                    index.setdefault(nid, []).append(a)
+        return index.get(id(node), [])
+
+    def _spans(self, item: Item) -> bool:
+        """Whether `item` runs over the whole window of the lagged group that holds it: a
+        member writing on its own interval from the group's first frame to its last (the
+        outermost group's clock, `member_span`)."""
+        span = self.member_span.get(id(item))
+        return span is not None and span[0] == 0 and span[1] == span[2]
+
+    def _refuse_uncovered(self, node: Node, prop: str, item: Item, other: Item) -> None:
+        """Refuses a clip of a followed property that a suspension the tree does not prove
+        to match may outlast or overlap in part: Manim holds the property while the
+        suspension lasts, which neither a released clip (the expression is back from its
+        end) nor the suspender's hold (left out beside a writer it does not order) writes."""
+        raise NotImplementedError(
+            f"{type(item).__name__} writes {_name(node)}'s {prop}, which follows an expression, while "
+            f"{type(other).__name__} suspends its updating over a window the timeline's structure does not "
+            f"prove to be the writer's: Manim holds the property while the suspension lasts. Write the two in a "
+            f"Sequential, or give {type(item).__name__} the whole window of the group that suspends the node, or "
+            "let it suspend updating itself")
 
     def freeze_unwritten(self) -> None:
         """Holds the followed properties a suspending leaf's frozen nodes have and it does
@@ -1056,13 +1066,25 @@ def _tween_end(start, end, rate, prop: str):
             r = got[0]
         s = cur if isinstance(start, FromCurrent) else start
         s, e = (tuple(v) if isinstance(v, tuple) else (v,) for v in (s, end))
+        if prop == "rotation":
+            if r != 1.0:
+                raise TypeError("a turn stopped short of its target is a slerp")
+            return _turn_end(s, e)
         if r == 1.0:
             return e
-        if prop == "rotation":
-            raise TypeError("a turn stopped short of its target is a slerp")
         return tuple(a + (b - a) * r for a, b in zip(s, e, strict=True))
 
     return at_end
+
+
+def _turn_end(start, end) -> tuple:
+    """Where the evaluator holds a turn's tween at its end: the target normalized (the
+    identity for one of no length), on the shortest arc from the start (the negated
+    quaternion where the two lie more than a half turn apart: the same turn)."""
+    from palladion.mobject.frame import unit_quaternion
+
+    s, e = unit_quaternion(start), unit_quaternion(end)
+    return tuple(0.0 - c for c in e) if sum(a * b for a, b in zip(s, e, strict=True)) < 0 else e
 
 
 def _numbers(v, components: int) -> tuple[float, ...] | None:
