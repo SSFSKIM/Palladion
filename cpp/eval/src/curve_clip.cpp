@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace palladion::eval {
 namespace {
@@ -11,6 +12,7 @@ namespace {
 namespace S = palladion::schema;
 
 constexpr double kBoxFrames = 0x1p7;  // half the box, in frames
+constexpr double kSlack = 0x1p-30;    // of the box's half extent: a written point's rounding through the matrix
 
 /// The world x and y of local (x, y) through the 2D affine of `m`.
 struct Affine {
@@ -48,10 +50,11 @@ bool slab(double w0, double d, double h, double& enter, double& leave) {
 /// its neighbour's, or from 1/2, by less than a double resolves: the two cuts of a
 /// chord across the whole box would round to one point. So the parameter from the
 /// nearer end is carried as an unevaluated sum hi + lo (the numerator's rounding
-/// error by a two-sum, the quotient's by a fused multiply-add), and the point is
-/// a + hi (b - a) + lo (b - a), its first product fused with the add: the cut is then
-/// as exact as the chord's own world coordinates, binary64 throughout and in a fixed
-/// order, with no inverse of the matrix.
+/// error by a two-sum, the quotient's by a fused multiply-add), b - a too is carried
+/// exactly (a two-sum), and the point is a + hi (b - a) + the rest, its first product
+/// fused with the add. The cut then lies on the chord to the rounding of a point near
+/// the box; only where along it is set by the chord's world ends, as exact as their
+/// doubles. binary64 throughout, in a fixed order, with no inverse of the matrix.
 std::array<double, 2> cut(const double a[2], const double wa[2], const double b[2], const double wb[2], int axis,
                           double value) {
   // value - wa[axis] exactly, as n + n_err (Knuth's two-sum).
@@ -64,8 +67,12 @@ std::array<double, 2> cut(const double a[2], const double wa[2], const double b[
   const double lo = (std::fma(-hi, d, n) + n_err) / d;
   std::array<double, 2> out;
   for (int k = 0; k < 2; ++k) {
-    const double span = b[k] - a[k];
-    out[std::size_t(k)] = std::fma(hi, span, a[k]) + lo * span;
+    // b - a exactly, as span + span_err.
+    const double su = b[k], sw = -a[k];
+    const double span = su + sw;
+    const double sv = span - su;
+    const double span_err = (su - (span - sv)) + (sw - sv);
+    out[std::size_t(k)] = std::fma(hi, span, a[k]) + (lo * span + hi * span_err);
   }
   return out;
 }
@@ -82,15 +89,16 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const std::array<double, 2>& half) {
   if (!path || !path->complete || local_bounds.empty()) return path;
-  for (std::uint8_t v : path->verbs)  // open polylines only: anything else passes as it is
-    if (v != std::uint8_t(S::PathVerb::MoveTo) && v != std::uint8_t(S::PathVerb::LineTo)) return path;
   const Affine m(world);
-  // Wholly inside: an affine map takes the box of the points into the parallelogram of
-  // its corners' images, which holds every image.
+  // Wholly inside, in constant time (a static plot in view, every frame): an affine map
+  // takes the box of the points into the parallelogram of its corners' images, which
+  // holds every image.
   bool all_in = true;
   for (double x : {local_bounds.min[0], local_bounds.max[0]})
     for (double y : {local_bounds.min[1], local_bounds.max[1]}) all_in = all_in && inside(m.x(x, y), m.y(x, y), half);
   if (all_in) return path;
+  for (std::uint8_t v : path->verbs)  // open polylines only: anything else passes as it is
+    if (v != std::uint8_t(S::PathVerb::MoveTo) && v != std::uint8_t(S::PathVerb::LineTo)) return path;
 
   auto out = std::make_shared<EvaluatedPath>();
   const auto& pts = path->points;
@@ -122,50 +130,65 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       pen = false;
       continue;
     }
+    // Each end of the kept part is the point itself where it lies in the box, else a cut
+    // on the box: decided by where it lies, never by a parameter that rounds to an end.
+    const bool in0 = inside(w0[0], w0[1], half), in1 = inside(w1[0], w1[1], half);
     const double d[2] = {w1[0] - w0[0], w1[1] - w0[1]};
-    double enter[2], leave[2];
-    // Liang–Barsky: the part of the segment in both slabs.
-    if (!slab(w0[0], d[0], half[0], enter[0], leave[0]) || !slab(w0[1], d[1], half[1], enter[1], leave[1])) {
-      pen = false;
-      continue;
+    double enter[2] = {0, 0}, leave[2] = {1, 1};
+    if (!(in0 && in1)) {
+      // Liang–Barsky: the part of the segment in both slabs.
+      if (!slab(w0[0], d[0], half[0], enter[0], leave[0]) || !slab(w0[1], d[1], half[1], enter[1], leave[1])) {
+        pen = false;
+        continue;
+      }
+      const double lo = std::max({0.0, enter[0], enter[1]}), hi = std::min({1.0, leave[0], leave[1]});
+      if (!(lo <= hi)) {
+        pen = false;
+        continue;
+      }
     }
-    const double lo = std::max({0.0, enter[0], enter[1]}), hi = std::min({1.0, leave[0], leave[1]});
-    if (!(lo <= hi)) {
-      pen = false;
-      continue;
-    }
-    // The cut where the segment crosses the edge whose parameter is `s` (`at` holds each
-    // axis's), solved from the end nearer it. Near a corner two parameters can round
-    // alike, the later one not the larger: a cut that lands off the box along the other
-    // axis was made on the wrong edge, and the other axis's edge is taken.
-    auto crossing = [&](double s, const double at[2], bool entering) {
+    // The cut where the segment enters (or leaves) the box: on the edge of the axis whose
+    // slab it enters last (leaves first), solved from the end nearer it. Near a corner
+    // the two parameters can round alike or out of order: a cut that lands off the box
+    // along the other axis was made on the wrong edge, and the other axis's is taken.
+    auto crossing = [&](bool entering) {
+      const double* at = entering ? enter : leave;
       auto on_edge = [&](int axis) {
         const bool high = (d[axis] > 0) != entering;
         const double value = high ? half[std::size_t(axis)] : -half[std::size_t(axis)];
-        return s <= 0.5 ? cut(p0, w0, p1, w1, axis, value) : cut(p1, w1, p0, w0, axis, value);
+        std::array<double, 2> c = at[axis] <= 0.5 ? cut(p0, w0, p1, w1, axis, value) : cut(p1, w1, p0, w0, axis, value);
+        // Where along the chord the cut falls is set by the chord's world ends, rounded
+        // to their doubles: one step more, solved from the cut itself (on the chord,
+        // near the edge) toward the end across the edge from it, puts it on the edge to
+        // the rounding of the matrix product.
+        const double wc[2] = {m.x(c[0], c[1]), m.y(c[0], c[1])};
+        if (wc[axis] != value) {
+          const bool beyond = high ? wc[axis] > value : wc[axis] < value;
+          const bool toward1 = beyond == entering;  // entering: p0 lies beyond the edge, p1 short of it
+          c = toward1 ? cut(c.data(), wc, p1, w1, axis, value) : cut(c.data(), wc, p0, w0, axis, value);
+        }
+        return c;
       };
-      const int axis = at[0] == s ? 0 : 1, other = 1 - axis;
-      std::array<double, 2> c = on_edge(axis);
-      const double w = other == 0 ? m.x(c[0], c[1]) : m.y(c[0], c[1]);
-      if (d[other] != 0 && !(std::abs(w) <= half[std::size_t(other)] * (1 + 0x1p-20))) c = on_edge(other);
+      // On the box: what the clip writes lies there, whatever the input.
+      auto on_box = [&](const std::array<double, 2>& c) {
+        return finite(c[0], c[1]) && std::abs(m.x(c[0], c[1])) <= half[0] * (1 + kSlack) &&
+               std::abs(m.y(c[0], c[1])) <= half[1] * (1 + kSlack);
+      };
+      const int axis = d[1] == 0 || (d[0] != 0 && (entering ? at[0] >= at[1] : at[0] <= at[1])) ? 0 : 1;
+      std::optional<std::array<double, 2>> c = on_edge(axis);
+      if (!on_box(*c)) c = d[1 - axis] != 0 ? on_edge(1 - axis) : *c;
+      if (!on_box(*c)) c.reset();  // a chord that only grazes the box by its ends' rounding
       return c;
     };
-    if (!pen || lo > 0) {
-      if (lo > 0) {
-        const auto c = crossing(lo, enter, true);
-        put(S::PathVerb::MoveTo, c[0], c[1]);
-      } else {
-        put(S::PathVerb::MoveTo, x0, y0);
-      }
-    }
-    if (hi < 1) {
-      const auto c = crossing(hi, leave, false);
-      put(S::PathVerb::LineTo, c[0], c[1]);
+    const auto start = in0 ? std::optional<std::array<double, 2>>{{x0, y0}} : crossing(true);
+    const auto end = in1 ? std::optional<std::array<double, 2>>{{x1, y1}} : crossing(false);
+    if (!start || !end) {
       pen = false;
-    } else {
-      put(S::PathVerb::LineTo, x1, y1);
-      pen = true;
+      continue;
     }
+    if (!pen || !in0) put(S::PathVerb::MoveTo, (*start)[0], (*start)[1]);
+    put(S::PathVerb::LineTo, (*end)[0], (*end)[1]);
+    pen = in1;
   }
   return out;
 }

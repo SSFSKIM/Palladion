@@ -155,6 +155,120 @@ TEST(CurveClip, APointThatIsNotFiniteBreaksTheRunAsTheSnapshotWould) {
   EXPECT_EQ(out->points, (std::vector<double>{0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 10, 4}));
 }
 
+/// The world x, y of local (x, y) through a matrix's 2D affine.
+std::array<double, 2> to_world(const Mat4& m, double x, double y) {
+  return {m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13]};
+}
+
+/// Every point of `p` is finite and lies in the closed box, measured in world coordinates
+/// through `m`'s 2D affine, with a slack of 1e-9 of the box's half extent (the rounding
+/// of the matrix product on a point near the box).
+void expect_in_box(const EvaluatedPath& p, const Mat4& m, const std::array<double, 2>& half, const char* what) {
+  for (std::size_t i = 0; i < p.points.size(); i += 2) {
+    ASSERT_TRUE(std::isfinite(p.points[i]) && std::isfinite(p.points[i + 1])) << what << " point " << i / 2;
+    const auto w = to_world(m, p.points[i], p.points[i + 1]);
+    EXPECT_LE(std::abs(w[0]), half[0] * (1 + 1e-9)) << what << " point " << i / 2;
+    EXPECT_LE(std::abs(w[1]), half[1] * (1 + 1e-9)) << what << " point " << i / 2;
+  }
+}
+
+TEST(CurveClip, AnEndIsACutWhereItLiesOutsideTheBox) {
+  // From y = -1e20 to 6000: the exit through y = 1024 lies 5e-17 short of the far end in
+  // the parameter, which rounds to it. Whether an end is kept or cut is decided by where
+  // it lies, so the run ends on the box, not at 6000. Both directions, both axes.
+  const std::array<double, 2> half = {2048, 1024};
+  for (int axis = 0; axis < 2; ++axis)
+    for (bool reversed : {false, true}) {
+      std::array<double, 2> a = {0, 0}, b = {0, 0};
+      a[std::size_t(axis)] = -1e20;
+      b[std::size_t(axis)] = 6000 * (axis == 0 ? 2 : 1);
+      if (reversed) std::swap(a, b);
+      const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+      const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+      ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << axis << reversed;
+      expect_in_box(*out, kIdentity, half, "steep");
+      const double lo = std::min(out->points[std::size_t(axis)], out->points[std::size_t(2 + axis)]);
+      const double hi = std::max(out->points[std::size_t(axis)], out->points[std::size_t(2 + axis)]);
+      EXPECT_NEAR(lo, -half[std::size_t(axis)], 1e-9) << axis << reversed;
+      EXPECT_NEAR(hi, half[std::size_t(axis)], 1e-9) << axis << reversed;
+    }
+}
+
+TEST(CurveClip, AChordWithEndsUpTo1e18OutCoversTheFrameExactly) {
+  // The domain the clip holds to (curve_clip.h): a chord whose world ends lie 1e15 and
+  // 1e18 units out, under a zoom of 1000 and a shift of 2000, through the frame's
+  // centre. Its ends are exact doubles on the line through P = (-2, 2) along d (so the
+  // chord is that line), but their difference is not exact. What the clip returns
+  // covers the chord's part in the frame to well under a pixel (8/1080), every point in
+  // the box. Both directions; shallow and steep.
+  Mat4 m = kIdentity;
+  m[0] = m[5] = 1000;
+  m[12] = 2000;
+  m[13] = -2000;  // P to the frame's centre
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const double T = 0x1p50 + 0x1p10 * 5, U = 0x1p40 + 0x1p-9 * 7;  // the far end 1.1e18 out, the near 1.1e15
+  for (bool steep : {false, true}) {
+    const std::array<double, 2> d = steep ? std::array<double, 2>{0.375, 1} : std::array<double, 2>{1, 0.375};
+    const std::array<double, 2> a = {-2 - T * d[0], 2 - T * d[1]}, b = {-2 + U * d[0], 2 + U * d[1]};
+    ASSERT_EQ(a[0] + 2, -T * d[0]);  // the ends are on the line exactly
+    ASSERT_EQ(b[1] - 2, U * d[1]);
+    for (bool reversed : {false, true}) {
+      const auto p = reversed ? polyline({{V::MoveTo, b}, {V::LineTo, a}}) : polyline({{V::MoveTo, a}, {V::LineTo, b}});
+      const auto out = clip_curve(p, bounds_of(*p), m, half);
+      ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << steep << reversed;
+      expect_in_box(*out, m, half, "chord");
+      for (std::size_t i = 0; i < 4; i += 2) {
+        // Off the line through P along d, in world units (local times 1000).
+        const double x = out->points[i] + 2, y = out->points[i + 1] - 2;
+        EXPECT_LT(std::abs(x * d[1] - y * d[0]) * 1000, 1e-4) << steep << reversed << " point " << i / 2;
+      }
+      // It reaches past the frame on both sides along the chord.
+      const auto w0 = to_world(m, out->points[0], out->points[1]), w1 = to_world(m, out->points[2], out->points[3]);
+      const int k = steep ? 1 : 0;
+      EXPECT_GT(std::max(w0[std::size_t(k)], w1[std::size_t(k)]), steep ? 4.0 : 8.0 * 8 / 9);
+      EXPECT_LT(std::min(w0[std::size_t(k)], w1[std::size_t(k)]), steep ? -4.0 : -8.0 * 8 / 9);
+    }
+  }
+}
+
+TEST(CurveClip, BeyondItsDomainWhatTheClipWritesStillLiesInTheBox) {
+  // Outside the domain where the cut is exact (curve_clip.h): where it falls is not
+  // asserted here, only that every point written is finite and in the box, and that
+  // the clip returns.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  {  // (a) the exact chord misses the box by 8192; its ends' doubles put it through.
+    const auto p = polyline({{V::MoveTo, {-1e20, -1e20}}, {V::LineTo, {1e20, std::nextafter(1e20, 2e20)}}});
+    expect_in_box(*clip_curve(p, bounds_of(*p), kIdentity, half), kIdentity, half, "(a)");
+  }
+  {  // (b) a vertical chord under a translation the ends' doubles lose.
+    Mat4 m = kIdentity;
+    m[13] = 2000;
+    const auto p = polyline({{V::MoveTo, {0, -1e20}}, {V::LineTo, {0, 1e20}}});
+    expect_in_box(*clip_curve(p, bounds_of(*p), m, half), m, half, "(b)");
+  }
+  // Any finite input: chords between points of every magnitude to 1e300, under zooms
+  // and shifts (a fixed sequence).
+  std::uint64_t state = 0x9E3779B97F4A7C15ull;
+  auto next = [&] {
+    state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+    return state;
+  };
+  auto coordinate = [&] {
+    const double mantissa = double(next() >> 11) * 0x1p-53 * 2 - 1;
+    return std::ldexp(mantissa, int(next() % 1000) - 30);
+  };
+  for (int k = 0; k < 2000; ++k) {
+    Mat4 m = kIdentity;
+    m[0] = m[5] = std::ldexp(1.0, int(next() % 40) - 20);
+    m[4] = (k % 3 == 0) ? 0.25 * m[0] : 0.0;  // a shear now and then
+    m[12] = coordinate() * 1e-290, m[13] = double(int(next() % 4001) - 2000);
+    const auto p = polyline({{V::MoveTo, {coordinate(), coordinate()}},
+                             {V::LineTo, {coordinate(), coordinate()}},
+                             {V::LineTo, {coordinate() * 1e-300, coordinate() * 1e-300}}});
+    expect_in_box(*clip_curve(p, bounds_of(*p), m, half), m, half, "sweep");
+  }
+}
+
 // ------------------------------------------------------------------ through the evaluator
 
 /// The largest |x| and |y| of a path's points through a world matrix's 2D affine.

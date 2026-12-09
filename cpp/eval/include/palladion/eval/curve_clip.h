@@ -11,6 +11,15 @@
 // from the end nearer the crossing (curve_clip.cpp `cut`). The 2D camera is the content
 // group's transform, so the box follows the view.
 //
+// Domain: a cut lies on its chord to the rounding of a point near the box, and where
+// along the chord it falls is exact to the spacing of doubles at the chord's world ends
+// (2^-52 of the coordinate). While the ends lie within about 1e18 units of the box's
+// centre, that spacing stays under the box's margin over the frame (about 1,020 units),
+// so the part of the chord in the frame is covered exactly. Everywhere, for any finite
+// input, every point the clip writes is finite and lies in the closed box (world
+// coordinates, to the rounding of the matrix product); beyond the domain a chord may be
+// drawn or dropped where the doubles of its ends put it.
+//
 // What the clip reads is the node's world matrix, the polyline as displayed (the cached
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
 // the composition's frame size); and one fact fixed at preparation, whether the node
