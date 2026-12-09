@@ -349,6 +349,16 @@ TEST(OverlayPdl, Refusals) {
     EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
   }
   {
+    // A fill a quarter pixel past 2^24 (10 * (1677712.625 + 1) + 80 = 2^24 + 0.25), which float
+    // would narrow onto the limit: refused in double, before it narrows.
+    Snapshot s;
+    s.draw(square(), {1, 1, 1, 1}, 1, {1, 0, 0, 1, 1677712.625f, 0});
+    EXPECT_THROW(s.pdl_bytes(), std::invalid_argument);
+    Snapshot t;  // a quarter pixel inside it is kept
+    t.draw(square(), {1, 1, 1, 1}, 1, {1, 0, 0, 1, 1677712.5f, 0});
+    EXPECT_NO_THROW(t.pdl_bytes());
+  }
+  {
     // A stroke whose centre line is in range and whose outline is not: 2^22 units wide.
     Snapshot s;
     S::Draw2DT& d = s.draw(Outline().move(-1, 0).line(1, 0), {1, 1, 1, 1});

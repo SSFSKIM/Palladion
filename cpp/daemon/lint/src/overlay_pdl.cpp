@@ -41,10 +41,13 @@ std::uint8_t code(float v, const std::string& at) {
 // holding whole pixels.
 constexpr double kMaxCoordinatePx = double(1 << 24);
 
+void check_range(double v, const std::string& at) {
+  if (!(std::abs(v) <= kMaxCoordinatePx))
+    refuse(at, "a point " + std::to_string(v) + " pixels from the origin, beyond the reference's range of 2^24");
+}
+
 void check_range(std::span<const float> xy, const std::string& at) {
-  for (float v : xy)
-    if (!(std::abs(v) <= kMaxCoordinatePx))
-      refuse(at, "a point " + std::to_string(v) + " pixels from the origin, beyond the reference's range of 2^24");
+  for (float v : xy) check_range(double(v), at);
 }
 
 int verb_points(std::uint8_t v) { return v == 2 ? 2 : v == 3 ? 3 : v == 4 ? 0 : 1; }
@@ -268,9 +271,10 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
     px.clear();
     for (std::size_t i = 0; i + 1 < local.size(); i += 2) {
       auto [x, y] = to_px.apply(local[i], local[i + 1]);
+      check_range(x, at);  // before float narrows a point just past the limit onto it
+      check_range(y, at);
       px.insert(px.end(), {float(x), float(y)});
     }
-    check_range(px, at);
 
     List::Node node{};
     node.paint = std::uint32_t(list.paints.size());

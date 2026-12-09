@@ -154,9 +154,12 @@ def main() -> int:
             subprocess.run([str(BIN / "palladion"), "daemon", "stop"], env=env, capture_output=True)
             if status != 0:  # the daemon's log names a backend error; the runtime directory goes next
                 for log in sorted(runtime.glob("*.log")):
-                    with log.open("rb") as f:
-                        f.seek(max(0, log.stat().st_size - DAEMON_LOG_KEPT_BYTES))
-                        (out / f"daemon-{log.name}").write_bytes(f.read())
+                    try:
+                        with log.open("rb") as f:
+                            f.seek(max(0, log.stat().st_size - DAEMON_LOG_KEPT_BYTES))
+                            (out / f"daemon-{log.name}").write_bytes(f.read())
+                    except OSError as e:  # reported beside the check's own failure, never instead of it
+                        result.setdefault("log_copy_errors", []).append(f"{log.name}: {e}")
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())
     result["artifact_bytes"] = size
     if size > ARTIFACT_CAP:
