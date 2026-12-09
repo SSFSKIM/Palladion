@@ -416,6 +416,48 @@ TEST(GlyphChoiceEval, TheStaticPathDrawsWhatTheReferenceDraws) {
   EXPECT_GT(moving, 0);
 }
 
+TEST(GlyphChoiceEval, OnlyAChoiceThatChangesWithinAFrameRunsItsStepsAgain) {
+  // The shutter's rerun list (varying_steps): a slot whose choice is the constant 7 holds over
+  // every frame, its Choice, transform and geometry steps never run again; one whose choice is
+  // floor(t * 90) changes within each frame at 8 steps, and its three run again there.
+  const Typeset ts(kDigits);
+  Package s;
+  s.t().root = s.frames(6);
+  const auto still = equation(s, kDigits, ts, true, "still", {-2, 0}, false, 9) + 1;
+  const auto moving = equation(s, kDigits, ts, true, "moving", {2, 0}, false, 9) + 1;
+  s.base(still, P::Choice, constant({7}));
+  s.base(moving, P::Choice, expr({floor(s.b.time() * 90.0).id}));
+  ir::Diagnostics d;
+  auto b = build_typeset(s, {still - 1, moving - 1}, ts, d);
+  ASSERT_TRUE(b) << messages(d);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  // Each slot's Choice, transform and geometry steps, by position in the order.
+  auto steps_of = [&](std::uint32_t n) {
+    std::vector<std::uint32_t> out;
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k) {
+      const EvalStep& st = impl.order[k];
+      if (st.node == n && (st.kind == EvalStep::Kind::Transform || st.kind == EvalStep::Kind::Geometry ||
+                           (st.kind == EvalStep::Kind::Property && st.property == P::Choice)))
+        out.push_back(k);
+    }
+    EXPECT_EQ(out.size(), 3u) << n;
+    return out;
+  };
+  const auto held = steps_of(still), changing = steps_of(moving);
+  for (std::int64_t f = 0; f < 6; ++f) {
+    SCOPED_TRACE(f);
+    const auto times = e->step_times(f, 8);
+    const auto rerun = impl.varying_steps(times.front(), times.back());
+    // floor(t * 90) moves by 1.5 a frame: it changes between the frame's first and last steps.
+    ASSERT_NE(e->evaluate(times.front()).nodes[moving][P::Choice][0],
+              e->evaluate(times.back()).nodes[moving][P::Choice][0]);
+    for (std::uint32_t k : held) EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), k)) << k;
+    for (std::uint32_t k : changing) EXPECT_TRUE(std::count(rerun.begin(), rerun.end(), k)) << k;
+  }
+}
+
 // ------------------------------------------------------------------ without alternates
 
 /// Hand glyphs (no typesetting library: the same bits on every IEEE host), no alternates and no
