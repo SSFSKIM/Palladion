@@ -115,3 +115,114 @@ def test_a_held_frame_stands_for_the_frames_it_is_held():
               "stamps": np.array([[0, 1, 0, 0, 0, 1], [15, 30, 0, 0, 0, 1]], dtype=float)}
     frames = owner_set.frames_of(record)
     assert sorted(frames) == [0, *range(15, 45)] and frames[44][0][13] == 1.0
+
+
+# ---- a scene's bounds: processor time judges, the clock only sets aside
+import time  # noqa: E402
+
+PY = sys.executable
+SPIN = "import time\nt = time.process_time()\nwhile time.process_time() - t < %s: pass"
+
+
+def attend(tmp_path, code, processor, clock, monkeypatch, probe=0.2):
+    monkeypatch.setattr(owner_set, "PROBE", probe)
+    budget = {"processor": processor, "deadline": time.monotonic() + clock}
+    late, code_ = owner_set.attend([PY, "-c", code], None, tmp_path, tmp_path / "log", budget)
+    return late, code_, budget
+
+
+def test_a_run_inside_both_bounds_is_charged_what_it_used(tmp_path, monkeypatch):
+    late, code, budget = attend(tmp_path, SPIN % 0.3, 30.0, 30.0, monkeypatch)
+    assert (late, code) == (None, 0) and 0.3 <= 30.0 - budget["processor"] < 5.0
+
+
+def test_an_exit_code_and_the_tail_of_stderr_are_kept(tmp_path, monkeypatch):
+    late, code, _ = attend(tmp_path, "import sys; sys.stderr.write('x' * 30000 + 'boom'); sys.exit(3)", 30.0, 30.0, monkeypatch)
+    text = (tmp_path / "log").read_text()
+    assert (late, code) == (None, 3) and text.endswith("boom") and len(text) == 20000
+
+
+def test_processor_time_past_the_bound_is_the_time_bound(tmp_path, monkeypatch):
+    late, _, budget = attend(tmp_path, "while True: pass", 0.5, 30.0, monkeypatch)
+    assert late == "time bound" and budget["processor"] < 0.5
+
+
+def test_the_clock_stops_a_waiting_run_as_starved_not_judged(tmp_path, monkeypatch):
+    late, _, budget = attend(tmp_path, "import time; time.sleep(30)", 30.0, 0.5, monkeypatch)
+    assert late == owner_set.BUSY and budget["processor"] > 25.0
+
+
+def test_processor_time_of_a_helper_that_has_exited_counts(tmp_path, monkeypatch):
+    """The live count sees only processes that still run: what a helper used is known
+    when the run is reaped, and decides then."""
+    code = "import subprocess, sys; subprocess.run([sys.executable, '-c', %r])" % (SPIN % 0.8)
+    late, _, _ = attend(tmp_path, code, 0.4, 30.0, monkeypatch, probe=60)
+    assert late == "time bound"
+
+
+def test_a_run_is_not_started_once_a_bound_is_spent(tmp_path, monkeypatch):
+    spent = {"processor": 0.0, "deadline": time.monotonic() + 30}
+    assert owner_set.attend([PY, "-c", "pass"], None, tmp_path, tmp_path / "log", spent)[0] == "time bound"
+    over = {"processor": 30.0, "deadline": time.monotonic() - 1}
+    assert owner_set.attend([PY, "-c", "pass"], None, tmp_path, tmp_path / "log", over)[0] == owner_set.BUSY
+
+
+# ---- the walk: what is set aside is run again before the walk's stop is decided
+ACCEPTED, REJECTED, STARVED = "accepted", "rejected: for the test", "failed: " + owner_set.BUSY
+
+
+def walked(verdicts, n, monkeypatch, accept=16, bound=(60, 10)):
+    """A walk over `n` places whose candidate at a place gets `verdicts[place]` in turn
+    (one verdict per attempt), accepted where nothing is said."""
+    monkeypatch.setattr(owner_set, "ACCEPT", accept)
+    monkeypatch.setattr(owner_set, "BOUND", bound)
+    attempts, notes = {}, []
+
+    def judge(ordinal, place, candidate):
+        k = attempts[place] = attempts.get(place, 0) + 1
+        outcome = (verdicts.get(place) or [ACCEPTED])[k - 1]
+        counts = {"raster": {}, "missed": {}, "whole": [0, 0], "every": 0, "processor": 0.25}
+        return outcome, ({"place": place} if outcome == ACCEPTED else None), counts
+
+    result = owner_set.walk(((p, "a scene") for p in range(n)), judge, lambda state: notes.append(dict(state)))
+    return result, [e["place"] for e in result["scenes"]], notes
+
+
+def test_a_scene_set_aside_takes_its_place_in_the_order_when_it_is_accepted(monkeypatch):
+    result, places, _ = walked({2: [STARVED, ACCEPTED]}, 30, monkeypatch)
+    assert places == list(range(16))
+    assert result["tally"]["candidates run"] == 17
+    assert result["tally"]["set aside for load, to run again"] == 1
+    assert result["tally"]["accepted after the sixteenth in the walk's order, left out"] == 1
+
+
+def test_a_candidate_bound_is_decided_after_what_was_set_aside_has_run(monkeypatch):
+    verdicts = {2: [STARVED, ACCEPTED], 3: [REJECTED], 4: [REJECTED], 5: [REJECTED]}
+    _, places, _ = walked(verdicts, 30, monkeypatch, accept=4, bound=(6, 3))
+    assert places == [0, 1, 2, 6]
+
+
+def test_a_candidate_bound_stops_the_walk_when_too_few_are_accepted(monkeypatch):
+    verdicts = {p: [REJECTED] for p in range(2, 30)}
+    result, places, _ = walked(verdicts, 30, monkeypatch, accept=4, bound=(6, 3))
+    assert places == [0, 1] and result["tally"]["candidates run"] == 6
+
+
+def test_a_scene_the_clock_stops_twice_is_counted_as_not_run(monkeypatch):
+    result, places, _ = walked({1: [STARVED, STARVED], 5: [STARVED, STARVED]}, 30, monkeypatch, accept=3)
+    assert places == [0, 2, 3]
+    assert result["tally"]["not run: machine busy"] == 1  # the walk stopped before the place 5
+    assert result["not run"] == {"processor": [0.25], "before the last of the set": 1}
+
+
+def test_progress_is_noted_when_a_scene_is_set_aside(monkeypatch):
+    _, _, notes = walked({0: [STARVED, ACCEPTED]}, 3, monkeypatch, accept=2)
+    assert notes[0]["set aside"] == 1 and notes[0]["accepted"] == 0 and len(notes[0]["loads when set aside"]) == 1
+
+
+def test_a_video_with_no_candidate_is_counted_and_passed(monkeypatch):
+    monkeypatch.setattr(owner_set, "ACCEPT", 2)
+    scenes = iter([(0, None), (1, "a scene"), (2, None), (3, "a scene"), (4, "a scene")])
+    counts = {"raster": {}, "missed": {}, "whole": [0, 0], "every": 0, "processor": 0.0}
+    result = owner_set.walk(scenes, lambda n, place, c: (ACCEPTED, {"place": place}, counts), lambda state: None)
+    assert result["tally"]["videos with no candidate"] == 2 and [e["place"] for e in result["scenes"]] == [1, 3]
