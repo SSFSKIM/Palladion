@@ -19,7 +19,8 @@ drawn about the first line's start, finite (an arc that may be a whole circle), 
 dot at that point where the mark's centre gives it no direction. Refused: a line met at a mobject's
 boundary where an end varies (`get_boundary_point` reads numbers), a `buff` on a
 curved line (`path_arc`) where it or the ends vary (its partial curves are as many as
-they decide), and a `DashedLine` whose ends vary (how many dashes it has; `dashed.py`).
+they decide), and a read of the dashes of a `DashedLine` whose ends vary (`dashed.py`):
+such a line is built, and the engine counts its dashes at each instant.
 """
 
 from __future__ import annotations

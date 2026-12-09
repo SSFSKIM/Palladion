@@ -39,6 +39,7 @@ import numpy as np
 
 from palladion.core import Dash
 from palladion.expr import _internal, call_site
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
@@ -142,13 +143,39 @@ def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, 
 MAX_DASHES = 1 << 20  # the engine's limit (curve::manim_dashes); past it no dash is drawn
 
 
-def manim_line_count(points: np.ndarray, dash_length: float, ratio: float) -> int | None:
+def emitted_ends(verbs, points) -> tuple[tuple, tuple] | None:
+    """The first and last points of a path as the engine reads them (`curve::Spline`): the
+    first point given, and the end of the last verb, a close ending where its subpath began
+    (None for a path with no point). `points` are the node's, x and y interleaved."""
+    if len(points) == 0:
+        return None
+    xy = [(points[2 * i], points[2 * i + 1]) for i in range(len(points) // 2)]
+    consumes = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+                fb.PathVerb.Close: 0}
+    k, last, start, open_ = 0, xy[0], xy[0], False
+    for v in verbs:
+        n = consumes[int(v)]
+        if v == fb.PathVerb.MoveTo:
+            start = last = xy[k]
+            open_ = True
+        elif v == fb.PathVerb.Close:
+            if open_:
+                last, open_ = start, False
+        else:
+            if not open_:  # drawing after a close starts a new subpath where the last ended
+                open_ = True
+            last = xy[k + n - 1]
+        k += n
+    return xy[0], last
+
+
+def manim_line_count(first, last, dash_length: float, ratio: float) -> int | None:
     """Manim's DashedLine count as the engine takes it from a dash length
     (`curve::manim_dash_count`): `max(2, ceil((chord / dash_length) * ratio))` in binary64,
-    in that order, the chord from the path's first point to its last in its plane. A count
-    that is not a number is 2; one past the engine's limit is None (no dash drawn)."""
-    (x0, y0), (x1, y1) = points[0][:2], points[-1][:2]
-    dx, dy = float(x1) - float(x0), float(y1) - float(y0)
+    in that order, the chord from the path's first point to its last (`emitted_ends`) in its
+    plane. A count that is not a number is 2; one past the engine's limit is None (no dash
+    drawn)."""
+    dx, dy = float(last[0]) - float(first[0]), float(last[1]) - float(first[1])
     with np.errstate(all="ignore"):
         count = np.ceil((np.sqrt(np.float64(dx * dx + dy * dy)) / np.float64(dash_length)) * np.float64(ratio))
     if count > MAX_DASHES:
@@ -226,20 +253,23 @@ class _Dashed:
                              "and ratio")
         offset = constant(node.dash_offset, "a dash read")
         pts = self._pts
-        if len(pts) and pts.dtype == object:
-            try:
-                pts = np.array(pts, dtype=float)  # the path where it stands, if that is one answer
-            except DiagnosticError as e:
-                raise DiagnosticError(
-                    e.code, f"a dash read of a {type(self).__name__} whose points vary: the engine places its dashes "
-                    "on the path at each instant (and, given a dash length, counts them from its chord then), so "
-                    "where they are has no one answer when the scene is written. Animate the shape itself, or its "
-                    "dash offset; its dashes follow it", e.file, e.line) from None
+        try:  # the path where it stands, if that is one answer
+            if len(pts) and pts.dtype == object:
+                pts = np.array(pts, dtype=float)
+            ends = emitted_ends(node.verbs, node.points) if dash.dash_length > 0 else None
+            if ends is not None:
+                ends = tuple((float(x), float(y)) for x, y in ends)
+        except DiagnosticError as e:
+            raise DiagnosticError(
+                e.code, f"a dash read of a {type(self).__name__} whose points vary: the engine places its dashes "
+                "on the path at each instant (and, given a dash length, counts them from its chord then), so "
+                "where they are has no one answer when the scene is written. Animate the shape itself, or its "
+                "dash offset; its dashes follow it", e.file, e.line) from None
         count = dash.count
         if dash.dash_length > 0:  # Manim's DashedLine: counted from the chord (the engine's rule)
-            if len(pts) == 0:
+            if ends is None:
                 return []
-            count = manim_line_count(pts, dash.dash_length, dash.ratio)
+            count = manim_line_count(*ends, dash.dash_length, dash.ratio)
             if count is None:
                 return []
         pieces = manim_dash_pieces(pts, count, dash.ratio, offset, dash.equal_lengths)

@@ -154,3 +154,17 @@ def test_a_dashed_line_whose_ends_vary_gives_the_engine_its_dash_length() -> Non
     assert e.value.code == "TIME_VARYING_READ" and e.value.file == __file__
     with pytest.raises(ValueError, match="above 0"):
         G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0), dash_length=0.0)
+
+
+def test_the_count_reads_the_ends_of_the_path_the_engine_is_given() -> None:
+    from palladion.core import Path
+
+    # Ends within the closing tolerance: the path is emitted closed, so its chord is 0 (two dashes).
+    near = G.DashedLine((0, 0, 0), (8e-7, 0, 0))
+    near.node.dash = Dash(dash_length=1e-7)
+    assert isinstance(near.node, Path) and len(near.get_dash_pieces()) == 2
+    # A trailing start with no curve is not emitted: the count is the line's.
+    line = G.DashedLine((0, 0, 0), (3, 0, 0))
+    line.start_new_path((10, 0, 0))
+    line.node.dash = Dash(dash_length=0.5)
+    assert len(line.get_dash_pieces()) == 3
