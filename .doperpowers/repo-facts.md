@@ -255,7 +255,8 @@ requirements and never relaxes a plan.
   - an unexpired hold. A gate run with jobs there keeps one (`gate run <id>`) from before its
     first sync to its end; a run killed outright leaves it to lapse within 25 minutes;
   - GPU utilisation;
-  - a detached process of ours that is using CPU.
+  - detached work of a checkout or a gate run, or on the GPU, for its lifetime; any other
+    detached process of ours while it uses CPU.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
 - Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
   `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
