@@ -87,6 +87,70 @@ struct Digits {
 /// Choice = floor(t * 20): digit k over frames 3k to 3k + 2 at 60 frames a second.
 E stepping(Package& s) { return floor(s.b.time() * 20.0); }
 
+/// The build's stages in its order, the stand-in typesetting `eq` from `ts` after validation (the
+/// daemon's typeset stage), so the bakes see the package typeset. Nothing on a refusal, with the
+/// diagnostics in `d`.
+std::unique_ptr<Built> build_in_order(Package& s, std::uint32_t eq, const Typeset& ts, ir::Diagnostics& d) {
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (!pb || !ir::validate_stage(*pb, d) || !typeset_stage(*pb, eq, ts, glyph_children(*pb)[eq], d) ||
+      !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) || !ir::bake_stage(*pb, d) || !ir::entity_stage(*pb, d))
+    return nullptr;
+  auto built = pb->finish(d);
+  if (!built) return nullptr;
+  auto out = std::make_unique<Built>();
+  out->file = std::move(built->file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  return out->container ? std::move(out) : nullptr;
+}
+
+// ------------------------------------------------------------------ what the build refuses
+
+TEST(GlyphChoiceEval, AConstantChoiceThatReadsAWorldIsRefusedOnceTheBuildHasIt) {
+  // The slot's Choice is the World x of a stationary group: constant, but validation cannot
+  // evaluate it (the layout comes after). The bake stage does, on the package laid out and
+  // typeset: at 1.5 it selects nothing and is refused as the same constant is at validation; at
+  // 2 the package builds and the slot draws digit 2.
+  const Typeset ts(kDigits);
+  auto refusal = [&](bool through_world, double x) {
+    Digits slot(ts, true);
+    if (through_world) {
+      const auto g = slot.s.group();
+      slot.s.base(g, P::Translation, constant({x, 0, 0}));
+      slot.s.base(slot.glyph(), P::Choice, expr({read(slot.s, g, C::World, 12).id}));
+    } else {
+      slot.s.base(slot.glyph(), P::Choice, constant({x}));
+    }
+    ir::Diagnostics d;
+    const bool built = build_in_order(slot.s, slot.eq, ts, d) != nullptr;
+    EXPECT_EQ(built, d.items().empty()) << messages(d);
+    return d;
+  };
+  const ir::Diagnostics at_validation = refusal(false, 1.5), deferred = refusal(true, 1.5);
+  ASSERT_EQ(at_validation.items().size(), 1u) << messages(at_validation);
+  ASSERT_EQ(deferred.items().size(), 1u) << messages(deferred);
+  EXPECT_EQ(messages(deferred), messages(at_validation));
+  EXPECT_NE(messages(deferred).find("(Glyph): its choice is the constant 1.5, which selects "
+                                    "no item: a constant choice is an integer from 0 to 9"),
+            std::string::npos)
+      << messages(deferred);
+  EXPECT_EQ(deferred.items()[0].node_id, at_validation.items()[0].node_id);
+  EXPECT_EQ(deferred.items()[0].line, at_validation.items()[0].line);
+  // In range: built, and drawn.
+  Digits slot(ts, true);
+  const auto g = slot.s.group();
+  slot.s.base(g, P::Translation, constant({2, 0, 0}));
+  slot.s.base(slot.glyph(), P::Choice, expr({read(slot.s, g, C::World, 12).id}));
+  ir::Diagnostics d;
+  const auto b = build_in_order(slot.s, slot.eq, ts, d);
+  ASSERT_TRUE(b) << messages(d);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(0);
+  EXPECT_EQ(scene.nodes[slot.glyph()][P::Choice][0], 2.0);
+  EXPECT_EQ(scene.nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::PathResource);
+}
+
 // ------------------------------------------------------------------ what draws
 
 TEST(GlyphChoiceEval, ADigitSlotDrawsEachItemWhereTheTypesetterPlacedIt) {

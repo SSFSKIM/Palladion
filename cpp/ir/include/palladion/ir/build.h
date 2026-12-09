@@ -91,6 +91,9 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 ///      reach, evaluates each Morph's source at its interval's solved start and its target at
 ///      its end on the package built so far, aligns them and writes `baked.morphs` with their
 ///      MorphData resources. Nothing to do without a Morph.
+/// Then a glyph's constant Choice that reads a world or a box, which validation cannot
+/// evaluate, is evaluated on the package so far and refused, as validation refuses one, where it
+/// selects no item (C3 AD9; cpp/eval's check_deferred_choices).
 /// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
 /// the hardware's concurrency; the bytes never depend on it.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);

@@ -326,7 +326,7 @@ TEST(GlyphChoice, AConstantThroughReadsOfConstantsIsCheckedAtBuild) {
     EXPECT_FALSE(has(validated(c.s), kConstant));
   }
   // A world or box read is not resolved at validation (the layout and the typeset outlines come
-  // after it): not checked at build, the empty choice where it selects nothing (check_choices).
+  // after it): the bake stage checks it (glyph_choice_eval_test.cpp).
   {
     Choosing c;
     const auto g = c.s.group();

@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 
 namespace reflection {
@@ -66,10 +67,23 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 /// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
 /// or an expression of constants and of Property reads of constants, transitively, its Sampled
 /// tables bound from `resources` when given. One that reads a world or a box is not (those need
-/// the layout and the typeset outlines, which come after validation), and is the empty choice
-/// where it selects nothing. validate_expressions calls it; true when it adds nothing.
+/// the layout and the typeset outlines, which come after validation): its glyph is appended to
+/// `deferred`, for check_deferred_choices. validate_expressions calls it; true when it adds
+/// nothing.
 bool check_choices(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> through,
-                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr);
+                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr,
+                   std::vector<std::uint32_t>* deferred = nullptr);
+
+/// The glyphs whose constant Choice check_choices cannot evaluate at validation, in node order:
+/// it reads a world or a box. Of a package that passed validate_expressions.
+std::vector<std::uint32_t> deferred_choices(const schema::ScenePackage& package, const PackageResources& resources);
+
+/// The deferred constant choices of `glyphs` (deferred_choices), on `package` laid out and
+/// typeset: each evaluated, and refused as check_choices refuses one at validation where it
+/// selects no item. A glyph the typeset stage has not bound is skipped (the entity stage refuses
+/// it). The build's bake stage calls it; true when it adds nothing.
+bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
+                            ir::Diagnostics& diagnostics);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the

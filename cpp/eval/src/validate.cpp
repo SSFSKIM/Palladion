@@ -17,6 +17,7 @@
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
 
@@ -901,8 +902,31 @@ class Constants {
 
 }  // namespace
 
+namespace {
+
+/// Refuses glyph `i`'s constant choice `v`, which selects no item of its `choices` (check_choices
+/// at validation; check_deferred_choices after the layout and the typesetting).
+void refuse_choice_value(const schema::ScenePackage& pkg, std::uint32_t i, double v, std::uint32_t choices,
+                         ir::Diagnostics& d) {
+  char value[32];  // the shortest form that reads back as v, nan and inf included
+  const auto end = std::to_chars(value, value + sizeof value, v).ptr;
+  Context ctx;
+  ctx.node = i;
+  locate(d.add(ir::code("PACKAGE_INVALID"),
+               "node " + std::to_string(i) + " (Glyph): its choice is the constant " + std::string(value, end) +
+                   ", which selects no item: a constant choice is an integer from 0 to " + std::to_string(choices) +
+                   ", the number of its alternates (C3 AD9)"),
+         pkg, ctx);
+}
+
+bool selects_an_item(double v, std::uint32_t choices) {
+  return std::isfinite(v) && v >= 0 && v <= choices && v == std::floor(v);
+}
+
+}  // namespace
+
 bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::span<const NodeFacts> facts,
-                   ir::Diagnostics& d, const PackageResources* resources) {
+                   ir::Diagnostics& d, const PackageResources* resources, std::vector<std::uint32_t>* deferred) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
   if (nodes == nullptr) return true;
@@ -961,13 +985,69 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
       }
       if (auto x = constants->value(outputs)) v = (*x)[0];
     }
-    if (!v) continue;  // another shape (the evaluator's load names it), or a world or box read
+    if (!v) {  // a world or box read (or a morph's style): checked after the layout and the typesetting
+      if (deferred && outputs.size() == 1) deferred->push_back(i);
+      continue;  // another shape: the evaluator's load names it
+    }
     const std::uint32_t choices = g->alternates() ? g->alternates()->size() : 0;
-    if (std::isfinite(*v) && *v >= 0 && *v <= choices && *v == std::floor(*v)) continue;
-    char value[32];  // the shortest form that reads back as v, nan and inf included
-    const auto end = std::to_chars(value, value + sizeof value, *v).ptr;
-    invalid("its choice is the constant " + std::string(value, end) + ", which selects no item: a constant choice is "
-            "an integer from 0 to " + std::to_string(choices) + ", the number of its alternates");
+    if (selects_an_item(*v, choices)) continue;
+    refuse_choice_value(pkg, i, *v, choices, d);
+    ok = false;
+  }
+  return ok;
+}
+
+std::vector<std::uint32_t> deferred_choices(const schema::ScenePackage& pkg, const PackageResources& resources) {
+  std::vector<std::uint32_t> out;
+  const schema::Composition* comp = pkg.composition();
+  if (comp == nullptr || comp->nodes() == nullptr) return out;
+  // Only a glyph whose base Choice is an expression can be one: most packages stop here.
+  const bool any = std::any_of(comp->nodes()->begin(), comp->nodes()->end(), [](const schema::Node* n) {
+    if (!n->kind_as_Glyph() || !n->properties()) return false;
+    return std::any_of(n->properties()->begin(), n->properties()->end(), [](const schema::Property* p) {
+      return p->id() == schema::PropertyId::Choice && p->value_as_ExprRef();
+    });
+  });
+  if (!any) return out;
+  // The facts validate_expressions computed: the package passed it, so nothing is added here.
+  ir::Diagnostics scratch;
+  const Graph graph = from_schema(comp->expr());
+  std::string error;
+  const std::vector<NodeFacts> own = validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (own.empty() && !graph.nodes.empty()) return out;
+  const auto through = facts_through_reads(pkg, graph, own, scratch);
+  if (!through) return out;
+  check_choices(pkg, graph, *through, scratch, &resources, &out);
+  return out;
+}
+
+bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
+                            ir::Diagnostics& diagnostics) {
+  const schema::ScenePackage& pkg = *package.package();
+  const auto* nodes = pkg.composition()->nodes();
+  std::vector<std::uint32_t> checked;
+  for (std::uint32_t i : glyphs) {
+    // One the typeset stage has not bound: the entity stage refuses it.
+    if (i >= nodes->size() || !nodes->Get(i)->kind_as_Glyph()) continue;
+    const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
+    bool bound = g.item() != 0xFFFFFFFFu;
+    if (g.alternates())
+      for (const schema::GlyphAlt* a : *g.alternates()) bound = bound && a->item() != 0xFFFFFFFFu;
+    if (bound) checked.push_back(i);
+  }
+  if (checked.empty()) return true;
+  auto evaluator = SceneEvaluator::create(package, diagnostics);
+  if (!evaluator) return false;
+  // Constant: its value at any instant is its value.
+  const EvaluatedScene scene = evaluator->evaluate(0);
+  bool ok = true;
+  for (std::uint32_t i : checked) {
+    const double v = scene.nodes[i][schema::PropertyId::Choice][0];
+    const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
+    const std::uint32_t choices = g.alternates() ? g.alternates()->size() : 0;
+    if (selects_an_item(v, choices)) continue;
+    refuse_choice_value(pkg, i, v, choices, diagnostics);
+    ok = false;
   }
   return ok;
 }
