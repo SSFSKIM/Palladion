@@ -1067,10 +1067,11 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
 
 class _LiveView(_View):
     """`mob.live`: the handle read through the engine at each instant (AD6); its reads
-    are expressions, never numbers, and it is not edited."""
+    are expressions, never numbers, and it is not edited. `at_start(mob)` is this view
+    with its reads captured."""
 
     def _refuse(self, *_args, **_kwargs):
-        raise TypeError(f"{_caller_name()} edits {self._real!r}.live, which is a read of the engine's state: edit "
+        raise TypeError(f"{_caller_name()} edits {self!r}, which is a read of the engine's state: edit "
                         f"{self._real!r} itself (before the timeline), or write its `.animate` form on the timeline")
 
     _shift_own = _affine_own = _frame_edit = _set_members = _lower_to_node = _set_tracked = _refuse_points = _refuse
@@ -1098,7 +1099,7 @@ class _LiveView(_View):
         self._refuse()
 
     def __repr__(self) -> str:
-        return f"{self._real!r}.live"
+        return f"at_start({self._real!r})" if self._vs.captured else f"{self._real!r}.live"
 
 
 def _drawn_below(node, top) -> bool:
@@ -1148,6 +1149,16 @@ def live(handle):
     return _Views(captured=False).view(handle)
 
 
+def at_start(handle):
+    """`handle` as it stands when the animation starts: its reads are the engine's state
+    at the start of the clip whose expression holds them (captured reads, AD7: what
+    `.animate` reads), so an animation's `changes()` can read another handle where it
+    stood when the animation began, whatever moves it during it. Its edits are refused,
+    as `.live`'s are. Read outside a clip's expression it means nothing: hand its reads
+    to a change."""
+    return _Views(captured=True).view(handle)
+
+
 class Always:
     """`a.always.next_to(b, UP)`, Manim's name for continuous anchoring: the method runs
     once, now, on `a` as a base edit, with each handle among its arguments read live
@@ -1175,4 +1186,4 @@ class Always:
 # raises MANIM_IDIOM, naming the form (compat/).
 idioms.install(AnimationBuilder, "animate")
 
-__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "live"]
+__all__ = ["AnimationBuilder", "Always", "FAMILY_METHODS", "at_start", "live"]

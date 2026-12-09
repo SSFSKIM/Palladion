@@ -9,11 +9,13 @@
 - `Vector`, `point`: values and points (AD3).
 - `ValueTracker`, `ComplexValueTracker`: numbers the scene's expressions read (AD6).
 - `mob.animate`, `mob.live`, `mob.always`: a change on the timeline, the handle read
-  through the engine, continuous anchoring (`animate.py`).
+  through the engine, continuous anchoring; `at_start(mob)`, the handle as it stands
+  when the animation starts (`animate.py`).
 """
 
 import numpy as _np
 
+from .animate import at_start
 from .collection import CurvesAsSubmobjects, Group, VDict, VGroup
 from .embed import InWorld
 from .handle import Mobject, family_nodes
