@@ -22,6 +22,7 @@
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
 #include "palladion/render/delegate/delegate.h"
+#include "frame_files.h"
 #include "png.h"
 
 namespace palladion::daemon::jobs {
@@ -182,19 +183,27 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
   if (!ir::write_file_atomic(path, bytes, error)) throw JobError("writing " + path.string() + ": " + error);
 }
 
-// `path` becomes another name of `existing`'s file, by a hard link made beside it and renamed over
-// it, so a reader never sees a partial or missing file.
-void link(const fs::path& existing, const fs::path& path) {
-  const fs::path tmp = path.string() + ".link.tmp";
+}  // namespace
+
+namespace detail {
+
+void link_frame(const fs::path& existing, const fs::path& path, std::span<const std::uint8_t> bytes) {
   std::error_code ec;
+  if (fs::equivalent(existing, path, ec)) return;  // renaming one inode's name over another leaves both
+  const fs::path tmp = path.string() + ".link.tmp";
   fs::remove(tmp, ec);
+  ec.clear();
   fs::create_hard_link(existing, tmp, ec);
   if (!ec) fs::rename(tmp, path, ec);
   if (ec) {
-    fs::remove(tmp);
-    throw JobError("linking " + path.string() + " to " + existing.string() + ": " + ec.message());
+    fs::remove(tmp, ec);
+    write(path, bytes);  // the fast path's fallback: the frame's bytes, written as a rendered frame is
   }
 }
+
+}  // namespace detail
+
+namespace {
 
 void write(const fs::path& path, const std::string& text) {
   write(path, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(text.data()), text.size()));
@@ -367,8 +376,13 @@ JobReply render_job(const JobRequest& q) {
       height = f.pixels->height;
       const std::string name = frame_name(f.frame);
       if (!f.rendered && !previous.empty()) {
-        link(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"));
-        if (r.entity()) link(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"));
+        detail::link_frame(out / "frames" / (previous + ".rgba"), out / "frames" / (name + ".rgba"),
+                           f.pixels->rgba8);
+        if (r.entity())
+          detail::link_frame(out / "frames" / (previous + ".entity"), out / "frames" / (name + ".entity"),
+                             std::span<const std::uint8_t>(
+                                 reinterpret_cast<const std::uint8_t*>(f.pixels->entity.data()),
+                                 f.pixels->entity.size() * 4));
       } else {
         write(out / "frames" / (name + ".rgba"), f.pixels->rgba8);
         if (r.entity())
