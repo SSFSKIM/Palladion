@@ -571,6 +571,92 @@ TEST(LayoutText, AShortTextInAWideColumnStaysOnOneLine) {
       }
 }
 
+// A w by h rectangle about its origin, a leaf the typeset stage does not set.
+std::vector<std::uint8_t> rect_path(double w, double h) {
+  using V = S::PathVerb;
+  return et::path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                       {-w / 2, -h / 2, w / 2, -h / 2, w / 2, h / 2, -w / 2, h / 2});
+}
+
+// A text whose box is exactly its unwrapped width stays on one line (the library's leaf fit). A
+// wrapping column of `height` 2 and no width, inside a row 8 wide, stretches a text of size 1 (a
+// unit is the text's em), then two 1 by 1 squares. The column's line is as wide as the text's one
+// line, so the stretch gives the text exactly its unwrapped width; set there, it stays one line,
+// its box agrees with it, and the first square sits directly below it (the second wraps to the
+// column's next line). Before the leaf fit the text broke into two lines inside a one-line box:
+// "word word word word word" 9.567 by 1.666 in 12.042 by 0.683.
+TEST(LayoutText, ATextStretchedToItsOwnUnwrappedWidthStaysOnOneLine) {
+  struct Case {
+    const char* source;
+    double width;  // its one line
+  };
+  for (const Case& c : {Case{"word word word word word", 12.042},
+                        Case{"The quick brown fox jumps over the lazy dog again and again", 27.123}}) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}), S::FlexAlign::Start);
+    flex_of(p, row).width = et::constant({8});
+    const std::uint32_t col = jt::flex(p, row, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    flex_of(p, col).wrap = true;
+    flex_of(p, col).height = et::constant({2});
+    const std::uint32_t t = jt::text(p, col, c.source, 1);
+    const std::uint32_t square = p.path(col, rect_path(1, 1));
+    p.path(col, rect_path(1, 1));
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << c.source << "\n" << et::messages(d);
+    const S::LayoutBox &b = *l->of(t).at(0), &sq = *l->of(square).at(0), &cb = *l->of(col).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_TRUE(set_alone_at(*l, t, c.source, 1, 0, false)) << c.source << ": one line";
+    EXPECT_NEAR(r.width(), c.width, 1e-5) << c.source;
+    EXPECT_NEAR(r.height() + r.depth(), 0.683, 1e-5) << c.source;
+    EXPECT_NEAR(b.max()->x() - b.min()->x(), c.width, 1e-5) << c.source;
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), 0.683, 1e-5) << c.source;
+    expect_at_top_left(b, r, 1, c.source);
+    EXPECT_NEAR(sq.max()->y(), b.min()->y(), 1e-5) << c.source << ": the square directly below";
+    EXPECT_NEAR(sq.min()->x(), b.min()->x(), 1e-5) << c.source;
+    EXPECT_NEAR(cb.max()->x() - cb.min()->x(), c.width + 1, 1e-5) << c.source << ": the text's line, then a square's";
+    EXPECT_NEAR(cb.max()->y() - cb.min()->y(), 2, 1e-5) << c.source;
+  }
+}
+
+// A single `1fr` track takes the text's max-content width, and the text set at it stays on that
+// one line. A grid with one `1fr` column and no width holds, in its cell, a column Flex stretching
+// a text of size 1 then a 12 by 1 rectangle, or (direct) the text and the rectangle as its own
+// items. The track is 12.042 wide, the text's one line; the text's box is that line, 12.042 by
+// 0.683, and the rectangle sits directly below. Before the leaf fit the text broke into a second
+// line there, its box two lines tall.
+TEST(LayoutText, ATextInAOneFrGridTrackStaysOnItsOneLine) {
+  const std::string source = "word word word word word";
+  for (const bool direct : {false, true}) {
+    const std::string what = direct ? "the text in the grid" : "the text in a column cell";
+    et::Package p;
+    const std::uint32_t grid = jt::grid(p, 0, 0, 0, et::constant({0}), et::constant({0}));
+    track(grid_of(p, grid).column_tracks, S::TrackSizing::Fraction, 1);
+    const std::uint32_t cell =
+        direct ? grid : jt::flex(p, grid, et::constant({0}), S::FlexAlign::Stretch, S::FlexDirection::Column);
+    const std::uint32_t t = jt::text(p, cell, source, 1);
+    const std::uint32_t below = p.path(cell, rect_path(12, 1));
+    ir::Diagnostics d;
+    const auto l = build(p, d);
+    ASSERT_TRUE(l) << what << "\n" << et::messages(d);
+    const S::LayoutBox &b = *l->of(t).at(0), &rb = *l->of(below).at(0);
+    const S::TypesetResult& r = *l->typeset(t);
+    EXPECT_TRUE(set_alone_at(*l, t, source, 1, 0, false)) << what << ": one line";
+    EXPECT_NEAR(r.width(), 12.042, 1e-5) << what;
+    EXPECT_NEAR(r.height() + r.depth(), 0.683, 1e-5) << what;
+    EXPECT_NEAR(b.max()->x() - b.min()->x(), 12.042, 1e-5) << what;
+    EXPECT_NEAR(b.max()->y() - b.min()->y(), 0.683, 1e-5) << what;
+    expect_at_top_left(b, r, 1, what);
+    EXPECT_NEAR(rb.max()->y(), b.min()->y(), 1e-5) << what << ": the rectangle directly below";
+    EXPECT_NEAR(rb.min()->x(), b.min()->x(), 1e-5) << what;
+    if (!direct) {
+      const S::LayoutBox& cb = *l->of(cell).at(0);
+      EXPECT_NEAR(cb.max()->x() - cb.min()->x(), 12.042, 1e-5) << what;
+      EXPECT_NEAR(cb.max()->y() - cb.min()->y(), 1.683, 1e-5) << what;
+    }
+  }
+}
+
 // PINS A LAYOUT LIBRARY DEFECT (K3's class 3), today's numbers; when K3's patch is merged, turn
 // the Start and Center cases to the cure's numbers below and remove this paragraph.
 //
