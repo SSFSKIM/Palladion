@@ -89,10 +89,14 @@ class Conditioner:
             raise ConditioningUnavailable("a render source needs a frame source (C1's daemon), and none is configured")
         return self.frame_source
 
-    def _bound_blob(self, asset: str, lock: LockDirectory) -> str:
+    def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:
         entry = lock.read_asset(asset)
         if entry is None:
             raise ConditioningUnavailable(f"conditioning asset {asset} is not bound yet", waiting_on=asset)
+        if entry["kind"] != kind:  # the id's request is rejected (LOCK_KIND_MISMATCH): its old blob is not its output
+            raise ConditioningUnavailable(
+                f"conditioning asset {asset} is locked as {entry['kind']}, not {kind}", waiting_on=asset
+            )
         self._local(entry["blob"])
         honour_entry(entry, self.store)
         return entry["blob"]
@@ -103,7 +107,7 @@ class Conditioner:
             return self._fs().render_key(src["frame"], size)
         if src["kind"] == "blob":
             return src["blob"]
-        return self._bound_blob(src["id"], lock)
+        return self._bound_blob(src["id"], lock, "video" if item["role"] == "reference_video" else "image")
 
     def _pixels(self, item: Mapping[str, Any], key: str, size: tuple[int, int], exact: bool):
         if item["source"]["kind"] == "render":

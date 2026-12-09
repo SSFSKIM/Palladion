@@ -40,6 +40,7 @@ from .blobstore.remote import RemoteError, hydrate, open_remote, push, receipt_k
 from .codes import (
     APPROVAL_HASH_MISMATCH,
     ATTEMPT_CAP_EXCEEDED,
+    LOCK_BLOB_MISSING,
     LOCK_WRITE_PENDING,
     STALE_CONDITIONING,
     UNKNOWN_PENDING_RECONCILE,
@@ -903,6 +904,8 @@ class Materializer:
             raise UsageError("accept refuses speech: an edited utterance is UNBOUND and is synthesized again under the cap")
         lock = LockDirectory(lock_dir)
         st = self.status(request, lock)
+        if st.status in S_REJECTED:
+            return Outcome(asset, "rejected", st.status, st.reason)
         if st.status != S_STALE:
             return Outcome(asset, st.status.lower(), message="not stale; nothing to accept")
         if self.remote is None:
@@ -1010,12 +1013,12 @@ class Materializer:
             + [("tex", k, e) for k, e in lock.tex.items()]
         )
         for section, name, e in items:
-            if self.remote is not None and not self.store.has(e["blob"]):
-                try:
-                    hydrate(self.store, self.remote, [e["blob"]])
-                except (KeyError, RemoteError):
-                    pass
             try:
+                if self.remote is not None and not self.store.has(e["blob"]):
+                    try:
+                        hydrate(self.store, self.remote, [e["blob"]])
+                    except (KeyError, RemoteError):
+                        pass  # reported as missing by the check below
                 if section == "assets":
                     honour_entry(e, self.store, digest=True)
                 else:
@@ -1026,14 +1029,27 @@ class Materializer:
         return results
 
     def lock_push(self, lock_dir: str | os.PathLike[str]) -> list[str]:
-        """Push every blob the lock's entries name: assets with their alignments, imports, and the
-        ``tex`` entries' SVGs, which no package names and so no closure carries (C6-D7)."""
+        """Make the remote hold every blob the lock's entries name: assets with their alignments and
+        frozen conditioning inputs, imports, and the ``tex`` entries' SVGs, which no package names
+        and so no closure carries (C6-D7). Returns the ids, each in the remote."""
         if self.remote is None:
             raise UsageError("no blob remote is configured")
         lock = LockDirectory(lock_dir).load()
         ids = {e["blob"] for section in (lock.assets, lock.imports, lock.tex) for e in section.values()}
-        ids |= {e["speech"]["alignment_blob"] for e in lock.assets.values() if e["kind"] == "speech"}
-        return push(self.store, self.remote, sorted(ids))
+        for e in lock.assets.values():
+            if e["kind"] == "speech":
+                ids.add(e["speech"]["alignment_blob"])
+            else:
+                ids.update(pin["blob"] for pin in e["conditioning"])
+        here = sorted(i for i in ids if self.store.has(i))
+        push(self.store, self.remote, here)
+        # A blob this checkout never fetched (a clone that builds from the lock) is fine where the remote has it.
+        absent = [i for i in sorted(ids - set(here)) if self.remote.has_blob(i) is None]
+        if absent:
+            raise MaterializerError(
+                LOCK_BLOB_MISSING, "in neither the local store nor the remote: " + ", ".join(absent), str(lock.path)
+            )
+        return sorted(ids)
 
     def lock_prune(self, lock_dir: str | os.PathLike[str], asset: str) -> Path:
         lock = LockDirectory(lock_dir)

@@ -364,7 +364,7 @@ class LockDirectory:
             keys.append("sha256:" + name[: -len(".json")])
         return sorted(keys)
 
-    def read_tex_entry(self, key: str) -> dict | None:
+    def read_tex_entry(self, key: str, *, _listed: bool = False) -> dict | None:
         """The entry for ``key``, or ``None`` only when no file of that name exists.
 
         The entry must be valid and its ``key`` must be its file's name, which (the key
@@ -373,7 +373,8 @@ class LockDirectory:
         p = self.tex_path(key)
         if self._tex_dir() is None or not _present(p):
             return None
-        if p.name not in os.listdir(p.parent):  # found only by a case-folding filesystem: another host misses it
+        # Found only by a case-folding filesystem: another host misses it. ``load`` took the name from a listing.
+        if not _listed and p.name not in os.listdir(p.parent):
             raise MaterializerError(LOCK_INVALID, "file name is not the key in lowercase hex", str(p))
         entry = validate_tex(self._read(p), file=str(p))
         if entry["key"] != key:
@@ -449,7 +450,7 @@ class LockDirectory:
             p = self.import_path(n)
             lock.imports[n] = validate_import(self._read(p), file=str(p))
         for k in self.tex_keys():
-            entry = self.read_tex_entry(k)
+            entry = self.read_tex_entry(k, _listed=True)
             if entry is None:
                 raise MaterializerError(LOCK_INVALID, "missing", str(self.tex_path(k)))
             lock.tex[k] = entry

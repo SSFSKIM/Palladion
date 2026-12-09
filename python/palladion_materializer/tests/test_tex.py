@@ -456,6 +456,25 @@ def test_the_command_line_verifies_pushes_and_hydrates_tex_blobs(tmp_path):
     code, res = verify(clone, lock2)
     assert code == 1 and [r["status"] for r in res] == [LOCK_BLOB_MISMATCH]
 
+    # a clone that typesets another equation pushes it without holding the lock's other blobs
+    other = Env(tmp_path / "host4", remote=host.remote)
+    _, lock4 = other.checkout("other")
+    shutil.copytree(lock_dir, lock4)
+    request2 = edited(lambda r: r.update(source="y"))
+    blob2 = BlobStore(other.home / "blobs").put_bytes(SVG2)
+    write_tex(lock4, PROJECT, SCENE, request2, blob2, len(SVG2), TOOLCHAIN, "c3:mathtex")
+    pushed = other.cli("lock", "push", "--lock-dir", lock4)
+    assert pushed.returncode == 0 and json.loads(pushed.stdout) == sorted([blob, blob2]), pushed.stderr
+    assert (host.remote_dir / "sha256" / blob2.split(":", 1)[1]).read_bytes() == SVG2
+
+    # the remote's copy is damaged: the entry is reported, the others still are, and the output is still JSON
+    (host.remote_dir / "sha256" / blob.split(":", 1)[1]).write_bytes(SVG2)
+    damaged = Env(tmp_path / "host5", remote=host.remote)
+    _, lock5 = damaged.checkout("damaged")
+    shutil.copytree(lock4, lock5)
+    code, res = verify(damaged, lock5)
+    assert code == 1 and {r["blob"]: r["status"] for r in res} == {blob: LOCK_BLOB_MISMATCH, blob2: "ok"}
+
     alone = Env(tmp_path / "host3", remote=None)  # no remote and no blob
     _, lock3 = alone.checkout("alone")
     shutil.copytree(lock_dir, lock3)
