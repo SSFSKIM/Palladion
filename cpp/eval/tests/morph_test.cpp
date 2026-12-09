@@ -805,6 +805,72 @@ TEST(Morph, FinishRefusesAMorphWithNoBake) {
   }
 }
 
+// A resource nothing refers to changes nothing a build makes: each morph's bake is the same
+// bytes with it and without, and so is the finished file, wherever the build drops it. Two
+// morphs in two levels (the second's source follows the first's box), so the bake stage
+// closes a package to evaluate more than once, the second time with the first's bake in it.
+TEST(Morph, AResourceNothingRefersToChangesNoBakeAndNoFile) {
+  struct Made {
+    std::vector<std::vector<std::uint8_t>> bakes;  // by morph node
+    std::vector<std::uint8_t> file;
+    std::size_t resources = 0;  // the build's, before it is closed
+  };
+  const auto make = [](bool unreferenced, Made& out) {
+    Package s;
+    const auto one = s.frames(10), two = s.frames(10);
+    s.t().root = s.seq({one, two, s.frames(2)});
+    const auto a = s.path(0, data_of(kSquare));
+    const auto z = s.path(0, data_of(moved(kSquare, 2, 2, 0, 0)));
+    const auto first = morph(s, 0, a, z, one);
+    s.tween(first, P::MorphProgress, one, constant({0}), constant({1}));
+    const auto label = s.path(0, data_of(kTriangle));  // at the right of the first morph's box
+    s.base(label, P::Translation, expr({read(s, first, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    const auto second = morph(s, 0, label, s.path(0, data_of(kRing)), two);
+    s.tween(second, P::MorphProgress, two, constant({0}), constant({1}));
+    ir::Diagnostics d;
+    const auto levels = plan_morphs(s.pack(), d);
+    ASSERT_TRUE(levels) << messages(d);
+    ASSERT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{first}, {second}}));
+
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+    if (unreferenced) {
+      // Enough of them that their hashes sort among the referenced ones' (a closed package
+      // orders its resources by hash), and one equal to a resource that is referred to.
+      for (std::uint8_t k = 0; k < 16; ++k) pb->add_resource({'n', 'o', ' ', 'r', 'e', 'f', k});
+      pb->add_resource(data_of(kSquare));
+    }
+    ASSERT_TRUE(ir::bake_stage(*pb, d)) << messages(d);
+    const auto* morphs = pb->view().baked()->morphs();
+    ASSERT_TRUE(morphs);
+    ASSERT_EQ(morphs->size(), 2u);
+    EXPECT_EQ(morphs->Get(0)->node(), first);
+    EXPECT_EQ(morphs->Get(1)->node(), second);
+    for (const S::MorphBake* m : *morphs) {
+      const std::span<const std::uint8_t> data = pb->resource(m->data()->index());
+      out.bakes.emplace_back(data.begin(), data.end());
+    }
+    out.resources = pb->resource_count();
+    ASSERT_TRUE(ir::entity_stage(*pb, d)) << messages(d);
+    auto built = pb->finish(d);
+    ASSERT_TRUE(built) << messages(d);
+    out.file = std::move(built->file);
+  };
+  Made plain, with;
+  make(false, plain);
+  make(true, with);
+  ASSERT_EQ(plain.bakes.size(), 2u);
+  ASSERT_EQ(with.bakes.size(), 2u);
+  EXPECT_EQ(with.resources, plain.resources + 17);
+  EXPECT_FALSE(plain.bakes[0].empty());
+  EXPECT_NE(plain.bakes[0], plain.bakes[1]);
+  EXPECT_EQ(with.bakes[0], plain.bakes[0]);
+  EXPECT_EQ(with.bakes[1], plain.bakes[1]);
+  ASSERT_FALSE(plain.file.empty());
+  EXPECT_EQ(with.file, plain.file);
+}
+
 TEST(Morph, TheWireCarriesNoMorphBakes) {
   SquareToRing f;
   f.s.pkg->baked = std::make_unique<S::BakedT>();
