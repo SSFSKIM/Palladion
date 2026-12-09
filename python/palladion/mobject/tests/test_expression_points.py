@@ -612,3 +612,30 @@ def test_new_points_give_the_same_verbs_on_a_reused_path_and_a_fresh_one() -> No
     reused = circle(R)._set_points(points)
     fresh = VMobject(expression_points=True)._set_points(points)
     assert list(reused.node.verbs) == list(fresh.node.verbs)
+
+
+# -- review round 5 (b93a8e60) ----------------------------------------------------------------
+
+def test_a_constant_circle_drawn_through_an_expression_owner_keeps_its_close_when_appended() -> None:
+    src = circle(1.0, expression_points=False)
+    InWorld(src).shift(point([0, R, 0]))
+    d = VMobject(expression_points=True)
+    d.append_vectorized_mobject(src)
+    assert list(d.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+
+
+def test_a_constant_path_reads_its_closure_through_its_node() -> None:
+    line = VMobject().set_points_as_corners([ORIGIN, RIGHT])
+    line.node.scale = (0.0, 1.0, 1.0)  # its ends, as read, coincide
+    assert line.is_closed()
+
+
+def test_a_refused_append_writes_no_alias() -> None:
+    d = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP])
+    s = TL.Scene(fps=30)
+    s.add(d)
+    s.timeline = TL.Sequential(d.animate.shift(UP))
+    closed, alias = d.is_closed(), d._alias
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        d.append_vectorized_mobject(circle(R))
+    assert d._alias == alias and d.is_closed() == closed

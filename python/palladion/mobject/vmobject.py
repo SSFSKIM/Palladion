@@ -449,7 +449,7 @@ class VMobject(VectorFamily, Mobject):
         rule could decide (not two numbers, not one object) are the aliases it gives, under
         the structure's rule and, for a subpath's ends, under the smoother's."""
         P = self._pts
-        if P.dtype != object or len(P) < 4:
+        if len(P) < 4 or np.asarray(new).dtype != object:  # numbers are decided afresh where they land
             return set(), set()
         tol, alias, closed = self.tolerance_for_point_equality, self._alias, self._alias_closed
         n = len(P) - len(P) % 4
@@ -700,9 +700,10 @@ class VMobject(VectorFamily, Mobject):
         return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
-        """Manim's, on the path's own points (the values its aliases name; the node's
-        transform maps equal points to equal points)."""
-        return self.consider_points_equals(self._pts[0], self._pts[-1])
+        """Manim's; on an expression path, on its own points (the values its aliases name;
+        the node's transform maps equal points to equal points)."""
+        P = self._pts if self._expression_path else self._points
+        return self.consider_points_equals(P[0], P[-1])
 
     def close_path(self) -> None:
         """Manim's, with the subpath's start taken in the path's own frame (not through the
@@ -771,6 +772,9 @@ class VMobject(VectorFamily, Mobject):
         return self._append_points(self._local_array(points))
 
     def append_vectorized_mobject(self, vectorized_mobject: VMobject) -> None:
+        from .handle import _guard_edit
+
+        _guard_edit(self)  # refused before any alias is written
         if vectorized_mobject._T != self._T:
             raise TypeError("append_vectorized_mobject: the two paths are placed by different expressions")
         if owner_of(self) is None and owner_of(vectorized_mobject) is None:
@@ -838,7 +842,8 @@ class VMobject(VectorFamily, Mobject):
     def _subpath_spans(self) -> list:
         """Manim's subpaths of the path's own points, as (start, end) index pairs: split
         where a curve does not start where the last ended (3D)."""
-        P = self._pts  # the path's own points, whose values the aliases name
+        # an expression path's own points, whose values its aliases name; a constant path's as read
+        P = self._pts if self._expression_path else self._points
         split = [n for n in range(4, len(P), 4) if not self.consider_points_equals(P[n - 1], P[n])]
         bounds = [0, *split, len(P)]
         return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
