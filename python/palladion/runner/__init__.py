@@ -530,12 +530,15 @@ def _exit(status: int) -> NoReturn:
 
 def _measure_failed(runner: Runner, e: Exception) -> int:
     """The status of a typeset node's measurement refused at the hand-over: C3 wraps the
-    provider's error in one that names the node's line and source (kept as the message), and
-    the wrapped error decides the status, as `run`'s own handlers decide it."""
+    provider's error in one that names the node's line and source (kept as the message, its
+    site the diagnostic's place), and the wrapped error decides the status, as `run`'s own
+    handlers decide it."""
     cause, text = e.__cause__, str(e)
     print(f"palladion: {text}", file=sys.stderr)
     if isinstance(cause, DiagnosticError):
-        runner.report["diagnostic"] = {"code": cause.code, "message": text, "file": cause.file, "line": cause.line}
+        # Placed at the node, whose line the message names; else where the cause was raised.
+        file, line = getattr(e, "site", None) or (cause.file, cause.line)
+        runner.report["diagnostic"] = {"code": cause.code, "message": text, "file": file, "line": line}
         return EXIT_ERROR
     if isinstance(cause, JobFailed):  # the daemon answered: the job's error
         runner.report["job_error"] = text
