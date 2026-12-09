@@ -275,9 +275,8 @@ def one(member: str) -> Scene:
 
 @pytest.mark.parametrize("member,named", [
     ("stroke_scale", "stroke_scale"),
-    ("ExprPath", "ExprPath"), ("join", "join"), ("dash", "dash"),
-    ("trim_start", "trim_start"), ("WarpClip", "WarpClip"), ("Morph", "Morph"), ("Glyph", "Glyph"),
-    ("glyph_warp", "WarpClip"),
+    ("ExprPath", "ExprPath"), ("WarpClip", "WarpClip"), ("Morph", "Morph"),
+    ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))
@@ -288,7 +287,7 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start", "join"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
@@ -305,6 +304,28 @@ def keys_of(tmp: FsPath, scene: Scene, name: str) -> list[str]:
     assert k.returncode == 0, k.stderr
     import json
     return [json.loads(line)["frame_key"] for line in k.stdout.splitlines()]
+
+
+def test_a_paths_stroke_style_survives_the_build_and_reaches_the_frame(tmp_path: FsPath) -> None:
+    def make(**style) -> Scene:
+        s = Scene(fps=30)
+        s.timeline = s.beat(0.1)
+        s.add(Path(*SQUARE, key="a", **style))
+        return s
+
+    plain = keys_of(tmp_path, make(), "plain")
+    styled = keys_of(tmp_path, make(join="round", cap="round", miter_limit=10.0), "styled")
+    c = container.read((tmp_path / "styled.pldn").read_bytes())
+    assert c.built
+    comp = fb.ScenePackage.GetRootAs(c.ir, 0).Composition()
+    n = comp.Nodes(nodes_by_key(comp)["a"])
+    p = fb.Path2D()
+    p.Init(n.Kind().Bytes, n.Kind().Pos)
+    assert (p.Join(), p.Cap(), p.MiterLimit()) == (fb.LineJoin.Round, fb.LineCap.Round, 10.0)
+    # The style is in each frame: its keys differ from the plain path's, and a limit
+    # alone moves a Miter join's.
+    assert set(styled).isdisjoint(plain)
+    assert set(keys_of(tmp_path, make(miter_limit=10.0), "limit")).isdisjoint(plain)
 
 
 def test_a_tracker_drives_a_node_through_a_read_without_python(tmp_path: FsPath) -> None:
