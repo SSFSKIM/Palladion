@@ -43,7 +43,8 @@ PROGRAMS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(PROGRAMS)
 
 TOL = 1e-9
-MOVE, LINE, QUAD, CUBIC, CLOSE = "MoveTo", "LineTo", "QuadTo", "CubicTo", "Close"  # PathVerb names, as `pld-ir evaluate` prints them
+# PathVerb (cpp/ir/schema/common.fbs) by name, as `pld-ir evaluate` prints a verb; a resource holds its number.
+VERBS = MOVE, LINE, QUAD, CUBIC, CLOSE = "MoveTo", "LineTo", "QuadTo", "CubicTo", "Close"
 
 
 def load(stem: str) -> list:
@@ -135,7 +136,7 @@ class Evaluated:
         g = n["geometry"]
         if g["kind"] == "PathResource":
             data = fb.PathData.GetRootAs(self.resources[g["resource"]], 0)
-            local = manim_layout(data.VerbsAsNumpy(), data.PointsAsNumpy())
+            local = manim_layout([VERBS[v] for v in data.VerbsAsNumpy()], data.PointsAsNumpy())
         else:
             assert g["kind"] == "Path" and g["complete"], g["kind"]
             local = manim_layout(g["verbs"], _hex(g["points"]))
