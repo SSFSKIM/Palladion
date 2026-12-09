@@ -128,3 +128,13 @@ def test_importing_palladion_registers_a_default_factory(import_time_factory) ->
     import palladion  # noqa: F401  registers nothing by hand
 
     assert import_time_factory is not None
+
+
+def test_a_malformed_box_is_a_refused_measurement_with_its_site() -> None:
+    class Malformed(RecordedBoxes):
+        def ink_box(self, request):
+            return (0.0, None, 1.0, 1.0)
+
+    eq = MathTex("y")
+    with using_measure_provider(Malformed()), pytest.raises(TypesetMeasureError, match="'y'"):
+        eq.get_center()

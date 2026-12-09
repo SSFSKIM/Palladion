@@ -10,12 +10,15 @@ import pytest
 
 from palladion.mobject import typeset as _typeset
 
+# What importing the SDK registered, read once here, before any test module is collected
+# (a test module importing something that registers later cannot pass for it).
+_IMPORT_TIME_FACTORY = _typeset._factory
+
 
 @pytest.fixture(autouse=True)
-def _measure_slot_emptied(request):
+def _measure_slot_emptied():
     saved = (_typeset._factory, _typeset._provider)
     _typeset._factory, _typeset._provider = None, None
-    request.node._import_time_factory = saved[0]
     try:
         yield
     finally:
@@ -23,6 +26,6 @@ def _measure_slot_emptied(request):
 
 
 @pytest.fixture
-def import_time_factory(request, _measure_slot_emptied):
-    """The default factory registered when the session began (None when none was)."""
-    return request.node._import_time_factory
+def import_time_factory(_measure_slot_emptied):
+    """The default factory importing the SDK registered (None when it registered none)."""
+    return _IMPORT_TIME_FACTORY

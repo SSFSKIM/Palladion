@@ -126,8 +126,9 @@ def measure_provider() -> MeasureProvider:
         return _provider
     if _factory is None:
         raise MeasureProviderUnset(
-            "a typeset size is measured by a provider, and none is set: palladion.run(scene) provides the daemon's; "
-            "outside it, set one with palladion.mobject.set_measure_provider(provider) (RecordedBoxes in tests)")
+            "a typeset size is measured by a provider, and none is set: set one before the first read with "
+            "palladion.mobject.set_measure_provider(provider) (RecordedBoxes in tests); importing palladion "
+            "registers the daemon's as the default once the runner provides it")
     provider = _factory()
     _check(provider)
     _provider = provider
@@ -166,12 +167,13 @@ class Typeset(VectorFamily, Mobject):
             em = self.node.style.font_size
             try:
                 x0, y0, x1, y1 = measure_provider().ink_box(self._request())
+                box = (float(x0) * em, float(y0) * em, float(x1) * em, float(y1) * em)
             except Exception as e:
                 site = getattr(self.node, "site", None)
                 where = f"{site[0]}:{site[1]}: " if site else ""
                 raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
                                           f"{e}") from e
-            box = self._ink = (x0 * em, y0 * em, x1 * em, y1 * em)
+            self._ink = box
         return box
 
     def _in_container(self) -> bool:
