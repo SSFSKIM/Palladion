@@ -2096,3 +2096,32 @@ fn a_text_leaf_wider_than_its_wrap_reports_the_setting_its_box_gets() {
         assert_eq!(b[2].top, b[1].top + b[1].height, "{style:?}");
     }
 }
+
+/// A text request set alone, at a wrap width or unwrapped.
+fn alone(t: &str, wrap: Option<f32>) -> Content {
+    match typeset_batch(&[Request::Text(TextRequest { text: t, wrap, ..Default::default() })]).results.into_iter().next().unwrap() {
+        Ok(Output::Content(c)) => c,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_text_set_at_its_own_width_keeps_its_lines() {
+    // one line, set again at the width its unwrapped setting reports (an f32, which can
+    // round below the line): still one line
+    for t in ["word word word word word", "abcdefghijklmno a b c d e f g", "ab cd ef gh ij kl mn op", "a b c d"] {
+        let free = alone(t, None);
+        let again = alone(t, Some(free.width));
+        assert_eq!((again.height, again.depth), (free.height, free.depth), "{t:?}");
+    }
+}
+
+#[test]
+fn a_wrapped_text_set_at_its_longest_line_keeps_its_lines() {
+    // several lines, set again at their longest line's width: the same lines
+    let t = "word word word word word word word word";
+    let wrapped = alone(t, Some(13.0));
+    assert!(wrapped.depth > 0.5, "it wraps: {wrapped:?}");
+    let again = alone(t, Some(wrapped.width));
+    assert_eq!((again.width, again.height, again.depth), (wrapped.width, wrapped.height, wrapped.depth));
+}
