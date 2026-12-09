@@ -183,7 +183,15 @@ def _placement_changes(v, node, r_of) -> list[Change]:
     """The node's translation, angle and scale under the composed map of the view's edits."""
     from .membership import _is_root
 
-    if node.parent is not None and not _is_root(node.parent):  # an owner's, attached or still to be introduced
+    member = node.parent is not None and not _is_root(node.parent)
+    if v._ops and v._ops[0][0] == "ends":  # put_start_and_end_on, set_angle (V5): alone in its chain
+        if member:
+            raise NotImplementedError(f"`.animate.put_start_and_end_on` (or `set_angle`) of {v._real!r}, whose node "
+                                      f"is drawn inside another's ({node.parent.type_name}): the ends' similarity in "
+                                      "its owners' coordinates is not available yet; animate the owner, or set the "
+                                      "ends before the timeline")
+        return _ends_changes(v, node, r_of)
+    if member:  # an owner's, attached or still to be introduced
         chain = _chain(node)
         if any(getattr(n, _owner_attr(), None) is None for n in chain):
             raise NotImplementedError(f"`.animate` moves {v._real!r}, whose node is drawn inside another's "
@@ -382,6 +390,51 @@ def _not_turned(n) -> bool:
     a = fold(n.base("angle"))
     q = [fold(c) for c in n.base("rotation")]
     return all(isinstance(c, float) and abs(c) <= _TOL for c in (a, *q[:3]))
+
+
+def _ends_changes(v, node, r_of) -> list[Change]:
+    """`put_start_and_end_on` (V5): the ends `A0`, `B0` captured at the start travel on
+    straight lines to `A1`, `B1`, and the node follows by the similarity `x -> q x + c` of
+    the plane (complex `q`) that carries `A0`, `B0` to them at each instant: its
+    translation mapped, its angle turned by `arg q`, its scale times `|q|` in the plane;
+    depth moves with the start. Ends that coincide at the start (collapsed by an earlier
+    scale of 0) give the identity, not a division by zero."""
+    from palladion import expr as X
+
+    _unturned(node, v, angle_ok=True)
+    _, a0, b0, a1, b1, _ = v._ops[0]
+    chain = v._vs.builder
+    dx, dy = add(b0[0], -a0[0]), add(b0[1], -a0[1])
+    n = add(dx * dx, dy * dy)
+    none = X.eq(n, 0.0)
+    safe = X.where(none, 1.0, n)
+
+    def similarity(p):
+        r = r_of(p)
+        a = [add(a0[i], r * add(a1[i], -a0[i])) for i in range(3)]
+        b = [add(b0[i], r * add(b1[i], -b0[i])) for i in range(3)]
+        wx, wy = add(b[0], -a[0]), add(b[1], -a[1])
+        qr = X.where(none, 1.0, add(wx * dx, wy * dy) / safe)
+        qi = X.where(none, 0.0, add(wy * dx, -(wx * dy)) / safe)
+        cx = add(a[0], -add(qr * a0[0], -(qi * a0[1])))
+        cy = add(a[1], -add(qi * a0[0], qr * a0[1]))
+        return qr, qi, cx, cy, add(a[2], -a0[2])
+
+    def translation(p, cur):
+        qr, qi, cx, cy, dz = similarity(p)
+        return (add(add(qr * cur[0], -(qi * cur[1])), cx), add(add(qi * cur[0], qr * cur[1]), cy), add(cur[2], dz))
+
+    def angle(p, cur):
+        qr, qi, *_ = similarity(p)
+        return (add(cur[0], X.arctan2(qi, qr)),)
+
+    def scale(p, cur):
+        qr, qi, *_ = similarity(p)
+        k = X.sqrt(add(qr * qr, qi * qi))
+        return (cur[0] * k, cur[1] * k, cur[2])
+
+    return [Change(node, "translation", translation, chain=chain),
+            Change(node, "angle", angle, from_scene=True, chain=chain), Change(node, "scale", scale, chain=chain)]
 
 
 def _chain(node) -> list:

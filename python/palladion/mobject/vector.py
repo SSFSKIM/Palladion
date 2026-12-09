@@ -23,7 +23,7 @@ from palladion.theme import constants as C
 
 from . import manim_math as mm
 from .frame import mul
-from .placement import _linear_number
+from .placement import _linear_number, plain_scale
 from .values import fold
 
 
@@ -33,6 +33,7 @@ class VectorFamily:
 
     # The transform first, the style after: every refusal of the transform (an expression
     # on a constant path, a captured operand) comes before anything is written.
+    @plain_scale  # the stroke only where asked (`scale_stroke`), which put_start_and_end_on does not
     def scale(self, scale_factor, scale_stroke: bool = False, *, about_point=None, about_edge=None):
         if scale_stroke:
             k = abs(fold(scale_factor))

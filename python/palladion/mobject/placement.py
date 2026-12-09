@@ -33,6 +33,15 @@ from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, li
                      split_constant, static)
 
 
+def plain_scale(scale):
+    """Marks a `scale` that is the plain map of its handle's points about a point, and
+    nothing else, when called as Manim's `put_start_and_end_on` calls it (a factor and an
+    about-point): `animate.scales_plainly` answers from this mark. An override that does
+    more (an arrow's keeps its tips' size) does not carry it."""
+    scale.plain_scale = True
+    return scale
+
+
 class Placement:
     """Manim's reads and base edits, on the primitives of `handle.Mobject`."""
 
@@ -354,6 +363,7 @@ class Placement:
             m._affine_own(*m._affine_in(func, L, about))
         return self
 
+    @plain_scale
     def scale(self, scale_factor, *, about_point=None, about_edge=None) -> Placement:
         k = _linear_factor(self, scale_factor, "scale")
         L = k * np.identity(3) if not is_expr(k) else np.diag(np.array([k, k, k], dtype=object))

@@ -1716,3 +1716,136 @@ def test_a_surfaces_fade_refuses_a_fill_opacity_that_varies() -> None:
     s.node.opacity = X.time() * 0.5
     with pytest.raises(NotImplementedError, match="opacity"):
         s.animate.set_fill(color=BLUE).fade_to(RED, 0.5)
+
+
+# -- a line's ends (V5: `put_start_and_end_on`, `Line.set_angle`; goldens in animation/tests) ------------
+def _line(a=(-1.0, 0.0, 0.0), b=(1.0, 0.5, 0.0)) -> M.VMobject:
+    return M.VMobject().set_points_as_corners([a, b])
+
+
+@pytest.mark.parametrize("write, match", [
+    (lambda ln: ln.animate.shift(C.UP).put_start_and_end_on(C.LEFT, C.RIGHT), "after another move"),
+    (lambda ln: ln.animate.put_start_and_end_on(C.LEFT, C.RIGHT).shift(C.UP), "after `put_start_and_end_on`"),
+    (lambda ln: ln.animate.put_start_and_end_on(C.LEFT, C.RIGHT).scale(2), "after `put_start_and_end_on`"),
+    (lambda ln: ln.animate.put_start_and_end_on(C.LEFT, C.RIGHT).next_to(square(), C.UP),
+     "after `put_start_and_end_on`"),
+    (lambda ln: ln.animate.put_start_and_end_on(C.LEFT, (1.0, 0.0, 1.0)), "different depths"),
+    (lambda ln: _line((1.0, 1.0, 0.0), (1.0, 1.0, 0.0)).animate.put_start_and_end_on(C.LEFT, C.RIGHT), "coincide"),
+    (lambda ln: _line((0.0, 0.0, 0.0), (1.0, 0.0, 1.0)).animate.put_start_and_end_on(C.LEFT, C.RIGHT),
+     "not at one depth"),
+], ids=["after a move", "a move after", "a scale after", "a placement after", "ends at two depths",
+        "a line of no length", "a line out of the plane"])
+def test_a_lines_ends_that_a_similarity_cannot_carry_are_refused_at_the_authors_line(write, match) -> None:
+    with pytest.raises(NotImplementedError, match=match):
+        write(_line())
+
+
+def test_set_angle_is_a_lines_method_under_animate_too() -> None:
+    with pytest.raises(AttributeError, match="set_angle"):
+        square().animate.set_angle(1.0)
+
+
+def test_a_lines_ends_are_read_as_they_are_when_the_animation_starts() -> None:
+    from palladion import expr as X
+
+    ln = _line()
+    view = ln.animate._views.view(ln)
+    start, end = view._captured_ends()
+    assert all(isinstance(c, X.Expr) for c in (*start[:2], *end[:2]))  # captured world reads, not the base
+
+
+@pytest.mark.parametrize("read", ["get_start", "get_end", "get_all_points", "get_points_defining_boundary",
+                                  "get_center_of_mass", "get_anchors"])
+def test_only_put_start_and_end_on_reads_the_ends_every_other_read_of_the_points_refuses(read) -> None:
+    ln = _line()
+    with pytest.raises(NotImplementedError, match="reads the points|control points"):
+        getattr(ln.animate._views.view(ln), read)()
+
+
+def _geometry_line(*args, **kwargs):
+    from palladion.geometry import Line
+
+    return Line(*args, **kwargs)
+
+
+@pytest.mark.parametrize("write", [lambda ln: ln.live.put_start_and_end_on(C.LEFT, C.RIGHT),
+                                   lambda ln: _geometry_line().live.set_angle(1.0)],
+                         ids=["put_start_and_end_on", "set_angle"])
+def test_a_live_view_refuses_the_ends_as_its_other_edits(write) -> None:
+    with pytest.raises(TypeError, match="live"):
+        write(_line())
+
+
+def test_an_arrow_refuses_put_start_and_end_on_its_scale_keeps_its_tips() -> None:
+    """Manim's `put_start_and_end_on` scales the subject with its own `scale`, and
+    `Arrow.scale` keeps its tips' size and resets its stroke width from its length, so
+    the target is not one similarity of the family, which the ends form carries: its
+    `scale` is an override without the plain map's mark, refused. (`set_angle` turns the
+    family with `rotate`, the plain map, and is Manim's for an arrow: golden
+    `v5_animate`.)"""
+    from palladion.geometry import Arrow
+
+    with pytest.raises(NotImplementedError, match="Arrow.scale. is not the plain map"):
+        Arrow(C.LEFT, C.RIGHT + C.UP).animate.put_start_and_end_on(C.LEFT, C.RIGHT)
+
+
+def _line_scaling(how: str):
+    """A `Line` whose own `scale` does more than map its points (`how`)."""
+    from palladion.geometry import Line
+
+    class Scaling(Line):
+        def scale(self, scale_factor, *args, **kwargs):
+            if how == "squared":
+                return super().scale(scale_factor * scale_factor, *args, **kwargs)
+            super().scale(scale_factor, *args, **kwargs)
+            if how == "stroke" or scale_factor > 1:  # "enlarged": the stroke only when it grows
+                self.set_stroke(width=8)
+            return self
+
+    return Scaling(C.LEFT, C.RIGHT + C.UP)
+
+
+def _arrow():
+    from palladion.geometry import Arrow
+
+    return Arrow(C.LEFT, C.RIGHT)
+
+
+@pytest.mark.parametrize("make, plain", [
+    (lambda: _geometry_line(), True),
+    (lambda: _geometry_line(C.LEFT, C.RIGHT, path_arc=1.0), True),
+    (lambda: M.VGroup(_line(), square()), True),
+    (lambda: _line_scaling("stroke"), False),
+    (lambda: _line_scaling("enlarged"), False),
+    (lambda: _line_scaling("squared"), False),
+    (lambda: _arrow(), False),
+], ids=["a line", "an arced line", "a collection", "a scale that sets the stroke too",
+        "a scale that sets the stroke when it enlarges", "a scale by another factor", "an arrow"])
+def test_a_handles_own_scale_is_the_plain_map_only_where_the_kernels_marked_one_is_its_own(make, plain) -> None:
+    from palladion.mobject.animate import scales_plainly
+
+    assert scales_plainly(make()) is plain
+
+
+@pytest.mark.parametrize("how", ["stroke", "enlarged"])
+def test_a_line_whose_own_scale_also_sets_its_stroke_refuses_put_start_and_end_on(how) -> None:
+    with pytest.raises(NotImplementedError, match="not the plain map.*ReplacementTransform"):
+        _line_scaling(how).animate.put_start_and_end_on(C.LEFT, C.RIGHT)
+
+
+def test_a_line_and_an_arced_line_take_put_start_and_end_on() -> None:
+    for ln in (_geometry_line(C.LEFT, C.RIGHT), _geometry_line(C.LEFT, C.RIGHT, path_arc=1.0)):
+        ln.animate.put_start_and_end_on(C.DOWN, C.UP)
+
+
+def test_a_lines_ends_inside_an_owner_are_refused_until_its_owners_frame_is_taken() -> None:
+    from palladion.core import Group as CoreGroup
+
+    ln = _geometry_line(C.LEFT, C.RIGHT)
+    owner = M.Owner(CoreGroup(), ln)
+    owner.node.translation = (0.5, 0.0, 0.0)
+    s = TL.Scene(fps=30)
+    s.add(owner)
+    s.timeline = TL.Sequential(ln.animate.put_start_and_end_on(C.DOWN, C.UP))
+    with pytest.raises(NotImplementedError, match="drawn inside another's"):
+        s.to_wire()
