@@ -751,6 +751,9 @@ bool Preparer::geometry(std::uint32_t i) {
     case S::NodeKind::Path2D: {
       const S::Path2D& path = *n.kind_as_Path2D();
       p.fill_rule = path.fill_rule();
+      p.join = path.join();
+      p.cap = path.cap();
+      p.miter_limit = path.miter_limit();
       if (!source(i, path)) return false;
       // Trim and dash (C3 V2), only where the path declares one.
       const bool tracked = path_ops_tracked_.count(i) != 0;
