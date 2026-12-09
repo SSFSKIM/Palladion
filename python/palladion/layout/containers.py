@@ -92,6 +92,7 @@ from palladion.rate import linear
 
 from . import measure
 from . import members as _members
+from . import reach as _reach
 from . import relayout as _relayout
 
 _CASE = guards.register(guards.Case(
@@ -117,6 +118,12 @@ class _Container(LayoutOwner):
         if depth:
             _OPEN[self] = depth
         return False
+
+    def _hand_over(self) -> None:
+        """A hand-over starts a build: the poses the last compile declared no longer count
+        for `reach.width_reaches` (this build's compile declares its own)."""
+        super()._hand_over()
+        _reach.begin_build(self)
 
     def _guard(self, subject: str) -> None:
         """Raises the container guard when a container anywhere in this one's layout tree is

@@ -110,3 +110,40 @@ def test_a_pose_declared_at_the_compile_reaches_a_text_and_tells_it() -> None:
     s.to_wire()
     assert width_reaches(t) == "the `width` of Flex 'row'"
     assert t.told == ["the `width` of Flex 'row'"] and not hasattr(other, "told")
+
+
+def built(*handles, timeline) -> TL.Scene:
+    s = TL.Scene(fps=30)
+    s.add(*handles)
+    s.timeline = timeline
+    s.to_wire()
+    return s
+
+
+def test_reach_is_asked_of_each_state_not_of_each_member_alone() -> None:
+    t = Text("t", key="t")
+    row = Flex(t, rect(), key="row")
+    built(row, timeline=TL.Sequential(row.animate.layout(direction="column").layout(t, grow=1)))
+    assert width_reaches(t) is None  # the row never grows it: the pose that grows it makes a column
+    u = Text("u", key="u")
+    panel = Flex(u, rect(), key="panel")
+    built(panel, timeline=TL.Sequential(panel.animate.layout(width=4.0).layout(u, in_flow=False)))
+    assert width_reaches(u) is None  # it leaves the flow in the pose that gives the width
+    v = Text("v", key="v")
+    col = Flex(v, direction="column", key="col")
+    col.layout(v, grow=1)
+    built(col, timeline=TL.Sequential(col.animate(run_time=0).layout(direction="row")))
+    assert width_reaches(v) == "its own `grow` in row Flex 'col'"  # once a row, its grow gives it one
+
+
+def test_the_poses_counted_are_the_last_builds_as_the_package_stores_them() -> None:
+    t = Text("t", key="t")
+    row = Flex(t, rect(), key="row")
+    s = built(row, timeline=TL.Sequential(row.animate.layout(t, grow="0")))
+    assert width_reaches(t) is None  # the package's grow is the number 0
+    s.timeline = TL.Sequential(row.animate.layout(width=4.0))
+    s.to_wire()
+    assert width_reaches(t) == "the `width` of Flex 'row'"
+    s.timeline = TL.Sequential(TL.Wait(1))
+    s.to_wire()
+    assert width_reaches(t) is None  # a rebuild without the pose drops it
