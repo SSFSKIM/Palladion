@@ -383,6 +383,27 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     debug_log!("determine_available_space");
     let available_space = determine_available_space(known_dimensions, available_space, &constants);
 
+    // Palladion: a single-line column whose width is not known settles its width before its
+    // items' base sizes, as CSS does (vendor/taffy/PATCHES.md): from the items' contributions
+    // at the available width, clamped by its own min and max width. The layout then runs at
+    // that width, as if the parent had handed it down, so a stretched item's cross size is
+    // definite when its flex base size is found (css-flexbox-1 §9.8).
+    if constants.is_column && !constants.is_wrap && known_dimensions.width.is_none() {
+        let width = determine_column_cross_size(tree, &constants, available_space, &flex_items);
+        if run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal {
+            return LayoutOutput::from_outer_size(Size { width, height: 0.0 });
+        }
+        return compute_preliminary(
+            tree,
+            node,
+            LayoutInput {
+                known_dimensions: Size { width: Some(width), height: known_dimensions.height },
+                known_dimensions_are_definite: Size { width: true, height: inputs.known_dimensions_are_definite.height },
+                ..inputs
+            },
+        );
+    }
+
     // 3. Determine the flex base size and hypothetical main size of each item.
     debug_log!("determine_flex_base_size");
     determine_flex_base_size(tree, &constants, available_space, &mut flex_items);
@@ -2089,6 +2110,75 @@ fn determine_hypothetical_cross_size(
         child.hypothetical_inner_size.set_cross(constants.dir, child_inner_cross);
         child.hypothetical_outer_size.set_cross(constants.dir, child_outer_cross);
     }
+}
+
+/// Palladion: the outer width of a single-line column whose width is not known, settled before
+/// its items' base sizes (vendor/taffy/PATCHES.md). Each item's outer width contribution is
+/// measured as `determine_hypothetical_cross_size` measures it, at the available width (auto as
+/// fit-content), but with only the main size its style states, as the flexed one is not yet
+/// known; the largest, clamped by the container's min and max width, is the container's
+/// content width. The largest of the items'
+/// fit-content widths is the container's own fit-content width (css-flexbox-1 §9.9.2, its
+/// min-content and max-content cross sizes; css-sizing-3 fit-content).
+fn determine_column_cross_size(
+    tree: &mut impl LayoutFlexboxContainer,
+    constants: &AlgoConstants,
+    available_space: Size<AvailableSpace>,
+    flex_items: &[FlexItem],
+) -> f32 {
+    let dir = constants.dir;
+    let largest = flex_items
+        .iter()
+        .map(|child| {
+            let padding_border_sum = (child.padding + child.border).cross_axis_sum(dir);
+            let transferred_min_cross = child.min_size.maybe_apply_aspect_ratio(child.aspect_ratio).cross(dir);
+            let transferred_max_cross = child.max_size.maybe_apply_aspect_ratio(child.aspect_ratio).cross(dir);
+            let child_cross =
+                child.size.cross(dir).maybe_clamp(transferred_min_cross, transferred_max_cross).maybe_max(padding_border_sum);
+            let child_available_cross = available_space
+                .cross(dir)
+                .map_definite_value(|val| (val - child.margin.cross_axis_sum(dir)).max(0.0))
+                .maybe_clamp(transferred_min_cross, transferred_max_cross)
+                .maybe_max(padding_border_sum);
+            // the container's width is not known, so only a keyword that needs no basis applies
+            let child_available_cross =
+                match resolve_sizing_keyword(child.size_style.cross(dir), None, None, |val, basis| tree.calc(val, basis)) {
+                    Some(SizingKeywordResolution::Measure(available)) => available,
+                    _ => child_available_cross,
+                };
+            let child_available_main =
+                available_space.main(dir).maybe_sub(child.margin.main_axis_sum(dir)).maybe_max(0.0);
+            let child_inner_cross = child_cross.unwrap_or_else(|| {
+                tree.compute_child_layout(
+                    child.node,
+                    LayoutInput {
+                        run_mode: RunMode::ComputeSize,
+                        sizing_mode: SizingMode::ContentSize,
+                        axis: dir.cross_axis().into(),
+                        // a stated height is known; a flexed one is not yet
+                        known_dimensions: child.size.with_cross(dir, None),
+                        known_dimensions_are_definite: Size { width: true, height: true },
+                        parent_size: constants.node_inner_size,
+                        available_space: Size::MAX_CONTENT
+                            .with_main(dir, child_available_main)
+                            .with_cross(dir, child_available_cross),
+                        vertical_margins_are_collapsible: Line::FALSE,
+                    },
+                )
+                .size
+                .get_abs(dir.cross_axis())
+                .maybe_clamp(transferred_min_cross, transferred_max_cross)
+                .max(padding_border_sum)
+            });
+            child_inner_cross + child.margin.cross_axis_sum(dir)
+        })
+        .fold(0.0, f32_max);
+
+    // as `determine_container_cross_size` sizes a container from its lines
+    let padding_border_sum = constants.content_box_inset.cross_axis_sum(dir);
+    (largest + padding_border_sum)
+        .maybe_clamp(constants.min_size.cross(dir), constants.max_size.cross(dir))
+        .max(padding_border_sum - constants.scrollbar_gutter.cross(dir))
 }
 
 /// Calculate the base lines of the children.

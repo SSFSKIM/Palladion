@@ -2177,3 +2177,53 @@ fn a_fit_content_text_leaf_holds_its_content_at_any_scale() {
     let one = alone("word word word word word", None);
     assert_eq!(fit(&b[1]), (one.width, one.height + one.depth, one.width, one.height + one.depth));
 }
+
+#[test]
+fn a_single_line_column_settles_its_width_before_its_stretched_items() {
+    // a column whose width comes from its content and is clamped by its max-width: CSS
+    // settles that width (9 em) first, so the stretched text's height is found at 9 em, as
+    // when the column states its width; the box below starts where the text ends
+    let t = "word word word word word word word word";
+    let column = |root: &'static str| {
+        layout(vec![
+            LayoutNode { parent: None, style: root, ..Default::default() },
+            LayoutNode { parent: Some(0), style: "", leaf: Some(text(t)), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ])
+    };
+    let bounded = column("display: flex; flex-direction: column; max-width: 9em");
+    let (bw, bh, cw, chd) = fit(&bounded[1]);
+    assert_eq!(bw, 9.0);
+    assert!(cw <= 9.0, "the text is set at the column's width: {cw}");
+    assert_eq!(bh, chd, "the box is as tall as its content");
+    let one = alone(t, None);
+    assert!(chd > one.height + one.depth + 0.5, "the text wraps at 9 em: {chd}");
+    assert_eq!(bounded[2].top, bounded[1].top + bounded[1].height);
+    assert_eq!(bounded[0].height, bounded[1].height + 1.0);
+    // unchanged: a column that states its width; the bounded one is laid out as it is
+    let stated = column("display: flex; flex-direction: column; width: 9em");
+    assert_eq!(fit(&stated[1]), (9.0, chd, cw, chd));
+    let boxes = |b: &[LayoutBox]| b.iter().map(|x| (x.left, x.top, x.width, x.height, x.content_left, x.content.clone())).collect::<Vec<_>>();
+    assert_eq!(boxes(&bounded), boxes(&stated));
+
+    // a column in a grid area that does not stretch it: its width is its fit-content in the
+    // 2-em track, the text's overflowing first word; the text is found and set at that width
+    let t = "abcdefghijklmno a b c d e f g";
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; justify-items: start; grid-template-columns: 2em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "", leaf: Some(text(t)), ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    let (bw, bh, cw, chd) = fit(&b[2]);
+    let word = alone("abcdefghijklmno", None);
+    assert_eq!(b[1].width, bw, "the text is as wide as its column");
+    assert!((bw - word.width).abs() < 1e-4, "the column is the first word's width: {bw} {}", word.width);
+    assert!((cw - bw).abs() < 1e-4, "{cw} {bw}");
+    assert_eq!(bh, chd, "the box is as tall as its content");
+    let set = alone(t, Some(bw));
+    assert_eq!(chd, set.height + set.depth, "the text set at the column's width");
+    assert!(chd < 2.0 * word.height + 1.0, "two lines, not the 2-em breaks: {chd}");
+    assert_eq!(b[3].top, b[2].top + b[2].height);
+    assert_eq!(b[1].height, b[2].height + 1.0);
+}

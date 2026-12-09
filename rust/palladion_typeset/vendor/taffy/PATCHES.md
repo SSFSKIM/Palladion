@@ -4,8 +4,8 @@
 (`LICENSE`); `../../Cargo.toml` puts it in place of the registry crate with
 `[patch.crates-io]`. The package's `Cargo.toml` and `README.md` are crates.io's, unchanged;
 its examples are not vendored (the manifest's `[[example]]` entries are never built as a
-dependency). 0.16.1 is the newest release, and upstream's `main` still has both changed lines (as of
-`6d53ad8f`, 2026-12-08).
+dependency). 0.16.1 is the newest release, and upstream's `main` still has the first two
+changed lines (as of `6d53ad8f`, 2026-12-08).
 Each change is marked `Palladion:` in the source.
 
 - **`src/compute/flexbox.rs`, `resolve_flexible_lengths`: a line's gaps were subtracted
@@ -44,3 +44,36 @@ Each change is marked `Palladion:` in the source.
   flex with padding 0.1, to 0: CSS gives the item 0.2; taffy gave it 0, with or without
   children.
   Upstream: https://github.com/DioxusLabs/taffy/issues/1461.
+
+- **`src/compute/flexbox.rs`, `compute_preliminary`: a single-line column whose width was
+  not known found its stretched items' base sizes before it settled that width.** When no
+  width is handed down (a column sized by its content, clamped by `max-width`; a grid item
+  that is not stretched; an absolute box), taffy measured each stretched item's flex base
+  size with its width set to the container's available width (`determine_flex_base_size`),
+  took the container's width from the items' hypothetical widths afterwards, and stretched
+  the items to it without finding their main size again. An item whose height depends on its
+  width (a text) then got a height from one width and a final width that differs, and the
+  column's height followed the first. CSS lays a box out at a width already settled (an auto
+  width is its fit-content or stretch-fit width, css-sizing-3 §3), so a stretched item's
+  cross size is definite before its base size is found (css-flexbox-1 §9.8, rule 1; §9.9.2
+  gives a single-line column's intrinsic widths as its items' largest contributions). Now,
+  after `determine_available_space`, such a container (`is_column && !is_wrap`, no known
+  width) finds its width first, in the new `determine_column_cross_size`: each item's outer
+  width contribution, measured as `determine_hypothetical_cross_size` measures it at the
+  available width but with only the main size the item's style states (its flexed size is
+  not yet known); the largest, clamped by the container's min and max width as
+  `determine_container_cross_size` clamps. The largest of the items' fit-content widths is
+  the container's fit-content width. The layout then runs again with that width as a known,
+  definite width, as if the parent had handed it down; a request for the width alone returns
+  it, as `compute_flexbox_layout` already does for a known width. Everything the width bears
+  on follows the stated-width path: stretched items' base sizes, the available width of
+  items that are not stretched, and percentages of the width in items' sizes, padding and
+  margins. An item whose width follows from its flexed height (an aspect ratio, a wrapping
+  column inside) contributes the width it has before it is flexed, and can then overflow the
+  column. Example: a column with `max-width: 9em` holding one stretched text that breaks
+  into three lines at 9 em: CSS gives the column 9 em and the text box its three lines'
+  height; taffy gave the box its one unwrapped line's height and set the text at 9 em inside
+  it. Likewise a column in a 2-em grid track that does not stretch it (`justify-items:
+  start`): it is as wide as its widest word, and its text is now broken at that width, not
+  at 2 em. A row, a column with a known width, and a wrapping column (whose stretch after
+  the base sizes is CSS's own rule) are laid out as before.
