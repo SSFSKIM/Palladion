@@ -366,33 +366,37 @@ class Morphing(ManimAnimation):
         return self._opacity_plan(pr)[0]
 
     def _opacity_plan(self, pr: _Pair):
-        """`(f, proof)`: `_opacity`'s factor, and whether `_check` must prove the two ends'
-        node opacities equal when the morph starts."""
+        """`(f, proof, dropped)`: `_opacity`'s factor, whether `_check` must prove the two
+        ends' node opacities equal when the morph starts, and whether the factor leaves out
+        the stroke for its authored width of 0 at both ends, which `_check` proves holds
+        where the bake samples the ends."""
         o_s, o_t = self._node_opacity(pr.source, True), self._node_opacity(pr.target, False)
         numbers = isinstance(o_s, float) and isinstance(o_t, float)
         if numbers and o_s == o_t:
-            return (None if o_s == 1.0 else (lambda a, o=o_s: o)), False
+            return (None if o_s == 1.0 else (lambda a, o=o_s: o)), False, False
 
         def line(a):
             return (1 - a) * o_s + a * o_t
 
         S, T = _alphas(pr.source), _alphas(pr.target)
-        if S is not None and T is not None and _unstroked(pr.source) and _unstroked(pr.target):
+        dropped = S is not None and T is not None and _unstroked(pr.source) and _unstroked(pr.target) \
+            and (S[1] != 0 or T[1] != 0)
+        if dropped:
             S, T = (S[0], 0.0), (T[0], 0.0)  # a stroke of no width at both ends draws nothing
         if S is not None and T is not None and S == T:  # one paint alpha: the straight line of the node opacities
-            return line, False
+            return line, False, dropped
         live = [] if S is None or T is None else [k for k in (0, 1) if S[k] != 0 or T[k] != 0]
         one = S is not None and T is not None and (len(live) < 2 or S[0] * T[1] == S[1] * T[0])
         if not one:
-            return line, True
+            return line, True, dropped
         if not live:  # nothing painted at either end
-            return line, False
+            return line, False, dropped
         Xs, Xt = S[live[0]], T[live[0]]
         if Xs == 0:  # only the target end paints: its alpha, scaled by the paint the bake interpolates
-            return (lambda a: o_t), False
+            return (lambda a: o_t), False, dropped
         if Xt == 0:
-            return (lambda a: o_s), False
-        return (lambda a: ((1 - a) * o_s * Xs + a * o_t * Xt) / ((1 - a) * Xs + a * Xt)), False
+            return (lambda a: o_s), False, dropped
+        return (lambda a: ((1 - a) * o_s * Xs + a * o_t * Xt) / ((1 - a) * Xs + a * Xt)), False, dropped
 
     def _node_opacity(self, end: End, at_start: bool):
         """An end's node opacity as the morph reads it: 0 for a faded copy, the authored
@@ -443,9 +447,22 @@ class Morphing(ManimAnimation):
                         f"{what} at {site[0]}:{site[1]}: {type(w).__name__} changes its {role}'s opacity "
                         "while it plays; a morph's opacity changing during it is not supported yet. Fade before the "
                         "morph, or fade the result after it")
-            factor, proof = self._opacity_plan(pr)
+            factor, proof, dropped = self._opacity_plan(pr)
             if factor is None or _equal_when_it_starts(compiler, item, pr):
                 continue  # one node opacity at both ends: the paint does not enter the factor
+            if dropped:
+                for end in (pr.source, pr.target):
+                    node = _drawn_node(end)
+                    if node is None or not writers(node, "stroke_width"):
+                        continue
+                    held = compiler.held(node, "stroke_width", at=item)
+                    if held is None or float(held[0]) != 0:
+                        raise NotImplementedError(
+                            f"{what} at {site[0]}:{site[1]}: the stroke of {end.handle!r} has no width as authored, "
+                            "from which this morph draws Manim's alpha of the fill alone across ends of different "
+                            "node opacity, and an animation before it gives the stroke a width the timeline does "
+                            "not prove back to 0 when it starts: set the width back to 0 before the morph, or give "
+                            "the ends one node opacity")
             if proof:
                 S, T = _alphas(pr.source), _alphas(pr.target)
                 raise NotImplementedError(

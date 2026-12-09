@@ -255,9 +255,10 @@ def test_node_and_paint_opacity_both_changing_without_one_ratio_is_refused(how) 
         scene.to_wire()
 
 
-def _opacity_scene(source_opacity: float, source_paint, target_paint):
+def _opacity_scene(source_opacity: float, source_paint, target_paint, before=None):
     """A square at node opacity `source_opacity` with `source_paint` (fill, stroke
-    opacity, stroke width) morphing over 0.5 s into a circle with `target_paint`."""
+    opacity, stroke width) morphing over 0.5 s into a circle with `target_paint`;
+    `before(a)`, the animations played on the square first (by default a frame's wait)."""
     from palladion import Circle, ReplacementTransform, Square
     from palladion.timeline import Sequential, Wait
 
@@ -268,7 +269,8 @@ def _opacity_scene(source_opacity: float, source_paint, target_paint):
     a.node.key, b.node.key = "a", "b"
     a.node.opacity = source_opacity
     scene = _scene(a)
-    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(a, b, run_time=0.5, key="m"), Wait(1 / 30))
+    first = [Wait(1 / 30)] if before is None else before(a)
+    scene.timeline = Sequential(*first, ReplacementTransform(a, b, run_time=0.5, key="m"), Wait(1 / 30))
     return scene
 
 
@@ -294,6 +296,28 @@ def test_node_and_paint_opacity_both_changing_draw_manims_one_interpolation(sour
                 continue  # a stroke of no width draws nothing
             want = (1 - a) * source_opacity * source_paint[channel] + a * target_paint[channel]
             assert abs(got[at] - want) <= golden.TOL, (k, channel, got[at], want)
+
+
+def _widths(*widths):
+    def before(a):
+        return [a.animate(run_time=1 / 30).set_stroke(width=w) for w in widths]
+
+    return before
+
+
+def test_a_stroke_given_a_width_before_the_morph_is_refused_where_the_factor_leaves_it_out_and_one_set_back_builds(
+        pld_ir, tmp_path) -> None:
+    """The factor leaves out a stroke of no width at both ends as authored; the bake reads
+    the width where it samples the ends, so an animation before the morph that gives the
+    stroke a width is refused unless the timeline proves it back to 0 at the start."""
+    paint = ((1.0, 1.0, 0.0), (0.0, 1.0, 0.0))
+    with pytest.raises(NotImplementedError, match=r"test_transform_morph.py:\d+: the stroke of .* has no width as "
+                                                  r"authored.*not prove back to 0"):
+        _opacity_scene(0.0, *paint, before=_widths(4.0)).to_wire()
+    ev = golden.Evaluated(pld_ir, _opacity_scene(0.0, *paint, before=_widths(4.0, 0.0)), tmp_path)
+    for k in range(15):  # Manim's fill alpha (1 - a)·0·1 + a·1·0 throughout, and no stroke
+        got = ev.style("m.morph", 2 + k)
+        assert abs(got[3]) <= golden.TOL and got[8] == 0.0, (k, got)
 
 
 def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) -> None:
