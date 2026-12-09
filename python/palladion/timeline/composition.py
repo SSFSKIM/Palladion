@@ -124,8 +124,8 @@ class AnimationGroup(Animation):
 
     def _suspends_nodes(self) -> list:
         """The whole group's nodes (Manim's `AnimationGroup.begin` suspends its group):
-        the families of the members' handles, or with `group=` that group and each
-        member's own; with suspension off, the members' own. A `Succession` among the
+        each member's own answer and the families of the members' handles, or with
+        `group=` that group; with suspension off, the members' own. A `Succession` among the
         members at any depth is left out: its members are their own leaves, each
         suspending from its start to its hand-off."""
         from palladion.mobject.handle import family_nodes
@@ -135,7 +135,7 @@ class AnimationGroup(Animation):
             return own
         if self.group is not None:
             return own + family_nodes([self.group], type(self).__name__)
-        return family_nodes(_unsequenced(self), type(self).__name__)
+        return own + family_nodes(_unsequenced(self), type(self).__name__)
 
     def _branches(self) -> list:
         """Every member this group plays on an interval of its own, through nested lagged

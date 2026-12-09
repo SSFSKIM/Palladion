@@ -23,11 +23,12 @@ P = fb.PropertyId
 
 class Stand(Animation):
     """A minimal wrapper: plays a copy of what it holds in its place, at its own run time,
-    under `rate` (a speed change's shape, without its arithmetic)."""
+    under `rate` applied after the rate it plays with (a speed change's shape, without its
+    arithmetic)."""
 
-    def __init__(self, anim, *, run_time, rate=linear, key=None):
+    def __init__(self, anim, *, run_time, rate=linear, rate_func=linear, key=None):
         held = anim.copy()
-        super().__init__(*held.mobjects, run_time=run_time, rate_func=linear, key=key)
+        super().__init__(*held.mobjects, run_time=run_time, rate_func=rate_func, key=key)
         self.anim, self.rate = held, rate
 
     @property
@@ -37,8 +38,9 @@ class Stand(Animation):
     def _stands_for(self):
         return self.anim
 
-    def _stand_in_rate(self):
-        return self.rate
+    def _stand_in_rate(self, rate):
+        shape = self.rate
+        return lambda t: shape(rate(t))
 
 
 def square(p):
@@ -117,3 +119,55 @@ def test_a_wrapper_suspends_what_it_holds_suspends() -> None:
     held = TL.AnimationGroup(b.animate(rate_func=linear).shift(C.RIGHT), group=VGroup(a, b))
     s.timeline = TL.Sequential(keyed(Delegate(held), "d"))
     assert releases(s, a, P.Translation) == [True]  # `a` held over the play: its follow is suspended
+
+
+def test_a_wrapper_inside_a_wrapper_plays_under_both_rates() -> None:
+    # the outer's rate is the one the inner plays with: square after square is the fourth power
+    x, y = subject("x"), subject("y")
+    inner = Stand(TL.Succession(*members(x, y)), run_time=1, rate=square)
+    got = opacities(TL.Sequential(Stand(inner, run_time=2, rate=square)), [x, y], 60)
+    x, y = subject("x"), subject("y")
+    want = opacities(TL.Sequential(TL.Succession(*members(x, y), run_time=2, rate_func=lambda p: p ** 4)), [x, y],
+                     60)
+    assert sum(got, []) == pytest.approx(sum(want, []))
+
+
+class Replace(Stand):
+    """A wrapper whose held animation plays under `rate` alone, whatever its own rate."""
+
+    def _stand_in_rate(self, rate):
+        return self.rate
+
+
+def branching(p):
+    return 0.0 if p < 0.5 else p  # a Python branch on progress: does not trace
+
+
+def test_a_wrapper_inside_a_group_traces_the_rate_it_plays_with() -> None:
+    x, y = subject("x"), subject("y")
+    s = TL.Scene(fps=30)
+    s.add(x, y)
+    s.timeline = TL.AnimationGroup(Replace(Write(x, 1, run_time=1), run_time=1, rate_func=branching),
+                                   Write(y, 2, run_time=1))
+    s.to_wire()  # the replaced rate is never played, so never traced
+
+
+def test_a_copy_of_a_wrapper_copies_what_it_holds() -> None:
+    from palladion.animation import FadeIn
+
+    a = subject("a")
+    w = Stand(TL.Succession(TL.Wait(1), FadeIn(a)), run_time=2)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(w, w.copy())
+    s.to_wire()
+
+
+def test_a_group_of_a_wrapper_suspends_what_the_wrapper_holds_suspends() -> None:
+    a, b = pair()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    from palladion.mobject import VGroup
+
+    held = TL.AnimationGroup(b.animate(rate_func=linear).shift(C.RIGHT), group=VGroup(a, b))
+    s.timeline = TL.Sequential(keyed(TL.AnimationGroup(Delegate(held)), "g"))
+    assert releases(s, a, P.Translation) == [True]

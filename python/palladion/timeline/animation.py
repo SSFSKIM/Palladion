@@ -147,8 +147,15 @@ class Item:
         return new
 
     def _copy_tree(self, made: dict):
+        if id(self) in made:  # reached twice (a wrapper's own copy of what it holds): one copy
+            return made[id(self)]
         new = _copy.copy(self)
         made[id(self)] = new
+        held = self._stands_for()
+        if held is not None:  # what a wrapper plays is copied with it, wherever it keeps it
+            for k, v in list(new.__dict__.items()):
+                if v is held:
+                    new.__dict__[k] = held._copy_tree(made)
         return new
 
     @property
@@ -169,17 +176,20 @@ class Item:
         a wrapper that plays an animation or group it holds answers it (a speed change of
         a `Succession`). The compile and presence then treat this item as a stand-in, a
         copy of the answer with this item's length, anchors, key and line, and its rate
-        function replaced by `_stand_in_rate()`: its intervals, members, presence,
-        suspension and hooks are the stand-in's (this item is asked no hook), and a pin
-        to this item's start or end is one to the stand-in's (`played`). Whatever the
-        answer holds the scene must reach through this item (`animations`), so the
-        hand-over prepares it. Asked at each compile; None by default."""
+        function `_stand_in_rate(rate)`: its intervals, members, presence, suspension and
+        hooks are the stand-in's (this item is asked no hook), and a pin to this item's
+        start or end is one to the stand-in's (`played`). Whatever the answer holds the
+        scene must reach through this item (`animations`), so the hand-over prepares it;
+        an attribute holding the answer is copied with this item (`copy`). Asked at each
+        compile; None by default."""
         return None
 
-    def _stand_in_rate(self):
+    def _stand_in_rate(self, rate):
         """The rate function what this item stands for plays with in its place
-        (`_stands_for`): this item's own by default."""
-        return getattr(self, "rate_func", None)
+        (`_stands_for`), given `rate`, the one this item plays with: its own `rate_func`,
+        or the one an outer wrapper gave it (so a wrapper inside a wrapper composes both).
+        `rate` itself by default."""
+        return rate
 
     def _taken(self) -> None:
         """This item joined a timeline tree: its handles' bases are the timeline's from now on."""
@@ -454,7 +464,7 @@ def _stand_in(item, held):
     stand = _copy.copy(held)
     if isinstance(item, Animation):  # a group of the timeline has no length or rate of its own
         stand.length = item.length
-        stand.rate_func = item._stand_in_rate()
+        stand.rate_func = item._stand_in_rate(item.rate_func)
     stand._at, stand._until = item._at, item._until
     stand.key = item.key if getattr(item, "key", None) is not None else getattr(held, "key", None)
     stand.site = item.site

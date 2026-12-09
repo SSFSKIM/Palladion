@@ -1253,7 +1253,8 @@ def _rate_traces(a: Item) -> None:
     `rate_func` does not trace: a Python branch on its argument."""
     from palladion.expr import trace
 
-    for x in [a, *getattr(a, "animations", ())]:
+    members = a._played() if isinstance(a, AnimationGroup) else getattr(a, "animations", ())
+    for x in [a, *members]:  # the members as they play: a wrapper's stand-in, under the rate it gives
         rate = getattr(x, "rate_func", None)
         if rate is None:
             continue
