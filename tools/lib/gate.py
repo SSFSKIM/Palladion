@@ -224,6 +224,7 @@ class Node:
     status: str = "pending"  # pending | pass | fail | skip
     reason: str = ""
     seconds: float = 0.0
+    foreign_wait_s: int | None = None  # a timed node's wait for another project's job
 
     @property
     def key(self) -> tuple[str, str]:
@@ -332,6 +333,7 @@ def write_status(d: Path, status: dict) -> None:
     os.replace(tmp, d / "status.json")
 
 
+FOREIGN_WAIT = "=== foreign-wait: "  # then the seconds a timed node waited for a foreign job
 ARTIFACTS = "=== artifacts: "  # then the node's artifact bytes, after its job
 ARTIFACT_CAP_MIB = 64  # a node's artifacts, the most a run copies back from a machine
 
@@ -469,8 +471,11 @@ FOREIGN_POLL_S = 15
 
 
 def foreign_jobs(pattern: str) -> list[int]:
-    """Processes on this machine matching `pattern` (pgrep -f): read, never signalled."""
+    """Processes on this machine matching `pattern` (pgrep -f): read, never signalled.
+    OSError when the probe itself fails (a bad pattern): an unknown answer is not idle."""
     r = subprocess.run(["pgrep", "-f", "--", pattern], capture_output=True, text=True)
+    if r.returncode not in (0, 1):
+        raise OSError(f"pgrep -f {pattern!r} failed (exit {r.returncode}): {r.stderr.strip()}")
     return [int(p) for p in r.stdout.split() if p.isdigit() and int(p) != os.getpid()]
 
 
@@ -478,7 +483,7 @@ def line_up_since(run_id: str, path: str, now=gate_announce.utcnow) -> datetime:
     """When this run's line first went up on this machine: recorded in the run's directory
     here by the node that wrote it first (an earlier node of the run, or this one)."""
     mark = RUNS_ROOT / run_id / ".line-up-since"
-    if not gate_announce.carries(path, announce_reason(run_id)) or not mark.is_file():
+    if not gate_announce.carries(path, announce_reason(run_id), now()) or not mark.is_file():
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text(now().isoformat())
     return datetime.fromisoformat(mark.read_text().strip())
@@ -511,23 +516,30 @@ def holding_slot(spec: dict, entries: list[Entry], run_id: str, say, last: bool 
             pattern = spec.get("foreign_job") if timed else None
             ceiling = timedelta(minutes=spec.get("foreign_wait_min", FOREIGN_WAIT_MIN))
             up = line_up_since(run_id, spec["announce_file"], now)
-            ann = gate_announce.Announcement(spec["announce_file"], announce_reason(run_id), say,
+            ann = gate_announce.Announcement(spec["announce_file"], announce_reason(run_id), say, now=now,
                                              deadline=now() + timeouts + (ceiling if pattern else timedelta()))
             ann.start()
-            if timed and (settle := (up + timedelta(seconds=LINE_SETTLE_S) - now()).total_seconds()) > 0:
+            if timed and not ann.published:  # the other CI never saw us: measuring now would not be alone
+                held["refused"] = f"the run's line could not be written in {spec['announce_file']}; nothing was measured"
+                up = None
+            if up and timed and (settle := (up + timedelta(seconds=LINE_SETTLE_S) - now()).total_seconds()) > 0:
                 say(f"timed node: waiting {settle:.0f} s for the line to settle (other CI reads it every 60 s)")
                 sleep(settle)
-            if pattern and foreign(pattern):
-                t0 = now()
-                say(f"timed node: a foreign job runs here ({pattern}); waiting for it, up to {ceiling} ")
-                while foreign(pattern) and now() - t0 < ceiling:
-                    sleep(FOREIGN_POLL_S)
-                held["foreign_wait_s"] = round((now() - t0).total_seconds())
-                if foreign(pattern):
-                    held["refused"] = (f"a foreign job ({pattern}) held this machine for "
-                                       f"{ceiling.total_seconds() / 60:.0f} min; no measurement was taken")
-                else:
-                    say(f"timed node: the foreign job ended after {held['foreign_wait_s']} s; starting")
+            try:
+                if up and pattern and foreign(pattern):
+                    t0 = now()
+                    end = t0 + ceiling
+                    say(f"timed node: a foreign job runs here ({pattern}); waiting for it, up to {ceiling} ")
+                    while (busy := foreign(pattern)) and now() < end:
+                        sleep(max(0.0, min(FOREIGN_POLL_S, (end - now()).total_seconds())))
+                    held["foreign_wait_s"] = round((now() - t0).total_seconds())
+                    if busy:  # still there at the deadline, whatever happens after it
+                        held["refused"] = (f"a foreign job ({pattern}) held this machine for "
+                                           f"{ceiling.total_seconds() / 60:.0f} min; no measurement was taken")
+                    else:
+                        say(f"timed node: the foreign job ended after {held['foreign_wait_s']} s; starting")
+            except OSError as e:
+                held["refused"] = f"could not read the process list: {e}; nothing was measured"
             ann.deadline = now() + timeouts  # the node's own bound, from when it starts
         yield held
         if ann is not None:
@@ -597,6 +609,8 @@ def cmd_exec(a) -> int:
             sys.stdout.flush()
         log(ARRIVED)
         with holding_slot(cfg.hosts[a.host], entries, a.run_id, lambda s: log(f"{NOTICE}{s}\n")) as held:
+            if "foreign_wait_s" in held:
+                log(f"{FOREIGN_WAIT}{held['foreign_wait_s']}\n")
             log(STARTED)
             t0 = time.time()
             if held.get("refused"):
@@ -622,7 +636,7 @@ def cmd_hold(a) -> int:
     cfg = load_config(ROOT)
     if a.host not in cfg.hosts:
         raise GateError(f"unknown host {a.host!r}; hosts: {', '.join(cfg.hosts)}")
-    command = " ".join(a.command[1:] if a.command[:1] == ["--"] else a.command)
+    command = " ".join(a.command)
     if not command:
         raise GateError("hold: no command (tools/gate hold <host> [--timed] -- <command>)")
     spec = cfg.hosts[a.host]
@@ -631,7 +645,22 @@ def cmd_hold(a) -> int:
             raise GateError(f"{a.host} has no ssh machine")
         line = "tools/gate hold --here " + ("--timed " if a.timed else "") + f"--timeout {a.timeout:g} " \
                + f"{shlex.quote(a.host)} -- {shlex.quote(command)}"
-        return subprocess.run([str(ROOT / "tools/on"), a.host, line]).returncode
+        hold_id = f"hold-{os.getpid()}"
+        live = on.take_live(f"run {hold_id} {spec['ssh']}", wait=False)  # as a gate run: no sync over it
+        if live is None:
+            holder = on.live_holder()
+            raise GateError(f"{' '.join(holder[:2]) or 'a gate run'} is using this worktree's checkouts; "
+                            "wait for it to end")
+        proc = subprocess.Popen([str(ROOT / "tools/on"), a.host, line], start_new_session=True,
+                                env={**os.environ, on.LIVE_ENV: hold_id})
+        try:
+            return proc.wait()
+        except BaseException:  # stopped: take its ssh down with it, as a remote node's
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
+        finally:
+            os.close(live)
     run_id = (time.strftime("%Y%m%d-%H%M%S") + f"-hold-{re.sub(r'[^A-Za-z0-9._-]', '_', ROOT.name)}-{os.getpid()}")
     entry = Entry(name="hold", run=command, hosts=[a.host], needs=[], consumes=[], groups=[], timeout=a.timeout,
                   source="tools/gate hold", timed=a.timed)
@@ -723,6 +752,7 @@ class Machine:
                 print(f"gate: {node.host}: {s}", flush=True)
                 log(f"{NOTICE}{s}\n")
             with holding_slot(spec, node.entries, run_id, say) as held:
+                node.foreign_wait_s = held.get("foreign_wait_s")
                 if held.get("refused"):
                     return "fail", held["refused"]
                 return execute_here(root, node.job, node.host, node.entries, d, log, run_id)
@@ -779,6 +809,8 @@ class Machine:
                     killer.start()
                 elif text.startswith(NOTICE):
                     print(f"gate: {node.host}: {text[len(NOTICE):].rstrip()}", flush=True)
+                elif text.startswith(FOREIGN_WAIT) and text[len(FOREIGN_WAIT):].strip().isdigit():
+                    node.foreign_wait_s = int(text[len(FOREIGN_WAIT):])
                 elif text.startswith(ARTIFACTS) and text[len(ARTIFACTS):].strip().isdigit():
                     size = int(text[len(ARTIFACTS):])
                 log(text)
@@ -1044,7 +1076,8 @@ def cmd_run(a) -> int:
             with cv:
                 n.status, n.reason, n.seconds = status, reason, time.time() - t0
                 write_status(d, {"job": n.job, "host": n.host, "status": status, "reason": reason,
-                                 "seconds": n.seconds, "commit": head, "selection": selection_key(n.groups)})
+                                 "seconds": n.seconds, "commit": head, "selection": selection_key(n.groups),
+                                 **({"foreign_wait_s": n.foreign_wait_s} if n.foreign_wait_s is not None else {})})
                 report(n)
                 cv.notify_all()
 
@@ -1347,8 +1380,7 @@ def main(argv=None) -> int:
     p.add_argument("--timed", action="store_true", help="a measurement: normal priority, settle, foreign-job wait")
     p.add_argument("--timeout", type=float, default=60, help="minutes (default 60)")
     p.add_argument("--here", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("command", nargs=argparse.REMAINDER)
-    p.set_defaults(fn=cmd_hold)
+    p.set_defaults(fn=cmd_hold, command=[])
     p = sub.add_parser("release", help=argparse.SUPPRESS)
     p.add_argument("--host", required=True)
     p.add_argument("--run-id", required=True)
@@ -1373,7 +1405,14 @@ def main(argv=None) -> int:
     p = sub.add_parser("ci-workflow", help=f"write {WORKFLOW} from ci/hosts.toml")
     p.add_argument("--check", action="store_true", help="fail if the committed file differs")
     p.set_defaults(fn=cmd_ci_workflow)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    command: list[str] = []
+    if argv[:1] == ["hold"] and "--" in argv:  # the command is everything after `--`, options included
+        cut = argv.index("--")
+        argv, command = argv[:cut], argv[cut + 1:]
     a = ap.parse_args(argv)
+    if a.cmd == "hold":
+        a.command = command
     # Stopped by a signal, the gate still runs its `finally` and atexit cleanup (the
     # announcement's above all): only SIGKILL leaves a line to expire on its own.
     for sig in (signal.SIGTERM, signal.SIGHUP):

@@ -110,14 +110,23 @@ def test_a_flaky_service_is_retried_and_its_last_failure_names_it():
     assert "Launchpad (ppa:x/y) did not answer after 5 attempts" in str(e.value) and len(calls) == 5
 
 
-def test_a_configured_source_is_recognised(tmp_path):
-    (tmp_path / "llvm-20.list").write_text("deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main\n")
-    (tmp_path / "ubuntu-toolchain-r-ubuntu-test-jammy.list").write_text(
-        "deb https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu/ jammy main\n")
-    assert bootstrap.source_configured({"name": "llvm-20", "list": "x", "key": "y"}, tmp_path)
-    assert not bootstrap.source_configured({"name": "llvm-21", "list": "x", "key": "y"}, tmp_path)
-    assert bootstrap.source_configured({"ppa": "ubuntu-toolchain-r/test"}, tmp_path)
-    assert not bootstrap.source_configured({"ppa": "someone/else"}, tmp_path)
+def test_a_configured_source_is_recognised_from_the_entries_apt_reads(tmp_path):
+    d = tmp_path / "sources.list.d"
+    d.mkdir()
+    (tmp_path / "sources.list").write_text("deb http://archive.ubuntu.com/ubuntu jammy main\n")
+    llvm = {"name": "llvm-20", "list": "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main", "key": "k"}
+    ppa = {"ppa": "ubuntu-toolchain-r/test"}
+    assert not bootstrap.source_configured(llvm, tmp_path) and not bootstrap.source_configured(ppa, tmp_path)
+    # a backup apt ignores, and a commented entry, do not count
+    (d / "toolchain.list.save").write_text("deb https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu/ jammy main\n")
+    (d / "old.list").write_text("# deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main\n")
+    assert not bootstrap.source_configured(llvm, tmp_path) and not bootstrap.source_configured(ppa, tmp_path)
+    # the same repositories under other file names, and in deb822 form, do
+    (d / "whatever.list").write_text("deb [arch=amd64] http://apt.llvm.org/jammy llvm-toolchain-jammy-20 main\n")
+    (d / "tc.sources").write_text("Types: deb\nURIs: https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu/\n")
+    assert bootstrap.source_configured(llvm, tmp_path) and bootstrap.source_configured(ppa, tmp_path)
+    assert not bootstrap.source_configured({**llvm, "list": "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-21 main"},
+                                           tmp_path)
 
 
 def test_only_the_sources_a_missing_package_needs_are_added(monkeypatch):

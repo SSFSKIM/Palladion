@@ -383,21 +383,35 @@ def retrying(step, service: str, waits=RETRY_WAITS, sleep=time.sleep) -> None:
 
 
 def uninstallable(pkgs: list[str]) -> list[str]:
-    """The packages apt has no candidate for from the sources configured now."""
+    """The packages apt has no candidate for from the sources configured now (names
+    only: the lock states no versions)."""
     out = []
     for p in pkgs:
-        r = subprocess.run(["apt-cache", "policy", p], capture_output=True, text=True)
+        r = subprocess.run(["apt-cache", "policy", p], capture_output=True, text=True, check=True,
+                           env={**os.environ, "LC_ALL": "C"})
         if "Candidate:" not in r.stdout or "Candidate: (none)" in r.stdout:
             out.append(p)
     return out
 
 
-def source_configured(src: dict, lists: Path = Path("/etc/apt/sources.list.d")) -> bool:
+def active_apt_entries(etc: Path = Path("/etc/apt")) -> str:
+    """The text of the source entries apt reads: sources.list, and *.list and *.sources
+    under sources.list.d (apt ignores other names, such as *.save)."""
+    files = [etc / "sources.list", *sorted((etc / "sources.list.d").glob("*.list")),
+             *sorted((etc / "sources.list.d").glob("*.sources"))]
+    lines = []
+    for f in files:
+        if f.is_file():
+            lines += [ln for ln in f.read_text(errors="replace").splitlines() if not ln.lstrip().startswith("#")]
+    return "\n".join(lines)
+
+
+def source_configured(src: dict, etc: Path = Path("/etc/apt")) -> bool:
+    entries = active_apt_entries(etc)
     if "ppa" in src:
-        owner, name = src["ppa"].split("/", 1)
-        return any(f"{owner}/{name}" in p.read_text(errors="replace")
-                   for p in lists.glob("*") if p.is_file())
-    return (lists / f"{src['name']}.list").is_file()
+        return any(f"{host}/{src['ppa']}/" in entries for host in ("ppa.launchpadcontent.net", "ppa.launchpad.net"))
+    url, suite = src["list"].split()[1:3]
+    return any(url.rstrip("/") in ln and suite in ln for ln in entries.splitlines())
 
 
 def add_source(src: dict, sudo: list[str]) -> None:
@@ -407,8 +421,8 @@ def add_source(src: dict, sudo: list[str]) -> None:
         return
     host = src["key"].split("/")[2]
     key = []
-    retrying(lambda: key.append(subprocess.run(["curl", "-fsSL", src["key"]], check=True,
-                                               capture_output=True).stdout), host)
+    retrying(lambda: key.append(subprocess.run(["curl", "-fsSL", "--connect-timeout", "20", "--max-time", "120",
+                                                src["key"]], check=True, capture_output=True).stdout), host)
     run([*sudo, "tee", f"/etc/apt/trusted.gpg.d/{src['name']}.asc"], input=key[-1], stdout=subprocess.DEVNULL)
     run([*sudo, "tee", f"/etc/apt/sources.list.d/{src['name']}.list"],
         input=(src["list"] + "\n").encode(), stdout=subprocess.DEVNULL)
@@ -439,7 +453,7 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
     miss = missing_pkgs()
     if miss and not dry:
         sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
-        retrying(lambda: run([*sudo, "apt-get", "update", "-q"]), "the Ubuntu package index")
+        retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
         if subprocess.run([*sudo, "apt-get", "install", "-y", "-q", *miss]).returncode:
             # A source is added only while a package is still without a candidate, one source
             # at a time in the lock's order, and never twice: a fresh hosted runner lacks only
@@ -448,7 +462,7 @@ def ensure_system(ctx: Ctx, system: dict, dry: bool) -> list[tuple[str, str]]:
                 if not uninstallable(miss) or source_configured(src):
                     continue
                 add_source(src, sudo)
-                retrying(lambda: run([*sudo, "apt-get", "update", "-q"]), "the Ubuntu package index")
+                retrying(lambda: run([*sudo, "apt-get", "update", "-q", "--error-on=any"]), "the Ubuntu package index")
             retrying(lambda: run([*sudo, "apt-get", "install", "-y", "-q", *miss]), "the Ubuntu package archive")
     for p in req.get("apt", []):
         r = subprocess.run(["dpkg-query", "-W", "-f=${Version}", p], capture_output=True, text=True)
