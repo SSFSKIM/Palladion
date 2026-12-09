@@ -2227,3 +2227,79 @@ fn a_single_line_column_settles_its_width_before_its_stretched_items() {
     assert_eq!(b[3].top, b[2].top + b[2].height);
     assert_eq!(b[1].height, b[2].height + 1.0);
 }
+
+#[test]
+fn a_stretched_item_is_at_least_its_padding_wide() {
+    // a column 10 em wide by its min-width; its stretched text's padding resolves to 6 em a
+    // side against those 10 em, so the item's border box is its 12 em of padding (the
+    // content box floors at 0, where each word is a line), not a 10-em box with a negative
+    // content box
+    let t = "a b c d";
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; min-width: 10em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "padding: 0em 60%", leaf: Some(text(t)), ..Default::default() },
+    ]);
+    assert_eq!(b[0].width, 10.0);
+    assert_eq!(b[1].width, 12.0);
+    assert_eq!(b[1].content_left, b[1].left + 6.0);
+    let (_, bh, _, chd) = fit(&b[1]);
+    let words = alone(t, Some(0.0));
+    assert_eq!(chd, words.height + words.depth, "the text set at a width of 0");
+    assert_eq!(bh, chd);
+    assert_eq!(b[0].height, bh);
+}
+
+#[test]
+fn an_item_with_an_intrinsic_width_keyword_is_measured_at_it() {
+    // a column bounded to 9 em holding a text whose width is max-content or min-content: the
+    // text is as wide as the keyword says, and its height is its setting at that width, not
+    // at the column's 9 em; the box below starts where it ends
+    let t = "word word word word word word word word";
+    for (width, wrap) in [("width: max-content", None), ("width: min-content", Some(0.0))] {
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; max-width: 9em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: width, leaf: Some(text(t)), ..Default::default() },
+            LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+        ]);
+        let (bw, bh, cw, chd) = fit(&b[1]);
+        let set = alone(t, wrap);
+        assert!((bw - set.width).abs() < 1e-4 && (cw - set.width).abs() < 1e-4, "{width}: {:?}", fit(&b[1]));
+        assert_eq!((bh, chd), (set.height + set.depth, set.height + set.depth), "{width}");
+        assert_eq!(b[2].top, b[1].top + b[1].height, "{width}");
+    }
+}
+
+#[test]
+fn a_wrapping_column_in_a_column_keeps_one_line_when_probed_for_its_width() {
+    // a block with no width asks its column for a width under a min-content height probe;
+    // the wrapping column inside has no height, so its two 3-em items stay on one line, 3 em
+    // wide, in the probe as in the layout
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: block", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "display: flex; flex-direction: column; flex-wrap: wrap", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(2), style: "width: 3em; height: 4em", ..Default::default() },
+    ]);
+    assert_eq!((b[0].width, b[1].width, b[2].width), (3.0, 3.0, 3.0));
+    assert_eq!((b[4].left, b[4].top), (b[3].left, b[3].top + 4.0));
+}
+
+#[test]
+fn a_column_measures_its_items_at_their_clamped_heights() {
+    // a wrapping column 10 em tall by its height but 5 em by its max-height: its two 4-em
+    // items wrap into two lines, 6 em wide, and the column holding it is 6 em wide too
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column", ..Default::default() },
+        LayoutNode {
+            parent: Some(0),
+            style: "display: flex; flex-direction: column; flex-wrap: wrap; height: 10em; max-height: 5em; flex-shrink: 0; align-self: flex-start",
+            ..Default::default()
+        },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 4em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (6.0, 5.0));
+    assert_eq!((b[3].left, b[3].top), (3.0, 0.0));
+    assert_eq!(b[0].width, 6.0);
+}
