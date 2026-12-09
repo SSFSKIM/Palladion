@@ -68,8 +68,8 @@ _READ_IN: contextvars.ContextVar = contextvars.ContextVar("palladion_read_in", d
 
 def _above(h):
     """The owner whose coordinates `h`'s are mapped into next: `owner_of`, stopping at the
-    owner a `read_in` block reads in (whose members' coordinates are then the answer).
-    Inside such a block, a chain that reaches the scene without meeting it is refused."""
+    owner `points_in` reads in (whose members' coordinates are then the answer); a chain
+    that reaches the scene without meeting it is refused."""
     o, top = owner_of(h), _READ_IN.get()
     if top is None:
         return o
@@ -81,23 +81,39 @@ def _above(h):
 
 
 @contextlib.contextmanager
-def read_in(owner):
-    """Inside the block, the kernel's reads of `owner`'s members (and theirs: points,
-    critical points, extents, the turned-box test) are in the coordinates `owner` gives
-    its members, not the scene's: what a collection under `owner` does Manim's
-    arithmetic in. For reads only; a handle read inside that is not under `owner` is
-    refused."""
+def _reading_in(owner):
     token = _READ_IN.set(owner)
     try:
-        yield owner
+        yield
     finally:
         _READ_IN.reset(token)
 
 
-def points_in(owner, mobject, boundary: bool = False):
-    """`mobject`'s points in the coordinates `owner` gives its members: those defining its
-    boundary (Manim's `get_points_defining_boundary`) or all of them (`get_all_points`)."""
-    with read_in(owner):
+def points_in(owner, mobject, boundary: bool = False, own: bool = False):
+    """`mobject`'s points in the coordinates `owner` gives its members, as the kernel
+    reads them on screen with the chain above `owner` left out (its owners' permission
+    to read included, and the turned-box test of a typeset over the maps below `owner`
+    only): those defining its boundary (Manim's `get_points_defining_boundary`), all of
+    them (`get_all_points`), or its own alone (`own`, no members'). What a collection
+    under `owner` does Manim's arithmetic in. Every handle read must be under `owner`,
+    and `owner` must place its members by a known map: a layout's slots are known only
+    at build."""
+    from .owner import LayoutOwner
+
+    if isinstance(owner, LayoutOwner):
+        raise ValueError(f"points_in({owner!r}, ...): a layout places its items only at build, so its members have "
+                         "no coordinates of its own to read in before then")
+    for h in [mobject, *mobject.get_family()]:
+        if h.node is None:
+            continue
+        o = owner_of(h)
+        while o is not None and o is not owner:
+            o = owner_of(o)
+        if o is None:
+            raise ValueError(f"points_in({owner!r}, ...): {h!r} is not under {owner!r}")
+    with _reading_in(owner):
+        if own:
+            return mobject._own_points()
         return mobject.get_points_defining_boundary() if boundary else mobject.get_all_points()
 
 
@@ -105,7 +121,7 @@ def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
     (`Owner._member_read`), before the member's own geometry is evaluated."""
     h = handle
-    while (o := owner_of(h)) is not None:
+    while (o := _above(h)) is not None:  # up to the owner `points_in` reads in, if any
         o._member_read(h)
         h = o
 
@@ -584,5 +600,5 @@ def settle(handles, *, root: Node | None = None, placed: frozenset = frozenset()
     return keep
 
 
-__all__ = ["settle", "reachable", "held", "last_held", "add_as_drawn", "read_in", "points_in", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
+__all__ = ["settle", "reachable", "held", "last_held", "add_as_drawn", "points_in", "drawn_through", "register_owner", "owner_of", "member_read", "to_scene", "scene_affine",
            "scene_linear", "link", "follow"]
