@@ -1787,12 +1787,14 @@ TEST(CurveClip, ACurveTheRuleClipsNeverDrawsAFill) {
 
 // ------------------------------------------------------------------ what reads a clipped plot
 
-/// A Read of `node` (C3 AD6), taken live or, `captured`, once at its clip's start.
-E read(Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component, bool captured = false) {
+/// A Read of `node` (C3 AD6), taken live or, `captured`, once at its clip's start; `property`
+/// for the Property channel.
+E read(Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component, bool captured = false,
+       P property = P::Translation) {
   auto r = std::make_unique<S::ReadT>();
   r->node = node;
   r->channel = channel;
-  r->property = P::Translation;
+  r->property = property;
   r->component = component;
   r->captured = captured;
   s.pkg->composition->reads.push_back(std::move(r));
@@ -1894,6 +1896,37 @@ TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {
   EXPECT_EQ(sc.nodes[plot].bounds.max[1], 5e4);
 }
 
+TEST(CurveClip, AReusedSamplingIsCutAfreshUnderEachView) {
+  // Curve reuse's slot (scene_impl.h LastSampling) holds the raw sampling; the cut is the
+  // snapshot's alone. 1/x scaled by a still tracker's value (so the curve takes the slot)
+  // under a parent that moves by 3000 units: at two frames the scene holds the one
+  // sampling (the same path, sampled once), whole, while what is drawn of it differs.
+  Package s;
+  const auto iv = s.frames(10, "move");
+  s.t().root = s.seq({iv});
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({1, 0}));
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3000, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(group, t, (1.0 / t) * read(s, r, S::ReadChannel::Property, 0, false, P::Value), -3, 3);
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  ASSERT_TRUE(impl_of(*e).nodes[plot].last) << "the curve takes curve reuse's slot";
+  const EvaluatedScene at1 = e->evaluate(e->grid().frame_start(1)), at8 = e->evaluate(e->grid().frame_start(8));
+  const auto& slot = impl_of(*e).nodes[plot].last->sampling.path;
+  EXPECT_EQ(at1.nodes[plot].geometry.path.get(), slot.get());
+  EXPECT_EQ(at8.nodes[plot].geometry.path.get(), slot.get());
+  EXPECT_GT(world_reach(*slot, at8.nodes[plot].world)[1], 1e6);  // the slot's path is whole
+  const auto c1 = drawn(*e, at1, plot), c8 = drawn(*e, at8, plot);
+  EXPECT_NE(c1.get(), slot.get());
+  EXPECT_NE(c1->points, c8->points);
+  EXPECT_LE(world_reach(*c8, at8.nodes[plot].world)[1], 1024);
+}
+
 TEST(CurveClip, AStaticPlotIsCutOnceAFrame) {
   // Within a frame, a clipped plot whose path and world are unchanged between shutter steps
   // is cut once (curve_clip.h): counted by the clip's entries from the snapshot's writer, at
@@ -1984,7 +2017,8 @@ TEST(CurveClip, DISABLED_TheClipsTimePerCall) {
     for (int k = 0; k < 50; ++k) {
       const auto start = std::chrono::steady_clock::now();
       cut = clip_curve(n.geometry.path, n.local_bounds, n.world, half);
-      best = std::min(best, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count());
+      const std::chrono::duration<double, std::micro> took = std::chrono::steady_clock::now() - start;
+      best = std::min(best, took.count());
     }
     std::printf("CLIP %-26s %7zu segments in, %6zu out, best %9.1f us a call (of 50); not a timing\n", r.name,
                 line_tos(*n.geometry.path), line_tos(*cut), best);
