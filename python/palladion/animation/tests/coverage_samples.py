@@ -24,3 +24,5 @@ SAMPLES.update({
     "FadeToColor": lambda cls: cls(_path(), "#FFFF00"),
     "ScaleInPlace": lambda cls: cls(_path(), 2),
 })
+SAMPLES.update({name: _one for name in ("Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn",
+                                        "ShowIncreasingSubsets", "ShowSubmobjectsOneByOne")})

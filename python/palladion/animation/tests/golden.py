@@ -57,11 +57,15 @@ def decode(v) -> np.ndarray:
 
 
 class Namespace:
-    """Palladion's vocabulary, and `rate_<name>()` giving a rate function by reference."""
+    """Palladion's vocabulary, `rate_<name>()` giving a rate function by reference and
+    `numpy_<name>()` numpy's function `name` (an `int_func`)."""
 
     def __getattr__(self, name):
         if name.startswith("rate_") and hasattr(R, name[5:]):
             f = getattr(R, name[5:])
+            return lambda: f
+        if name.startswith("numpy_"):
+            f = getattr(np, name[6:])
             return lambda: f
         return getattr(palladion, name)
 
