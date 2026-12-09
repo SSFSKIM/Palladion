@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/curve_clip.h"
 #include "scene_build.h"
 
@@ -1033,6 +1034,49 @@ TEST(CurveClip, AReturnedPathIsTheCallersOwnANaNIncluded) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {nan, 0}}, {V::LineTo, {1, 1}}});
   EXPECT_EQ(clip_curve(p, bounds_of(*p), kIdentity, half), p);
+}
+
+TEST(CurveClip, ANaNTheClipReturnsIsLeftOutByTheNarrowing) {
+  // The two halves of AReturnedPathIsTheCallersOwnANaNIncluded's claim, end to end: a NaN
+  // between in-box points comes back from clip_curve as it was given, and the snapshot's
+  // narrowing (frame_snapshot.cpp narrowed_path) leaves out the segments touching it, so
+  // every float it writes is finite. A polyline, and a cubic path (passed whole by the
+  // clip) with a control point that is not finite.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  auto finite_floats = [](const S::InlinePathT& g) {
+    for (const auto& q : g.points)
+      if (!std::isfinite(q.x()) || !std::isfinite(q.y())) return false;
+    return true;
+  };
+  {
+    const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1, 1}}, {V::LineTo, {nan, 0}}, {V::LineTo, {2, 0}},
+                             {V::LineTo, {3, 1}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+    ASSERT_EQ(out, p);
+    const S::InlinePathT g = narrowed_path(*out);
+    EXPECT_TRUE(finite_floats(g));
+    // (0,0) -> (1,1), then the run starts again at (2,0) -> (3,1).
+    EXPECT_EQ(g.verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    ASSERT_EQ(g.points.size(), 4u);
+    EXPECT_EQ(g.points[2].x(), 2.0f);
+  }
+  {
+    auto p = std::make_shared<EvaluatedPath>();
+    p->verbs = verbs({V::MoveTo, V::CubicTo, V::CubicTo});
+    p->points = {0, 0, 1, 1, inf, 2, 3, 3, 4, 4, 5, 5, 6, 6};
+    p->complete = true;
+    const std::shared_ptr<const EvaluatedPath> cp = p;
+    const auto out = clip_curve(cp, bounds_of(*cp), kIdentity, half);
+    ASSERT_EQ(out, cp);  // a cubic: passed whole
+    const S::InlinePathT g = narrowed_path(*out);
+    EXPECT_TRUE(finite_floats(g));
+    // The first cubic left out; the second starts where the pen is, at the left-out
+    // cubic's end (3, 3), which float32 holds.
+    EXPECT_EQ(g.verbs, verbs({V::MoveTo, V::MoveTo, V::CubicTo}));
+    ASSERT_EQ(g.points.size(), 5u);
+    EXPECT_EQ(g.points[1].x(), 3.0f);
+  }
 }
 
 TEST(CurveClip, TheSnapshotLeavesOutASegmentFloat32CannotHold) {

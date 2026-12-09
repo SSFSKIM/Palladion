@@ -363,6 +363,10 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
 /// either way; for tests (static_path_test.cpp), which compare the two.
 void set_static_path(bool on);
 
+/// A path's points narrowed to float32 as the snapshot writes an InlinePath
+/// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
+S::InlinePathT narrowed_path(const EvaluatedPath& p);
+
 /// The 2D affine [a b c d e f] of a world matrix's x and y (z dropped).
 std::array<double, 6> affine2(const Mat4& m);
 Mat4 multiply(const Mat4& a, const Mat4& b);
