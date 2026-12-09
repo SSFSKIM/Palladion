@@ -250,6 +250,59 @@ def test_a_member_that_warps_is_refused_where_the_group_remaps_its_time() -> Non
         s.to_wire()
 
 
+def test_members_own_intervals_are_frames_of_the_groups_clock(pld_ir) -> None:
+    """Two members of 0.02 s, one after the other: the group is one frame at 30 fps (0.04 s,
+    rounded); each member's interval is its start and end on that clock, so the group does
+    not grow past its frame."""
+    from .test_timeline import by_label
+
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(TL.LaggedStart(Dim(a, run_time=0.02, key="da"), Dim(b, run_time=0.02, key="db"),
+                                              lag_ratio=1, key="g"), TL.Wait(1, key="after"))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    spans = by_label(pld_ir.spans())
+    assert spans["after"][0] == 1 and spans["da"] == (0, 1) and spans["db"][1] <= 1
+
+
+def test_a_uniformly_retimed_linear_group_places_its_members_scaled(pld_ir) -> None:
+    from .test_timeline import by_label
+
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.LaggedStart(Dim(a, key="da"), Dim(b, key="db"), lag_ratio=0.5, run_time=3, key="g")
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    spans = by_label(pld_ir.spans())
+    assert spans["da"] == (0, 60) and spans["db"] == (30, 90)  # 1.5 s of members over 3 s: twice as long
+
+
+class DimGroup(TL.AnimationGroup):
+    """A group that writes a clip of its own besides its members'."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        self.wrote_on = interval
+        compiler.tween(self.animations[0].mobject.node, "stroke_width", to=(1.0,), during=interval)
+
+
+def test_a_nested_group_that_writes_its_own_clips_writes_them() -> None:
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    a, b = path("a"), path("b")
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    inner = DimGroup(Fade(a), key="inner")
+    s.timeline = TL.LaggedStart(Fade(b), inner, lag_ratio=0.5, key="g")
+    model = Model(s.to_wire())
+    clips = model.clips(model.node("a"), fb.PropertyId.StrokeWidth)
+    assert [model.labels[c.interval] for c in clips] == ["inner"]
+
+
 class Eased(Animation):
     """Tweens a path's `trim_end` to 0 under `rate_func`, as a Change's tween (`via="change"`)
     or through `compiler.tween`."""

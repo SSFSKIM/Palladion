@@ -311,29 +311,40 @@ class Compiler(PresenceMixin):
     def lagged_with_branches(self, g: AnimationGroup) -> T.Interval:
         """A lagged group with members on intervals of their own (`_branches`): the
         group's composed changes as one leaf, each `Succession` a `Sequential` from its
-        offset, rounded to a frame, and each member that writes clips of its own a beat of
-        its length from its offset (its `_write_clips` written there, its changes still composed
-        into the group's clip)."""
-        if not g._linear() or Fraction(g.run_time) != Fraction(g.max_end_time):
+        offset, rounded to a frame, and each member that writes clips of its own a beat from
+        its start to its end on the group's clock (its run time in whole frames, which the
+        group's own beat then is; a uniform linear retiming scales the windows): its
+        `_write_clips` written there, its changes still composed into the group's clip."""
+        found = g._branches()
+        retimed = Fraction(g.run_time) != Fraction(g.max_end_time)
+        if not g._linear() or (retimed and any(isinstance(a, Succession) for a, _, _ in found)):
             raise NotImplementedError(f"{type(g).__name__} with a Succession, or a member that writes clips of its "
-                                      "own, among its members and a rate function other than linear, or a run time "
-                                      "other than its members', is left to Manim's frame sampling, which V5 "
-                                      "registers: give the group a linear rate and its members' run time, or write "
-                                      "it as a Parallel of Sequentials")
-        iv = self.beat(g)
+                                      "own, among its members and a rate function other than linear (or a Succession "
+                                      "and a run time other than its members'), is left to Manim's frame sampling, "
+                                      "which V5 registers: give the group a linear rate (and, around a Succession, "
+                                      "its members' run time), or write it as a Parallel of Sequentials")
+        f = self.core.frame
+        M = Fraction(g.max_end_time)
+        R = Fraction(g.run_time)
+        N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+
+        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
+            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+
+        clocked = any(not isinstance(a, Succession) for a, _, _ in found)
+        iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked else self.beat(g)
         self.leaves.append((g, iv))
         branches = [iv]
-        M = float(g.max_end_time)
-        R = _seconds_of(g.run_time)
-        f = self.core.frame
-        for a, start in g._branches():
-            offset = float(start) / M * R if M else 0.0
-            flicks = T.to_flicks(offset)
-            wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+        for a, start, end in found:
             if isinstance(a, Succession):
+                offset = float(start) / float(M) * float(R) if M else 0.0
+                flicks = T.to_flicks(offset)
+                wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
-            ivm = self.beat(a)
+            b0, b1 = frame_at(start), frame_at(end)
+            wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
+            ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
             self.intervals[id(a)] = ivm
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))

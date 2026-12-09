@@ -117,22 +117,31 @@ class AnimationGroup(Animation):
 
     def _branches(self) -> list:
         """Every member this group plays on an interval of its own, through nested lagged
-        groups, with its start in this group's own time: `(member, offset)`. A
-        `Succession` makes intervals of its own, and a member that writes clips of its own
-        (`Animation._write_clips`, a warp) writes them on its own interval; the compile places
-        both at their lag. Nothing here may drop one."""
+        groups, with its start and end in this group's own time: `(member, start, end)`.
+        A `Succession` makes intervals of its own, and a member that writes clips of its
+        own (`Animation._write_clips`, a warp; a nested group's own included) writes them
+        on its own interval; the compile places both at their lag. A nested group retimed
+        uniformly (a linear rate, a run time other than its members') scales its members'
+        windows; a Succession inside one is refused (it runs at its own length). Nothing
+        here may drop one."""
         out = []
-        for (start, _), a in zip(self.timings, self.animations, strict=True):
-            if isinstance(a, Succession) or (a._writes_own_clips() and not isinstance(a, AnimationGroup)):
-                out.append((a, start))
-            elif isinstance(a, AnimationGroup):
+        for (start, end), a in zip(self.timings, self.animations, strict=True):
+            if isinstance(a, Succession):
+                out.append((a, start, end))
+                continue
+            if isinstance(a, AnimationGroup):
                 inner = a._branches()
-                if inner and (not a._linear() or _exact(a.run_time) != a.max_end_time):
-                    raise NotImplementedError(f"a Succession, or a member that writes clips of its own, inside a "
-                                              f"{type(a).__name__} whose rate function is not linear, or whose run "
-                                              "time is not its members', is left to Manim's frame sampling, which V5 "
-                                              "registers: give that group a linear rate and its members' run time")
-                out.extend((x, start + o) for x, o in inner)
+                if inner:
+                    k = _exact(a.run_time) / a.max_end_time if a.max_end_time else Fraction(0)
+                    if not a._linear() or (k != 1 and any(isinstance(x, Succession) for x, _, _ in inner)):
+                        raise NotImplementedError(
+                            f"a Succession, or a member that writes clips of its own, inside a {type(a).__name__} "
+                            "whose rate function is not linear (or a Succession inside one whose run time is not "
+                            "its members') is left to Manim's frame sampling, which V5 registers: give that group "
+                            "a linear rate (and, around a Succession, its members' run time)")
+                    out.extend((x, start + s * k, start + e * k) for x, s, e in inner)
+            if a._writes_own_clips():
+                out.append((a, start, end))
         return out
 
     def _linear(self) -> bool:
