@@ -41,8 +41,8 @@ def test_the_request_carries_the_containers_and_the_items_members() -> None:
             columns=2, rows=1, width=7.0, padding=0.3, column_tracks=(GridTrack("auto"), GridTrack("fraction", 1.0)),
             row_tracks=(GridTrack("fixed", 2.0),), areas=("x y",), align="baseline", justify_items="center")),
         LayoutNode(0, box=SQUARE, item=ItemLayout(area="x", align_self="center", width=3.0)),
-        LayoutNode(0, box=SQUARE, item=ItemLayout(grow=2.0, shrink=1.0, basis=0.5, column=1, column_span=2,
-                                                  justify_self="end")),
+        # a grid does not read an item's grow, shrink or basis
+        LayoutNode(0, box=SQUARE, item=ItemLayout(column=1, column_span=2, justify_self="end")),
         LayoutNode(0, container=FlexLayout(direction="column", width=2.0, height=1.5), item=ItemLayout(row_span=2)),
         LayoutNode(3, box=SQUARE),
     ))
@@ -164,3 +164,28 @@ def test_the_containers_own_extent_is_read_with_a_child_out_of_the_flow() -> Non
     row.layout(b, in_flow=False)
     with using_measure_provider(RecordedLayout({layout_request(row): boxes(2)})):
         assert row.width == pytest.approx(4)
+
+
+def test_the_request_carries_an_items_measured_linear_part_and_no_translation() -> None:
+    a, b = rect(key="a"), rect(key="b")
+    row = Flex(a, b, key="row")
+    plain = layout_request(row)
+    assert all(n.linear is None for n in plain.nodes)
+    b.node.translation = (3.0, 1.0, 0.0)  # a shift offsets from the slot: it takes no room
+    assert layout_request(row) == plain
+    b.node.scale = (2.0, 2.0, 2.0)
+    scaled = layout_request(row)
+    assert scaled != plain
+    assert scaled.nodes[2].linear == ((2.0, 0.0, 0.0), (0.0, 2.0, 0.0), (0.0, 0.0, 2.0))
+    b.node.scale = (1.0, 1.0, X.time() + 1)  # a scale that varies is not measured
+    assert layout_request(row) == plain
+
+
+def test_a_grid_without_an_alignment_states_stretch_and_reads_no_flex_member() -> None:
+    a = rect(key="a")
+    grid = Grid(a, columns=1, key="g")
+    grid.layout(a, basis=X.time(), grow=2)  # a grid does not read them, so nothing varies
+    request = layout_request(grid)
+    assert (request.nodes[0].container.align, request.nodes[0].container.justify_items) == ("stretch", "stretch")
+    assert request.nodes[1].item is None
+    assert layout_request(Grid(rect(), columns=1, align="start")).nodes[0].container.align == "start"

@@ -37,6 +37,7 @@ container) changes what the engine draws from its time on, never what Python rea
 
 from __future__ import annotations
 
+import math
 import weakref
 from dataclasses import dataclass, fields
 from typing import NamedTuple
@@ -84,8 +85,8 @@ class GridLayout:
     column_tracks: tuple[GridTrack, ...] | None = None
     row_tracks: tuple[GridTrack, ...] | None = None
     areas: tuple[str, ...] | None = None
-    align: str = "start"
-    justify_items: str = "start"
+    align: str = "stretch"  # absent: the schema's default, CSS's `normal`
+    justify_items: str = "stretch"
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,10 @@ class LayoutNode:
     em: float | None = None
     box: tuple[float, float, float, float] | None = None
     item: ItemLayout | None = None  # what it states as an item of its parent; None: nothing
+    # Its constant base linear part as the stage measures it (`measured_linear`), rows of the
+    # 3x3 matrix; None for the identity, and for the root, whose own transform places the
+    # solved tree and changes no box in it.
+    linear: tuple[tuple[float, float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         if (self.container is not None) + (self.typeset is not None) + (self.box is not None) != 1:
@@ -142,6 +147,8 @@ class LayoutRequest:
         def show(i: int) -> str:
             n = self.nodes[i]
             item = "" if n.item is None else f" as item({stated(n.item)[2:]})"
+            if n.linear is not None:
+                item += f" under {n.linear!r}"
             if n.box is not None:
                 return f"box {n.box[0]:g}x{n.box[1]:g}{item}"
             if n.typeset is not None:
@@ -204,12 +211,14 @@ def flowing(n: Node) -> bool:
 
 
 _ITEM_LENGTHS = ("basis", "width", "height")
+_FLEX_ONLY = ("grow", "shrink", "basis")  # a grid does not read them (CSS), nor does the stage
 
 
-def _item(n: Node) -> ItemLayout | None:
-    """What `n` states as an item, in the request's terms; None when it states nothing but
-    its place in the flow."""
-    stated = {k: v for k, v in (n.layout_item or {}).items() if k != "in_flow"}
+def _item(n: Node, in_grid: bool) -> ItemLayout | None:
+    """What `n` states as an item of its parent (a grid where `in_grid`), in the request's
+    terms; None when it states nothing the parent reads but its place in the flow."""
+    stated = {k: v for k, v in (n.layout_item or {}).items()
+              if k != "in_flow" and not (in_grid and k in _FLEX_ONLY)}
     if not stated:
         return None
     out = {}
@@ -221,6 +230,56 @@ def _item(n: Node) -> ItemLayout | None:
         else:
             out[k] = v
     return ItemLayout(**out)
+
+
+def _grid_align(v) -> str:
+    """A grid's `align` or `justify_items`: absent is the schema's default, stretch."""
+    return "stretch" if v is None else _NAMES["align"][v]
+
+
+_IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+
+def _base(node: Node, pid: int, unset: tuple) -> tuple:
+    """A property's constant base value; `unset` where it is absent or varies: the stage
+    measures only the constant part, and a value that varies acts as a clip does."""
+    v = node._props.get(pid)
+    if v is None:
+        return unset
+    out = tuple(fold(c) for c in v)
+    return out if all(isinstance(c, float) for c in out) else unset
+
+
+def measured_linear(node: Node) -> tuple[tuple[float, float, float], ...]:
+    """`node`'s base linear part as the build's layout stage measures it, R · Rz(angle) · S
+    (cpp/daemon/jobs/src/layout_items.cpp, `Items::transform` without the translation),
+    as the rows of a 3x3 matrix. A rotation is normalized as the evaluator's is; one of
+    no finite length is the identity."""
+    x, y, z, w = _base(node, fb.PropertyId.Rotation, (0.0, 0.0, 0.0, 1.0))
+    norm = math.sqrt(x * x + y * y + z * z + w * w)
+    if math.isfinite(norm) and norm > 0:
+        x, y, z, w = x / norm, y / norm, z / norm, w / norm
+    else:
+        x, y, z, w = 0.0, 0.0, 0.0, 1.0
+    (a,) = _base(node, fb.PropertyId.Angle, (0.0,))
+    s = _base(node, fb.PropertyId.Scale, (1.0, 1.0, 1.0))
+    r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
+         (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+         (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+    rz = ((math.cos(a), -math.sin(a), 0.0), (math.sin(a), math.cos(a), 0.0), (0.0, 0.0, 1.0))
+    return tuple(tuple((r[i][0] * rz[0][j] + r[i][1] * rz[1][j] + r[i][2] * rz[2][j]) * s[j] for j in range(3))
+                 for i in range(3))
+
+
+def uniform_scale(m) -> float | None:
+    """The positive uniform scale `m` acts as in the plane, to the stage's relative
+    tolerance (layout_items.cpp, `uniform_scale`); None where it is not one."""
+    k = max(abs(m[0][0]), abs(m[0][1]), abs(m[1][0]), abs(m[1][1]))
+    tol = 1e-12 * k
+    if not (m[0][0] > 0 and m[1][1] > 0 and math.isfinite(k) and abs(m[0][1]) <= tol and abs(m[1][0]) <= tol
+            and abs(m[0][0] - m[1][1]) <= tol):
+        return None
+    return m[0][0]
 
 
 def _node_request(n: Node) -> TypesetRequest:
@@ -250,20 +309,23 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         me = len(out)
         nodes.append(n)
         out.append(None)  # its place, before its subtree
-        item = None if parent is None else _item(n)
+        item = None if parent is None else _item(n, isinstance(container, Grid))
+        linear = None if parent is None else measured_linear(n)
+        if linear == _IDENTITY:
+            linear = None
         if isinstance(n, Flex):
             out[me] = LayoutNode(parent, container=FlexLayout(
                 _NAMES["direction"][n.direction], n.wrap, _NAMES["align"][n.align], _NAMES["justify"][n.justify],
-                _length(n, "gap"), _length(n, "padding"), _length(n, "width"), _length(n, "height")), item=item)
+                _length(n, "gap"), _length(n, "padding"), _length(n, "width"), _length(n, "height")), item=item, linear=linear)
         elif isinstance(n, Grid):
             out[me] = LayoutNode(parent, container=GridLayout(
                 n.columns, n.rows, _length(n, "column_gap"), _length(n, "row_gap"), _length(n, "width"),
                 _length(n, "height"), _length(n, "padding"), n.column_tracks, n.row_tracks, n.areas,
-                _NAMES["align"][n.align or 0], _NAMES["align"][n.justify_items or 0]), item=item)
+                _grid_align(n.align), _grid_align(n.justify_items)), item=item, linear=linear)
         elif isinstance(n, (Equation, Text)):
             h = typeset_handles().get(id(n))
             out[me] = LayoutNode(parent, typeset=_node_request(n) if h is None else h._request(),
-                                 em=float(n.style.font_size), item=item)
+                                 em=float(n.style.font_size), item=item, linear=linear)
         elif isinstance(n, Path):
             p = n.points.reshape(-1, 2)
             if len(p):
@@ -271,7 +333,7 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
                 box = (float(x1 - x0), float(y1 - y0), float(-x0), float(y1))
             else:
                 box = (0.0, 0.0, 0.0, 0.0)
-            out[me] = LayoutNode(parent, box=box, item=item)
+            out[me] = LayoutNode(parent, box=box, item=item, linear=linear)
         else:
             raise TypeError(f"{label(n)}, an item of {label(container)}, is not one the layout can measure: a layout "
                             "item is a text, an equation, a path, or a flex or grid container; put it in one of "
