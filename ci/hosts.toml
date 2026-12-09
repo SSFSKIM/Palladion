@@ -85,8 +85,8 @@ machine = "mini"
 status = "premerge (mac)"
 
 [host.linux]
-description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the L4 in the local loop"
-machine = "palladion-l4"
+description = "Linux without a GPU: GitHub's hosted Ubuntu 22.04 in CI, the CPU build machine in the local loop"
+machine = "palladion-cpu"
 gpu = false
 local_platform = "linux-x86_64"
 ci = "ubuntu-22.04"

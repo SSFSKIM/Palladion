@@ -2,7 +2,7 @@
 # in their own ci/jobs.d/<child>.toml; see tools/lib/gate.py for the keys.
 #
 # Hosts (ci/hosts.toml): `mac` is the mini, `linux` the hosted runner in CI and
-# the L4 in the local loop, `l4` a Linux GPU (the L4 unless the run
+# the CPU build machine in the local loop, `l4` a Linux GPU (the L4 unless the run
 # picks another), `cross` comparisons where the run's Linux GPU is.
 
 # A build ends by checking that every dependency its objects recorded is in this
