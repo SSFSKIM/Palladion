@@ -1,7 +1,8 @@
 """Lockfile ``palladion.lock/1`` (C6-D7): the directory ``<scene>.lock/`` beside ``<scene>.py``.
 
 ``lock.json`` names the format, project and scene; ``assets/<id>.json`` holds one
-entry per asset id and ``imports/<name>.json`` one per imported file. A write
+entry per asset id, ``imports/<name>.json`` one per imported file and
+``tex/<64 hex of the key>.json`` one per externally typeset equation. A write
 touches exactly one entry file, atomically, so parallel worktrees that lock
 different assets merge in git with no conflict.
 """
@@ -9,8 +10,10 @@ different assets merge in git with no conflict.
 from __future__ import annotations
 
 import os
+import re
 import stat
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -20,12 +23,15 @@ from ..codes import (
     LOCK_INVALID,
     MaterializerError,
 )
-from ..durable import write_atomic
+from ..durable import write_atomic, write_new
 from . import capabilities as caps
 from ._check import CLIENT_ID_RE, Checker
 from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
 from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash, sha256_id
 from .speech import WAV_HEADER_SIZE, samples_to_flicks, tokens
+from .tex import KIND as TEX_KIND
+from .tex import MEDIA_TYPE as TEX_MEDIA_TYPE
+from .tex import tex_key, validate_tex
 
 FORMAT = "palladion.lock/1"
 TIMESTAMP_SOURCES = ("provider", "forced_alignment")
@@ -40,6 +46,7 @@ _PROVENANCE_KEYS = (
     "delivered_at", "generated_request_hash", "generated_rendition",
 )
 _IMPORT_KEYS = ("blob", "size", "media_type", "by", "at", "source_name")
+_TEX_FILE_RE = re.compile(r"[0-9a-f]{64}\.json")
 
 
 def lock_dir_for(scene_script: str | os.PathLike[str]) -> Path:
@@ -294,6 +301,7 @@ class Lock:
     scene: str
     assets: dict[str, dict] = field(default_factory=dict)
     imports: dict[str, dict] = field(default_factory=dict)
+    tex: dict[str, dict] = field(default_factory=dict)  # by key
 
 
 class LockDirectory:
@@ -331,6 +339,69 @@ class LockDirectory:
     def import_path(self, name: str) -> Path:
         Checker(LOCK_INVALID).asset_id(name, "import name")
         return self.path / "imports" / (name + ".json")
+
+    def tex_path(self, key: str) -> Path:
+        Checker(LOCK_INVALID).blob_id(key, "tex key")
+        return self.path / "tex" / (key.removeprefix("sha256:") + ".json")
+
+    def _tex_dir(self) -> Path | None:
+        """``tex/``, or ``None`` when absent; a symbolic link or a file in its place is refused,
+        so no read or write lands in another scene's entries."""
+        base = self.path / "tex"
+        if not _present(base):
+            return None
+        if base.is_symlink() or not base.is_dir():
+            raise MaterializerError(LOCK_INVALID, "not a directory", str(base))
+        return base
+
+    def tex_keys(self) -> list[str]:
+        """Keys of the entries under ``tex/``, a flat directory of ``<64 hex>.json`` files."""
+        base = self._tex_dir()
+        if base is None:
+            return []
+        keys = []
+        for name in os.listdir(base):
+            if name.startswith("."):
+                continue  # temporaries of an interrupted write, .DS_Store
+            p = base / name
+            if not _TEX_FILE_RE.fullmatch(name):
+                raise MaterializerError(LOCK_INVALID, "not a tex entry file (<64 lowercase hex>.json)", str(p))
+            if not stat.S_ISREG(os.lstat(p).st_mode):
+                raise MaterializerError(LOCK_INVALID, "entry is not a regular file", str(p))
+            keys.append("sha256:" + name[: -len(".json")])
+        return sorted(keys)
+
+    def read_tex_entry(self, key: str, *, _listed: bool = False) -> dict | None:
+        """The entry for ``key``, or ``None`` only when no file of that name exists.
+
+        The entry must be valid and its ``key`` must be its file's name, which (the key
+        being its request's hash) also makes its request the one ``key`` names.
+        """
+        p = self.tex_path(key)
+        if self._tex_dir() is None or not _present(p):
+            return None
+        # Found only by a case-folding filesystem: another host misses it. ``load`` took the name from a listing.
+        if not _listed and p.name not in os.listdir(p.parent):
+            raise MaterializerError(LOCK_INVALID, "file name is not the key in lowercase hex", str(p))
+        entry = validate_tex(self._read(p), file=str(p))
+        if entry["key"] != key:
+            raise MaterializerError(LOCK_INVALID, f"entry for {entry['key']} under the file name of {key}", str(p))
+        return entry
+
+    def write_tex_entry(self, entry: dict, *, replace: bool = False) -> dict:
+        """Write a tex entry; create-only unless ``replace``. Returns the entry that stands.
+
+        Without ``replace`` an existing valid entry for the key stands and is returned,
+        whatever its blob; an invalid one is refused (``LOCK_INVALID``).
+        """
+        p = self.tex_path(entry["key"])
+        data = dump_bytes(validate_tex(entry, file=str(p)))
+        self._tex_dir()
+        if replace:
+            write_atomic(p, data, durable_from=self.path)
+        elif not write_new(p, data, durable_from=self.path):
+            return self.read_tex_entry(entry["key"])
+        return entry
 
     def asset_ids(self) -> list[str]:
         return self._names(self.path / "assets")
@@ -385,6 +456,11 @@ class LockDirectory:
         for n in self.import_names():
             p = self.import_path(n)
             lock.imports[n] = validate_import(self._read(p), file=str(p))
+        for k in self.tex_keys():
+            entry = self.read_tex_entry(k, _listed=True)
+            if entry is None:
+                raise MaterializerError(LOCK_INVALID, "missing", str(self.tex_path(k)))
+            lock.tex[k] = entry
         return lock
 
     def _read(self, p: Path) -> Any:
@@ -447,3 +523,58 @@ def _present(p: Path) -> bool:
 
 def read_lock(path: str | os.PathLike[str]) -> Lock:
     return LockDirectory(path).load()
+
+
+# --- tex entries ----------------------------------------------------------------------
+
+
+def read_tex(lock_dir: str | os.PathLike[str], request: dict, store: _Store) -> dict | None:
+    """The honoured tex entry for ``request``, or ``None`` when the lock directory has none.
+
+    A lock directory without a valid ``lock.json``, a malformed entry, or one whose key is
+    not its request's hash or not its file's name, is ``LOCK_INVALID``; a blob not in ``store`` at the recorded size is ``LOCK_BLOB_MISSING``
+    or ``LOCK_BLOB_MISMATCH``.
+    """
+    key = tex_key(request)
+    lock = LockDirectory(lock_dir)
+    if not _present(lock.path):
+        return None
+    lock.header()  # a lock directory with no valid lock.json binds nothing (C6-D6)
+    entry = lock.read_tex_entry(key)
+    if entry is not None:
+        store.check(entry["blob"], size=entry["size"])
+    return entry
+
+
+def write_tex(
+    lock_dir: str | os.PathLike[str],
+    project: str,
+    scene: str,
+    request: dict,
+    blob: str,
+    size: int,
+    toolchain: dict,
+    by: str,
+    *,
+    replace: bool = False,
+    at: str | None = None,
+) -> dict:
+    """Bind ``request`` to ``blob`` in ``tex/``, creating the lock directory if absent; returns the standing entry.
+
+    Create-only: an existing valid entry for the key stands, even with other bytes (another
+    TeX version sets other outlines, and the lock is the truth); only ``replace`` moves a
+    binding. Nothing is spent, so there is no ledger row, approval or remote in the write.
+    """
+    entry = {
+        "kind": TEX_KIND,
+        "key": tex_key(request),
+        "request": request,
+        "blob": blob,
+        "size": size,
+        "media_type": TEX_MEDIA_TYPE,
+        "toolchain": toolchain,
+        "by": by,
+        "at": at if at is not None else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    validate_tex(entry)
+    return LockDirectory.create(lock_dir, project, scene).write_tex_entry(entry, replace=replace)

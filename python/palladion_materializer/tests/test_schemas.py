@@ -162,3 +162,24 @@ def test_render_descriptor_stays_opaque(manifest):
     manifest["requests"][1]["conditioning"][0]["source"]["frame"] = {"anything": [1, "x", None, {"deep": True}]}
     assert validator("requests").is_valid(manifest)
     validate_manifest(manifest)
+
+
+def test_tex_entry_parity(tmp_path):
+    """The library's own tex entry validates; every structural refusal is the schema's too."""
+    from test_tex import INVALID, LIBRARY_ONLY, valid_entry, write
+
+    from palladion_materializer.formats import validate_tex
+
+    written = write(tmp_path / "s.lock", BlobStore(tmp_path / "blobs"))
+    validator("tex").validate(json.loads(next((tmp_path / "s.lock" / "tex").iterdir()).read_text()))
+    assert validator("tex").is_valid(valid_entry()) and validate_tex(written)
+    for edit, where in INVALID:
+        entry = valid_entry()
+        edit(entry)
+        assert not validator("tex").is_valid(entry), where
+        with pytest.raises(MaterializerError):
+            validate_tex(entry)
+    for edit, _ in LIBRARY_ONLY:  # a hash is the library's to check
+        entry = valid_entry()
+        edit(entry)
+        assert validator("tex").is_valid(entry)

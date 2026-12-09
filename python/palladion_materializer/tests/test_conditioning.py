@@ -7,13 +7,14 @@ import pytest
 from palladion_materializer.adapters.mock import MODELS, MockAdapter
 from palladion_materializer.blobstore import BlobStore
 from palladion_materializer.blobstore.remote import DirectoryRemote, push
+from palladion_materializer.codes import MaterializerError
 from palladion_materializer.core import Materializer, UsageError
 from palladion_materializer.formats import LockDirectory, read_lock
 from palladion_materializer.formats.capabilities import output_size
 from PIL import Image
 
 from palladion_materializer.pngio import png_size
-from palladion_materializer.plates import plate
+from palladion_materializer.plates import declared_size, plate
 
 from fakes import FakeFrameSource
 from helpers import image, manifest, speech, video
@@ -216,7 +217,10 @@ def test_a_plate_before_materialization(tmp_path, _isolated_home):
     with Image.open(store.get(p1.blob)) as im:  # decodes as a PNG of the declared aspect
         im.load()
         assert (im.format, im.size, im.mode) == ("PNG", (640, 360), "RGB")
-    assert p1.duration_flicks == 5 * 705_600_000 and p1.size == (854, 480)
+    # layout reads the final rendition's size, whatever the tier: a draft and its final lay out identically
+    assert req["tier"] == "draft" and p1.duration_flicks == 5 * 705_600_000 and p1.size == (1920, 1080)
+    assert plate(video("gen/new", tier="final", duration=5), store, caps).size == p1.size == declared_size(req, caps)
+    assert declared_size(video(renditions={"final": {"resolution": "720p"}}), caps) == (1280, 720)
     sq = image("gen/sq", prompt="square")
     sq["spec"]["aspect"] = [1, 1]
     with Image.open(store.get(plate(sq, store, caps).blob)) as im:
@@ -262,3 +266,34 @@ def test_a_blob_first_frame_that_was_frozen_is_the_plate(tmp_path):
     with Image.open(store.get(after.blob)) as im:
         im.load()
         assert im.size == (1280, 720)
+
+
+def test_an_entry_of_another_kind_conditions_nothing_and_is_not_accepted(world):
+    """`gen/still` is locked as an image; the script now declares a video there and a clip styled on it."""
+    m, doc, lock, *_ = world
+    styled = video("gen/styled", conditioning=[{"role": "reference_video", "source": {"kind": "asset", "id": "gen/still"}}])
+    edited = manifest(video("gen/still"), styled)
+    before = (lock / "assets" / "gen" / "still.json").read_bytes()
+    got = {o.asset: o for o in m.materialize(edited, lock).outcomes}
+    assert (got["gen/still"].outcome, got["gen/still"].code) == ("rejected", "LOCK_KIND_MISMATCH")
+    assert got["gen/styled"].outcome == "waiting" and "locked as image, not video" in got["gen/styled"].message
+    out = m.accept(edited, "gen/still", "editor", lock)
+    assert (out.outcome, out.code) == ("rejected", "LOCK_KIND_MISMATCH") and "another id" in out.message
+    assert (lock / "assets" / "gen" / "still.json").read_bytes() == before  # and the fixture checks no call was made
+
+
+def test_lock_push_sends_frozen_inputs_and_takes_the_remotes_word_for_blobs_not_here(world, tmp_path):
+    m, doc, lock, *_ = world
+    entries = read_lock(lock).assets
+    pins = {p["blob"] for p in entries["gen/clip"]["conditioning"]}
+    named = pins | {e["blob"] for e in entries.values()} | {entries["narr/intro"]["speech"]["alignment_blob"]}
+    assert pins and set(m.lock_push(lock)) >= named
+    assert all(m.remote.has_blob(b) is not None for b in named)
+    fresh = BlobStore(tmp_path / "clone-blobs")  # a clone that fetched nothing
+    with Materializer(home=tmp_path / "clone-home", store=fresh, remote=m.remote, adapters=[]) as clone:
+        assert set(clone.lock_push(lock)) >= named and not any(fresh.has(b) for b in named)
+        gone = sorted(pins)[0]
+        m.remote.delete_object("sha256/" + gone.split(":", 1)[1])
+        with pytest.raises(MaterializerError) as e:
+            clone.lock_push(lock)
+        assert e.value.code == "LOCK_BLOB_MISSING" and gone in e.value.message

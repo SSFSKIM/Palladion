@@ -41,6 +41,7 @@ from .codes import (
     APPROVAL_HASH_MISMATCH,
     ATTEMPT_CAP_EXCEEDED,
     CONDITIONING_CYCLE,
+    LOCK_BLOB_MISSING,
     LOCK_INVALID,
     LOCK_WRITE_PENDING,
     PROJECT_MISMATCH,
@@ -697,13 +698,14 @@ class Materializer:
                 "others, so its input would be its own output; move the frame outside the clip's span, or break "
                 "the ring", ids=tuple(sorted(set(ring))))
 
-    def _unbound_shown(self, shows: Iterable[str], lock: LockDirectory, bound_before: Mapping[str, str]) -> str | None:
+    def _unbound_shown(self, shows: Iterable[tuple[str, str]], lock: LockDirectory,
+                       bound_before: Mapping[str, str]) -> str | None:
         """The first clip a request's frames show that is not bound in this checkout to the take it
         was bound to when the frames' package was built (``bound_before``, id -> blob): otherwise
         the frame shows the plate, or another take."""
-        for b in shows:
+        for b, kind in shows:  # (clip id, its request's kind)
             try:
-                if self.conditioner._bound_blob(b, lock) != bound_before.get(b):
+                if self.conditioner._bound_blob(b, lock, kind) != bound_before.get(b):
                     return b
             except (ConditioningUnavailable, MaterializerError):
                 return b
@@ -748,7 +750,7 @@ class Materializer:
             return replace(st, reason=str(e), inputs_unchecked=True, base=base)
 
     def _prepare(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool, persist: bool,
-                 shows: Iterable[str] = (), bound_before: Mapping[str, str] = {}) -> Outcome | tuple[L.Reservation, Adapter]:
+                 shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome | tuple[L.Reservation, Adapter]:
         rid, kind = request["id"], request["kind"]
         st = self.status(request, lock, hydrate_missing=persist, remember=persist)
         if st.status in S_REJECTED:
@@ -844,6 +846,7 @@ class Materializer:
         project, scene = manifest["project"], manifest["scene"]
         self.scope(project, scene, lock_dir)
         before = dict(bound_before) if bound_before is not None else bindings(lock_dir)
+        kinds = {r["id"]: r["kind"] for r in manifest["requests"]}
         shows: dict[str, list[str]] = {}
         if kinds is None or kinds & {"image", "video"}:
             shows = self.shows(manifest)
@@ -854,11 +857,12 @@ class Materializer:
             if (ids is not None and request["id"] not in ids) or (kinds is not None and request["kind"] not in kinds):
                 continue
             report.add(self._materialize_one(request, lock, project, scene, regenerate=regenerate,
-                                             shows=shows.get(request["id"], ()), bound_before=before))
+                                             shows=[(b, kinds[b]) for b in shows.get(request["id"], ())],
+                                             bound_before=before))
         return report
 
     def _materialize_one(self, request: dict, lock: LockDirectory, project: str, scene: str, *, regenerate: bool,
-                         shows: Iterable[str] = (), bound_before: Mapping[str, str] = {}) -> Outcome:
+                         shows: Iterable[tuple[str, str]] = (), bound_before: Mapping[str, str] = {}) -> Outcome:
         prepared = self._prepare(request, lock, project, scene, regenerate=regenerate, persist=True, shows=shows,
                                  bound_before=bound_before)
         if isinstance(prepared, Outcome):
@@ -904,6 +908,7 @@ class Materializer:
         shows = self.shows(manifest)
         ring = set(find_cycle(depends_on(manifest, shows)) or ())
         bound_now = bindings(lock_dir) if exists else {}
+        kinds = {r["id"]: r["kind"] for r in manifest["requests"]}
         out = []
         for request in topo_order(manifest, {} if ring else shows):
             rid = request["id"]
@@ -917,7 +922,7 @@ class Materializer:
                 out.append(dict(item, would="refused", code=CONDITIONING_CYCLE))
                 continue
             prepared = self._prepare(request, lock, manifest["project"], manifest["scene"], regenerate=False, persist=False,
-                                     shows=shows.get(rid, ()), bound_before=bound_now)
+                                     shows=[(b, kinds[b]) for b in shows.get(rid, ())], bound_before=bound_now)
             if isinstance(prepared, Outcome):
                 item["would"] = prepared.outcome
                 if prepared.code:
@@ -1085,6 +1090,8 @@ class Materializer:
         self.scope(manifest["project"], manifest["scene"], lock_dir)
         lock = LockDirectory(lock_dir)
         st = self.status(request, lock)
+        if st.status in S_REJECTED:
+            return Outcome(asset, "rejected", st.status, st.reason)
         if st.status != S_STALE:
             return Outcome(asset, st.status.lower(), message="not stale; nothing to accept")
         if self.remote is None:
@@ -1192,14 +1199,18 @@ class Materializer:
 
         lock = LockDirectory(lock_dir).load()
         results = []
-        items = [("assets", k, e) for k, e in lock.assets.items()] + [("imports", k, e) for k, e in lock.imports.items()]
+        items = (
+            [("assets", k, e) for k, e in lock.assets.items()]
+            + [("imports", k, e) for k, e in lock.imports.items()]
+            + [("tex", k, e) for k, e in lock.tex.items()]
+        )
         for section, name, e in items:
-            if self.remote is not None and not self.store.has(e["blob"]):
-                try:
-                    hydrate(self.store, self.remote, [e["blob"]])
-                except (KeyError, RemoteError):
-                    pass
             try:
+                if self.remote is not None and not self.store.has(e["blob"]):
+                    try:
+                        hydrate(self.store, self.remote, [e["blob"]])
+                    except (KeyError, RemoteError):
+                        pass  # reported as missing by the check below
                 if section == "assets":
                     honour_entry(e, self.store, digest=True)
                 else:
@@ -1208,6 +1219,29 @@ class Materializer:
             except MaterializerError as err:
                 results.append({"section": section, "id": name, "status": err.code, "blob": e["blob"], "message": err.message})
         return results
+
+    def lock_push(self, lock_dir: str | os.PathLike[str]) -> list[str]:
+        """Make the remote hold every blob the lock's entries name: assets with their alignments and
+        frozen conditioning inputs, imports, and the ``tex`` entries' SVGs, which no package names
+        and so no closure carries (C6-D7). Returns the ids, each in the remote."""
+        if self.remote is None:
+            raise UsageError("no blob remote is configured")
+        lock = LockDirectory(lock_dir).load()
+        ids = {e["blob"] for section in (lock.assets, lock.imports, lock.tex) for e in section.values()}
+        for e in lock.assets.values():
+            if e["kind"] == "speech":
+                ids.add(e["speech"]["alignment_blob"])
+            else:
+                ids.update(pin["blob"] for pin in e["conditioning"])
+        here = sorted(i for i in ids if self.store.has(i))
+        push(self.store, self.remote, here)
+        # A blob this checkout never fetched (a clone that builds from the lock) is fine where the remote has it.
+        absent = [i for i in sorted(ids - set(here)) if self.remote.has_blob(i) is None]
+        if absent:
+            raise MaterializerError(
+                LOCK_BLOB_MISSING, "in neither the local store nor the remote: " + ", ".join(absent), str(lock.path)
+            )
+        return sorted(ids)
 
     def lock_prune(self, lock_dir: str | os.PathLike[str], asset: str) -> Path:
         lock = LockDirectory(os.path.realpath(lock_dir))  # the directory checked is the one written
