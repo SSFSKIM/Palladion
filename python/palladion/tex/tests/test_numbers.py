@@ -13,7 +13,7 @@ import palladion
 from palladion.core import Glyph
 from palladion.tex import DecimalNumber, Integer, MathTex, Variable
 from palladion.text import Text
-from palladion.theme import BLUE, DOWN, LEFT, RED, RIGHT, UL, UP, WHITE
+from palladion.theme import BLUE, DOWN, LEFT, ORIGIN, PI, RED, RIGHT, UL, UP, WHITE
 
 
 def texts(d) -> list[str]:
@@ -328,6 +328,19 @@ def test_a_number_out_of_a_layout_stays_where_the_layout_and_the_author_put_it(f
     f.remove(d)
     np.testing.assert_allclose(d.get_center(), [1, 0, 0], atol=1e-12)
     assert not d._centring_pending()
+
+
+def test_set_value_after_a_digit_is_turned_keeps_the_edge_of_its_box_corners(fake) -> None:
+    """Recorded, not decided: `set_value` keeps `edge_to_fix` read off the family in the
+    number's own coordinates, where a digit turned off a quarter turn gives its box's
+    corners (not its outline, as Manim's does). The turned-extent refusal tests the map to
+    the scene, not to the number, so this read is not refused; a change here is deliberate."""
+    d = Integer(12)
+    d[0].rotate(PI / 4, about_point=ORIGIN)
+    corners = np.vstack([a for a, _ in d[0][0]._local_groups()])
+    left = corners[:, 0].min()
+    d.set_value(3)
+    assert d._own_box()[0] == pytest.approx(left, abs=1e-12)
 
 
 def test_variable_touches_no_label_when_its_value_is_refused(fake) -> None:

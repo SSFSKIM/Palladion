@@ -8,7 +8,11 @@ as the evaluator draws it (`glyph_nodes.h`: world = equation · T(origin) · loc
 outline). The equation is its owner (Z4): its own groups and edits are in the
 equation's coordinates, and like every handle it reads and takes base edits in scene
 coordinates through the owners above it, as Manim's glyphs live in the scene: a part
-placed next to something, braced or moved is where the author sees it.
+placed next to something, braced or moved is where the author sees it. Its points are
+its ink box's corners, so a read that reduces them refuses, with the kernel's test and
+message (`refuse_turned`, naming the equation), when the box is turned to the scene off a
+quarter turn: the same refusal an equation gives before its glyphs are declared. A rule
+(a fraction bar, an overline) answers: its ink box is its outline.
 
 **A selection** (`TexSelection`) is a collection of an equation's glyphs: a part
 (string argument i), the glyphs a TeX substring holds, or the glyphs under a syntax
@@ -29,6 +33,7 @@ from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject
+from palladion.mobject.typeset import refuse_turned
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -93,8 +98,13 @@ class TexGlyph(VectorFamily, Mobject):
     # Its owner is its equation (Z4): its groups and edits are in the equation's
     # coordinates, which the kernel maps to and from the scene's.
     def _point_groups(self, anchors: bool) -> list:
+        """Its ink box's corners: refused, as the whole equation's are, when the box is
+        turned to the scene off a quarter turn (the corners stick out past the outline)."""
         if self.item.ink is None:
             return []
+        eq = self._equation
+        if not self.item.rule:  # a rule's ink box is its outline: its turned corners are its extent
+            refuse_turned(self, frame_of(self).M, f"{type(eq).__name__} {eq.node.source!r}")
         return self._local_groups()
 
     def _has_own_points(self) -> bool:
