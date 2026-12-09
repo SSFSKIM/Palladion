@@ -189,3 +189,17 @@ def test_a_grid_without_an_alignment_states_stretch_and_reads_no_flex_member() -
     assert (request.nodes[0].container.align, request.nodes[0].container.justify_items) == ("stretch", "stretch")
     assert request.nodes[1].item is None
     assert layout_request(Grid(rect(), columns=1, align="start")).nodes[0].container.align == "start"
+
+
+def test_a_scaled_nested_containers_extent_is_its_solved_box_once() -> None:
+    """The stage lays a nested container out under its constant scale, so its box is
+    already scaled: its read does not scale it again."""
+    c = rect(key="c")
+    inner = Flex(c, width=2.0, key="inner")
+    inner.node.scale = (2.0, 2.0, 2.0)
+    outer = Flex(inner, key="outer")
+    request = layout_request(outer)
+    solved = [(-2.0, -1.0, 2.0, 1.0, 0.0, 0.0, -1.0), (-2.0, -1.0, 2.0, 1.0, 0.0, 0.0, -1.0),
+              (-1.0, -0.5, 0.0, 0.5, -0.5, 0.0, -0.5)]
+    with using_measure_provider(RecordedLayout({request: solved})):
+        assert inner.width == pytest.approx(4.0) and inner.height == pytest.approx(2.0)

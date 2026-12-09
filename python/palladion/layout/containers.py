@@ -76,6 +76,7 @@ flow has no slot, and its read is refused.
 
 from __future__ import annotations
 
+import random
 import weakref
 
 import numpy as np
@@ -86,7 +87,7 @@ from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, _guard_edit
-from palladion.mobject.membership import held
+from palladion.mobject.membership import held, owner_of
 from palladion.mobject.owner import LayoutOwner
 from palladion.rate import linear
 
@@ -170,7 +171,7 @@ class _Container(LayoutOwner):
 
     def _point_groups(self, anchors: bool) -> list:
         """The corners of the solved box, in this container's own coordinates (the box
-        less its origin), through its transform."""
+        less its origin, and for a nested one its measured scale), through its transform."""
         subject = f"the extent of {measure.label(self.node)}"
         self._guard(subject)
         measure.check_flow(self.node, subject)
@@ -180,6 +181,13 @@ class _Container(LayoutOwner):
         b = self._box(self.node, subject)
         x0, y0 = b.x0 - b.origin_x, b.y0 - b.origin_y
         x1, y1 = b.x1 - b.origin_x, b.y1 - b.origin_y
+        if measure.is_container(owner_of(self)):
+            # A nested container's box is in its parent's coordinates, under the constant
+            # scale the stage measured it at (it lays one out only under a uniform one):
+            # its transform maps the corners, so take that scale out first.
+            k = measure.uniform_scale(measure.measured_linear(self.node))
+            if k is not None:
+                x0, y0, x1, y1 = x0 / k, y0 / k, x1 / k, y1 / k
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         return frame_of(self).map_groups([(corners, (None, None, None))])
 
@@ -200,6 +208,7 @@ class _Container(LayoutOwner):
             self.node.set_layout(**_members.container_members(self.node.TABLE, members, call, _members.var(self)))
         else:
             self._item(item, call)
+            _guard_edit(item)  # its own node is written: a handle the timeline has taken is not edited
             item.node.set_layout_item(**_members.item_members(self, item, members, call))
         return self
 
@@ -293,7 +302,9 @@ class _Container(LayoutOwner):
     def shuffle(self, recursive: bool = False, *, seed: int = 0) -> None:
         """Manim's `shuffle` of the items in the flow, with a seed (default 0): the same
         order in every build, where Manim draws a new one each run. `recursive` shuffles
-        each member's members too (a container among them with the same seed)."""
+        each member's members too (a container among them with the same seed; any other
+        member by its own `shuffle`, drawing from a generator seeded from this one, so the
+        seed decides the whole edit and the process's own generator is left as it was)."""
         rng = _relayout.seeded(seed)
         _relayout.check_items(self, "shuffle", f"{_members.var(self)}.shuffle(...)")
         if recursive:
@@ -301,7 +312,12 @@ class _Container(LayoutOwner):
                 if isinstance(m, _Container):
                     m.shuffle(recursive=True, seed=seed)
                 else:
-                    m.shuffle(recursive=True)
+                    state = random.getstate()  # Mobject.shuffle draws from the module's generator
+                    random.seed(rng.getrandbits(64))
+                    try:
+                        m.shuffle(recursive=True)
+                    finally:
+                        random.setstate(state)
         flow = _relayout.Flow.base(self)
         flow.shuffle(rng)
         self._set_flow(flow)

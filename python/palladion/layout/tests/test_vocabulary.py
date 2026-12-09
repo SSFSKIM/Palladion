@@ -177,3 +177,36 @@ def test_tracks_and_areas_are_taken_once_as_a_tuple() -> None:
     areas.append("c d")
     g = emitted(grid).container("grid")
     assert (g["columns"], len(g["column_tracks"]), g["areas"]) == (2, 2, ("a b",))
+
+
+def test_an_items_members_are_not_edited_once_the_timeline_has_taken_it() -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = rect(key="a")
+    row = Flex(a, rect(key="b"), key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(a.animate.shift((1, 0, 0)))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        row.layout(a, width=4.0)
+    assert a.node.layout_item is None
+
+
+def test_a_recursive_shuffle_is_decided_by_its_seed_alone() -> None:
+    import random
+
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+
+    def order(global_seed: int) -> list:
+        random.seed(global_seed)
+        parts = [rect(key=f"p{i}") for i in range(6)]
+        holder = Owner(Group(key="holder"), *parts)  # an owner, not a container: its own shuffle
+        row = Flex(holder, rect(key="x"), key="row")
+        row.shuffle(recursive=True, seed=1)
+        after = random.random()
+        random.seed(global_seed)
+        return [p.node.key for p in holder.submobjects], after == random.random()
+
+    (first, untouched), (second, _) = order(0), order(12345)
+    assert first == second and untouched  # the seed decides it, and the process's generator is left alone
