@@ -1,3 +1,6 @@
 # Scenes the `examples` gate job runs (C1 FD2): one directory under examples/ per
-# line, run as `python3 examples/<dir>/scene.py --all --preset preview --out <dir>`.
+# line, optionally followed by flags for its script, run as
+# `python3 examples/<dir>/scene.py --all --preset preview [flags] --out <scratch>`
+# (tools/lib/run_examples.py: raw frames stay on the host).
 # Children add lines; K0 owns the job that walks this list.
+foundation_seams --size 640x360  # K9.b's fixture, small: its 1696 frames at 1080p are G4's by-hand run

@@ -241,6 +241,7 @@ def test_an_alternate_is_a_key() -> None:
     ("not_an_integer", "its choice is the constant 1.5, which selects no item"),
     ("past_the_alternates", "its choice is the constant 2, which selects no item: a constant choice is an "
                             "integer from 0 to 1"),
+    ("under_a_warp", "its choice varies with time and its Geometry track holds a WarpClip"),
 ])
 def test_the_build_refuses_a_choice_that_selects_nothing_or_is_not_a_glyphs(tmp_path: FsPath, case: str,
                                                                             named: str) -> None:
@@ -255,6 +256,12 @@ def test_the_build_refuses_a_choice_that_selects_nothing_or_is_not_a_glyphs(tmp_
         eq = Equation("xy", g)
         eq._props[fb.PropertyId.Choice] = (1.0,)
         s.add(eq)
+    elif case == "under_a_warp":
+        b1, b2 = s.beat(1), s.beat(1)
+        s.timeline = s.seq(b1, b2)
+        g.warp(lambda p, x, y: (x, y * (1 + p)), during=b1)
+        g.tween("choice", to=1.0, during=b2)  # after the warp's end: its geometry holds there
+        s.add(Equation("xy", g))
     else:
         g.choice = 1.5 if case == "not_an_integer" else 2
         s.add(Equation("xy", g))
@@ -361,9 +368,8 @@ def one(member: str) -> Scene:
 
 
 @pytest.mark.parametrize("member,named", [
-    ("stroke_scale", "stroke_scale"),
-    ("WarpClip", "WarpClip"), ("Morph", "Morph"),
-    ("Glyph", "Glyph"), ("glyph_warp", "WarpClip"), ("choice", "choice"),
+    ("Glyph", "Glyph"), ("glyph_warp", "Glyph"),  # a warp is evaluated; the glyph it maps waits for its binding
+    ("choice", "choice"),
 ])
 def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, member: str, named: str) -> None:
     out = build_fails(tmp_path, one(member))
@@ -374,7 +380,8 @@ def test_the_build_refuses_each_member_not_evaluated_yet(tmp_path: FsPath, membe
 
 
 
-@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "ProgressClip", "dash", "trim_start", "join", "ExprPath"])
+@pytest.mark.parametrize("member", ["Read", "Tracker", "value", "stroke_scale", "ProgressClip", "dash", "trim_start",
+                                    "join", "ExprPath", "WarpClip", "Morph"])
 def test_each_member_the_engine_evaluates_builds(tmp_path: FsPath, member: str) -> None:
     wire = tmp_path / "s.wire"
     one(member).write_wire(wire)
@@ -539,3 +546,23 @@ def test_an_expression_path_whose_verbs_and_points_disagree_is_refused_in_python
         assert list(ExprPath(one, [(0, 0)]).verbs) == [V.MoveTo]
     with pytest.raises(ValueError, match="PathVerb values"):
         ExprPath(True, [(0, 0)])
+
+
+def test_a_stroke_scale_multiplies_the_stroke_width_of_its_subtree(tmp_path: FsPath) -> None:
+    def make(width: float, *scales: float) -> Scene:
+        s = Scene(fps=30)
+        s.timeline = s.beat(0.1)
+        a = Path(*SQUARE, key="a")
+        a.stroke_width = width
+        inner = Group(a)
+        outer = Group(inner)
+        for node, scale in zip((outer, inner), scales):
+            node.stroke_scale = scale
+        s.add(outer)
+        return s
+
+    plain = keys_of(tmp_path, make(1.5), "plain")
+    # Its keys are those of the width the scales' product gives, and a scale of 1 is no scale.
+    assert keys_of(tmp_path, make(0.25, 2.0, 3.0), "scaled") == plain
+    assert keys_of(tmp_path, make(1.5, 1.0, 1.0), "ones") == plain
+    assert set(keys_of(tmp_path, make(1.5, 2.0), "outer")).isdisjoint(plain)

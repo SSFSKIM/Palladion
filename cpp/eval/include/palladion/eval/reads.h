@@ -9,6 +9,8 @@
 // transform, paint, then geometry, as evaluation always has. A read adds edges:
 //
 // - a property step waits for what the reads of its base value and clips read;
+// - a Morph path's fill and stroke property steps (colour, opacity, width) wait for its
+//   MorphProgress, whose value they are computed from (morph_bake.h);
 // - a transform step waits for the node's translation, rotation, angle and scale
 //   and its parent's transform;
 // - a paint step waits for the node's visibility, opacity and stroke scale and its
@@ -16,9 +18,9 @@
 // - a geometry step waits for the node's transform, for the properties that change
 //   its points (trim, dash offset, morph progress, geometry), and for
 //   what the reads of its geometry's expressions read;
-// - a read of a property waits for that property's step; of a world element, for
-//   the node's transform step; of a box, for the geometry steps of the node and of
-//   every descendant.
+// - a read of a property waits for that property's step (and, for a morph's style,
+//   its MorphProgress step); of a world element, for the node's transform step; of a
+//   box, for the geometry steps of the node and of every descendant.
 //
 // The order is the steps' topological order, ties broken by node order then step
 // kind, so it does not depend on how the graph was found. A cycle is the build error
@@ -27,9 +29,11 @@
 //
 // Binding times: a read carries both flags of what it reads, independently and
 // transitively (AD6): a property read, the union over the property's base value and
-// every clip on it (a clip makes it time-varying), and what those read; a world
+// every clip on it (a clip makes it time-varying), and what those read (for a morph's
+// style, its MorphProgress's as well); a world
 // read, that of the transform properties of the node and its ancestors (and time
-// where an ancestor lays out its children); a box read, that of the world and of
+// where an ancestor lays out its children, or a travel places it or an ancestor:
+// Baked.layout_travel); a box read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree.
 // They are computed to a fixpoint over the graph.
 #pragma once
@@ -90,8 +94,9 @@ struct ReadGraph {
   std::vector<std::vector<std::uint32_t>> reads_nodes;
   /// What each step of `order` waits for, and what each read (Composition.reads,
   /// captured ones included) waits for, as positions in `order`; and each step's
-  /// position by step_index. Empty when the package has neither reads nor a
-  /// Geometry track (nothing then runs part of a scene: captures.h).
+  /// position by step_index. Empty when the package has no read, no Geometry
+  /// track and no Morph path (the steps then run node by node, and nothing runs part
+  /// of a scene: captures.h).
   std::vector<std::vector<std::uint32_t>> waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
@@ -125,6 +130,25 @@ class NodeReach {
   /// package without reads follows the parent chain. PACKAGE_INVALID, and nothing,
   /// for a node past the package's node count.
   std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
+
+  /// What a set of nodes reaches, found in one traversal, with a shortest chain to each.
+  class Chains {
+   public:
+    /// From one of the nodes to `target`, `target` last: each node reaches the next
+    /// through what `reached` follows (its parent, or a node its values' reads
+    /// target). Empty when none of them reaches `target`; one node when it is one.
+    std::vector<std::uint32_t> to(std::uint32_t target) const;
+
+   private:
+    friend class NodeReach;
+    std::vector<std::uint32_t> by_;  // per node: the node it was reached from, or a sentinel
+  };
+  /// The chains from `from` (every node in range).
+  Chains chains(std::span<const std::uint32_t> from) const;
+
+  /// Per node, whether it reaches one of `targets` or is one (every node in range):
+  /// what `reached` follows, walked backwards once from all of them.
+  std::vector<char> reaching(std::span<const std::uint32_t> targets) const;
 
  private:
   std::vector<std::int32_t> parent_;

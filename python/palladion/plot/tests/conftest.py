@@ -1,0 +1,30 @@
+"""`pld-ir` for the plot tests that build packages: PALLADION_PLD_IR, else this
+checkout's release build. Without one they skip, unless PALLADION_REQUIRE_PLD_IR=1
+(C3's `c3-sdk` job)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+
+
+@pytest.fixture
+def pld_ir_build(tmp_path: Path):
+    exe = os.environ.get("PALLADION_PLD_IR") or str(ROOT / "build" / "release" / "cpp" / "ir" / "pld-ir")
+    if not os.path.isfile(exe):
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
+        pytest.skip("no pld-ir (build the release preset, or set PALLADION_PLD_IR)")
+
+    def build(scene) -> subprocess.CompletedProcess:
+        wire = tmp_path / "scene.wire"
+        wire.write_bytes(scene.to_wire())
+        return subprocess.run([exe, "build", str(wire), "-o", str(tmp_path / "scene.pldn")], capture_output=True,
+                              text=True)
+
+    return build

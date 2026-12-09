@@ -32,6 +32,20 @@ constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
                                             S::PropertyId::Geometry};
+/// What a Morph path computes from its MorphProgress besides its points: the style between its
+/// endpoints' (morph_bake.h). Each is that property's own step, after the progress's.
+constexpr S::PropertyId kMorphStyleProps[] = {S::PropertyId::FillColor, S::PropertyId::FillOpacity,
+                                              S::PropertyId::StrokeColor, S::PropertyId::StrokeOpacity,
+                                              S::PropertyId::StrokeWidth};
+
+bool is_morph(const S::Node& n) {
+  const S::Path2D* path = n.kind_as_Path2D();
+  return path && path->source_type() == S::PathSource::Morph;
+}
+/// Whether `p` of node `n` is a morph's style: a value of its MorphProgress.
+bool morph_style(const S::Node& n, S::PropertyId p) {
+  return is_morph(n) && std::find(std::begin(kMorphStyleProps), std::end(kMorphStyleProps), p) != std::end(kMorphStyleProps);
+}
 
 void append(std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
   if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
@@ -259,13 +273,24 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
         t.input |= facts[o].has_runtime_input;
       }
   };
-  auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
+  auto of_own = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
     if (roots.tracked.count(Roots::key(node, p))) t.time = true;
     of_roots(roots.of(node, p), t);
+  };
+  // The nodes a travel places (Baked.layout_travel): their layout origin moves with time.
+  std::vector<char> travels(nodes, 0);
+  if (const auto* rows = pkg.baked() ? pkg.baked()->layout_travel() : nullptr)
+    for (const S::LayoutTravel* row : *rows)
+      if (row->node() < nodes) travels[row->node()] = 1;
+  auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
+    of_own(node, p, t);
+    // A morph's style is a value of its progress (and its own value, where no bake is read).
+    if (morph_style(*comp->nodes()->Get(node), p)) of_own(node, S::PropertyId::MorphProgress, t);
   };
   auto of_world = [&](std::uint32_t node, Taint& t) {
     for (std::int32_t m = std::int32_t(node); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
       for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p, t);
+      if (travels[std::size_t(m)]) t.time = true;
       const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
       if (parent >= 0) {
         const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
@@ -335,7 +360,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   bool warps = false;  // a Geometry track: its warps capture a part of the scene (captures.h)
   if (const auto* tracks = comp ? comp->tracks() : nullptr)
     for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
-  if ((reads == nullptr || reads->size() == 0) && !warps) {  // node by node, as without reads
+  bool morphs = false;  // a Morph path: its style steps come after its progress's, a later property
+  for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -366,7 +393,13 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
     switch (e.channel()) {
-      case S::ReadChannel::Property: read_deps[r] = {prop(e.node(), e.property())}; break;
+      case S::ReadChannel::Property:
+        read_deps[r] = {prop(e.node(), e.property())};
+        // A morph's style with its progress: a walk that follows a tracked property's reads
+        // only (captures.cpp) then still runs the progress first.
+        if (morph_style(*comp->nodes()->Get(e.node()), e.property()))
+          read_deps[r].push_back(prop(e.node(), S::PropertyId::MorphProgress));
+        break;
       case S::ReadChannel::World: read_deps[r] = {transform(e.node())}; break;
       default: {
         std::vector<std::uint32_t> sub;
@@ -385,6 +418,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     deps[geometry(i)].push_back(std::uint32_t(transform(i)));
     for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
+    if (is_morph(*comp->nodes()->Get(i)))
+      for (S::PropertyId p : kMorphStyleProps)
+        deps[prop(i, p)].push_back(std::uint32_t(prop(i, S::PropertyId::MorphProgress)));
   }
   for (std::size_t s = 0; s < steps; ++s)
     for (std::uint32_t r : natural[s].reads) {
@@ -542,6 +578,59 @@ std::optional<std::vector<std::uint32_t>> NodeReach::reached(std::uint32_t node,
     for (std::uint32_t x : targets_[m]) visit(x);
   }
   std::sort(out.begin(), out.end());
+  return out;
+}
+
+namespace {
+constexpr std::uint32_t kUnseen = 0xFFFFFFFFu, kStart = 0xFFFFFFFEu;
+}  // namespace
+
+NodeReach::Chains NodeReach::chains(std::span<const std::uint32_t> from) const {
+  // Breadth first from every node of `from` at once, each node's first visitor kept.
+  Chains out;
+  out.by_.assign(parent_.size(), kUnseen);
+  std::vector<std::uint32_t> queue;
+  auto visit = [&](std::uint32_t x, std::uint32_t by) {
+    if (out.by_[x] != kUnseen) return;
+    out.by_[x] = by;
+    queue.push_back(x);
+  };
+  for (std::uint32_t n : from) visit(n, kStart);
+  for (std::size_t k = 0; k < queue.size(); ++k) {
+    const std::uint32_t m = queue[k];
+    if (parent_[m] >= 0) visit(std::uint32_t(parent_[m]), m);
+    if (!targets_.empty())
+      for (std::uint32_t x : targets_[m]) visit(x, m);
+  }
+  return out;
+}
+
+std::vector<char> NodeReach::reaching(std::span<const std::uint32_t> targets) const {
+  // The edges reversed: a node is reached from its children and from what reads it.
+  std::vector<std::vector<std::uint32_t>> from(parent_.size());
+  for (std::uint32_t m = 0; m < parent_.size(); ++m) {
+    if (parent_[m] >= 0) from[std::uint32_t(parent_[m])].push_back(m);
+    if (!targets_.empty())
+      for (std::uint32_t x : targets_[m]) from[x].push_back(m);
+  }
+  std::vector<char> out(parent_.size(), 0);
+  std::vector<std::uint32_t> queue;
+  auto visit = [&](std::uint32_t x) {
+    if (out[x]) return;
+    out[x] = 1;
+    queue.push_back(x);
+  };
+  for (std::uint32_t t : targets) visit(t);
+  for (std::size_t k = 0; k < queue.size(); ++k)
+    for (std::uint32_t m : from[queue[k]]) visit(m);
+  return out;
+}
+
+std::vector<std::uint32_t> NodeReach::Chains::to(std::uint32_t target) const {
+  std::vector<std::uint32_t> out;
+  if (target >= by_.size() || by_[target] == kUnseen) return out;
+  for (std::uint32_t x = target; x != kStart; x = by_[x]) out.push_back(x);
+  std::reverse(out.begin(), out.end());
   return out;
 }
 

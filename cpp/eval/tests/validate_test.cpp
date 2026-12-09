@@ -469,32 +469,7 @@ TEST(Layout, APackageThatUsesNoneOfV8sMembersIsUnchanged) {
 TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
   using Edit = std::function<void(LayoutPkg&)>;
   const std::vector<std::pair<std::string, Edit>> uses = {
-      {"FlexContainer.width", [](LayoutPkg& p) { p.flex(1).width = constant(4); }},
-      {"FlexContainer.height", [](LayoutPkg& p) { p.flex(1).height = constant(2); }},
-      {"GridContainer.width", [](LayoutPkg& p) { p.grid().width = constant(4); }},
-      {"GridContainer.height", [](LayoutPkg& p) { p.grid().height = constant(2); }},
-      {"GridContainer.padding", [](LayoutPkg& p) { p.grid().padding = constant(0.1); }},
-      {"GridContainer.column_tracks", [](LayoutPkg& p) { add_track(p.grid().column_tracks, S::TrackSizing::Auto, 0); }},
-      {"GridContainer.row_tracks", [](LayoutPkg& p) { add_track(p.grid().row_tracks, S::TrackSizing::Fraction, 1); }},
-      {"GridContainer.areas", [](LayoutPkg& p) { p.grid().areas = {"a b"}; }},
-      {"GridContainer.align", [](LayoutPkg& p) { p.grid().align = S::FlexAlign::Center; }},
-      {"GridContainer.justify_items", [](LayoutPkg& p) { p.grid().justify_items = S::FlexAlign::End; }},
-      {"LayoutItem.in_flow", [](LayoutPkg& p) { p.item(2).in_flow = false; }},
-      {"LayoutItem.order", [](LayoutPkg& p) { p.item(2).order = -1; }},
-      {"LayoutItem.grow", [](LayoutPkg& p) { p.item(2).grow = 1; }},
-      {"LayoutItem.shrink", [](LayoutPkg& p) { p.item(2).shrink = 1; }},
-      {"LayoutItem.basis", [](LayoutPkg& p) { p.item(2).basis = constant(1); }},
-      {"LayoutItem.align_self", [](LayoutPkg& p) { p.item(2).align_self = S::ItemAlign::Baseline; }},
-      {"LayoutItem.justify_self", [](LayoutPkg& p) { p.item(5).justify_self = S::ItemAlign::Center; }},
-      {"LayoutItem.area", [](LayoutPkg& p) { p.item(5).area = "a"; }},
-      {"LayoutItem.column", [](LayoutPkg& p) { p.item(5).column = 2; }},
-      {"LayoutItem.row", [](LayoutPkg& p) { p.item(5).row = 1; }},
-      {"LayoutItem.column_span", [](LayoutPkg& p) { p.item(5).column_span = 2; }},
-      {"LayoutItem.row_span", [](LayoutPkg& p) { p.item(5).row_span = 2; }},
-      {"LayoutItem.width", [](LayoutPkg& p) { p.item(2).width = constant(1); }},
-      {"LayoutItem.height", [](LayoutPkg& p) { p.item(2).height = constant(1); }},
       {"Composition.layout_poses", [](LayoutPkg& p) { p.pose(1); }},
-      {"Baked.layout_travel", [](LayoutPkg& p) { p.travel(2, 0, 10, 10); }},
   };
   for (const auto& [member, use] : uses) {
     LayoutPkg p;
@@ -504,17 +479,20 @@ TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
     EXPECT_EQ(d.items()[0].code->code, "SCHEMA_MEMBER_UNIMPLEMENTED") << member;
     EXPECT_NE(d.items()[0].message.find(member + " is not laid out yet"), std::string::npos) << d.items()[0].message;
   }
-  // A member a pose's set names is refused as on a node; one it does not name is unread.
+}
+
+/// A set naming only laid-out members is refused only for the pose itself: the walk of a set's members adds
+/// nothing once every member is laid out. Goes with the last two lines, when poses are laid out.
+TEST(Layout, ASetNamingOnlyLaidOutMembersIsRefusedOnlyForThePoseItself) {
   LayoutPkg p;
   S::FlexContainerT state;
   state.width = constant(3);
   state.gap = constant(1);
-  p.set(p.pose(1), 1, std::move(state), {5});  // gap only
-  const std::vector<std::string> named = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
-  EXPECT_FALSE(has(named, "FlexContainer.width")) << named.size();
-  p.pkg->composition->layout_poses[0]->sets[0]->fields = {5, 9};
-  EXPECT_TRUE(has(messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED"),
-                  "Composition.layout_poses[0].sets[0]: FlexContainer.width"));
+  p.set(p.pose(1), 1, std::move(state), {5, 9});  // gap and width
+  const std::vector<std::string> m = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
+  ASSERT_EQ(m.size(), 1u);
+  EXPECT_TRUE(has(m, "Composition.layout_poses is not laid out yet")) << m[0];
+  EXPECT_FALSE(has(m, "FlexContainer.width"));
 }
 
 /// The structural checks run while the members are refused: each adds PACKAGE_INVALID beside the refusal.
@@ -609,7 +587,7 @@ TEST(Layout, TravelsArePerNodeSortedDisjointSpansBetweenFinitePoints) {
     p.travel(2, 0, 10, 6);
     p.travel(2, 6, 12, 12).rate = (p.b.param(0) * p.b.param(0)).id;
     p.travel(3, 0, 4, 4);
-    EXPECT_TRUE(messages(p.validate(), "PACKAGE_INVALID").empty());
+    EXPECT_TRUE(p.validate().items().empty());  // nothing refused: the evaluator places nodes by them
   }
   const std::vector<std::pair<std::function<void(LayoutPkg&)>, std::string>> bad = {
       {[](LayoutPkg& p) { p.travel(9, 0, 10, 10); }, "layout_travel[0]: node 9 does not exist"},

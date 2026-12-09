@@ -1,21 +1,121 @@
-// Morph paths: the baked aligned endpoints and their evaluation (C3 V2, AD8).
-// Owner: C3's V2. Stubs that refuse until V2 fills them.
+// Morph paths (C3 V2, composite AD8): validation, the build's bake of the aligned endpoints,
+// and their evaluation. Owner: C3's V2.
+//
+// A Morph path names a source node, a target node and a timing interval. The build's bake
+// stage (ir/build.h; after layout and the spring bakes) evaluates the source at the interval's solved
+// start, before activation (state 2 of that instant, C3 AD7), and the target in the left limit
+// of its end (state 1); takes each one's geometry as evaluated (its trim, dash and warps
+// applied) into the morph node's parent space, in the two dimensions the renderer draws in:
+// through the 2D affine the endpoint is drawn with (of its world transform on the screen, of
+// its transform within its card on an in-world card), onto the morph's card where the
+// endpoint is drawn on another card in the same plane, then back through the 2D affine the
+// morph's parent gives the morph at the same instant (a morph that is its own card's root is
+// baked in the plane of its parent's frame, so that nothing of its own transform is baked); aligns the two by the morph's rule
+// (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
+// named by Baked.morphs. The morph node's own transform then applies to those points as to
+// any path's.
+//
+// Evaluation interpolates by the node's MorphProgress p: the points along Manim's straight
+// path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's
+// path_along_arc about the z axis, ported in morph_bake.cpp), under the aligned verbs at every
+// p, the one-point subpaths at either end included, as Manim's renderer keeps them; and the
+// style as (1 - p) * source + p * target in sRGB-encoded values. That style is the value of
+// the node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth, each computed
+// in the property's own step after MorphProgress's (reads.h), so a read of one sees it; what
+// the node itself sets or animates on those five is not used. A progress that is not finite
+// draws nothing, and leaves the five the node's own values. Trim, dash and warps of the morph
+// node apply to the result.
+//
+// Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
+// endpoints' points, styles and transforms are computed from, and in what places the morph's
+// parent.
+// A spring is baked before any morph, so its track may not read one
+// (check_springs_before_morphs). Morphs bake in the order of what their endpoints reach
+// (plan_morphs), each level on an
+// evaluator of the package with the earlier levels baked; a morph not baked yet has no
+// geometry there, and the order guarantees nothing sampled reads one.
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "palladion/eval/scene.h"
 
 namespace palladion::eval {
 
-/// The validation stage: refuses each morph member not evaluated yet.
+/// The validation stage, on a wire package and again on a built one. PACKAGE_INVALID: a
+/// morph whose source, target or interval does not exist, whose rule is unknown or whose
+/// path arc is not finite, an endpoint without control points of its own (named by kind),
+/// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT: an
+/// endpoint that is itself a Morph. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
+/// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
+/// dash offset, warps), its fill and stroke, or a transform property of an endpoint, of the
+/// morph's parent or of a node above either; directly, or through what such a value reads
+/// (reads.h: a read carries the binding times of what it reads, a captured one at every
+/// instant, since this runs before the solve). A runtime input in a value the bake does not
+/// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
 bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 
-struct MorphPrep {};
+/// Springs bake before morphs, each from its own track: BAKE_INPUT_UNAVAILABLE for each track
+/// that holds a Spring where an expression of the track (a clip's, or the property's base
+/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach).
+/// Needs no solved times: the build's validation stage runs it, before any bake. Says nothing
+/// of a package whose expressions or reads do not validate.
+bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// The order morphs bake in: `levels[k]` holds the Morph nodes (ascending) that wait only for
+/// morphs of earlier levels. A morph A waits for morph B when B is an endpoint of A or the
+/// parent of A, or one of them depends on B where the bake samples it: the source at the
+/// interval's start with the steps there applied, the target in the left limit of its end,
+/// the parent at both. What a node depends on at an instant and state follows its parent, the
+/// reads of its base values and geometry, and the reads of the clips that can give a value
+/// there (started, and not released and over), a captured read at the start of its clip
+/// (morph_bake.cpp's SampleReach states the rules; they may count more than evaluation reads,
+/// never less). So a clip that starts after a sample, a released clip that ended before it,
+/// and what a captured node comes to depend on after the capture are no dependency. On a
+/// package not solved yet every read counts at every instant (reads.h NodeReach).
+/// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: a morph whose source,
+/// target or parent depends on the morph is refused here. Empty levels for a package without
+/// morphs.
+std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
+                                                                   ir::Diagnostics& diagnostics);
+
+struct MorphBaked {
+  std::uint32_t node = 0;
+  std::vector<std::uint8_t> data;  // a MorphData FlatBuffer
+};
+/// Bakes the morphs `nodes` (one level of plan_morphs) on `package`, the package built so
+/// far and closed (solved, resolved, spring bakes, and the morphs of earlier levels). In the
+/// order of `nodes`. Nothing, with the diagnostics, when the package does not evaluate, an
+/// endpoint's curve is not resolved (PLOT_UNRESOLVED), an endpoint has no finite place in
+/// the morph's parent space at its instant (PACKAGE_INVALID), an endpoint is drawn in a plane
+/// the morph is not (MORPH_ENDPOINT: one on the screen and one on an in-world card, or cards
+/// that do not lie in one plane at that instant), or the state a sample is
+/// taken in holds, through two writers that nothing orders, a value of the morph's node, of
+/// the sampled endpoint, of the morph's parent or of a node the last two depend on there
+/// (AMBIGUOUS_PREDECESSOR, as SceneEvaluator::evaluate_in reports the tie).
+std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package, std::span<const std::uint32_t> nodes,
+                                                   ir::Diagnostics& diagnostics);
+
+/// A Morph node's bake, read once. `data` is null when the package holds no bake for the
+/// node (the build's own evaluator, before the node's level): it then has no geometry.
+struct MorphPrep {
+  struct Data;
+  std::shared_ptr<const Data> data;
+};
 bool prepare_morph(const ir::Container& package, std::uint32_t node, const schema::Morph& morph, MorphPrep& out,
                    const std::string& node_name, ir::Diagnostics& diagnostics);
-/// The geometry at the node's MorphProgress; writes the interpolated style into `node`.
-std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, EvaluatedNode& node);
+/// The geometry at `progress` (the node's MorphProgress). Never null; the same path object
+/// for the same progress as the call before.
+std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, double progress);
+/// The morph's value of `property` at `progress` into `out`, for FillColor, FillOpacity,
+/// StrokeColor, StrokeOpacity and StrokeWidth. False, with `out` as it was, for any other
+/// property, for a morph with no bake and for a progress that is not finite: the node's own
+/// value then stands.
+bool morph_style(const MorphPrep& prep, schema::PropertyId property, double progress, std::array<double, 4>& out);
 
 }  // namespace palladion::eval

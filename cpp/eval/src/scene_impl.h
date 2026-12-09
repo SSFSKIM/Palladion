@@ -11,6 +11,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <tuple>
 #include <span>
 #include <utility>
 #include <vector>
@@ -54,6 +55,10 @@ struct ClipMemo {
   // into its embedding then; its geometry after it.
   std::shared_ptr<const EvaluatedPath> warp_start, warp_end;
   Mat4 warp_frame{};
+  // A WarpClip whose map is fixed over the clip (ClipEval::warp_fixed): its one
+  // realization, made from the captures alone (fixed_warp).
+  std::once_flag fixed_once;
+  std::shared_ptr<const EvaluatedPath> warp_fixed;
 };
 
 struct ClipEval;
@@ -72,6 +77,7 @@ struct ClipEval {
   std::int64_t start = 0, end = 0;  // Flicks, half-open
   bool absolute = true;
   bool released = false;  // Clip.release: absent from its end (ClipIndex)
+  std::int32_t equal_step = -1;  // equal_steps.h: equal steps share an id (ClipIndex)
   S::ClipContent kind = S::ClipContent::NONE;
   // Tween
   bool from_current = false;
@@ -81,6 +87,9 @@ struct ClipEval {
   // the current value's components. WarpClip (its map): progress, x, y (C3 AD7, AD8).
   std::shared_ptr<const Program> expr;
   bool smooth_handles = false;  // WarpClip
+  // WarpClip: its map reads neither its progress, time nor a live read, so it gives the
+  // same points at every instant of the clip: realized once (fixed_warp).
+  bool warp_fixed = false;
   // Spring
   const S::BakedTrackData* baked = nullptr;
   // Fixed for the evaluator: the start of a clip that starts from the current value,
@@ -135,6 +144,20 @@ struct NodePrep {
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
+  /// The node's travels between layout slots (package.fbs LayoutTravel), by start and
+  /// disjoint in [start, until) (the validator's check_layout): over its frames each
+  /// places the node in place of the box in force.
+  struct Travel {
+    std::int64_t start = 0, until = 0;    // frames
+    std::int64_t t_start = 0, t_end = 0;  // Flicks of the start and of the span's pose (`end`)
+    std::array<double, 2> from{}, to{};
+    std::shared_ptr<const Program> rate;  // null: linear
+    /// The origin at `t` (Flicks): from + (to - from) * rate(p), p from integer Flicks.
+    std::array<double, 2> at(std::int64_t t, std::span<const double> inputs) const;
+  };
+  std::vector<Travel> travels;
+  /// The travel that places the node at frame `frame`, or null.
+  const Travel* travel_at(std::int64_t frame) const;
 
   // Geometry fixed for the evaluator, with its local bounds.
   NodeGeometry geometry;
@@ -215,6 +238,28 @@ struct SceneEvaluator::Impl {
   std::map<ir::Hash, std::vector<std::uint8_t>> derived;  // kernels
   std::array<bool, kPropertyCount> active{};               // properties evaluation computes (scene.cpp)
   EvaluatedNode blank;  // every property at its unset value: the start of each evaluated node
+
+  // Bakes missing, accepted under EvaluatorOptions::defer_missing_bakes: each Spring's
+  // node, property, track and clip, and each Morph's node (prepare_morph left it no
+  // data); the NaN bakes in the springs' place (one sample), and what reaches what; the
+  // nodes a snapshot reads (its draws, camera, lights and cards). Empty when every
+  // spring and morph has its bake.
+  bool defer_missing_bakes = false;
+  struct Unbaked {
+    std::uint32_t node = 0, track = 0, clip = 0;
+    S::PropertyId property = S::PropertyId::Translation;
+    bool morph = false;  // a Morph path source: `node` alone names it
+  };
+  std::vector<Unbaked> unbaked;
+  std::vector<std::vector<std::uint8_t>> nan_bakes;
+  std::optional<NodeReach> reach;
+  std::vector<char> masked;  // per node: it reaches an unbaked spring or morph, so its values are NaN (run_step)
+  std::vector<char> box_masked;  // per node: its subtree holds a masked node, so a box read of it is NaN
+  std::vector<std::uint32_t> snapshot_nodes;  // what a snapshot reads: its draws, and the camera and lights Tier 1 reads
+  /// For each unbaked spring or morph one of `from` reaches, BAKE_INPUT_UNAVAILABLE
+  /// naming the chain (one traversal); with `all`, `from` is every node and each is
+  /// reached from its own. True when none is reached.
+  bool missing_bakes(std::span<const std::uint32_t> from, ir::Diagnostics& diagnostics, bool all = false) const;
 
   // Reads (C3 AD6, reads.h): the steps in order, what each read reads, and which
   // reads share a box (one subtree walk serves them all).
@@ -312,6 +357,9 @@ struct SceneEvaluator::Impl {
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
                                                EvaluatedScene& scene) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
+  /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
+  /// hold, from its captures, with no evaluation of the scene at another instant.
+  std::shared_ptr<const EvaluatedPath> fixed_warp(const TrackEval& tr, const ClipEval& c) const;
   /// Computes `m` if it is not yet, and first everything it needs (not recursively).
   void ensure(const Memo& m) const;
   bool made(const Memo& m) const;
@@ -328,6 +376,11 @@ struct SceneEvaluator::Impl {
   void in_state(const TrackEval& tr, const ClipEval& c, Memo::Kind kind, bool share,
                 const std::function<void(EvaluatedScene&, const Activation&)>& take) const;
   Memo memo_of(const TrackEval& tr, const ClipEval& c, Memo::Kind kind) const;
+  /// Whether some frame state can need `m` (SceneEvaluator::clip_memo), from the set
+  /// found once, when first asked: what the states select, closed under ClipGraph::plan.
+  bool needed(const Memo& m) const;
+  mutable std::once_flag needed_once;
+  mutable std::set<std::tuple<std::uint32_t, std::uint32_t, int>> needed_memos;
 };
 
 /// A clip's captured values written over its captured reads in `reads` for the

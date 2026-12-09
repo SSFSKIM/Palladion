@@ -157,9 +157,11 @@ TEST(GlyphChoice, ThatVariesWithTimeUnderAWarpIsRefused) {
         break;
       }
     }
-    const ir::Diagnostics d = choices(c.s);
-    EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
-    EXPECT_TRUE(has(d, ("node " + std::to_string(c.glyph) + " (Glyph): " + kWarp).c_str())) << messages(d);
+    // Through the build's validation, warps being evaluated, and through check_choices alone.
+    for (const ir::Diagnostics& d : {validated(c.s), choices(c.s)}) {
+      EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+      EXPECT_TRUE(has(d, ("node " + std::to_string(c.glyph) + " (Glyph): " + kWarp).c_str())) << messages(d);
+    }
   }
 }
 
@@ -190,6 +192,8 @@ TEST(GlyphChoice, ThatDoesNotVaryWithTimeOrHasNoWarpIsNotRefused) {
     }
     const ir::Diagnostics d = choices(c.s);
     EXPECT_TRUE(d.items().empty()) << messages(d);
+    const ir::Diagnostics v = validated(c.s);
+    EXPECT_FALSE(v.contains("PACKAGE_INVALID")) << messages(v);
   }
 }
 

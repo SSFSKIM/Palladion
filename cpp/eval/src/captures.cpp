@@ -13,6 +13,7 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/time.h"
+#include "equal_steps.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -83,6 +84,7 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
     }
   };
   const auto* tracks = comp.tracks();
+  const EqualSteps equal_steps(comp);
   for (std::uint32_t t = 0; tracks && t < tracks->size(); ++t) {
     const S::Track& str = *tracks->Get(t);
     Track tr;
@@ -115,6 +117,13 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
       split(roots_of(sc), &clip.live, &clip.captured);
       tr.clips.push_back(std::move(clip));
     }
+    std::vector<std::int64_t> starts, ends;
+    for (const Clip& c : tr.clips) {
+      starts.push_back(c.start);
+      ends.push_back(c.end);
+    }
+    const std::vector<std::int32_t> equal = equal_step_ids(equal_steps, str, starts, ends);
+    for (std::size_t c = 0; c < tr.clips.size(); ++c) tr.clips[c].equal_step = equal[c];
     tr.index = ClipIndex::of(tr.clips);
     tracks_.push_back(std::move(tr));
   }
@@ -722,6 +731,102 @@ const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const Cli
   return *c.memo;
 }
 
+bool SceneEvaluator::Impl::needed(const Memo& m) const {
+  std::call_once(needed_once, [&] {
+    auto key = [](const Memo& x) { return std::tuple(x.track, x.clip, int(x.kind)); };
+    std::vector<Memo> stack;
+    auto add = [&](const Memo& x) {
+      if (needed_memos.insert(key(x)).second) stack.push_back(x);
+    };
+    // What the states of every instant select, by track_value's rule
+    // (ClipIndex::select): the running absolute clip's Start and Capture, else the
+    // held one's End; and each additive clip's Start and Capture while it runs, its
+    // End after it unless released. The selection changes only where a clip starts or
+    // ends (a released one's end included), so the three states of each such instant
+    // see every selection: between two of them it is that of the earlier one's S3.
+    for (std::uint32_t t = 0; t < tracks.size(); ++t) {
+      const TrackEval& tr = tracks[t];
+      auto runs = [&](std::uint32_t k) {
+        if (tracks[t].clips[k].starts_current) add({Memo::Kind::Start, t, k});
+        if (clip_graph && clip_graph->clip(t, k).captures()) add({Memo::Kind::Capture, t, k});
+      };
+      std::vector<std::int64_t> instants;
+      for (std::uint32_t k = 0; k < tr.clips.size(); ++k) {
+        const ClipEval& c = tr.clips[k];
+        instants.push_back(c.start);
+        instants.push_back(c.end);
+        if (c.absolute) continue;
+        if (c.end > c.start) runs(k);
+        if (!c.released) add({Memo::Kind::End, t, k});
+      }
+      std::sort(instants.begin(), instants.end());
+      instants.erase(std::unique(instants.begin(), instants.end()), instants.end());
+      for (std::int64_t at : instants)
+        for (int state = 0; state < 3; ++state) {
+          const Activation a = state == 2 ? Activation{} : Activation{at, nullptr, state == 0};
+          const ClipIndex::Selection sel =
+              tr.index.select(tr.clips, at, [&](std::uint32_t x) { return a.leaves_out(tr.clips[x]); });
+          if (sel.active >= 0)
+            runs(std::uint32_t(sel.active));
+          else if (sel.held >= 0)
+            add({Memo::Kind::End, t, std::uint32_t(sel.held)});
+        }
+    }
+    // And what computing those needs, transitively.
+    while (!stack.empty()) {
+      const Memo x = stack.back();
+      stack.pop_back();
+      const ClipEval& c = tracks[x.track].clips[x.clip];
+      if (clip_graph) {
+        const ClipGraph::Plan plan = clip_graph->plan(x);
+        for (const Memo& n : plan.needs) add(n);
+        if (plan.walk)
+          for (const Memo& n : plan.walk->needs) add(n);
+      } else if (x.kind == Memo::Kind::Start && c.pred >= 0) {
+        add({Memo::Kind::End, x.track, std::uint32_t(c.pred)});
+      } else if (x.kind == Memo::Kind::End && c.starts_current) {
+        add({Memo::Kind::Start, x.track, x.clip});
+      }
+    }
+  });
+  return needed_memos.count(std::tuple(m.track, m.clip, int(m.kind))) > 0;
+}
+
+std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m, ir::Diagnostics& diagnostics) const {
+  const Impl& e = *impl_;
+  if (m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size() || !e.needed(m)) return std::nullopt;
+  const TrackEval& tr = e.tracks[m.track];
+  const ClipEval& c = tr.clips[m.clip];
+  if (!e.unbaked.empty()) {  // a value that reaches a missing bake is NaN: refused, not given
+    const std::uint32_t node[1] = {tr.node};
+    if (!e.missing_bakes(node, diagnostics)) return std::nullopt;
+  }
+  const bool warp = c.kind == S::ClipContent::WarpClip;
+  ClipMemoValue out;
+  auto value = [&](const Vec4& v) { out.values.assign(v.begin(), v.begin() + tr.components); };
+  switch (m.kind) {
+    case Memo::Kind::Start:
+      value(e.start_of(tr, c));
+      return out;
+    case Memo::Kind::End:
+      if (warp)
+        out.geometry = e.warp_end(tr, c);
+      else
+        value(e.end_of(tr, c));
+      return out;
+    case Memo::Kind::Capture: {
+      const ClipMemo& memo = e.captures_of(tr, c);
+      out.values = memo.captured;
+      if (warp) {
+        out.geometry = memo.warp_start;
+        out.frame = memo.warp_frame;
+      }
+      return out;
+    }
+  }
+  return std::nullopt;
+}
+
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackEval& tr, const ClipEval& c) const {
   ensure(memo_of(tr, c, Memo::Kind::End));
   return c.memo->warp_end;
@@ -769,7 +874,37 @@ void SceneEvaluator::Impl::make_captures(const TrackEval& tr, const ClipEval& c)
   });
 }
 
+std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::fixed_warp(const TrackEval& tr, const ClipEval& c) const {
+  // C3 AD8's constant-input realization: a map that is the same over the clip
+  // (ClipEval::warp_fixed) is realized once, not at every shutter step. It is exact, not
+  // an approximation: a step's points are the map applied to the start points and frame
+  // the clip captured once, and such a map reads nothing that differs between steps (not
+  // its progress, time or a live read; a captured read is taken once at the clip's start,
+  // a runtime input is one value for this evaluator), so every step computes the same
+  // operations on the same numbers, bit for bit. The memo is this evaluator's, which has
+  // one set of runtime inputs.
+  //
+  // From the captures alone: no state of the scene at the clip's end is evaluated, since
+  // the map reads nothing live there. A computation that already holds an instant's
+  // shared state (a capture running this node's geometry) can therefore take it without
+  // asking for another instant's state, which could drop the one it holds.
+  const ClipMemo& captures = captures_of(tr, c);
+  std::call_once(c.memo->fixed_once, [&] {
+    // The map reads only its captures, each by its place in the package's reads: a table
+    // that reaches the last of them holds their values while the map runs, and a clip that
+    // captures nothing needs none. Not one value per read of the package, for every clip.
+    const std::vector<std::uint32_t>& captured = captured_reads(tr, c);
+    std::vector<double> reads(captured.empty() ? 0 : std::size_t(*std::max_element(captured.begin(), captured.end())) + 1);
+    c.memo->warp_fixed = warp(*this, tr, c, captures, 1.0, c.end, reads);
+  });
+  return c.memo->warp_fixed;
+}
+
 void SceneEvaluator::Impl::make_warp_end(const TrackEval& tr, const ClipEval& c) const {
+  if (c.warp_fixed) {  // the same path while the clip runs and while it holds
+    c.memo->warp_end = fixed_warp(tr, c);
+    return;
+  }
   // The map at progress 1, its live reads taken in state 1 at the clip's end.
   const ClipMemo& captures = captures_of(tr, c);
   in_state(tr, c, Memo::Kind::End, true, [&](EvaluatedScene& sc, const Activation&) {
@@ -787,6 +922,7 @@ const std::vector<std::uint32_t>& SceneEvaluator::Impl::captured_reads(const Tra
 
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_at(const TrackEval& tr, const ClipEval& c,
                                                                    std::int64_t t, EvaluatedScene& scene) const {
+  if (c.warp_fixed) return fixed_warp(tr, c);
   const ClipMemo& memo = captures_of(tr, c);
   take_in_force(tr, &c, scene);
   return warp(*this, tr, c, memo, double(t - c.start) / double(c.end - c.start), t, scene.reads);

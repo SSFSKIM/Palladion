@@ -436,9 +436,10 @@ class _Shape(Node):
 
     def warp(self, fn: Callable, *, during, smooth_handles: bool = False, release: bool = False,
              site=None) -> Clip:
-        """Maps every control point over `during` by `fn(p, x, y) -> (x', y')`: p the
-        clip's linear progress, (x, y) the point captured at the clip's start in the
-        coordinates of the node's embedding (C3 AD8). Traced, never stored."""
+        """Maps the node's geometry over `during` by `fn(p, x, y) -> (x', y')`, anchors
+        through the map and handles carried with them (C3 AD8): p the clip's linear
+        progress, (x, y) the point captured at the clip's start in the coordinates of the
+        node's embedding. Traced, never stored."""
         out = trace(fn, 3)
         if len(out) != 2:
             raise ValueError(f"a warp maps a point to 2 components, got {len(out)}")
@@ -712,7 +713,7 @@ class Grid(_Container):
     `height` and `padding` are frame units (None: absent); `column_tracks` and
     `row_tracks` are GridTracks (None: `columns`, `rows` tracks of auto); `areas` one
     string per row, CSS's grid-template-areas; `align` and `justify_items` as Flex's
-    align (None: start)."""
+    align (None: the schema's default, stretch, which is CSS's `normal`)."""
 
     KIND = fb.NodeKind.GridContainer
     TABLE = "GridContainer"
@@ -727,7 +728,7 @@ class Grid(_Container):
                                                   column_tracks=column_tracks, row_tracks=row_tracks, areas=areas,
                                                   **aligned), self)
         super().__init__(*children, **kw)
-        self.align = self.justify_items = None  # unwritten: the schema's default, start
+        self.align = self.justify_items = None  # unwritten: the schema's default, stretch (CSS's `normal`)
         for name, v in members.items():
             setattr(self, name, v)
 
