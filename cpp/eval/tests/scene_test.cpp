@@ -1414,6 +1414,77 @@ TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
   EXPECT_EQ(down.verbs.size(), up.verbs.size());
 }
 
+/// The path a curve under a group scaled by `scale` evaluates to at time 0.
+template <class Make>
+std::shared_ptr<const EvaluatedPath> scaled_curve(Make make, double t0, double t1, double scale) {
+  Package s;
+  const E t = s.b.param(0);
+  const auto group = s.group();
+  if (scale != 1) s.base(group, P::Scale, constant({scale, scale, 1}));
+  const auto [x, y] = make(t);
+  const auto plot = s.curve(group, x, y, t0, t1);
+  auto b = build(s);
+  EXPECT_TRUE(b);
+  if (!b) return nullptr;
+  auto e = evaluator(*b);
+  EXPECT_TRUE(e);
+  if (!e) return nullptr;
+  return e->evaluate(0).nodes[plot].geometry.path;
+}
+
+TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
+  // Beside a pole only the monotone box certifies, on a segment no wider than the
+  // tolerance; a zoom shrinks the tolerance in local units, so the bisection goes as
+  // deep as that needs. tan t, 1/t and t tan t, each at four zooms (a scale on a
+  // parent group): complete, and the curve within the local tolerance of its polyline.
+  struct Case {
+    const char* name;
+    double t0, t1;
+    E (*y)(E);
+    double (*f)(double);
+  };
+  const Case cases[] = {
+      {"tan", -3, 3, [](E t) { return tan(t); }, [](double u) { return std::tan(u); }},
+      {"1/t", -3, 3, [](E t) { return 1.0 / t; }, [](double u) { return 1.0 / u; }},
+      {"t tan t", -7, 7, [](E t) { return t * tan(t); }, [](double u) { return u * std::tan(u); }},
+  };
+  for (const Case& c : cases)
+    for (double scale : {1.0, 4.0, 16.0, 1000.0}) {
+      const auto path = scaled_curve([&](E t) { return std::pair{t, c.y(t)}; }, c.t0, c.t1, scale);
+      ASSERT_TRUE(path);
+      EXPECT_TRUE(path->complete) << c.name << " x" << scale;
+      const double tolerance = 8 * 0x1p-16 / scale;
+      EXPECT_LE(stray(*path, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
+          << c.name << " x" << scale;
+    }
+}
+
+TEST(SceneEvaluation, ACurveThatExhaustsTheBudgetIsRefusedTheSameEachTime) {
+  // sin(2^20 pi t) on [0, 1] needs some 10^8 segments; the budget of 2^17 visits a
+  // piece stops it, refused, after the same visits each time: two evaluators give
+  // the same bytes, and the polyline holds at most a point per visit.
+  auto sampled = [] {
+    return scaled_curve([](E t) { return std::pair{t, sin(t * std::ldexp(std::numbers::pi, 20))}; }, 0, 1, 1);
+  };
+  const auto first = sampled(), second = sampled();
+  ASSERT_TRUE(first && second);
+  EXPECT_FALSE(first->complete);
+  EXPECT_EQ(first->verbs, second->verbs);
+  EXPECT_EQ(first->points, second->points);
+  EXPECT_LE(first->verbs.size(), (1u << 17) + 65u);
+}
+
+TEST(SceneEvaluation, AToleranceBelowTheParameterSpacingStillEnds) {
+  // A parabola under a scale of 2^100: the local tolerance (2^-113) is below what a
+  // chord between neighbouring doubles near 1 can be certified to, so the bisection
+  // meets a segment with no double between its ends and stops there. The sampling
+  // ends, refused, within the budget.
+  const auto path = scaled_curve([](E t) { return std::pair{t, t * t}; }, 1, 2, 0x1p100);
+  ASSERT_TRUE(path);
+  EXPECT_FALSE(path->complete);
+  EXPECT_LE(path->verbs.size(), (1u << 17) + 65u);
+}
+
 TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
   // A curve is sampled at evaluation (its tolerance comes from its world transform),
   // so the snapshot of a frame that draws it refuses it, whether or not it moves.
@@ -1432,8 +1503,8 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
     EXPECT_FALSE(e->snapshot(0, 1, d));
     return messages(d);
   };
-  // An oscillation every probe down to the deepest bisection meets at a zero (2^19
-  // periods; the probes are the multiples of 2^-16).
+  // An oscillation too fine for the budget of segment visits (2^19 periods: the
+  // probes of the first ten bisections, the multiples of 2^-16, all meet a zero).
   const double f = std::ldexp(std::numbers::pi, 20);
   const std::string fast = refusal([f](Package&, E t) { return std::pair{t, sin(t * f)}; }, false);
   EXPECT_NE(fast.find("PLOT_UNRESOLVED"), std::string::npos) << fast;

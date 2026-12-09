@@ -88,8 +88,10 @@ struct Bounds {
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when a curve's sampling ran out of its limits (scene.cpp sample_curve):
-  /// the points are then not the curve, and no snapshot draws them (PLOT_UNRESOLVED).
+  /// False when a curve's sampling ran out of its limits (scene.cpp sample_curve: a
+  /// budget of segment visits per piece, and no parameter left between a segment's
+  /// ends): the points are then not the curve, and no snapshot draws them
+  /// (PLOT_UNRESOLVED).
   bool complete = true;
 };
 
