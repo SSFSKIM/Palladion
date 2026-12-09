@@ -169,7 +169,6 @@ class Table(KeyedGroup):
                     # A placeholder of no size, so the grid has a corner to arrange (Manim's
                     # dummy mobject): in the first row and column, never on screen.
                     self._placeholder = VMobject()
-                    self._placeholder.table_corner = True
                     col_labels = [self._placeholder] + self.col_labels
                     mob_table.insert(0, col_labels)
             else:
@@ -243,14 +242,15 @@ class Table(KeyedGroup):
             self._colour(row, c)
         return self
 
-    @staticmethod
-    def _colour(line: VGroup, color) -> None:
-        """Colours a row or a column, passing by the empty corner: it draws nothing and is
-        never on screen, so on the timeline (`table.animate.set_row_colors`) a colour of
-        it would be an animation of what is not there."""
-        for m in line:
-            if not getattr(m, "table_corner", False):
-                m.set_color(color)
+    def _colour(self, line: VGroup, color) -> None:
+        """Colours a row or a column as one group, without the empty corner this table
+        made (the first entry of its first row): it draws nothing and is never on screen,
+        so on the timeline (`table.animate.set_row_colors`) a colour of it would be an
+        animation of what is not there."""
+        corner = self.mob_table[0][0] if self._placeholder is not None else None
+        if any(m is corner for m in line):
+            line = VGroup(*(m for m in line if m is not corner))
+        line.set_color(color)
 
     def get_entries(self, pos=None):
         """Every entry and label, or the one at `pos` (row, column, from 1, counting the

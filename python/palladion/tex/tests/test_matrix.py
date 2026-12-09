@@ -364,7 +364,10 @@ def test_a_label_the_timeline_took_is_not_replaced(fake, taken) -> None:
     s = Scene(fps=30)
     s.add(b)
     s.timeline = Sequential(Animation(taken(b)))
-    with pytest.raises(ValueError, match="change_label replaces the label.*timeline has taken"):
-        b.change_label("y")
-    assert b.label is old and len(b.submobjects) == n
+    brace, at = b.brace, old.get_center().copy()
+    for edit in (lambda: b.change_label("y"), lambda: b.change_brace_label(Square().shift(3 * RIGHT), "y")):
+        with pytest.raises(ValueError, match="change_label replaces the label.*timeline has taken"):
+            edit()
+    assert b.label is old and len(b.submobjects) == n and b.brace is brace
+    np.testing.assert_allclose(old.get_center(), at, atol=1e-12)
     s.to_wire()

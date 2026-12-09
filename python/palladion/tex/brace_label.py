@@ -97,12 +97,7 @@ class BraceLabel(KeyedGroup):
         """A new label of `text` (the constructor's keywords) in place of the old, at the tip.
         Refused, before anything is made, when the timeline has taken the old label or a
         part of it: it would leave the screen it is animated on."""
-        taken = next((h for m in self.label.get_family() for h in (m, *m._taken_with()) if is_taken(h)), None)
-        if taken is not None:
-            raise ValueError(
-                f"{type(self).__name__}.change_label replaces the label, and the timeline has taken {taken!r}: change "
-                "the label before the timeline names it, or make a second label (put it at the tip with "
-                "brace.put_at_tip) and fade from one to the other")
+        self._keeps_a_taken_label()
         frame = MembersFrame(self.submobjects)
         role = f"label.{self._labels + 1}"
         label = self.label_constructor(*text, **{**key_for(self.label_constructor, self.child_key(role), *text,
@@ -118,7 +113,16 @@ class BraceLabel(KeyedGroup):
         self.label, self._labels = label, self._labels + 1
         return self
 
+    def _keeps_a_taken_label(self) -> None:
+        taken = next((h for m in self.label.get_family() for h in (m, *m._taken_with()) if is_taken(h)), None)
+        if taken is not None:
+            raise ValueError(
+                f"{type(self).__name__}.change_label replaces the label, and the timeline has taken {taken!r}: change "
+                "the label before the timeline names it, or make a second label (put it at the tip with "
+                "brace.put_at_tip) and fade from one to the other")
+
     def change_brace_label(self, obj, *text, **kwargs):
+        self._keeps_a_taken_label()  # before the brace moves
         self.shift_brace(obj)
         self.change_label(*text, **kwargs)
         return self

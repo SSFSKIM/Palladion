@@ -16,7 +16,7 @@ from palladion.animation import FadeIn
 from palladion.core import Node
 from palladion.geometry import Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import InWorld, RecordedBoxes, using_measure_provider
+from palladion.mobject import InWorld, RecordedBoxes, VGroup, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
 from palladion.text import Text
 from palladion.tex import MathTex
@@ -434,3 +434,22 @@ def test_a_labelled_table_with_an_empty_corner_is_coloured_and_scaled_on_the_tim
     s.timeline = Sequential(chain(t))
     s.to_wire()
     assert (t.h_buff, t.v_buff) == buffs  # a view's scale is not the table's
+
+
+def test_row_colours_colour_a_row_as_one_group(monkeypatch) -> None:
+    """A row is coloured through its family, as `get_rows()[i].set_color` does: a cell's
+    own `set_color` is not what is called, with or without an empty corner, and a corner
+    an author passed is coloured like any entry."""
+    class First(VGroup):
+        def set_color(self, color, *args, **kwargs):
+            self[0].set_color(color)
+            return self
+
+    cell = First(Square(0.5), Square(0.5))
+    t = MobjectTable([[cell, Square(0.5)]], row_labels=[Square(0.3)], col_labels=[Square(0.3), Square(0.3)])
+    t.set_row_colors(RED, BLUE)
+    assert [m.get_color() for m in cell] == [t.get_rows()[1][0].get_color()] * 2
+    given = Square(0.2)
+    u = MobjectTable([[Square(0.5)]], row_labels=[Square(0.3)], col_labels=[Square(0.3)], top_left_entry=given)
+    u.set_column_colors(RED)
+    assert given.get_color() == u.get_columns()[0][1].get_color() != Square().get_color()
