@@ -25,7 +25,19 @@ constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a v
 that varies with time or a runtime input, before the script can branch on it;
 `format()`, `round()` and `complex()` follow the same rule, and `math.trunc()` stays
 symbolic like `math.floor()`. A layer above the core can give such a refusal a more
-specific code (`add_escape_case`); it never refuses a constant. `==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
+specific code (`add_escape_case`); it never refuses a constant.
+
+`==` and `!=` are conditions, as `<` is: between an expression and an expression or a
+number they build `eq(a, b)` and `logical_not(eq(a, b))`, so a Python branch on one
+meets the escape rule above (`bool()`, which names where()), and a constant one reads
+as its value (`const(2) == 2` is true). They are IEEE comparisons, as the engine's
+evaluators make them: where an operand is NaN, `==` is false and `!=` is true, so
+`x == x` is false for a NaN `x`. Against anything else (`None`, a string, a tuple)
+they are Python's fallback: `x == None` is False. Identity of expressions is `is`,
+and hashing stays identity, so an `Expr` keys a dict or a set as before; but `in`,
+`list.index`, `list.count` and `list.remove` compare with `==` past an identical
+entry, so `x in [y, z]` over distinct traced `y`, `z` raises through the escape rule.
+Ask about identity instead: `any(e is x for e in xs)`.
 """
 
 from __future__ import annotations
@@ -97,8 +109,9 @@ class Expr:
     def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0,
                 owner: object = None) -> Expr:
         # `owner` tells apart runtime-input slots of different scenes: slot 0 of one
-        # scene is not slot 0 of another.
-        key = (op, type_, args, _bits(value), index, owner)
+        # scene is not slot 0 of another. The arguments are keyed by identity (`==` of an
+        # expression is a condition); an entry lives as long as its node, which holds them.
+        key = (op, type_, tuple(id(a) for a in args), _bits(value), index, owner)
         e = _INTERN.get(key)
         if e is not None:
             return e
@@ -240,6 +253,12 @@ class Expr:
     def __rfloordiv__(self, o): return floor_divide(o, self)
     def __divmod__(self, o): return floor_divide(self, o), mod(self, o)
     def __rdivmod__(self, o): return floor_divide(o, self), mod(o, self)
+    # `==` and `!=` are conditions, as `<` is (the module's documentation): a Python
+    # branch on one meets the escape rule, which names where(); a constant one is its
+    # value. Identity is `is`; the hash stays identity's.
+    __hash__ = object.__hash__
+    def __eq__(self, o): return eq(self, o) if isinstance(o, _NUMBERS) else NotImplemented
+    def __ne__(self, o): return logical_not(eq(self, o)) if isinstance(o, _NUMBERS) else NotImplemented
     def __lt__(self, o): return _compare(Op.Lt, self, o)
     def __le__(self, o): return _compare(Op.Le, self, o)
     def __gt__(self, o): return _compare(Op.Lt, o, self)
@@ -272,7 +291,9 @@ class Expr:
                             f"{', '.join(sorted(u.__name__ for u in UFUNCS))}")
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
             return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
-        return fn(*inputs)
+        # A numpy scalar on the left (`np.float64(1) == x`, `np.int64(2) < x`) arrives as a
+        # 0-d array: its value is the number.
+        return fn(*(x[()] if isinstance(x, np.ndarray) else x for x in inputs))
 
     def __array_function__(self, func, types, args, kwargs):
         fn = ARRAY_FUNCTIONS.get(func)
@@ -282,6 +303,9 @@ class Expr:
         return fn(*args, **kwargs)
 
 
+# What `==` and `!=` compare with an expression: lift()'s numbers. Anything else is
+# Python's fallback.
+_NUMBERS = (Expr, int, float, np.integer, np.floating, np.bool_)
 _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
 
 # The sentence a conversion's refusal ends with, by conversion (set_reactive_form).
@@ -614,6 +638,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.greater: lambda a, b: _compare(Op.Lt, b, a),
     np.greater_equal: lambda a, b: _compare(Op.Le, b, a),
     np.equal: eq,
+    np.not_equal: lambda a, b: logical_not(eq(a, b)),
     np.logical_not: logical_not, np.logical_and: logical_and, np.logical_or: logical_or,
 }
 
@@ -724,7 +749,8 @@ def _substitute(roots, mapping: dict[int, Expr]) -> list[Expr]:
         else:
             reach = _reach(e)
             args = tuple(done[id(a)] for a in reach) + e.args[len(reach):]
-            done[id(e)] = e if args == e.args else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+            same = all(a is b for a, b in zip(args, e.args, strict=True))
+            done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
     return [done[id(r)] for r in roots]
 
 
