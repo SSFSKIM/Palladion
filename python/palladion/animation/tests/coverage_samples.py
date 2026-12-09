@@ -26,3 +26,6 @@ SAMPLES.update({
 })
 SAMPLES.update({name: _one for name in ("Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn",
                                         "ShowIncreasingSubsets", "ShowSubmobjectsOneByOne")})
+SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPassingFlash",
+                                         "ShowPassingFlashWithThinningStrokeWidth", "Wiggle", "Circumscribe", "Blink",
+                                         "Broadcast")})

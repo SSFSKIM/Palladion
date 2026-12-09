@@ -5,7 +5,10 @@ from .creation import (Create, DrawBorderThenFill, ShowIncreasingSubsets, ShowSu
                        Uncreate, Unwrite, Write)
 from .fading import FadeIn, FadeOut
 from .growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint, SpinInFromNothing
+from .indication import (Blink, Circumscribe, Flash, FocusOn, Indicate, ShowPassingFlash,
+                         ShowPassingFlashWithThinningStrokeWidth, Wiggle)
 from .rotation import Rotate, Rotating
+from .specialized import Broadcast
 from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 
@@ -13,4 +16,6 @@ __all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Rotating", "Create",
            "GrowFromPoint", "GrowFromCenter", "GrowFromEdge", "GrowArrow", "SpinInFromNothing",
            "FadeToColor", "ScaleInPlace", "ShrinkToCenter", "CyclicReplace", "Swap", "Add",
            "Uncreate", "DrawBorderThenFill", "Write", "Unwrite", "SpiralIn", "ShowIncreasingSubsets",
-           "ShowSubmobjectsOneByOne"]
+           "ShowSubmobjectsOneByOne",
+           "FocusOn", "Indicate", "Flash", "ShowPassingFlash", "ShowPassingFlashWithThinningStrokeWidth", "Wiggle",
+           "Circumscribe", "Blink", "Broadcast"]
