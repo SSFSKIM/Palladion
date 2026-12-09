@@ -182,6 +182,11 @@ class Mobject(Placement, StyleMixin):
             link(self, members, old)
             raise
 
+    def _taken_with(self) -> list:
+        """Handles that exist beside the members and are taken with this one when the
+        timeline takes it (a lazy equation's parts and glyphs); none by default."""
+        return []
+
     def _members_changed(self) -> None:
         """What follows a change of the members: the owners at or above this handle settle
         (`membership.follow`), so a member's node is under its owner at once."""
@@ -419,8 +424,18 @@ def take(handles, item) -> None:
         seen.add(id(h))
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
+        stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
+
+
+def take_with(owner, *handles) -> None:
+    """`handles` (made or declared under `owner` after it may have been taken: an
+    equation's glyphs, a selection) are taken by whatever took `owner`, with their
+    families; nothing when `owner` is not taken, and a handle already taken keeps its mark."""
+    item = owner.__dict__.get("_taken_by")
+    if item is not None:
+        take(handles, item)
 
 
 def _guard_edit(handle) -> None:
@@ -510,4 +525,4 @@ def family_nodes(mobjects, what: str) -> list[Node]:
     return kept[::-1]
 
 
-__all__ = ["Mobject", "family_nodes", "take", "settling"]
+__all__ = ["Mobject", "family_nodes", "take", "take_with", "settling"]
