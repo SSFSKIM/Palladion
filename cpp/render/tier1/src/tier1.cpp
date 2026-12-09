@@ -1185,6 +1185,8 @@ Usage Tier1Pass::check(uint32_t s) {
   Usage u;
   if (S.rb.words.empty()) return u;
   const uint32_t* w = static_cast<const uint32_t*>(I.dev.mapRead(S.readback));
+  // Null when the frame's submission failed (rhi.h: mapRead refuses its bytes): a device failure, not a refusal.
+  if (!w) throw std::runtime_error("Tier1Pass::check: the slot's pool counters cannot be read (the device refused the readback)");
   bool nodes_over = false;
   for (size_t i = 0; i < S.rb.words.size(); ++i) {
     if (S.rb.words[i] == Impl::Readback::Nodes) {

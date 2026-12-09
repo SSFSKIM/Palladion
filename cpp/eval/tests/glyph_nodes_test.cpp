@@ -253,7 +253,8 @@ TEST(GlyphNodes, AnEditToOneEquationMovesNoOtherNodeId) {
     const auto e1 = equation(s, "?", first, true, "first", {-2, 1});
     const auto e2 = equation(s, kTex, a, true, "second", {-2, -1});
     ir::Diagnostics d;
-    auto pb = ir::PackageBuild::from_wire(s.wire(), d);
+    const auto wire = s.wire();  // the build reads its resources in place (build.h)
+    auto pb = ir::PackageBuild::from_wire(wire, d);
     EXPECT_TRUE(pb);
     const auto children = glyph_children(*pb);
     EXPECT_TRUE(typeset_stage(*pb, e1, first, children[e1], d) && typeset_stage(*pb, e2, a, children[e2], d))
