@@ -1899,8 +1899,9 @@ TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {
 TEST(CurveClip, AReusedSamplingIsCutAfreshUnderEachView) {
   // Curve reuse's slot (scene_impl.h LastSampling) holds the raw sampling; the cut is the
   // snapshot's alone. 1/x scaled by a still tracker's value (so the curve takes the slot)
-  // under a parent that moves by 3000 units: at two frames the scene holds the one
-  // sampling (the same path, sampled once), whole, while what is drawn of it differs.
+  // under a parent that moves by 3000 units, snapshotted at frames 1 and 8 on one
+  // evaluator: the drawn points differ and both lie in the box, and afterwards the slot
+  // still holds the one sampling it took first (sampled once), whole.
   Package s;
   const auto iv = s.frames(10, "move");
   s.t().root = s.seq({iv});
@@ -1911,20 +1912,45 @@ TEST(CurveClip, AReusedSamplingIsCutAfreshUnderEachView) {
   const E t = s.b.param(0);
   const auto plot = s.curve(group, t, (1.0 / t) * read(s, r, S::ReadChannel::Property, 0, false, P::Value), -3, 3);
   s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
   auto b = build(s);
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  ASSERT_TRUE(impl_of(*e).nodes[plot].last) << "the curve takes curve reuse's slot";
-  const EvaluatedScene at1 = e->evaluate(e->grid().frame_start(1)), at8 = e->evaluate(e->grid().frame_start(8));
-  const auto& slot = impl_of(*e).nodes[plot].last->sampling.path;
-  EXPECT_EQ(at1.nodes[plot].geometry.path.get(), slot.get());
-  EXPECT_EQ(at8.nodes[plot].geometry.path.get(), slot.get());
-  EXPECT_GT(world_reach(*slot, at8.nodes[plot].world)[1], 1e6);  // the slot's path is whole
-  const auto c1 = drawn(*e, at1, plot), c8 = drawn(*e, at8, plot);
-  EXPECT_NE(c1.get(), slot.get());
-  EXPECT_NE(c1->points, c8->points);
-  EXPECT_LE(world_reach(*c8, at8.nodes[plot].world)[1], 1024);
+  const NodePrep& prep = impl_of(*e).nodes[plot];
+  ASSERT_TRUE(prep.last) << "the curve takes curve reuse's slot";
+  // The drawn points of a frame's one stroke, through the draw's transform into the frame.
+  auto drawn_at = [&](std::int64_t frame) {
+    const auto bytes = snapshot_of(*e, frame);
+    const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+    EXPECT_EQ(draws.size(), 1u) << frame;
+    std::vector<std::array<double, 2>> out;
+    if (draws.size() != 1) return out;
+    const auto* g = draws.Get(0)->geometry_as_InlinePath();
+    EXPECT_TRUE(g) << frame;
+    if (!g) return out;
+    const auto& m = *draws.Get(0)->transform()->m();
+    for (const auto* q : *g->points())
+      out.push_back({double(m[0]) * q->x() + double(m[2]) * q->y() + m[4],
+                     double(m[1]) * q->x() + double(m[3]) * q->y() + m[5]});
+    return out;
+  };
+  const auto at1 = drawn_at(1);
+  const EvaluatedPath* first = prep.last->sampling.path.get();
+  ASSERT_NE(first, nullptr);
+  const auto at8 = drawn_at(8);
+  ASSERT_FALSE(at1.empty());
+  ASSERT_FALSE(at8.empty());
+  EXPECT_NE(at1, at8);
+  for (const auto& pts : {at1, at8})
+    for (const auto& q : pts) {
+      EXPECT_LE(std::abs(q[0]), 128 * (8.0 * 16 / 9) * (1 + 0x1p-10));
+      EXPECT_LE(std::abs(q[1]), 1024 * (1 + 0x1p-10));
+    }
+  EXPECT_EQ(prep.last->sampling.path.get(), first);  // sampled once, kept
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(8));
+  EXPECT_EQ(sc.nodes[plot].geometry.path.get(), first);
+  EXPECT_GT(world_reach(*first, sc.nodes[plot].world)[1], 1e6);  // whole, never cut
 }
 
 TEST(CurveClip, AStaticPlotIsCutOnceAFrame) {
