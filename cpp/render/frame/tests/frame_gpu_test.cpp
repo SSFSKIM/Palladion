@@ -939,12 +939,14 @@ TEST_P(FrameGpuTest, ANodeCounterPastTwoToThe32IssuesNoNodeTwiceAndReportsTheOve
   lim.test_counter_seed = 0u - kMargin;
   const t1::Usage seeded = first_recording(lim);
   EXPECT_TRUE(seeded.overflow) << "the recording that ran out of nodes did not say so";
-  // A counter that wrapped issued nodes and refused fewer than the demand. That is the allocator keeping
-  // its increment, or more allocations in flight at once than the seed's headroom (the precondition).
+  // Nodes issued and fewer refusals than the demand are what a counter that wrapped past 2^32 leaves:
+  // the allocator keeping its increment, or more allocations in flight at once than the seed's headroom
+  // (the precondition). They are evidence of a wrap, not proof of one.
   const std::string wrapped = seeded.issued != 0 && seeded.refused < demand
-      ? "; the counter wrapped past 2^32. Either an allocation kept its increment, or this device holds "
-        "more than " + std::to_string(kMargin) + " allocations in flight at once, the seed's headroom (the "
-        "test's precondition, not the allocator's): raise kMargin before reading this as a defect"
+      ? "; this is consistent with the counter wrapping past 2^32. Either an allocation kept its increment, "
+        "or this device holds more than " + std::to_string(kMargin) + " allocations in flight at once, the "
+        "seed's headroom (the test's precondition, not the allocator's). kMargin has to stay below a "
+        "counter's demand, so a device that needs more headroom needs a larger frame here"
       : "";
   EXPECT_EQ(seeded.issued, 0u) << "a counter past its capacity issued nodes (it moved from where it started)" << wrapped;
   EXPECT_EQ(seeded.refused, demand) << "the refusals are not the frame's demand" << wrapped;
