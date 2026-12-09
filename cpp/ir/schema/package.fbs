@@ -189,11 +189,19 @@ enum TrimMode : ubyte {
 /// fraction of a period (Manim's dash_offset). With `pattern` set, on and off
 /// lengths in turn, in local units of arc length, repeated along the path; DashOffset
 /// shifts it by that length.
+/// With `pattern` empty and `dash_length` > 0, `count` is not read: at each instant
+/// the count is max(2, ceil((L / dash_length) * ratio)), in binary64 in that order, L
+/// the distance between the first and last points of the path the dashes are laid
+/// on, at that instant (before the trim cuts them). This is Manim's DashedLine, which
+/// recounts from its get_length (the chord, for an arced line too). A count above
+/// 2^20 draws no dash. 0 keeps `count`. Refused with a nonempty `pattern`, and when
+/// negative or not finite.
 table Dash {
   count:uint (id: 0);
   ratio:double = 0.5 (id: 1);
   equal_lengths:bool = true (id: 2);
   pattern:[double] (id: 3);
+  dash_length:double = 0 (id: 4);
 }
 
 /// A 2D path. The order on a path (C3 AD8): the source's points, then warps (Warp

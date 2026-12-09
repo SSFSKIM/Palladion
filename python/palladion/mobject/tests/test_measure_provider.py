@@ -97,6 +97,7 @@ def test_every_refused_measurement_names_the_nodes_line_and_source() -> None:
     assert isinstance(broken.value.__cause__, ValueError)
     for e in (unset.value, broken.value):
         assert f"test_measure_provider.py:{line}" in str(e) and "'x^2'" in str(e)
+        assert e.site == eq.node.site  # a runner reports the node's file and line from it
 
 
 def test_the_site_is_not_part_of_the_request() -> None:
@@ -123,7 +124,6 @@ def test_the_import_time_factory_is_there_for_a_test_that_asks(import_time_facto
     assert import_time_factory is None or callable(import_time_factory)
 
 
-@pytest.mark.xfail(strict=True, reason="needs the runner's registration line in palladion/__init__.py (K9)")
 def test_importing_palladion_registers_a_default_factory(import_time_factory) -> None:
     import palladion  # noqa: F401  registers nothing by hand
 

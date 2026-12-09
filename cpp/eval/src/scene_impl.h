@@ -179,6 +179,28 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
+  // One that varies by what it reads alone (no Time leaf of its own; time through a
+  // read arrives as the read's value) keeps its latest sampling with the values it
+  // was sampled from: the values of `curve_reads` (the Read leaves its expressions
+  // reach, those that make it vary), every runtime input and the tolerance exponent.
+  // Those are all sample_curve reads: the world transform reaches it only through
+  // the tolerance exponent (anything else of the world that sampling comes to read
+  // goes in the key, or the curve takes no slot). An instant whose values are the
+  // same bits takes it again; any other samples and replaces it. The slot holds the
+  // sampling only: what run_geometry does with it after (a clip to the view through
+  // the world transform, morph, warp, trim, dash, bounds) runs at every use. A node
+  // keeps one entry. The lock covers the lookup and the store, never the sampling, so
+  // instants on several threads sample in parallel; with different values they may
+  // replace each other's entry (time only: each gets its own values' sampling).
+  // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
+  std::vector<std::uint32_t> curve_reads;
+  struct LastSampling {
+    std::mutex mutex;
+    int exponent = 0;
+    std::vector<double> values;  // curve_reads' values, then the runtime inputs
+    Sampling sampling;           // no path until the first
+  };
+  std::shared_ptr<LastSampling> last;
   // An ExprPath (expr_path.h): realized into `geometry` once when `per_instant` is
   // not set, else at each instant in run_geometry.
   ExprPathPrep expr_path;
@@ -411,6 +433,12 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
 /// compared by canonical encoding, as before it. The same bytes and diagnostics
 /// either way; for tests (static_path_test.cpp), which compare the two.
 void set_static_path(bool on);
+
+/// Whether a ParametricCurve that varies by its reads alone takes its last sampling
+/// again when the values it was sampled from are the same bits (NodePrep::LastSampling,
+/// on by default), or samples at every instant, as before it. The same bytes either
+/// way; for tests (curve_reuse_test.cpp's cost row), which time the two.
+void set_curve_reuse(bool on);
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
