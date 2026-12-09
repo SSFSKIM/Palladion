@@ -1690,3 +1690,29 @@ def test_a_surfaces_fade_from_a_clear_fill_blends_from_its_stroke_as_the_static_
     s = ParametricSurface(lambda u, v: (u, v, 0))
     got = {c.prop: c.tween[1] for c in chain(s.animate).changes()}
     assert np.allclose(got["base_color"], static.node.base_color)
+
+
+@pytest.mark.parametrize("base_opacity", [0.0, 0.6])
+def test_a_surfaces_fade_chooses_by_its_fill_opacity_at_the_start_when_the_chain_sets_none(base_opacity) -> None:
+    from palladion.three_d import ParametricSurface
+
+    def chain(m):
+        return m.set_fill(color=BLUE).fade_to(RED, 0.5)
+
+    def made():
+        return ParametricSurface(lambda u, v: (u, v, 0)).set_fill(opacity=base_opacity).set_stroke(WHITE, width=0)
+
+    static = chain(made())  # a clear fill blends from the stroke's colour (white), as Manim's get_color reads
+    s = made()
+    got = {c.prop: c.tween[1] for c in chain(s.animate).changes()}
+    assert np.allclose(got["base_color"], static.node.base_color)
+
+
+def test_a_surfaces_fade_refuses_a_fill_opacity_that_varies() -> None:
+    from palladion import expr as X
+    from palladion.three_d import ParametricSurface
+
+    s = ParametricSurface(lambda u, v: (u, v, 0))
+    s.node.opacity = X.time() * 0.5
+    with pytest.raises(NotImplementedError, match="opacity"):
+        s.animate.set_fill(color=BLUE).fade_to(RED, 0.5)
