@@ -18,7 +18,7 @@ import inspect
 import math
 import operator
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -370,6 +370,47 @@ class Node:
             return v
         return v[0] if p.components == 1 else Components(v)
 
+    # -- what was authored, as stored (for the SDK: C3 reads the core through these) ----
+    def stored(self, prop: str):
+        """The object the node stores for `prop`, beneath any clips, or None when the node
+        does not state it: the same object until the next write, which replaces it, so a
+        later write of equal numbers is told apart from it by identity. `base` gives the
+        value as a new object, and the unset value where this gives None."""
+        p = self._prop(prop)
+        return self._props.get(p.pid)
+
+    def stated_properties(self) -> dict[str, object]:
+        """The properties the node states (authored on it), by name, each as `stored` gives it: a new
+        dict, which `replace_stated_properties` takes back. Unset properties are absent."""
+        names = self._prop_names()
+        return {names[pid]: v for pid, v in self._props.items()}
+
+    def replace_stated_properties(self, values: Mapping[str, object]) -> None:
+        """Makes `values` (as `stated_properties` gave them, of this node or of another node
+        with the same properties) exactly the node's authored properties: a property not
+        named becomes unset, and each object is stored as given, so its identity is kept.
+        Every name is checked before anything changes."""
+        props = {self._prop(name).pid: v for name, v in values.items()}
+        self._props.clear()
+        self._props.update(props)
+
+    def clips(self, prop: str | None = None) -> tuple[Clip, ...]:
+        """The clips written on the node, in the order they were written; with `prop`,
+        those of that property only. A tuple: writing a clip is `tween`'s and the others'."""
+        if prop is None:
+            return tuple(self._clips)
+        p = self._prop(prop)
+        return tuple(c for c in self._clips if c.prop is p)
+
+    @classmethod
+    def _prop_names(cls) -> dict[int, str]:
+        names: dict[int, str] = {}
+        for klass in reversed(cls.__mro__):
+            for name, v in vars(klass).items():
+                if isinstance(v, Prop):
+                    names[v.pid] = name
+        return names
+
     # -- reads (C3 AD6) ----------------------------------------------------------
     def read(self, prop: str, component: int = 0, *, captured: bool = False) -> Expr:
         """Component `component` of `prop` as the engine evaluates it, every track
@@ -459,12 +500,16 @@ TRIM_MODES = {"proportion": fb.TrimMode.Proportion, "arc_length": fb.TrimMode.Ar
 class Dash:
     """A dash pattern (package.fbs Dash): with `pattern` empty, Manim's
     DashedVMobject (`count` dashes, `ratio` of each period dashed, equal arc lengths
-    when `equal_lengths`); else on and off lengths in turn, in local units."""
+    when `equal_lengths`); else on and off lengths in turn, in local units. With
+    `pattern` empty and `dash_length` > 0, Manim's DashedLine: the count is taken
+    again at each instant from the distance between the path's first and last points,
+    max(2, ceil(distance / dash_length * ratio)), and `count` is not read."""
 
     count: int = 15
     ratio: float = 0.5
     equal_lengths: bool = True
     pattern: tuple[float, ...] = ()
+    dash_length: float = 0.0
 
     def __post_init__(self):
         # Held as a tuple, so a Dash is immutable whatever sequence was given and a

@@ -12,6 +12,7 @@
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -85,8 +86,22 @@ std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std
 /// package states and the digest that is its id (C6-D8: the daemon checks existence and
 /// digest when it closes the package). A blob that is absent is LOCK_BLOB_MISSING; one of
 /// another size, another digest or unreadable is LOCK_BLOB_MISMATCH, C6's codes, each naming
-/// the blob, its role and the store.
+/// the blob, its role and the store. A file whose digest this process remembers (C6-D8: by
+/// device, inode, size, modification and change time, for a file both of whose times were a
+/// second older than its hash and whose change time is not a whole second, as on a file system
+/// that records only seconds) is compared by that digest and not read.
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& diagnostics);
+
+/// The blob files this process has read and hashed in the blob stage (a measure of its work,
+/// for its tests: a file whose digest is remembered does not move it).
+std::uint64_t blob_hashes();
+
+namespace detail {
+/// Moves the clock the blob stage's memo compares a file's times with (0 outside tests), so a
+/// test makes a file it just wrote old enough to be remembered without a sleep. Empties the
+/// memo: a digest admitted under one clock is not trusted under another.
+void set_blob_clock_offset(std::chrono::nanoseconds offset);
+}  // namespace detail
 
 struct BuildOptions {
   unsigned threads = 0;

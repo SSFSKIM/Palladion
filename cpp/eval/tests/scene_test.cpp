@@ -875,6 +875,118 @@ TEST(SceneEvaluation, WhatASnapshotDrawsIsWhatItsTestsSay) {
   EXPECT_EQ(draws->Get(0)->entity(), a + 1);
 }
 
+// ------------------------------------------------------------------ stroke scale
+
+TEST(SceneEvaluation, StrokeScaleMultipliesDownTheTreeAndScalesTheStroke) {
+  // Three scales whose product depends on its order: the inherited scale is the
+  // product root-down, ((a * b) * c), as opacity's is, and the stroke the snapshot
+  // writes is the width times it, rounded once.
+  constexpr double a = 0.1, b = 0.3, c = 0.7, width = 0.5;
+  ASSERT_NE(std::bit_cast<std::uint64_t>((a * b) * c), std::bit_cast<std::uint64_t>(a * (b * c)));
+  Package s;
+  const auto outer = s.group();
+  s.base(outer, P::StrokeScale, constant({a}));
+  const auto inner = s.group(outer);
+  s.base(inner, P::StrokeScale, constant({b}));
+  const auto shape = s.path(inner, unit_square());
+  s.base(shape, P::StrokeScale, constant({c}));
+  s.base(shape, P::StrokeWidth, constant({width}));
+  const auto beside = s.path(outer, unit_square());  // under `outer` alone
+  s.base(beside, P::StrokeWidth, constant({width}));
+  const auto plain = s.path(0, unit_square());  // under none
+  s.base(plain, P::StrokeWidth, constant({width}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const double product = (a * b) * c;
+  EXPECT_EQ(std::bit_cast<std::uint64_t>(sc.nodes[shape].stroke_scale), std::bit_cast<std::uint64_t>(product));
+  EXPECT_EQ(sc.nodes[beside].stroke_scale, a);
+  EXPECT_EQ(sc.nodes[plain].stroke_scale, 1.0);
+  EXPECT_EQ(prop(sc, shape, P::StrokeWidth), width);  // the property is the authored width
+  EXPECT_EQ(std::bit_cast<std::uint64_t>(stroke_width(sc.nodes[shape])), std::bit_cast<std::uint64_t>(width * product));
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_EQ(count(draws), 3u);
+  std::map<std::uint32_t, float> widths;
+  for (const S::Draw2D* d : *draws) widths[d->entity() - 1] = d->stroke()->width();
+  EXPECT_EQ(std::bit_cast<std::uint32_t>(widths[shape]), std::bit_cast<std::uint32_t>(float(width * product)));
+  EXPECT_EQ(widths[beside], float(width * a));
+  EXPECT_EQ(widths[plain], float(width));
+}
+
+TEST(SceneEvaluation, StrokeScaleScalesAStrokeOnAnInWorldCard) {
+  // The card's content takes the scale of every ancestor, the card's own and those above it.
+  Package s;
+  s.camera();
+  const auto zoom = s.group();
+  s.base(zoom, P::StrokeScale, constant({3}));
+  const auto card = s.group(zoom, S::Embedding::PlanarInWorld);
+  s.base(card, P::StrokeScale, constant({0.5}));
+  const auto label = s.path(card, unit_square());
+  s.base(label, P::StrokeWidth, constant({0.1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  ASSERT_EQ(count(root(bytes).tier1()->cards()), 1u);
+  const auto* draws = root(bytes).tier1()->cards()->Get(0)->draws();
+  ASSERT_EQ(count(draws), 1u);
+  EXPECT_EQ(draws->Get(0)->stroke()->width(), float(0.1 * (3 * 0.5)));
+}
+
+TEST(SceneEvaluation, AStrokeScaleOfZeroOrNaNDrawsNoStroke) {
+  // The stroke shows as its scaled width does (stroke_shows): a scale of 0, or NaN,
+  // leaves the fill alone; a scale that keeps the width above f32's least shows it.
+  for (double scale : {0.0, std::numeric_limits<double>::quiet_NaN(), -1.0, 1e-30}) {
+    Package s;
+    const auto zoom = s.group();
+    s.base(zoom, P::StrokeScale, constant({scale}));
+    const auto shape = s.path(zoom, unit_square());
+    s.base(shape, P::FillOpacity, constant({1}));
+    s.base(shape, P::StrokeWidth, constant({0.1}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const auto bytes = snapshot_of(*e, 0);
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    const bool shows = scale > 0;
+    ASSERT_EQ(count(draws), shows ? 2u : 1u) << scale;
+    EXPECT_EQ(draws->Get(0)->stroke(), nullptr) << scale;  // the fill
+    if (shows) EXPECT_EQ(draws->Get(1)->stroke()->width(), float(0.1 * scale));
+  }
+}
+
+TEST(SceneEvaluation, AStrokeScaleOfOneChangesNoByte) {
+  // A package stating every scale 1 gives the snapshot and the keys of one that states none.
+  auto make = [](bool stated) {
+    Package s;
+    const auto all = s.frames(10);
+    s.t().root = all;
+    const auto g = s.group();
+    const auto shape = s.path(g, unit_square());
+    s.base(shape, P::StrokeWidth, constant({0.1}));
+    s.tween(shape, P::Opacity, all, constant({1}), constant({0.5}));
+    if (stated) {
+      s.base(g, P::StrokeScale, constant({1}));
+      s.base(shape, P::StrokeScale, constant({1}));
+    }
+    return build(s);
+  };
+  const auto a = make(false), b = make(true);
+  ASSERT_TRUE(a && b);
+  auto ea = evaluator(*a), eb = evaluator(*b);
+  ASSERT_TRUE(ea && eb);
+  for (std::int64_t f : {0, 3, 9})
+    for (std::uint32_t steps : {1u, 4u}) {
+      EXPECT_EQ(snapshot_of(*ea, f, steps), snapshot_of(*eb, f, steps)) << f << " " << steps;
+      EXPECT_EQ(key_of(*ea, f, steps), key_of(*eb, f, steps)) << f << " " << steps;
+    }
+}
+
 TEST(SceneEvaluation, RotationTweensFollowTheShortestArcAtUnitLength) {
   // a: identity -> a half turn about Z, linear. b: a quarter turn about X from the
   // negated identity (the same rotation), so the shortest arc is the quarter turn.

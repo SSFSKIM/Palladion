@@ -1,0 +1,63 @@
+{
+  "approval": {"at": "2026-12-09T15:17:42Z", "blob": "sha256:26e413dc96c8f2aecabb7209003b06669240b335782f5665a872bf0c7ca4d0b7", "by": "policy:speech-auto"},
+  "blob": "sha256:26e413dc96c8f2aecabb7209003b06669240b335782f5665a872bf0c7ca4d0b7",
+  "go_ahead": null,
+  "kind": "speech",
+  "media": {"channels": 1, "codec": "pcm_s16le", "container": "wav", "duration_flicks": 7766010000, "sample_rate": 24000, "samples": 264150},
+  "provenance": {
+    "account": "elevenlabs:studio",
+    "attempt": 1,
+    "client_request_id": "pldn-d6d410cf09aa90bb12829d1f37fd5eb5",
+    "cost": {"amount": "62", "unit": "credits"},
+    "delivered_at": "2026-12-09T15:17:40Z",
+    "generated_rendition": {"output_format": "pcm_24000"},
+    "generated_request_hash": "sha256:6ee730b91384771e577d7f468e315f36f7d72ad861eae288e00f5abedf8f7837",
+    "provider": "elevenlabs",
+    "provider_ids": {"history-item-id": "0mYUvMzS74CJsBY9xmNp", "request-id": "qJbWgzMA3YWjw0m3pvFA"}
+  },
+  "rendition": {"output_format": "pcm_24000"},
+  "request": {
+    "conditioning": [],
+    "kind": "speech",
+    "spec": {"model": "eleven_multilingual_v2", "provider": "elevenlabs", "seed": 7, "text": "Take a circle of radius r. Unroll its thin rings into a triangle, whose base is the circumference and whose height is the radius. Its area is pi r squared.", "voice": "JBFqnCBsd6RMkjVDRZzb"}
+  },
+  "request_hash": "sha256:6ee730b91384771e577d7f468e315f36f7d72ad861eae288e00f5abedf8f7837",
+  "size": 528344,
+  "speech": {
+    "alignment_blob": "sha256:0816690a30b322fbad3918e6a796c01c6d143f517cee4d11def82eacaaf08665",
+    "timestamps": {"aligner": null, "lexicon": null, "source": "provider", "trust": "cue"},
+    "words": [
+      {"c0": 0, "c1": 4, "t0": 0, "t1": 196862400, "w": "Take"},
+      {"c0": 5, "c1": 6, "t0": 213091200, "t1": 229320000, "w": "a"},
+      {"c0": 7, "c1": 13, "t0": 270244800, "t1": 532728000, "w": "circle"},
+      {"c0": 14, "c1": 16, "t0": 565185600, "t1": 598348800, "w": "of"},
+      {"c0": 17, "c1": 23, "t0": 647035200, "t1": 925747200, "w": "radius"},
+      {"c0": 24, "c1": 26, "t0": 975139200, "t1": 1204459200, "w": "r."},
+      {"c0": 27, "c1": 33, "t0": 1646870400, "t1": 1990497600, "w": "Unroll"},
+      {"c0": 34, "c1": 37, "t0": 2039889600, "t1": 2130206400, "w": "its"},
+      {"c0": 38, "c1": 42, "t0": 2154196800, "t1": 2285438400, "w": "thin"},
+      {"c0": 43, "c1": 48, "t0": 2351059200, "t1": 2588846400, "w": "rings"},
+      {"c0": 49, "c1": 53, "t0": 2621304000, "t1": 2744078400, "w": "into"},
+      {"c0": 54, "c1": 55, "t0": 2793470400, "t1": 2809699200, "w": "a"},
+      {"c0": 56, "c1": 65, "t0": 2842862400, "t1": 3293035200, "w": "triangle,"},
+      {"c0": 66, "c1": 71, "t0": 3465201600, "t1": 3645129600, "w": "whose"},
+      {"c0": 72, "c1": 76, "t0": 3669825600, "t1": 3866688000, "w": "base"},
+      {"c0": 77, "c1": 79, "t0": 3891384000, "t1": 3948537600, "w": "is"},
+      {"c0": 80, "c1": 83, "t0": 3980995200, "t1": 4030387200, "w": "the"},
+      {"c0": 84, "c1": 97, "t0": 4063550400, "t1": 4620268800, "w": "circumference"},
+      {"c0": 98, "c1": 101, "t0": 4669660800, "t1": 4776206400, "w": "and"},
+      {"c0": 102, "c1": 107, "t0": 4808664000, "t1": 4939905600, "w": "whose"},
+      {"c0": 108, "c1": 114, "t0": 4972363200, "t1": 5169225600, "w": "height"},
+      {"c0": 115, "c1": 117, "t0": 5210150400, "t1": 5275771200, "w": "is"},
+      {"c0": 118, "c1": 121, "t0": 5308228800, "t1": 5357620800, "w": "the"},
+      {"c0": 122, "c1": 129, "t0": 5390078400, "t1": 5734411200, "w": "radius."},
+      {"c0": 130, "c1": 133, "t0": 6111201600, "t1": 6258672000, "w": "Its"},
+      {"c0": 134, "c1": 138, "t0": 6299596800, "t1": 6578308800, "w": "area"},
+      {"c0": 139, "c1": 141, "t0": 6626995200, "t1": 6692616000, "w": "is"},
+      {"c0": 142, "c1": 144, "t0": 6742008000, "t1": 6955099200, "w": "pi"},
+      {"c0": 145, "c1": 146, "t0": 7036948800, "t1": 7184419200, "w": "r"},
+      {"c0": 147, "c1": 155, "t0": 7233811200, "t1": 7602134400, "w": "squared."}
+    ]
+  },
+  "tier": "final"
+}

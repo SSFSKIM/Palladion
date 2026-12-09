@@ -7,15 +7,15 @@ use ttf_parser::math::{GlyphAssembly, GlyphConstruction, GlyphPart};
 use typst_library::World;
 use typst_library::diag::warning;
 use typst_library::engine::Engine;
-use typst_library::foundations::StyleChain;
+use typst_library::foundations::{Label, StyleChain};
 use typst_library::layout::{
-    Abs, Axes, Axis, Corner, Em, Frame, FrameItem, Point, Size, VAlignment,
+    Abs, Axes, Axis, Corner, Em, Frame, FrameItem, GroupItem, Point, Size, VAlignment,
 };
 use typst_library::math::ir::{MathProperties, Stretch};
 use typst_library::math::{EquationElem, MathSize};
 use typst_library::text::{FontInstance, Glyph, TextElem, TextItem, features};
 use typst_syntax::Span;
-use typst_utils::{Get, default_math_class};
+use typst_utils::{Get, PicoStr, default_math_class};
 use unicode_math_class::MathClass;
 
 use crate::math::shaping;
@@ -36,6 +36,8 @@ pub struct GlyphFragment {
     pub(super) math_size: MathSize,
     pub class: MathClass,
     pub(super) extended_shape: bool,
+    /// Palladion: built from a glyph assembly's parts.
+    assembled: bool,
     // External frame stuff.
     modifiers: FrameModifiers,
     shift: Abs,
@@ -221,6 +223,7 @@ impl GlyphFragment {
             class,
             // Math in need of updating.
             extended_shape: false,
+            assembled: false,
             italics_correction: Abs::zero(),
             accent_attach: (Abs::zero(), Abs::zero()),
             size: Size::zero(),
@@ -293,10 +296,18 @@ impl GlyphFragment {
     pub(super) fn into_frame(self) -> Frame {
         let mut frame = Frame::soft(self.size);
         frame.set_baseline(self.baseline());
-        frame.push(
-            Point::with_y(self.ascent() + self.shift + self.align),
-            FrameItem::Text(self.item),
-        );
+        let pos = Point::with_y(self.ascent() + self.shift + self.align);
+        if self.assembled {
+            // Palladion: an assembly's parts go in a group labelled `ASSEMBLY_LABEL`, so that
+            // the typesetting library draws them as one mark.
+            let mut parts = Frame::soft(self.size);
+            parts.push(Point::zero(), FrameItem::Text(self.item));
+            let mut group = GroupItem::new(parts);
+            group.label = Label::new(PicoStr::intern(crate::ASSEMBLY_LABEL));
+            frame.push(pos, FrameItem::Group(group));
+        } else {
+            frame.push(pos, FrameItem::Text(self.item));
+        }
         frame.modify(&self.modifiers);
         frame
     }
@@ -698,7 +709,9 @@ fn assemble(
             full += ratio * growable;
         }
 
-        if target <= full || repeat >= MAX_REPEATS {
+        // Palladion: a ratio under 1 has reached the target; `full` can land an ulp short
+        // of it, and Typst then added extenders until rounding went its way.
+        if target <= full || ratio < 1.0 || repeat >= MAX_REPEATS {
             break;
         }
 
@@ -782,6 +795,7 @@ fn assemble(
         base.accent_attach = (full / 2.0, full / 2.0);
     }
     base.extended_shape = true;
+    base.assembled = true;
 }
 
 /// Return an iterator over the assembly's parts with extenders repeated the

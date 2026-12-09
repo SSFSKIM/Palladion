@@ -49,6 +49,15 @@ def _isolated_home(tmp_path, monkeypatch):
     return home
 
 
+@pytest.fixture(autouse=True)
+def _project_file(request, tmp_path):
+    """Every test's tmp directory is one project, ``demo`` (helpers.PROJECT): the materializer
+    refuses a lock directory no ``palladion.json`` scopes (C6-D6). A test that places its own
+    project files, or needs none, is marked ``own_project``."""
+    if request.node.get_closest_marker("own_project") is None:
+        (tmp_path / "palladion.json").write_text('{"format": "palladion.project/1", "project": "demo"}\n')
+
+
 EXECUTION_DOCUMENT = PACKAGE.parents[1] / "docs/doperpowers/plans/2026-12-05-p1-c6-materializer.md"
 
 

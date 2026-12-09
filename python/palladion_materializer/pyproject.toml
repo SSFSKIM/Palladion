@@ -37,5 +37,7 @@ testpaths = ["tests"]
 addopts = ["-m", "not real", "--strict-markers"]
 markers = [
     "real: makes real provider or cloud calls that may spend; opt in with -m real",
+    "engine: runs scene scripts through the built engine (the release build); skips without it",
+    "own_project: the test places its own palladion.json files (conftest writes none in tmp_path)",
 ]
 filterwarnings = ["error"]
