@@ -417,6 +417,7 @@ class Circumscribe(ManimGroup, Succession):
         return new
 
     def _set_up(self) -> tuple:
+        super()._set_up()  # `introducer` (`ManimGroup`)
         v = at_start(self.subject)
         return v.width, v.height, v.get_center()
 

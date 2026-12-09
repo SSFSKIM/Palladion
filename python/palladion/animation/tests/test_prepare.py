@@ -156,3 +156,15 @@ def test_clips_written_before_the_hand_over_are_an_internal_error() -> None:
 
     with pytest.raises(RuntimeError, match="before the hand-over asked its _prepare"):
         Create(Square()).changes()
+
+
+@pytest.mark.parametrize("cls", [FadeIn, FadeOut])
+def test_a_fade_without_a_lag_fades_the_nodes_the_hand_over_found(cls) -> None:
+    """The faded nodes are found at the hand-over, as the lagged members are: a member
+    added to the collection afterwards is not walked while clips are written."""
+    a, b = Square(), Circle()
+    g = VGroup(a)
+    fade = cls(g)
+    fade._prepare()
+    g.add(b)
+    assert [c.node for c in fade.changes() if c.prop == "opacity"] == [a.node]

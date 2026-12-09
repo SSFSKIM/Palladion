@@ -70,25 +70,21 @@ class _Fade(Recorded):
 
         return [self.target_position] if self.point_target and isinstance(self.target_position, Mobject) else []
 
-    def _set_up(self):
-        """At the hand-over: the chain, and under a lag the drawn members, which fade one
-        after another, so the family is asked for them here (an equation declares its
-        glyphs)."""
+    def _set_up(self) -> list[tuple]:
+        """At the hand-over: the chain, and `(node, index, count)` of each node whose
+        opacity fades: the subjects' nodes together (those no other subject holds: opacity
+        multiplies down the tree), or under a lag each drawn member's in Manim's order
+        (an equation declares its glyphs here)."""
         super()._set_up()
-        return self.mobjects[0].family_members_with_points() if self.lag_ratio else None
-
-    def _faded(self) -> list[tuple]:
-        """`(node, index, count)` of each node whose opacity fades: the subjects' nodes
-        together (those no other subject holds: opacity multiplies down the tree), or
-        under a lag each drawn member's in Manim's order."""
         if not self.lag_ratio:
             return [(n, 0, 1) for n in self.outermost_subjects()]
-        members = self._ready()
+        members = self.mobjects[0].family_members_with_points()
         return [(m.node, i, len(members)) for i, m in enumerate(members)]
 
     def changes(self) -> list[Change]:
+        faded = self._ready()
         out = []
-        for n, i, count in self._faded():
+        for n, i, count in faded:
             if self.fade_in:
                 base = n.base("opacity")
                 tween = (0.0, base, self.rate_func) if count == 1 and not self.reverse_rate_function else None
@@ -99,8 +95,7 @@ class _Fade(Recorded):
                                   (cur[0] * (1.0 - self.alpha(p, i, count)),)))
         out.extend(super().changes())
         if not self.fade_in:  # off screen, as `interpolate(0)` leaves it
-            count = len(self._ready() or ()) if self.lag_ratio else 1
-            whole = all(self.alpha(0.0, i, max(count, 1)) == 0 for i in range(max(count, 1)))
+            whole = all(self.alpha(0.0, i, count) == 0 for _, i, count in faded)
             out = [replace(c, tween=None, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
         return out
 

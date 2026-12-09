@@ -51,7 +51,7 @@ class _Restore(Recorded):
         own_scale(self.mobjects[0], "Broadcast", "sizes each copy to `initial_width`", grows=False)
         super()._set_up()
         v = at_start(self.mobjects[0])
-        return v.get_center(), v.width
+        return v.get_center(), v.width, family_nodes(self.mobjects, "Broadcast")
 
     def changes(self) -> list[Change]:
         """Manim's points at progress a: `(1 - a) S0 + a S1`, `S1` the copy moved to the
@@ -59,7 +59,7 @@ class _Restore(Recorded):
         of the copy's own points `x` (centre `c` at the start) that is `f + m (x - c)`,
         `m = (1 - a) k0 + a`: on a node, `T -> f + m (T - c)` and the scale times m. A copy
         of no width is not resized (Manim's `rescale_to_fit` leaves it): `k0 = 1`."""
-        c, width = self._ready()
+        c, width, nodes = self._ready()
         flat = X.eq(width, 0.0)
         k0 = X.where(flat, 1.0, self.initial_width / X.where(flat, 1.0, width))
         f = self.focal_point
@@ -69,7 +69,7 @@ class _Restore(Recorded):
             return (1 - a) * k0 + a
 
         out = super().changes()
-        for node in family_nodes(self.mobjects, "Broadcast"):
+        for node in nodes:
             out.append(Change(node, "translation", lambda p, cur: tuple(f[i] + m(p) * (cur[i] - c[i]) for i in range(3))))
             out.append(Change(node, "scale", lambda p, cur: tuple(m(p) * x for x in cur)))
         return out
