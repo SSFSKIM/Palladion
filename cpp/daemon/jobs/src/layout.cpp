@@ -193,7 +193,8 @@
 // span carries a node to them (below). An item's box is written at a pose only where it differs
 // from the item's previous one.
 //
-// Declared poses and their spans (C3 Z6; layout_poses.h). A pose (Composition.layout_poses) assigns,
+// Declared poses and their spans (C3 Z6; the rules in layout_poses.h, the plan of states in
+// layout_state.h). A pose (Composition.layout_poses) assigns,
 // at the solved end E of its interval, the members its sets name on its node (the container's own,
 // or one of its children's LayoutItem). The layout at frame f is the package's tables with every
 // pose of end E <= f applied, in the order of E and at one E in the vector's order, its Values still
@@ -356,6 +357,11 @@ std::string signature(const Draft& d, std::size_t begin, std::size_t end, bool o
 
 }  // namespace
 
+// The stage in order: the plan of states from the declared poses (layout_state.h); the items
+// measured; each state's roots placed; the texts a width reaches; the key poses and the lengths
+// swept over them; the texts set alone at their widths; the trees composed, real and
+// counterfactual, and solved in one counted call; the boxes written; the travels and their
+// warnings (layout_state.h); the re-set texts' results.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   const S::ScenePackage& pkg = build.view();
   const std::optional<layout::Index> index = layout::make_index(pkg);
@@ -424,6 +430,7 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   }
   if (!ok) return false;
 
+  // Each state's roots, and the scales from a root down to each nested container.
   if (!layout::place_roots(pkg, *index, declared, scale, said, d, plan)) return false;
   // The wrap warning is for a container nothing can give a main size: one that is not an item in
   // another container's flow, that keeps no box of its own, and states none on its main axis.
