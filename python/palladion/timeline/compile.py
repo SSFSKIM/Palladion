@@ -648,7 +648,11 @@ class Compiler(PresenceMixin):
         prove to end before `item` starts or to start after it ends carries `node`, or a
         node that draws it, among its subjects' families' nodes, or when a transform
         property of `node` or of a node that draws it follows an expression (`always`, a
-        live read); else False. `item`'s own groups and members are not "another"."""
+        live read); else False. `item`'s own groups and members are not "another". For a
+        member of a lagged group the window runs from the group's start, where its captured
+        reads are taken (one clip of the group), to its end: every other member of the group
+        counts, whatever its lag; a `Succession`'s member starts its own clip, after the one
+        before it."""
         chain = []
         n = node
         while n is not None:

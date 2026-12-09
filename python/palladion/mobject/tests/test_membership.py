@@ -622,3 +622,17 @@ def test_the_membership_hook_reads_the_members_it_settles() -> None:
     with pytest.raises(ValueError, match="one member"):
         h.add(a, b)  # the view is made inside the hook
     assert h.submobjects == [] and h._submobjects == []
+
+
+def test_placed_by_layout_names_a_layout_owner_anywhere_up_the_chain() -> None:
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner
+    from palladion.mobject.membership import placed_by_layout
+
+    p, q, r, free = (VMobject().set_points_as_corners([ORIGIN, RIGHT, UP]) for _ in range(4))
+    inner = Owner(CoreGroup(), p)  # a rigid owner inside a layout: its member still follows the slot
+    f = Flex(inner, q)
+    assert placed_by_layout(p) and placed_by_layout(inner) and placed_by_layout(q)
+    assert not placed_by_layout(f) and not placed_by_layout(free)
+    assert not placed_by_layout(Owner(CoreGroup(), r)[0])  # an owner that is not a layout
+    assert placed_by_layout(VGroup(free, q)) and not placed_by_layout(VGroup(free))  # a collection: its members

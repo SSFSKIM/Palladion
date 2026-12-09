@@ -88,6 +88,10 @@ def test_may_change_during_asks_the_tree_whether_another_leaf_may_overlap() -> N
     assert _probe(lambda p, a, b: TL.Parallel(p, Fade(b))) is False  # another node
     assert _probe(lambda p, a, b: TL.Parallel(p, Fade(a).at(5.0))) is True  # the tree does not order them
     assert _probe(lambda p, a, b: TL.LaggedStart(p, Fade(a))) is True
+    # inside a lagged group a captured read is taken at the group's start: a member before
+    # this one in the group may change the node between that start and this member's end
+    assert _probe(lambda p, a, b: TL.LaggedStart(Fade(a), p, lag_ratio=1)) is True
+    assert _probe(lambda p, a, b: TL.Succession(Fade(a), p)) is False  # a Succession's member starts on its own
     assert _probe(lambda p, a, b: TL.Sequential(TL.Wait(1), p)) is False
 
 
