@@ -75,7 +75,7 @@ if [ "$2" != fresh ] && [ -n "$(find "$root/$n" -mmin -@FRESH_MIN@ -print -quit 
   printf 'fresh\t%s\n' "$n"; exit 0
 fi
 all=$(busy)
-case "$all" in *scan-ok*) ;; *) printf 'unscanned\t%s\n' "$n"; exit 0;; esac
+printf '%s\n' "$all" | grep -qx scan-ok || { printf 'unscanned\t%s\n' "$n"; exit 0; }
 b=$(printf '%s\n' "$all" | awk -F'\t' -v n="$n" '$2 == n { print $3; exit }')
 if [ -n "$b" ]; then printf 'busy\t%s\t%s\n' "$n" "$b"; exit 0; fi
 rm -rf -- "$root/$n" && printf 'removed\t%s\n' "$n"

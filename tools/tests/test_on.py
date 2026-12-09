@@ -89,3 +89,4 @@ def test_a_sync_to_a_machine_that_does_not_answer_exits_as_ssh_does(machine, tmp
                        env={**env, "FAKE_MACHINES": str(machines)}, capture_output=True, text=True, timeout=60)
     assert r.returncode == 255, r.stdout + r.stderr
     assert "Connection refused" in r.stderr
+

@@ -480,3 +480,16 @@ def test_a_machine_that_refuses_a_later_login_fails_the_node_by_name(world, tmp_
     n = nodes(s)[("gpu-test", "g")]
     assert n["status"] == "fail" and "main refused the connection" in n["reason"], r.stdout + r.stderr
     assert not s["lost"]
+
+
+
+def test_a_loss_while_fetching_a_passed_jobs_artifacts_exits_as_a_loss(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace(
+        """run = 'echo "$PALLADION_GATE_MACHINE" > "$PALLADION_ARTIFACTS/machine.txt";""",
+        """run = 'touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.fetch-down"; echo x > "$PALLADION_ARTIFACTS/machine.txt";"""))
+    r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", "--machine", "g=main")
+    ns = nodes(s)
+    assert ns[("build", "g")]["status"] == "unfetched", r.stdout + r.stderr
+    assert ns[("gpu-test", "g")]["status"] == "lost" and set(s["lost"]) == {"main"}
+    assert r.returncode == 75

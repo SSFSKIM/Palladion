@@ -1075,6 +1075,8 @@ class Machine:
         startup, killer = threading.Timer(STARTUP_TIMEOUT, unreached), threading.Timer(timeout, kill)
         startup.start()
         tail: list[str] = []
+        setup: list[str] = []  # what came before the node was on the machine: ssh's own words
+        arrived = False
         try:
             for line in iter(proc.stdout.readline, b""):
                 text = line.decode(errors="replace")
@@ -1095,6 +1097,10 @@ class Machine:
                     result = text[len(f"{RESULT}{token}: "):].strip()
                     continue  # not the node's log
                 tail = (tail + [text])[-3:]
+                if text == ARRIVED:
+                    arrived = True
+                elif not arrived:
+                    setup.append(text)
                 log(text)
             rc = proc.wait()
         finally:
@@ -1103,7 +1109,10 @@ class Machine:
         if never_arrived.is_set():
             raise Lost(f"{self.name} did not start the node within {STARTUP_TIMEOUT} s")
         if rc == on.SSH_LOST and result is None:
-            raise self.broke(f"the connection to {self.name} broke off", "".join(tail))
+            if not arrived and (said := refusal("".join(setup))):  # a refusal is only ever ssh's, at the start
+                raise Refused(f"{self.name} refused the connection: {said}")
+            raise Lost(f"the connection to {self.name} broke off (ssh exit 255: "
+                       f"{last_line(''.join(tail), 'no reason given')})")
         if rc == on.SSH_LOST:  # its job had finished: its verdict stands, the machine is gone
             self.mark_lost(f"the connection to {self.name} broke off after {node.job} finished")
             rc = 0 if result == "pass" else 1
@@ -1119,7 +1128,7 @@ class Machine:
                         TRANSFER_TIMEOUT + size / 1e6) if not self.lost else \
                 subprocess.CompletedProcess([], on.SSH_LOST, "", "the machine was lost")
             err = (r.stderr.strip() or f"rsync exit {r.returncode}") if r.returncode else ""
-            if ssh_lost(r):  # the job's verdict stands; nothing more is asked of the machine
+            if ssh_lost(r) and not refusal(r.stderr):  # the job's verdict stands; nothing more is asked of it
                 self.mark_lost(f"fetching {node.job}'s artifacts from {self.name} broke off")
         except OSError as e:
             err = str(e)
@@ -1725,6 +1734,7 @@ def cmd_run(a) -> int:
         """The machine for a group's nodes in this run (once per run, before its first node)."""
         spec = cfg.hosts[roles[0]]
         fallback, prefer = spec["machine"], spec.get("prefer", [])
+        t_pick = time.monotonic()
         rec = {"roles": roles, "machine": fallback, "how": "default", "reason": "", "probe_s": None}
         old = prior_picks.get(key)
         if key in overrides:
@@ -1737,7 +1747,9 @@ def cmd_run(a) -> int:
         else:
             notes = [f"{x} was lost in the run resumed" for x in [fallback, *prefer] if x in prior_lost]
             for name in prefer:
-                if name in prior_lost:
+                if name in prior_lost or machine(name).lost:
+                    if machine(name).lost:
+                        notes.append(f"{name} was lost earlier in this run")
                     continue
                 m = machine(name)
                 t0 = time.monotonic()
@@ -1762,6 +1774,8 @@ def cmd_run(a) -> int:
                     rec["how"] = "fallback"
             rec["reason"] = "; ".join(notes) or rec["reason"] or f"{', '.join(roles)} run on {fallback}"
         print(f"gate: {','.join(roles)} -> {rec['machine']} ({rec['reason']})", flush=True)
+        chosen = machine(rec["machine"])
+        chosen.contact_s = time.monotonic() - t_pick  # the whole pick's wait, its own probe's or others'
         return rec
 
     for n in nodes.values():
@@ -1850,7 +1864,7 @@ def cmd_run(a) -> int:
         print("gate: nothing to run for these jobs on these hosts", flush=True)
     if a.post:
         post_statuses(cfg, nodes, hosts, here, head, lost)
-    if failed or unfetched or (skipped and a.strict):
+    if failed or [n for n in unfetched if n.cause != "lost"] or (skipped and a.strict):
         return 1
     return EXIT_LOST if gone else 0
 

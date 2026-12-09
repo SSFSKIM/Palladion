@@ -164,7 +164,11 @@ def sync(target: str, commit: str | None) -> None:
             f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
             'out=$(procs_under "$root"); if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
             'printf \'%s\\n\' "$out"; exit 3; fi\n'
+            'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
             f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
+        if r.returncode == 4:
+            raise SystemExit(f"tools/on: could not list the processes in ~/{rdir} on {target}, so nothing was synced "
+                             "(a sync could replace files under one); run beside them with --no-sync")
         if r.returncode == 3:
             raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
                              f"{describe_procs(r.stdout.splitlines())}. End them, or run beside them with --no-sync")
