@@ -228,6 +228,10 @@ struct AlgoConstants {
     has_definite_main_size: bool,
     /// Whether the node has a known cross size which is definite
     has_definite_cross_size: bool,
+    /// Palladion: the main size the container's own style states, clamped by its min and max main
+    /// size, which a content-size measurement leaves out of the known dimensions; used only to
+    /// collect a column's lines under a min-content main size (vendor/taffy/PATCHES.md)
+    stated_main_size: Option<f32>,
 
     /// The size of the virtual container containing the flex items.
     container_size: Size<f32>,
@@ -774,6 +778,23 @@ fn compute_constants(
 
     let container_size = Size::zero();
     let inner_container_size = Size::zero();
+    let min_size = style
+        .min_size()
+        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment);
+    let max_size = style
+        .max_size()
+        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment);
+    let stated_main_size = style
+        .size()
+        .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
+        .maybe_apply_aspect_ratio(aspect_ratio)
+        .maybe_add(box_sizing_adjustment)
+        .main(dir)
+        .maybe_clamp(min_size.main(dir), max_size.main(dir));
 
     AlgoConstants {
         dir,
@@ -786,16 +807,8 @@ fn compute_constants(
         is_balance,
         #[cfg(feature = "flexbox_balance")]
         line_count,
-        min_size: style
-            .min_size()
-            .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-            .maybe_apply_aspect_ratio(aspect_ratio)
-            .maybe_add(box_sizing_adjustment),
-        max_size: style
-            .max_size()
-            .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
-            .maybe_apply_aspect_ratio(aspect_ratio)
-            .maybe_add(box_sizing_adjustment),
+        min_size,
+        max_size,
         border,
         gap,
         content_box_inset,
@@ -814,6 +827,7 @@ fn compute_constants(
         known_cross_size_is_definite,
         has_definite_main_size,
         has_definite_cross_size,
+        stated_main_size,
         container_size,
         inner_container_size,
     }
@@ -1296,6 +1310,19 @@ fn determine_flex_base_size(
     }
 }
 
+/// Palladion: where a column with no definite main size collects its lines under a min-content
+/// main size (vendor/taffy/PATCHES.md). A column whose style states its height wraps against that
+/// height, as its layout does, although a content-size measurement leaves the height out of the
+/// known dimensions; `None` otherwise, when the collectors' own rules apply.
+fn stated_column_line_space(constants: &AlgoConstants, available_space: Size<AvailableSpace>) -> Option<AvailableSpace> {
+    let dir = constants.dir;
+    if dir.is_row() || constants.has_definite_main_size || available_space.main(dir) != AvailableSpace::MinContent {
+        return None;
+    }
+    let inset = constants.content_box_inset.main_axis_sum(dir);
+    constants.stated_main_size.map(|size| AvailableSpace::Definite((size - inset).max(0.0)))
+}
+
 /// Collect flex items into flex lines.
 ///
 /// # [9.3. Main Size Determination](https://www.w3.org/TR/css-flexbox-1/#main-sizing)
@@ -1327,28 +1354,32 @@ fn collect_flex_lines<'a>(
         lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
         lines
     } else {
-        let main_axis_available_space = match constants.max_size.main(constants.dir) {
-            Some(max_size) => AvailableSpace::Definite({
-                let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
-                // If the container's main size is not definite then it is at most the max main size,
-                // so the max size (and not the available space) is the limit that items wrap against.
-                let available = if constants.has_definite_main_size { available } else { available.min(max_size) };
-                available.maybe_max(constants.min_size.main(constants.dir))
-            }),
-            // A column container's automatic main size is content-based, so definite available space
-            // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
-            // resolve against available space, so rows do wrap against it.
-            // Palladion: nor does a min-content height, under which taffy broke a line before every
-            // item: a column's main axis is the block axis, whose min-content size is its
-            // max-content size (css-sizing-3 §5.1), as Chromium lays it out (vendor/taffy/PATCHES.md).
-            None if !constants.dir.is_row()
-                && !constants.has_definite_main_size
-                && (available_space.main(constants.dir).is_definite()
-                    || available_space.main(constants.dir) == AvailableSpace::MinContent) =>
-            {
-                AvailableSpace::MaxContent
+        let main_axis_available_space = if let Some(space) = stated_column_line_space(constants, available_space) {
+            space
+        } else {
+            match constants.max_size.main(constants.dir) {
+                Some(max_size) => AvailableSpace::Definite({
+                    let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
+                    // If the container's main size is not definite then it is at most the max main size,
+                    // so the max size (and not the available space) is the limit that items wrap against.
+                    let available = if constants.has_definite_main_size { available } else { available.min(max_size) };
+                    available.maybe_max(constants.min_size.main(constants.dir))
+                }),
+                // A column container's automatic main size is content-based, so definite available space
+                // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
+                // resolve against available space, so rows do wrap against it.
+                // Palladion: nor does a min-content height, under which taffy broke a line before every
+                // item; Chromium keeps an unbounded wrapping column on its lines under every intrinsic
+                // height (vendor/taffy/PATCHES.md).
+                None if !constants.dir.is_row()
+                    && !constants.has_definite_main_size
+                    && (available_space.main(constants.dir).is_definite()
+                        || available_space.main(constants.dir) == AvailableSpace::MinContent) =>
+                {
+                    AvailableSpace::MaxContent
+                }
+                None => available_space.main(constants.dir),
             }
-            None => available_space.main(constants.dir),
         };
 
         match main_axis_available_space {
@@ -1420,7 +1451,9 @@ fn collect_balanced_flex_lines<'a>(
     // If the container's known main size is derived from its own content (and is thus indefinite)
     // then items are balanced without a size limit, matching how the container was sized under a
     // min/max-content constraint.
-    let main_axis_available_space = if constants.known_main_size_is_definite {
+    let main_axis_available_space = if let Some(space) = stated_column_line_space(constants, available_space) {
+        space
+    } else if constants.known_main_size_is_definite {
         match constants.max_size.main(constants.dir) {
             Some(max_size) => AvailableSpace::Definite({
                 let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
@@ -1433,8 +1466,8 @@ fn collect_balanced_flex_lines<'a>(
             // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
             // resolve against available space, so rows do wrap against it.
             // Palladion: nor does a min-content height, under which taffy broke a line before every
-            // item: a column's main axis is the block axis, whose min-content size is its
-            // max-content size (css-sizing-3 §5.1), as Chromium lays it out (vendor/taffy/PATCHES.md).
+            // item; Chromium keeps an unbounded wrapping column on its lines under every intrinsic
+            // height, balanced lines included (vendor/taffy/PATCHES.md).
             None if !constants.dir.is_row()
                 && !constants.has_definite_main_size
                 && (available_space.main(constants.dir).is_definite()
@@ -1587,6 +1620,12 @@ fn determine_container_main_size(
                             .items
                             .iter()
                             .map(|child| {
+                                // Palladion: a column's line is as long as its items' outer hypothetical
+                                // main sizes, which their min and max main sizes bound, as in its layout
+                                // (vendor/taffy/PATCHES.md)
+                                if constants.is_column {
+                                    return child.hypothetical_outer_size.main(constants.dir);
+                                }
                                 let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
                                 (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
                                     + child.margin.main_axis_sum(constants.dir))

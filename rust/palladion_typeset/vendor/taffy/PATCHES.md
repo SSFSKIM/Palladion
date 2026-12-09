@@ -96,24 +96,39 @@ Each change is marked `Palladion:` in the source.
   padding against, so a floor there would measure the item at a height whose padding it does
   not subtract.
 
-- **`src/compute/flexbox.rs`, `collect_flex_lines` and `collect_balanced_flex_lines`: a
-  multi-line column under a min-content height broke a line before every item.** A column
-  with no definite height already ignores a definite available height when it collects its
-  lines (its automatic height is content-based); it now ignores a min-content one too, and
-  keeps every item on one line (unless a max-height bounds it). A column's main axis is the
-  block axis, whose min-content size is its max-content size (css-sizing-3 §5.1), and
-  Chromium lays such a column out in one line under every intrinsic height. taffy hands a
-  min-content height to a column wherever it measures one intrinsically: a grid's auto
-  track, an item's automatic minimum height (css-flexbox-1 §4.5), a block's width probe, and
-  `height: min-content`. The column then came out as wide as one line per item and as tall
-  as one item, while its own layout under an indefinite height had one line. The container's
-  main size under a min-content height is computed as before, from its lines' flex bases
-  (now one line). Examples, each as Chromium lays it out: a grid with one auto track holding
-  a column that holds a wrapping column of two 3 × 4 items is 3 wide, not 6; a wrapping
-  column with `flex-basis: 0; flex-grow: 1` in a 6-em column, holding three 3 × 4 items,
-  keeps its one line 12 tall (its automatic minimum height) and overflows, where taffy gave
-  it 6 and three lines; a grid item with `width: max-content; height: min-content` holding a
-  column that holds that wrapping column is 3 × 8, not 6 × 4.
+- **`src/compute/flexbox.rs`, `collect_flex_lines`, `collect_balanced_flex_lines` and
+  `determine_container_main_size`: a multi-line column under a min-content height broke a
+  line before every item.** This is Chromium compatibility, not a reading of the
+  specification: css-flexbox-1 §9.9.1 gives a multi-line container's min-content main size
+  as its largest item's contribution, which is what taffy computed, but Chromium lays an
+  unbounded wrapping column out on the lines it has under an indefinite height whatever
+  intrinsic height it is measured under. taffy hands a min-content height to a column
+  wherever it measures one intrinsically: a grid's auto track, an item's automatic minimum
+  height (css-flexbox-1 §4.5), a block's width probe, and `height: min-content`. The column
+  then came out as wide as one line per item and as tall as one item, while its own layout
+  had one line. Three changes, each only for a column with no definite height measured under
+  a min-content height:
+  1. A column with no stated height and no max-height collects its lines as under an
+     indefinite height, as it already did under a definite available one: one line, or with
+     `flex-wrap: balance` the balanced lines its `flex-line-count` asks for (two lines for a
+     count of 2, as in Chromium).
+  2. A column whose style states a height (`stated_main_size`, a new field of
+     `AlgoConstants`, clamped by its min and max height) wraps against that height. A
+     content-size measurement, such as a parent's automatic-minimum probe, leaves the stated
+     height out of the known dimensions, so without this the column looked unbounded; the
+     height is used to collect lines only and is not returned as the measurement.
+  3. The container's main size is its longest line of the items' outer hypothetical main
+     sizes (their flex bases clamped by their min and max heights, with margins), where
+     taffy summed the flex bases; a row keeps taffy's sum.
+
+  Examples, each as Chromium lays it out: a grid with one auto track holding a column that
+  holds a wrapping column of two 3 × 4 items is 3 wide, not 6; a wrapping column with
+  `flex-basis: 0; flex-grow: 1` in a 6-em column, holding three 3 × 4 items, keeps its one
+  line 12 tall (its automatic minimum height) and overflows, where taffy gave it 6 and three
+  lines; a grid item with `width: max-content; height: min-content` holding a column that
+  holds that wrapping column is 3 × 8, not 6 × 4; a wrapping column with `height: 6em` in a
+  3 × 3 column shrinks to 4 with two lines; a wrapping column grown from basis 0 holding two
+  items with `flex-basis: 8em; max-height: 4em` is 8 tall, not 16.
 
 - **`src/compute/block.rs`, `determine_content_based_container_width`: a block with no width
   measured its children's widths under a min-content height.** A block's height in flow is
