@@ -915,18 +915,20 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   S::ScenePackageT& object = build.object();
   if (!object.baked) object.baked = std::make_unique<S::BakedT>();
   object.baked->layout = std::move(boxes);
-  // The re-set texts' results replace the typeset stage's (typeset_call.h), after the stage's last
-  // read of the package's view, which object() invalidated. A leaf's content is in the tree's em
-  // at its scale, so its frame units per unit are its font size over the scale as sent (its own
-  // rounding to single precision cancels); a text set alone is in em, at its font size.
+  // The re-set texts' results replace the typeset stage's in one batch (typeset_call.h: one read of
+  // the package and one mutable pass, whatever the count; where it refuses, naming the first text
+  // it cannot write, no result changes and the build fails), after the stage's last read of the
+  // package's view, which object() invalidated. A leaf's content is in the tree's em at its scale,
+  // so its frame units per unit are its font size over the scale as sent (its own rounding to
+  // single precision cancels); a text set alone is in em, at its font size.
+  std::vector<detail::TypesetRewrite> rewrites;
+  rewrites.reserve(reset.size());
   for (const std::uint32_t i : reset) {
     const double size = asks[std::size_t(ask_of[i])].size;
     const bool leaf = setting[i] == layout::Setting::Leaf;
-    if (!detail::rewrite_typeset_result(build, i, leaf ? *arena.r : *alone.r, *content[i],
-                                        leaf ? size / double(leaf_scale[i]) : size, d))
-      ok = false;
+    rewrites.push_back({i, leaf ? arena.r : alone.r, content[i], leaf ? size / double(leaf_scale[i]) : size});
   }
-  return ok;
+  return detail::rewrite_typeset_results(build, rewrites, d);
 }
 
 }  // namespace palladion::daemon::jobs
