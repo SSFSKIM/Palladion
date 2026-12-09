@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
@@ -277,8 +278,13 @@ class Realizer {
       d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
       d->stroke = std::make_unique<S::StrokeT>();
       d->stroke->width = width;
-      d->stroke->join = S::LineJoin::Miter;
-      d->stroke->cap = S::LineCap::Butt;
+      d->stroke->join = prep(i).join;
+      d->stroke->cap = prep(i).cap;
+      // The limit is read only by a Miter join, and holds its default otherwise
+      // (snapshot.fbs), so a limit no join reads changes no byte. A limit past float's
+      // range is written as float's largest, which bevels the same corners.
+      if (prep(i).join == S::LineJoin::Miter)
+        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
       out.push_back(std::move(d));
     }
   }
