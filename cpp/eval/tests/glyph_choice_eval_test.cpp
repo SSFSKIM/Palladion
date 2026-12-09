@@ -294,6 +294,36 @@ TEST(GlyphChoiceEval, AWarpCapturesTheChosenItem) {
   }
 }
 
+TEST(GlyphChoiceEval, AStepDrawnWholeInAFrameAnotherStepCutsDrawsTheChosenItemInline) {
+  // The slot at choice 3 (not choice 0, whose outline is the node's own), its trim tweened from
+  // whole: at frame 0 its first shutter step draws it whole and its second cuts it, so the
+  // snapshot draws the first inline from its uncut outline too. That outline is the chosen
+  // item's: the first step's draw is the one of a Glyph of digit 3 under the same trim.
+  const Typeset ts(kDigits);
+  Digits slot(ts, true), each(ts, false);
+  slot.s.base(slot.glyph(), P::Choice, constant({3}));
+  slot.s.tween(slot.glyph(), P::TrimEnd, slot.s.t().root, constant({1}), constant({0.5}));
+  each.s.tween(each.glyph(3), P::TrimEnd, each.s.t().root, constant({1}), constant({0.5}));
+  auto a = slot.build(), b = each.build();
+  ASSERT_TRUE(a && b);
+  auto ea = evaluator(*a), eb = evaluator(*b);
+  ASSERT_TRUE(ea && eb);
+  const auto times = ea->step_times(0, 2);
+  ASSERT_EQ(times.size(), 2u);
+  ASSERT_EQ(ea->evaluate(times[0]).nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::PathResource);
+  ASSERT_EQ(ea->evaluate(times[1]).nodes[slot.glyph()].geometry.kind, NodeGeometry::Kind::Path);
+  const auto snap_a = snapshot_of(*ea, 0, 2), snap_b = snapshot_of(*eb, 0, 2);
+  ASSERT_EQ(root(snap_a).overlay()->steps()->size(), 2u);
+  for (std::uint32_t k : {0u, 1u}) {
+    SCOPED_TRACE(k);
+    ASSERT_EQ(step(snap_a, k).draws()->size(), 1u);
+    ASSERT_EQ(step(snap_b, k).draws()->size(), 10u);
+    const S::Draw2D& x = *step(snap_a, k).draws()->Get(0);
+    EXPECT_EQ(x.geometry_type(), S::Geometry2D::InlinePath);
+    EXPECT_EQ(draw_bytes(x), draw_bytes(*step(snap_b, k).draws()->Get(3)));
+  }
+}
+
 // ------------------------------------------------------------------ the static path
 
 TEST(GlyphChoiceEval, TheStaticPathDrawsWhatTheReferenceDraws) {
