@@ -102,12 +102,13 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
   if (pkg.schema_version() != kSchemaVersion)
     return invalid(diagnostics, "schema version " + std::to_string(pkg.schema_version()) + ", this build reads " +
                                     std::to_string(kSchemaVersion));
-  // A union tag without its value verifies, but every reader would dereference it
-  // (the build's object API first): refused here, for the wire and the package alike.
-  if (const std::string at = first_union_without_value(object_of<schema::ScenePackage>(),
-                                                       reinterpret_cast<const flatbuffers::Table&>(pkg));
+  // An enum value or union tag no member declares, a tag without its value, or a
+  // value under tag NONE, verifies too: refused here, for the wire and the package alike (the evaluator's
+  // per-frame snapshot check is then the second to see an undeclared value).
+  if (const std::string at = first_invalid_enum_or_union(object_of<schema::ScenePackage>(),
+                                                         reinterpret_cast<const flatbuffers::Table&>(pkg));
       !at.empty())
-    return invalid(diagnostics, at + ": a union's tag names a member but its value is absent");
+    return invalid(diagnostics, at);
   const std::size_t listed = pkg.resources() ? pkg.resources()->size() : 0;
   if (listed != count)
     return invalid(diagnostics, "the IR lists " + std::to_string(listed) + " resources, the container holds " +

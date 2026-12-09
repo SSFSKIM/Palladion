@@ -35,6 +35,7 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
   }
   std::vector<std::uint32_t> to_live(src.size(), kNone), from_live;
   Graph sub;
+  sub.tables = graph.tables;
   for (std::uint32_t i = 0; i < src.size(); ++i) {
     if (!live[i]) continue;
     to_live[i] = static_cast<std::uint32_t>(from_live.size());
@@ -69,7 +70,18 @@ std::optional<Program> Program::compile(const Graph& graph, std::span<const std:
       return std::nullopt;
     }
     Node c{n.op, n.type, facts[i].free, from_live[i], static_cast<std::uint32_t>(p.operands_.size()), 0,
-           n.value, n.index, facts[i].states, kNone};
+           n.value, n.index, facts[i].states, kNone, nullptr};
+    if (n.op == ExprOp::Sampled) {
+      const auto t = graph.tables.find(n.resource);
+      if (t == graph.tables.end() || !t->second || t->second->count() < 2) {
+        error = "expression node " + std::to_string(from_live[i]) + " reads sampled function resource " +
+                std::to_string(n.resource) +
+                ", which is not bound to a valid table (a bare graph has no resources; a package's graph binds them)";
+        return std::nullopt;
+      }
+      p.tables_.push_back(t->second);
+      c.table = t->second.get();
+    }
     for (std::uint32_t o : n.operands()) p.operands_.push_back(o);
     c.count = static_cast<std::uint32_t>(p.operands_.size()) - c.first;
     if (n.op == ExprOp::Loop) c.body = p.loops_++;
@@ -196,7 +208,7 @@ struct Run {
       case ExprOp::LoopState: out = carry(row, f.states[n.index]); return;
       default: break;
     }
-    OpContext ctx{n.value, n.index, -1};
+    OpContext ctx{n.value, n.index, -1, n.table};
     if (row.flags & kLeaf) {
       out = leaf(n, row, ctx, f);
       return;

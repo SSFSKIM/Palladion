@@ -275,38 +275,164 @@ std::string dump_json(const reflection::Object& type, const flatbuffers::Table& 
   return out;
 }
 
-std::string first_union_without_value(const reflection::Object& type, const flatbuffers::Table& table) {
-  const reflection::Schema& s = schema();
-  std::vector<std::string> trail;  // the failing path, innermost first, built only on failure
-  std::function<bool(const reflection::Object&, const flatbuffers::Table&)> walk =
-      [&](const reflection::Object& o, const flatbuffers::Table& t) {
-        for (const reflection::Field* f : *o.fields()) {
-          const reflection::Type& ft = *f->type();
-          const auto base = ft.base_type();
-          if (base == reflection::Obj && !s.objects()->Get(ft.index())->is_struct()) {
-            const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
-            if (st && walk(*s.objects()->Get(ft.index()), *st)) return trail.push_back(f->name()->str()), true;
-          } else if (base == reflection::Vector && ft.element() == reflection::Obj &&
-                     !s.objects()->Get(ft.index())->is_struct()) {
-            const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f->offset());
-            for (std::size_t i = 0; v && i < v->size(); ++i)
-              if (walk(*s.objects()->Get(ft.index()), *flatbuffers::GetAnyVectorElemPointer<const flatbuffers::Table>(v, i)))
-                return trail.push_back(f->name()->str() + "[" + std::to_string(i) + "]"), true;
-          } else if (base == reflection::Union) {
-            const reflection::Field* tf = detail::union_type_field(o, *f);
-            const std::uint8_t tag = tf ? t.GetField<std::uint8_t>(tf->offset(), 0) : 0;
-            const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
-            if (tag != 0 && st == nullptr) return trail.push_back(f->name()->str()), true;
-            const reflection::Object* member = detail::union_member(s, *f, tag);
-            if (member && st && walk(*member, *st)) return trail.push_back(f->name()->str()), true;
+namespace {
+
+/// An integer scalar's value, sign-extended by its type.
+std::int64_t integer_at(reflection::BaseType t, const std::uint8_t* p) {
+  switch (t) {
+    case reflection::Byte: return flatbuffers::ReadScalar<std::int8_t>(p);
+    case reflection::Short: return flatbuffers::ReadScalar<std::int16_t>(p);
+    case reflection::Int: return flatbuffers::ReadScalar<std::int32_t>(p);
+    case reflection::Long: return flatbuffers::ReadScalar<std::int64_t>(p);
+    case reflection::UShort: return flatbuffers::ReadScalar<std::uint16_t>(p);
+    case reflection::UInt: return flatbuffers::ReadScalar<std::uint32_t>(p);
+    case reflection::ULong: return std::int64_t(flatbuffers::ReadScalar<std::uint64_t>(p));
+    default: return flatbuffers::ReadScalar<std::uint8_t>(p);  // UType, Bool, UByte
+  }
+}
+
+class EnumWalker {
+ public:
+  EnumWalker() : s_(schema()) {}
+
+  /// Whether the tree holds an unlisted value; `trail` then names it, innermost first.
+  bool table(const reflection::Object& o, const flatbuffers::Table& t) {
+    for (const reflection::Field* f : *o.fields()) {
+      if (f->deprecated()) continue;
+      const reflection::Type& ft = *f->type();
+      const auto base = ft.base_type();
+      if (base == reflection::UType) continue;  // with its union, below
+      if (detail::is_scalar(base) && ft.index() >= 0) {
+        const std::uint8_t* p = t.GetAddressOf(f->offset());
+        if (p != nullptr && unlisted(ft.index(), integer_at(base, p))) return found(*f);
+      } else if (base == reflection::Obj) {
+        const reflection::Object& sub = *s_.objects()->Get(ft.index());
+        if (sub.is_struct()) {
+          const std::uint8_t* p = t.GetAddressOf(f->offset());
+          if (p != nullptr && structure(sub, p)) return found(*f);
+        } else if (const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset()); st && table(sub, *st)) {
+          return found(*f);
+        }
+      } else if (base == reflection::Vector) {
+        const auto* v = t.GetPointer<const flatbuffers::VectorOfAny*>(f->offset());
+        if (v == nullptr) continue;
+        const auto et = ft.element();
+        if (detail::is_scalar(et) && ft.index() >= 0) {
+          const std::size_t size = flatbuffers::GetTypeSize(et);
+          for (std::size_t i = 0; i < v->size(); ++i)
+            if (unlisted(ft.index(), integer_at(et, v->Data() + i * size))) return found(*f, i);
+        } else if (et == reflection::Obj) {
+          const reflection::Object& sub = *s_.objects()->Get(ft.index());
+          for (std::size_t i = 0; i < v->size(); ++i) {
+            const bool hit = sub.is_struct()
+                                 ? structure(sub, v->Data() + i * sub.bytesize())
+                                 : table(sub, *flatbuffers::GetAnyVectorElemPointer<const flatbuffers::Table>(v, i));
+            if (hit) return found(*f, i);
           }
         }
-        return false;
-      };
-  if (!walk(type, table)) return {};
-  std::string path;
-  for (auto it = trail.rbegin(); it != trail.rend(); ++it) path += (path.empty() ? "" : ".") + *it;
-  return path;
+      } else if (base == reflection::Union) {
+        const reflection::Field* tf = detail::union_type_field(o, *f);
+        const std::uint8_t tag = tf ? t.GetField<std::uint8_t>(tf->offset(), 0) : 0;
+        const reflection::Object* member = detail::union_member(s_, *f, tag);
+        if (tag != 0 && member == nullptr) {
+          message_ = std::to_string(tag) + ", not a member of " + short_name(*s_.enums()->Get(ft.index()));
+          return found(*f);
+        }
+        const auto* st = t.GetPointer<const flatbuffers::Table*>(f->offset());
+        if (tag != 0 && st == nullptr) {  // verifies, but every reader would dereference it
+          message_ = "a union's tag names a member but its value is absent";
+          return found(*f);
+        }
+        if (tag == 0 && st != nullptr) {  // verifies, but the object API drops the value on repack
+          message_ = "a union holds a value but its tag is NONE";
+          return found(*f);
+        }
+        if (member != nullptr && st != nullptr && table(*member, *st)) return found(*f);
+      }
+    }
+    return false;
+  }
+
+  std::string path() const {
+    std::string out;
+    for (auto it = trail_.rbegin(); it != trail_.rend(); ++it) out += (out.empty() ? "" : ".") + *it;
+    return out + ": " + message_;
+  }
+
+ private:
+  static std::string short_name(const reflection::Enum& e) {
+    const std::string_view n = e.name()->string_view();
+    const auto dot = n.rfind('.');
+    return std::string(dot == std::string_view::npos ? n : n.substr(dot + 1));
+  }
+
+  bool unlisted(std::int32_t index, std::int64_t value) {
+    const reflection::Enum& e = *s_.enums()->Get(index);
+    bool listed = false;
+    bool flags = false;
+    if (e.attributes() != nullptr)
+      for (const reflection::KeyValue* kv : *e.attributes()) flags = flags || kv->key()->string_view() == "bit_flags";
+    if (flags) {
+      std::uint64_t all = 0;  // a bit_flags enum's values are its members' bits
+      for (const reflection::EnumVal* v : *e.values()) all |= std::uint64_t(v->value());
+      listed = (std::uint64_t(value) & ~all) == 0;
+    } else if (e.underlying_type()->base_type() == reflection::ULong) {
+      // Members are sorted as unsigned, which the signed key search would misread.
+      for (const reflection::EnumVal* v : *e.values()) listed = listed || v->value() == value;
+    } else {
+      listed = e.values()->LookupByKey(value) != nullptr;
+    }
+    if (!listed)
+      message_ = (e.underlying_type()->base_type() == reflection::ULong ? std::to_string(std::uint64_t(value))
+                                                                         : std::to_string(value)) +
+                 ", not a member of " + short_name(e);
+    return !listed;
+  }
+
+  bool structure(const reflection::Object& o, const std::uint8_t* p) {
+    for (const reflection::Field* f : *o.fields()) {
+      const reflection::Type& ft = *f->type();
+      const std::uint8_t* fp = p + f->offset();
+      if (detail::is_scalar(ft.base_type()) && ft.index() >= 0) {
+        if (unlisted(ft.index(), integer_at(ft.base_type(), fp))) return found(*f);
+      } else if (ft.base_type() == reflection::Obj) {
+        if (structure(*s_.objects()->Get(ft.index()), fp)) return found(*f);
+      } else if (ft.base_type() == reflection::Array) {
+        const auto et = ft.element();
+        for (std::size_t i = 0; i < ft.fixed_length(); ++i) {
+          bool hit = false;
+          if (et == reflection::Obj) {
+            const reflection::Object& sub = *s_.objects()->Get(ft.index());
+            hit = structure(sub, fp + i * sub.bytesize());
+          } else if (detail::is_scalar(et) && ft.index() >= 0) {
+            hit = unlisted(ft.index(), integer_at(et, fp + i * flatbuffers::GetTypeSize(et)));
+          }
+          if (hit) return found(*f, i);
+        }
+      }
+    }
+    return false;
+  }
+
+  bool found(const reflection::Field& f) {
+    trail_.push_back(f.name()->str());
+    return true;
+  }
+  bool found(const reflection::Field& f, std::size_t i) {
+    trail_.push_back(f.name()->str() + "[" + std::to_string(i) + "]");
+    return true;
+  }
+
+  const reflection::Schema& s_;
+  std::vector<std::string> trail_;  // innermost first, built only on a find
+  std::string message_;
+};
+
+}  // namespace
+
+std::string first_invalid_enum_or_union(const reflection::Object& type, const flatbuffers::Table& table) {
+  EnumWalker w;
+  return w.table(type, table) ? w.path() : std::string();
 }
 
 void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& table,
