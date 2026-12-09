@@ -1235,8 +1235,8 @@ class Machine:
         if rc == on.SSH_LOST and result is None:
             if not arrived and (said := refusal("".join(setup))):  # a refusal is only ever ssh's, at the start
                 raise Refused(f"{self.name} refused the connection: {said}")
-            raise Lost(f"the connection to {self.name} broke off (ssh exit 255: "
-                       f"{last_line(''.join(tail), 'no reason given')})")
+            raise Lost(f"the connection to {self.name} broke off (ssh exit 255; the last line received: "
+                       f"{last_line(''.join(tail), 'none')!r})")
         if rc == on.SSH_LOST:  # its job had finished: its verdict stands, the machine is gone
             self.mark_lost(f"the connection to {self.name} broke off after {node.job} finished")
             rc = 0 if result == "pass" else 1

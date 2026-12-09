@@ -509,8 +509,8 @@ def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_pat
 # in the checkout, its socket in the run's runtime directory, and re-executed through a file
 # named "exe" (palladiond's /proc/self/exe), so its command name is not its file's.
 DAEMON_LINE = ("""mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe && """
-               """(setsid bin/exe -c "sleep 30; :" k0-standin --socket "$PALLADION_RUNTIME_DIR/palladiond-x.sock" """
-               """> /dev/null 2>&1 < /dev/null &); """)
+               """(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 30; :" k0-standin --socket "$2"' _ """
+               """"$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" > /dev/null 2>&1 < /dev/null &); """)
 
 
 def daemon_jobs(checkout):
@@ -546,7 +546,8 @@ def test_a_process_another_run_left_refuses_naming_its_file_and_run(world, tmp_p
     wt = machines / "main/c1/wt"
     shutil.copy(shutil.which("sleep"), wt / "palladiond")
     (wt / "exe").symlink_to(wt / "palladiond")
-    p = subprocess.Popen([str(wt / "exe"), "60"], cwd=wt, env={**env, "PALLADION_GATE_RUN_ID": "20261209-000000-wt-dead-1"})
+    p = subprocess.Popen([str(wt / "palladiond"), "60"], executable=str(wt / "exe"), cwd=wt,  # comm "exe"
+                         env={**env, "PALLADION_GATE_RUN_ID": "20261209-000000-wt-dead-1"})
     try:
         r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="run2")
     finally:

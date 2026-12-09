@@ -72,7 +72,7 @@ def test_a_daemon_that_reexecuted_itself_is_still_named_as_one(machine):
     checkout, home, env, on = machine
     shutil.copy(shutil.which("sleep"), home / "c1/palladiond")
     (home / "c1/exe").symlink_to(home / "c1/palladiond")  # as /proc/self/exe: its command name is "exe"
-    p = subprocess.Popen([str(home / "c1/exe"), "60"], cwd=home / "c1/wt")
+    p = subprocess.Popen([str(home / "c1/palladiond"), "60"], executable=str(home / "c1/exe"), cwd=home / "c1/wt")
     try:
         r = on("fakehost", "true")
     finally:
