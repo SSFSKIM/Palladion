@@ -2130,7 +2130,10 @@ fn alone(t: &str, wrap: Option<f32>) -> Content {
 fn a_text_set_at_its_own_width_keeps_its_lines() {
     // one line, set again at the width its unwrapped setting reports (an f32, which can
     // round below the line): still one line
-    for t in ["word word word word word", "abcdefghijklmno a b c d e f g", "ab cd ef gh ij kl mn op", "a b c d"] {
+    // the last string is over 4,900 em wide, past where 1e-4 em covers an f32 width's
+    // rounding: the slack there is 2e-7 of the width
+    let long = vec!["word"; 2003].join(" ");
+    for t in ["word word word word word", "abcdefghijklmno a b c d e f g", "ab cd ef gh ij kl mn op", "a b c d", long.as_str()] {
         let free = alone(t, None);
         let again = alone(t, Some(free.width));
         assert_eq!((again.height, again.depth), (free.height, free.depth), "{t:?}");
@@ -2145,4 +2148,32 @@ fn a_wrapped_text_set_at_its_longest_line_keeps_its_lines() {
     assert!(wrapped.depth > 0.5, "it wraps: {wrapped:?}");
     let again = alone(t, Some(wrapped.width));
     assert_eq!((again.width, again.height, again.depth), (wrapped.width, wrapped.height, wrapped.depth));
+}
+
+#[test]
+fn a_fit_content_text_leaf_holds_its_content_at_any_scale() {
+    // one line and several lines, each in a column whose items sit at its start, set at
+    // the leaf's own em and magnified: the box is as tall as the content the final pass
+    // sets, and the item below starts where it ends
+    let para = "the rate at which a sum of two odd but real terms can grow or end";
+    for (t, column) in [("word word word word word", "display: flex; flex-direction: column; align-items: flex-start"), (para, "display: flex; flex-direction: column; align-items: flex-start; width: 6.5em")] {
+        for scale in [None, Some(0.7f32), Some(1.3)] {
+            let b = layout(vec![
+                LayoutNode { parent: None, style: column, ..Default::default() },
+                LayoutNode { parent: Some(0), style: "", leaf: Some(text(t)), scale, ..Default::default() },
+                LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+            ]);
+            let (_, bh, _, chd) = fit(&b[1]);
+            assert!((bh - chd).abs() <= 1e-5 * chd.max(1.0), "{t:?} at {scale:?}: {:?}", fit(&b[1]));
+            assert_eq!(b[2].top, b[1].top + b[1].height, "{t:?} at {scale:?}");
+        }
+    }
+    // a grid with one `1fr` track and no width: the track takes the text's one-line width,
+    // and the text stays on one line in it
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: grid; grid-template-columns: 1fr", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "", leaf: Some(text("word word word word word")), ..Default::default() },
+    ]);
+    let one = alone("word word word word word", None);
+    assert_eq!(fit(&b[1]), (one.width, one.height + one.depth, one.width, one.height + one.depth));
 }
