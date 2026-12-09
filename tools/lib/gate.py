@@ -73,7 +73,7 @@ RUNS_ROOT = Path.home() / ".local/share/palladion-gate/runs"
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", "blobs", "timed"}
 HOST_KEYS = {"description", "ssh", "local_platform", "ci", "status", "slots", "min_free_gb", "announce_file",
-             "foreign_job", "foreign_wait_min"}
+             "foreign_job", "foreign_wait_min", "hold_dir"}
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
 STARTED = "=== started\n"  # and once it holds its slot
@@ -140,6 +140,8 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
             raise GateError(f"ci/hosts.toml: {h}: announce_file needs slots = 1 (two holders would share one line)")
         if not isinstance(spec.get("foreign_job", ""), str):
             raise GateError(f"ci/hosts.toml: {h}: foreign_job is a process pattern (pgrep -f)")
+        if not HOLD_DIR_RE.fullmatch(str(spec.get("hold_dir", "~/x"))):
+            raise GateError(f"ci/hosts.toml: {h}: hold_dir is a directory under ~ on that machine (~/...)")
         ceiling = spec.get("foreign_wait_min", FOREIGN_WAIT_MIN)
         if type(ceiling) not in (int, float) or ceiling <= 0:
             raise GateError(f"ci/hosts.toml: {h}: foreign_wait_min is a number of minutes, not {ceiling!r}")
@@ -897,6 +899,90 @@ def preflight_command(lock_hash: str) -> str:
             '[ -f "$d/env.sh" ] && echo install-ok; done; true')
 
 
+HOLD_DIR_RE = re.compile(r"~/[A-Za-z0-9._/-]+")
+HOLD_SAY = "=== l4-hold: "
+HOLD_TIMEOUT = 60  # seconds for one write or removal over ssh
+
+
+def hold_name(run_id: str) -> str:
+    """The run's hold id: the run id within the agent's id rule ([0-9A-Za-z-]+)."""
+    return re.sub(r"[^0-9A-Za-z-]", "-", run_id)
+
+
+def hold_command(hold_dir: str, name: str, run_id: str | None) -> str:
+    """The remote half of MachineHold: write the run's hold in `hold_dir` (or remove it,
+    run_id None), only where that directory exists (the agent's installer owns it). The
+    hold is in the L4 agent's format (tools/l4agent/l4agent.py, `add_hold`); its `until`
+    is reckoned by the machine's own clock, which the agent compares it with. The file is
+    written under a name the agent's `*.json` glob skips, then renamed, which also gives
+    every rewrite a fresh mtime (the agent caps a hold at its mtime plus `max_hold_s`)."""
+    d = '"$HOME"/' + shlex.quote(hold_dir[2:])
+    head = f'd={d}; [ -d "$d" ] && [ ! -L "$d" ] || {{ echo hold-absent; exit 0; }}; '
+    tmp, dest = f'"$d"/.{name}.tmp', f'"$d"/{name}.json'
+    if run_id is None:
+        return head + f"rm -f {tmp} {dest} && echo hold-removed"
+    fmt = '{"until": %d, "reason": %s, "by": "gate", "created": %d}\\n'
+    reason = json.dumps(f"gate run {run_id}")
+    return head + (f"now=$(date +%s) && printf {shlex.quote(fmt)} $((now + {int(gate_announce.WINDOW.total_seconds())})) "
+                   f'{shlex.quote(reason)} "$now" > {tmp} && mv -f {tmp} {dest} && echo hold-written')
+
+
+class MachineHold:
+    """While a run has work on a machine whose hosts name a `hold_dir`, a file there keeps
+    the machine's idle agent from pausing it (the L4's, tools/l4agent): written when the run
+    starts, rewritten every REFRESH seconds to reach WINDOW ahead, removed when it ends. A
+    run killed outright leaves a hold that lapses WINDOW after its last rewrite. Nothing
+    here fails or delays the run: a failure is said once, and a machine without the
+    directory gets nothing."""
+
+    def __init__(self, ssh: str, hold_dir: str, run_id: str, say, runner=None,
+                 refresh: float = gate_announce.REFRESH):
+        self.ssh, self.hold_dir, self.run_id, self.say = ssh, hold_dir, run_id, say
+        self.name = hold_name(run_id)
+        self.runner = runner or (lambda cmd: bounded([*SSH, ssh, cmd], HOLD_TIMEOUT))
+        self.refresh = refresh
+        self.told = False
+        self.absent = False
+        self.stop = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def tell(self, what: str) -> None:
+        if not self.told:
+            self.told = True
+            self.say(f"{HOLD_SAY}{what}")
+
+    def send(self, payload: str | None) -> None:
+        """Write the hold (payload: the run id) or remove it (None)."""
+        if self.absent:
+            return
+        try:
+            r = self.runner(hold_command(self.hold_dir, self.name, payload))
+        except Exception as e:  # noqa: BLE001  never the run's failure
+            self.tell(f"{'not written' if payload else 'not removed'} ({e!r}); it lapses on its own")
+            return
+        if "hold-absent" in r.stdout:
+            self.absent = True  # no agent on this machine: nothing to write, nothing to say
+        elif r.returncode or not ("hold-written" in r.stdout or "hold-removed" in r.stdout):
+            err = (r.stderr.strip().splitlines() or [f"exit {r.returncode}"])[-1]
+            self.tell(f"{'not written' if payload else 'not removed'} on {self.ssh} ({err}); it lapses on its own")
+
+    def keep(self) -> None:
+        self.send(self.run_id)
+        while not self.stop.wait(self.refresh) and not self.absent:
+            self.send(self.run_id)
+
+    def start(self) -> None:
+        """In the background: a machine that does not answer must not hold the run up."""
+        self.thread = threading.Thread(target=self.keep, daemon=True)
+        self.thread.start()
+
+    def remove(self) -> None:
+        self.stop.set()
+        if self.thread is not None:
+            self.thread.join()
+        self.send(None)
+
+
 IN_FLIGHT: set[int] = set()  # process groups of this run's transfers and remote nodes
 
 
@@ -1095,18 +1181,24 @@ def cmd_run(a) -> int:
     live = None
     remote = sorted({machine_of[k] for k, n in nodes.items()  # machines with work left in this run
                      if n.status == "pending" and machine_of[k] not in (None, "local")})
-    if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
-        holder_text = " ".join(["run", run_id, *remote])
-        live = on.take_live(holder_text, wait=False)
-        while live is None:  # a by-hand sync holds it for seconds; a run, for the whole run
-            holder = on.live_holder()
-            if holder[:1] == ["run"]:
-                raise GateError(f"run {holder[1]} is using this worktree's checkouts (~/{on.remote_dir()}); "
-                                "wait for it to end")
-            time.sleep(1)
-            live = on.take_live(holder_text, wait=False)
-        os.environ[on.LIVE_ENV] = run_id
+    holds = [MachineHold(ssh, hd, run_id, lambda s: print(f"gate: {s}", flush=True))
+             for ssh in remote
+             for hd in sorted({cfg.hosts[n.host]["hold_dir"] for k, n in nodes.items()
+                               if machine_of[k] == ssh and n.status == "pending" and cfg.hosts[n.host].get("hold_dir")})]
+    for h in holds:  # from before the first sync, the live lock's wait included, to the run's end
+        h.start()
     try:
+        if remote:  # its syncs own ~/c1/<worktree> on those machines until it ends
+            holder_text = " ".join(["run", run_id, *remote])
+            live = on.take_live(holder_text, wait=False)
+            while live is None:  # a by-hand sync holds it for seconds; a run, for the whole run
+                holder = on.live_holder()
+                if holder[:1] == ["run"]:
+                    raise GateError(f"run {holder[1]} is using this worktree's checkouts (~/{on.remote_dir()}); "
+                                    "wait for it to end")
+                time.sleep(1)
+                live = on.take_live(holder_text, wait=False)
+            os.environ[on.LIVE_ENV] = run_id
         for t in threads:
             t.start()
         for t in threads:
@@ -1115,6 +1207,8 @@ def cmd_run(a) -> int:
         if live is not None:
             stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
             os.close(live)
+        for h in holds:
+            h.remove()
 
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "requested": a.names, "hosts": hosts, "as": here,
                "nodes": [{"job": n.job, "host": n.host, "status": n.status, "reason": n.reason,

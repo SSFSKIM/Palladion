@@ -209,7 +209,8 @@ requirements and never relaxes a plan.
 - "In use" is decided on the machine by its idle agent (`tools/l4agent/l4agent.py`). It counts:
   - a logged-in ssh session;
   - the measurement lock (`~/locks/measure`) while held;
-  - an unexpired hold;
+  - an unexpired hold. A gate run with jobs there keeps one (`gate run <id>`) from before its
+    first sync to its end; a run killed outright leaves it to lapse within 25 minutes;
   - GPU utilisation;
   - a detached process of ours that is using CPU.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
