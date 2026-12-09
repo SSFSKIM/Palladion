@@ -1890,6 +1890,8 @@ def test_a_subclass_of_line_keeps_its_own_put_start_and_end_on_and_set_angle() -
     assert calls == [("ends", True), ("angle", True)]
 
 
+@pytest.mark.xfail(strict=True, reason="needs the is_view routing in geometry/line.py, V4's file, which V4 lands "
+                                       "from V3's patch")
 def test_a_subclass_set_angle_that_delegates_to_lines_reaches_the_views_form() -> None:
     from palladion.geometry import Line
 
