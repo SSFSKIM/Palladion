@@ -38,16 +38,17 @@ def compare_paint(got: np.ndarray, want: np.ndarray, at: str, tol: float = golde
 
 
 def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=None, first: int = 1,
-            gone=(), after=None, stays=(), drawers=None) -> tuple:
+            gone=(), after=None, stays=(), drawers=None, gone_after=()) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the
     program's objects. `timeline`, given the objects and the animation, builds another
     timeline in which the play starts at frame `first`; `gone` names handles that must
-    be off screen from the play's start on (a replaced source), `stays` handles on screen
-    throughout; `after` names on this side what is compared with the case's `after`
+    be off screen from the play's start on (a replaced source), `gone_after` handles off
+    screen once it has ended, `stays` handles on screen throughout; `after` names on this side what is compared with the case's `after`
     (where Manim's `Transform` leaves its source wearing the target's shape and here the
     target takes its place). `drawers(objs)`, where no morph node draws the aligned
-    members, gives the handle whose own node draws each, or None for a member Manim
-    draws at opacity 0 throughout (a faded copy), which is not drawn here."""
+    members, gives the handle whose own node draws each (or that node's key, for a node
+    the animation makes), or None for a member Manim draws at opacity 0 throughout (a
+    faded copy), which is not drawn here."""
     if objs is None:
         objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
     anim = objs[case["play"]]
@@ -59,14 +60,14 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
                for m in golden.resolve(objs, n).family_members_with_points()]
     for i, m in enumerate(arrived):
         m.node.key = m.node.key or f"after{i}"
-    for name in (*gone, *stays):
+    for name in (*gone, *gone_after, *stays):
         for i, m in enumerate(golden.resolve(objs, name).family_members_with_points()):
             m.node.key = m.node.key or f"{name}.{i}"
     if drawers is not None:
         handles = drawers(objs)
         assert len(handles) == case["pairs"], f"{len(handles)} drawers, Manim's {case['pairs']} members"
         for i, h in enumerate(handles):
-            if h is not None:
+            if h is not None and not isinstance(h, str):
                 h.node.key = h.node.key or f"drawn{i}"
     anim.key = "play"
     scene = Scene(fps=fps)
@@ -80,7 +81,7 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
         assert not ev.visible(stand, first - 1), "the morph is on screen before the play"
         assert not ev.visible(stand, first + frames), "the morph is on screen after the play"
     else:
-        keys = [None if h is None else h.node.key for h in handles]
+        keys = [h if h is None or isinstance(h, str) else h.node.key for h in handles]
         for i, h in enumerate(handles):
             if h is None:
                 assert not style[:, i][:, [3, 7]].any(), f"{case['name']}: member {i} drawn by Manim"
@@ -105,6 +106,9 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
     for name in gone:
         for m in golden.resolve(objs, name).family_members_with_points():
             assert all(not ev.visible(m.node.key, first + k) for k in range(frames + 1)), f"{name}: on screen"
+    for name in gone_after:
+        for m in golden.resolve(objs, name).family_members_with_points():
+            assert not ev.visible(m.node.key, first + frames), f"{name}: on screen after the play"
     for name in stays:
         for m in golden.resolve(objs, name).family_members_with_points():
             assert all(ev.visible(m.node.key, first + k) for k in range(-1, frames + 1)), f"{name}: off screen"

@@ -48,6 +48,15 @@ CASES = [
     dict(name="FadeTransformPieces: three pieces onto two", frames=15, play="f", add=["b"], after=["z"],
          steps=TWO[:-1] + [["new", "z", "VGroup", "$s0", "$s1"]] + THREE +
          [["new", "f", "FadeTransformPieces", "$b", "$z", {"run_time": 0.5}]]),
+    case("FadeTransform: a group onto a group, lagged over both families", "FadeTransform", TWO + THREE,
+         {"lag_ratio": 0.3}),
+    case("FadeTransformPieces: two pieces onto three, lagged", "FadeTransformPieces", TWO + THREE,
+         {"lag_ratio": 0.25}),
+    case("FadeTransform: there and back, the target arrives as built", "FadeTransform",
+         SQUARE + CIRCLE + [["new", "there_and_back", "rate_there_and_back"]], {"rate_func": "$there_and_back"}),
+    dict(name="FadeTransform: onto a target already on screen, which stays put", frames=15, play="f",
+         add=["a", "b"], after=["b"], steps=SQUARE + CIRCLE + [["new", "f", "FadeTransform", "$a", "$b",
+                                                                  {"run_time": 0.5}]]),
 ]
 
 if __name__ == "__main__":
