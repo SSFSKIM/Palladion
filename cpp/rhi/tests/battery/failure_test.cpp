@@ -68,10 +68,9 @@ protected:
     // Metal: the feedback bound (10 s) shortened for a case that waits it out, for the watchdog and every reader alike,
     // through loseFeedbackFrom at the next serial (it lowers no outcome already in, once every earlier one is in: it
     // clears those that arrived out of order). A drain's wait for feedback becomes the same.
-    static constexpr std::chrono::milliseconds kShortBound{2000};
-    void shortenFeedbackBound() {
+    void shortenFeedbackBound(std::chrono::milliseconds bound = std::chrono::milliseconds(2000)) {
         if (const SubmitSerial last = d->lastSubmitted()) d->wait(last);
-        metal_hooks::loseFeedbackFrom(*d, d->lastSubmitted() + 1, kShortBound);
+        metal_hooks::loseFeedbackFrom(*d, d->lastSubmitted() + 1, bound);
     }
 #endif
     size_t messagesNaming(const std::string& fragment) const {
@@ -438,12 +437,12 @@ TEST_F(Failures, ALostCompletionSignalStillCompletesTheLastSubmission) {
     }
 }
 
-// Metal: feedback that never arrives fails its submission once the bound (shortened to 2 s) has passed, finally: a
+// Metal: feedback that never arrives fails its submission once the bound (shortened to 6 s) has passed, finally: a
 // second wait does not wait again, later submissions' outcomes are known at once, and late feedback cannot reopen it.
 TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     if (d->caps().backend != Backend::Metal) GTEST_SKIP() << "Metal's commit feedback";
 #ifdef __APPLE__
-    shortenFeedbackBound();
+    shortenFeedbackBound(std::chrono::milliseconds(6000));  // room for the re-wait check below
 #endif
     Buffer* rb = readback("failure.dropped");
     const SubmitSerial s = d->lastSubmitted() + 1;
@@ -451,14 +450,14 @@ TEST_F(Failures, FeedbackThatNeverArrivesFailsItsSubmissionOnce) {
     const auto start = std::chrono::steady_clock::now();  // before the submission, so before the bound can start
     ASSERT_EQ(copy(rb, 0), s);
     EXPECT_THROW(d->wait(s), SubmissionFailed);
-    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(1900)) << "closed before the bound";
+    EXPECT_GE(std::chrono::steady_clock::now() - start, std::chrono::milliseconds(5900)) << "closed before the bound";
     const auto again = std::chrono::steady_clock::now();
     EXPECT_THROW(d->wait(s), SubmissionFailed);
     const SubmitSerial next = copy(rb, 1);
     EXPECT_NO_THROW(d->wait(next));
     // The defect this catches is a closed outcome that waits out the bound again; half the bound separates it from a
-    // slow GPU or a loaded machine.
-    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(1)) << "the closed outcome was waited for again";
+    // slow GPU or a loaded machine (a GPU restart under load once stretched this stretch to 2.2 s).
+    EXPECT_LT(std::chrono::steady_clock::now() - again, std::chrono::seconds(3)) << "the closed outcome was waited for again";
     EXPECT_TRUE(holds(rb, 2));
     EXPECT_EQ(messagesNaming("did not arrive within"), 1u);
 }
