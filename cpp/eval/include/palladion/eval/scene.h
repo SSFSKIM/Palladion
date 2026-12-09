@@ -149,6 +149,20 @@ struct EvaluatedScene {
   std::vector<char> has_read;
 };
 
+struct Memo;  // captures.h
+
+/// A value the evaluator computes once per clip (captures.h Memo), as frames use it.
+struct ClipMemoValue {
+  /// A Start or an End: the property's value, its components. A Capture: the values of
+  /// the clip's captured reads, in ClipGraph::Clip::captured's order.
+  std::vector<double> values;
+  /// A WarpClip's, whose values are geometry: its End, the geometry after it; its
+  /// Capture, the geometry at its start (local units), and `frame`, the node's
+  /// transform into its embedding then.
+  std::shared_ptr<const EvaluatedPath> geometry;
+  Mat4 frame{};
+};
+
 /// Whether SceneEvaluator::snapshot draws a 2D node, from its evaluated values (one
 /// definition of each test, which the snapshot calls): its inherited opacity shows,
 /// and then a fill, a stroke or both. An opacity is clamped to [0, 1] and each value
@@ -223,6 +237,16 @@ class SceneEvaluator {
   /// EvaluatorOptions::defer_missing_bakes), adds BAKE_INPUT_UNAVAILABLE naming the
   /// chain from one of them to the spring's node, and the spring. True when none does.
   bool bakes_available(std::span<const std::uint32_t> nodes, ir::Diagnostics& diagnostics) const;
+
+  /// The value computed once for clip `memo.clip` of Composition.tracks[`memo.track`]
+  /// that frames use: the same value, made by the same computation into the same
+  /// store, so asking computes nothing a frame would not, and nothing twice. Each kind
+  /// is taken in the state and at the instant captures.h's header gives it. Pure and
+  /// thread-safe, as evaluate is. Nothing, and nothing computed, for a memo no frame
+  /// state can need: the Start of a clip that does not start from the current value,
+  /// the End of a released clip, the Capture of a clip with neither a captured read
+  /// nor a warp, or a track or clip out of range.
+  std::optional<ClipMemoValue> clip_memo(const Memo& memo) const;
 
   /// The times of a frame's shutter steps: step s of n opens at
   /// frame_start(frame) + floor(s * frame length / n), so the steps spread evenly

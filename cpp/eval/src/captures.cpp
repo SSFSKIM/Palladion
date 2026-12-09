@@ -722,6 +722,40 @@ const ClipMemo& SceneEvaluator::Impl::captures_of(const TrackEval& tr, const Cli
   return *c.memo;
 }
 
+std::optional<ClipMemoValue> SceneEvaluator::clip_memo(const Memo& m) const {
+  const Impl& e = *impl_;
+  if (m.track >= e.tracks.size() || m.clip >= e.tracks[m.track].clips.size()) return std::nullopt;
+  const TrackEval& tr = e.tracks[m.track];
+  const ClipEval& c = tr.clips[m.clip];
+  const bool warp = c.kind == S::ClipContent::WarpClip;
+  ClipMemoValue out;
+  auto value = [&](const Vec4& v) { out.values.assign(v.begin(), v.begin() + tr.components); };
+  switch (m.kind) {
+    case Memo::Kind::Start:
+      if (!c.starts_current) return std::nullopt;
+      value(e.start_of(tr, c));
+      return out;
+    case Memo::Kind::End:
+      if (c.released) return std::nullopt;
+      if (warp)
+        out.geometry = e.warp_end(tr, c);
+      else
+        value(e.end_of(tr, c));
+      return out;
+    case Memo::Kind::Capture: {
+      if (!e.clip_graph || !e.clip_graph->clip(m.track, m.clip).captures()) return std::nullopt;
+      const ClipMemo& memo = e.captures_of(tr, c);
+      out.values = memo.captured;
+      if (warp) {
+        out.geometry = memo.warp_start;
+        out.frame = memo.warp_frame;
+      }
+      return out;
+    }
+  }
+  return std::nullopt;
+}
+
 std::shared_ptr<const EvaluatedPath> SceneEvaluator::Impl::warp_end(const TrackEval& tr, const ClipEval& c) const {
   ensure(memo_of(tr, c, Memo::Kind::End));
   return c.memo->warp_end;
