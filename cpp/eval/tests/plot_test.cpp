@@ -63,6 +63,59 @@ TEST(PlotBreaks, FloorBreaksAtEveryInteger) {
   expect_breaks_at(r, -3.5, 3.5, {-3, -2, -1, 0, 1, 2, 3}, [](double x) { return std::floor(x); }, 1e-6);
 }
 
+TEST(PlotBreaks, ModBreaksAtEveryMultiple) {
+  const auto mod = [](Builder& b, E a, E d) { return b.op(ExprOp::Mod, a, d); };
+  // Python's x % 0.75 over [-1.6, 1.6]: breaks at the multiples of 0.75, either sign of x.
+  auto r = breaks([&](Builder& b, E x) { return mod(b, x, b.constant(0.75)); }, -1.6, 1.6);
+  expect_breaks_at(r, -1.6, 1.6, {-1.5, -0.75, 0.0, 0.75, 1.5}, [](double x) { return x; }, 1e-6);
+  r = breaks([&](Builder& b, E x) { return mod(b, x, b.constant(-0.75)); }, -1.6, 1.6);
+  expect_breaks_at(r, -1.6, 1.6, {-1.5, -0.75, 0.0, 0.75, 1.5}, [](double x) { return x; }, 1e-6);
+  // Constant over the range: a zero dividend, and an infinite divisor of a positive x.
+  for (auto f : std::vector<std::function<E(Builder&, E)>>{
+           [&](Builder& b, E x) { return mod(b, b.constant(0), x + 1.0); },
+           [&](Builder& b, E x) { return mod(b, x, b.constant(INFINITY)); }}) {
+    r = breaks(f, 1, 2);
+    ASSERT_EQ(r.pieces.size(), 1u);
+    EXPECT_EQ(r.pieces[0].t0, 1);
+    EXPECT_EQ(r.pieces[0].t1, 2);
+  }
+}
+
+/// x // 3 as python/palladion/expr's floor_divide builds it from Mod (its near form,
+/// under the select that picks it where |a / b| < 2^49 and b is finite): a step at every
+/// multiple of 3, no other break, and a finite f32 bound away from the steps.
+E floor_divide_near(Builder& b, E x, E d) {
+  const E q = x / d, q0 = floor(q);
+  const E m = b.op(ExprOp::Mod, x, d);
+  const E up = b.op(ExprOp::And, eq(q, q0), lt(abs(d), 2.0 * abs(m)));
+  E near = select(up, q0 - 1.0, q0);
+  near = select(eq(near, b.constant(0)), select(lt(1.0 / q, b.constant(0)), b.constant(-0.0), b.constant(0)), near);
+  const E finite = eq(0.0 * d, b.constant(0));
+  return select(b.op(ExprOp::And, lt(abs(q), b.constant(0x1p49)), finite), near, b.constant(NAN));
+}
+
+TEST(PlotBreaks, FloorDivisionFromModBreaksAtEveryMultiple) {
+  const auto r = breaks([](Builder& b, E x) { return floor_divide_near(b, x, b.constant(3)); }, -7, 7);
+  expect_breaks_at(r, -7, 7, {-6, -3, 0, 3, 6}, [](double x) { return std::floor(x / 3); }, 1e-6);
+  // A varying divisor: 7 // x is 2 all over [3, 3.1].
+  const auto c = breaks([](Builder& b, E x) { return floor_divide_near(b, b.constant(7), x); }, 3, 3.1);
+  ASSERT_EQ(c.pieces.size(), 1u);
+  EXPECT_EQ(c.pieces[0].t1, 3.1);
+  Builder b;
+  const E x = b.param(0);
+  const E y = floor_divide_near(b, x, b.constant(3));
+  std::string error;
+  const std::uint32_t out[1] = {y.id};
+  auto p = Program::compile(b.graph, out, 1, 0, error);
+  ASSERT_TRUE(p) << error;
+  std::vector<Dual> v(1);
+  std::vector<Err> err(1);
+  const double at[1] = {7};
+  p->bound(Point{0, {}, at}, v, err);
+  EXPECT_EQ(v[0].v, 2);
+  EXPECT_FALSE(err[0].unbounded);
+}
+
 TEST(PlotBreaks, ContinuousFunctionsAreOnePiece) {
   for (auto f : std::vector<std::function<E(Builder&, E)>>{
            [](Builder&, E x) { return sin(x) * exp(-(x * x) / 4.0); },

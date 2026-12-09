@@ -12,6 +12,12 @@
 # The install is $PALLADION_DEPS/<platform>/<lock hash>, made by tools/bootstrap.
 # This file is the one implementation of the lock hash: bootstrap and the CMake
 # toolchain ask it.
+#
+# A machine's own settings, outside the repository, come last: the variables of
+# ~/.config/palladion/machine.env ($PALLADION_MACHINE_ENV), as `NAME=value` lines,
+# e.g. CMAKE_BUILD_PARALLEL_LEVEL, CARGO_BUILD_JOBS, and PALLADION_LOAD_CEILING and
+# PALLADION_LOAD_STOP, which GPU test binaries obey (cmake/gpu_test_guard.cpp). A
+# machine without the file has none of them.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -81,10 +87,20 @@ for uv_dir in "$deps_root/$platform"/tools/uv-*; do [ -x "$uv_dir/uv" ] && PATH=
 export PATH
 # The source tree is the Python import root: the SDK and C6's materializer side by side.
 export PYTHONPATH="$root/python:$root/python/palladion_materializer/src${PYTHONPATH:+:$PYTHONPATH}"
+machine_env="${PALLADION_MACHINE_ENV:-$HOME/.config/palladion/machine.env}"
+machine_vars=""
+if [ -f "$machine_env" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$machine_env"
+  set +a
+  machine_vars="$(sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$machine_env" | sort -u)"
+fi
 
 if [ "${1:-}" = "--print" ]; then
   for v in PALLADION_ROOT PALLADION_DEPS PALLADION_PLATFORM PALLADION_INSTALL PATH PYTHONPATH \
-           $( [ -f "$install_dir/env.sh" ] && sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$install_dir/env.sh" | sort -u ); do
+           $( [ -f "$install_dir/env.sh" ] && sed -n 's/^export \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$install_dir/env.sh" | sort -u ) \
+           $machine_vars; do
     printf 'export %s=%q\n' "$v" "${!v}"
   done
   exit 0

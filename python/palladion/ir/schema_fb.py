@@ -85,6 +85,8 @@ class ExprOp(object):
     Loop = 37
     LoopResult = 38
     Read = 39
+    Mod = 40
+    Sampled = 41
 
 
 # Tuple is a Loop's type: several values that only LoopResult reads.
@@ -203,6 +205,25 @@ class FlexJustify(object):
     SpaceEvenly = 5
 
 
+# An item's own alignment in its container (C3 V8); Auto takes the container's.
+class ItemAlign(object):
+    Auto = 0
+    Start = 1
+    Center = 2
+    End = 3
+    Stretch = 4
+    Baseline = 5
+
+
+# How a grid track is sized (CSS grid-template-columns and -rows).
+class TrackSizing(object):
+    Auto = 0
+    Fixed = 1
+    Fraction = 2
+    MinContent = 3
+    MaxContent = 4
+
+
 class SurfaceSource(object):
     NONE = 0
     ParametricSurface = 1
@@ -285,6 +306,13 @@ class ClipContent(object):
     Spring = 3
     ProgressClip = 4
     WarpClip = 5
+
+
+class LayoutState(object):
+    NONE = 0
+    FlexContainer = 1
+    GridContainer = 2
+    LayoutItem = 3
 
 
 class Tier1Geometry(object):
@@ -813,8 +841,18 @@ class ExprNode(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
         return o == 0
 
+    # ExprNode
+    def Resource(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def ExprNodeStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def ExprNodeAddOp(builder, op):
     builder.PrependUint16Slot(0, op, 0)
@@ -842,6 +880,9 @@ def ExprNodeAddArgs(builder, args):
 
 def ExprNodeStartArgsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def ExprNodeAddResource(builder, resource):
+    builder.PrependStructSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(resource), 0)
 
 def ExprNodeEnd(builder):
     return builder.EndObject()
@@ -1978,6 +2019,282 @@ def EquationEnd(builder):
 
 
 
+# A grid track. `value` is frame units for Fixed (finite, >= 0) and fr for Fraction
+# (finite, > 0); unread otherwise.
+class GridTrack(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GridTrack()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGridTrack(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GridTrackBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GridTrack
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GridTrack
+    def Sizing(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GridTrack
+    def Value(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def GridTrackStart(builder):
+    builder.StartObject(2)
+
+def GridTrackAddSizing(builder, sizing):
+    builder.PrependUint8Slot(0, sizing, 0)
+
+def GridTrackAddValue(builder, value):
+    builder.PrependFloat64Slot(1, value, 0.0)
+
+def GridTrackEnd(builder):
+    return builder.EndObject()
+
+
+
+# What a child of a flex or grid container states as an item of it (C3 V8). Absent:
+# the defaults. Read only when the node's parent is a container.
+class LayoutItem(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LayoutItem()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLayoutItem(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LayoutItemBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LayoutItem
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Whether the item takes part in the layout. An item out of the flow has no slot:
+    # it gets no LayoutBox at such a pose, so its last box stays in force (its first,
+    # if none came before). Independent of Visible: a hidden item in the flow keeps
+    # its slot (C3 AD5).
+    # LayoutItem
+    def InFlow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return True
+
+    # The flow orders items by `order`, then by node order (CSS `order`).
+    # LayoutItem
+    def Order(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int32Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutItem
+    def Grow(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # CSS flex-shrink; finite, >= 0. The default is 0, where CSS has 1: an item keeps
+    # its size unless told.
+    # LayoutItem
+    def Shrink(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+    # LayoutItem
+    def BasisType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutItem
+    def Basis(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # LayoutItem
+    def AlignSelf(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutItem
+    def JustifySelf(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # Grid placement: a name of the container's `areas`, else the lines below; with
+    # all unset the item is placed automatically, row-major. A name is a letter or
+    # `_`, then letters, digits, `_` and `-` (ASCII).
+    # LayoutItem
+    def Area(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # LayoutItem
+    def Column(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutItem
+    def Row(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutItem
+    def ColumnSpan(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 1
+
+    # LayoutItem
+    def RowSpan(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 1
+
+    # LayoutItem
+    def WidthType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # The item's own border box, frame units; absent is its content's size. A Text
+    # wraps at its width. Refused on an item that is itself a container, which has
+    # its own.
+    # LayoutItem
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # LayoutItem
+    def HeightType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutItem
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+def LayoutItemStart(builder):
+    builder.StartObject(17)
+
+def LayoutItemAddInFlow(builder, inFlow):
+    builder.PrependBoolSlot(0, inFlow, 1)
+
+def LayoutItemAddOrder(builder, order):
+    builder.PrependInt32Slot(1, order, 0)
+
+def LayoutItemAddGrow(builder, grow):
+    builder.PrependFloat64Slot(2, grow, 0.0)
+
+def LayoutItemAddShrink(builder, shrink):
+    builder.PrependFloat64Slot(3, shrink, 0.0)
+
+def LayoutItemAddBasisType(builder, basisType):
+    builder.PrependUint8Slot(4, basisType, 0)
+
+def LayoutItemAddBasis(builder, basis):
+    builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(basis), 0)
+
+def LayoutItemAddAlignSelf(builder, alignSelf):
+    builder.PrependUint8Slot(6, alignSelf, 0)
+
+def LayoutItemAddJustifySelf(builder, justifySelf):
+    builder.PrependUint8Slot(7, justifySelf, 0)
+
+def LayoutItemAddArea(builder, area):
+    builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(area), 0)
+
+def LayoutItemAddColumn(builder, column):
+    builder.PrependUint32Slot(9, column, 0)
+
+def LayoutItemAddRow(builder, row):
+    builder.PrependUint32Slot(10, row, 0)
+
+def LayoutItemAddColumnSpan(builder, columnSpan):
+    builder.PrependUint32Slot(11, columnSpan, 1)
+
+def LayoutItemAddRowSpan(builder, rowSpan):
+    builder.PrependUint32Slot(12, rowSpan, 1)
+
+def LayoutItemAddWidthType(builder, widthType):
+    builder.PrependUint8Slot(13, widthType, 0)
+
+def LayoutItemAddWidth(builder, width):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(width), 0)
+
+def LayoutItemAddHeightType(builder, heightType):
+    builder.PrependUint8Slot(15, heightType, 0)
+
+def LayoutItemAddHeight(builder, height):
+    builder.PrependUOffsetTRelativeSlot(16, flatbuffers.number_types.UOffsetTFlags.py_type(height), 0)
+
+def LayoutItemEnd(builder):
+    return builder.EndObject()
+
+
+
 # A flex container; its children are its items, laid out at key poses at build.
 class FlexContainer(object):
     __slots__ = ['_tab']
@@ -2063,8 +2380,44 @@ class FlexContainer(object):
             return obj
         return None
 
+    # FlexContainer
+    def WidthType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # The container's border box, frame units; absent sizes that axis to the items.
+    # With a size on its main axis `wrap` wraps.
+    # FlexContainer
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # FlexContainer
+    def HeightType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # FlexContainer
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
 def FlexContainerStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(12)
 
 def FlexContainerAddDirection(builder, direction):
     builder.PrependUint8Slot(0, direction, 0)
@@ -2089,6 +2442,18 @@ def FlexContainerAddPaddingType(builder, paddingType):
 
 def FlexContainerAddPadding(builder, padding):
     builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(padding), 0)
+
+def FlexContainerAddWidthType(builder, widthType):
+    builder.PrependUint8Slot(8, widthType, 0)
+
+def FlexContainerAddWidth(builder, width):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(width), 0)
+
+def FlexContainerAddHeightType(builder, heightType):
+    builder.PrependUint8Slot(10, heightType, 0)
+
+def FlexContainerAddHeight(builder, height):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(height), 0)
 
 def FlexContainerEnd(builder):
     return builder.EndObject()
@@ -2166,8 +2531,149 @@ class GridContainer(object):
             return obj
         return None
 
+    # GridContainer
+    def WidthType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GridContainer
+    def Width(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # GridContainer
+    def HeightType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GridContainer
+    def Height(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # GridContainer
+    def PaddingType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GridContainer
+    def Padding(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # The tracks. Absent or empty `column_tracks`: `columns` tracks of Auto. Absent or
+    # empty `row_tracks`: `rows` tracks of Auto. Tracks that are present are the
+    # stated tracks of their axis, and its count (`columns`, `rows`) is unread. An item
+    # placed, or an area named, beyond the stated tracks of an axis adds tracks of Auto
+    # there (CSS's implicit tracks).
+    # GridContainer
+    def ColumnTracks(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = GridTrack()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GridContainer
+    def ColumnTracksLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GridContainer
+    def ColumnTracksIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        return o == 0
+
+    # GridContainer
+    def RowTracks(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = GridTrack()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # GridContainer
+    def RowTracksLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GridContainer
+    def RowTracksIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(30))
+        return o == 0
+
+    # CSS grid-template-areas, one string per row ("title title", "eq note"): names
+    # (as LayoutItem.area) and `.` separated by spaces, every row with the same
+    # number of cells, every name one rectangle. The build refuses anything else.
+    # GridContainer
+    def Areas(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return ""
+
+    # GridContainer
+    def AreasLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # GridContainer
+    def AreasIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(32))
+        return o == 0
+
+    # GridContainer
+    def Align(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(34))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # GridContainer
+    def JustifyItems(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(36))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
 def GridContainerStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(17)
 
 def GridContainerAddColumns(builder, columns):
     builder.PrependUint32Slot(0, columns, 0)
@@ -2186,6 +2692,48 @@ def GridContainerAddRowGapType(builder, rowGapType):
 
 def GridContainerAddRowGap(builder, rowGap):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(rowGap), 0)
+
+def GridContainerAddWidthType(builder, widthType):
+    builder.PrependUint8Slot(6, widthType, 0)
+
+def GridContainerAddWidth(builder, width):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(width), 0)
+
+def GridContainerAddHeightType(builder, heightType):
+    builder.PrependUint8Slot(8, heightType, 0)
+
+def GridContainerAddHeight(builder, height):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(height), 0)
+
+def GridContainerAddPaddingType(builder, paddingType):
+    builder.PrependUint8Slot(10, paddingType, 0)
+
+def GridContainerAddPadding(builder, padding):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(padding), 0)
+
+def GridContainerAddColumnTracks(builder, columnTracks):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(columnTracks), 0)
+
+def GridContainerStartColumnTracksVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def GridContainerAddRowTracks(builder, rowTracks):
+    builder.PrependUOffsetTRelativeSlot(13, flatbuffers.number_types.UOffsetTFlags.py_type(rowTracks), 0)
+
+def GridContainerStartRowTracksVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def GridContainerAddAreas(builder, areas):
+    builder.PrependUOffsetTRelativeSlot(14, flatbuffers.number_types.UOffsetTFlags.py_type(areas), 0)
+
+def GridContainerStartAreasVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def GridContainerAddAlign(builder, align):
+    builder.PrependUint8Slot(15, align, 0)
+
+def GridContainerAddJustifyItems(builder, justifyItems):
+    builder.PrependUint8Slot(16, justifyItems, 0)
 
 def GridContainerEnd(builder):
     return builder.EndObject()
@@ -2952,8 +3500,19 @@ class Node(object):
             return self._tab.String(o + self._tab.Pos)
         return None
 
+    # What the node states as an item of its parent container (C3 V8).
+    # Node
+    def LayoutItem(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(26))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = LayoutItem()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def NodeStart(builder):
-    builder.StartObject(11)
+    builder.StartObject(12)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -2990,6 +3549,9 @@ def NodeAddProvenance(builder, provenance):
 
 def NodeAddLabel(builder, label):
     builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(label), 0)
+
+def NodeAddLayoutItem(builder, layoutItem):
+    builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(layoutItem), 0)
 
 def NodeEnd(builder):
     return builder.EndObject()
@@ -3652,9 +4214,13 @@ def SpringEnd(builder):
 # The property follows an expression of the clip's progress and of the state at its
 # start (C3 AD7): Param 0 is the clip's linear progress in [0, 1], and Params 1..n
 # the n components of the property's current value on the absolute layer, exactly
-# what a FromCurrent gives (Baked.resolved_from names it). Read leaves marked
-# captured are taken at the clip's start. Absolute only. The end value is the
-# expression at progress 1 with the same captured values, held as a Tween's is.
+# what a FromCurrent gives (Baked.resolved_from names it). Param n+1 is the time
+# since the clip's start (C3 AD13): (t - start) in integer Flicks, then one division
+# by 705,600,000 into seconds, as ExprClip's Param 0, so a whole-frame shift keeps
+# it bit-identical. Read leaves marked captured are taken at the clip's start.
+# Absolute only. The end value is the expression at progress 1 with the same
+# captured values, and Param n+1 at the clip's length in seconds, held as a Tween's
+# is. An expression reading Param n+1 is time-varying.
 class ProgressClip(object):
     __slots__ = ['_tab']
 
@@ -3832,8 +4398,21 @@ class Clip(object):
             return obj
         return None
 
+    # When true, the clip does not hold: from its end the property takes what it would
+    # take if the clip were absent (an earlier clip's hold or the base; on the additive
+    # layer, nothing added), and a released clip is never a predecessor (a FromCurrent,
+    # a Spring's start, and a ProgressClip's state parameters resolve past
+    # it). Spans are half-open, so at its end the clip is already absent, for evaluation,
+    # captures and left-limit reads alike. A zero-length released clip is refused.
+    # Clip
+    def Release(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def ClipStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def ClipAddInterval(builder, interval):
     builder.PrependUint32Slot(0, interval, 0)
@@ -3852,6 +4431,9 @@ def ClipAddContent(builder, content):
 
 def ClipAddProvenance(builder, provenance):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(provenance), 0)
+
+def ClipAddRelease(builder, release):
+    builder.PrependBoolSlot(6, release, 0)
 
 def ClipEnd(builder):
     return builder.EndObject()
@@ -4011,6 +4593,224 @@ def NarrationClipAddKey(builder, key):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
 
 def NarrationClipEnd(builder):
+    return builder.EndObject()
+
+
+
+# One assignment of a pose: on `node`, the members of `state` named in `fields` take
+# the values `state` gives them, and every other member keeps the value in force.
+# `fields` holds field ids of `state`'s table, strictly ascending; a Value member is
+# named by its value's id (FlexContainer.gap is 5), and such a member named with no
+# value in `state` becomes absent (a `width` back to sizing to the items). `node` is
+# the pose's container, with a state of its own kind, or one of its children, with
+# a LayoutItem. `state` holds no member that `fields` does not name (an unnamed
+# scalar at its default is unread; a named one is assigned its default), so every
+# value in it is one the set assigns.
+class LayoutSet(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LayoutSet()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLayoutSet(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LayoutSetBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LayoutSet
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LayoutSet
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutSet
+    def StateType(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutSet
+    def State(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            from flatbuffers.table import Table
+            obj = Table(bytearray(), 0)
+            self._tab.Union(obj, o)
+            return obj
+        return None
+
+    # LayoutSet
+    def Fields(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint16Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 2))
+        return 0
+
+    # LayoutSet
+    def FieldsAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint16Flags, o)
+        return 0
+
+    # LayoutSet
+    def FieldsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LayoutSet
+    def FieldsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+def LayoutSetStart(builder):
+    builder.StartObject(4)
+
+def LayoutSetAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def LayoutSetAddStateType(builder, stateType):
+    builder.PrependUint8Slot(1, stateType, 0)
+
+def LayoutSetAddState(builder, state):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(state), 0)
+
+def LayoutSetAddFields(builder, fields):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(fields), 0)
+
+def LayoutSetStartFieldsVector(builder, numElems):
+    return builder.StartVector(2, numElems, 2)
+
+def LayoutSetEnd(builder):
+    return builder.EndObject()
+
+
+
+# A declared key pose of a container, and its span (C3 AD11, contract Z6). From the
+# solved end E of `interval` on, the container's layout is its layout before E with
+# `sets` applied; poses apply in the order of E, and at one E in this vector's order.
+# When `interval` has positive length [S, E) it is the pose's span: each node the
+# pose moves (one whose origin at E differs from what it would be with this pose
+# left unapplied) travels to its slot of pose E over it, as Baked.layout_travel
+# records. An interval of zero length is a pose that steps. A span adds nothing to
+# the timing solve.
+class LayoutPose(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LayoutPose()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLayoutPose(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LayoutPoseBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LayoutPose
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LayoutPose
+    def Container(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutPose
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # The span's rate function: an ExprGraph node of Param 0 = linear progress in
+    # [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
+    # LayoutPose
+    def Rate(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+    # LayoutPose
+    def Sets(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = LayoutSet()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LayoutPose
+    def SetsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # LayoutPose
+    def SetsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
+    # LayoutPose
+    def Provenance(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Provenance()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def LayoutPoseStart(builder):
+    builder.StartObject(5)
+
+def LayoutPoseAddContainer(builder, container):
+    builder.PrependUint32Slot(0, container, 0)
+
+def LayoutPoseAddInterval(builder, interval):
+    builder.PrependUint32Slot(1, interval, 0)
+
+def LayoutPoseAddRate(builder, rate):
+    builder.PrependUint32Slot(2, rate, 4294967295)
+
+def LayoutPoseAddSets(builder, sets):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(sets), 0)
+
+def LayoutPoseStartSetsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def LayoutPoseAddProvenance(builder, provenance):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(provenance), 0)
+
+def LayoutPoseEnd(builder):
     return builder.EndObject()
 
 
@@ -4201,8 +5001,33 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
         return o == 0
 
+    # The declared layout poses and their spans (C3 Z6).
+    # Composition
+    def LayoutPoses(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = LayoutPose()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def LayoutPosesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def LayoutPosesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -4244,6 +5069,12 @@ def CompositionAddReads(builder, reads):
     builder.PrependUOffsetTRelativeSlot(8, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
 
 def CompositionStartReadsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def CompositionAddLayoutPoses(builder, layoutPoses):
+    builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(layoutPoses), 0)
+
+def CompositionStartLayoutPosesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
@@ -5037,6 +5868,120 @@ def MorphBakeEnd(builder):
 
 
 
+# A node's travel between layout slots over a declared span (C3 Z6). At a time t
+# with `start` <= frame(t) < `until`, the node's layout origin is
+#   from + (to - from) * rate(p),   p = (t - t(start)) / (t(end) - t(start)),
+# evaluated at t itself (every shutter step), in place of its box's origin. `start`,
+# `end` and `until` are frames, start < until <= end: `end` is the span's pose, and
+# `until` is where a span that ends later takes the node over, from where this one
+# had carried it. A node's travels are sorted by `start` and disjoint in
+# [start, until). `rate` is the span's rate function, as Tween.rate; `none` is linear.
+class LayoutTravel(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = LayoutTravel()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsLayoutTravel(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def LayoutTravelBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # LayoutTravel
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # LayoutTravel
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutTravel
+    def Start(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutTravel
+    def End(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutTravel
+    def Until(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # LayoutTravel
+    def From(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LayoutTravel
+    def To(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # LayoutTravel
+    def Rate(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def LayoutTravelStart(builder):
+    builder.StartObject(7)
+
+def LayoutTravelAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def LayoutTravelAddStart(builder, start):
+    builder.PrependInt64Slot(1, start, 0)
+
+def LayoutTravelAddEnd(builder, end):
+    builder.PrependInt64Slot(2, end, 0)
+
+def LayoutTravelAddUntil(builder, until):
+    builder.PrependInt64Slot(3, until, 0)
+
+def LayoutTravelAddFrom(builder, from_):
+    builder.PrependStructSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(from_), 0)
+
+def LayoutTravelAddTo(builder, to):
+    builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(to), 0)
+
+def LayoutTravelAddRate(builder, rate):
+    builder.PrependUint32Slot(6, rate, 4294967295)
+
+def LayoutTravelEnd(builder):
+    return builder.EndObject()
+
+
+
 # What the build bakes (FD3): absent in the wire form.
 class Baked(object):
     __slots__ = ['_tab']
@@ -5203,8 +6148,32 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # Baked
+    def LayoutTravel(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = LayoutTravel()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def LayoutTravelLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def LayoutTravelIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -5240,6 +6209,12 @@ def BakedAddMorphs(builder, morphs):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(morphs), 0)
 
 def BakedStartMorphsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakedAddLayoutTravel(builder, layoutTravel):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(layoutTravel), 0)
+
+def BakedStartLayoutTravelVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def BakedEnd(builder):

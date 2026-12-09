@@ -134,11 +134,21 @@ function(pld_library name)
   target_link_libraries(${name} PRIVATE ${A_DEPS} PUBLIC ${A_PUBLIC_DEPS})
 endfunction()
 
+# The load guard of GPU test binaries (cmake/gpu_test_guard.cpp). An object library:
+# its objects go into each binary whole, so the linker cannot drop the initializer.
+# Built only for the binaries that link it.
+add_library(pld_gpu_test_guard OBJECT EXCLUDE_FROM_ALL "${CMAKE_CURRENT_LIST_DIR}/gpu_test_guard.cpp")
+find_package(Threads REQUIRED)
+target_link_libraries(pld_gpu_test_guard PUBLIC Threads::Threads)
+
 function(pld_test name)
   cmake_parse_arguments(A "" "" "SOURCES;DEPS;LABELS" ${ARGN})
   add_executable(${name} ${A_SOURCES})
   target_compile_options(${name} PRIVATE -Wall -Wextra)
   target_link_libraries(${name} PRIVATE ${A_DEPS} GTest::gtest_main)
+  if("gpu" IN_LIST A_LABELS)
+    target_link_libraries(${name} PRIVATE pld_gpu_test_guard)
+  endif()
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES LABELS "${A_LABELS}")
 endfunction()

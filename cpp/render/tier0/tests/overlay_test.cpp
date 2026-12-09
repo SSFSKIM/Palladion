@@ -2,6 +2,9 @@
 // strokes, resources, one list per step given, and refusals.
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <numbers>
+
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/tier0/overlay.h"
 #include "scene.h"
@@ -69,6 +72,65 @@ TEST(Overlay, AStrokeIsTheNonZeroFillOfItsOutline) {
   EXPECT_EQ(px(o, 219, 90)[3], 1.f);
   EXPECT_EQ(px(o, 98, 90)[3], 0.f);
   EXPECT_EQ(px(o, 222, 90)[3], 0.f);
+}
+
+/// One white stroke of `o`, `width` frame units wide, in the join, cap and limit given, at 20 px
+/// per unit, resolved.
+static Overlay stroked(const Outline& o, float width, S::LineJoin join, S::LineCap cap, float miter_limit = 4) {
+  SnapshotScene s(16, 9);
+  auto d = inline_draw(o, {1, 1, 1, 1}, 1, 1);
+  d->stroke = std::make_unique<S::StrokeT>();
+  d->stroke->width = width;
+  d->stroke->join = join;
+  d->stroke->cap = cap;
+  d->stroke->miter_limit = miter_limit;
+  s.step().draws.push_back(std::move(d));
+  EXPECT_TRUE(palladion::ir::validate_snapshot(s.pack(), 1).items().empty());
+  OverlayLists l = lists_of(s, 320, 180);
+  return resolved(l.steps.at(0));
+}
+
+TEST(Overlay, AStrokesJoinAndCapComeFromTheSnapshot) {
+  // An L, 1 unit wide: (-3, 0) to (1, 0) to (1, 3). Pixel (x, y) covers x in [x/20 - 8, +0.05)
+  // units and y in (4.5 - (y+1)/20, 4.5 - y/20].
+  const Outline ell = Outline().move(-3, 0).line(1, 0).line(1, 3);
+  using J = S::LineJoin;
+  using C = S::LineCap;
+  const Overlay miter = stroked(ell, 1, J::Miter, C::Butt), round = stroked(ell, 1, J::Round, C::Round),
+                bevel = stroked(ell, 1, J::Bevel, C::Square);
+  auto alpha = [](const Overlay& o, int x, int y) { return px(o, x, y)[3]; };
+  // The outer corner at (1, 0): the miter's square [1, 1.5] x [-0.5, 0]; the round join's
+  // quarter disc of radius 0.5; the bevel's triangle under x - y = 1.5.
+  EXPECT_EQ(alpha(miter, 185, 95), 1.f);  // x 1.25..1.3, y -0.3..-0.25: within 0.43 of the vertex
+  EXPECT_EQ(alpha(round, 185, 95), 1.f);
+  EXPECT_EQ(alpha(bevel, 182, 91), 1.f);  // x 1.1..1.15, y -0.1..-0.05: short of the bevel
+  EXPECT_EQ(alpha(bevel, 186, 96), 0.f);  // x 1.3..1.35, y -0.35..-0.3: past it
+  EXPECT_EQ(alpha(miter, 189, 99), 1.f);  // x 1.45..1.5, y -0.5..-0.45: the miter's corner
+  EXPECT_EQ(alpha(round, 189, 99), 0.f);
+  // The open end at (-3, 0): a butt cap stops there; round and square caps reach 0.5 past it,
+  // the square one into its corners.
+  EXPECT_EQ(alpha(miter, 94, 90), 0.f);  // x -3.3..-3.25, y -0.05..0
+  EXPECT_EQ(alpha(round, 94, 90), 1.f);
+  EXPECT_EQ(alpha(bevel, 94, 90), 1.f);
+  EXPECT_EQ(alpha(round, 90, 80), 0.f);  // x -3.5..-3.45, y 0.45..0.5
+  EXPECT_EQ(alpha(bevel, 90, 80), 1.f);
+}
+
+TEST(Overlay, ATwentyDegreeCornerIsMitredAtLimitTenAndBevelledAtFour) {
+  // Arms 3 units long meeting at (2, 0) at 20 degrees, 0.2 units wide: the miter is
+  // 1 / sin(10 deg) = 5.76 widths long, within 10 and past 4. Mitred, the tip reaches
+  // x = 2 + 0.1 / sin(10 deg) = 2.58; bevelled, the stroke stops by x = 2.02.
+  const float c = std::cos(10 * std::numbers::pi_v<float> / 180), s = std::sin(10 * std::numbers::pi_v<float> / 180);
+  const Outline corner = Outline().move(2 - 3 * c, 3 * s).line(2, 0).line(2 - 3 * c, -3 * s);
+  const Overlay ten = stroked(corner, 0.2f, S::LineJoin::Miter, S::LineCap::Butt, 10),
+                four = stroked(corner, 0.2f, S::LineJoin::Miter, S::LineCap::Butt, 4);
+  for (int y : {89, 90}) {  // y in [-0.05, 0.05]
+    EXPECT_EQ(px(ten, 195, y)[3], 1.f) << y;  // x 1.75..1.8: the arms overlap
+    EXPECT_EQ(px(four, 195, y)[3], 1.f) << y;
+    EXPECT_GT(px(ten, 204, y)[3], 0.99f) << y;  // x 2.2..2.25: the tip is 0.115 wide there
+    EXPECT_EQ(px(four, 204, y)[3], 0.f) << y;
+  }
+  EXPECT_EQ(px(ten, 212, 90)[3], 0.f);  // x 2.6..2.65: past the tip
 }
 
 TEST(Overlay, EveryStepGivenIsOneListAndResourcesAreRead) {

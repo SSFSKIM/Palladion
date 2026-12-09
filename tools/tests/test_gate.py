@@ -271,37 +271,23 @@ def test_a_free_space_floor_that_is_not_a_number_is_refused(repo):
     assert r.returncode != 0 and "min_free_gb is a number" in r.stderr
 
 
-def test_a_host_that_sets_nice_runs_its_jobs_niced_and_a_timed_job_at_normal_priority(repo, tmp_path):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
-    write(repo, "ci/jobs.d/k0.toml", """
-        [[job]]
-        name = "work"
-        hosts = ["a", "b"]
-        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/nice.txt"'
-        [[job]]
-        name = "bench"
-        hosts = ["a"]
-        timed = true
-        run = 'sh -c "ps -o nice= -p \\$\\$" > "$PALLADION_ARTIFACTS/nice.txt"'
-    """)
-    r, status, rd = run(repo, tmp_path, "work", "bench")
-    base = os.nice(0)  # the gate's own `unit` job runs this test niced
-    seen = {(h, j): int((rd / h / j / "artifacts/nice.txt").read_text()) for h, j in (("a", "work"), ("b", "work"))}
-    # a grandchild of the job is at the host's niceness (or ours if higher); the other host's at ours
-    assert seen == {("a", "work"): max(base, 10), ("b", "work"): base}
-    assert f"(nice {max(base, 10)})" in (rd / "a/work/log.txt").read_text()
-    if base == 0:
-        assert status[("bench", "a")] == "pass" and int((rd / "a/bench/artifacts/nice.txt").read_text()) == 0
-    else:  # a timed job never runs below normal priority
-        assert status[("bench", "a")] == "fail"
-        assert "a timed job runs at normal priority" in (rd / "a/bench/log.txt").read_text() or \
-            "normal priority" in r.stdout + r.stderr
+def test_land_reads_another_revisions_hosts_and_the_gate_only_its_own(repo):
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    old = HOSTS.replace('description = "first"', 'description = "first"\nnice = 10\nquiet_file = "~/q"')
+    cfg = gate_mod.load_config(repo, {"ci/hosts.toml": old})  # how land reads trunk's and the candidate's
+    assert set(cfg.hosts) == {"a", "b", "c"}
+    write(repo, "ci/hosts.toml", old)
+    assert "keys ['nice', 'quiet_file']" in gate(repo, "list").stderr
 
 
-def test_nice_is_a_niceness_and_timed_a_boolean(repo):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 25'))
-    assert "nice is an integer from 0 to 19" in gate(repo, "list").stderr
-    write(repo, "ci/hosts.toml", HOSTS)
+def test_a_run_id_is_one_word(repo):
+    r = gate(repo, "exec", "x", "--host", "a", "--run-id", "r1\n")
+    assert r.returncode != 0 and "bad run id" in r.stderr
+
+
+def test_timed_is_a_boolean(repo):
     write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\ntimed = "yes"\n')
     assert "timed is true or false" in gate(repo, "list").stderr
 
@@ -318,14 +304,15 @@ def test_the_compile_launcher_keeps_environment_names_that_are_not_shell_identif
         assert f"{name}=/some/where" in r.stdout.splitlines()
 
 
-def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp_path):
-    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nnice = 10'))
+def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed_job(repo, tmp_path):
+    """Jobs run at the gate's own priority. Started niced by hand, the gate passes its
+    niceness to the compiler cache (cmake/sccache-launch) and refuses to time anything."""
     probe = 'env SCCACHE_DIR=/c SCCACHE_SERVER_PORT=4271 PALLADION_SCCACHE_BIN=/usr/bin/env {} sh -c ' \
-            '"echo \\$SCCACHE_DIR \\$SCCACHE_SERVER_PORT"'.format(REPO / "cmake/sccache-launch")
+            '"echo \\$SCCACHE_DIR \\$SCCACHE_SERVER_PORT \\$(ps -o nice= -p \\$\\$)"'.format(REPO / "cmake/sccache-launch")
     write(repo, "ci/jobs.d/k0.toml", f"""
         [[job]]
         name = "build"
-        hosts = ["a", "b"]
+        hosts = ["a"]
         run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
         [[job]]
         name = "bench"
@@ -333,14 +320,126 @@ def test_a_niced_entry_sends_its_compiles_to_a_niced_server_of_its_own(repo, tmp
         timed = true
         run = '{probe} > "$PALLADION_ARTIFACTS/server.txt"'
     """)
-    env = {**os.environ, "PALLADION_SCCACHE_NICE": "5"}  # inherited, and not ours to keep
-    rd = tmp_path / "run"
-    subprocess.run([str(repo / "tools/gate"), "run", "build", "bench", "--as", "a,b,c", "--run-dir", str(rd)],
-                   cwd=repo, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}, capture_output=True)
-    seen = {(h, j): (rd / h / j / "artifacts/server.txt").read_text().split()
-            for h, j in (("a", "build"), ("b", "build"), ("a", "bench")) if (rd / h / j / "artifacts/server.txt").exists()}
-    level = max(10, os.nice(0))
-    assert seen[("a", "build")] == [f"/c-nice{level}", str(4271 + level)]
-    if os.nice(0) == 0:  # a gate that is itself niced routes every untimed entry to a niced server
-        assert seen[("b", "build")] == ["/c", "4271"]
-        assert seen[("a", "bench")] == ["/c", "4271"]
+    env = {**os.environ, "PALLADION_SCCACHE_NICE": "5",  # inherited, and not ours to keep
+           "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}
+    seen = {}
+    for extra in (0, 10):
+        rd = tmp_path / f"run{extra}"
+        r = subprocess.run(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
+                            "--run-dir", str(rd)], cwd=repo, env=env, capture_output=True, text=True)
+        level = min(os.nice(0) + extra, 19)
+        server = (rd / "a/build/artifacts/server.txt").read_text().split()
+        if level == 0:
+            assert server == ["/c", "4271", "0"], r.stdout + r.stderr
+            assert (rd / "a/bench/artifacts/server.txt").read_text().split() == ["/c", "4271", "0"]
+        else:
+            assert server == [f"/c-nice{level}", str(4271 + level), str(level)], r.stdout + r.stderr
+            assert "a timed job runs at normal priority" in r.stdout
+        seen[extra] = server
+    assert seen[0] != seen[10]
+
+
+def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path):
+    """The remote half of the check before a machine's first job, run here in a shell."""
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    home = tmp_path / "home"
+    (home / ".local/share/palladion-deps/linux-x86_64/abc123").mkdir(parents=True)
+    cmd = gate_mod.preflight_command("abc123")
+
+    def probe(**env):
+        r = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, check=True,
+                           env={"PATH": os.environ["PATH"], "HOME": str(home), **env})
+        return r.stdout.splitlines()
+
+    lines = probe()
+    assert len(lines[0].split()) >= 4 and lines[1:] == []  # the directory, but no published install
+    (home / ".local/share/palladion-deps/linux-x86_64/abc123/env.sh").write_text("")
+    assert probe()[1:] == ["install-ok"]
+    assert probe(PALLADION_DEPS=str(tmp_path / "elsewhere"))[1:] == []
+    with pytest.raises(SystemExit):
+        gate_mod.preflight_command("abc; rm -rf ~")
+
+
+def test_a_remote_machine_without_the_install_fails_before_any_job(monkeypatch):
+    import sys
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    df = "/dev/disk 100000000 1 90000000 1% /home/x/c1\n"
+    for out, want in ((df + "install-ok\n", ""),
+                      (df, "host l4 has no dependency install for this lock (abc123): run `tools/on l4 tools/bootstrap`"),
+                      ("/dev/disk 1 1 1000 1% /x\ninstall-ok\n", "host l4 has 0 GB free, needs 20")):
+        monkeypatch.setattr(gate_mod, "bounded", lambda cmd, t, out=out: subprocess.CompletedProcess(cmd, 0, out, ""))
+        got = gate_mod.Machine("some-alias").preflight(20, "l4", "abc123")
+        assert got.startswith(want) and (want or got == ""), got
+
+
+def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, tmp_path):
+    import fcntl
+    home = tmp_path / "home"
+    lock = home / ".local/share/palladion-gate/live" / f"{repo.name}.lock"
+    lock.parent.mkdir(parents=True)
+    write(repo, "ci/hosts.toml", HOSTS.replace('description = "first"', 'description = "first"\nssh = "nowhere.invalid"'))
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "x"\nhosts = ["a"]\nrun = "true"\n')
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    env["HOME"] = str(home)
+
+    def on(*args, **extra):
+        return subprocess.run([str(repo / "tools/on"), *args], cwd=repo, capture_output=True, text=True,
+                              env={**env, **extra}, timeout=120)
+
+    with open(lock, "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.write("run 20261208-000000-wt-abc-1 nowhere.invalid")
+        f.flush()
+        for args in (("a", "true"), ("a", "--commit", "HEAD", "true"), ("nowhere.invalid", "true")):
+            r = on(*args)
+            assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using ~/c1/wt on" in r.stderr, r.stderr
+        # a machine the run does not use, --no-sync, and the run's own syncs go ahead (and then fail to
+        # reach the made-up machine)
+        assert "is using" not in on("elsewhere.invalid", "true").stderr
+        assert "is using" not in on("a", "--no-sync", "true").stderr
+        assert "is using" not in on("a", "true", PALLADION_GATE_LIVE_RUN="20261208-000000-wt-abc-1").stderr
+        # a second gate run from this worktree is refused before it reaches any machine
+        r = subprocess.run([str(repo / "tools/gate"), "run", "x", "--run-dir", str(tmp_path / "run")], cwd=repo,
+                           capture_output=True, text=True, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+        assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using this worktree's checkouts" in r.stderr
+    r = on("a", "true")  # free again: the sync starts (and cannot reach the machine)
+    assert r.returncode != 0 and "is using" not in r.stderr
+
+
+def test_an_unfetched_job_counts_as_passed_on_its_hosts_status(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    cfg = SimpleNamespace(hosts={"l4": {"status": "premerge (l4)"}, "cross": {"status": "premerge (cross)"}})
+    n = lambda job, host, status: SimpleNamespace(job=job, host=host, status=status, reason="")  # noqa: E731
+    nodes = {1: n("build", "l4", "pass"), 2: n("replay", "l4", "unfetched"), 3: n("compare", "cross", "skip")}
+    posted = []
+    monkeypatch.setattr(gate_mod.subprocess, "run", lambda cmd, **k: posted.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+    gate_mod.post_statuses(cfg, nodes, ["l4", "cross"], [], "abc")
+    got = {next(a[8:] for a in c if a.startswith("context=")): (next(a[6:] for a in c if a.startswith("state=")),
+                                                                next(a[12:] for a in c if a.startswith("description=")))
+           for c in posted}
+    assert got == {"premerge (l4)": ("success", "2 job(s) passed; artifacts of replay not fetched"),
+                   "premerge (cross)": ("failure", "failed: compare")}
+
+
+def test_a_stopped_run_kills_its_transfers_in_flight():
+    import sys
+    import threading
+    import time
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("r", gate_mod.bounded(["sh", "-c", "sleep 60 & wait"], 120)))
+    t0 = time.time()
+    t.start()
+    while not gate_mod.IN_FLIGHT and time.time() - t0 < 10:
+        time.sleep(0.01)
+    gate_mod.stop_in_flight()
+    t.join(10)
+    assert not t.is_alive() and out["r"].returncode != 0 and time.time() - t0 < 10
