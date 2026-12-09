@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 
 #include "palladion/ir/build.h"
@@ -44,17 +45,35 @@ struct TypesetAsk {
 /// diagnostic.
 std::optional<TypesetAsk> typeset_ask(const schema::ScenePackage& package, std::uint32_t node);
 
-/// Replaces `node`'s one TypesetResult in `build` by what the typeset stage writes had the library
-/// returned `content` for it: the same members, resources and units, items as the stage writes
-/// them (when the node declares Glyph children). `arena` is the arena `content` came from;
-/// `units` is frame units per unit of `content` (the font size for a content set alone). False,
-/// with a diagnostic naming the node, where the stage would refuse, or where the node is not a
-/// text the stage set. Touches no other node's result and makes no library call. The replaced
-/// result's resources stay in the build unreferenced; what finish() does with an unreferenced
-/// resource is its own rule (palladion/ir/build.h). A package with no re-set text bakes the bytes
-/// it always did.
-bool rewrite_typeset_result(ir::PackageBuild& build, std::uint32_t node, const PldTsResults& arena,
-                            const PldTsContent& content, double units, ir::Diagnostics& diagnostics);
+/// One text's set content, to be written as the typeset stage writes a result: `node`'s, from
+/// `content`, which `arena` holds; `units` is frame units per unit of `content` (the font size
+/// for a content set alone).
+struct TypesetRewrite {
+  std::uint32_t node = 0;
+  const PldTsResults* arena = nullptr;
+  const PldTsContent* content = nullptr;
+  double units = 1;
+};
+
+/// Replaces each rewrite's node's one TypesetResult in `build` by what the typeset stage writes
+/// had the library returned that content for it: the same members, resources and units, items as
+/// the stage writes them (when the node declares Glyph children). Reads the package once and
+/// makes one mutable pass, whatever the count. False, with a diagnostic naming the node, where
+/// the stage would refuse, where the node is not a text the stage set, or where a node comes
+/// twice; then no result changes (a result built before the refusal may leave its resources in
+/// the build, unreferenced). Touches no other node's result and makes no library call, so
+/// typeset_calls() does not count it. The replaced results' resources stay in the build
+/// unreferenced; what finish() does with an unreferenced resource is its own rule
+/// (palladion/ir/build.h). A package with no re-set text bakes the bytes it always did.
+bool rewrite_typeset_results(ir::PackageBuild& build, std::span<const TypesetRewrite> rewrites,
+                             ir::Diagnostics& diagnostics);
+
+/// rewrite_typeset_results for one text.
+inline bool rewrite_typeset_result(ir::PackageBuild& build, std::uint32_t node, const PldTsResults& arena,
+                                   const PldTsContent& content, double units, ir::Diagnostics& diagnostics) {
+  const TypesetRewrite one{node, &arena, &content, units};
+  return rewrite_typeset_results(build, std::span<const TypesetRewrite>(&one, 1), diagnostics);
+}
 
 /// The registered code for a library status, and the status's name.
 const ir::DiagnosticCode& code_of(std::int32_t status);

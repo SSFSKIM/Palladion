@@ -4,11 +4,13 @@
 // give the stage's package byte for byte.
 #include <gtest/gtest.h>
 
+#include <array>
 #include <deque>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "palladion/daemon/core/item_outline.h"
 #include "palladion/daemon/jobs/build.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/ir/container.h"
@@ -151,7 +153,8 @@ TEST(TypesetCall, AnAskIsTheStagesRequestAndReadsOnlyTheNode) {
   }
 }
 
-TEST(TypesetCall, TheStagesOwnContentWrittenBackGivesTheStagesPackage) {
+// Every text the stage set, rewritten from the stage's own contents: one at a time, or in one batch.
+void the_stages_own_content_written_back(bool batch) {
   et::Package p = scene();
   ir::Diagnostics d;
   const auto stage = build(p, d);
@@ -171,15 +174,28 @@ TEST(TypesetCall, TheStagesOwnContentWrittenBackGivesTheStagesPackage) {
     detail::Arena arena;
     if (detail::typeset(requests.data(), requests.size(), &arena.r) != PLD_TS_OK) return false;
     const std::uint64_t set = jobs::typeset_calls();
-    for (std::size_t k = 0; k < nodes.size(); ++k)
-      if (!detail::rewrite_typeset_result(b, nodes[k], *arena.r, arena.r->results[k].content, asks[k].size, d))
-        return false;
+    if (batch) {
+      std::vector<detail::TypesetRewrite> all;
+      for (std::size_t k = 0; k < nodes.size(); ++k)
+        all.push_back({nodes[k], arena.r, &arena.r->results[k].content, asks[k].size});
+      if (!detail::rewrite_typeset_results(b, all, d)) return false;
+    } else {
+      for (std::size_t k = 0; k < nodes.size(); ++k)
+        if (!detail::rewrite_typeset_result(b, nodes[k], *arena.r, arena.r->results[k].content, asks[k].size, d))
+          return false;
+    }
     calls = jobs::typeset_calls() - set;
     return true;
   });
   ASSERT_TRUE(rewritten) << et::messages(d);
   EXPECT_EQ(calls, 0u) << "rewriting makes no library call";
   EXPECT_EQ(stage->file, rewritten->file) << "a rewritten result differs from the stage's";
+}
+
+TEST(TypesetCall, TheStagesOwnContentWrittenBackGivesTheStagesPackage) { the_stages_own_content_written_back(false); }
+
+TEST(TypesetCall, TheStagesOwnContentWrittenBackInOneBatchGivesTheStagesPackage) {
+  the_stages_own_content_written_back(true);
 }
 
 TEST(TypesetCall, ARewriteReplacesOnlyItsNodeAndRefusesWhatTheStageRefuses) {
@@ -253,4 +269,64 @@ TEST(TypesetCall, ARewriteReplacesOnlyItsNodeAndRefusesWhatTheStageRefuses) {
   EXPECT_EQ(none.items().size(), 1u);
   EXPECT_EQ(b->resource_count(), resources);
   EXPECT_EQ(results(), after) << "a refused rewrite changes nothing";
+
+  // A batch is refused whole: a node named twice, and a good rewrite followed by a refused one.
+  const detail::TypesetRewrite good{1, arena.r, &arena.r->results[0].content, ask->size};
+  const PldTsContent bad = out_of_range(*ib.r, items);
+  ir::Diagnostics twice;
+  const std::vector<detail::TypesetRewrite> doubled{good, good};
+  EXPECT_FALSE(detail::rewrite_typeset_results(*b, doubled, twice));
+  EXPECT_NE(et::messages(twice).find("twice"), std::string::npos) << et::messages(twice);
+  EXPECT_EQ(results(), after) << "a refused batch changes no result";
+  ir::Diagnostics late;
+  const std::vector<detail::TypesetRewrite> then_bad{good, {items_node, ib.r, &bad, ia->size}};
+  EXPECT_FALSE(detail::rewrite_typeset_results(*b, then_bad, late));
+  EXPECT_NE(et::messages(late).find("node " + std::to_string(items_node)), std::string::npos) << et::messages(late);
+  EXPECT_EQ(results(), after) << "a refused batch changes no result";
+}
+
+TEST(TypesetCall, ABatchWritesEachTextFromItsOwnArena) {
+  // Two equations with Glyph children, each set in its own arena at twice its units: the same
+  // outline index names different glyphs in the two arenas, and each item names its own.
+  et::Package p;
+  const std::string other = "y - q";
+  const std::uint32_t first = text(p, true, kItems, 0.5);
+  glyphs_of(p, first, kItems);
+  const std::uint32_t second = text(p, true, other, 0.4);
+  glyphs_of(p, second, other);
+  p.t().root = p.seq({p.frames(2)});
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = p.wire();
+  std::optional<ir::PackageBuild> b = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(b && ir::validate_stage(*b, d) && jobs::typeset_stage(*b, d)) << et::messages(d);
+
+  const std::array<std::uint32_t, 2> nodes{first, second};
+  std::array<detail::Arena, 2> arenas;
+  std::vector<detail::TypesetRewrite> batch;
+  std::array<double, 2> widths{};
+  for (std::size_t k = 0; k < 2; ++k) {
+    const auto ask = detail::typeset_ask(b->view(), nodes[k]);
+    ASSERT_TRUE(ask);
+    ASSERT_EQ(detail::typeset(&ask->request, 1, &arenas[k].r), PLD_TS_OK);
+    widths[k] = 2 * ask->size * double(arenas[k].r->results[0].content.width);
+    batch.push_back({nodes[k], arenas[k].r, &arenas[k].r->results[0].content, 2 * ask->size});
+  }
+  ASSERT_TRUE(detail::rewrite_typeset_results(*b, batch, d)) << et::messages(d);
+
+  const auto* results = b->view().baked()->typeset();
+  for (std::size_t k = 0; k < 2; ++k) {
+    const S::TypesetResult* r = nullptr;
+    for (const S::TypesetResult* x : *results)
+      if (x->node() == nodes[k]) r = x;
+    ASSERT_NE(r, nullptr);
+    EXPECT_DOUBLE_EQ(r->width(), widths[k]) << "node " << nodes[k] << " was not rewritten";
+    const PldTsContent& c = arenas[k].r->results[0].content;
+    ASSERT_EQ(r->items()->size(), c.item_count);
+    for (std::size_t i = 0; i < c.item_count; ++i) {
+      const auto bytes = b->resource(r->items()->Get(i)->outline().index());
+      EXPECT_EQ(std::vector<std::uint8_t>(bytes.begin(), bytes.end()),
+                palladion::daemon::item_outline(*arenas[k].r, c.items[i]))
+          << "node " << nodes[k] << " item " << i << " names another arena's outline";
+    }
+  }
 }
