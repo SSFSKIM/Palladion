@@ -15,6 +15,7 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 |---|---|---|
 | `fading.py` | `manim/animation/fading.py` | The fade is the node's opacity; the shift and scale are recorded on the kernel's view of the subject |
 | `rotation.py` | `manim/animation/rotation.py` | A turn of each node about the point, read when the animation starts |
+| `movement.py`, `_proportion.py` | `manim/animation/movement.py`, `manim/mobject/types/vectorized_mobject.py` (`point_from_proportion`) | The subject's translation follows the path's point, an expression of progress: a choice over the path's curves by their length table, read through the path's world transform |
 | `creation.py` | `manim/animation/creation.py` | A partial path is the path's visible range (the engine's trim), asked of each drawn member |
 
 The frames equal the pinned release's (goldens `tests/parity/goldens/v5_*.json`, compared

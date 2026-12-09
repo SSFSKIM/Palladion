@@ -2,7 +2,8 @@
 
 from .creation import Create
 from .fading import FadeIn, FadeOut
+from .movement import MoveAlongPath
 from .rotation import Rotate
 from .spring import SpringTo
 
-__all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Create"]
+__all__ = ["FadeIn", "FadeOut", "SpringTo", "Rotate", "Create", "MoveAlongPath"]

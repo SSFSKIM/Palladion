@@ -16,3 +16,4 @@ def _one(cls):
 
 
 SAMPLES = {name: _one for name in ("Create", "FadeIn", "FadeOut", "Rotate")}
+SAMPLES["MoveAlongPath"] = lambda cls: cls(_path(), _path())
