@@ -885,3 +885,43 @@ def test_a_succession_that_stops_short_with_two_members_on_one_property_is_refus
                                rate_func=half, run_time=3)
     with pytest.raises(NotImplementedError, match="Sequential"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("kw, frames, want", [
+    ({"lag_ratio": 0.5}, (9, 10, 11, 14, 15, 16, 20), [
+        (0.988553420461302, 0.0, 0.0), (1.0, 0.35, 0.0), (1.0, 0.513935395365797, 0.0),
+        (1.0, 0.691987394322912, 0.0), (1.0, 0.7, 0.5), (1.0, 0.7, 0.734193421951139), (1.0, 0.7, 1.0)]),
+    ({"lag_ratio": 0.5, "rate_func": "smooth", "run_time": 3}, (12, 14, 15, 16, 18, 19, 29, 30), [
+        (0.579444617669345, 0.0, 0.0), (0.971629552462791, 0.0, 0.0), (1.0, 0.35, 0.0),
+        (1.0, 0.592706924404709, 0.0), (1.0, 0.698250605053351, 0.0), (1.0, 0.7, 0.71524607968345),
+        (1.0, 0.7, 0.999632137799229), (1.0, 0.7, 1.0)]),
+])
+def test_a_succession_with_a_lag_below_one_hands_off_as_manims(kw, frames, want) -> None:
+    """Manim's Succession plays one member at a time: the next begins when the one before
+    ends, at its own lagged progress (a jump), on the group's clock. Pinned from Manim
+    0.20.1 at 10 fps: a's shift, b's fill opacity, c's rise."""
+    from palladion.rate import smooth
+
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(3.0, 0.0)), square(at=(-3.0, 0.0))
+    b.set_fill(opacity=0.0)
+    s = TL.Scene(fps=10)
+    s.add(a, b, c)
+    kw = {**kw, "rate_func": smooth} if kw.get("rate_func") == "smooth" else kw
+    members = [a.animate(rate_func=smooth).shift(C.RIGHT), b.animate(rate_func=smooth).set_fill(opacity=0.7),
+               c.animate(rate_func=smooth).shift(C.UP)]
+    for k, m in enumerate(members):
+        m.key = f"m{k}"
+    s.timeline = TL.Succession(*members, **kw)
+    pl = Played(s, "m0", "m1", "m2").watch(a, b, c)
+    for k, w in zip(frames, want, strict=True):
+        got = (pl.points(a, k).min(axis=0)[0] - pl.points(a, 0).min(axis=0)[0], pl.prop(b, P.FillOpacity, k)[0],
+               pl.points(c, k).min(axis=0)[1] - pl.points(c, 0).min(axis=0)[1])
+        assert got == pytest.approx(w, abs=1e-12), k
+
+
+@pytest.mark.parametrize("lag", [1.5, -0.5])
+def test_a_succession_with_a_lag_above_one_or_below_zero_is_refused_naming_its_form(lag) -> None:
+    with pytest.raises(NotImplementedError, match="Wait" if lag > 1 else "lag_ratio"):
+        TL.Succession(TL.Wait(1), TL.Wait(1), lag_ratio=lag)

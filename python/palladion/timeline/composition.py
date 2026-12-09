@@ -322,9 +322,18 @@ class Succession(AnimationGroup):
 
     def __init__(self, *animations, lag_ratio: float = 1, **kwargs):
         super().__init__(*animations, lag_ratio=lag_ratio, **kwargs)
-        if self.lag_ratio != 1:
-            raise NotImplementedError(f"Succession(lag_ratio={lag_ratio}): members that overlap are left to Manim's "
-                                      "frame sampling, which V5 registers; write an AnimationGroup or LaggedStart")
+        # Below 1 Manim still plays one member at a time: each begins when the one before
+        # ends, at its own lagged progress (`member_value` on the group's clock).
+        if self.lag_ratio > 1:
+            raise NotImplementedError(
+                f"Succession(lag_ratio={lag_ratio}): Manim begins each member when the one before ends and asks it "
+                "for a progress below 0 until its lagged start, which a member's rate function may carry below 0 "
+                "(linear extrapolates). Where each member's rate function holds 0 there (smooth, ...), the frames "
+                "are a Succession with the gaps as waits: Succession(a, Wait((lag_ratio - 1) * a.run_time), b, ...) "
+                "with the run time scaled as the group's")
+        if self.lag_ratio < 0:
+            raise NotImplementedError(f"Succession(lag_ratio={lag_ratio}): a member that starts before the one "
+                                      "before it is not built; give it a lag_ratio in [0, 1]")
 
     def removes(self):
         return [m for a in self.animations for m in a.removes()]
@@ -364,7 +373,7 @@ class Succession(AnimationGroup):
         its start, where Manim's Succession begins each when it is reached: the same
         frames while no two members write one property of one object, refused otherwise
         (`_StopsShort`)."""
-        if not self._stops_short():
+        if self.lag_ratio != 1 or not self._stops_short():
             return None
         return _StopsShort(*self.animations, group=self.group, lag_ratio=1, rate_func=self.rate_func,
                            run_time=self.run_time, key=self.key)
@@ -404,9 +413,11 @@ class Succession(AnimationGroup):
         for e in ends:
             lo, hi = bounds[-1], N
             if float(rate(hi / N)) * M < e:
-                raise NotImplementedError(f"{type(self).__name__}: its rate function stops short of a member, which "
-                                          "Manim never begins while it plays and finishes at its end: those are the "
-                                          "frames of AnimationGroup(..., lag_ratio=1) under the same rate function")
+                raise NotImplementedError(
+                    f"{type(self).__name__}(lag_ratio={self.lag_ratio}): its rate function stops short of a member, "
+                    "which Manim never begins while it plays and finishes at its end. Write it as "
+                    "Sequential(Succession(<the members it reaches>, lag_ratio=..., rate_func=<its rate scaled to their "
+                    "time>, run_time=<its run time>), Succession(<the rest>, run_time=0))")
             while lo < hi:  # the first frame at or past the member's end
                 mid = (lo + hi) // 2
                 if float(rate(mid / N)) * M >= e:

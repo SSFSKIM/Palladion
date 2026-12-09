@@ -279,9 +279,10 @@ class Compiler(PresenceMixin):
     def succession(self, g: Succession) -> T.Interval:
         """A `Sequential` of the members on one clock, the group's: its run time in whole
         frames, and member k from the first frame at which the group's time (its rate
-        function of its linear progress, times its members' total) reaches the member's
-        start, as Manim's `Succession.interpolate` hands off. Each member's progress is
-        the group's time over its window, so rounding a boundary to a frame never
+        function of its linear progress, times its members' total) reaches the end of the
+        member before it, as Manim's `Succession.interpolate` hands off. Each member's
+        progress is the group's time over its own window (from its lagged start: under a
+        lag_ratio below 1 it begins part-way, as Manim's does), so rounding a boundary to a frame never
         rescales a member: the frames show the group's time. Where every boundary is the
         member's own run time in whole frames, the member is its own leaf."""
         if g.length[0] != "fixed":
@@ -312,7 +313,8 @@ class Compiler(PresenceMixin):
                 continue
             if not own and (not a._groupable() or a._writes_own_clips()):
                 raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
-                                "other than linear, a run time of its own, or members that are not whole frames): "
+                                "other than linear, a run time of its own, a lag_ratio below 1, or members that are "
+                                "not whole frames): "
                                 "its motion is not a value of its progress, so the group's clock cannot be applied: "
                                 "write the members in a Sequential")
             ivk = self.beat(a, length=("fixed", T.Flicks(frames * f)))
