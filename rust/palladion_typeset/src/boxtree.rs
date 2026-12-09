@@ -89,14 +89,11 @@ impl<M: FnMut(LayoutInput, usize, &Style) -> LayoutOutput> Tree<M> {
         let out = compute_cached_layout(self, id, inputs, |tree, id, inputs| {
             let i = usize::from(id);
             // `TaffyView` measures every childless node as a leaf, which gives an empty grid
-            // none of the tracks it states; an empty grid that is not a measured node is
-            // laid out as a grid. Other empty containers keep the leaf measure, which lays
-            // them out as before (an empty flex or block container differs from its own
-            // algorithm only in rare cases: K3's report, "layout fixes").
+            // none of the tracks it states and an empty flex or block container a leaf's
+            // reading of its style (K3's report, "layout fixes"). Only a measured node goes
+            // to the measure function; an empty container is laid out by its own algorithm.
             let node = &tree.nodes[i];
-            let has_children = !node.children.is_empty();
-            let empty_grid = node.style.display == Display::Grid && !node.measured;
-            let mut output = match (node.style.display, has_children || empty_grid) {
+            let mut output = match (node.style.display, !node.measured) {
                 (Display::None, _) => compute_hidden_layout(tree, id),
                 (Display::Block, true) => compute_block_layout(tree, id, inputs, block_ctx),
                 (Display::FlowRoot, true) => compute_block_layout(tree, id, inputs, None),
@@ -523,12 +520,12 @@ mod tests {
     }
 
     #[test]
-    fn only_an_empty_grid_is_laid_out_otherwise_than_before() {
+    fn only_a_tree_with_an_empty_container_is_laid_out_otherwise_than_before() {
         // the generator's trees, with each childless container-styled node made an empty
         // container (not measured): every node's place, size and baseline is what the leaf
-        // measure gave, except in a tree holding an empty grid
+        // measure gave, except in a tree holding an empty container
         let mut r = Rng(0x2545_f491_4f6c_dd1d);
-        let (mut same, mut tracked) = (0, 0);
+        let (mut same, mut moved, mut kept) = (0, 0, 0);
         for n in 0..400 {
             let mut tree: Vec<(Option<usize>, String)> = vec![(None, container(&mut r))];
             let mut containers = vec![0usize];
@@ -544,16 +541,126 @@ mod tests {
             }
             let has_kids: Vec<bool> = (0..tree.len()).map(|i| tree.iter().any(|(p, _)| *p == Some(i))).collect();
             let empty: Vec<bool> = (0..tree.len()).map(|i| containers.contains(&i) && !has_kids[i]).collect();
-            let styles: Vec<Style> = tree.iter().map(|(_, s)| css::style(s).unwrap()).collect();
-            let grid_tracks = (0..tree.len()).any(|i| empty[i] && styles[i].display == Display::Grid);
             let (old, new) = (empties(&tree, &empty, true), empties(&tree, &empty, false));
-            if grid_tracks {
-                tracked += 1;
+            if !empty.iter().any(|&e| e) {
+                assert_eq!(old, new, "generated tree {n}, with no empty container: {tree:?}");
+                same += 1;
+            } else if old == new {
+                kept += 1;
             } else {
-                assert_eq!(old, new, "generated tree {n}: {tree:?}");
-                same += usize::from(empty.iter().any(|&e| e));
+                moved += 1;
             }
         }
-        assert!(same > 100 && tracked > 10, "{same} trees with an empty container compared, {tracked} with an empty grid");
+        assert!(same > 50 && kept > 100 && moved > 10, "{same} trees without an empty container; with one, {kept} kept and {moved} moved");
+    }
+
+    /// The properties the daemon's layout stage writes (C3): no margin, no min or max
+    /// size, no aspect ratio, no position. `width`/`height` are in em.
+    fn package_container(r: &mut Rng) -> (String, bool) {
+        let grid = r.chance(45);
+        let mut s = vec![if grid { "display: grid".to_string() } else { r.pick(&["display: flex", "display: flex; flex-direction: column"]).to_string() }];
+        let options: [&[&str]; 6] = [
+            &["flex-wrap: wrap", "flex-wrap: nowrap"],
+            &["align-items: flex-start", "align-items: center", "align-items: stretch", "align-items: flex-end"],
+            &["justify-content: space-between", "justify-content: center", "justify-content: flex-end", "justify-items: center"],
+            &["gap: 0.5em", "gap: 1em 0.25em", "row-gap: 0.75em", "column-gap: 0.4em", "gap: 0em"],
+            &["padding: 0.5em", "padding: 0.1em", "padding: 0em"],
+            &["width: 12em", "width: 7.5em", "height: 6em", "width: 3em; height: 2em"],
+        ];
+        for o in options {
+            if r.chance(40) {
+                s.push(r.pick(o).to_string());
+            }
+        }
+        if grid {
+            if r.chance(70) {
+                s.push(r.pick(&["grid-template-columns: auto auto", "grid-template-columns: auto auto auto", "grid-template-columns: auto", "grid-template-columns: 2em 1fr", "grid-template-columns: 1fr 1fr"]).to_string());
+            }
+            if r.chance(40) {
+                s.push(r.pick(&["grid-template-rows: auto auto", "grid-template-rows: 1em", "grid-template-rows: auto"]).to_string());
+            }
+        }
+        (s.join("; "), grid)
+    }
+
+    fn package_item(r: &mut Rng) -> String {
+        let options: [&[&str]; 5] = [
+            &["flex-grow: 1", "flex-grow: 0.5", "flex-grow: 2; flex-shrink: 0", "flex-shrink: 0", "flex-shrink: 2"],
+            &["flex-basis: 4em", "flex-basis: 0em; flex-grow: 1", "flex-basis: 1em"],
+            &["align-self: center", "align-self: flex-end", "align-self: stretch", "justify-self: end"],
+            &["grid-column: span 2", "grid-row: 2", "grid-column: 1 / 3"],
+            &["width: 3em", "height: 2em", "width: 1em; height: 1.5em"],
+        ];
+        let mut s = Vec::new();
+        for o in options {
+            if r.chance(30) {
+                s.push(r.pick(o).to_string());
+            }
+        }
+        s.join("; ")
+    }
+
+    /// Whether an empty grid states room of its own: a fixed track, or a gutter between two
+    /// stated tracks. Its content size is then that room, where the leaf measure gave it
+    /// none: on an axis without a size, and where a flex parent shrinks it to its content.
+    fn grid_states_room(style: &Style) -> bool {
+        let fixed = |ts: &[taffy::GridTemplateComponent<String>]| {
+            ts.iter().any(|t| match t {
+                taffy::GridTemplateComponent::Single(s) => {
+                    let m = s.min.into_raw();
+                    m.tag() == taffy::CompactLength::LENGTH_TAG && m.value() > 0.0
+                }
+                _ => true,
+            })
+        };
+        let gap = |g: taffy::LengthPercentage| g.into_raw().value() > 0.0;
+        let (cols, rows) = (&style.grid_template_columns, &style.grid_template_rows);
+        fixed(cols) || fixed(rows) || (cols.len() > 1 && gap(style.gap.width)) || (rows.len() > 1 && gap(style.gap.height))
+    }
+
+    #[test]
+    fn a_package_moves_only_where_an_empty_grid_states_room() {
+        // trees written in the daemon's layout stage's properties, whose childless nodes
+        // are text (measured), sized boxes without a baseline (as the stage sends its
+        // items), or empty flex and grid containers, also as grown, shrunk and stretched
+        // items: laid out with each sized box and empty container measured as a leaf, as
+        // before, and by its own algorithm, every node is unchanged unless the tree holds
+        // an empty grid with a fixed track or a gutter on an axis it has no size on
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        let (mut same, mut moved, mut boxes, mut flexes) = (0, 0, 0, 0);
+        for n in 0..600 {
+            let mut tree: Vec<(Option<usize>, String)> = vec![(None, package_container(&mut r).0)];
+            let mut containers = vec![0usize];
+            let mut empty = vec![false];
+            for _ in 0..(2 + r.next() % 10) {
+                let parent = containers[(r.next() % containers.len() as u64) as usize];
+                let item = package_item(&mut r);
+                let join = |a: &str, b: String| if a.is_empty() { b } else { format!("{a}; {b}") };
+                let (style, is_empty) = match r.next() % 3 {
+                    0 => (item, false),
+                    1 => (join(&item, format!("width: {}em; height: {}em", 0.5 * (1 + r.next() % 6) as f32, 0.25 * (1 + r.next() % 8) as f32)), true),
+                    _ => {
+                        containers.push(tree.len());
+                        (join(&item, package_container(&mut r).0), true)
+                    }
+                };
+                tree.push((Some(parent), style));
+                empty.push(is_empty);
+            }
+            let has_kids: Vec<bool> = (0..tree.len()).map(|i| tree.iter().any(|(p, _)| *p == Some(i))).collect();
+            let empty: Vec<bool> = (0..tree.len()).map(|i| empty[i] && !has_kids[i]).collect();
+            let styles: Vec<Style> = tree.iter().map(|(_, s)| css::style(s).unwrap()).collect();
+            let room = (0..tree.len()).any(|i| empty[i] && styles[i].display == Display::Grid && grid_states_room(&styles[i]));
+            let (old, new) = (empties(&tree, &empty, true), empties(&tree, &empty, false));
+            if room {
+                moved += usize::from(old != new);
+            } else {
+                assert_eq!(old, new, "generated tree {n}: {tree:?}");
+                same += 1;
+                boxes += usize::from((0..tree.len()).any(|i| empty[i] && !containers.contains(&i)));
+                flexes += usize::from((0..tree.len()).any(|i| empty[i] && containers.contains(&i) && styles[i].display == Display::Flex));
+            }
+        }
+        assert!(same > 200 && boxes > 100 && flexes > 50 && moved > 20, "{same} unchanged ({boxes} with a sized box, {flexes} with an empty flex), {moved} moved");
     }
 }

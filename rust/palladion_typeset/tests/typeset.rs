@@ -1908,6 +1908,62 @@ fn an_empty_grid_reserves_its_tracks() {
 }
 
 #[test]
+fn an_empty_grid_in_the_layout_stages_shapes_keeps_its_gutters_and_tracks() {
+    // the daemon's legacy column count: two auto columns with a 0.5-em gutter, empty,
+    // nested in a row: the gutter is 0.5 em wide (the leaf measure gave 0)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; gap: 0.1em; padding: 0em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; grid-template-columns: auto auto; column-gap: 0.5em; row-gap: 0em; flex-shrink: 0", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (0.5, 0.0));
+    // a row 2 wide, an empty 8-wide grid with one fixed 4-em column that may shrink: a
+    // flex item's automatic minimum is its content's, here its track, so it keeps 4 em
+    // and overflows the row by 2 (the leaf measure shrank it to 2)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; width: 2em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: grid; width: 8em; grid-template-columns: 4em; flex-shrink: 1", ..Default::default() },
+    ]);
+    assert_eq!(b[1].width, 4.0);
+}
+
+#[test]
+fn an_empty_flex_or_block_container_is_laid_out_as_css_says() {
+    // both dimensions stated: the aspect ratio is ignored (in a block parent, which hands
+    // its width down, the leaf measure took the height from the ratio: 8 em)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: block", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: block; width: 12em; height: 6em; aspect-ratio: 1.5", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[1].height), (12.0, 6.0));
+    // an empty column flex with a minimum height, margins and grow, inside a column flex:
+    // its parent holds the 3 em and the two 0.5-em margins (the leaf measure left the
+    // margins out of the parent's size)
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; min-height: 3em; margin: 0.5em; flex-grow: 1", ..Default::default() },
+    ]);
+    assert_eq!((b[1].top, b[1].height, b[0].height), (0.5, 3.0, 4.0));
+}
+
+#[test]
+fn a_flex_container_handed_less_than_its_padding_keeps_its_padding() {
+    // a row 1 em tall (its content box 0) stretches its items to 0: a column flex with
+    // 0.1-em padding, empty or holding a box, keeps a border box of its padding, 0.2 em,
+    // as the block and grid algorithms already floor it (the flex one gave 0)
+    for kids in [false, true] {
+        let mut nodes = vec![
+            LayoutNode { parent: None, style: "display: flex; height: 1em; padding: 0.5em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "display: flex; flex-direction: column; padding: 0.1em", ..Default::default() },
+        ];
+        if kids {
+            nodes.push(LayoutNode { parent: Some(1), style: "width: 1em; height: 0em", ..Default::default() });
+        }
+        let b = layout(nodes);
+        assert_eq!(b[1].height, 0.2, "with a child: {kids}");
+    }
+}
+
+#[test]
 fn an_empty_container_with_only_a_size_and_padding_is_laid_out_as_before() {
     for display in ["display: flex", "display: grid", "display: block", ""] {
         let b = layout(vec![

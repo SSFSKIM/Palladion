@@ -4,7 +4,8 @@
 (`LICENSE`); `../../Cargo.toml` puts it in place of the registry crate with
 `[patch.crates-io]`. The package's `Cargo.toml` and `README.md` are crates.io's, unchanged;
 its examples are not vendored (the manifest's `[[example]]` entries are never built as a
-dependency). 0.16.1 is the newest release and upstream's `main` still has the lines below.
+dependency). 0.16.1 is the newest release, and upstream's `main` still has both changed lines (as of
+`6d53ad8f`, 2026-12-08).
 Each change is marked `Palladion:` in the source.
 
 - **`src/compute/flexbox.rs`, `resolve_flexible_lengths`: a line's gaps were subtracted
@@ -24,3 +25,19 @@ Each change is marked `Palladion:` in the source.
   `distribute_remaining_free_space` (the same file, the justify-content step) counts the
   gaps once in its `used_space` and lets `compute_alignment_offset` add each gap to the
   offset, as CSS does; it is unchanged.
+
+- **`src/compute/flexbox.rs`, `compute_flexbox_layout`: a size handed down by the parent
+  was not floored at the container's padding and border.** The line
+
+      known_dimensions.or(min_max_definite_size.or(clamped_style_size).maybe_max(padding_border_sum))
+
+  floors only the size the container's own style gives; a size its parent hands down (a
+  stretched cross size, a resolved flex size) passed through, so a flex container stretched
+  to less than its padding got a border box smaller than its padding. CSS floors the content
+  box at zero, so the border box is at least the padding and border, and taffy's block
+  (`compute_block_layout`) and grid (`compute_grid_layout`) code already floors the
+  parent's size. It now reads
+  `known_dimensions.or(min_max_definite_size.or(clamped_style_size)).maybe_max(padding_border_sum)`.
+  Example: a flex row 1 tall with padding 0.5 (content box 0) stretches its item, a column
+  flex with padding 0.1, to 0: CSS gives the item 0.2; taffy gave it 0, with or without
+  children.
