@@ -77,7 +77,8 @@ ROWS = [
      lambda: ApplyPointwiseFunction(W.bend, Group(Square()), **ONE),
      lambda: ApplyMatrix([[1.0, 0.5], [0.0, 1.0]], Group(Square()), **ONE), NotImplementedError,
      "not a VMobject.*VGroup"),
-    ("receiver: a handle factor", lambda: PhaseFlow(W.current, vgroup(pre_function_handle_to_anchor_scale_factor=0.001)),
+    ("receiver: a handle factor",
+     lambda: PhaseFlow(W.current, vgroup(pre_function_handle_to_anchor_scale_factor=0.001)),
      lambda: PhaseFlow(W.current, VGroup(square(pre_function_handle_to_anchor_scale_factor=0.001))),
      NotImplementedError, r"0\.001 of their distance"),
     # movement_warp.py

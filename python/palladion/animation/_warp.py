@@ -5,7 +5,9 @@ the check that it keeps z, and each drawn member's handle settings.
   The engine's warp hands the map a point's two coordinates in the node's embedding; where
   the map reads `z`, that is the point's depth there as it stood when the clip started:
   through the node's world transform captured then (`depth`), so a node at a depth, or one
-  turned out of the plane by an earlier clip, is mapped as Manim maps its points.
+  turned out of the plane by an earlier clip, is mapped as Manim maps its points. On an
+  in-world card (`InWorld`) the warp hands the map the card's own coordinates, not the
+  scene's, and the depth there is not read yet: a map that reads z on a card is refused.
 - **z kept.** A map whose `z'` is not 0 by its form at `z = 0` moves z, which a node's
   warp cannot: refused, as the settled ruling has it.
 - **Handles.** Manim's `VMobject.apply_function` pulls each handle to
@@ -84,10 +86,19 @@ def reads(roots, index: int) -> bool:
     return False
 
 
-def depth(node, x, y):
+def depth(node, x, y, what: str):
     """The depth of the point drawn at `(x, y)` of `node`'s embedding when the clip
     started: its plane through the captured world transform (column-major `e`), `z = e2·u
-    + e6·v + e14` at the plane's coordinates `(u, v)` of `(x, y)`."""
+    + e6·v + e14` at the plane's coordinates `(u, v)` of `(x, y)`. Refused on an in-world
+    card, whose embedding is the card's own (the module's docstring)."""
+    from palladion.core import Node
+    from palladion.mobject.embed import _card_above
+
+    if node.embedding == Node.EMBEDDINGS["planar_in_world"] or _card_above(node) is not None:
+        raise NotImplementedError(f"{what}: its map reads z, and the {node.type_name} it warps is drawn on an "
+                                  "in-world card (InWorld), where the warp hands the map the card's own coordinates "
+                                  "and the depth is not read yet: write the map without z, or warp the shape as "
+                                  "screen content")
     e = [node.read_world(i, captured=True) for i in (0, 1, 2, 4, 5, 6, 12, 13, 14)]
     e0, e1, e2, e4, e5, e6, e12, e13, e14 = e
     dx, dy = x - e12, y - e13
@@ -96,12 +107,12 @@ def depth(node, x, y):
     return e2 * u + e6 * v + e14
 
 
-def point_map(roots, node, x, y, more: dict | None = None) -> tuple:
+def point_map(roots, node, x, y, more: dict, what: str) -> tuple:
     """`roots` (x', y' of params 0, 1, the depth 3 and what `more` binds) at the point
     `(x, y)` of `node`: the depth bound only where the map reads it."""
-    params = {0: x, 1: y, **(more or {})}
+    params = {0: x, 1: y, **more}
     if reads(roots, 3):
-        params[3] = depth(node, x, y)
+        params[3] = depth(node, x, y, what)
     return bind(roots, params)
 
 

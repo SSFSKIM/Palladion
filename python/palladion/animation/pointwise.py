@@ -203,7 +203,7 @@ class _PointwiseWarp(ManimAnimation):
         n = len(nodes)
         for i, node in enumerate(nodes):
             def fn(p, x, y, i=i, node=node):  # the traced path, its progress the member's alpha
-                return point_map(path, node, x, y, {2: self.alpha(p, i, n)})
+                return point_map(path, node, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
             compiler.warp(node, fn, during=interval)
 

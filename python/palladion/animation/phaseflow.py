@@ -152,7 +152,7 @@ class PhaseFlow(ManimAnimation):
             return X.where(k >= n, 1.0, (k * step) / rt)
 
         def fn(p, x, y):
-            z = {3: depth(node, x, y)} if deep else {}
+            z = {3: depth(node, x, y, type(self).__name__)} if deep else {}
 
             def body(k, x, y):
                 a0, a1 = alpha(k), alpha(k + 1)

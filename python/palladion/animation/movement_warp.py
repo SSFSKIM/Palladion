@@ -102,7 +102,7 @@ class Homotopy(ManimAnimation):
         n = len(members)
         for i, (node, smooth) in enumerate(members):
             def fn(p, x, y, i=i, node=node):  # the traced map, its time the member's alpha
-                return point_map(self._map, node, x, y, {2: self.alpha(p, i, n)})
+                return point_map(self._map, node, x, y, {2: self.alpha(p, i, n)}, type(self).__name__)
 
             compiler.warp(node, fn, during=interval, smooth_handles=smooth)
 

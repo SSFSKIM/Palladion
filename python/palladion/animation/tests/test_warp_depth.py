@@ -113,3 +113,34 @@ def test_a_subject_that_is_not_a_vmobject_is_refused_unless_the_map_is_affine(mo
         _smoothing(ApplyPointwiseFunction(W.bend, Group(Square()), run_time=1), monkeypatch)
     assert _smoothing(ApplyMatrix([[1.0, 0.5], [0.0, 1.0]], Group(Square()), run_time=1), monkeypatch) == [False]
     assert _smoothing(PhaseFlow(W.current, VGroup(Square())), monkeypatch) == [False]
+
+
+def _on_card(make, card: bool) -> None:
+    """`make(subject)` played on a square at a depth: on an in-world card, or as screen
+    content shifted to that depth."""
+    from palladion.mobject import InWorld
+
+    s = Square()
+    if card:
+        top = InWorld(s)
+        top.shift((0.0, 0.0, 2.0))
+    else:
+        top = s.shift((0.0, 0.0, 2.0))
+    scene = Scene(fps=30)
+    scene.add(top)
+    scene.timeline = Sequential(make(s))
+    scene.to_wire()
+
+
+@pytest.mark.parametrize("make", [lambda s: Homotopy(W.sink, s, run_time=1),
+                                  lambda s: ApplyPointwiseFunction(W.tilt, s, run_time=1),
+                                  lambda s: PhaseFlow(W.seep, s)],
+                         ids=["Homotopy", "ApplyPointwiseFunction", "PhaseFlow"])
+def test_a_map_that_reads_z_on_an_in_world_card_is_refused_and_builds_as_screen_content(make) -> None:
+    with pytest.raises(NotImplementedError, match="reads z.*in-world card"):
+        _on_card(make, card=True)
+    _on_card(make, card=False)
+
+
+def test_a_map_that_does_not_read_z_warps_a_shape_on_a_card() -> None:
+    _on_card(lambda s: Homotopy(H.bend, s, run_time=1), card=True)
