@@ -1,7 +1,10 @@
 """palladion.runner — the run entry point (C1 FD14; owner K9).
 
 A scene script ends in `palladion.run(scene)`. It reads the standard flags, hands the scene's
-wire form to the daemon's `build` job, and asks for the artifacts the flags name:
+wire form to the daemon's `build` job, and asks for the artifacts the flags name. A scene script
+is the file Python was started on (`palladion.core.invocation.scene_script`): run elsewhere
+(`python3 -m`, `-c`, a REPL), `run` exits with the usage status unless it is given the script
+it means, `run(scene, script=...)`.
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--all] [--preset NAME]
                      [--size WxH] [--out DIR] [--no-cache] [--blob-root DIR]
@@ -39,14 +42,17 @@ unbound requests and exits 4; materializing the manifest and running again build
 bound words, of which only `trust: cue` ones place anything (the narration vocabulary's rule).
 The SDK has no file reference yet: when it gains one, it joins `_scoped`.
 
-While the scene is handed over, typeset handles measure themselves through the daemon's
-`measure` job on this run's client (`measure.DaemonMeasure`), unless the script set a measure
-provider of its own. A script that reads or places a `MathTex` or `Text` before it calls
-`palladion.run` needs a provider before then.
+Typeset handles measure themselves through the daemon's `measure` job. A scene script that
+reads or places a `MathTex` or `Text` before it calls `palladion.run` gets the daemon's
+provider at that first measurement: `import palladion` registers `default_measure_provider` as
+the default, which connects on the first measurement it answers. Otherwise, while the scene is
+handed over, `run` installs a provider on its own client for the hand-over only. A provider in
+the slot when `run` starts, the script's own or that default, is left in place.
 
-A script that raises a diagnostic at module level, before it reaches `palladion.run`, ends the
-same way, through the exit hook `import palladion` installs (`exit_on_diagnostic`): the
-manifest first, for every scene the script made, then the diagnostic at its `file:line`.
+A script that raises a diagnostic, or a typeset node's refused measurement, at module level,
+before it reaches `palladion.run`, ends the same way, through the exit hook `import palladion`
+installs (`exit_on_diagnostic`): the manifest first, for every scene the script made, then the
+error at its `file:line`.
 
 Exit status: 0 done; 1 the build or a job reported an error, or the script raised a diagnostic
 while the scene was handed over (report.json's `diagnostic`); 2 a usage error (a `--blob-root`
@@ -72,6 +78,7 @@ from typing import NoReturn
 import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
+from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -123,10 +130,18 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _invocation(argv: list[str] | None, script) -> tuple[argparse.Namespace, Path, Path]:
-    """The flags, the script and the output directory of this process's run: `run`'s, and the
-    exit hook's for a script that never reached it."""
+    """The flags, the script and the output directory of this process's run: `run`'s, the
+    default measure provider's and the exit hook's for a script that never reached it. The
+    script is `script` when given, else the scene script this process was started on
+    (`scene_script`); with neither, the usage status, naming both ways out."""
     flags = main_flags(argv)
-    script_path = Path(script or sys.argv[0] or "scene.py").resolve()
+    found = Path(script) if script else scene_script()
+    if found is None:
+        print("palladion: no scene script: run the scene as `python3 scene.py`, or name its script with "
+              "palladion.run(scene, script=...) (Python was not started on a file: -m, -c or a REPL)",
+              file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+    script_path = found.resolve()
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{script_path.stem}.out")
     return flags, script_path, out
 
@@ -542,6 +557,35 @@ def _exit(status: int) -> NoReturn:
     raise SystemExit(status)
 
 
+def default_measure_provider() -> DaemonMeasure:
+    """The daemon's measure provider for a scene script that measures a typeset handle before
+    it calls `run`: what `import palladion` registers as the default
+    (`register_default_measure_provider`), made at that first measurement. It answers through a
+    client of its own, with the roots `run` gives a scene that names no blob (the same project,
+    `--out` and cache root), and connects, starting a daemon if none runs, at the first
+    measurement it answers. It stays in the slot for the process: `run` leaves it there and
+    builds through its own client, a second socket to the same daemon (a daemon is found by
+    build id and user; roots travel with each job), never a second daemon.
+
+    A scene script is the file Python was started on (`palladion.core.invocation.scene_script`:
+    `__main__` has a file and no spec): exactly what `run` accepts without `script=`.
+    Started any other way (`python3 -m`, including `-m pytest`, `-c`, a REPL), a process has
+    none, and this raises MeasureProviderUnavailable, naming `set_measure_provider`. A tool
+    started through its console script (`pytest`) reads as one; the SDK's tests empty the slot
+    (`python/palladion/conftest.py`). Flags `run` would refuse end the process with the usage
+    status here, as they would there."""
+    from palladion.mobject.typeset import MeasureProviderUnavailable
+
+    if scene_script() is None:
+        raise MeasureProviderUnavailable(
+            "a typeset size is measured before palladion.run, and Python was not started on a scene script "
+            "(-m, -c or a REPL), so the daemon's provider has no project to measure for: run the scene as "
+            "`python3 scene.py`, or set one with palladion.mobject.set_measure_provider(provider)")
+    flags, script_path, out = _invocation(None, None)
+    runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent))
+    return DaemonMeasure(runner.connect)
+
+
 def _measure_failed(runner: Runner, e: Exception) -> int:
     """The status of a typeset node's measurement refused at the hand-over: C3 wraps the
     provider's error in one that names the node's line and source (kept as the message, its
@@ -589,7 +633,10 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     status = EXIT_OK
     from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
 
-    provide = current_measure_provider() is None  # a provider the script set stays in place
+    # A provider already in the slot stays: the script's own, or the default the script's
+    # first measurement made (`default_measure_provider`), which keeps its own client; this
+    # run builds through a second socket to the same daemon beside it, never a second daemon.
+    provide = current_measure_provider() is None
     try:
         out.mkdir(parents=True, exist_ok=True)
         if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
