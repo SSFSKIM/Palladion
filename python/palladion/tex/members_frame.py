@@ -1,17 +1,13 @@
-"""The frame a table's, matrix's or brace label's members share, and adding a piece where
-it was drawn (C3 Z4; V6 M3).
+"""The frame a table's, matrix's or brace label's members share (C3 Z4; V6 M3).
 
 **The rule.** A table, matrix or brace label lives in one frame: the frame of the
 innermost owner all its members share (`owner_of` up each member's chain), the scene's
 when there is none. Its accessors do Manim's arithmetic in that frame (`MembersFrame`:
 reads mapped into it by the inverse of the owner's member-to-scene affine,
 `scene_affine`), and what they build is drawn in that frame: mapped to the scene
-(`to_scene`) and, when the collection takes it, added with `add_as_drawn`. Under no
-owner the frame is the scene's and every read is the kernel's own, unchanged.
-
-**`add_as_drawn`** is the interim of the kernel's
-`palladion.mobject.membership.add_as_drawn` (same name, signature and contract; when the
-kernel's lands this one goes and its callers import that one).
+(`to_scene`) and, when the collection takes it, added with the kernel's
+`membership.add_as_drawn`. Under no owner the frame is the scene's and every read is the
+kernel's own, unchanged.
 """
 
 from __future__ import annotations
@@ -41,12 +37,11 @@ def _chain(h) -> list:
     return out
 
 
-def _affine_of(handle, rewrite: str, got=False) -> tuple[np.ndarray, np.ndarray]:
+def _affine_of(handle, rewrite: str) -> tuple[np.ndarray, np.ndarray]:
     """The affine from `handle`'s own coordinates to the scene's (identity when unowned),
     as numbers; a transform that is singular or reached by time or a runtime input is
-    refused, naming `rewrite`. `got`: `scene_affine(handle)` as read earlier."""
-    if got is False:
-        got = scene_affine(handle)
+    refused, naming `rewrite`."""
+    got = scene_affine(handle)
     if got is None:
         return _I, _O
     A, b = got
@@ -147,37 +142,4 @@ class MembersFrame:
         return delta if self.scene else self.A @ np.asarray(delta, dtype=float)
 
 
-def add_as_drawn(collection, *mobjects):
-    """Interim of the kernel's `membership.add_as_drawn`: `collection.add(*mobjects)`, after
-    which every node-bearing handle in the added families whose owner changed reads in
-    the scene where it read before (mapped by new⁻¹ ∘ old), unless the old or the new
-    owner keeps its members placed (an equation converts them itself). A new owner chain
-    that is singular or reached by time or a runtime input refuses, with the add undone.
-    The kernel's refusals of a result leaving its plane and of a layout container as the
-    new owner are left to the kernel's."""
-    handles = [h for m in mobjects for h in node_handles(m)]
-    before = [(h, owner_of(h), scene_affine(h)) for h in handles]
-    members = list(collection._submobjects)
-    collection.add(*mobjects)
-    try:
-        moves = []
-        for h, old_owner, old_affine in before:
-            new_owner = owner_of(h)
-            if new_owner is old_owner or any(getattr(o, "KEEPS_MEMBERS_PLACED", False)
-                                             for o in (old_owner, new_owner) if o is not None):
-                continue
-            A0, b0 = _affine_of(h, "take it out of that owner first", old_affine)
-            A1, b1 = _affine_of(h, "add it before placing the collection under that owner")
-            moves.append((h, A0, b0, A1, b1))
-    except ValueError:
-        collection.submobjects = members
-        raise
-    for h, A0, b0, A1, b1 in moves:
-        # Reads now give A1 x + b1 for own coordinates x; they gave A0 x + b0. Map the scene
-        # reading p back: p -> A0 A1^-1 (p - b1) + b0.
-        h.apply_matrix(A0 @ np.linalg.inv(A1), about_point=b1)
-        h.shift(b0 - b1)
-    return collection
-
-
-__all__ = ["MembersFrame", "add_as_drawn", "node_handles"]
+__all__ = ["MembersFrame", "node_handles"]

@@ -227,8 +227,8 @@ def test_an_unpickled_equation_reads_what_was_added_to_it(fake) -> None:
     bare = MathTex("a+b")
     for eq in (parent, loaded, bare):
         eq.stretch(2, 0)
-        eq.rotate(math.pi / 4)
-    assert math.isclose(loaded.width, parent.width, rel_tol=1e-9) and parent.width > bare.width + 0.5
+        eq.rotate(math.pi / 2)  # a quarter turn: a typeset's extent is read only so far
+    assert math.isclose(loaded.height, parent.height, rel_tol=1e-9) and parent.height > bare.height + 0.5
 
 
 def test_an_unpickled_number_finds_what_leaves_it(fake) -> None:

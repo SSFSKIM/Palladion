@@ -75,6 +75,10 @@ TABLE_CASES = [
     ("DecimalTable", table("DecimalTable", rows([1.25, -2.0], [3.14159, 1000.5]))),
     ("DecimalTable places", table("DecimalTable", rows([1.255, 2], [-0.5, 7]),
                                   element_to_mobject_config={"num_decimal_places": 2})),
+    # DecimalNumber's own include_background_rectangle: the rectangle made after the arrangement
+    ("DecimalTable number backgrounds", table("DecimalTable", rows([1.25, -20.5], [300.0, 4.0]),
+                                              element_to_mobject_config={"num_decimal_places": 1,
+                                                                         "include_background_rectangle": True})),
     ("MobjectTable", table("MobjectTable", {"list": [{"list": ["$a", "$b"]}, {"list": ["$c", "$d"]}]},
                            pre=(new("a", "Circle", radius=0.3), new("b", "Square", side_length=0.5),
                                 new("c", "Triangle"), new("d", "Dot")))),

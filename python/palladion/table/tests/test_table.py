@@ -16,11 +16,10 @@ from palladion.animation import FadeIn
 from palladion.core import Node
 from palladion.geometry import Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import InWorld, RecordedBoxes, VGroup, using_measure_provider
+from palladion.mobject import InWorld, RecordedBoxes, using_measure_provider
 from palladion.table import MathTable, MobjectTable, Table
 from palladion.text import Text
 from palladion.tex import MathTex
-from palladion.tex.members_frame import add_as_drawn
 from palladion.theme.constants import RIGHT, UP
 from palladion.timeline import Scene, Sequential
 
@@ -113,17 +112,23 @@ def test_style_keywords_are_the_kernels_own_setters() -> None:
         Table([["a"]], not_a_style=1)
 
 
-_COPY_HOOK = pytest.mark.xfail(strict=True, reason="a copy of a node-less handle keeps its key: the kernel's copy has "
-                                                   "no hook a collection can clear it in (copying.copy_handle)")
-
-
-@_COPY_HOOK
-def test_a_copy_of_a_keyed_table_is_unkeyed_alone_and_inside_a_copied_group(pld_ir) -> None:
+def _copies():
     from palladion.mobject import VGroup
 
     t = Table([["a", "b"]], key="T")
-    alone, grouped = t.copy(), VGroup(t).copy()[0]
-    assert (alone.key, grouped.key) == (None, None)
+    return t, t.copy(), VGroup(t).copy()[0]
+
+
+def test_a_copy_of_a_keyed_table_is_unkeyed_alone_and_inside_a_copied_group() -> None:
+    """The kernel calls `KeyedGroup._copied` on every copy (`copying.copy_handle`)."""
+    t, alone, grouped = _copies()
+    assert (t.key, alone.key, grouped.key) == ("T", None, None)
+    alone.add_highlighted_cell((1, 1))
+    assert alone.submobjects[0].key is None
+
+
+def test_a_keyed_table_and_its_copies_build_together(pld_ir) -> None:
+    t, alone, grouped = _copies()
     for table in (t, alone, grouped):
         table.add_highlighted_cell((1, 1))
     s = Scene(fps=30)
@@ -300,7 +305,7 @@ def test_add_highlighted_cell_goes_through_get_highlighted_cell_and_get_cell_as_
 def test_a_table_of_entries_already_under_an_owner_is_refused_naming_the_rewrite() -> None:
     cells = [[Square(1.0), Square(0.5)]]
     InWorld(*cells[0]).scale(2)
-    with pytest.raises(ValueError, match="give the table to the owner"):
+    with pytest.raises(ValueError, match=r"owner\.add\(table\)"):
         MobjectTable(cells)
 
 
@@ -312,16 +317,6 @@ def test_a_highlight_added_to_a_table_inside_an_equation_draws_where_the_detache
     detached = t.get_highlighted_cell()
     t.add_highlighted_cell()
     np.testing.assert_allclose(t.submobjects[0].get_all_points(), detached.get_all_points(), rtol=0, atol=1e-9)
-
-
-def test_add_as_drawn_refuses_a_varying_owner_with_the_add_undone() -> None:
-    z = Scene().core.runtime_input("z", 0.0, min=-1, max=1)
-    g = VGroup(Square())
-    InWorld(g).shift([0, 0, z])
-    before = list(g.submobjects)
-    with pytest.raises(ValueError, match="time or a runtime input"):
-        add_as_drawn(g, Square(0.5))
-    assert g.submobjects == before
 
 
 def test_a_small_uniform_scale_is_a_frame_and_only_a_flattening_owner_is_refused() -> None:
@@ -356,3 +351,16 @@ def test_add_highlighted_cell_forwards_the_colour_as_manims_does() -> None:
 
     t = Named([[Square()]]).add_highlighted_cell((1, 1), color="warning")
     assert t.submobjects[0].get_fill_color() == RED
+
+
+def test_a_table_handed_whole_to_a_scaling_owner_stays_consistent() -> None:
+    """What the refusal names, `owner.add(table)`: the whole table is mapped by the owner,
+    so its entries, its lines and a cell made afterwards are the unowned table's mapped."""
+    ref, t = _squares(), _squares()
+    w = InWorld(Square()).scale(2).shift(3 * RIGHT)
+    w.add(t)
+    affine = OW._owner_affine(t.get_entries()[0])
+    for got, want in zip([*t.get_entries(), *t.get_horizontal_lines(), *t.get_vertical_lines(), t.get_cell((2, 1))],
+                         [*ref.get_entries(), *ref.get_horizontal_lines(), *ref.get_vertical_lines(),
+                          ref.get_cell((2, 1))], strict=True):
+        OW.assert_mapped(got, want, affine)

@@ -30,7 +30,7 @@ def sources(collection) -> list:
 
 def test_a_whole_equation_never_asks_for_structure(fake) -> None:
     eq = MathTex("a^2", "+", "b^2", color=RED)
-    eq.set_color(BLUE).shift(UP).scale(2).rotate(PI / 4)
+    eq.set_color(BLUE).shift(UP).scale(2).rotate(PI / 2)  # a quarter turn: its extent is still the ink box's
     assert eq.width > 0 and len(eq) == 3
     _ = eq[1]  # a part that is never used
     s = Scene()
@@ -454,11 +454,16 @@ def test_a_mobject_moving_between_an_owner_and_an_equation_in_it_stays_where_it_
     assert np.allclose(path.points, drawn)
     # One edit from the old owner's coordinates to the new: a turned equation under a
     # stretched owner moves into an equation there with no shear on the way.
-    base, turned = MathTex("a"), MathTex("d").rotate(PI / 4)
-    InWorld(base, turned).stretch(2, 0)
-    centre = turned.get_center()
+    # Where it is drawn is read off a path it holds: the kernel refuses to read a typeset
+    # turned by less than a quarter turn (its extent is its glyphs' outlines).
+    base, turned = MathTex("a"), MathTex("d")
+    turned.add(VMobject().set_points_as_corners([(0, 0, 0), (1, 0.5, 0)]))
+    turned.rotate(PI / 4, about_point=ORIGIN)
+    InWorld(base, turned).stretch(2, 0, about_point=ORIGIN)
+    marker = turned.submobjects[-1]
+    drawn = marker.points.copy()
     base.add(turned)
-    assert np.allclose(turned.get_center(), centre)
+    assert np.allclose(marker.points, drawn)
 
 
 def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
@@ -694,3 +699,23 @@ def test_glyphs_share_the_source_they_were_typeset_from(fake) -> None:
     r = glyphs[0].item.source
     src = glyphs[0]._equation.node.source
     assert repr(glyphs[0]) == f"<TexGlyph 0 {src.encode()[r[0]:r[1]].decode()!r} of Tex>"
+
+
+def test_an_in_place_edit_of_an_equations_members_is_an_assignment(fake) -> None:
+    """The kernel's bound list: `append`, `remove` and item assignment on
+    `eq.submobjects` go through the setter, so the equation converts what enters and
+    leaves and refuses dropping its own parts, as an assignment does."""
+    eq = MathTex("a", "b").shift(RIGHT)
+    path = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+    drawn = path.points.copy()
+    eq.submobjects.append(path)
+    assert path.node.parent is eq.node and np.allclose(path.points, drawn)
+    other = VMobject().set_points_as_corners([(0, -3, 0), (1, -3, 0)])
+    eq.submobjects[-1] = other
+    assert other.node.parent is eq.node and path.node.parent is None and np.allclose(path.points, drawn)
+    eq.submobjects.remove(other)
+    assert other.node.parent is None and eq.submobjects == list(eq._parts)
+    parts = list(eq.submobjects)
+    with pytest.raises(ValueError, match="its own"):
+        eq.submobjects[0] = path
+    assert eq.submobjects == parts and path.node.parent is None

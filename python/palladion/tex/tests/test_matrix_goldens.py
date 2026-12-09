@@ -14,20 +14,9 @@ _spec = importlib.util.spec_from_file_location("v6_golden_boxes", Path(__file__)
 GB = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(GB)
 
-# Cases that stand on a kernel method not built yet: Mobject.add_background_rectangle (V3's).
-KERNEL = {"Matrix background rectangle", "Matrix entry backgrounds", "Matrix add_background_to_entries",
-          "get_det_text background"}
 CASES = GB.golden("v6_matrices")
 
 
-def _param(case):
-    marks = ()
-    if case["name"] in KERNEL:
-        marks = pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                                  reason="Mobject.add_background_rectangle is the kernel's, not built yet")
-    return pytest.param(case, id=case["name"], marks=marks)
-
-
-@pytest.mark.parametrize("case", [_param(c) for c in CASES])
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_case_equals_manims(case) -> None:
     GB.run_case(case)

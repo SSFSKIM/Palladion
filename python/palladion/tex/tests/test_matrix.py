@@ -310,7 +310,7 @@ def test_a_matrix_put_under_its_entries_owner_with_add_as_drawn_keeps_its_bracke
     under that owner with `add_as_drawn`, keeps both brackets where they were drawn and
     the entry where the owner draws it (a plain `w.add(m)` would move the brackets by the
     owner's shift)."""
-    from palladion.tex.members_frame import add_as_drawn
+    from palladion.mobject.membership import add_as_drawn
 
     c = Circle(radius=0.3)
     w = InWorld(c).shift(3 * RIGHT)

@@ -27,7 +27,7 @@ innermost owner its entries share. Its arrangement, brackets and centring are Ma
 arithmetic in that frame, and the brackets are drawn in it (`add_as_drawn`), so a matrix
 of entries drawn under an owner is the unowned one's, mapped by the owner. Its entries
 stay where the owner draws them; put the matrix under that owner with
-`add_as_drawn(owner, matrix)` (`palladion.tex.members_frame`, interim of the kernel's),
+`add_as_drawn(owner, matrix)` (the kernel's, `palladion.mobject.membership`),
 which keeps the brackets where they are drawn. A plain `owner.add(matrix)` places the
 brackets in the owner's frame, by the kernel's design, so they move with its transform
 while the entries stay; given to a scene beside the owner, the brackets are drawn on the
@@ -56,7 +56,9 @@ from palladion.mobject import VGroup
 from palladion.theme.constants import DOWN, DR, LEFT, MED_SMALL_BUFF, RIGHT
 
 from .mathtex import MathTex, Tex
-from .members_frame import MembersFrame, add_as_drawn
+from palladion.mobject.membership import add_as_drawn
+
+from .members_frame import MembersFrame
 from .numbers import DecimalNumber, Integer
 
 # Manim's: the height per row of a LaTeX array with default settings.
@@ -101,6 +103,11 @@ class KeyedGroup(VGroup):
     @property
     def key(self) -> str | None:
         return self._key
+
+    def _copied(self) -> None:
+        """A copy is unkeyed, as a node's copy is: what it makes is not the original's."""
+        self._key = None
+        super()._copied()
 
     def child_key(self, role: str) -> str | None:
         return None if self._key is None else f"{self._key}.{role}"

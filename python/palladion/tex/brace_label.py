@@ -41,12 +41,13 @@ from __future__ import annotations
 import numpy as np
 
 from palladion.geometry.brace import Brace
+from palladion.mobject.membership import add_as_drawn
 from palladion.text import Text
 from palladion.theme.constants import DEFAULT_FONT_SIZE, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN
 
 from .mathtex import MathTex
 from .matrix import KeyedGroup, key_for
-from .members_frame import MembersFrame, add_as_drawn
+from .members_frame import MembersFrame
 
 
 class BraceLabel(KeyedGroup):

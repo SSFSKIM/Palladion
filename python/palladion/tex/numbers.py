@@ -28,7 +28,11 @@ Named differences from Manim 0.20.1:
   sign with all nines, or with the smallest value (`digits.py`). A constant shows its
   own digits, up to 15 with the decimal places;
 - `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
-  infinite values are not available.
+  infinite values are not available, nor is `set_value` on a number made with
+  `include_background_rectangle` (Manim makes the new rectangle in the same rebuild,
+  which here would join its one change of the tree). The constructor option is Manim's,
+  quirk included: its constructor paints the family after adding the rectangle, so the
+  rectangle takes the number's paint (white and opaque by default).
 
 Recorded and not fixed (review of M2):
 - after a character is moved (`d[2].shift(UP)`), Manim's `set_value` reads a larger
@@ -128,10 +132,16 @@ class DecimalNumber(SingleStringMathTex):
         shown = self._shown(value)
         self._setup([group(t) for _, t in shown], "", None, font_size=font_size, stroke_width=stroke_width,
                     fill_opacity=fill_opacity, **kwargs)
-        self._centred = True  # the glyphs are placed where Manim's constructor puts them
+        self._correction = None  # not centred: the glyphs are placed where Manim's constructor puts them
         self._place(value, shown, None)
         if include_background_rectangle:
             self.add_background_rectangle()
+            # Manim's constructor then paints its whole family (`init_colors`), the rectangle
+            # included: in the pinned release the rectangle takes the number's paint (white,
+            # opaque by default), kept as Manim does it.
+            rect = self.background_rectangle
+            rect.set_fill(self.get_fill_color(), self.get_fill_opacity(), family=False)
+            rect.set_stroke(self.get_stroke_color(), self.get_stroke_width(), self.get_stroke_opacity(), family=False)
 
     # -- the value ----------------------------------------------------------------------------
     def _format(self, int_slots: int, negatives: bool, unit: bool = True) -> NumberFormat:
@@ -192,6 +202,25 @@ class DecimalNumber(SingleStringMathTex):
             for g in part.submobjects:
                 frame_of(g).edit(np.identity(3), None, offset)
         self.unit_sign = self._parts[-1] if self.unit is not None else None
+        _, _, b, t = self._own_box()
+        self._initial_height = t - b  # Manim's `initial_height`, taken when the characters are arranged
+
+    @property
+    def font_size(self) -> float:
+        """Manim's `DecimalNumber.font_size`: the size it was made at times its height now
+        over its height when its characters were last arranged (at construction and at
+        each `set_value`, whose font-size setter then keeps the old size, as Manim's
+        does); setting it scales about the centre."""
+        if self._initial_height == 0:
+            raise ValueError(f"{type(self).__name__} has no height, so it has no font size to read (Manim divides "
+                             "by its height when made)")
+        return self._font_size * float(self.height) / self._initial_height
+
+    @font_size.setter
+    def font_size(self, value) -> None:
+        if value <= 0:
+            raise ValueError("font_size must be greater than 0.")
+        self.scale(value / self.font_size)
 
     def _arrange(self, value: float, shown: list[tuple[str, str]], anchor) -> list:
         """Each drawn character and the offset that moves its ink box where Manim's
@@ -248,11 +277,11 @@ class DecimalNumber(SingleStringMathTex):
         new parts while they are detached; the change of the tree is then made at once.
         Only that change can still refuse (an owner above it, or the conversion of what
         was added as it leaves), and then the number is put back as it was."""
-        # Refused first, as the kernel's add_background_rectangle still raises: this waits for
-        # V4's BackgroundRectangle and the kernel's method on a later branch.
+        # Refused first: Manim makes a new rectangle around the new characters in the same
+        # rebuild, which here would have to join the one change of the tree (not built yet).
         if self.include_background_rectangle:
-            raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: "
-                                      "BackgroundRectangle is built by V4; until then set the value without it")
+            raise NotImplementedError(f"{type(self).__name__}.set_value with include_background_rectangle: the new "
+                                      "rectangle around the new characters is not built yet; make a new number instead")
         number, value = self._value_of(number)
         self._refuse_other_holders()
         l, r, b, t = self._own_box()

@@ -31,9 +31,13 @@ are Manim's arithmetic on the entries read in that frame, and are drawn in it: a
 cell reads where the table draws, a highlighted cell the table takes draws there too, and
 `add_highlighted_cell` goes through `get_highlighted_cell` and `get_cell` as Manim's
 does, so an override of either is what is drawn. A table is made from entries that are
-not under an owner yet, and refuses others: build it, then give it to the owner. A copy
-of a table taken out of a scaled owner has the owner's scale in its points but the buffs
-it was made with, so its cells use those: copy the table before placing it.
+not under an owner yet, and refuses others: build it, then hand it whole to the owner,
+`owner.add(table)` (the kernel's ordinary rule: the whole table is mapped by the owner,
+so it stays consistent). A table brought into a frame without being mapped keeps its
+buffs in the units it was built in, so the cells and lines made afterwards differ from
+the drawn ones: `add_as_drawn` under an owner that scales or turns (under `scale(2)` a
+cell made afterwards reaches 0.65 further out on each side), or a copy taken out of a
+scaled owner (copy the table before placing it).
 
 Differences from Manim 0.20.1, named:
 - under a transforming owner, what an accessor builds lies in the table's own plane: in
@@ -66,8 +70,8 @@ from palladion.geometry.shape_matchers import BackgroundRectangle
 from palladion.mobject import VGroup, VMobject
 from palladion.tex import DecimalNumber, Integer, MathTex
 from palladion.tex.matrix import KeyedGroup, key_for
-from palladion.mobject.membership import owner_of
-from palladion.tex.members_frame import MembersFrame, node_handles, add_as_drawn
+from palladion.mobject.membership import add_as_drawn, owner_of
+from palladion.tex.members_frame import MembersFrame, node_handles
 from palladion.text import Text
 from palladion.theme.colors import BLACK, PURE_YELLOW, color as as_color
 from palladion.theme.constants import DOWN, LEFT, RIGHT, UP
@@ -141,7 +145,7 @@ class Table(KeyedGroup):
                     if owner_of(h) is not None:
                         raise ValueError(f"{type(self).__name__}: the entry {m!r} is already drawn under "
                                          f"{owner_of(h)!r}; build the table from entries that are not placed under an "
-                                         "owner, then give the table to the owner")
+                                         "owner, then add the whole table to the owner: owner.add(table)")
 
     def _organize_mob_table(self, table) -> VGroup:
         help_table = VGroup()
