@@ -61,7 +61,8 @@ void expect_well_formed(const PldTsResults* out, const PldTsContent& c) {
       points += verb == PLD_TS_CLOSE ? 0 : verb == PLD_TS_MOVE ? 1 : verb;
     }
     EXPECT_EQ(points, o.point_count);
-    EXPECT_EQ((it.flags & PLD_TS_ITEM_RULE) != 0, o.glyph == PLD_TS_NONE);
+    // a rule has no glyph id; neither has a glyph assembly, whose flag is clear
+    if (it.flags & PLD_TS_ITEM_RULE) EXPECT_EQ(o.glyph, PLD_TS_NONE);
   }
 }
 

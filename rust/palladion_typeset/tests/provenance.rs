@@ -388,3 +388,42 @@ fn the_tools_items_keep_a_known_node_beside_an_unknown_range() {
         }
     }
 }
+
+/// The source each glyph assembly of `tex` names (an item with no glyph id and the rule
+/// flag clear), in item order.
+fn assembled(tex: &str) -> Vec<&str> {
+    let b = typeset_batch(&[Request::Math(tex)]);
+    let Ok(Output::Content(c)) = &b.results[0] else { panic!("{tex}") };
+    c.items
+        .iter()
+        .filter(|i| !i.rule && b.outlines[i.outline as usize].glyph.is_none())
+        .map(|i| {
+            assert_ne!(i.source.0, NONE, "{tex}: an assembly with no source");
+            &tex[i.source.0 as usize..i.source.1 as usize]
+        })
+        .collect()
+}
+
+const TALL: &str = r"\frac{\frac{\frac{a}{b}}{\frac{c}{d}}}{\frac{\frac{a}{b}}{\frac{c}{d}}}";
+
+// One item per assembly, with the range its parts carried, never a wider one.
+
+#[test]
+fn a_stretched_left_delimiter_keeps_its_tokens_range() {
+    assert_eq!(assembled(&format!(r"\left( {TALL} \right)")), vec!["(", ")"]);
+    assert_eq!(assembled(&format!(r"x + \left\lfloor {TALL} \right\rfloor")), vec![r"\lfloor", r"\rfloor"]);
+    // a delimiter at its natural size is a glyph, not an assembly
+    assert!(assembled(r"\left( x \right)").is_empty());
+}
+
+#[test]
+fn a_stretched_pmatrix_fence_keeps_the_environments_range() {
+    let env = r"\begin{pmatrix} a \\ b \\ c \\ d \end{pmatrix}";
+    assert_eq!(assembled(&format!("y = {env}")), vec![env, env]);
+}
+
+#[test]
+fn a_stretched_over_arrow_keeps_its_commands_range() {
+    assert_eq!(assembled(r"a + \overrightarrow{ABCDEF}"), vec![r"\overrightarrow{ABCDEF}"]);
+    assert_eq!(assembled(r"\xrightarrow{abcdef}"), vec![r"\xrightarrow{abcdef}"]);
+}
