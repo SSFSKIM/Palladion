@@ -300,6 +300,43 @@ def test_a_rectangles_sign_is_its_plotted_points_as_manims() -> None:
                                            np.asarray(c.get_fill_color(), dtype=float)[:3], atol=1e-12)
 
 
+def test_the_reviews_inputs_on_placement_relative_to_the_axes() -> None:
+    from palladion.mobject import Group, ValueTracker
+    from palladion.plot import ParametricFunction
+    from palladion.theme.constants import UP
+
+    # A Group of axes and graph shifted up: the graph's placement applied once (0.75 tall).
+    ax = Axes()
+    g = ax.plot(lambda x: 1)
+    Group(ax, g).shift(UP)
+    assert ax.get_area(g, x_range=(0, ValueTracker(2).get_value())).height == pytest.approx(0.75, abs=1e-12)
+    assert ax.get_area(g, x_range=(0, 2)).height == pytest.approx(0.75, abs=1e-12)
+    # The graph alone shifted right: the interval stays the axes' (0, 2), as the constant path's.
+    ax = Axes()
+    g = ax.plot(lambda x: 1)
+    g.shift(RIGHT)
+    moving, constant = ax.get_area(g, x_range=(0, ValueTracker(2).get_value())), ax.get_area(g, x_range=(0, 2))
+    assert constant.width == pytest.approx(1.7142857142857, abs=1e-9)
+    assert moving.width == pytest.approx(constant.width, abs=1e-9)
+    # y = k x, k = 1, on (0, 2), turned by pi/4 about the origin: the box of the turned vertices.
+    k = ValueTracker(1.0).get_value()
+    area = ax.get_area(ax.plot(lambda x: k * x, x_range=(0, 2)), x_range=(0, 2))
+    area.rotate(np.pi / 4, about_point=np.zeros(3))
+    assert area.get_left()[0] == pytest.approx(0.0, abs=1e-12)
+    # A two-coordinate ParametricFunction: its z is 0.
+    flat = ax.get_area(ParametricFunction(lambda x: (x, k * x)), x_range=(0, 1))
+    assert flat.height == pytest.approx(1.0, abs=1e-12)
+
+
+def test_a_bounded_area_whose_end_python_cannot_evaluate_is_built() -> None:
+    from palladion.timeline import Scene
+
+    ax = Axes()
+    for end in (ax.live.get_right()[0], Scene().core.runtime_input("end", 1.0, max=5)):
+        area = ax.get_area(ax.plot(np.sin), x_range=(0, end), bounded_graph=ax.plot(np.cos))
+        assert isinstance(area.node, ExprPath)
+
+
 # -- through the engine -------------------------------------------------------------------
 def _fills(snap, step: int = 0) -> list:
     """The fill draws of inline paths, in draw order: (points, verbs, draw)."""

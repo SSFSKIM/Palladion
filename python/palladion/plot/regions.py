@@ -160,16 +160,17 @@ class MovingRegion(Mobject):
     # -- placement: the box at the base values -------------------------------------------
     def _scene_groups(self, anchors: bool) -> list:
         """What placement reduces, its own and a group's that holds it (`get_center`,
-        `next_to`, `width`, ...): the corners of `_base_box`, mapped through the node's
-        transform and its owners' as the kernel maps any handle's points (an offset that
-        is an expression stays one). A read of points themselves, through a group too, is
+        `next_to`, `width`, ...): the finite vertices at their base values, mapped through
+        the node's transform and its owners' as the kernel maps any handle's points (an
+        offset that is an expression stays one), then reduced, so a turn takes the box of
+        the turned vertices. A read of points themselves, through a group too, is
         refused (`_POINT_READS`)."""
         if _authored_method() in _POINT_READS:
             self._point_groups(anchors)
-        lo, hi = self._base_box()
-        corners = np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)])
+        pts = self._base_vertices()
+        pts = pts[np.all(np.isfinite(pts), axis=1)]  # a pole's vertex is not drawn: not placed either
         member_read(self)
-        return to_scene(self, frame_of(self).map_groups([(corners, _NONE3)]))
+        return to_scene(self, frame_of(self).map_groups([(pts, _NONE3)])) if len(pts) else []
 
     def get_start(self):
         """Manim's first point of the polygon, its first vertex: an expression of what the

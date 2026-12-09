@@ -64,6 +64,7 @@ from palladion import expr as X
 from palladion.geometry.line import DashedLine
 from palladion.mobject import VGroup, VMobject
 from palladion.mobject import manim_math as mm
+from palladion.mobject.values import fold, split_constant
 from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
 from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
 from palladion.theme.default import current_theme
@@ -176,6 +177,18 @@ def _traced(f, x, what: str):
                         "traces") from e
 
 
+def _xyz(p) -> list:
+    """A point's three components, a missing z 0 (a two-coordinate curve's)."""
+    c = list(np.asarray(p, dtype=object).reshape(-1)[:3])
+    return c + [0.0] * (3 - len(c))
+
+
+def _split_diff(a, b):
+    """`a - b` as a number where the two differ by one (they share an expression), else None."""
+    (ea, ca), (eb, cb) = split_constant(a), split_constant(b)
+    return ca - cb if ea is eb else None
+
+
 def _placed_points(graph, points) -> np.ndarray:
     """Points of `graph`'s function (where the curve is when made, as its control points
     are) through its placement since, its node's transform and its owners', to the scene:
@@ -186,8 +199,14 @@ def _placed_points(graph, points) -> np.ndarray:
 
     rows = np.empty((len(points), 3), dtype=object)
     for i, p in enumerate(points):
-        rows[i] = list(np.asarray(p, dtype=object).reshape(-1)[:3])
+        rows[i] = _xyz(p)
     return _stack(to_scene(graph, frame_of(graph).map_groups([(rows, (None, None, None))])))
+
+
+def _diff(a, b):
+    """`a - b`, a number where the two share an expression (`_split_diff`)."""
+    d = _split_diff(a, b)
+    return d if d is not None else fold(a - b)
 
 
 def _number_or_expr(v):
@@ -248,7 +267,23 @@ class GraphMethods:
                                    scaling=self.x_axis.scaling, use_vectorized=use_vectorized, samples=samples,
                                    key=key, **kwargs)
         graph.underlying_function = function
+        graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
         return graph
+
+    def _probe(self) -> tuple:
+        """Three points of the axes as they are now, at coordinates (0, 0), (1, 0) and (0, 1):
+        how they have moved since is how the points `c2p` gives have (`_drawn_map`). None
+        where a point is not a finite number (log axes, axes an expression moves)."""
+        pts = []
+        for c in ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0)):
+            try:
+                q = self.c2p(*c)
+            except Exception:  # noqa: BLE001 -- a scaling with no point there
+                return None
+            if contains_expr(q) or not np.all(np.isfinite(np.asarray(q, dtype=float))):
+                return None
+            pts.append(np.asarray(q, dtype=float))
+        return tuple(pts)
 
     def plot_implicit_curve(self, func, min_depth: int = 5, max_quads: int = 1500, **kwargs) -> ImplicitFunction:
         x_scale = self.get_x_axis().scaling
@@ -473,10 +508,13 @@ class GraphMethods:
         empty = None
         if bounded_graph is not None:  # Manim's interval: the bounds within the bounded graph's range
             lo, hi = bounded_graph.t_min, bounded_graph.t_max
-            at = {k: float(at_base([v], what)[0]) for k, v in (("a", a), ("b", b), ("lo", lo), ("hi", hi))}
-            if at["lo"] > at["b"]:  # Manim's refusals, of the interval as it is built
+            try:  # Manim's refusals, where the interval's base values are knowable at build
+                at = {k: float(at_base([v], what)[0]) for k, v in (("a", a), ("b", b), ("lo", lo), ("hi", hi))}
+            except NotImplementedError:  # an end that reads geometry or a run-time input: the engine's test below
+                at = None
+            if at is not None and at["lo"] > at["b"]:
                 raise ValueError(f"Ranges not matching: {at['lo']} < {at['b']}")
-            if at["hi"] < at["a"]:
+            if at is not None and at["hi"] < at["a"]:
                 raise ValueError(f"Ranges not matching: {at['hi']} > {at['a']}")
             a, b = _ordered(a, lo, False), _ordered(b, hi, True)
             if isinstance(a, X.Expr) or isinstance(b, X.Expr):
@@ -486,17 +524,78 @@ class GraphMethods:
                 b = _ordered(b, a, False)
         n = self._region_count(graph, bounded_graph, a, b)
         xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
-        edge = _placed_points(graph, [_traced(graph.function, x, what) for x in xs])
+        edge = self._drawn_edge(graph, a, b, xs, what)
         if bounded_graph is None:
             points = [self.c2p(a), *edge, self.c2p(b)]
         else:
-            other = _placed_points(bounded_graph, [_traced(bounded_graph.function, x, what) for x in reversed(xs)])
-            if empty is not None:
-                other = [[X.where(empty, e[c], o[c]) for c in range(2)] for e, o in zip(edge[::-1], other, strict=True)]
-            points = [*edge, *other]
+            points = [*edge, *self._drawn_edge(bounded_graph, a, b, xs, what)[::-1]]
+            if empty is not None:  # apart: every vertex the first one, so nothing is drawn
+                points = [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
         if _colour_sequence(color):
             color = _midpoint_colour(color)
         return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+
+    def _drawn_edge(self, graph, a, b, xs, what: str) -> list:
+        """The graph as drawn over the interval, at the inputs `xs` (fixed fractions of
+        [a, b]), in the scene. On the axes it was plotted on, unmoved relative to them, its
+        function's points (`graph.function`, which reads the axes as they are now). Moved
+        relative to its axes since (`_drawn_map`), as the constant area reads it (Manim's
+        `get_area`): the function's points at `a` and `b`, then the drawn curve where it
+        lies over each x of the interval on the axes, within the graph's own range."""
+        drawn = self._drawn_map(graph, what)
+        if drawn is None:
+            return [_xyz(_traced(graph.function, x, what)) for x in xs]
+        M, c, x0, slope = drawn
+        lo, hi = _ordered(graph.t_min, graph.t_max, True), _ordered(graph.t_min, graph.t_max, False)
+        ts = [_ordered(_ordered((x - x0) / slope, lo, False), hi, True) for x in xs]
+        rows = np.empty((len(ts), 3), dtype=object)
+        for i, t in enumerate(ts):
+            rows[i] = _xyz(_traced(graph.function, t, what))
+        from palladion.mobject.frame import map_rows
+
+        inside = list(map_rows(rows, M, c))
+        return [_xyz(_traced(graph.function, a, what)), *inside, _xyz(_traced(graph.function, b, what))]
+
+    def _drawn_map(self, graph, what: str):
+        """How the graph has moved relative to these axes since it was plotted: None where it
+        has not (its function's points are where it is drawn); else `(M, c, x0, slope)`,
+        drawn = M p + c for a point p of its function as the axes are now, and the drawn
+        curve's x on the axes at input t is x0 + slope t. Refused where that x depends on
+        the curve's y (a graph turned or sheared relative to its axes), where the axes are
+        not linear, or where the graph was not plotted on these axes and has moved."""
+        plotted = getattr(graph, "_plotted_on", None)
+        ours = plotted is not None and plotted[0] is self
+        then = plotted[1] if ours else None
+        now = self._probe() if ours else None
+        if ours and (then is None or now is None):
+            raise NotImplementedError(f"{what}: a bound or a graph varies, and the axes' points at (0, 0), (1, 0) "
+                                      "and (0, 1) are not numbers (log axes, or axes a value moves): a moving region "
+                                      "needs linear axes placed by numbers")
+        if not ours:
+            then = now = (np.zeros(3), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
+        drawn = _placed_points(graph, list(then))  # where those points of the graph are drawn
+        # The map R with R(now_j) = drawn_j: R = D E^-1 on the differences, then the offset.
+        E = np.array([[now[1][0] - now[0][0], now[2][0] - now[0][0]], [now[1][1] - now[0][1], now[2][1] - now[0][1]]])
+        Einv = np.linalg.inv(E)
+        D = [[_diff(drawn[j][i], drawn[0][i]) for j in (1, 2)] for i in (0, 1)]
+        L = [[fold(D[i][0] * Einv[0][k] + D[i][1] * Einv[1][k]) for k in (0, 1)] for i in (0, 1)]
+        c = [fold(drawn[0][i] - (L[i][0] * now[0][0] + L[i][1] * now[0][1])) for i in (0, 1)]
+        numbers = [constant(v) for v in (*L[0], *L[1], *c)]
+        if all(v is not None for v in numbers) and np.allclose(numbers, [1, 0, 0, 1, 0, 0], rtol=0, atol=1e-9):
+            return None
+        if not ours:
+            raise NotImplementedError(f"{what}: a bound varies and the graph has moved since it was made, and it was "
+                                      "not plotted on these axes, so where its input lies on them is not known: plot "
+                                      "it with these axes' plot")
+        # The drawn curve's x on the axes: affine in the input t and in y (linear axes).
+        h = [self.p2c(drawn[j])[0] for j in range(3)]
+        slope, by_y = _diff(h[1], h[0]), _diff(h[2], h[0])
+        if constant(by_y) is None or abs(constant(by_y)) > 1e-9 or constant(slope) is None or constant(slope) == 0:
+            raise NotImplementedError(f"{what}: a bound or a graph varies, and the graph is turned or sheared "
+                                      "relative to its axes since it was plotted, so its drawn x depends on its y: "
+                                      "turn the axes with it (a Group of both), or give the region numbers")
+        M = np.array([[L[0][0], L[0][1], 0.0], [L[1][0], L[1][1], 0.0], [0.0, 0.0, 1.0]], dtype=object)
+        return M, [c[0], c[1], 0.0], h[0], constant(slope)
 
     def _region_count(self, graph, bounded_graph, a, b) -> int:
         """A moving area's edge intervals: Manim's density, one per sample step of the graph,
