@@ -2343,9 +2343,13 @@ TEST_P(FrameGpuTest, EveryPassAskedForIsBracketedAndInsideTheFrame) {
     o.passes = fr::kAllPasses;
     uint32_t seen = dev_->errorCount();
     fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+    // The first frame may outgrow the pools and be rendered again, without Tier 0 (frame.h); the
+    // second starts at the grown sizes.
+    r.render(input(b));
     const fr::FrameOutput out = r.render(input(b));
     expect_no_new_errors(*dev_, seen, "render");
     const fr::FrameStats& st = out.stats;
+    ASSERT_EQ(st.renders, 1u);
     ASSERT_EQ(st.gpu_time, fr::GpuTime::Measured);
     ASSERT_TRUE(st.tier1);
     auto at = [&](fr::Pass p) { return st.passes[size_t(p)]; };
