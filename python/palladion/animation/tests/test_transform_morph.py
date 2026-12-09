@@ -218,8 +218,12 @@ def test_a_chain_as_a_succession_is_refused_naming_the_sequential(pld_ir, tmp_pa
                    reason="a lagged group's member interval (V3's coming `self.during`): neither class is a "
                           "member yet; and the kernel's `Animation.replaces`")
 def test_two_morphs_in_one_animation_group_equal_manim(pld_ir, tmp_path) -> None:
-    golden.compare(COMPOSED["two morphs in one AnimationGroup"], pld_ir, tmp_path, keys={"r1": "r1", "r2": "r2"},
-                   drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
+    try:
+        golden.compare(COMPOSED["two morphs in one AnimationGroup"], pld_ir, tmp_path, keys={"r1": "r1", "r2": "r2"},
+                       drawn_during={"a": ["r1.morph"], "c": ["r2.morph"]})
+    except TypeError as e:  # the kernel's groupability refusal, and no other
+        assert "ReplacementTransform cannot be a member of AnimationGroup" in str(e), e
+        raise
 
 
 @needs_replaces
@@ -396,3 +400,58 @@ def test_a_copy_owns_its_morph_node(pld_ir, tmp_path) -> None:
 def test_the_harness_refuses_a_stand_in_drawing_twice_or_watched(drawn, refused, tmp_path) -> None:
     with pytest.raises(AssertionError, match=refused):
         golden.compare(CASES[0], "pld-ir is not reached", tmp_path, drawn_during=drawn)
+
+
+@pytest.mark.xfail(strict=True, raises=(pytest.fail.Exception, KernelLacksReplaces),
+                   reason="the kernel's `Animation._check(compiler)` after emission, with `compiler.writers` and "
+                          "`compiler.before` (V3's next head): a fade of an end beside the morph is refused")
+@pytest.mark.parametrize("fade_first", [True, False], ids=["fade listed first", "fade listed second"])
+def test_a_fade_of_the_target_beside_the_morph_is_refused(fade_first, pld_ir, tmp_path) -> None:
+    """The ruled value is the target's opacity at the morph's end, which needs every
+    writer over the morph's span; until the compile gives them, a fade of the target
+    (ending at 0.5) beside the morph is refused in either sibling order, naming what to
+    write instead. Today it builds: with the fade listed first the morph reads the
+    target's opacity live; listed second, it does not see it."""
+    from palladion import Circle, FadeIn, ReplacementTransform, Square
+    from palladion.rate import smooth
+    from palladion.timeline import Parallel, Sequential
+
+    def half_smooth(t):
+        return 0.5 * smooth(t)
+
+    a, b = Square(), Circle()
+    morph, fade = ReplacementTransform(a, b), FadeIn(b, rate_func=half_smooth)
+    scene = _scene(a)
+    scene.timeline = Sequential(Parallel(*((fade, morph) if fade_first else (morph, fade))))
+    with pytest.raises(NotImplementedError) as refused:
+        scene.to_wire()
+    if isinstance(refused.value, KernelLacksReplaces):
+        raise refused.value
+    assert refused.match(r"changes its target's opacity while it plays.*Fade before the morph, or fade the result "
+                         r"after it")
+
+
+def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
+    """`_check` against the compile's answers (a stand-in for V3's next head): a fade of
+    the target ordered before or after the morph passes; one beside it is refused."""
+    from palladion import Circle, FadeIn, ReplacementTransform, Square
+
+    a, b = Square(), Circle()
+    morph = ReplacementTransform(a, b)
+    before, after, beside = FadeIn(b), FadeIn(b), FadeIn(b)
+
+    class Compiler:
+        def __init__(self, fade):
+            self.fade = fade
+
+        def writers(self, node, prop):
+            return [self.fade] if node is b.node and prop == "opacity" else []
+
+        def before(self, x, y):
+            return (x, y) in ((before, morph), (morph, after))
+
+    morph._check(Compiler(before))
+    morph._check(Compiler(after))
+    with pytest.raises(NotImplementedError, match="changes its target's opacity while it plays"):
+        morph._check(Compiler(beside))
+    morph._check(object())  # a kernel without `writers` does not ask
