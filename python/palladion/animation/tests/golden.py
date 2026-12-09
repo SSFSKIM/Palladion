@@ -43,7 +43,7 @@ PROGRAMS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(PROGRAMS)
 
 TOL = 1e-9
-MOVE, LINE, QUAD, CUBIC, CLOSE = range(5)  # PathVerb (cpp/ir/schema/common.fbs)
+MOVE, LINE, QUAD, CUBIC, CLOSE = "MoveTo", "LineTo", "QuadTo", "CubicTo", "Close"  # PathVerb names, as `pld-ir evaluate` prints them
 
 
 def load(stem: str) -> list:
