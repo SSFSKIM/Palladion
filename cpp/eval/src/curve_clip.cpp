@@ -52,6 +52,15 @@ bool extreme(double x, double y, const std::array<double, 2>& half) {
   return !(std::abs(x) <= kExtremeRatio * half[0] && std::abs(y) <= kExtremeRatio * half[1]);
 }
 
+/// The box grown by 2^-10 of its half extents: a segment with a cut whose binary64 world
+/// image, taken as the outcodes take it, lies beyond is not written, so every written
+/// point lies in it by construction (curve_clip.h: over the ordinary range the largest
+/// written image measured is 1 + 8.7e-5 half extents, and nothing there is dropped).
+constexpr double kGrown = 1 + 0x1p-10;
+bool within_grown(const Affine& m, const std::array<double, 2>& p, const std::array<double, 2>& half) {
+  return std::abs(m.x(p[0], p[1])) <= kGrown * half[0] && std::abs(m.y(p[0], p[1])) <= kGrown * half[1];
+}
+
 /// Cohen–Sutherland's outcode of a world point: which of the box's four edges it lies
 /// beyond, by exact comparisons (1: x < -half, 2: x > half, 4: y < -half, 8: y > half).
 /// A coordinate that is not a number is beyond both of its axis's edges: it is never
@@ -177,7 +186,7 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
 
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
-                                                const std::array<double, 2>& half) {
+                                                const std::array<double, 2>& half, std::size_t* grown_box_drops) {
   if (!path || !path->complete || local_bounds.empty()) return path;
   const Affine m(world);
   // Wholly inside, in constant time (a static plot in view, every frame): an affine map
@@ -240,6 +249,14 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     if (!f32(p0[0], p0[1]) || !f32(p1[0], p1[1])) {
       // A point float32 cannot hold (a node whose local coordinates are enormous under a
       // tiny scale): the snapshot would leave the segment out, so it is not written.
+      pen = false;
+      continue;
+    }
+    if ((c0 && !within_grown(m, p0, half)) || (c1 && !within_grown(m, p1, half))) {
+      // A cut whose image the arithmetic put beyond the grown box (where an image's terms
+      // cancel, the decision on rounded images or the combination's error relative to the
+      // local ends, through the matrix): not written, and the run ends here.
+      if (grown_box_drops) ++*grown_box_drops;
       pen = false;
       continue;
     }

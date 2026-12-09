@@ -203,6 +203,7 @@ DD image(const Mat4& m, int k, double x, double y) {
 
 double spacing_at(double x) {
   const double a = std::abs(x);
+  if (!std::isfinite(a)) return std::numeric_limits<double>::infinity();
   return std::nextafter(a, std::numeric_limits<double>::infinity()) - a;
 }
 
@@ -218,6 +219,15 @@ constexpr double kBound = 1;    // a cut's image from the edge it is cut on
 constexpr double kOutside = 1;  // any written point's image outside the box
 constexpr double kOffChord = 2; // any written point's image off the exact chord's line
 constexpr double kFarRatio = 0x1p48;  // half extents out, past which an end is far (curve_clip.h)
+constexpr double kGrown = 1 + 0x1p-10;  // the grown box, in half extents (curve_clip.h)
+/// How many of the segment's term (below) the fine bounds allow beyond the unit at the
+/// point (curve_clip.h; measured with the grown box's comparison off: V7 M2's report).
+constexpr double kTermFactor = 1;
+
+/// The larger magnitude of a segment's local ends' coordinates.
+double ends_size(const std::array<double, 2>& a, const std::array<double, 2>& b) {
+  return std::max({std::abs(a[0]), std::abs(a[1]), std::abs(b[0]), std::abs(b[1])});
+}
 
 constexpr double kExtremeRatio = 0x1p1016;  // past which one end alone keeps a segment from being drawn
 
@@ -228,6 +238,32 @@ bool beyond(const std::array<double, 2>& w, const std::array<double, 2>& half, d
 bool far(const std::array<double, 2>& w, const std::array<double, 2>& half) { return beyond(w, half, kFarRatio); }
 bool extreme(const std::array<double, 2>& w, const std::array<double, 2>& half) {
   return beyond(w, half, kExtremeRatio);
+}
+
+double image_rounding(const Mat4& m, int k, const std::array<double, 2>& e);
+
+/// A segment's term on axis k (curve_clip.h's bounds): what the decision and the cut's
+/// arithmetic carry that the unit at a written point does not. The larger rounding of
+/// its ends' binary64 images (the decision is taken on them, and where an image's terms
+/// cancel it can put an end in the box that lies far out), and the combination's error:
+/// a cut's local coordinates are each the ends combined at a double-double parameter,
+/// to about 2^-104 of the ends' size, which the matrix's row multiplies.
+double term(const Mat4& m, int k, const std::array<double, 2>& a, const std::array<double, 2>& b) {
+  if (!(std::isfinite(a[0] + a[1]) && std::isfinite(b[0] + b[1]))) return 0;
+  return std::max(image_rounding(m, k, a), image_rounding(m, k, b)) +
+         0x1p-104 * ends_size(a, b) * (std::abs(m[std::size_t(k)]) + std::abs(m[std::size_t(4 + k)]));
+}
+
+/// The unit at a written point with the segment's term (curve_clip.h's bounds).
+double unit_on(const Mat4& m, int k, double x, double y, const std::array<double, 2>& a,
+               const std::array<double, 2>& b) {
+  return unit(m, k, x, y) + kTermFactor * term(m, k, a, b);
+}
+
+/// Whether a written point's binary64 image, taken as the clip takes it, lies in the grown box.
+bool in_grown(const Mat4& m, double x, double y, const std::array<double, 2>& half) {
+  const auto w = to_world(m, x, y);
+  return std::abs(w[0]) <= kGrown * half[0] && std::abs(w[1]) <= kGrown * half[1];
 }
 
 /// The clip's outcode of a binary64 world image (curve_clip.cpp `outcode`).
@@ -251,7 +287,7 @@ std::array<double, 2> shrunk_box(const Mat4& m, const std::array<double, 2>& hal
                                  const std::array<double, 2>& b, double reach) {
   std::array<double, 2> h{};
   for (int k = 0; k < 2; ++k)
-    h[std::size_t(k)] = half[std::size_t(k)] - 5 * unit(m, k, reach, reach) -
+    h[std::size_t(k)] = half[std::size_t(k)] - 5 * unit_on(m, k, reach, reach, a, b) -
                         2 * std::max(image_rounding(m, k, a), image_rounding(m, k, b));
   return h;
 }
@@ -500,6 +536,10 @@ TEST(CurveClip, BeyondItsDomainWhatTheClipWritesStillLiesInTheBox) {
       Mat4 m = kIdentity;
       m[0] = m[5] = k % 4 == 3 ? std::ldexp(1.0, -int(next() % 1000)) : std::ldexp(1.0, int(next() % 40) - 20);
       m[4] = (k % 3 == 0) ? 0.25 * m[0] : 0.0;  // a shear now and then
+      if (k % 5 == 4) {  // mixed axes: y' = 2^e (1.5 x - y), e up to 108
+        const int e = int(next() % 109);
+        m[1] = std::ldexp(1.5, e), m[5] = -std::ldexp(1.0, e);
+      }
       m[12] = coordinate() * 1e-290, m[13] = double(int(next() % 4001) - 2000) * s;
       if (!std::isfinite(m[12])) m[12] = 0;
       const std::array<std::array<double, 2>, 3> pts = {{{coordinate(), coordinate()},
@@ -543,20 +583,22 @@ TEST(CurveClip, BeyondItsDomainWhatTheClipWritesStillLiesInTheBox) {
           const double x = out->points[i], y = out->points[i + 1];
           if (!(std::isfinite(float(x)) && std::isfinite(float(y)))) ++not_f32;
           ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << where("not float32");
+          ASSERT_TRUE(in_grown(m, x, y, box)) << where("beyond the grown box") << " point " << i / 2;
           for (int c = 0; c < 2; ++c) {
             const double w = std::max(0.0, std::abs(value_of(image(m, c, x, y))) - box[std::size_t(c)]);
-            const double u = w / unit(m, c, x, y);
+            const double u = w / unit_on(m, c, x, y, a, b);
             worst_units[band] = std::max(worst_units[band], u), worst_world[band] = std::max(worst_world[band], w);
             cut_image_max = std::max(cut_image_max, std::abs(value_of(image(m, c, x, y))) / box[std::size_t(c)]);
             ASSERT_LE(u, kOutside) << where("outside") << " point " << i / 2;
           }
           if (ends_finite)
-            ASSERT_LE(off_chord(m, a, b, {x, y}) / (unit(m, 0, x, y) + unit(m, 1, x, y)), kOffChord)
+            ASSERT_LE(off_chord(m, a, b, {x, y}) / (unit_on(m, 0, x, y, a, b) + unit_on(m, 1, x, y, a, b)),
+                      kOffChord)
                 << where("off the chord") << " point " << i / 2;
         }
         // The designation, where the reference's images are exact: a diagonal matrix of
         // powers of two, every product normal (so its split has no low part) and finite.
-        if (!ends_finite || m[4] != 0 || out->points.size() != 4) continue;
+        if (!ends_finite || m[4] != 0 || m[1] != 0 || out->points.size() != 4) continue;
         bool exact = true;
         for (const auto& e : {a, b})
           for (int c = 0; c < 2; ++c) {
@@ -577,7 +619,7 @@ TEST(CurveClip, BeyondItsDomainWhatTheClipWritesStillLiesInTheBox) {
           }
           const double d =
               std::abs(value_of(sub(image(m, k, pt[0], pt[1]), DD{ref->side[e] * box[std::size_t(k)], 0})));
-          ASSERT_LE(d / unit(m, k, pt[0], pt[1]), kBound) << where("from the designated edge") << " end " << e;
+          ASSERT_LE(d / unit_on(m, k, pt[0], pt[1], a, b), kBound) << where("from the designated edge") << " end " << e;
         }
       }
     }
@@ -733,6 +775,17 @@ TEST(CurveClip, TheFarRuleIsARatioToTheBox) {
     EXPECT_LE(std::abs(out->points[3] + 0.1), kBound * unit(kIdentity, 1, out->points[2], out->points[3]));
     expect_in_box(*out, kIdentity, {0.1, 0.1}, "1e301 half extents");
   }
+  {  // Extreme bounds the ends' scale, not every parameter: at half extent 1, from just
+     // inside the edge to 2^1015 (not extreme), the exit's parameter from the nearer end is
+     // about 2^-1068, subnormal. What is written lies in the grown box (curve_clip.h).
+    const std::array<double, 2> a = {std::nextafter(1.0, 0.0), 0};
+    const auto p = polyline({{V::MoveTo, a}, {V::LineTo, {0x1p1015, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, {1, 1});
+    for (std::size_t i = 0; i < out->points.size(); i += 2)
+      EXPECT_TRUE(in_grown(kIdentity, out->points[i], out->points[i + 1], {1, 1})) << i / 2;
+    if (!out->points.empty()) EXPECT_EQ((std::array<double, 2>{out->points[0], out->points[1]}), a);
+    RecordProperty("subnormal_exit_written", std::to_string(out->points.size() / 2));
+  }
   {  // The rule concerns a segment that needs cutting: inside a box of half extent 3e18,
      // ends at 2e18 are in it, and are written as they are whether the path is returned
      // whole (its bounds in the box) or cut beside a run that lies out of it.
@@ -828,6 +881,145 @@ TEST(CurveClip, WhatFloat32HoldsOfALocalCoordinateLimitsCoverage) {
     EXPECT_EQ(shown(m, out->points[0]), 0.0f);
     EXPECT_EQ(shown(m, out->points[2]), 0.0f);  // narrowed, at the origin
   }
+  {  // Reach, not position: a cut is a new vertex, which float32 rounds to the node's local
+     // spacing like every other vertex (2^-4 at a local origin 2^19 off). The chord from
+     // (B - 10240, B - 2048) to (B + 10240, B + 2048) under a translation of (-B, -B),
+     // B = 2^19, is y = x / 5 exactly in float32; clipped and narrowed, its ends show at
+     // (-1820.4375, -364.09375) and (1820.4375, 364.0625), and the stroke crosses x = 0 at
+     // y = -1/64 (about 2 pixels at 1080p): it still runs across the frame.
+    const double B = 0x1p19;
+    Mat4 m = kIdentity;
+    m[12] = m[13] = -B;
+    const auto p = polyline({{V::MoveTo, {B - 10240, B - 2048}}, {V::LineTo, {B + 10240, B + 2048}}});
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    auto shown_at = [&](std::size_t i) {
+      return std::array<float, 2>{float(out->points[i]) + float(m[12]), float(out->points[i + 1]) + float(m[13])};
+    };
+    const auto s0 = shown_at(0), s1 = shown_at(2);
+    EXPECT_EQ(s0, (std::array<float, 2>{-1820.4375f, -364.09375f}));
+    EXPECT_EQ(s1, (std::array<float, 2>{1820.4375f, 364.0625f}));
+    EXPECT_LT(s0[0], -frame);
+    EXPECT_GT(s1[0], frame);
+    const double at_zero = s0[1] + (0.0 - s0[0]) * (double(s1[1]) - s0[1]) / (double(s1[0]) - s0[0]);
+    EXPECT_EQ(at_zero, -0.015625);
+  }
+}
+
+TEST(CurveClip, ACutTheArithmeticPutsBeyondTheGrownBoxIsDropped) {
+  // x' = x / 2 + 2048, y' = 2^108 (1.5 x - y), half extents (2048, 1024): the chord from
+  // local (-4096, -6144) to (139264, 208896) images exactly (0, 0) -> (71680, 0). At the
+  // exit, parameter 1/35, the two local coordinates are combined each to the rounding of
+  // the ends' size, (0, -2^-95) for (0, 0), and the 2^108 row makes that 8192 world units
+  // of y: 2^50 units at the point, but 2^-100 of the ends' size through the row is 2^27
+  // (curve_clip.h's combination term). Its binary64 image lies beyond the box grown by
+  // 2^-10, so the segment is dropped, and the run ends there: the runs before and after it
+  // stay apart, nothing joins across the gap, and every written point is in the grown box.
+  const std::array<double, 2> half = {2048, 1024};
+  Mat4 m = kIdentity;
+  m[0] = 0.5, m[12] = 2048, m[1] = 1.5 * 0x1p108, m[5] = -0x1p108;
+  const std::array<double, 2> a = {-4096, -6144}, b = {139264, 208896};
+  ASSERT_EQ(to_world(m, a[0], a[1]), (std::array<double, 2>{0, 0}));
+  ASSERT_EQ(to_world(m, b[0], b[1]), (std::array<double, 2>{71680, 0}));
+  {
+    const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+    std::size_t drops = 0;
+    const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+    EXPECT_TRUE(out->verbs.empty());
+    EXPECT_EQ(drops, 1u);
+  }
+  {  // Inside a longer polyline: a run on y' = 0 before it, the dropped segment, a run after.
+    const std::array<double, 2> before = {-4096 + 2048, -6144 + 3072};  // images (1024, 0)
+    const std::array<double, 2> after = {-4096 + 1024, -6144 + 1536};   // images (512, 0)
+    ASSERT_EQ(to_world(m, before[0], before[1]), (std::array<double, 2>{1024, 0}));
+    ASSERT_EQ(to_world(m, after[0], after[1]), (std::array<double, 2>{512, 0}));
+    const auto p = polyline({{V::MoveTo, before}, {V::LineTo, a}, {V::LineTo, b}, {V::LineTo, a}, {V::LineTo, after}});
+    std::size_t drops = 0;
+    const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+    EXPECT_EQ(drops, 2u);  // b -> a cut the same way, entering
+    EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    ASSERT_EQ(out->points.size(), 8u);
+    EXPECT_EQ((std::array<double, 2>{out->points[0], out->points[1]}), before);
+    EXPECT_EQ((std::array<double, 2>{out->points[2], out->points[3]}), a);
+    EXPECT_EQ((std::array<double, 2>{out->points[4], out->points[5]}), a);
+    EXPECT_EQ((std::array<double, 2>{out->points[6], out->points[7]}), after);
+    for (std::size_t i = 0; i < out->points.size(); i += 2)
+      EXPECT_TRUE(in_grown(m, out->points[i], out->points[i + 1], half)) << i / 2;
+  }
+}
+
+TEST(CurveClip, TheGrownBoxDropsNothingInAnAuthorsRange) {
+  // The range curve_clip.h names: a frame with half extents from 1 to 1e4, zooms of
+  // 2^-20..2^20 (uniform scales), turned and sheared; local coordinates within 1e6 of the
+  // node's origin; ends' images within 1e15 of the box. Chords from a point of the box (or
+  // near it) to anywhere in that range: the comparison drops none, and every point written
+  // lies in the grown box.
+  std::uint64_t state = 0xD1B54A32D192ED03ull;
+  auto next = [&] {
+    state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+    return state;
+  };
+  auto unif = [&] { return double(next() >> 11) * 0x1p-53; };
+  std::size_t segments = 0, cut = 0, drops = 0;
+  double largest = 0;  // a written point's binary64 image, in half extents
+  std::string at;
+  for (int k = 0; k < 400000; ++k) {
+    // A quarter at the range's hardest corner: the smallest frame, the largest zoom, the
+    // node's origin 1e6 off in local units (so its world origin 1e12 off).
+    const bool corner = k % 4 == 0;
+    const double hy = corner ? 1 : std::pow(10.0, 4 * unif()), zoom = corner ? 0x1p20 : std::exp2(40 * unif() - 20);
+    const std::array<double, 2> half = {hy * 16 / 9, hy};
+    const double turn = 2 * std::numbers::pi * unif(), shear = k % 2 ? 4 * unif() - 2 : 0;
+    Mat4 m = kIdentity;  // zoom times a turn times a shear (x + shear y)
+    m[0] = zoom * std::cos(turn), m[1] = zoom * std::sin(turn);
+    m[4] = zoom * (shear * std::cos(turn) - std::sin(turn)), m[5] = zoom * (shear * std::sin(turn) + std::cos(turn));
+    m[12] = (corner ? (unif() < 0.5 ? -1 : 1) : 2 * unif() - 1) * zoom * 1e6,
+    m[13] = (corner ? (unif() < 0.5 ? -1 : 1) : 2 * unif() - 1) * zoom * 1e6;
+    const double det = m[0] * m[5] - m[4] * m[1];
+    auto local = [&](double x, double y) -> std::array<double, 2> {
+      const double u = x - m[12], v = y - m[13];
+      return {(m[5] * u - m[4] * v) / det, (-m[1] * u + m[0] * v) / det};
+    };
+    auto any = [&] {
+      const double r = std::exp2(-20 + unif() * (20 + std::log2(1e6)));
+      return (2 * unif() - 1) * r;
+    };
+    const auto a = local((2 * unif() - 1) * half[0] * 1.5, (2 * unif() - 1) * half[1] * 1.5);
+    const std::array<double, 2> b = {any(), any()};
+    if (std::max({std::abs(a[0]), std::abs(a[1])}) > 1e6) continue;
+    const auto wa = to_world(m, a[0], a[1]), wb = to_world(m, b[0], b[1]);
+    if (std::max({std::abs(wa[0]) - half[0], std::abs(wa[1]) - half[1], std::abs(wb[0]) - half[0],
+                  std::abs(wb[1]) - half[1]}) > 1e15)
+      continue;
+    ++segments;
+    const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+    std::size_t d = 0;
+    const auto out = clip_curve(p, bounds_of(*p), m, half, &d);
+    if (out != p && !out->points.empty() &&
+        (outcode_of(wa, half) != 0 || outcode_of(wb, half) != 0))
+      ++cut;
+    if (d) {
+      drops += d;
+      char w[300];
+      std::snprintf(w, sizeof w, "half %.17g zoom %.17g turn %.17g shear %.17g: (%.17g, %.17g) -> (%.17g, %.17g)", hy,
+                    zoom, turn, shear, a[0], a[1], b[0], b[1]);
+      at = w;
+    }
+    if (out != p)
+      for (std::size_t i = 0; i < out->points.size(); i += 2) {
+        ASSERT_TRUE(in_grown(m, out->points[i], out->points[i + 1], half)) << i / 2;
+        const auto w = to_world(m, out->points[i], out->points[i + 1]);
+        largest = std::max({largest, std::abs(w[0]) / half[0], std::abs(w[1]) / half[1]});
+      }
+  }
+  EXPECT_EQ(drops, 0u) << "as at " << at;
+  EXPECT_GT(segments, 150000u);
+  EXPECT_GT(cut, 50000u);
+  RecordProperty("segments", std::to_string(segments));
+  RecordProperty("cut", std::to_string(cut));
+  char l[64];
+  std::snprintf(l, sizeof l, "%.17g", largest);
+  RecordProperty("largest_image_in_half_extents", l);
 }
 
 TEST(CurveClip, AReturnedPathIsTheCallersOwnANaNIncluded) {
@@ -939,6 +1131,14 @@ struct Tally {
 /// every side, lies within what is written.
 struct Sweep {
   std::size_t segments = 0, both_far = 0;
+  std::size_t grown_drops = 0;     // segments the clip's grown-box comparison dropped
+  std::string drops_by_matrix;     // where they were
+  std::size_t ordinary = 0, ordinary_drops = 0;  // in the ordinary range, and dropped there
+  std::string ordinary_drop_at;
+  double largest_image = 0;        // a written point's binary64 image, in half extents
+  double largest_ordinary_image = 0;  // the same, over the ordinary range
+  double worst_factor = 0;         // the combination term's factor the points need (2^-104 units)
+  std::string worst_factor_at;
   double worst_outside = 0;       // in units, over every point written
   double worst_displacement = 0;  // in units, over every cut written
   double worst_off_chord = 0;     // in units, over every point written
@@ -948,7 +1148,8 @@ struct Sweep {
       displaced{"(iv) from the designated crossing's edge, world units"},
       ends{"(iv) a designated end of the chord not written as it is"},
       backwards{"order: written backwards, world units"}, dropped{"(v) a piece in view dropped whole"},
-      short_{"(v) in view not covered, world units along the chord"};
+      short_{"(v) in view not covered, world units along the chord"},
+      grown{"a written point's binary64 image beyond the grown box, half extents"};
   void run(const std::array<double, 2>& half, const std::string& size);
 };
 
@@ -1004,11 +1205,23 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
     o[12] = -(l[0] * 1e12 + l[4] * -7e11), o[13] = -(l[1] * 1e12 + l[5] * -7e11);
     cases.push_back({name + ", local offset", o});
   }
-  EXPECT_EQ(cases.size(), 20u);
+  // Mixed axes with large coefficients: x' = x / 2, y' = 2^108 (1.5 x - y), and a shear
+  // with a 2^60 and a 2^108 coefficient on one axis. A cut's local error, relative to its
+  // ends, is multiplied by 2^108 (curve_clip.h's combination term).
+  cases.push_back({"mixed 2^108", linear(0.5, 1.5 * 0x1p108, 0, -0x1p108)});
+  cases.push_back({"mixed 2^60 and 2^108", linear(0.5, 0x1p60, 0, -0x1p108)});
+  EXPECT_EQ(cases.size(), 22u);
+  // The ordinary range, where the grown box's comparison drops nothing (curve_clip.h): a
+  // frame with half extents between 1 and 1e4, matrix coefficients to 1e6, local
+  // coordinates within 1e6 of the node's origin, ends' images within 1e15 of the box.
+  const bool ordinary_frame = half[1] >= 1 && half[0] <= 1e4;
   const std::array<double, 2> frame = {half[0] / 256, half[1] / 256};
   for (const Case& c : cases) {
+    const std::size_t drops_before = grown_drops;
     const Mat4& m = c.m;
     auto code = [&](const std::array<double, 2>& w) { return outcode_of(w, half); };
+    bool ordinary_matrix = ordinary_frame;
+    for (int k : {0, 1, 4, 5, 12, 13}) ordinary_matrix = ordinary_matrix && std::abs(m[std::size_t(k)]) <= 1e6;
     const double det = m[0] * m[5] - m[4] * m[1];
     auto local = [&](double x, double y) -> std::array<double, 2> {
       const double u = x - m[12], v = y - m[13];
@@ -1028,9 +1241,12 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
       for (const auto& b : pts) {
         ++segments;
         const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
-        const auto out = clip_curve(p, bounds_of(*p), m, half);
+        std::size_t drops = 0;
+        const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+        grown_drops += drops;
         const auto world_a = to_world(m, a[0], a[1]), world_b = to_world(m, b[0], b[1]);
         const int c0 = code(world_a), c1 = code(world_b);
+        const double size_ab = ends_size(a, b);
         auto where = [&] {
           char s[320];
           std::snprintf(s, sizeof s, "%s, %s (%.17g, %.17g) -> (%.17g, %.17g)", size.c_str(), c.name.c_str(), a[0],
@@ -1039,15 +1255,37 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
         };
         const double dx = b[0] - a[0], dy = b[1] - a[1];
         const double len = std::hypot(dx, dy);
+        const bool in_ordinary = ordinary_matrix && size_ab <= 1e6 &&
+                                 std::max({std::abs(world_a[0]) - half[0], std::abs(world_a[1]) - half[1],
+                                           std::abs(world_b[0]) - half[0], std::abs(world_b[1]) - half[1]}) <= 1e15;
+        if (in_ordinary) {
+          ++ordinary;
+          if (drops) ++ordinary_drops, ordinary_drop_at = where();
+        }
+        // The factor of the segment's term that the fine bounds need beyond the unit at the
+        // point (measured; kTermFactor states it).
+        auto need = [&](double excess, double row) {
+          const double f = excess / row;
+          if (f > worst_factor) worst_factor = f, worst_factor_at = where();
+        };
         const std::size_t n = out->points.size();
         for (std::size_t i = 0; i < n; i += 2) {
           const double x = out->points[i], y = out->points[i + 1];
           const std::array<double, 2> pt = {x, y};
+          // The hard bound: the binary64 image within the grown box.
+          {
+            const auto w = to_world(m, x, y);
+            const double r = std::max(std::abs(w[0]) / half[0], std::abs(w[1]) / half[1]);
+            largest_image = std::max(largest_image, r);
+            if (in_ordinary) largest_ordinary_image = std::max(largest_ordinary_image, r);
+            if (!in_grown(m, x, y, half)) grown.note(r, where());
+          }
           // (i) finite in float32, its exact image within kOutside units of the box.
           ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << where();
           for (int k = 0; k < 2; ++k) {
             const double w = std::abs(value_of(image(m, k, x, y))) - half[std::size_t(k)];
-            const double o = std::max(0.0, w) / unit(m, k, x, y);
+            need(w - kOutside * unit(m, k, x, y), term(m, k, a, b));
+            const double o = std::max(0.0, w) / unit_on(m, k, x, y, a, b);
             worst_outside = std::max(worst_outside, o);
             if (w > worst_outside_world) worst_outside_world = w, worst_outside_world_at = where();
             if (o > kOutside) outside.note(o, where());
@@ -1057,7 +1295,9 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
           if (len > 0) {
             const DD t = parameter(a, b, pt);
             ASSERT_FALSE(less(t, DD{-1e-15, 0}) || less(DD{1 + 1e-15, 0}, t)) << where();
-            const double r = off_chord(m, a, b, pt) / (unit(m, 0, x, y) + unit(m, 1, x, y));
+            const double oc = off_chord(m, a, b, pt);
+            need(oc - kOffChord * (unit(m, 0, x, y) + unit(m, 1, x, y)), term(m, 0, a, b) + term(m, 1, a, b));
+            const double r = oc / (unit_on(m, 0, x, y, a, b) + unit_on(m, 1, x, y, a, b));
             worst_off_chord = std::max(worst_off_chord, r);
             if (r > kOffChord) off.note(r, where());
           } else {
@@ -1076,6 +1316,13 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
           ASSERT_TRUE(out->verbs.empty()) << where();
           continue;
         }
+        // A segment the grown box dropped writes nothing; nothing more is asked of it (its cut's
+        // binary64 image lay beyond the grown box: curve_clip.h; coverage is promised only
+        // where that cannot happen, (v)'s condition).
+        if (drops) {
+          ASSERT_TRUE(out->verbs.empty()) << where();
+          continue;
+        }
         // An original end in the box (its outcode 0) is written as it is.
         if (c0 == 0) {
           ASSERT_FALSE(out->verbs.empty()) << where();
@@ -1090,8 +1337,8 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
         // end is far: an end r half extents out is held in double-double to about 2^-54 r
         // units, so beyond the far ratio a grazing chord's decision may be a few units off.
         if (c0 && c1 && !far_a && !far_b &&
-            !visible(m, a, b, {half[0] + kOutside * unit(m, 0, reach, reach),
-                               half[1] + kOutside * unit(m, 1, reach, reach)}))
+            !visible(m, a, b, {half[0] + kOutside * unit_on(m, 0, reach, reach, a, b),
+                               half[1] + kOutside * unit_on(m, 1, reach, reach, a, b)}))
           ASSERT_TRUE(out->verbs.empty()) << where();
         // (iv) each end of the written piece against the reference's designation of the
         // exact interval's end on that side: the chord's own end (written as it is where its
@@ -1109,7 +1356,8 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
             }
             const double d =
                 std::abs(value_of(sub(image(m, k, pt[0], pt[1]), DD{ref->side[e] * half[std::size_t(k)], 0})));
-            const double units = d / unit(m, k, pt[0], pt[1]);
+            need(d - kBound * unit(m, k, pt[0], pt[1]), term(m, k, a, b));
+            const double units = d / unit_on(m, k, pt[0], pt[1], a, b);
             worst_displacement = std::max(worst_displacement, units);
             if (units > kBound) displaced.note(d, where());  // in world units
           }
@@ -1123,14 +1371,22 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
             // point (a piece shorter than a unit; curve_clip.h).
             const auto w0 = to_world(m, out->points[0], out->points[1]), w1 = to_world(m, out->points[2], out->points[3]);
             const double length = std::hypot(w1[0] - w0[0], w1[1] - w0[1]);
-            const double u = unit(m, 0, out->points[2], out->points[3]) + unit(m, 1, out->points[2], out->points[3]);
+            const double u = unit_on(m, 0, out->points[2], out->points[3], a, b) +
+                             unit_on(m, 1, out->points[2], out->points[3], a, b);
             if (length > kBound * u) backwards.note(length, where());  // in world units
           }
         }
         // (v) the exact chord's part in the shrunk box lies within what is written, where
         // the local doubles can say so: the unit at the box under its margin over the frame
         // (curve_clip.h's domain; beyond it, LocalDoublesCoarserThanTheMarginCannotCoverTheFrame).
-        if (!(unit(m, 0, reach, reach) < half[0] - frame[0] && unit(m, 1, reach, reach) < half[1] - frame[1])) continue;
+        // And where a cut on the edge to the bound lies in the grown box, so the comparison
+        // keeps it (curve_clip.h's coverage clause).
+        bool coverable = true;
+        for (int k = 0; k < 2; ++k) {
+          const double u = unit_on(m, k, reach, reach, a, b), h = half[std::size_t(k)];
+          coverable = coverable && u < h - frame[std::size_t(k)] && 2 * u < (kGrown - 1) * h;
+        }
+        if (!coverable) continue;
         const auto shrunk = shrunk_box(m, half, a, b, reach);
         const auto in = visible(m, a, b, shrunk);
         if (!in) continue;
@@ -1144,6 +1400,8 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
         if (less((*in)[0], t0)) short_.note(value_of(sub(t0, (*in)[0])) * world_length, where() + " starts late");
         if (less(t1, (*in)[1])) short_.note(value_of(sub((*in)[1], t1)) * world_length, where() + " ends early");
       }
+    if (grown_drops > drops_before)
+      drops_by_matrix += c.name + " " + std::to_string(grown_drops - drops_before) + ", ";
   }
 }
 
@@ -1151,27 +1409,37 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
   const std::pair<const char*, std::array<double, 2>> sizes[] = {
       {"half 1e-16", {1e-16 * 16 / 9, 1e-16}},
       {"half 0.1", {0.1 * 16 / 9, 0.1}},
+      {"half 8", {8.0 * 16 / 9, 8}},
       {"default", curve_clip_half_extents({8.0 * 16 / 9, 8})},
       {"half 3e18", {3e18 * 16 / 9, 3e18}},
   };
   std::string record;
+  std::size_t ordinary = 0;
   for (const auto& [name, half] : sizes) {
     Sweep w;
     w.run(half, name);
     if (HasFatalFailure()) return;
-    char row[400];
+    char row[1600];
     std::snprintf(row, sizeof row,
-                  "%s: %zu segments (%zu both far), worst outside %.3g, from the edge %.3g, off the chord %.3g units; "
-                  "worst outside %.3g world at %s. ",
-                  name, w.segments, w.both_far, w.worst_outside, w.worst_displacement, w.worst_off_chord,
-                  w.worst_outside_world, w.worst_outside_world_at.c_str());
+                  "%s: %zu segments (%zu both far, %zu dropped by the grown box: %s%zu ordinary), worst outside %.3g, "
+                  "from the edge %.3g, off the chord %.3g units; largest image %.9g half extents (%.17g in the "
+                  "ordinary range); term factor %.3g at %s; worst outside %.3g world at %s. ",
+                  name, w.segments, w.both_far, w.grown_drops, w.drops_by_matrix.c_str(), w.ordinary, w.worst_outside,
+                  w.worst_displacement,
+                  w.worst_off_chord, w.largest_image, w.largest_ordinary_image, w.worst_factor, w.worst_factor_at.c_str(),
+                  w.worst_outside_world,
+                  w.worst_outside_world_at.c_str());
     record += row;
-    EXPECT_GT(w.segments, 3800000u);
+    ordinary += w.ordinary;
+    EXPECT_GT(w.segments, 4200000u);
     EXPECT_GT(w.both_far, 0u);
-    for (const Tally* t : {&w.outside, &w.off, &w.displaced, &w.ends, &w.backwards, &w.dropped, &w.short_})
+    EXPECT_EQ(w.ordinary_drops, 0u) << name << ": the grown box dropped " << w.ordinary_drops
+                                    << " segments in the ordinary range, as at " << w.ordinary_drop_at;
+    for (const Tally* t : {&w.outside, &w.off, &w.displaced, &w.ends, &w.backwards, &w.dropped, &w.short_, &w.grown})
       EXPECT_EQ(t->n, 0u) << name << ": " << t->what << ": " << t->n << " inputs, the worst " << t->worst << " at "
                           << t->at;
   }
+  EXPECT_GT(ordinary, 1000000u);
   RecordProperty("by_frame_size", record);
 }
 
