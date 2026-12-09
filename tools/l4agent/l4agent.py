@@ -675,8 +675,8 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         fail(paths, clock, now, f"could not write the login fence: {e}")
         write_json(paths.clock, clock)
         return "pause failed"
-    early |= {(p.pid, p.start) for p in preauth(procs_fn())}
     try:
+        early |= {(p.pid, p.start) for p in preauth(procs_fn())}
         ready = _prepare_pause(paths, clock, bid, procs_fn, early, sleep, clock_fn, gpu, seen)
     except Exception as e:  # nothing was sent: no fence may stand, and the next tick must not re-fence at once
         fence.open()
@@ -691,7 +691,10 @@ def _tick(paths: Paths, now: float, *, seen: list, fence=None, gpu=gpu_busy, sle
         if not handshakes_only:  # real work: the idle clock restarts (an unfinished handshake may be a scanner's)
             clock["last_activity"] = later
             clock.pop("would_pause_at", None)
-        write_json(paths.clock, clock)
+            write_json(paths.clock, clock)
+        else:  # the clock is kept, but a handshake that never ends must not raise the fence every minute
+            clock["next_attempt"] = later + BACKOFF_S[0]
+            save_after_failure(paths, clock)
         event(paths, later, f"pause cancelled: {why}")
         return "pause cancelled: " + why
     outcome, msg = provider_pause(paths, run)

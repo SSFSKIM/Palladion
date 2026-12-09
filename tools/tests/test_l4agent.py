@@ -767,7 +767,13 @@ def test_a_handshake_on_either_side_of_the_fence_going_up_is_drained(box):
         what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: now + 5)
         assert what == "pause cancelled: 1 ssh handshake(s) still unfinished", side
         assert box.pause_calls() == 0 and not fw.closed and box.clock()["last_activity"] == T0  # clock kept
+        # A handshake that never finishes (a scanner's) must not bring the fence back up every minute.
+        fw2 = ArrivingFence()
+        what = l4agent.tick(box.paths, now + 60, fence=fw2, gpu=no_gpu, sleep=lambda _s: None,
+                            clock_fn=lambda: now + 65)
+        assert what == "idle; waiting to retry the pause" and "close" not in fw2.log, side
         box.gone(90)
+        box.paths.clock.unlink()
 
 
 def test_a_pause_request_does_not_skip_the_failure_backoff(box):
@@ -827,3 +833,17 @@ def test_the_last_check_restarts_the_idle_clock_at_its_own_time(box, monkeypatch
     what = l4agent.tick(box.paths, now, fence=FakeFence(), gpu=no_gpu, sleep=lambda _s: None,
                         clock_fn=lambda: next(times))
     assert what.startswith("pause cancelled: hold ") and box.clock()["last_activity"] == now + 125
+
+
+def test_a_post_fence_scan_that_raises_takes_the_fence_down(box):
+    now = idle_box(box)
+    fw = FakeFence()
+
+    def procs():
+        if fw.closed:  # the scan right after the fence is linked meets an odd /proc entry
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "a /proc name")
+        return l4agent.processes(box.paths)
+
+    what = l4agent.tick(box.paths, now, fence=fw, gpu=no_gpu, sleep=lambda _s: None, clock_fn=lambda: now + 5,
+                        procs_fn=procs)
+    assert what == "pause failed" and not fw.closed and box.pause_calls() == 0
