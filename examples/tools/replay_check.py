@@ -170,7 +170,8 @@ def check(scene: str, scratch: Path, runtime: Path, no_python: Path, result: dic
         fail("the replay's render keys differ from the first run's")
     picks = ROOT / "examples" / scene / "picks.json"
     if picks.exists():
-        got, failed = pick_check(first / "scene.pldn", picks, a["width"], a["height"], bare)
+        preset = json.loads((first / "report.json").read_text())["preset"]
+        got, failed = pick_check(first / "scene.pldn", picks, a["width"], a["height"], preset, bare)
         result["picks"] = [g["got"] for g in got]
         for f in failed:
             fail(f)
