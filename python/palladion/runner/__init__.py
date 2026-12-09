@@ -1,7 +1,10 @@
 """palladion.runner — the run entry point (C1 FD14; owner K9).
 
 A scene script ends in `palladion.run(scene)`. It reads the standard flags, hands the scene's
-wire form to the daemon's `build` job, and asks for the artifacts the flags name:
+wire form to the daemon's `build` job, and asks for the artifacts the flags name. A scene script
+is an existing `.py` file Python was started on (`palladion.core.invocation.scene_script`):
+run elsewhere (`python3 -m`, `-c`, standard input, a REPL, a console script), `run` exits with
+the usage status unless it is given the script it means, `run(scene, script=...)`.
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--all] [--preset NAME]
                      [--size WxH] [--out DIR] [--no-cache] [--blob-root DIR]
@@ -39,14 +42,17 @@ unbound requests and exits 4; materializing the manifest and running again build
 bound words, of which only `trust: cue` ones place anything (the narration vocabulary's rule).
 The SDK has no file reference yet: when it gains one, it joins `_scoped`.
 
-While the scene is handed over, typeset handles measure themselves through the daemon's
-`measure` job on this run's client (`measure.DaemonMeasure`), unless the script set a measure
-provider of its own. A script that reads or places a `MathTex` or `Text` before it calls
-`palladion.run` needs a provider before then.
+Typeset handles measure themselves through the daemon's `measure` job. A scene script that
+reads or places a `MathTex` or `Text` before it calls `palladion.run` gets the daemon's
+provider at that first measurement: `import palladion` registers `default_measure_provider` as
+the default, which connects on the first measurement it answers. Otherwise, while the scene is
+handed over, `run` installs a provider on its own client for the hand-over only. A provider in
+the slot when `run` starts, the script's own or that default, is left in place.
 
-A script that raises a diagnostic at module level, before it reaches `palladion.run`, ends the
-same way, through the exit hook `import palladion` installs (`exit_on_diagnostic`): the
-manifest first, for every scene the script made, then the diagnostic at its `file:line`.
+A script that raises a diagnostic, or a typeset node's refused measurement, at module level,
+before it reaches `palladion.run`, ends the same way, through the exit hook `import palladion`
+installs (`exit_on_diagnostic`): the manifest first, for every scene the script made, then the
+error at its `file:line`.
 
 Exit status: 0 done; 1 the build or a job reported an error, or the script raised a diagnostic
 while the scene was handed over (report.json's `diagnostic`); 2 a usage error (a `--blob-root`
@@ -64,6 +70,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -72,6 +79,8 @@ from typing import NoReturn
 import flatbuffers
 
 from palladion.client import Client, DaemonError, JobFailed, Roots
+from palladion.client.client import BuildMismatch
+from palladion.core.invocation import scene_script
 from palladion.client.verify import VerifyError, parse_schema, verify
 from palladion.ir.diagnostics import DiagnosticError
 
@@ -99,8 +108,28 @@ def _check(buf: bytes, root: str) -> None:
     verify(buf, root, _SCHEMA)
 
 
-def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog=Path(sys.argv[0]).name, description="Build and render this scene.")
+class FlagError(ValueError):
+    """A command line `run` would refuse, raised instead of exiting (`main_flags(strict=False)`)."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def __init__(self, *args, strict: bool, **kw):
+        super().__init__(*args, **kw)
+        self._strict = strict
+
+    def error(self, message: str) -> NoReturn:
+        if self._strict:
+            super().error(message)  # the usage text and the usage status
+        raise FlagError(message)
+
+
+def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argparse.Namespace:
+    """The run's flags from `argv` (default `sys.argv[1:]`). A command line that does not parse
+    ends the process with the usage text and status, and `--help` prints the help and ends it;
+    with `strict=False` either raises FlagError, whose message names the argument, and nothing
+    is printed (no `--help` there: it would print and exit)."""
+    p = _Parser(prog=Path(sys.argv[0]).name, description="Build and render this scene.", strict=strict,
+                add_help=strict)
     for flag, what in (("--build", "write the package (the default)"), ("--lint", "the swept checks"),
                        ("--dump", "the layout dump"), ("--sheet", "a contact sheet"), ("--render", "raw frames"),
                        ("--all", "every artifact")):
@@ -122,11 +151,20 @@ def main_flags(argv: list[str] | None = None) -> argparse.Namespace:
     return flags
 
 
-def _invocation(argv: list[str] | None, script) -> tuple[argparse.Namespace, Path, Path]:
-    """The flags, the script and the output directory of this process's run: `run`'s, and the
-    exit hook's for a script that never reached it."""
-    flags = main_flags(argv)
-    script_path = Path(script or sys.argv[0] or "scene.py").resolve()
+def _invocation(argv: list[str] | None, script, *, strict: bool = True) -> tuple[argparse.Namespace, Path, Path]:
+    """The flags, the script and the output directory of this process's run: `run`'s, the
+    default measure provider's and the exit hook's for a script that never reached it. The
+    script is `script` when given, else the scene script this process was started on
+    (`scene_script`); with neither, the usage status, naming both ways out. Flags that do not
+    parse are the usage status too, or FlagError with `strict=False`."""
+    flags = main_flags(argv, strict=strict)
+    found = Path(script) if script else scene_script()
+    if found is None:
+        print("palladion: no scene script: run the scene as `python3 scene.py`, or name its script with "
+              "palladion.run(scene, script=...) (Python was not started on a file: -m, -c or a REPL)",
+              file=sys.stderr)
+        raise SystemExit(EXIT_USAGE)
+    script_path = found.resolve()
     out = Path(flags.out).resolve() if flags.out else script_path.with_name(f"{script_path.stem}.out")
     return flags, script_path, out
 
@@ -204,8 +242,9 @@ def write_requests(scene, script: Path, path: Path) -> dict | None:
         # find_project checks only `own`, and the materializer writes only there: entries read
         # from anywhere else were never checked against this project and scene.
         raise MaterializerError(PROJECT_MISMATCH, f"the scene reads its lock entries from {read}, not from {own}, the "
-                                f"lock directory of {script.name}; its entries are not this scene's. Leave "
-                                "scene.lock_dir at its default", str(read))
+                                f"lock directory of {script.name}; its entries are not this scene's. Set "
+                                f"scene.lock_dir to {own} before its first request (its default is beside the "
+                                "module that made the scene, which may not be the script)", str(read))
     project = find_project(script)  # PROJECT_NOT_FOUND, PROJECT_MISMATCH, LOCK_INVALID
     doc = {"format": FORMAT, "project": project.id, "scene": script.stem,
            "requests": list(getattr(scene, "requests", ()))}
@@ -222,7 +261,12 @@ def _diagnostic_line(d: dict) -> str:
 @dataclass
 class Runner:
     """One run's client and report. `client` is K3's Python client; every restart, replay and
-    kill it reports is kept in the report."""
+    kill it reports is kept in the report.
+
+    The default measure provider's runner (`default_measure_provider`) has a `label`, which
+    marks its client's lines; while a run is in progress, `forward` is that run's runner, which
+    records them too, and `peer` on each side is the other, whose daemon build its client must
+    share (`connect`)."""
 
     out: Path
     stem: str
@@ -232,6 +276,14 @@ class Runner:
     package_hash: str = ""  # the build's: every later request names the package by it (Y8)
     report: dict = field(default_factory=lambda: {"format": "palladion.run-report/0", "jobs": [], "client": []})
     client: Client | None = None
+    label: str = ""
+    forward: Runner | None = None
+    peer: Runner | None = None
+    handed: int = 0  # how many of the client lines a run's report has taken (`take_lines`)
+    provider: DaemonMeasure | None = None  # the default measure provider's, the one made over its client
+    # Held while a line is recorded and while a run attaches or detaches: a line from another
+    # thread's measurement lands in exactly one run's report.
+    _lines: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def connect(self) -> Client:
         if self.client is None:
@@ -240,13 +292,56 @@ class Runner:
                 # C6's rule for the store's root; a scene that names no blob never imports it.
                 from palladion_materializer.blobstore import blob_root
                 blobs = blob_root(self.blob_root)
-            self.client = Client(roots=Roots.for_project(self.project, output=self.out, blobs=blobs),
-                                 report=self._client_line).connect()
+            client = Client(roots=Roots.for_project(self.project, output=self.out, blobs=blobs),
+                            report=self._client_line)
+            self._same_build(client)
+            self.client = client.connect()
         return self.client
 
+    def _same_build(self, client: Client) -> None:
+        """Refuses a client whose daemon build is not the one the peer's client is on: glyphs
+        would be drawn with other metrics than the ones placement measured."""
+        other = self.peer.client if self.peer is not None else None
+        if other is None:
+            return
+        mine, theirs = getattr(client, "build_id", None), getattr(other, "build_id", None)
+        if mine != theirs:
+            measured, building = (mine, theirs) if self.label else (theirs, mine)
+            raise BuildMismatch(
+                f"the scene's typeset sizes were measured through palladiond build {measured} and the run would "
+                f"build through build {building}, whose glyph metrics may differ: keep $PALLADION_DAEMON the "
+                "same, and the binary unchanged, from the first measurement to the end of the run")
+
     def _client_line(self, line: str) -> None:
-        self.report["client"].append(line)
+        if self.label:
+            line = f"{self.label}: {line}"
+        with self._lines:
+            self.report["client"].append(line)
+            if self.forward is not None:
+                self.forward.report["client"].append(line)
+                self.handed = len(self.report["client"])
         print(f"palladion: {line}", file=sys.stderr)
+
+    def take_lines(self, into: Runner) -> None:
+        """Puts this client's lines that no run's report holds yet into `into`'s report."""
+        with self._lines:
+            self._take(into)
+
+    def _take(self, into: Runner) -> None:
+        into.report["client"].extend(self.report["client"][self.handed:])
+        self.handed = len(self.report["client"])
+
+    def attach(self, run: Runner) -> None:
+        """For `run`'s duration: its report takes this client's lines (those before it, then
+        each as it comes), and each side's client must be the other's build (`connect`)."""
+        with self._lines:
+            self._take(run)
+            self.forward = self.peer = run
+        run.peer = self
+
+    def detach(self) -> None:
+        with self._lines:
+            self.forward = self.peer = None
 
     def _job(self, job: str, payload: bytes, resources=(), reply_root: str = "") -> tuple[object, float]:
         c = self.connect()
@@ -411,15 +506,17 @@ def _rebound(scene, store) -> list[str]:
     return out
 
 
-def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None) -> bool:
+def _requests(runner: Runner, scene, script: Path, out: Path, blob_root: str | None, *, complete: bool = True) -> bool:
     """Writes the request manifest (or removes a stale one) and reports it. With `blob_root`
     (a `--blob-root` other than the store the scene bound its narrations against), stops with
     the usage status when that store would bind a narration differently. False when the lock
     directory does not bind every speech request, which is reported."""
     doc = write_requests(scene, script, out / "requests.json")
     if doc is not None:
+        # `complete`: the scene `run` was handed, every request it declared; false for the exit
+        # hook's union of the scenes made before a module-level raise (C6's driver tells them apart).
         runner.report["requests"] = {"file": "requests.json", "project": doc["project"],
-                                     "ids": [r["id"] for r in doc["requests"]]}
+                                     "ids": [r["id"] for r in doc["requests"]], "complete": complete}
     if blob_root is not None:
         from palladion_materializer.blobstore.local import BlobStore
         changed = _rebound(scene, BlobStore(blob_root))
@@ -490,34 +587,50 @@ class _Joined:
 in_control = False  # whether `run` has started in this process: the exit hook stands aside
 
 
-def exit_on_diagnostic(error: DiagnosticError, scenes: list) -> NoReturn:
+def exit_on_diagnostic(error: Exception, scenes: list) -> NoReturn:
     """Ends a scene script that raised `error` at module level, before it called `run`, as
-    `run` ends a build with that diagnostic (called by the exit hook `import palladion`
-    installs, which decides that it applies). `<out>` is run's, from the same command line;
-    `requests.json` is written first, for the scenes made so far (`_Joined`); then the
-    diagnostic and `report.json`. The status is the unbound one for a speech length read
-    before its speech was materialized, else the error one; a manifest the project cannot
-    have, or a `--blob-root` that would bind the speech differently, is run's usage status.
-    Does not return."""
+    `run` ends a build that met it (called by the exit hook `import palladion` installs, which
+    decides that it applies). `error` is a diagnostic, or a typeset node's refused measurement
+    (`TypesetMeasureError`). `<out>` is run's, from the same command line; `requests.json` is
+    written first, for the scenes made so far (`_Joined`); then the error and `report.json`,
+    whose `client` holds the default measure provider's lines (`default_measure_provider`).
+    A diagnostic's status is the unbound one for a speech length read before its speech was
+    materialized, else the error one; a refused measurement's is `_measure_failed`'s, as at the
+    hand-over (the daemon's status for a daemon that could not be started, reached or read).
+    A manifest the project cannot have, or a `--blob-root` that would bind the speech
+    differently, is run's usage status, and the error is printed after the usage text; with
+    `--help`, the help alone and status 0. Does not return."""
+    from palladion.mobject.typeset import TypesetMeasureError
+
     try:
         flags, script_path, out = _invocation(None, None)
     except SystemExit as e:  # a usage error, reported: run stops there too, before writing anything
-        print(f"palladion: {error}", file=sys.stderr)
+        if e.code:  # not `--help`, whose text is the whole answer
+            print(f"palladion: {error}", file=sys.stderr)
         _exit(e.code)
     runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent))
     runner.report.update({"script": script_path.name, "preset": flags.preset, "size": list(_size(flags.size))})
-    status = EXIT_UNBOUND if error.code == "UNMATERIALIZED_SPEECH_DURATION" else EXIT_ERROR
+    if _measuring is not None:  # the default provider's daemon starts and restarts, made before this
+        _measuring.take_lines(runner)
+    measured = isinstance(error, TypesetMeasureError)
+    unbound = not measured and error.code == "UNMATERIALIZED_SPEECH_DURATION"
+    status = EXIT_UNBOUND if unbound else EXIT_ERROR
+    refused = False  # the manifest refused: run's usage status, whatever the error
     out.mkdir(parents=True, exist_ok=True)
     joined = _Joined(scenes, script_path.with_name(script_path.stem + ".lock"))
     try:
-        _requests(runner, joined, script_path, out, _other_store(flags, joined))
+        _requests(runner, joined, script_path, out, _other_store(flags, joined), complete=False)
     except _Stop as e:  # a --blob-root that would bind the speech differently: run's usage status
-        status = e.status
+        status, refused = e.status, True
     except _materializer_error() as e:
         print(f"palladion: {e}", file=sys.stderr)
         runner.report["requests_error"] = str(e)
-        status = EXIT_USAGE
-    _report_diagnostic(runner, error)
+        status, refused = EXIT_USAGE, True
+    if measured:
+        classified = _measure_failed(runner, error)
+        status = status if refused else classified
+    else:
+        _report_diagnostic(runner, error)
     _finish(runner, status)
     _exit(status)
 
@@ -529,14 +642,68 @@ def _exit(status: int) -> NoReturn:
     raise SystemExit(status)
 
 
+_measuring: Runner | None = None  # the default provider's runner, once made in this process
+
+
+def default_measure_provider() -> DaemonMeasure:
+    """The daemon's measure provider for a scene script that measures a typeset handle before
+    it calls `run`: what `import palladion` registers as the default
+    (`register_default_measure_provider`), made at that first measurement. It answers through a
+    client of its own, with the roots `run` gives a scene that names no blob (the same project,
+    `--out` and cache root), and connects, starting a daemon if none runs, at the first
+    measurement it answers; one measurement at a time, from any thread. It stays in the slot for
+    the process: `run` leaves it there and builds through its own client, a second socket to the
+    same daemon (a daemon is found by build id and user; roots travel with each job), never a
+    second daemon. Made again after the slot was emptied, it answers through the same client, so
+    one process measures through one daemon build; `run` refuses to build through another build
+    than that one. The report `run` writes (and the exit hook's) carries this client's daemon
+    starts, restarts and replays, marked "measure provider".
+
+    A scene script is an existing `.py` file Python was started on
+    (`palladion.core.invocation.scene_script`): exactly what `run` accepts without `script=`.
+    Started any other way (`python3 -m`, including `-m pytest`, `-c`, a REPL, a program on
+    standard input, a console script such as `pytest`), a process has none, and this raises
+    MeasureProviderUnavailable, naming `set_measure_provider`. So does a command line `run`
+    would refuse, `--help` included, naming the argument: a property read never ends the
+    process. A scene script whose measurement is refused so ends at module level, where the exit
+    hook gives the usage status and text (or the help), as `run` would."""
+    global _measuring
+    from palladion.mobject.typeset import MeasureProviderUnavailable
+
+    script = scene_script()
+    if script is None:
+        raise MeasureProviderUnavailable(
+            "a typeset size is measured before palladion.run, and Python was not started on a scene script "
+            "(a .py file; not -m, -c, standard input, a REPL or a console script), so the daemon's provider "
+            "has no project to measure for: run the scene as `python3 scene.py`, or set one with "
+            "palladion.mobject.set_measure_provider(provider)")
+    if _measuring is not None:  # made before, and the slot emptied since: the same client, build and lock
+        return _measuring.provider
+    try:
+        flags, script_path, out = _invocation(None, script, strict=False)
+    except FlagError as e:
+        raise MeasureProviderUnavailable(
+            f"a typeset size is measured before palladion.run, and this process's command line is not a scene's "
+            f"({e}), so the daemon's provider cannot tell where its run would write: pass the scene's flags, or "
+            "set a provider with palladion.mobject.set_measure_provider(provider)") from e
+    runner = Runner(out=out, stem=script_path.stem, project=_project_root(script_path.parent),
+                    label="measure provider")
+    runner.provider = DaemonMeasure(runner.connect)
+    _measuring = runner
+    return runner.provider
+
+
 def _measure_failed(runner: Runner, e: Exception) -> int:
     """The status of a typeset node's measurement refused at the hand-over: C3 wraps the
-    provider's error in one that names the node's line and source (kept as the message), and
-    the wrapped error decides the status, as `run`'s own handlers decide it."""
+    provider's error in one that names the node's line and source (kept as the message, its
+    site the diagnostic's place), and the wrapped error decides the status, as `run`'s own
+    handlers decide it."""
     cause, text = e.__cause__, str(e)
     print(f"palladion: {text}", file=sys.stderr)
     if isinstance(cause, DiagnosticError):
-        runner.report["diagnostic"] = {"code": cause.code, "message": text, "file": cause.file, "line": cause.line}
+        # Placed at the node, whose line the message names; else where the cause was raised.
+        file, line = getattr(e, "site", None) or (cause.file, cause.line)
+        runner.report["diagnostic"] = {"code": cause.code, "message": text, "file": file, "line": line}
         return EXIT_ERROR
     if isinstance(cause, JobFailed):  # the daemon answered: the job's error
         runner.report["job_error"] = text
@@ -573,7 +740,13 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     status = EXIT_OK
     from palladion.mobject.typeset import TypesetMeasureError, current_measure_provider, set_measure_provider
 
-    provide = current_measure_provider() is None  # a provider the script set stays in place
+    # A provider already in the slot stays: the script's own, or the default the script's
+    # first measurement made (`default_measure_provider`), which keeps its own client; this
+    # run builds through a second socket to the same daemon beside it, never a second daemon.
+    provide = current_measure_provider() is None
+    measuring = _measuring
+    if measuring is not None:  # its daemon starts before this run, and any during it, go in this report
+        measuring.attach(runner)
     try:
         out.mkdir(parents=True, exist_ok=True)
         if not _requests(runner, scene, script_path, out, _other_store(flags, scene)):
@@ -620,6 +793,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
     finally:
         if provide:
             set_measure_provider(None)
+        if measuring is not None:
+            measuring.detach()
         if runner.client is not None:
             runner.client.close()
     _finish(runner, status)
