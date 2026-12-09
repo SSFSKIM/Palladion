@@ -145,7 +145,7 @@ class Mobject(Placement, StyleMixin):
         self._frame_edit(L, about, None)
 
     def _geometry_children(self) -> list:
-        return self.submobjects
+        return self._submobjects
 
     # A wrapped node: its transform holds the edits.
     def _frame_edit(self, L, about, v) -> None:
@@ -157,7 +157,17 @@ class Mobject(Placement, StyleMixin):
     # -- family ------------------------------------------------------------------------
     @property
     def submobjects(self) -> list:
-        return self._submobjects
+        """The members, as a list bound to this handle: an in-place edit of it
+        (`x.submobjects[i] = y`, `append`, `del`, ...) goes through the setter, as an
+        assignment does, so it is validated and settled, and one refused changes
+        neither the handle nor the list. It is one list per handle, kept current by every
+        change of membership, so a reference kept to it reads the members as they are.
+        Internal code reads `_submobjects`."""
+        members = self._submobjects  # read each time: a view's members catch up with its handle's
+        view = self.__dict__.get("_members_view")
+        if view is None or view._handle is not self:  # none yet, or a copy's original's
+            view = self._members_view = _Members(self, members)
+        return view
 
     @submobjects.setter
     def submobjects(self, value) -> None:
@@ -170,7 +180,7 @@ class Mobject(Placement, StyleMixin):
         and a change the owner refuses leaves the members as they were. Once the timeline
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
-        _guard_edit(self)
+        _guard_edit(self, membership=True)
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -178,14 +188,20 @@ class Mobject(Placement, StyleMixin):
         from .membership import link
 
         old, self._submobjects = self._submobjects, members
+        self._sync_members_view()  # the hook reads the members it settles, by either name
         link(self, old, members)
         try:
             self._members_changed()
         except BaseException:
             self._submobjects = old
             link(self, members, old)
+            self._sync_members_view()
             raise
 
+    def _sync_members_view(self) -> None:
+        view = self.__dict__.get("_members_view")
+        if view is not None and view._handle is self:
+            list.__setitem__(view, slice(None), self._submobjects)
     def _taken_with(self) -> list:
         """Handles that exist beside the members and are taken with this one when the
         timeline takes it (a lazy equation's parts and glyphs); none by default."""
@@ -336,6 +352,10 @@ class Mobject(Placement, StyleMixin):
     def _hand_over(self) -> None:
         """Settles, before the scene is compiled, what this handle left until needed."""
 
+    def _own_depths(self) -> np.ndarray:
+        """The depths of the points this handle's node draws, in the node's coordinates
+        (none of its own here): what `embed.refuse_off_plane` checks on an in-world plane."""
+        return np.zeros(0)
     # -- the timeline ---------------------------------------------------------------------
     @property
     def animate(self):
@@ -382,6 +402,7 @@ class Mobject(Placement, StyleMixin):
     def __getstate__(self):
         state = dict(self.__dict__)
         state.pop("_parents", None)
+        state.pop("_members_view", None)
         return state
 
     def __setstate__(self, state) -> None:
@@ -395,6 +416,11 @@ class Mobject(Placement, StyleMixin):
             self._held_handles = {id(n): (n, h) for n, h in state["_held_handles"].values()}
 
     # -- copy ----------------------------------------------------------------------------
+    def _copied(self) -> None:
+        """Called on a copy once its attributes are copied (not on an unpickled handle,
+        which is the same object): a subclass resets what a copy must not keep, as a node's
+        copy is unkeyed, and calls `super()._copied()`."""
+
     def copy(self) -> Mobject:
         """A new handle, and a new node with the same values, for this one and each of its
         family; identities are new (a copy is unkeyed) and the family's sharing is kept.
@@ -419,6 +445,65 @@ Mobject._original__init__ = Mobject.__init__
 idioms.install(Mobject, "Mobject")
 
 
+class _Members(list):
+    """A handle's members as a list whose every in-place edit is the handle's: the new
+    member list goes through `handle.submobjects = ...` (validation, `_set_members`,
+    the settlement of owners), and only then does this list take it (`_set_members`
+    writes it in place). Reads are a list's."""
+
+    __slots__ = ("_handle",)
+
+    def __init__(self, handle: Mobject, members) -> None:
+        super().__init__(members)
+        self._handle = handle
+
+    def _edit(self, change):
+        new = list(self)
+        result = change(new)
+        self._handle.submobjects = new  # raises before anything changes; else updates this list
+        return result
+
+    def __setitem__(self, index, value) -> None:
+        self._edit(lambda m: m.__setitem__(index, value))
+
+    def __delitem__(self, index) -> None:
+        self._edit(lambda m: m.__delitem__(index))
+
+    def __iadd__(self, other):
+        self._edit(lambda m: m.extend(other))
+        return self
+
+    def __imul__(self, n):
+        self._edit(lambda m: m.__imul__(n))
+        return self
+
+    def append(self, value) -> None:
+        self._edit(lambda m: m.append(value))
+
+    def extend(self, values) -> None:
+        values = list(values)
+        self._edit(lambda m: m.extend(values))
+
+    def insert(self, index, value) -> None:
+        self._edit(lambda m: m.insert(index, value))
+
+    def remove(self, value) -> None:
+        self._edit(lambda m: m.remove(value))
+
+    def pop(self, index=-1):
+        return self._edit(lambda m: m.pop(index))
+
+    def clear(self) -> None:
+        self._edit(lambda m: m.clear())
+
+    def reverse(self) -> None:
+        self._edit(lambda m: m.reverse())
+
+    def sort(self, *, key=None, reverse=False) -> None:
+        self._edit(lambda m: m.sort(key=key, reverse=reverse))
+
+    def __reduce_ex__(self, protocol):
+        return (list, (list(self),))  # pickled or copied, it is a plain list
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
@@ -478,9 +563,12 @@ def take_with(owner, *handles) -> None:
         take(handles, item)
 
 
-def _guard_edit(handle) -> None:
+def _guard_edit(handle, *, membership: bool = False) -> None:
     """Raises BASE_EDIT_AFTER_TIMELINE when an author edits the base of a handle the
-    timeline has taken: the edit would change the object from the first frame."""
+    timeline has taken: the edit would change the object from the first frame. A change
+    of its members (`membership`, or a method of `FAMILY_METHODS`), however the author
+    wrote it (`submobjects.append`, ...), names the membership remedy: `.animate` does
+    not change members."""
     item = handle.__dict__.get("_taken_by")
     if item is None or _QUIET[0]:
         return
@@ -492,7 +580,7 @@ def _guard_edit(handle) -> None:
     file, line = call_site()
     method = _authored_method()
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
-    if method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+    if membership or method in FAMILY_METHODS or method in ("set_members", "members_changed"):
         how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
                "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
     else:

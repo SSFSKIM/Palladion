@@ -109,6 +109,13 @@ class Scene:
         self._blob_store = store
 
     @property
+    def selected_blob_store(self):
+        """The store this scene selected (set through `blob_store`, or read by a narration's
+        binding), else None, where C6's default rule applies. Reading it selects nothing and
+        imports nothing (the runner reads it to know where blobs are checked)."""
+        return self._blob_store
+
+    @property
     def timeline(self) -> Item | None:
         """The root of the timeline tree. Its handles' bases are the timeline's once it is
         set: an edit of one after that raises BASE_EDIT_AFTER_TIMELINE."""
@@ -134,9 +141,13 @@ class Scene:
 
     def add(self, *mobjects) -> Scene:
         """Puts `mobjects` (each with its family; a collection's members) on screen from
-        frame 0, painted in this order after what is there; a handle added again moves
-        to the top, as in Manim. The scene keeps the handles, so its root's children
-        follow their families (`expand`): now, and again at the hand-over."""
+        frame 0, painted in this order after what is there. As Manim's
+        `restructure_mobjects(to_remove=mobjects)` before it appends them, what the scene
+        holds loses the new families: a handle among them leaves (one added again moves
+        to the top), and a collection holding one of them is dissolved into its other
+        members, in its place; an owner is not dissolved (its node draws its members).
+        The scene keeps the handles, so its root's children follow their families: now,
+        and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
 
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
@@ -208,9 +219,9 @@ class Scene:
                 if id(h) in seen:
                     continue
                 seen.add(id(h))
-                if any(id(m) in gone for m in h.submobjects):
-                    edits.append((h, h.submobjects))
-                stack.extend(m for m in h.submobjects if id(m) not in gone)
+                if any(id(m) in gone for m in h._submobjects):
+                    edits.append((h, h._submobjects))
+                stack.extend(m for m in h._submobjects if id(m) not in gone)
 
         handles = _restructured(self._handles, gone, take_out)
         new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
@@ -235,12 +246,12 @@ class Scene:
         layer = handles
         while layer:
             for h in layer:
-                members = h.submobjects
+                members = h._submobjects
                 for i, m in enumerate(members):
                     if m is old_mobject:
                         self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
                         return
-            layer = [m for h in layer for m in h.submobjects]
+            layer = [m for h in layer for m in h._submobjects]
         raise ValueError(f"Could not find {old_mobject} in scene")
 
     def clear(self) -> Scene:
@@ -254,7 +265,7 @@ class Scene:
         old_handles, old_foreground, done = self._handles, self._foreground, []
         try:
             for h, new in members:
-                old = h.submobjects
+                old = h._submobjects
                 h.submobjects = new
                 done.append((h, old))  # journalled once it took: a refused edit changed nothing to undo
             self._handles = handles
@@ -360,7 +371,8 @@ class Scene:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
-        or the timeline names."""
+        or the timeline names; then refuses a depth an in-world plane would not draw."""
+        from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
 
@@ -374,8 +386,11 @@ class Scene:
                     if fresh and item._adopted is not None and adopted is not None:
                         adopted.append(item)
             self._sync_root()
-            for m in reachable(list(self._handles) + self._timeline_handles()):
+            handles = reachable(list(self._handles) + self._timeline_handles())
+            for m in handles:
                 m._hand_over()
+        for m in handles:
+            refuse_off_plane(m)
 
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the
@@ -426,5 +441,5 @@ def _restructured(handles: list, gone: set, on_owner=None) -> list:
                 on_owner(h)
             out.append(h)
         else:
-            out.extend(_restructured(h.submobjects, gone, on_owner))
+            out.extend(_restructured(h._submobjects, gone, on_owner))
     return out

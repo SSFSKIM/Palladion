@@ -321,3 +321,17 @@ def test_an_animations_own_group_attribute_is_not_a_handle() -> None:
     s.add(sq)
     s.timeline = a
     s.to_wire()
+
+
+def test_a_views_member_list_follows_the_members_it_declares() -> None:
+    from palladion.mobject.handle import Mobject
+    from palladion.tex import SingleStringMathTex, TexGlyph
+
+    eq = SingleStringMathTex("ab")
+    v = eq.live
+    members = Mobject.submobjects.fget(v)  # bound before the glyphs are declared: none yet
+    assert members == []
+    eq.declare_glyphs()
+    assert Mobject.submobjects.fget(v) is members
+    assert [type(m._real) for m in members] == [TexGlyph, TexGlyph]
+

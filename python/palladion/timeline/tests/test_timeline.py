@@ -437,6 +437,15 @@ def test_a_copied_groups_anchors_point_inside_the_copy_and_outside_stay() -> Non
     s.to_wire()
 
 
+def test_fade_in_of_a_parent_and_its_selected_child_fades_the_subtree_once() -> None:
+    from palladion.mobject import InWorld, VMobject
+
+    p = VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0)])
+    w = InWorld(p)
+    changed = [(c.node, c.prop) for c in FadeIn(w, p).changes()]
+    assert changed == [(w.node, "opacity")]  # the child's opacity is its parent's times its own
+
+
 def test_a_copy_remaps_its_until_anchors_and_copies_an_animation_groups_members() -> None:
     from palladion.timeline import AnimationGroup
 

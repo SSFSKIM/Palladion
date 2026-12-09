@@ -30,7 +30,7 @@ def sources(collection) -> list:
 
 def test_a_whole_equation_never_asks_for_structure(fake) -> None:
     eq = MathTex("a^2", "+", "b^2", color=RED)
-    eq.set_color(BLUE).shift(UP).scale(2).rotate(PI / 4)
+    eq.set_color(BLUE).shift(UP).scale(2).rotate(PI / 2)  # a quarter turn: its extent is still the ink box's
     assert eq.width > 0 and len(eq) == 3
     _ = eq[1]  # a part that is never used
     s = Scene()
@@ -454,11 +454,16 @@ def test_a_mobject_moving_between_an_owner_and_an_equation_in_it_stays_where_it_
     assert np.allclose(path.points, drawn)
     # One edit from the old owner's coordinates to the new: a turned equation under a
     # stretched owner moves into an equation there with no shear on the way.
-    base, turned = MathTex("a"), MathTex("d").rotate(PI / 4)
-    InWorld(base, turned).stretch(2, 0)
-    centre = turned.get_center()
+    # Where it is drawn is read off a path it holds: the kernel refuses to read a typeset
+    # turned by less than a quarter turn (its extent is its glyphs' outlines).
+    base, turned = MathTex("a"), MathTex("d")
+    turned.add(VMobject().set_points_as_corners([(0, 0, 0), (1, 0.5, 0)]))
+    turned.rotate(PI / 4, about_point=ORIGIN)
+    InWorld(base, turned).stretch(2, 0, about_point=ORIGIN)
+    marker = turned.submobjects[-1]
+    drawn = marker.points.copy()
     base.add(turned)
-    assert np.allclose(turned.get_center(), centre)
+    assert np.allclose(marker.points, drawn)
 
 
 def test_an_attachment_that_fails_leaves_the_tree_as_it_was(fake) -> None:
@@ -686,3 +691,92 @@ def test_the_plane_test_reads_only_what_couples_the_plane_with_z(fake) -> None:
     InWorld(apart).shift(point([0, 0, a - b]))
     with pytest.raises(ValueError, match="picture plane"):
         apart.add(path)
+
+
+def test_an_in_place_edit_of_an_equations_members_is_an_assignment(fake) -> None:
+    """The kernel's bound list: `append`, `remove` and item assignment on
+    `eq.submobjects` go through the setter, so the equation converts what enters and
+    leaves and refuses dropping its own parts, as an assignment does."""
+    eq = MathTex("a", "b").shift(RIGHT)
+    path = VMobject().set_points_as_corners([(0, 3, 0), (1, 3, 0)])
+    drawn = path.points.copy()
+    eq.submobjects.append(path)
+    assert path.node.parent is eq.node and np.allclose(path.points, drawn)
+    other = VMobject().set_points_as_corners([(0, -3, 0), (1, -3, 0)])
+    eq.submobjects[-1] = other
+    assert other.node.parent is eq.node and path.node.parent is None and np.allclose(path.points, drawn)
+    eq.submobjects.remove(other)
+    assert other.node.parent is None and eq.submobjects == list(eq._parts)
+    parts = list(eq.submobjects)
+    with pytest.raises(ValueError, match="its own"):
+        eq.submobjects[0] = path
+    assert eq.submobjects == parts and path.node.parent is None
+
+
+def test_a_member_at_the_back_of_an_equation_is_drawn_beneath_its_glyphs(fake) -> None:
+    """An equation's ink is its glyph nodes, its members, so the kernel's refusal for a
+    typeset whose glyphs are one node does not apply: a member at the back and Manim's
+    background rectangle go in before the glyphs, and stay where they were drawn."""
+    from palladion.geometry import BackgroundRectangle
+
+    eq = MathTex("a", "+b").scale(2).shift(RIGHT + UP)
+    box = [eq.get_critical_point(d) for d in (LEFT, RIGHT, DOWN, UP)]
+    assert eq.add_to_back() is eq and not eq.glyphs_declared  # Manim's: adding none changes nothing
+    path = VMobject().set_points_as_corners([(5, 0, 0), (6, 0, 0)])
+    drawn = path.points.copy()
+    eq.add_to_back(path)
+    assert eq.glyphs_declared and eq.submobjects[0] is path and np.allclose(path.points, drawn)
+    eq.remove(path)
+    assert eq.add_background_rectangle() is eq
+    rect = eq.background_rectangle
+    assert isinstance(rect, BackgroundRectangle) and eq.submobjects[0] is rect
+    assert np.allclose([rect.get_critical_point(d) for d in (LEFT, RIGHT, DOWN, UP)], box)
+    drawn_in = list(eq.node.children)  # an owner's members are its node's children, in draw order
+    assert drawn_in.index(rect.node) < min(drawn_in.index(g.node) for g in eq.declare_glyphs())
+
+
+def test_a_background_of_a_member_of_an_equation_is_placed_once(fake) -> None:
+    # The equation converts what enters through its members; the kernel does not again.
+    from palladion.geometry import Square
+
+    eq = MathTex("a", "b")
+    sq = Square().shift(4 * RIGHT)
+    eq.add(sq)
+    eq.shift(2 * RIGHT)
+    centre, width = sq.get_center(), sq.width
+    sq.add_background_rectangle()
+    rect = sq.background_rectangle
+    assert np.allclose(rect.get_center(), centre) and rect.width == pytest.approx(width)
+
+
+def test_matching_the_style_of_an_equation_member_by_member_sees_its_glyphs(fake) -> None:
+    from palladion.geometry import Square
+
+    src = MathTex("a", "b")
+    src.add(Square(color=RED, fill_opacity=1))
+    dst = MathTex("x", "y", "z")
+    dst.match_style(src)
+    assert [g.get_fill_color() for g in dst.declare_glyphs()] == [Color(WHITE), Color(WHITE), Color(RED)]
+
+
+def test_a_background_of_an_equation_turned_off_a_quarter_turn_is_refused(fake) -> None:
+    for declared in (False, True):
+        eq = MathTex("/").rotate(PI / 4, about_point=ORIGIN)
+        if declared:
+            eq.declare_glyphs()
+        with pytest.raises(NotImplementedError, match="not by a quarter turn"):
+            eq.add_background_rectangle()
+        assert not hasattr(eq, "background_rectangle")
+
+
+def test_a_background_under_a_rigid_owner_inside_an_equation_is_put_back_by_the_kernel(fake) -> None:
+    # The InWorld received it, not the equation: the equation's hook converted nothing.
+    from palladion.geometry import Square
+
+    eq = MathTex("a")
+    sq = Square()
+    eq.add(InWorld(sq))
+    eq.shift(2 * RIGHT)
+    centre = sq.get_center()
+    sq.add_background_rectangle()
+    assert np.allclose(sq.background_rectangle.get_center(), centre)
