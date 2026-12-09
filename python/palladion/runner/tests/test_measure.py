@@ -8,7 +8,7 @@ import json
 import pytest
 
 from palladion import runner
-from palladion.client import Client, DaemonError, Math, Roots, Text
+from palladion.client import Client, DaemonError, Math, ProtocolError, Roots, Text
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject.typeset import (RecordedBoxes, TypesetRequest, current_measure_provider, measure_provider,
                                        using_measure_provider)
@@ -117,3 +117,17 @@ def test_a_box_the_scripts_provider_could_not_give_fails_the_run_naming_the_node
         assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
     error = json.loads((out / "report.json").read_text())["measure_error"]
     assert "MathTex" in error and "not an ink box" in error, error
+
+
+@pytest.mark.parametrize("failure", [PermissionError("the daemon is not executable"),
+                                     ProtocolError("a reply that does not parse")], ids=["os", "protocol"])
+def test_a_daemon_that_cannot_answer_a_measure_is_the_daemons_status(tmp_path, monkeypatch, failure):
+    """Starting, reaching or reading the daemon while measuring: the daemon's status, not the scene's."""
+    def broken(self):
+        raise failure
+
+    monkeypatch.setattr(runner.Runner, "connect", broken)
+    s, _ = equation()
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_DAEMON
+    assert str(failure) in json.loads((out / "report.json").read_text())["daemon_error"]
