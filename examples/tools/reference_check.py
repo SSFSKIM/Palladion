@@ -47,8 +47,8 @@ SCENE = "foundation_seams"
 # 38.0 s into the fixture: the integral's caption is part way through its fade (its window runs
 # from the cue "eight strips", about 35.0 s, to "hundred strips", about 40.9 s, where the 3D part
 # begins), so the frame holds every 2D element the scene shows before the 3D part (title, axes
-# with ticks and labels, the traced curve, the sampled staircase, the dot, the table of sums)
-# and an equation at fractional opacity, and no Tier-1 content: the converter refuses one that has.
+# with ticks and arrow tips, the traced curve, the sampled staircase, the dot, the table of
+# sums) and that caption at fractional opacity, and no Tier-1 content: the converter refuses one that has.
 FRAME = 1140
 PROFILE = "psnr-48"
 ARTIFACT_CAP = 64 * 2**20
