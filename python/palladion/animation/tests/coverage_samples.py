@@ -29,3 +29,6 @@ SAMPLES.update({name: _one for name in ("Uncreate", "DrawBorderThenFill", "Write
 SAMPLES.update({name: _one for name in ("FocusOn", "Indicate", "Flash", "ShowPassingFlash",
                                          "ShowPassingFlashWithThinningStrokeWidth", "Wiggle", "Circumscribe", "Blink",
                                          "Broadcast")})
+SAMPLES.update({  # V5's morph and warp pilots
+    "ReplacementTransform": lambda cls: cls(_path(), _path()),
+})
