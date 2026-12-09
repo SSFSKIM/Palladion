@@ -68,3 +68,8 @@ fix = "Use the supported form the message names (a Screen or PlanarInWorld 2D no
 severity = "error"
 summary = "A plotted curve was not resolved within the evaluator's sampling limits: more discontinuities than the break search's budget, or a stretch whose chords no bound certifies within the frame's tolerance by the deepest bisection (an oscillation finer than it, or a function the interval evaluator encloses too loosely)."
 fix = "Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a few explicit pieces)."
+
+[EXPR_SAMPLED_IN_KERNEL]
+severity = "error"
+summary = "A parametric surface's position reaches a sampled function, which only the CPU evaluates, while the surface's position is evaluated on the GPU."
+fix = "Express the surface's position without the sampled function (trace the function itself), or sample the surface into a mesh at build."
