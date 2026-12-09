@@ -37,7 +37,9 @@
 // expression loses precision near 2^53 is sampled here coarser than playback may draw it,
 // so what only finer chords show is missed; a trim on a segment with coordinates from
 // 2^54 on is subdivided in f64 outside the segment's hull; and the snapshot's narrowing
-// to f32 is not enclosed for coordinates near 2^25.
+// to f32 is not enclosed: at any magnitude a drawn coordinate may lie up to one f32 ulp
+// of it outside the f64 enclosure (near 1, a translation of 1 + 3 * 2^-25 is drawn at
+// 1 + 2^-23), which grows with the coordinate and passes a frame unit near 2^25.
 //
 // Answers are cached by (node, range); place() clears them, and a trial origin keeps
 // its own. Not thread-safe: one

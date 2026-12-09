@@ -2591,6 +2591,13 @@ TEST(RangeEvaluator, ConstantTurnsAreTheEvaluatorsMatrix) {
   std::vector<std::uint32_t> turned;
   for (double angle : {0.5, 1.0, 2.0, 3.0, -2.5, 100.0, 1e6, 1e-300, std::numbers::pi / 3})
     turned.push_back(s.path(0, unit_square())), s.base(turned.back(), P::Angle, constant({angle}));
+  // A line from (0, 0) to (1, 0) turned by 0.247 rad and nothing else: its box's max y is
+  // the turn's sine itself, where a fused sincos (macOS) rounds one ulp above std::sin.
+  {
+    using V = S::PathVerb;
+    turned.push_back(s.path(0, path_data({V::MoveTo, V::LineTo}, {0, 0, 1, 0})));
+    s.base(turned.back(), P::Angle, constant({0.247}));
+  }
   const auto cut = s.path(0, every_verb());
   s.base(cut, P::TrimEnd, expr({(read(s, turned[1], C::World, 0) * 0.5).id}));
   s.t().root = s.frames(10);
@@ -2608,6 +2615,11 @@ TEST(RangeEvaluator, ConstantTurnsAreTheEvaluatorsMatrix) {
       EXPECT_TRUE(bx->components[k].is_point()) << n << " " << k;
       EXPECT_EQ(bx->components[k].lo, truth[k]) << n << " " << k;
     }
+  }
+  {
+    const auto line = t.r->box(turned.back(), 0, 10 * f, d);
+    ASSERT_TRUE(line) << messages(d);
+    EXPECT_EQ(line->components[4].hi, t.e->evaluate(0).nodes[turned.back()].world[1]);  // max y: the sine
   }
   const auto trimmed = t.r->box(cut, 0, 10 * f, d);
   ASSERT_TRUE(trimmed) << messages(d);

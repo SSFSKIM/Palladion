@@ -123,13 +123,15 @@ double below(double v) { return std::isfinite(v) ? std::nextafter(v, -kInf) : v;
 double above(double v) { return std::isfinite(v) ? std::nextafter(v, kInf) : v; }
 
 /// std::cos or std::sin of the angle as local_transform takes them: the table's rule
-/// over an interval; at a point, the value playback computes, std::cos and std::sin of
-/// that double in this library's build (local_transform's two calls), so that a
-/// constant turn is the evaluator's matrix itself (range.h: a point where everything
-/// is constant). The test ConstantTurnsAreTheEvaluatorsMatrix holds the two equal.
+/// over an interval; at a point, the value playback computes, from the one function
+/// local_transform calls (turn_of, properties.h: separate calls here could round
+/// differently from a fused sincos there), so that a constant turn is the evaluator's
+/// matrix itself (range.h: a point where everything is constant). The test
+/// ConstantTurnsAreTheEvaluatorsMatrix holds the two equal.
 Interval trig(const Interval& angle, bool is_sin) {
   if (angle.is_point() && !angle.may_be_nan) {
-    Interval r = Interval::point(is_sin ? std::sin(angle.lo) : std::cos(angle.lo));
+    const Turn turn = turn_of(angle.lo);
+    Interval r = Interval::point(is_sin ? turn.sin : turn.cos);
     r.may_jump = angle.may_jump;
     return r;
   }
