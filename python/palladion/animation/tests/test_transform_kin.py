@@ -61,3 +61,33 @@ def test_a_lagged_morph_starts_from_its_source_at_the_groups_start(pld_ir, tmp_p
         assert ev.visible("r1.morph", 1 + k) and not ev.visible("a", 1 + k)
     np.testing.assert_allclose(ev.points("b", 31), manim_b[30], rtol=0, atol=golden.TOL)
     assert ev.visible("b", 31) and not ev.visible("r1.morph", 31)
+
+
+def _faded_target(lagged: bool):
+    """A target faded in by a clip before a morph into it: the morph reads its node
+    opacity at its end. `lagged`: the morph is the second member of a LaggedStart, else
+    beside the same move in a Parallel."""
+    from palladion import RIGHT, Circle, FadeIn, LaggedStart, ReplacementTransform, Square, Triangle
+    from palladion.timeline import Parallel, Scene, Sequential, Wait
+
+    a, b, other = Square(), Circle(), Triangle()
+    a.node.key, b.node.key, other.node.key = "a", "b", "o"
+    scene = Scene(fps=30)
+    scene.add(a, other)
+    move, rt = other.animate.shift(RIGHT), ReplacementTransform(a, b, key="m")
+    body = LaggedStart(move, rt, lag_ratio=0.5) if lagged else Parallel(move, rt)
+    scene.timeline = Sequential(FadeIn(b, run_time=1 / 30), body, Wait(1 / 30))
+    return scene
+
+
+def test_a_lagged_morph_reading_its_targets_opacity_live_is_refused_and_beside_the_move_builds(
+        pld_ir, tmp_path) -> None:
+    """On its lagged group's clock (V3's `Compiler.clock`) a member's window is not the
+    clock's whole interval, and a clip there cannot read live state (the kernel's
+    refusal): a target whose node opacity a clip writes is read live at the morph's end.
+    The same morph beside the move, on its own clock, builds and draws."""
+    with pytest.raises(NotImplementedError, match=r"m\.morph.*opacity on its lagged group's clock from state it reads "
+                                                  r"live.*put it beside the group in a Parallel"):
+        _faded_target(lagged=True).to_wire()
+    ev = golden.Evaluated(pld_ir, _faded_target(lagged=False), tmp_path)
+    assert ev.visible("m.morph", 15) and not ev.visible("m.morph", 31) and ev.visible("b", 31)

@@ -124,31 +124,54 @@ def test_a_copy_has_its_own_handle() -> None:
     assert rt.copy().morph is not rt.morph
 
 
-READ_ONLY = pytest.mark.xfail(strict=True, raises=pytest.fail.Exception,
-                              reason="V3's `read_only(handle, owner=item, why=...)` (palladion.mobject.handle), not on "
-                                     "this base: until it is, nothing refuses a write of the morph handle")
-
-
-@READ_ONLY
-def test_a_base_edit_of_the_morph_handle_is_refused() -> None:
+def test_a_base_edit_of_the_morph_handle_is_refused_and_a_read_of_it_is_not() -> None:
+    """The morph handle is the transform's to write (V3's `read_only`): a base edit is
+    refused at the author's line, naming the transform; reading it is allowed."""
     from palladion import UP, Circle, ReplacementTransform, Square
+    from palladion.ir.diagnostics import DiagnosticError
+
+    rt = ReplacementTransform(Square(), Circle(), key="m")
+    rt.morph.live.get_center()  # a read (of the evaluated morph)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        rt.morph.shift(UP)
+    assert "ReplacementTransform 'm'" in str(e.value) and "draws a morph" in str(e.value)
+    assert e.value.file == __file__
+
+
+def test_animate_of_the_morph_handle_is_refused_at_its_first_method() -> None:
+    from palladion import UP, Circle, ReplacementTransform, Square
+    from palladion.ir.diagnostics import DiagnosticError
 
     rt = ReplacementTransform(Square(), Circle())
-    with pytest.raises(Exception, match="read only|read-only"):
-        rt.morph.shift(UP)
+    b = rt.morph.animate(run_time=1)  # arguments alone write nothing
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        b.shift(UP)
+    assert e.value.file == __file__
 
 
-@READ_ONLY
-def test_an_animation_of_the_morph_handle_is_refused() -> None:
+def test_a_clip_of_another_animation_on_the_morph_handle_is_refused_and_one_on_its_target_builds(
+        pld_ir, tmp_path) -> None:
+    """A clip another animation writes on the morph handle is refused at that animation's
+    line (the compile's READ_ONLY_HANDLE); the same fade of the transform's target, which
+    the morph hands over to, builds."""
     from palladion import Circle, FadeOut, ReplacementTransform, Square
+    from palladion.ir.diagnostics import DiagnosticError
     from palladion.timeline import Sequential
 
     a = Square()
     rt = ReplacementTransform(a, Circle())
     scene = _scene(a)
-    with pytest.raises(Exception, match="read only|read-only"):
-        scene.timeline = Sequential(rt, FadeOut(rt.morph))
+    fade = FadeOut(rt.morph)
+    scene.timeline = Sequential(rt, fade)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
         scene.to_wire()
+    assert (e.value.file, e.value.line) == fade.site
+    a, b = Square(), Circle()
+    b.node.key = "b"
+    scene = _scene(a)
+    scene.timeline = Sequential(ReplacementTransform(a, b, key="m"), FadeOut(b, key="f"))
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    assert ev.visible("m.morph", 15) and ev.visible("b", 45)
 
 
 def _build(pld_ir, scene, tmp_path):

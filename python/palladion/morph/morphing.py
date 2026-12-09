@@ -14,9 +14,11 @@ and which the evaluator interpolates by `morph_progress`.
 
 - **Clock.** The start and the end are those of the interval Manim begins the morph
   on: its own, or, for a member of a lagged group, the outermost group's, as
-  `AnimationGroup.begin` begins every member at the group's start (AD5). The pairs'
-  progress is the member's, on the group's clock; the drawn node is on screen from the
-  group's start to its end. So a source that moves between the group's start and the
+  `AnimationGroup.begin` begins every member at the group's start (AD5): the kernel's
+  `Compiler.clock`. The pairs' progress is a tween of the member's progress on that
+  clock (which refuses a member's clip reading live state, as a target end's node
+  opacity written by a clip is read); the drawn node is on screen from the group's start
+  to its end. So a source that moves between the group's start and the
   member's (another member of the group moving it) morphs from where it stood at the
   group's start, as Manim's does; while that member moves it, the drawn node shows it
   still (two members of a lagged group on one object: AD5's named difference).
@@ -61,10 +63,9 @@ from palladion.animation._base import ManimAnimation
 from palladion.core import Group as CoreGroup
 from palladion.core import Morph, Path
 from palladion.ir import schema_fb as fb
-from palladion.mobject.handle import Mobject, family_nodes
+from palladion.mobject.handle import Mobject, family_nodes, read_only
 from palladion.mobject.membership import _is_root
 from palladion.theme.constants import OUT
-from palladion.timeline.animation import Change
 
 from .family import End, align, tree
 
@@ -94,21 +95,6 @@ def arc_about_out(path_arc, axis, what: str) -> float:
         raise NotImplementedError(f"{what}: an arc about {tuple(a)} leaves the plane; the morph's arc turns about OUT "
                                   "(or IN), in its node's plane")
     return float(path_arc) if a[2] > 0 else -float(path_arc)
-
-
-def clock(compiler, item, interval):
-    """The interval Manim begins `item` on (the module's docstring): the kernel's
-    `Compiler.clock` where it has one; else the outermost lagged group that plays `item`
-    on an interval of its own (`AnimationGroup._branches`), or `interval`."""
-    own = getattr(compiler, "clock", None)
-    if own is not None:
-        return own(item)
-    from palladion.timeline.composition import AnimationGroup
-
-    for g, iv in compiler.leaves:
-        if isinstance(g, AnimationGroup) and any(a is item for a, _, _ in g._branches()):
-            return iv
-    return interval
 
 
 @dataclass
@@ -185,7 +171,7 @@ class Morphing(ManimAnimation):
         """The handle that draws the morph (the module's docstring): read only."""
         if self._group is None:
             self._group = Mobject(CoreGroup(type_name="Morphs"))
-            _read_only(self._group, self)
+            read_only(self._group, owner=self, why=_WHY)
         return self._group
 
     def _stand(self) -> Mobject:
@@ -329,30 +315,31 @@ class Morphing(ManimAnimation):
         self._write_clips_as(compiler, interval, self)
 
     def _write_clips_as(self, compiler, interval, item) -> None:
-        """Each pair's interval: the one Manim begins `item` on (`clock`), `item` this
-        animation or one that holds it."""
-        during = clock(compiler, item, interval)
-        for pr in self._ready():
-            pr.node.during = during
+        """Each pair's clips on the clock Manim begins `item` on (`Compiler.clock`; `item`
+        this animation or one that holds it): its morph node made over the clock's interval
+        (the bake samples the ends at its start and its end), its `morph_progress` a tween
+        of the pair's progress, and its opacity, where it is not 1, one of `_opacity`'s
+        factor at that progress."""
+        from palladion import expr as X
 
-    def changes(self) -> list[Change]:
+        clock = compiler.clock(item)
         pairs = self._ready()
         n = len(pairs)
-        out = []
         for i, pr in enumerate(pairs):
-            def progress(p, cur, i=i):
-                return (self._progress(p, i, n),)
+            pr.node.during = clock.interval
 
-            out.append(Change(pr.node, "morph_progress", progress))
+            def progress(p, i=i):
+                return X.lift(self._progress(p, i, n))
+
+            compiler.tween(pr.node, "morph_progress", start=0.0, to=1.0, during=clock, rate=progress)
             factor = self._opacity(pr)
-            if factor is None:
-                continue
+            if factor is not None:
+                compiler.tween(pr.node, "opacity", start=0.0, to=1.0, during=clock,
+                               rate=lambda p, i=i, f=factor: X.lift(f(self._progress(p, i, n))))
 
-            def opacity(p, cur, i=i, factor=factor):
-                return (factor(self._progress(p, i, n)),)
-
-            out.append(Change(pr.node, "opacity", opacity))
-        return out
+    def changes(self) -> list:
+        """None: every clip of the morph is its own, on its clock (`_write_clips_as`)."""
+        return []
 
     def _opacity(self, pr: _Pair):
         """None where the morph node's opacity stays 1 (both ends' node opacity the constant
@@ -571,13 +558,7 @@ def _opaque(node) -> bool:
     return isinstance(base, (int, float)) and base == 1 and not _faded_by_clip(node)
 
 
-def _read_only(handle, owner) -> None:
-    """Marks the drawn handle read only, where the kernel can (V3's `read_only`)."""
-    try:
-        from palladion.mobject.handle import read_only
-    except ImportError:  # V3's marker is not on this base: nothing refuses a write yet
-        return
-    read_only(handle, owner=owner, why="it draws a morph, which the animation that owns it writes")
+_WHY = "it draws a morph, which the animation that owns it writes"
 
 
-__all__ = ["Morphing", "arc_about_out", "child_key", "clock"]
+__all__ = ["Morphing", "arc_about_out", "child_key"]

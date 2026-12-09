@@ -1,14 +1,17 @@
 """The morph pilot's `ReplacementTransform` as it stood before V5 M3 (78ae6e1a's
 `palladion/morph/transform.py`, single opaque paths only), kept as the oracle of the
 form a scene that never reads `t.morph` must still build, byte for byte
-(`test_transform_follow.py`). Not a public class; nothing imports it but that test."""
+(`test_transform_follow.py`). Not a public class; nothing imports it but that test.
+
+One change from the pilot, the kernel's (V3's `Compiler.clock`): the progress is a tween
+of `morph_progress` on the animation's clock, where the pilot wrote a change of progress
+(the clip the engine has the longest, the same values: 0 + 1·alpha)."""
 
 from __future__ import annotations
 
 from palladion.animation._base import ManimAnimation
 from palladion.core import Morph
 from palladion.mobject.handle import Mobject
-from palladion.timeline.animation import Change
 
 
 class PilotReplacementTransform(ManimAnimation):
@@ -45,8 +48,9 @@ class PilotReplacementTransform(ManimAnimation):
         return [self.morph]
 
     def emit(self, compiler, interval) -> None:
-        self.morph.node.during = interval
-        super().emit(compiler, interval)
+        from palladion import expr as X
 
-    def changes(self) -> list[Change]:
-        return [Change(self.morph.node, "morph_progress", lambda p, cur: (self.alpha(p),))]
+        clock = compiler.clock(self)
+        self.morph.node.during = clock.interval
+        compiler.tween(self.morph.node, "morph_progress", start=0.0, to=1.0, during=clock,
+                       rate=lambda p: X.lift(self.alpha(p)))
