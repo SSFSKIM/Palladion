@@ -47,8 +47,10 @@
 // the ends' difference a cut is solved on does not overflow: of a segment that reaches
 // the cut one end is not far, its image within 2^48 half extents (about 2^304), and its
 // difference from any finite image, or the box's edge's, rounds to at most the largest
-// double (whose half spacing is 2^970). (A crossing's parameter can still overflow, on
-// an edge the chord barely moves across, as above; such a crossing is not the one cut.)
+// double (whose half spacing is 2^970). A crossing's parameter is not covered: on an
+// axis the chord barely moves along it can overflow (identity, chord (0, 0) to
+// (2^-1022, 2048) at the default box: the x edges), and there both ends lie inside on
+// that axis, whose crossings decide no cut.
 // A box near 2^1023 would let the ends' difference overflow, and the bounds below fail
 // there.
 //
