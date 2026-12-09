@@ -121,3 +121,13 @@ def test_an_unkeyed_sources_members_are_keyed_by_role_and_dropped_with_no_dashes
     assert len(G.DashedVMobject(G.Rectangle(grid_xstep=1.0), num_dashes=0).get_family()) == 1
     arrow = G.DashedVMobject(G.Arrow(), num_dashes=0)
     assert arrow.get_family() == [arrow, arrow.tip]
+
+
+def test_a_role_key_never_takes_a_key_kept_from_the_source() -> None:
+    from palladion.geometry.tips import ArrowTriangleFilledTip
+
+    src = G.Line(key="l").add_tip()
+    src.add_tip(tip=ArrowTriangleFilledTip())  # unkeyed: the older tip keeps `l.tip`
+    m = G.DashedVMobject(src, key="d")
+    keys = [x.key for x in m.get_family()[1:]]
+    assert len(keys) == len(set(keys)) == 2 and "d.tip" in keys and m.tip.key == "d.tip2"

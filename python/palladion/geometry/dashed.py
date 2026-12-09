@@ -32,6 +32,7 @@ the reads are Manim's.
 
 from __future__ import annotations
 
+import itertools
 import sys
 
 import numpy as np
@@ -241,28 +242,37 @@ class DashedVMobject(_Dashed, VMobject):
         # The source's other members are drawn whole with the dashes (in Manim each dash
         # carries a copy: none when there are no dashes), then its tips, in Manim's order.
         others = list(base._submobjects) if self.node.dash.count > 0 else []
-        for i, member in enumerate(others):
-            self._key_member(vmobject, sources[id(member)], member, f"member{i}")
+        kept = [(f"member{i}", m) for i, m in enumerate(others)] + [(role, tip) for role, tip in tips]
+        self._key_members(vmobject, [(role, sources[id(m)], m) for role, m in kept])
+        for role, member in kept:
+            if role in ("tip", "start_tip"):  # the others' roles are `member<i>`
+                setattr(self, role, member)
             self.add(member)
-        for role, tip in tips:
-            setattr(self, role, tip)
-            self._key_member(vmobject, sources[id(tip)], tip, role)
-            self.add(tip)
 
-    def _key_member(self, vmobject, source, member, role: str) -> None:
-        """Keys a kept member and its family as its source's are under the source's key
-        (`d.tip`, `d.grid_x1`); where they are not keyed so, under `role` (a copy is
-        unkeyed, and a keyed shape keys every node it draws)."""
+    def _key_members(self, vmobject, kept) -> None:
+        """Keys the kept members' nodes as their sources are under the source's key
+        (`d.tip`, `d.grid_x1`), then the rest by role (a copy is unkeyed, and a keyed shape
+        keys every node it draws), a role already taken getting the first free `<role>2`,
+        `<role>3`, ..."""
         if self.key is None:
             return
         prefix = None if vmobject.key is None else f"{vmobject.key}."
-        for k, (s, m) in enumerate(zip(source.get_family(), member.get_family(), strict=True)):
-            if m.node is None or m.key is not None:
-                continue
-            if prefix is not None and s.key is not None and s.key.startswith(prefix):
-                m.node.key = self.child_key(s.key[len(prefix):])
-            else:
-                m.node.key = self.child_key(role if k == 0 else f"{role}.{k}")
-
+        held, rest = set(), []
+        for role, source, member in kept:
+            for k, (s, m) in enumerate(zip(source.get_family(), member.get_family(), strict=True)):
+                if m.node is None:
+                    continue
+                if m.key is not None:
+                    held.add(m.key)
+                elif prefix is not None and s.key is not None and s.key.startswith(prefix):
+                    m.node.key = self.child_key(s.key[len(prefix):])
+                    held.add(m.key)
+                else:
+                    rest.append((role if k == 0 else f"{role}.{k}", m))
+        for role, m in rest:
+            key = next(k for k in (self.child_key(role if i == 1 else f"{role}{i}") for i in itertools.count(1))
+                       if k not in held)
+            m.node.key = key
+            held.add(key)
 
 __all__ = ["DashedVMobject"]
