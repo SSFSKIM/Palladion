@@ -490,7 +490,7 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
     morph._check(Compiler(after))
     with pytest.raises(NotImplementedError, match="changes its target's opacity while it plays"):
         morph._check(Compiler(beside))
-    morph._unfaded = {id(b.node)}  # its changes read the target unfaded: a fade ordered before, written after
+    morph._read = {id(b.node): 1.0}  # its changes read the target at 1: a fade ordered before, written after
 
     class Faded(Compiler):
         def held(self, node, prop, *, at):  # the fade leaves the target at 0.5

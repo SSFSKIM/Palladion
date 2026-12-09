@@ -184,3 +184,30 @@ def test_a_family_of_scene_objects_in_two_bands_is_refused_and_one_band_beside_a
     ev = golden.Evaluated(pld_ir, _straddled(0, 0), tmp_path)
     for k in (1, 15, 30):
         assert ev.prop("m.morph", "z_index", k)[0] < ev.prop("over", "z_index", k)[0], k
+
+
+def _interleaved(between: bool):
+    """A family of two scene objects `a` and `b`, with a circle `c` that overlaps them
+    added between them (`between`) or after them, morphing into two others."""
+    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.timeline import Scene, Sequential, Wait
+
+    a, b, c = Square(), Triangle(), Circle(radius=1.5)
+    c.node.key = "c"
+    scene = Scene(fps=30)
+    scene.add(*((a, c, b) if between else (a, b, c)))
+    scene.timeline = Sequential(Wait(1 / 30), ReplacementTransform(VGroup(a, b), VGroup(Circle(), Square(0.5)),
+                                                                   key="m"), Wait(1 / 30))
+    return scene
+
+
+def test_a_family_with_another_object_between_its_members_is_refused_and_adjacent_members_build(
+        pld_ir, tmp_path) -> None:
+    """The morph's drawn node paints in one slot: members with another object of their
+    band between them in the paint order would both move below it. Members added next to
+    each other build, the circle drawn above the morph."""
+    with pytest.raises(NotImplementedError, match=r"with c between them in the paint order.*morph each run of "
+                                                  r"adjacent members separately"):
+        _interleaved(between=True).to_wire()
+    ev = golden.Evaluated(pld_ir, _interleaved(between=False), tmp_path)
+    assert ev.visible("m.morph.0", 15) and ev.visible("m.morph.1", 15) and ev.visible("c", 15)

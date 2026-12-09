@@ -80,14 +80,101 @@ def _faded_target(lagged: bool):
     return scene
 
 
-def test_a_lagged_morph_reading_its_targets_opacity_live_is_refused_and_beside_the_move_builds(
+def test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused(
         pld_ir, tmp_path) -> None:
-    """A lagged group's member whose window is not the group's whole interval cannot
-    write a value reading live state (the kernel's refusal, `AnimationGroup._holds`): a
-    target whose node opacity a clip writes is read live at the morph's end. The same
-    morph beside the move, on its own clock, builds and draws."""
-    with pytest.raises(NotImplementedError, match=r"ReplacementTransform, a member of LaggedStart, writes opacity from "
-                                                  r"state it reads live.*put the member beside the group in a Parallel"):
-        _faded_target(lagged=True).to_wire()
-    ev = golden.Evaluated(pld_ir, _faded_target(lagged=False), tmp_path)
-    assert ev.visible("m.morph", 15) and not ev.visible("m.morph", 31) and ev.visible("b", 31)
+    """A target faded in by a clip that ends before the group: the timeline holds its
+    opacity at 1 when the morph starts (`held`), so the member reads that number, not
+    live state, and builds as Manim's. A fade of the target overlapping the morph
+    inside the group is still refused."""
+    from palladion import RIGHT, Circle, FadeIn, LaggedStart, ReplacementTransform, Square, Triangle
+    from palladion.timeline import Scene, Sequential
+
+    ev = golden.Evaluated(pld_ir, _faded_target(lagged=True), tmp_path)
+    assert ev.visible("m.morph", 25) and ev.style("m.morph", 25)[7] > 0.99 and ev.visible("b", 46)
+    a, b, other = Square(), Circle(), Triangle()
+    scene = Scene(fps=30)
+    scene.add(a, other)
+    scene.timeline = Sequential(LaggedStart(other.animate.shift(RIGHT), FadeIn(b), ReplacementTransform(a, b),
+                                            lag_ratio=0.25))
+    with pytest.raises(NotImplementedError, match="changes its target's opacity while it plays"):
+        scene.to_wire()
+
+
+def _owned_source(opacity: float, fade: bool = False):
+    """`TransformFromCopy` of a square drawn inside an owner at node opacity `opacity`
+    (faded in by a clip first where `fade`), into a circle."""
+    from palladion import Circle, FadeIn, Square, TransformFromCopy, Triangle
+    from palladion.timeline import Scene, Sequential, Wait
+
+    from .golden import Owned
+
+    m = Square()
+    owner = Owned(m, Triangle().shift([3.0, 0.0, 0.0]))
+    owner.node.opacity = opacity
+    b = Circle()
+    b.node.key = "b"
+    scene = Scene(fps=30)
+    scene.add(owner)
+    first = [FadeIn(owner, run_time=1 / 30)] if fade else [Wait(1 / 30)]
+    scene.timeline = Sequential(*first, TransformFromCopy(m, b, key="m"), Wait(1 / 30))
+    return scene
+
+
+@pytest.mark.parametrize("opacity", [0.25, 1.0])
+def test_a_morph_from_inside_an_owner_starts_at_the_owners_opacity(opacity, pld_ir, tmp_path) -> None:
+    """The morph node is drawn at the top, so it carries the opacity of the owner its
+    source is drawn inside: Manim's copy of a member of a group at 0.25 is drawn at 0.25
+    (its stroke alpha), and runs to the target's 1."""
+    from palladion.rate import smooth
+
+    ev = golden.Evaluated(pld_ir, _owned_source(opacity), tmp_path)
+    for k in (1, 15, 29):
+        a = float(smooth((k - 1) / 30))
+        assert abs(ev.style("m.morph", k)[7] - ((1 - a) * opacity + a)) <= golden.TOL, (k, ev.style("m.morph", k))
+
+
+def test_a_morph_from_inside_an_owner_whose_opacity_a_clip_writes_is_refused() -> None:
+    """An owner faded by a clip: an opacity the morph node cannot inherit (the test above
+    is its control, an owner at a constant opacity)."""
+    with pytest.raises(NotImplementedError, match="drawn inside an owner whose opacity follows an expression or a "
+                                                  "clip"):
+        _owned_source(0.25, fade=True).to_wire()
+
+
+def _following(cls):
+    """A square that follows a tracker the timeline moves, copied (`TransformFromCopy`) or
+    replaced into a circle while the tracker moves."""
+    from palladion import Circle, Square
+    from palladion.mobject import ValueTracker
+    from palladion.timeline import Parallel, Scene, Sequential, Wait
+
+    t = ValueTracker(0.0)
+    a = Square()
+    a.node.key = "a"
+    a.always.set_x(t.value)
+    b = Circle().shift([0.0, 2.0, 0.0])
+    scene = Scene(fps=30)
+    scene.add(a)
+    play = cls(a, b, key="m")
+    scene.timeline = Sequential(Parallel(play, t.animate.set_value(3.0)), Wait(1 / 30))
+    return scene, a, play
+
+
+def test_the_source_of_a_transform_from_copy_keeps_following_and_a_replacements_target_is_suspended(
+        pld_ir, tmp_path) -> None:
+    """Manim's `TransformFromCopy` is `Transform(target, source)`: its subject, whose
+    updaters it suspends, is the target; the source is only copied and keeps following
+    the tracker while the play runs. The control: `ReplacementTransform`'s subject is its
+    source, which it suspends (it is off screen, still: Manim's updater does not run)."""
+    from palladion import ReplacementTransform, TransformFromCopy
+    from palladion.mobject.handle import family_nodes
+    from palladion.rate import smooth
+
+    scene, a, play = _following(TransformFromCopy)
+    assert play._suspends_nodes() == family_nodes([play.target_mobject], "t") and a.node not in play._suspends_nodes()
+    ev = golden.Evaluated(pld_ir, scene, tmp_path)
+    for k in (10, 20):
+        assert abs(ev.prop("a", "translation", k)[0] - 3.0 * float(smooth(k / 30))) <= golden.TOL, k
+    scene, a, play = _following(ReplacementTransform)
+    scene.to_wire()
+    assert a.node in play._suspends_nodes()

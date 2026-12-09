@@ -41,6 +41,13 @@ class TransformFromCopy(Morphing):
     def _replaced(self):
         return self.target_mobject
 
+    def _suspends_nodes(self) -> list:
+        # Manim's `Transform(target, source)` suspends its subject, the target; the source
+        # is only copied, and keeps following what it follows while the play runs
+        from palladion.mobject.handle import family_nodes
+
+        return family_nodes([self.target_mobject], type(self).__name__) if self.suspend_mobject_updating else []
+
     def _subject(self, source, target):
         return target  # Manim's subject is the target, aligned with the source's copy
 
