@@ -570,7 +570,10 @@ class _Emitter:
             fb.DashAddRatio(b, float(n.dash.ratio))
             fb.DashAddEqualLengths(b, bool(n.dash.equal_lengths))
             fb.DashAddPattern(b, pattern)
-            fb.DashAddDashLength(b, float(n.dash.dash_length))  # 0, the default, is not stored
+            # Only when set: the builder stores defaults (ForceDefaults), and a dash without
+            # one keeps the bytes it had before the field existed.
+            if float(n.dash.dash_length) != 0.0:
+                fb.DashAddDashLength(b, float(n.dash.dash_length))
             dash = fb.DashEnd(b)
         fb.Path2DStart(b)
         fb.Path2DAddSourceType(b, source_type)
