@@ -1660,7 +1660,7 @@ def cmd_run(a) -> int:
                 work(mkey, m)
             except BaseException as e:  # e.g. printing to a reader that went away: fail this machine's
                 if isinstance(e, BrokenPipeError):  # nodes, so no other worker waits on them for ever;
-                    sys.stdout = open(os.devnull, "w")  # with no reader, the run's cleanup still runs
+                    sys.stdout = sys.stderr = open(os.devnull, "w")  # with no reader, the cleanup still runs
                 with cv:
                     crashed.append(f"{m.name}: {e!r}")
                     for k in order:
