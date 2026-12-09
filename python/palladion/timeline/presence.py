@@ -570,7 +570,10 @@ class PresenceMixin:
         buckets: dict[tuple, list] = {}
         for ev in sorted(evs, key=lambda e: e.order):
             buckets.setdefault(self.canonical(ev), []).append(ev)
-        merged = {key: max(at, key=lambda e, at=at: self._presence_rank(e, at)) for key, at in buckets.items()}
+        # at a tie (one item's edge removes and introduces the node: a replacement whose target
+        # shares it) the removal comes first, so the introduction holds
+        merged = {key: max(at, key=lambda e, at=at: (*self._presence_rank(e, at), e.value))
+                  for key, at in buckets.items()}
         f = self.core.frame
         for key, ev in merged.items():
             self.current = ev.item

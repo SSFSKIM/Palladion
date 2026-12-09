@@ -1143,3 +1143,32 @@ def test_a_cleanup_at_a_folded_frame_comes_after_the_members_introductions(pld_i
     model = Model(s.to_wire())
     steps = model.clips(model.node("a"), P.Visible)
     assert [c.end for c in steps] == [(0.0,)]  # one step at the play's end, off
+
+
+class Swap(Animation):
+    """Stands for a replacement: at its start the source goes off and the target comes on."""
+
+    def __init__(self, source, target, **kw):
+        super().__init__(source, target, **kw)
+        self.source, self.target = source, target
+
+    def replaces(self):
+        return [(self.target, self.source)]
+
+
+@pytest.mark.parametrize("kind", [Morphish, Swap])
+def test_a_member_shared_by_a_replaced_group_and_its_replacement_stays_on_screen(pld_ir, kind) -> None:
+    # one item's removal and introduction of a node at one instant: the removal comes first
+    from .test_animate import square
+
+    a, b, c = square(), square(at=(2.0, 0.0)), square(at=(4.0, 0.0))
+    for h, k in ((a, "a"), (b, "b"), (c, "c")):
+        h.node.key = k
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(kind(M.VGroup(a, b), M.VGroup(b, c), run_time=1, key="m"))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    model = Model(s.to_wire())
+    ends = {k: [cl.end for cl in model.clips(model.node(k), P.Visible)][-1:] for k in "abc"}
+    assert ends == {"a": [(0.0,)], "b": [(1.0,)], "c": [(1.0,)]}
