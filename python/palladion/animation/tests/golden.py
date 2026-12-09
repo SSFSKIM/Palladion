@@ -247,13 +247,18 @@ def resolve(objs: dict, name: str):
 
 
 def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=None, extra: dict | None = None,
-            steps: list | None = None) -> tuple:
+            steps: list | None = None, drawn_during: dict | None = None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
     of the recorded members' nodes, for what a test asserts beyond the golden. With
     `compiler` (a `Planner`), the played tree is planned with it first (`plan`). `extra`
     adds names to the program's namespace (those its generator gave Manim's); `steps`
     replaces the program on this side, for a Manim program whose rewrite here is another
-    (an idiom's), naming the same objects and playing one animation."""
+    (an idiom's), naming the same objects and playing one animation.
+
+    `drawn_during` maps a watched name to the keys of the nodes that draw its members
+    while the play runs, where that is another node (a morph's source is drawn by the
+    morph node): during the play the member's points, paint and presence are that
+    node's, and its own node is off screen; before and after the play that node is off."""
     objs = PROGRAMS.run(case["steps"] if steps is None else steps, Namespace(**(extra or {})), Color,
                         lambda step, v: None)
     names = [case["play"]] if isinstance(case["play"], str) else case["play"]
@@ -262,11 +267,14 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
     assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
     assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
     assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
-    units = []
+    units, stand_ins = [], []
     for name, count in zip(case["watch"], case["members"], strict=True):
         members = resolve(objs, name).family_members_with_points()
         assert len(members) == count, f"{name}: {len(members)} drawn members, Manim's {count}"
         units.extend(members)
+        drawn = (drawn_during or {}).get(name)
+        assert drawn is None or len(drawn) == count, f"{name}: {len(drawn)} nodes draw it during the play, not {count}"
+        stand_ins.extend(drawn or [None] * count)
     for i, u in enumerate(units):
         if u.node.key is None:
             u.node.key = f"watched{i}"
@@ -283,15 +291,21 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, compiler=No
     style = decode(case["style"])
     present = case["present"]
     for i, u in enumerate(units):
-        key, what = u.node.key, f"{case['name']}: member {i}"
-        assert ev.visible(key, 0) == present["before"][i], f"{what}: on screen before the play"
-        assert ev.visible(key, 1 + frames) == present["after"][i], f"{what}: on screen after the play"
+        own, stand_in, what = u.node.key, stand_ins[i], f"{case['name']}: member {i}"
+        assert ev.visible(own, 0) == present["before"][i], f"{what}: on screen before the play"
+        assert ev.visible(own, 1 + frames) == present["after"][i], f"{what}: on screen after the play"
+        if stand_in is not None:
+            assert not ev.visible(stand_in, 0), f"{what}: {stand_in} on screen before the play"
+            assert not ev.visible(stand_in, 1 + frames), f"{what}: {stand_in} on screen after the play"
         stored = case["points"][i]
         expected = decode(stored) if isinstance(stored, dict) else [decode(p) for p in stored]
         for k in range(frames + 1):
             at = f"{what}, frame {k}"
+            key = own if stand_in is None or k == frames else stand_in
             if k < frames:
                 assert ev.visible(key, 1 + k) == present["during"][i], f"{at}: on screen"
+                if key != own:
+                    assert not ev.visible(own, 1 + k), f"{at}: its own node on screen beside {key}"
             elif not present["after"][i]:
                 continue  # removed: nothing is drawn of it
             got = ev.points(key, 1 + k)
