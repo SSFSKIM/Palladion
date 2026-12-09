@@ -24,10 +24,11 @@ void for_each_resource_ref(const reflection::Object& type, flatbuffers::Table& t
 /// what is wrong ("composition.nodes[3].kind.fill_rule: 7, not a member of
 /// FillRule"), or empty when there is none: a stored enum value its enum does not
 /// declare (in table fields, vectors of enums and struct fields; a bit_flags enum
-/// against the union of its members), a union tag that names no member, and a tag
-/// that names one whose value is absent. The verifier accepts all three; the first
-/// two would reach a snapshot the renderer refuses, the third every reader would
-/// dereference. An absent field is its schema default. One walk, at load.
+/// against the union of its members), a union tag that names no member, a tag
+/// that names one whose value is absent, and a value under tag NONE. The verifier
+/// accepts all four; the first two would reach a snapshot the renderer refuses, the
+/// third every reader would dereference, and the object API drops the fourth's value
+/// on repack (the build's first step), so the member would vanish before any check. An absent field is its schema default. One walk, at load.
 /// Vectors of enums are walked, though no schema has one yet, so no test reaches
 /// them. A vector of unions is not followed: its type vector's tags are checked as
 /// enum values, but neither schema has one, and a schema diff that adds one extends
