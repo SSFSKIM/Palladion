@@ -12,7 +12,7 @@ package with `pld-ir build`, evaluates it frame by frame in double precision
 - its paint: fill and stroke colour and opacity (the node's times its inherited
   opacity) and the stroke's width, in Manim's units, within `TOL`; a colour is compared
   where Manim's opacity is not 0, a stroke's width where its stroke shows;
-- its presence: off or on screen before the play, during it and after it;
+- its presence: off or on screen before the play, at each frame during it and after it;
 - the animation's run time, rate function and lag ratio, which are Manim's as executed.
 
 Frame 0 is before the play, frame 1 + k Manim's `interpolate(k / frames)`, and frame
@@ -186,6 +186,7 @@ class Evaluated:
         dump = json.loads(subprocess.run([pld_ir, "dump", str(self.package)], capture_output=True, text=True,
                                          check=True).stdout)
         self.ids = {n["key"]: str(n["id"]) for n in dump["composition"]["nodes"] if "key" in n}
+        self.nodes = dump["composition"]["nodes"]
         labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
         self.spans = {lab: (s["start"], s["end"]) for lab, s in zip(labels, dump["baked"]["solved"], strict=True)}
         self.resources = {h.hex(): data for h, data in container.read(self.package.read_bytes()).resources}
@@ -198,6 +199,14 @@ class Evaluated:
 
     def visible(self, key: str, frame: int) -> bool:
         return bool(self.node(key, frame)["visible"])
+
+    def drawn(self, frame: int) -> list:
+        """The keys of the scene's top-level nodes on screen at `frame`, in paint order
+        (siblings paint by `z_index`, ranks folded in: AD5)."""
+        at = self.frames[frame]
+        top = [n for n in self.nodes if n["parent"] == 0 and at[str(n["id"])]["visible"]]
+        top.sort(key=lambda n: float.fromhex(at[str(n["id"])]["properties"]["z_index"][0]))
+        return [n.get("key") for n in top]
 
     def points(self, key: str, frame: int) -> np.ndarray:
         """The node's control points in the scene at `frame`, in Manim's layout, n x 3."""
@@ -233,6 +242,12 @@ def resolve(objs: dict, name: str):
     for part in rest:
         obj = obj[int(part)] if part.isdigit() else getattr(obj, part)
     return obj
+
+
+def during(case: dict, frame: int) -> list:
+    """Whether each watched member is on screen at `frame` of the play, as Manim's scene
+    holds it after drawing that frame (the golden's transitions, `_v5.py`)."""
+    return [v for k, v in case["present"]["during"] if k <= frame][-1]
 
 
 def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict | None = None,
@@ -298,7 +313,7 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
             at = f"{what}, frame {k}"
             key = own if stand_in is None or k == frames else stand_in
             if k < frames:
-                assert ev.visible(key, 1 + k) == present["during"][i], f"{at}: on screen"
+                assert ev.visible(key, 1 + k) == during(case, k)[i], f"{at}: on screen"
                 if key != own:
                     assert not ev.visible(own, 1 + k), f"{at}: its own node on screen beside {key}"
             elif not present["after"][i]:

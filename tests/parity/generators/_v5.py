@@ -27,8 +27,11 @@ more (frame `frames`, the next play's first, shows the end state). The golden ho
   (a reveal's partial path holds fewer points);
 - `style`: (frames + 1) x members x 9: fill RGBA, stroke RGBA, stroke width, the first
   of each as Manim holds them;
-- `present`: `before`, `during` and `after`, per member: whether it is in the scene's
-  family before the play, while it runs and after it.
+- `present`: whether each member is in the scene's family: `before` the play and
+  `after` it, per member, and `during` it, read after each frame of the play is drawn,
+  as its transitions: `[frame, per member]` pairs, the first at frame 0, each holding
+  until the next (a `Succession`'s member introduces its own when it starts, part way
+  through the play).
 
 The namespace a program sees is Manim's, plus `rate_<name>()`, which gives the rate
 function `name`, and `class_<Name>()`, which gives the class `Name`, so a program can
@@ -131,9 +134,8 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
     for a in anims:
         a._setup_scene(scene)
         a.begin()
-    during = present()
     points: list[list] = [[] for _ in units]
-    style = []
+    style, during = [], []
 
     def sample() -> None:
         for i, u in enumerate(units):
@@ -148,6 +150,7 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
         scene.update_mobjects(t - last)
         last = t
         sample()
+        during.append(present())  # per frame: a group's member introduces its own when it starts
     for a in anims:
         a.finish()
         a.clean_up_from_scene(scene)
@@ -166,10 +169,15 @@ def record(name: str, steps: list, play: str, watch: list, frames: int, *, add=(
             "run_time": float(anim.run_time), "rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio),
             "introducer": bool(anim.is_introducer()), "remover": bool(anim.is_remover()),
             "watch": list(watch), "members": counts, "points": [stored(p) for p in points], "style": f64(np.array(style)),
-            "present": {"before": before, "during": during, "after": after}}
+            "present": {"before": before, "during": transitions(during), "after": after}}
     if add_after:
         out["add_after"] = list(add_after)
     return out
+
+
+def transitions(per_frame: list) -> list:
+    """`[frame, value]` where the value differs from the frame before's (frame 0 always)."""
+    return [[k, v] for k, v in enumerate(per_frame) if k == 0 or v != per_frame[k - 1]]
 
 
 def generate(stem: str, cases: list, generator: str) -> None:

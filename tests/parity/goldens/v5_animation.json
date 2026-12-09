@@ -28,9 +28,7 @@
     "before": [
      false
     ],
-    "during": [
-     true
-    ]
+    "during": []
    },
    "rate_func": "smooth",
    "remover": false,
@@ -115,10 +113,7 @@
      false,
      false
     ],
-    "during": [
-     true,
-     true
-    ]
+    "during": []
    },
    "rate_func": "smooth",
    "remover": false,
@@ -212,7 +207,12 @@
      false
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",

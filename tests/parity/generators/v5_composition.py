@@ -54,6 +54,11 @@ CASES = [
          HALF + [["new", "g", "Succession", "$ma", "$rb", "$mc", {"rate_func": "$half"}]]),
     case("Succession with a lag ratio of one half", 30,
          [["new", "g", "Succession", "$ma", "$rb", "$mc", {"lag_ratio": 0.5}]]),
+    # Presence is recorded per frame: `c` comes on screen when its FadeIn starts, at the
+    # hand-off, not with the group.
+    dict(name="Succession whose second member introduces its subject at the hand-off", frames=30, play="g",
+         watch=WATCH, add=["a", "b"], extra=EXTRA,
+         steps=MEMBERS + [["new", "fc", "FadeIn", "$c", {"run_time": 0.5}], ["new", "g", "Succession", "$ma", "$fc"]]),
 ]
 
 if __name__ == "__main__":

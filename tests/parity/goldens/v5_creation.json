@@ -240,7 +240,12 @@
      false
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -1598,9 +1603,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -2679,9 +2689,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -3012,7 +3027,12 @@
      true
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -3743,9 +3763,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -4230,9 +4255,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -4807,7 +4837,12 @@
      false
     ],
     "during": [
-     true
+     [
+      0,
+      [
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "double_smooth",
@@ -5232,9 +5267,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "double_smooth",
@@ -5726,9 +5766,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -6536,9 +6581,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -6694,8 +6744,13 @@
      false
     ],
     "during": [
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -7429,8 +7484,13 @@
      false
     ],
     "during": [
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -8213,9 +8273,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -8702,9 +8767,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -9510,9 +9580,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -9997,9 +10072,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -10167,9 +10247,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -10334,9 +10419,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -10511,9 +10601,14 @@
      false
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -10696,9 +10791,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -10871,9 +10971,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -11054,9 +11159,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",
@@ -11237,9 +11347,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -11415,9 +11530,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "smooth",
@@ -11590,9 +11710,14 @@
      true
     ],
     "during": [
-     true,
-     true,
-     true
+     [
+      0,
+      [
+       true,
+       true,
+       true
+      ]
+     ]
     ]
    },
    "rate_func": "linear",

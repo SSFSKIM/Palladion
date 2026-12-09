@@ -174,7 +174,7 @@ def test_a_chain_as_a_succession_is_refused_naming_the_sequential(pld_ir, tmp_pa
     from palladion.timeline import Sequential
 
     case = COMPOSED["a chain as a Succession"]
-    assert case["present"]["during"] == [True, True, False]  # Manim: b on screen from the start
+    assert case["present"]["during"] == [[0, [True, True, False]]]  # Manim: b on screen from the start
     objs = _program(case)
     scene = _scene(objs["a"])
     scene.timeline = Sequential(Succession(ReplacementTransform(objs["a"], objs["b"], run_time=0.5),
@@ -302,7 +302,7 @@ def test_the_target_is_read_where_it_stands_at_the_morphs_end(pld_ir, tmp_path) 
     assert abs(worst - float(smooth(14 / 15))) <= golden.TOL  # the last in-between: 0.9970 of the move
     np.testing.assert_allclose(ev.points("b", 1 + case["frames"]), manim_b[-1], rtol=0, atol=golden.TOL)
     assert ev.visible("b", 1 + case["frames"]) and not ev.visible("m.morph", 1 + case["frames"])
-    assert case["present"]["during"] == [True, True] and not any(ev.visible("b", 1 + k) for k in range(15))
+    assert case["present"]["during"] == [[0, [True, True]]] and not any(ev.visible("b", 1 + k) for k in range(15))
 
 
 def test_the_morph_paints_in_its_sources_z_index_band(pld_ir, tmp_path) -> None:

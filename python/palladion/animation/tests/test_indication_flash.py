@@ -86,10 +86,6 @@ def test_circumscribe_with_a_circle_takes_one_buff() -> None:
 
 # Manim's `_setup_scene` adds an introducer's mobject only when it is not in the scene, so a
 # flash (or a Create, a FadeIn) of an object on screen keeps its place in the paint order.
-# Strict: it waits for V3's rule (accepted for its next head) that an introduction of a node
-# already on screen places nothing; the presence compile of this base places it on top.
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="waits for V3's rule: an introduction of a node already on screen places nothing")
 def test_a_flash_of_an_object_on_screen_keeps_its_place_in_the_paint_order(pld_ir, tmp_path) -> None:
     low, high = Square(side_length=2.0, key="low"), Square(side_length=2.0, key="high").shift([0.5, 0.5, 0.0])
     s = Scene(fps=30)
@@ -97,7 +93,7 @@ def test_a_flash_of_an_object_on_screen_keeps_its_place_in_the_paint_order(pld_i
     s.timeline = Sequential(Wait(1 / 30), ShowPassingFlash(low, key="f"), Wait(1 / 30))
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     start, end = ev.spans["f"]
-    assert ev.prop("low", "z_index", 0) < ev.prop("high", "z_index", 0)
-    assert not ev.visible("low", end) and ev.prop("high", "z_index", end) == ev.prop("high", "z_index", 0)
-    for k in range(start, end):  # siblings paint by z_index, ranks folded in (AD5)
-        assert ev.prop("low", "z_index", k) < ev.prop("high", "z_index", k), f"frame {k}: the flashed path is on top"
+    assert ev.drawn(0) == ["low", "high"]
+    for k in range(start, end):
+        assert ev.drawn(k) == ["low", "high"], f"frame {k}: the flashed path is drawn on top"
+    assert ev.drawn(end) == ["high"]  # a remover: the flashed path is off screen after it
