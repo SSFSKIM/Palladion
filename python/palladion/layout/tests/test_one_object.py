@@ -633,3 +633,42 @@ def test_r4_an_alias_of_an_objects_piece_is_refused_by_its_node() -> None:
     with pytest.raises(ValueError, match=r"is an item of Flex 'row' and a piece of Table 't'"):
         Flex(t, alias, key="row")
     assert _groups_of(t) == []
+
+
+def test_f3_the_refusal_reads_what_is_on_the_scene_now_not_the_last_settlement() -> None:
+    """An object put on screen inside a collection on the scene after its last settlement
+    is refused, as the kernel's adoption (`on_scene`) would hide it."""
+    t, a, g = table(), rect(key="a"), VGroup()
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row, g)
+    g.add(t)  # on screen through g: its nodes are not under the root until the hand-over
+    s.timeline = TL.Sequential(TL.Wait(1), row.animate.add(t))
+    with pytest.raises(TypeError, match="Table 't' is on the scene already"):
+        s.to_wire()
+    assert row.submobjects == [a] and _groups_of(t) == []
+
+
+def test_f3_an_object_taken_off_the_scene_since_its_last_settlement_joins_on_animate() -> None:
+    t2, b = table("t2"), rect(key="b")
+    g2 = VGroup(t2)
+    row2 = Flex(b, key="row2")
+    s2 = TL.Scene(fps=30)
+    s2.add(row2, g2)
+    g2.remove(t2)  # off screen now, though its nodes still sit under the root
+    s2.timeline = TL.Sequential(TL.Wait(1), row2.animate.add(t2))
+    w = s2.to_wire()
+    assert Package(w).children("row2") == ["b", "t2"]
+    assert _visible(w, "t2.entry.1.1") == ((0.0,), [(1.0,)])  # off until the pose, then on
+
+
+def test_f3_an_alias_on_the_scene_of_an_objects_piece_counts_as_on_screen() -> None:
+    from palladion.mobject import Mobject
+
+    t, a = table(), rect(key="a")
+    row = Flex(a, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row, Mobject(t.get_entries((1, 1)).node))
+    s.timeline = TL.Sequential(TL.Wait(1), row.animate.add(t))
+    with pytest.raises(TypeError, match="Table 't' is on the scene already"):
+        s.to_wire()
