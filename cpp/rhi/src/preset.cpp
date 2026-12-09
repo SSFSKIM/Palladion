@@ -59,7 +59,7 @@ std::vector<std::string> VariantRegistry::passes() const {
     return {s.begin(), s.end()};
 }
 
-std::vector<std::string> builtinPresetNames() { return {"preview", "master-1080p", "master-4k"}; }
+std::vector<std::string> builtinPresetNames() { return {"preview", "master-1080p", "master-4k", "shared"}; }
 
 std::optional<schema::PresetT> builtinPreset(std::string_view name, const VariantRegistry& registry) {
     struct Builtin {
@@ -71,6 +71,7 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
         {"preview", 1920, 1080, schema::ExprEvaluator::Tape},
         {"master-1080p", 1920, 1080, schema::ExprEvaluator::Kernel},
         {"master-4k", 3840, 2160, schema::ExprEvaluator::Kernel},
+        {"shared", 1920, 1080, schema::ExprEvaluator::Tape},
     };
     for (const Builtin& b : kBuiltins) {
         if (b.name != name) continue;
@@ -85,8 +86,30 @@ std::optional<schema::PresetT> builtinPreset(std::string_view name, const Varian
         p.settings->output_transform = "sRGB";
         p.settings->expr_evaluator = b.evaluator;
         p.settings->tier0_mode = schema::Tier0Mode::Hybrid64;
-        for (const schema::PassPreferenceT& line : registry.preferences())
-            p.preferences.push_back(std::make_unique<schema::PassPreferenceT>(line));
+        if (name == "shared") {
+            // One variant per pass, the same on both backends' lines: the first registered for every backend that
+            // needs no capability, else the first registered for every backend. A device that cannot run it fails to
+            // resolve rather than switching to another variant, so both backends render one implementation. A pass
+            // with no variant for every backend has no line, and fails to resolve too.
+            constexpr uint32_t kEvery = kBackendVulkan | kBackendMetal;
+            for (const std::string& pass : registry.passes()) {
+                const PassVariant* pick = nullptr;
+                for (const PassVariant& v : registry.variants())
+                    if (v.pass == pass && (v.backends & kEvery) == kEvery && (!pick || (pick->needs && !v.needs)))
+                        pick = &v;
+                if (!pick) continue;
+                for (const schema::Backend backend : {schema::Backend::Vulkan, schema::Backend::Metal}) {
+                    auto line = std::make_unique<schema::PassPreferenceT>();
+                    line->pass = pass;
+                    line->backend = backend;
+                    line->variants = {pick->variant};
+                    p.preferences.push_back(std::move(line));
+                }
+            }
+        } else {
+            for (const schema::PassPreferenceT& line : registry.preferences())
+                p.preferences.push_back(std::make_unique<schema::PassPreferenceT>(line));
+        }
         p.tuning = std::make_unique<schema::TuningT>();
         p.tuning->frames_in_flight = 3;
         p.tuning->copy_queue = true;
@@ -153,7 +176,8 @@ std::optional<ResolvedPreset> resolvePreset(const schema::PresetT& preset, const
     for (const std::string& pass : registry.passes()) {  // sorted
         auto it = lines.find(pass);
         if (it == lines.end())
-            return fail(error, "preset '%s' has no %s list for pass '%s'", name, backendName(backend), pass.c_str());
+            return fail(error, "preset '%s' has no %s list for pass '%s'%s", name, backendName(backend), pass.c_str(),
+                        preset.name == "shared" ? " (no variant of the pass is registered for every backend)" : "");
         const std::string* chosen = nullptr;
         for (const std::string& id : it->second->variants)
             if (VariantRegistry::supports(device, *registry.find(pass, id))) {
@@ -161,8 +185,11 @@ std::optional<ResolvedPreset> resolvePreset(const schema::PresetT& preset, const
                 break;
             }
         if (!chosen)
-            return fail(error, "preset '%s': the device supports no variant on the %s list of pass '%s'", name,
-                        backendName(backend), pass.c_str());
+            return fail(error, "preset '%s': the device supports no variant on the %s list of pass '%s'%s", name,
+                        backendName(backend), pass.c_str(),
+                        preset.name == "shared" ? " (its shared-source variant needs a capability this device lacks, "
+                                                  "and 'shared' never switches to another variant)"
+                                                : "");
         auto v = std::make_unique<schema::ResolvedVariantT>();
         v->pass = pass;
         v->variant = *chosen;

@@ -20,3 +20,9 @@ __all__ = ["MathTex", "Tex", "SingleStringMathTex", "Title", "BulletedList"]
 from .numbers import DecimalNumber, Integer, Variable  # noqa: E402
 
 __all__ += ["DecimalNumber", "Integer", "Variable"]
+
+# M3: matrices (`matrix.py`) and brace labels (`brace_label.py`); tables are `palladion.table`'s.
+from .matrix import DecimalMatrix, IntegerMatrix, Matrix, MobjectMatrix, get_det_text  # noqa: E402
+from .brace_label import BraceLabel, BraceText  # noqa: E402
+
+__all__ += ["Matrix", "DecimalMatrix", "IntegerMatrix", "MobjectMatrix", "get_det_text", "BraceLabel", "BraceText"]

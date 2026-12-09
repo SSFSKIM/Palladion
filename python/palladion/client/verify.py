@@ -40,7 +40,8 @@ class Schema:
 
 BLOCK = re.compile(r"\s*(table|struct|enum|union)\s+(\w+)\s*(?::\s*(\w+))?\s*\{([^{}]*)\}")
 STATEMENT = re.compile(r"\s*(?:include\s+\"[^\"]*\"|namespace\s+[\w.]+|root_type\s+\w+|file_identifier\s+\"\w{4}\")\s*;")
-FIELD = re.compile(r"\s*(\w+)\s*:\s*(\[\w+\]|\w+)\s*(?:=\s*[\w.+-]+\s*)?;")
+FIELD = re.compile(r"\s*(\w+)\s*:\s*(\[\w+(?::\d+)?\]|\w+)\s*(?:=\s*[\w.+-]+\s*)?;")
+ARRAY = re.compile(r"\[(\w+):(\d+)\]")  # a struct's fixed-length array
 ENUM_VALUE = re.compile(r"\s*\w+\s*(?:=\s*\d+\s*)?(?:,|$)")
 
 
@@ -96,11 +97,21 @@ def parse_schema(*texts: str) -> Schema:
     known = set(SCALARS) | set(enums) | set(unions) | set(tables) | set(struct_fields) | {"string"}
     for name, fields in tables.items():
         for field, ftype in fields:
+            if ARRAY.fullmatch(ftype):
+                raise VerifyError(f"{name}.{field} has the unsupported type {ftype}")
             inner = ftype[1:-1] if ftype.startswith("[") else ftype
             if inner not in known or (ftype.startswith("[") and inner in unions):
                 raise VerifyError(f"{name}.{field} has the unsupported type {ftype}")
     for name, types in struct_fields.items():
         for t in types:
+            array = ARRAY.fullmatch(t)
+            if array:
+                t = array.group(1)
+                if t not in SCALARS and t not in enums or int(array.group(2)) == 0:
+                    raise VerifyError(f"struct {name} has the unsupported field type {array.group(0)}")
+                continue
+            if t.startswith("["):
+                raise VerifyError(f"struct {name} has the unsupported field type {t}")
             if t not in SCALARS and t not in enums and t not in struct_fields:
                 raise VerifyError(f"struct {name} has the unsupported field type {t}")
 
@@ -110,7 +121,12 @@ def parse_schema(*texts: str) -> Schema:
         if name not in structs:
             size, align = 0, 1
             for t in struct_fields[name]:
-                s, a = (SCALARS[enums.get(t, t)],) * 2 if enums.get(t, t) in SCALARS else struct_layout(t)
+                array = ARRAY.fullmatch(t)
+                if array:
+                    a = SCALARS[enums.get(array.group(1), array.group(1))]
+                    s = a * int(array.group(2))
+                else:
+                    s, a = (SCALARS[enums.get(t, t)],) * 2 if enums.get(t, t) in SCALARS else struct_layout(t)
                 size = (size + a - 1) // a * a + s
                 align = max(align, a)
             structs[name] = ((size + align - 1) // align * align, align)

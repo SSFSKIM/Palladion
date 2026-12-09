@@ -285,8 +285,12 @@ class Brace(VMobject):
         return self
 
     def get_text(self, *text: str, **kwargs):
-        raise NotImplementedError("Brace.get_text is not available yet: it makes a Tex, which waits for V6; "
-                                  "get_tex makes a MathTex")
+        """A new `Tex` of `text` put at the tip (`put_at_tip`'s keywords)."""
+        from palladion.tex import Tex
+
+        text_mob = Tex(*text)
+        self.put_at_tip(text_mob, **kwargs)
+        return text_mob
 
     def get_tex(self, *tex: str, **kwargs):
         """A new `MathTex` of `tex` put at the tip (`put_at_tip`'s keywords)."""

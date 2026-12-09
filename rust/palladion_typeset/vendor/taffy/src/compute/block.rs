@@ -1097,7 +1097,11 @@ fn determine_content_based_container_width(
     items: &[BlockItem],
     available_width: AvailableSpace,
 ) -> f32 {
-    let available_space = Size { width: available_width, height: AvailableSpace::MinContent };
+    // Palladion: the children's height is not constrained while their widths are measured: a
+    // block's height in flow is indefinite, which is MaxContent in taffy, as
+    // `compute_block_layout` already passes it when laying children out. A MinContent height
+    // here made a wrapping column break a line per item (vendor/taffy/PATCHES.md).
+    let available_space = Size { width: available_width, height: AvailableSpace::MaxContent };
 
     let mut max_child_width = 0.0;
     #[cfg(feature = "float_layout")]
