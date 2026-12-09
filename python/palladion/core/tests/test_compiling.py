@@ -245,3 +245,100 @@ def test_nested_payloads_and_children_of_outside_nodes_come_back() -> None:
     assert s.to_wire() == before
     assert new.parent is None and extra.children == []
     extra.add(new)  # the same attachment works again
+
+
+# -- Scene.enroll: a node taken into the transaction after the block has begun ------------
+
+def late_node(s: Scene) -> Group:
+    """A node outside the scene's tree, with a clip and a child, as a timeline's own node is."""
+    g = Group(Group(key="late-leaf"), key="late")
+    g.opacity = 0.75
+    g.tween("opacity", to=0.25, during=s.timeline)
+    return g
+
+
+def test_a_late_node_comes_back_with_its_clips_after_an_exception() -> None:
+    s = scene()
+    g = late_node(s)
+    clips = g.clips()
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(g)
+            g.visible = 0.0
+            g.children[0].opacity = 0.1
+            clips[0].__dict__["probe"] = "written"  # a clip's own field, changed in place
+            g.tween("visible", to=1.0, during=s.timeline)
+            raise Boom()
+    assert g.base("visible") == 1.0 and g.base("opacity") == 0.75 and g.children[0].base("opacity") == 1.0
+    assert g.clips() == clips and g.clips()[0] is clips[0]  # the list back, each clip itself
+    assert "probe" not in vars(clips[0])
+
+
+def test_a_node_attached_under_a_late_node_is_detached_again() -> None:
+    s = scene()
+    g = late_node(s)
+    newcomer = Group(key="newcomer")
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(g)
+            g.add(newcomer)
+            raise Boom()
+    assert newcomer.parent is None and newcomer not in g.children
+
+
+def test_a_second_enroll_keeps_the_state_of_the_first() -> None:
+    s = scene()
+    g = late_node(s)
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(g)
+            g.opacity = 0.5
+            s.enroll(g, g.children[0])  # held, itself and through its parent: nothing saved again
+            g.opacity = 0.1
+            raise Boom()
+    assert g.base("opacity") == 0.75
+
+
+def test_a_node_attached_during_the_block_under_a_held_one_is_refused() -> None:
+    s = scene()
+    g = late_node(s)
+    attached = Group(key="attached")
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.root.add(attached)
+            with pytest.raises(ValueError, match="'attached' was attached during this compiling"):
+                s.enroll(g, attached)
+            assert id(g) not in s._saved[4], "nothing of the call is saved"
+            g.opacity = 0.1
+            raise Boom()
+    assert attached.parent is None and g.base("opacity") == 0.1  # g was never enrolled
+
+
+def test_enroll_outside_compiling_and_of_a_non_node_is_refused() -> None:
+    s = scene()
+    g = late_node(s)
+    with pytest.raises(RuntimeError, match="none is in progress"):
+        s.enroll(g)
+    with pytest.raises(Boom):
+        with s.compiling():
+            held = len(s._saved[1])
+            with pytest.raises(TypeError, match="takes nodes, not str"):
+                s.enroll(g, "x")
+            assert len(s._saved[1]) == held and id(g) not in s._saved[4]
+            raise Boom()
+
+
+def test_a_normal_exit_restores_nothing_and_keeps_nothing() -> None:
+    import gc
+    import weakref
+
+    s = scene()
+    g = late_node(s)
+    with s.compiling():
+        s.enroll(g)
+        g.opacity = 0.1
+    assert g.base("opacity") == 0.1 and s._saved is None
+    ref = weakref.ref(g)
+    del g
+    gc.collect()
+    assert ref() is None, "the transaction kept the late node alive"

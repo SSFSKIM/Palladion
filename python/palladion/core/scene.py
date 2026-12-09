@@ -80,6 +80,7 @@ class Scene:
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
         self._compiling = False
+        self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
@@ -256,7 +257,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_inputs", "_blobs", "_narrations", "_layout_poses")
-    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
@@ -274,6 +275,7 @@ class Scene:
         self._compiling = True
         try:
             saved = self._save(also)
+            self._saved = saved
             try:
                 yield self
             except BaseException as failure:
@@ -285,6 +287,43 @@ class Scene:
                 raise
         finally:
             self._compiling = False
+            self._saved = None  # nothing of the transaction outlives the block
+
+    def enroll(self, *nodes: N.Node) -> None:
+        """Takes `nodes` and their subtrees into the transaction in progress
+        (`compiling()`), as if `compiling(also=...)` had named them at its entry: their
+        state as it is at this call (each node's attributes, its clip list, and every clip's
+        fields, the clips keeping their identity) is what an exception leaving the block
+        restores, and a node later attached under one of them is detached again. On a normal
+        exit nothing is restored, and nothing of the transaction is kept.
+
+        The transaction cannot know a change made before this call: enroll a node before the
+        block's first write to it. A node the transaction already holds (in the scene's tree,
+        named by `also`, or enrolled before, itself or through an ancestor) is left as it is,
+        after one lookup, so its saved state stays its state at entry; enrolling at every
+        write is cheap. Refused before any of `nodes` is saved: RuntimeError outside
+        `compiling()`; TypeError for anything but a Node; ValueError for a node attached
+        during this block under one the transaction holds (its restoration is to be detached
+        again, which a snapshot would undo: enroll it before attaching it)."""
+        saved = self._saved
+        if saved is None:
+            raise RuntimeError("Scene.enroll() takes nodes into the transaction of compiling(), and none is in "
+                               "progress")
+        held = saved[4]
+        late = []
+        for n in nodes:
+            if not isinstance(n, N.Node):
+                raise TypeError(f"Scene.enroll() takes nodes, not {type(n).__name__}")
+            if id(n) in held:
+                continue
+            if n.parent is not None and id(n.parent) in held:
+                raise ValueError(f"{type(n).__name__} {n.key!r} was attached during this compiling() block under a "
+                                 "node the transaction holds, so its restoration is to be detached again: enroll it "
+                                 "before attaching it")
+            late.append(n)
+        if late:
+            self._walk(late, saved)
+            saved[3].extend(late)
 
     @staticmethod
     def _copied(v):
@@ -296,40 +335,55 @@ class Scene:
         return v
 
     def _save(self, also=()):
+        """The transaction's saved state: (scene, nodes, fields, roots, held). `nodes` and
+        `fields` are (object, its attributes) pairs, `roots` the trees walked beside the
+        scene's (`also`, then each enrolled node), `held` the ids of every node and record
+        saved, so that `enroll` saves each once."""
         also = list(also)
         scene = {}
         for name in self._RESTORED:
             v = getattr(self, name)
             scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
+        saved = (scene, [], [], list(also), set())
         # The scene's intervals, constraints and cues, and every clip, keep their identity
         # (clips and constraints name intervals by it) and get their fields back.
-        records = [x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)]
-        nodes = []
-        seen = set()
-        stack = [self.root, *also]
+        self._record([x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)], saved)
+        self._walk([self.root, *also], saved)
+        return saved
+
+    def _walk(self, roots, saved) -> None:
+        """Saves each node under `roots` that is not yet held, and its clips' fields."""
+        nodes, held = saved[1], saved[4]
+        records = []
+        stack = list(roots)
         while stack:
             n = stack.pop()
             if not isinstance(n, N.Node):
                 raise TypeError(f"compiling(also=...) takes nodes, not {type(n).__name__}")
-            if id(n) in seen:
+            if id(n) in held:
                 continue
-            seen.add(id(n))
+            held.add(id(n))
             state = dict(vars(n))
             for k, v in state.items():
                 state[k] = self._copied(v)
             nodes.append((n, state))
             records.extend(n._clips)
             stack.extend(n.children)
-        fields = []
+        self._record(records, saved)
+
+    def _record(self, records, saved) -> None:
+        fields, held = saved[2], saved[4]
         for x in records:
+            if id(x) in held:
+                continue
+            held.add(id(x))
             state = dict(vars(x))
             for k, v in state.items():
                 state[k] = self._copied(v)
             fields.append((x, state))
-        return scene, nodes, fields, list(also)
 
     def _restore(self, saved) -> None:
-        scene, nodes, fields, also = saved
+        scene, nodes, fields, also, _ = saved
         before = {id(n) for n, _ in nodes}
         stack, walked = [self.root, *also], set()
         while stack:  # nodes the block attached go back to having no parent
