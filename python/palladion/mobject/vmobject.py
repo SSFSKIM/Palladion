@@ -117,6 +117,29 @@ def _handles_scaled(points, factor):
     return _interleave(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
 
 
+# Two numbers this close are one point under any map the SDK keeps aliases through: a map
+# that scales distances by at most 1e6 keeps them within Manim's absolute tolerance (1e-6).
+# It is float noise of a construction (Manim's circle seam is 2.4e-16 apart), not a gap.
+NOISE_FLOOR = 1e-12
+
+
+def _exact(p0, p1, dims: int, alias: frozenset = frozenset()) -> bool:
+    """Whether two points stay one under any map: each of the first `dims` components is one
+    expression object, two numbers within `NOISE_FLOOR`, or a pair in `alias` (which holds
+    only such pairs). Points only within Manim's tolerance are not: a map that varies can
+    pull them apart."""
+    for d in range(dims):
+        a, b = fold(p0[d]), fold(p1[d])
+        if a is b:
+            continue
+        if isinstance(a, Expr) or isinstance(b, Expr):
+            if frozenset((a, b)) not in alias:
+                return False
+        elif not abs(a - b) <= NOISE_FLOOR:
+            return False
+    return True
+
+
 def _interleave(anchors1, handles1, handles2, anchors2) -> np.ndarray:
     """Manim's `set_anchors_and_handles` array: four points per curve."""
     assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
@@ -501,11 +524,14 @@ class VMobject(VectorFamily, Mobject):
         that is the same now (in 3D, or in the plane
         when the map keeps z out of x and y) maps to components that are the same; those no
         rule could decide (not two numbers, not one object) are the aliases it gives, under
-        the structure's rule and, for a subpath's ends, under the smoother's."""
+        the structure's rule and, for a subpath's ends, under the smoother's. A closure read
+        answers once, at build, so a pair gives aliases only where it is one under any map
+        (`_exact`, up to `NOISE_FLOOR`): points only within tolerance are one where a constant
+        map lands them, decided afresh as numbers, and not under a map that varies."""
         P = self._pts
         if len(P) < 4 or np.asarray(new).dtype != object:  # numbers are decided afresh where they land
             return set(), set()
-        tol, alias, closed = self.tolerance_for_point_equality, self._alias, self._alias_closed
+        alias, closed = self._alias, self._alias_closed
         n = len(P) - len(P) % 4
         spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
@@ -523,12 +549,11 @@ class VMobject(VectorFamily, Mobject):
 
         draw, smooth = set(), set()
         for a, b in pairs:
-            dims = 3 if _same(P[a], P[b], 3, tol, alias=alias) else (
-                2 if not mixes_z and _same(P[a], P[b], 2, tol, alias=alias) else 0)
+            dims = 3 if _exact(P[a], P[b], 3, alias) else (2 if not mixes_z and _exact(P[a], P[b], 2, alias) else 0)
             draw |= undecided(a, b, dims)
         for i1, i2 in spans:
             a, b = i1, i1 + 4 * ((i2 - i1) // 4) - 1
-            if mm.is_closed(np.array([P[a], P[b]], dtype=object), closed):
+            if _exact(P[a], P[b], 3, closed):
                 smooth |= undecided(a, b, 3)
         return draw, smooth
 
@@ -783,10 +808,11 @@ class VMobject(VectorFamily, Mobject):
         return self._read_as_one(P, self._placeable(), 0, len(P) - 1)
 
     def _placeable(self) -> bool:
-        """Whether the node's transform is constant (its rotation, angle and scale numbers),
-        so numeric points can be read where it places them."""
+        """Whether the node's transform is constant (its rotation, angle and scale read no
+        time or runtime input: numbers, or constant arithmetic), so numeric points can be
+        read where it places them."""
         node = self.node
-        return not any(is_expr(v) for v in (*node.base("rotation"), node.base("angle"), *node.base("scale")))
+        return not any(is_expr(fold(v)) for v in (*node.base("rotation"), node.base("angle"), *node.base("scale")))
 
     def _read_as_one(self, P: np.ndarray, placeable: bool, i: int, j: int) -> bool:
         """Whether an expression path's own points `i` and `j` are one as they read: where

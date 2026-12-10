@@ -22,9 +22,11 @@ from palladion.core import Path as CorePath
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.ir.schema_fb import ExprOp as Op
+import palladion.geometry as G
 from palladion.mobject.values import is_expr
 from palladion.mobject import CurvesAsSubmobjects, InWorld, ValueTracker, Vector, VGroup, VMobject, point
 from palladion.theme import DL, DOWN, DR, LEFT, ORIGIN, OUT, RIGHT, UL, UP, UR
+from palladion.theme.constants import TAU
 
 V = fb.PathVerb
 S = TL.Scene()
@@ -610,12 +612,13 @@ def test_a_circle_of_an_expression_radius_stays_closed_where_its_anchors_stay(ed
 
 
 def test_is_closed_keeps_its_ends_through_an_expression_map_where_no_subpath_has_them_both() -> None:
-    # Manim's `is_closed` compares the first and the last point; here they are 1e-12 apart
-    # and in two subpaths (2 apart in z), so the ends' alias is the path's own pair to learn.
+    # Manim's `is_closed` compares the first and the last point; here they are 1e-13 apart
+    # (float noise, within `NOISE_FLOOR`) and in two subpaths (2 apart in z), so the ends'
+    # alias is the path's own pair to learn.
     def build(mk):
         p = mk()
         p.add_cubic_bezier_curve((1, 1, 0), UP, UP, (2, 0, 0))
-        p.add_cubic_bezier_curve((2, 0, 2), UP, UP, (1 + 1e-12, 1, 0))
+        p.add_cubic_bezier_curve((2, 0, 2), UP, UP, (1 + 1e-13, 1, 0))
         return p
     e, c = _both(build)
     e.scale(R, about_point=ORIGIN)
@@ -723,12 +726,13 @@ def test_close_path_draws_back_to_the_start_of_the_last_subpath_where_the_node_p
 
 
 def test_an_append_joins_at_the_last_curves_end_through_an_expression_map() -> None:
-    # Two curves apart, the second ending within 1e-12 of the first's start, then a new path
-    # started elsewhere: the append drops that start and joins at the second curve's end.
+    # Two curves apart, the second ending within 1e-13 (float noise) of the first's start,
+    # then a new path started elsewhere: the append drops that start and joins at the second
+    # curve's end.
     def build(mk):
         p = mk()
         _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
-        _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (1 + 1e-12, 1, 0))
+        _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (1 + 1e-13, 1, 0))
         return p.start_new_path((7, 7, 0))
     e, c = _both(build)
     e.scale(R, about_point=ORIGIN)
@@ -745,9 +749,9 @@ def test_is_closed_reads_a_pending_start_as_the_last_point() -> None:
     def build(mk):
         p = mk()
         _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
-        _cubic(p, (2, 0, 2), UP, UP, (1 + 1e-12, 1, 0))
+        _cubic(p, (2, 0, 2), UP, UP, (1 + 1e-13, 1, 0))
         _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (6, 5, 0))
-        return p.start_new_path((1 + 1e-12, 1, 0))
+        return p.start_new_path((1 + 1e-13, 1, 0))
     e, c = _both(build)
     e.scale(R, about_point=ORIGIN)
     assert len(e.points) == len(c.points) == 13 and e.points[-1][0] is not e.points[0][0]
@@ -758,7 +762,7 @@ def test_is_closed_reads_a_pending_start_as_the_last_point() -> None:
         p = mk()
         _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
         _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (6, 5, 0))
-        return p.start_new_path((1 + 1e-12, 1, 0))
+        return p.start_new_path((1 + 1e-13, 1, 0))
     e, c = _both(lone)
     e.scale(R, about_point=ORIGIN)
     assert len(e.points) == len(c.points) == 9
@@ -766,12 +770,13 @@ def test_is_closed_reads_a_pending_start_as_the_last_point() -> None:
 
 
 def test_a_subcurve_reads_the_planar_seam_of_the_path_it_was_cut_from() -> None:
-    # a curve apart, then two that meet in the plane (2 apart in z) and come back within 1e-12
+    # a curve apart, then two that meet in the plane (2 apart in z) and come back within
+    # 1e-13 (float noise)
     def build(mk):
         p = mk()
         _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (6, 5, 0))
         _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
-        return _cubic(p, (2, 0, 2), UP, UP, (1 + 1e-12, 1, 0))
+        return _cubic(p, (2, 0, 2), UP, UP, (1 + 1e-13, 1, 0))
     e, c = _both(build)
     e.scale(R, about_point=ORIGIN)
     for p in (e, c):
@@ -779,6 +784,112 @@ def test_a_subcurve_reads_the_planar_seam_of_the_path_it_was_cut_from() -> None:
         assert s.is_closed()
         s.close_path()  # closed already: Manim keeps its two curves
         assert len(s.points) == 8
+
+
+# -- review of the fix round (a7f1a7fd): a closure read answers once, at build ----------------
+# It says "closed" only where that holds whatever the map does later: ends one object, or
+# numbers no more than `NOISE_FLOOR` apart, stay one under any map; ends only within
+# Manim's tolerance are one only under a constant map, where they are decided as numbers
+# at the mapped points; under a map that varies they read as an open path's. Each
+# expected read is the pinned Manim's (0.20.1) on the same numbers.
+
+def _seam(mk, gap: float):
+    """Two curves, the second starting `gap` from the first's end (in y, at 0) and ending
+    `gap` from the first's start (in x, at 0), where Manim's tolerance is its 1e-6."""
+    p = mk()
+    _cubic(p, (0, 1, 0), (0, 2, 0), (1, 1, 0), (1, 0, 0))
+    return _cubic(p, (1, gap, 0), (2, 1, 0), (1, 2, 0), (gap, 1, 0))
+
+
+def _reads(p) -> tuple:
+    """Every closure read, each on its own copy: is_closed, the number of subpaths, the
+    points close_path adds, and the subpaths after appending a line from the first point."""
+    closing, appended = p.copy(), p.copy()
+    closing.close_path()
+    other = VMobject(expression_points=True).start_new_path(appended.points[0]).add_line_to((3, 3, 0))
+    appended.append_vectorized_mobject(other)
+    return (p.is_closed(), len(p.get_subpaths()), len(closing.points) - len(p.points),
+            len(appended.get_subpaths()))
+
+
+_OPEN, _CLOSED = (False, 2, 4, 3), (True, 1, 0, 1)
+_VARYING = {
+    "runtime_input": lambda p: p.scale(R, about_point=ORIGIN),
+    "time": lambda p: p.scale(1.0 + 0.5 * X.time(), about_point=ORIGIN),
+    "tracker": lambda p: p.scale(ValueTracker(1.0).value, about_point=ORIGIN),
+}
+
+
+@pytest.mark.parametrize("gap", [0.0, 1e-13, 1e-12], ids=["equal", "noise", "floor"])
+@pytest.mark.parametrize("varying", sorted(_VARYING))
+def test_ends_one_up_to_the_noise_floor_read_closed_under_any_map(varying, gap) -> None:
+    p = _VARYING[varying](_seam(lambda: VMobject(expression_points=True), gap))
+    assert _reads(p) == _CLOSED
+
+
+@pytest.mark.parametrize("gap", [2e-12, 1e-9, 5e-7], ids=["past_floor", "1e-9", "5e-7"])
+@pytest.mark.parametrize("varying", sorted(_VARYING))
+def test_ends_only_within_tolerance_read_open_under_a_map_that_varies(varying, gap) -> None:
+    assert _reads(_seam(VMobject, gap)) == _CLOSED  # within Manim's tolerance where they stand
+    p = _VARYING[varying](_seam(lambda: VMobject(expression_points=True), gap))
+    assert _reads(p) == _OPEN
+
+
+@pytest.mark.parametrize("gap, manim", [(5e-9, _CLOSED), (5e-8, _OPEN), (5e-7, _OPEN)],
+                         ids=["inside", "outside", "review"])
+@pytest.mark.parametrize("how", ["scale", "node_scale"])
+def test_under_a_constant_map_the_ends_are_read_where_it_lands_them(how, gap, manim) -> None:
+    # A factor of 100 as constant arithmetic lands the gap at 100 gap: inside Manim's 1e-6
+    # or outside it. The review's row: 5e-7 apart under a node scale of const(50) + const(50).
+    factor = X.const(50.0) + X.const(50.0)
+    p = _seam(lambda: VMobject(expression_points=True), gap)
+    if how == "scale":
+        p.scale(factor, about_point=ORIGIN)
+    else:
+        p.node.scale = (factor, factor, 1.0)
+    assert _reads(p) == manim
+    assert _reads(_seam(VMobject, gap).scale(100.0, about_point=ORIGIN)) == manim
+
+
+def test_an_approximate_last_curve_end_is_no_alias_under_a_runtime_scale() -> None:
+    # The re-read's repro: the second curve ends 7e-7 from the first's start (2.1e-6 at R = 3,
+    # outside Manim's tolerance); the append of a cubic from the first start to the second
+    # end makes three subpaths, open.
+    p = VMobject(expression_points=True)
+    _cubic(p, ORIGIN, UP, UR, RIGHT)
+    _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (7e-7, 0, 0))
+    p.start_new_path((9, 9, 0)).scale(R, about_point=ORIGIN)
+    first, second_end = p.points[0], p.get_subpaths()[1][-1]
+    other = VMobject(expression_points=True)
+    other.add_cubic_bezier_curve(first, UP, UP, second_end)
+    p.append_vectorized_mobject(other)
+    assert len(p.get_subpaths()) == 3 and not p.is_closed()
+
+
+_SHAPES = {  # the pinned Manim's reads at radii 1e-3, 1 and 1e3 alike
+    "circle": (lambda r: G.Circle(radius=r), _CLOSED),
+    "arc_whole": (lambda r: G.Arc(radius=r, start_angle=0.3, angle=TAU), _CLOSED),
+    "annulus": (lambda r: G.Annulus(inner_radius=r / 2, outer_radius=r), _OPEN),  # its two rings
+    "dashed_circle": (lambda r: G.DashedVMobject(G.Circle(radius=r)), _CLOSED),  # the circle it dashes
+}
+_RADII = {"tracker": lambda: ValueTracker(1.0).value, "runtime_input": lambda: R}
+
+
+@pytest.mark.parametrize("varying", sorted(_RADII))
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+def test_a_round_shape_of_a_varying_radius_reads_as_manims_at_every_constant_radius(shape, varying) -> None:
+    # Manim's own seam is float noise (2.4e-16 of the radius), under the floor: the reads hold
+    # whatever the radius becomes, as they do in Manim from 1e-3 to 1e3.
+    build, manim = _SHAPES[shape]
+    e = build(_RADII[varying]())
+    assert e.expression_points and _reads(e) == manim
+    assert all(e.consider_points_equals(s[0], s[-1]) for s in e.get_subpaths())
+    smoothed = e.copy().make_smooth()
+    for r in (1e-3, 1.0, 1e3):
+        c = build(r)
+        assert _reads(c) == manim
+        ref = c.copy().make_smooth().points
+        np.testing.assert_allclose(at(smoothed.points, radius(r)), ref, rtol=0, atol=1e-12 * r)
 
 
 # -- review round 5 (b93a8e60) ----------------------------------------------------------------
