@@ -211,6 +211,75 @@ def live_in_an_earlier_item(s):
     return _centre(d)
 
 
+def live_before_first(s):
+    """`live_before`'s dot on the first frame: its updater follows what was authored."""
+    p, r, t, g, d = _placed()
+    d.add_updater(lambda m: m.next_to(g, M.UP))
+    s.add(g, d)
+    d.update()
+    return _centre(d)
+
+
+def variadic(s):
+    """A fade of the owner and another object in one call."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    _held("variadic", g, {"t": t, "g[1]": r})
+    s.play(M.FadeOut(g, d))
+    return _on(s, {"p": p, "r": r, "t": t, "d": d})
+
+
+def both(s):
+    """A fade of a group of two owners, each written into."""
+    p, r, q, w, t, u = M.Square(), M.Circle(), M.Square(), M.Circle(), M.Triangle(), M.Star()
+    g, h = M.VGroup(p, r), M.VGroup(q, w)
+    s.add(M.Group(g, h))
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.ReplacementTransform(q, u))
+    _held("both_g", g, {"t": t, "both[0][1]": r})
+    _held("both_h", h, {"u": u, "both[1][1]": w})
+    s.play(M.FadeOut(M.Group(g, h)))
+    return _on(s, {"p": p, "r": r, "q": q, "w": w, "t": t, "u": u})
+
+
+def drawn(s):
+    """An owner that draws itself beside its members."""
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.Square().add(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t))
+    _held("drawn", g, {"t": t, "g[2]": r})
+    s.play(M.FadeOut(g))
+    return _on(s, {"g": g, "p": p, "r": r, "t": t})
+
+
+def ordered_after(s):
+    """An indication ordered after the first of two replacements: the owner as it is between them."""
+    p, r, t, u = M.Square(), M.Circle(), M.Triangle(), M.Star()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t))
+    _held("ordered_after", g, {"t": t, "g[1]": r})
+    s.play(M.Indicate(g))
+    s.play(M.ReplacementTransform(t, u))
+    return _on(s, {"p": p, "r": r, "t": t, "u": u})
+
+
+def three_branches(s):
+    """Three branches in their chronological order: Manim's replace takes `t` out of `j`
+    while it searches for `p`, so `t` survives the fade of `j`."""
+    p, q, r, t = M.Square(), M.Circle(), M.Triangle(), M.Star()
+    j, h = M.VGroup(r, t), M.VGroup(p, q)
+    s.add(j, q)
+    s.play(M.Indicate(j, remover=True))
+    s.add(j)
+    s.add(h)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.FadeOut(j))
+    return _on(s, {"p": p, "q": q, "r": r, "t": t})
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -221,7 +290,8 @@ def moved_after(s):
 
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, live_before,
-         live_after, live_in_a_later_item, live_in_an_earlier_item, read_after, moved_after]
+         live_after, live_in_a_later_item, live_in_an_earlier_item, read_after, moved_after, live_before_first,
+         variadic, both, drawn, ordered_after, three_branches]
 
 
 def _writable(case) -> bool:
