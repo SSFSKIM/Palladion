@@ -646,9 +646,11 @@ def _builder_diagnostics(runner: Runner):
             yield
     finally:
         for w in caught:
-            try:  # each on its own: a display that raises loses that line, never the run's status
+            try:  # each on its own: a display that raises (or exits) loses that line, never the run's status
                 _builder_diagnostic(runner, w, GenerationWarning, registry)
-            except Exception:
+            except KeyboardInterrupt:
+                raise
+            except BaseException:  # noqa: BLE001 - a hook's SystemExit is not the run's exit
                 pass
 
 
