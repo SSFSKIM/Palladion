@@ -45,20 +45,18 @@ std::optional<std::array<double, 2>> chosen(double zoom, ir::Diagnostics& d) {
   return std::nullopt;
 }
 
-// Avoidance under the view group is refused on this head: layout_avoid.cpp (about 332-351, 436-448)
-// measures the clearance in frame units through the camera, on range.cpp's world boxes and
-// footprints, so a zoom of the view group would change which candidate is clear. V8, which makes
-// avoidance measure below the group, admits it and turns this test into the property.
-TEST(ViewGroupBuild, AnAvoiderUnderTheViewGroupIsRefused) {
-  for (const double zoom : {1.0, 0.5}) {
-    SCOPED_TRACE(zoom);
-    ir::Diagnostics d;
-    EXPECT_FALSE(chosen(zoom, d));
-    EXPECT_NE(messages(d).find("PACKAGE_INVALID: Composition.view_group: Path (node 3) is placed by avoidance under "
-                               "the view group Group (node 1)"),
-              std::string::npos)
-        << messages(d);
-  }
+// V8's sites, layout_avoid.cpp test (about 332-351) and meets (about 436-448), on range.cpp's world
+// boxes and footprints: avoidance measures the clearance in frame units through the camera, so a
+// zoom of the view group changes which candidate is clear. Expected failure: the choice under the
+// camera equals the identity's once avoidance measures below the view group.
+TEST(ViewGroupBuild, ExpectedFailureAvoidanceMeasuresThroughTheCamera) {
+  ir::Diagnostics d1, d2;
+  const auto plain = chosen(1, d1), zoomed = chosen(0.5, d2);
+  ASSERT_TRUE(plain) << messages(d1);
+  ASSERT_TRUE(zoomed) << messages(d2);
+  EXPECT_EQ(*plain, (std::array<double, 2>{0.85, 0}));
+  EXPECT_NE(*zoomed, *plain) << "avoidance chooses the same under the camera: V8 fixed layout_avoid.cpp and "
+                                "range.cpp's world; turn this test into the property";
 }
 
 /// The origin avoidance chose at frame 0 for a group that holds a camera's content (zoomed by

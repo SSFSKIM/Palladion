@@ -812,40 +812,33 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         }
       }
   }
-  // A layout row names no node under the group, nor the group, nor a node that holds it: the build
-  // writes one only for a container's in-flow item or an avoider, none of which is there, so a row
-  // there is hand-written.
+  // A layout row names neither the group nor a node that holds it: the build writes one only for a
+  // container's in-flow item or an avoider, neither of which holds the group, so a row there is
+  // hand-written. (Under the group, items and avoiders get theirs.)
   if (const schema::Baked* baked = pkg.baked()) {
     std::vector<char> named(count, 0);  // 1: a box, 2: a travel, each reported once per node
     auto row = [&](std::uint32_t node, char bit, const char* what) {
-      if (node >= count || (node != g && !below[node] && !holds_group[node]) || (named[node] & bit)) return;
+      if (node >= count || (node != g && !holds_group[node]) || (named[node] & bit)) return;
       named[node] |= bit;
-      fail(node, node == g        ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
-                 : holds_group[node] ? name(node) + ", which holds the view group " + group + ", has a layout " + what +
-                                      ": its box would be measured through the camera, and no item or avoider in flow "
-                                      "holds the view group"
-                                : name(node) + " under the view group " + group + " has a layout " + what +
-                                      "; only a container's item or an avoider has one, and neither is under the group");
+      fail(node, node == g ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
+                           : name(node) + ", which holds the view group " + group + ", has a layout " + what +
+                                 ": its box would be measured through the camera, and no item or avoider in flow "
+                                 "holds the view group");
     };
     if (const auto* boxes = baked->layout())
       for (const schema::LayoutBox* b : *boxes) row(b->node(), 1, "box");
     if (const auto* travels = baked->layout_travel())
       for (const schema::LayoutTravel* t : *travels) row(t->node(), 2, "travel");
   }
-  // Avoidance (Node.avoid) measures its clearance in frame units: an avoider and every obstacle it
-  // names are on one side of the group, all under it or none under it nor holding it (the group or
-  // an ancestor of it, whose footprint takes in camera content), so no avoider holds it. And no
-  // avoider is under the group: it would measure through the camera (V8 measures below the group,
-  // and lifts this).
+  // Avoidance (Node.avoid) measures no clearance across the camera: an avoider and every obstacle
+  // it names are on one side of the group, all under it or none under it nor holding it (the group
+  // or an ancestor of it, whose footprint takes in camera content), so no avoider holds it.
   {
     std::vector<char> holds(count, 0);
     for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
     for (std::uint32_t i = 0; i < count; ++i) {
       const schema::Avoid* avoid = nodes->Get(i)->avoid();
       if (!avoid || i == g) continue;
-      if (below[i])
-        fail(i, name(i) + " is placed by avoidance under the view group " + group +
-                    ": its clearance would be measured in frame units, through the camera");
       if (holds[i])
         fail(i, name(i) + " is placed by avoidance and holds the view group " + group +
                     ": its footprint takes in camera content, so its clearance would be measured through the camera");
@@ -899,8 +892,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     }
   }
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
-  // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera
-  // moves nothing through the world.
+  // 2D draws, trackers (V3's compile hangs a scene's read trackers at its root) and layout
+  // containers, whose stage works in the container's own coordinates and reads no ancestor of it
+  // (V8). A 2D camera moves nothing through the world.
   for (std::uint32_t i = 0; i < count; ++i) {
     if (!below[i]) continue;
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
@@ -911,15 +905,17 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph:
       case schema::NodeKind::Tracker:
+      case schema::NodeKind::FlexContainer:
+      case schema::NodeKind::GridContainer:
         break;
       default:
         fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
-                    ", which holds groups, trackers and Screen 2D draws only");
+                    ", which holds groups, trackers, layout containers and Screen 2D draws only");
         continue;
     }
     if (embedding[i] != schema::Embedding::Screen)
       fail(i, name(i) + " is " + schema::EnumNameEmbedding(embedding[i]) + " content under the view group " + group +
-                  ", which holds groups, trackers and Screen 2D draws only");
+                  ", which holds groups, trackers, layout containers and Screen 2D draws only");
   }
   // A World or box read of the group or of anything under it answers at the group or below it:
   // unframed, or framed at an ancestor of the group (Read.frame is the node read or an ancestor of

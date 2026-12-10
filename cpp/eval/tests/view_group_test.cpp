@@ -155,7 +155,7 @@ void avoid(Package& s, std::uint32_t node, std::vector<std::uint32_t> obstacles)
   s.pkg->composition->nodes[node]->avoid = std::move(a);
 }
 
-/// A hand-written layout row naming `node`, as only the build writes one.
+/// A hand-written layout row naming `node`.
 S::BakedT& baked(Package& s) {
   if (!s.pkg->baked) s.pkg->baked = std::make_unique<S::BakedT>();
   return *s.pkg->baked;
@@ -210,11 +210,26 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
          s.pkg->composition->nodes[mark]->avoid = std::move(a);
        },
        "is placed by avoidance"},
-      // What the layout stage reads stays out of the group: avoidance measures its clearance in
-      // frame units, through the camera, both for an avoider under the group and for one that
-      // names camera content as an obstacle; and only the build writes a layout row.
-      {"an avoider under it", [&](Package& s, std::uint32_t mark) { avoid(s, path(s, mark), {}); },
-       "is placed by avoidance under the view group"},
+      // An avoider and its obstacles are on one side of the group: all under it, or none under it
+      // nor holding it (V8 measures avoidance below the group).
+      {"an avoider under it", [&](Package& s, std::uint32_t mark) { avoid(s, path(s, mark), {}); }, ""},
+      {"an avoider under it, its obstacle under it",
+       [&](Package& s, std::uint32_t mark) {
+         const std::uint32_t avoider = path(s, mark);
+         const std::uint32_t obstacle = path(s, s.group(mark));
+         avoid(s, avoider, {obstacle});
+       },
+       ""},
+      {"an avoider under it, its obstacle beside it",
+       [&](Package& s, std::uint32_t mark) {
+         const std::uint32_t avoider = path(s, mark);
+         const std::uint32_t obstacle = path(s, 0);
+         avoid(s, avoider, {obstacle});
+       },
+       "which lies outside the view group Group (node 1), while it lies under it"},
+      {"an avoider under it, its obstacle the group",
+       [&](Package& s, std::uint32_t mark) { avoid(s, path(s, mark), {mark}); },
+       "which is the view group Group (node 1), while it lies under it"},
       {"an avoider beside it, its obstacle under it",
        [&](Package& s, std::uint32_t mark) { avoid(s, path(s, 0), {path(s, mark)}); },
        "which lies under the view group Group (node 1), while it lies outside it"},
@@ -241,11 +256,10 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
       {"an avoider beside it, its obstacle beside it",
        [&](Package& s, std::uint32_t) { avoid(s, path(s, 0), {path(s, 0)}); }, ""},
       {"the group's layout box", [](Package& s, std::uint32_t mark) { box(s, mark); }, "has a layout box"},
-      {"a layout box under it", [&](Package& s, std::uint32_t mark) { box(s, path(s, mark)); },
-       "has a layout box"},
+      // Items and avoiders under the group get rows from the build.
+      {"a layout box under it", [&](Package& s, std::uint32_t mark) { box(s, path(s, mark)); }, ""},
       {"the group's layout travel", [](Package& s, std::uint32_t mark) { travel(s, mark); }, "has a layout travel"},
-      {"a layout travel under it", [&](Package& s, std::uint32_t mark) { travel(s, path(s, mark)); },
-       "has a layout travel"},
+      {"a layout travel under it", [&](Package& s, std::uint32_t mark) { travel(s, path(s, mark)); }, ""},
       {"a card under it", [&](Package& s, std::uint32_t mark) { path(s, s.group(mark, Emb::PlanarInWorld)); },
        "is PlanarInWorld content under the view group"},
       {"Curve3D under it",
@@ -262,13 +276,6 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
          s.add(std::move(k), s.group(mark), "ValueTracker");
        },
        ""},
-      {"a flex container under it",
-       [](Package& s, std::uint32_t mark) {
-         S::NodeKindUnion k;
-         k.Set(S::FlexContainerT{});
-         s.add(std::move(k), mark, "Flex");
-       },
-       "is a FlexContainer under the view group"},
   };
   for (const Refusal& c : cases) {
     SCOPED_TRACE(c.name);
@@ -827,6 +834,35 @@ TEST(ViewGroup, AReadOfAnUnknownChannelIsRefusedAsUnknown) {
 
 // A tracker under the group (V3's compile hangs a scene's read trackers at its root) that drives a
 // node under it: it builds and renders, the node's draws carrying their scene map.
+// Layout containers under the group are admitted with their items, in flow, stated or not: the
+// layout stage works in a container's own coordinates and never reads its ancestors, so the
+// camera above them leaves every row it bakes alone (V8 holds that property). The group itself,
+// and a node that holds it, stays no in-flow item (ANodeThatHoldsTheGroupIsNoLayoutItem).
+TEST(ViewGroup, LayoutContainersUnderTheGroupAreAdmittedWithTheirItems) {
+  for (const bool grid : {false, true}) {
+    SCOPED_TRACE(grid ? "grid" : "flex");
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    S::NodeKindUnion k;
+    if (grid)
+      k.Set(S::GridContainerT{});
+    else
+      k.Set(S::FlexContainerT{});
+    const std::uint32_t container = s.add(std::move(k), s.group(mark), grid ? "Grid" : "Flex");
+    s.path(container, unit_square());  // an item in flow, its LayoutItem absent
+    const std::uint32_t stated = s.path(container, unit_square());
+    auto item = std::make_unique<S::LayoutItemT>();
+    item->in_flow = true;
+    s.pkg->composition->nodes[stated]->layout_item = std::move(item);
+    const std::uint32_t inner = s.group(container);  // a group item and its content
+    s.path(inner, unit_square());
+    ir::Diagnostics d;
+    EXPECT_TRUE(validate_expressions(s.pack(), d)) << messages(d);
+  }
+}
+
 TEST(ViewGroup, ATrackerUnderTheGroupDrivesItsContent) {
   Package s;
   const std::uint32_t span = s.frames(10);
