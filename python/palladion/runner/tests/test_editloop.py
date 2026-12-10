@@ -98,6 +98,22 @@ def test_a_failed_stop_is_reported_and_the_directories_still_go(monkeypatch, tmp
     assert len(made) == 2 and not any(d.exists() for d in made)
 
 
+def test_a_term_during_setup_is_held_until_scratch_is_covered(monkeypatch, tmp_path):
+    mod, _, made = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=0)
+    real = mod.tempfile.mkdtemp  # the harness's, which records each directory in `made`
+
+    def mkdtemp_with_term(suffix=None, prefix=None, dir=None):
+        d = real(suffix, prefix, dir)
+        mod.signal.raise_signal(mod.signal.SIGTERM)  # between making the directory and covering it
+        return d
+
+    monkeypatch.setattr(mod.tempfile, "mkdtemp", mkdtemp_with_term)
+    with pytest.raises(SystemExit) as e:
+        mod.main()
+    assert e.value.code == 128 + mod.signal.SIGTERM
+    assert len(made) == 2 and not any(d.exists() for d in made)
+
+
 def test_every_k_in_the_edit_varies(monkeypatch, tmp_path):
     mod, _, _ = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=0)
     written = []

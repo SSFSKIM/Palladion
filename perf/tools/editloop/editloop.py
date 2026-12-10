@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -115,8 +116,21 @@ def main() -> int:
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     flags = shlex.split(a.flags) + (["--no-cache"] if a.no_cache else [])
-    # SIGTERM (a cancelled gate node, a timeout) unwinds like an exception, so the cleanup runs.
-    signal.signal(signal.SIGTERM, lambda n, _f: sys.exit(128 + n))
+    # SIGTERM (a cancelled gate node, a timeout) unwinds like an exception, so the cleanup runs;
+    # it is held while scratch is being made or cleaned up and acted on once that is done.
+    term = {"open": False, "pending": False}
+
+    def on_term(n, _f):
+        if term["open"]:
+            sys.exit(128 + n)
+        term["pending"] = True
+
+    def cancellable(open_: bool) -> None:
+        term["open"] = open_
+        if open_ and term["pending"]:
+            sys.exit(128 + signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, on_term)
     runs = []
     with ExitStack() as stack:
         # Each directory is removed by the stack from the moment it exists. The scene copy sits
@@ -127,13 +141,28 @@ def main() -> int:
         runtime = private / "rt"
         runtime.mkdir(mode=0o700)
         env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(private / "cache")}
+        started: list[int] = []  # the pid of the daemon this probe's runs use
 
-        def stop() -> None:  # this probe's daemon only: the runtime directory is its own
-            q = subprocess.run([str(PALLADION), "daemon", "stop", "--wait", "30"], cwd=ROOT, env=env,
-                               capture_output=True, text=True)
-            if q.returncode != 0:
-                raise RuntimeError(f"palladion daemon stop exited {q.returncode}: {q.stderr.strip()[-500:]}")
+        def stop() -> None:
+            """Stops this probe's daemon only (the runtime directory is its own), and if the CLI
+            cannot, that daemon by its pid, so it never outlives its runtime directory."""
+            try:
+                q = subprocess.run([str(PALLADION), "daemon", "stop", "--wait", "30"], cwd=ROOT, env=env,
+                                   capture_output=True, text=True)
+                failed = None if q.returncode == 0 else f"exited {q.returncode}: {q.stderr.strip()[-500:]}"
+            except OSError as e:
+                failed = str(e)
+            if failed is None:
+                return
+            for p in started:
+                try:
+                    os.kill(p, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            raise RuntimeError(f"palladion daemon stop {failed}; daemon pid {started} sent SIGTERM")
         stack.callback(stop)  # runs before the directories go, so a failed stop is reported first
+        stack.callback(cancellable, False)  # runs first on the way out: teardown is not interrupted
+        cancellable(True)
         shutil.copytree(src, work, dirs_exist_ok=True, symlinks=True)
         script = work / "scene.py"
         text = script.read_text()
@@ -149,7 +178,12 @@ def main() -> int:
                 print(p.stderr[-3000:], file=sys.stderr)
                 return 1
             report = json.loads((run_out / "report.json").read_text())
-            if k > 0:  # the first run warms the daemon
+            if k == 0:  # the first run warms the daemon, and starts it
+                q = subprocess.run([str(PALLADION), "daemon", "status"], cwd=ROOT, env=env, capture_output=True,
+                                   text=True)
+                m = re.search(r"^running: palladiond pid (\d+)", q.stdout)
+                started.extend([int(m.group(1))] if m else [])
+            else:
                 runs.append(phases(report, wall))
         imports = [import_seconds(env) for _ in range(a.runs)]
     keys = list(runs[0])
