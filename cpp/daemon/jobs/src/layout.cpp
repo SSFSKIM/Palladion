@@ -412,25 +412,25 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<Extent> extent(count);
   std::vector<double> scale(count, 1);  // a nested container's own uniform scale
   {
-    // An item whose measured box or layout lengths read the camera (the view group, or a node that
-    // holds it, other than inherited Visible and Opacity) is refused by name: its baked box would
-    // follow the camera (layout_avoid.h SinkReach).
+    // An item whose closure leaves the view group (an item under it) or reads the camera (one
+    // outside it) is refused by name: its baked box could follow the camera (layout_avoid.h
+    // SinkReach). A nested container is measured by its own inputs; its items keep their own.
     std::optional<layout::SinkReach> sinks;
     const auto camera_free = [&](std::uint32_t i, std::uint32_t container) {
       if (pkg.composition()->view_group() >= count) return true;  // no camera
       if (!sinks) sinks.emplace(pkg);
       if (sinks->holds_camera(i)) return true;  // Items::measure refuses it, in V1's words
-      const auto c = sinks->camera_read(sinks->reach(sinks->subtree(i), sinks->item_lengths(i)));
+      const auto c = sinks->camera_read(sinks->closure(sinks->measured(i, container_of[i] >= 0)));
       if (!c) return true;
       ir::Diagnostic& x = d.add(
           ir::code("LAYOUT_UNSUPPORTED"),
-              sinks->named(i) + ", an in-flow item of " + sinks->named(container) + ": its measured box reads " +
-                  c->clause + ", so its baked box would follow the camera." +
-                  (c->stroke_scale && sinks->frame_of(i) != eval::kWorldFrame
-                       ? " The camera's zoom already reaches every stroke below the group through the inherited "
-                         "stroke_scale."
-                       : "") +
-                  " Take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
+          sinks->named(i) + ", an in-flow item of " + sinks->named(container) + ": its measured box reads " +
+              c->clause + ", so its baked box could follow the camera." +
+              (c->stroke_scale && sinks->under(i)
+                   ? " The camera's zoom already reaches every stroke below the group through the inherited "
+                     "stroke_scale."
+                   : "") +
+              " Take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
       const S::Node& node = *pkg.composition()->nodes()->Get(i);
       x.node_id = node.id();
       if (const S::Provenance* pr = node.provenance()) {

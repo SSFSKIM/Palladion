@@ -589,30 +589,37 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const std::uint32_t count = nodes ? nodes->size() : 0;
   parent_.resize(count);
-  depth_.resize(count);
   children_.resize(count);
-  holds_.assign(count, 0);
-  own_.resize(count);
-  place_.resize(count);
+  reads_.resize(count);
   inherit_.resize(count);
+  morphs_.resize(count);
+  unresolved_.assign(count, 0);
+  under_.assign(count, 0);
+  holds_.assign(count, 0);
   for (std::uint32_t i = 0; i < count; ++i) {
     const std::int32_t p = nodes->Get(i)->parent();
     const bool valid = p >= 0 && std::uint32_t(p) < i;  // parents precede (validation's rule)
     parent_[i] = valid ? p : -1;
-    depth_[i] = valid ? depth_[std::size_t(p)] + 1 : 0;
     if (valid) children_[std::size_t(p)].push_back(i);
+    if (const S::Path2D* path = nodes->Get(i)->kind_as_Path2D())
+      if (const S::Morph* m = path->source_as_Morph()) {
+        for (const std::uint32_t e : {m->source(), m->target()})
+          if (e < count) morphs_[i].push_back(e);
+          else unresolved_[i] = 1;
+      }
   }
   if (comp && comp->view_group() < count) {
     view_ = comp->view_group();
     for (std::int32_t m = std::int32_t(view_); m >= 0; m = parent_[std::size_t(m)]) holds_[std::size_t(m)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i)  // parents precede: one pass down
+      under_[i] = parent_[i] >= 0 && (std::uint32_t(parent_[i]) == view_ || under_[std::size_t(parent_[i])]);
   }
-  if (!comp || !comp->reads() || comp->reads()->size() == 0) return;  // nothing is read: no edges
+  if (!comp || !comp->reads() || comp->reads()->size() == 0) return;  // nothing is read: nothing to follow
   graph_ = eval::from_schema(comp->expr());
   placed_ = eval::point_frames(*comp);
-  // Each node's expression roots, as NodeReach takes them (reads.cpp Roots): its properties' base
-  // values and their tracks' clips, by whether the property places it (and Visible and Opacity,
-  // which its subtree inherits), and its geometry's expressions.
-  std::vector<std::vector<std::uint32_t>> own(count), place(count), inherit(count);
+  // Each node's expressions: its properties' base values and their tracks' clips (Visible's and
+  // Opacity's apart too), its geometry's, its layout tables' Values, and what a pose sets on it.
+  std::vector<std::vector<std::uint32_t>> roots(count), inherit(count);
   const auto put_ref = [](std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
     if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
   };
@@ -622,36 +629,60 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
   const auto put_node = [](std::vector<std::uint32_t>& out, std::uint32_t x) {
     if (x != eval::kNone) out.push_back(x);
   };
-  const auto roots_of = [&](std::uint32_t node, S::PropertyId id, auto&& put) {
-    put(eval::places(id) ? place[node] : own[node]);
+  const auto put_prop = [&](std::uint32_t node, S::PropertyId id, auto&& put) {
+    put(roots[node]);
     if (id == S::PropertyId::Visible || id == S::PropertyId::Opacity) put(inherit[node]);
+  };
+  const auto put_item = [&](std::vector<std::uint32_t>& out, const S::LayoutItem* x) {
+    if (!x) return;
+    put_value(out, x->basis_type(), x->basis());
+    put_value(out, x->width_type(), x->width());
+    put_value(out, x->height_type(), x->height());
+  };
+  const auto put_flex = [&](std::vector<std::uint32_t>& out, const S::FlexContainer* x) {
+    if (!x) return;
+    put_value(out, x->gap_type(), x->gap());
+    put_value(out, x->padding_type(), x->padding());
+    put_value(out, x->width_type(), x->width());
+    put_value(out, x->height_type(), x->height());
+  };
+  const auto put_grid = [&](std::vector<std::uint32_t>& out, const S::GridContainer* x) {
+    if (!x) return;
+    put_value(out, x->column_gap_type(), x->column_gap());
+    put_value(out, x->row_gap_type(), x->row_gap());
+    put_value(out, x->width_type(), x->width());
+    put_value(out, x->height_type(), x->height());
+    put_value(out, x->padding_type(), x->padding());
   };
   for (std::uint32_t i = 0; i < count; ++i) {
     const S::Node& n = *nodes->Get(i);
     if (const auto* props = n.properties())
       for (const S::Property* p : *props)
-        roots_of(i, p->id(), [&](std::vector<std::uint32_t>& out) { put_value(out, p->value_type(), p->value()); });
+        put_prop(i, p->id(), [&](std::vector<std::uint32_t>& out) { put_value(out, p->value_type(), p->value()); });
     if (const S::Path2D* path = n.kind_as_Path2D()) {
       if (const S::ParametricCurve* c = path->source_as_ParametricCurve()) {
-        put_node(own[i], c->x());
-        put_node(own[i], c->y());
-        put_node(own[i], c->z());
+        put_node(roots[i], c->x());
+        put_node(roots[i], c->y());
+        put_node(roots[i], c->z());
       } else if (const S::ExprPath* e = path->source_as_ExprPath()) {
-        put_ref(own[i], e->points());
+        put_ref(roots[i], e->points());
       }
     } else if (const S::Surface* sf = n.kind_as_Surface()) {
       if (const S::ParametricSurface* ps = sf->source_as_ParametricSurface()) {
-        put_node(own[i], ps->x());
-        put_node(own[i], ps->y());
-        put_node(own[i], ps->z());
+        put_node(roots[i], ps->x());
+        put_node(roots[i], ps->y());
+        put_node(roots[i], ps->z());
       }
     }
+    put_item(roots[i], n.layout_item());
+    put_flex(roots[i], n.kind_as_FlexContainer());
+    put_grid(roots[i], n.kind_as_GridContainer());
   }
   if (const auto* tracks = comp->tracks())
     for (const S::Track* tr : *tracks) {
       if (tr->node() >= count || !tr->clips()) continue;
       for (const S::Clip* clip : *tr->clips())
-        roots_of(tr->node(), tr->property(), [&](std::vector<std::uint32_t>& out) {
+        put_prop(tr->node(), tr->property(), [&](std::vector<std::uint32_t>& out) {
           if (const S::Tween* tw = clip->content_as_Tween()) {
             put_value(out, tw->from_type(), tw->from());
             put_value(out, tw->to_type(), tw->to());
@@ -667,57 +698,70 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
           }
         });
     }
+  if (const auto* poses = comp->layout_poses())
+    for (const S::LayoutPose* pose : *poses) {
+      if (pose->node() < count) put_node(roots[pose->node()], pose->rate());
+      if (pose->sets())
+        for (const S::LayoutSet* set : *pose->sets()) {
+          if (set->node() >= count) continue;
+          put_item(roots[set->node()], set->state_as_LayoutItem());
+          put_flex(roots[set->node()], set->state_as_FlexContainer());
+          put_grid(roots[set->node()], set->state_as_GridContainer());
+        }
+    }
   std::vector<std::uint32_t> stamp(graph_.nodes.size(), 0);
   std::uint32_t mark = 0;
   for (std::uint32_t i = 0; i < count; ++i) {
-    edges_of(own[i], stamp, ++mark, own_[i]);
-    edges_of(place[i], stamp, ++mark, place_[i]);
-    edges_of(inherit[i], stamp, ++mark, inherit_[i]);
+    bool lost = false;
+    reads_of(roots[i], stamp, ++mark, reads_[i], lost);
+    reads_of(inherit[i], stamp, ++mark, inherit_[i], lost);
+    if (lost) unresolved_[i] = 1;
   }
 }
 
-void SinkReach::edges_of(std::span<const std::uint32_t> roots, std::vector<std::uint32_t>& stamp, std::uint32_t mark,
-                         std::vector<Edge>& out) const {
-  const S::Composition& comp = *pkg_.composition();
-  const auto* reads = comp.reads();
-  const std::uint32_t count = std::uint32_t(parent_.size());
-  const auto in_frame = [&](std::uint32_t f) { return f == eval::kWorldFrame || f < count; };
+void SinkReach::reads_of(std::span<const std::uint32_t> roots, std::vector<std::uint32_t>& stamp, std::uint32_t mark,
+                         std::vector<std::uint32_t>& out, bool& unresolved) const {
   std::vector<std::uint32_t> stack(roots.begin(), roots.end());
-  std::vector<eval::ReadTarget> targets;
   while (!stack.empty()) {
     const std::uint32_t x = stack.back();
     stack.pop_back();
     if (x >= graph_.nodes.size()) {
-      out.push_back({});  // an expression this cannot walk: taken as reaching the camera
+      unresolved = true;  // an expression this cannot walk
       continue;
     }
     if (stamp[x] == mark) continue;
     stamp[x] = mark;
     const eval::ExprNode& e = graph_.nodes[x];
-    if (e.op == eval::ExprOp::Read) {
-      const S::Read* r = reads && e.index < reads->size() ? reads->Get(e.index) : nullptr;
-      if (!r || r->node() >= count || !in_frame(r->frame())) {
-        out.push_back({});
-      } else {
-        targets.clear();
-        eval::read_targets(comp, *r, children_, placed_, targets);
-        for (const eval::ReadTarget& t : targets)
-          out.push_back(t.node < count && in_frame(t.frame) ? Edge{t, e.index} : Edge{});
-      }
-    }
+    if (e.op == eval::ExprOp::Read) out.push_back(e.index);
     for (const std::uint32_t o : e.operands()) stack.push_back(o);
   }
+  std::sort(out.begin(), out.end());
+  out.erase(std::unique(out.begin(), out.end()), out.end());
 }
 
-bool SinkReach::higher(std::uint32_t a, std::uint32_t b) const {
-  return b != eval::kWorldFrame && (a == eval::kWorldFrame || depth_[a] < depth_[b]);
-}
-
-std::uint32_t SinkReach::frame_of(std::uint32_t node) const {
-  if (view_ == eval::kWorldFrame || node == view_) return eval::kWorldFrame;
-  for (std::int32_t m = parent_[node]; m >= 0; m = parent_[std::size_t(m)])
-    if (std::uint32_t(m) == view_) return view_;
-  return eval::kWorldFrame;
+void SinkReach::targets(std::uint32_t read, std::vector<std::uint32_t>& out, bool& unresolved) const {
+  const S::Composition& comp = *pkg_.composition();
+  const std::uint32_t count = std::uint32_t(parent_.size());
+  const S::Read* r = comp.reads() && read < comp.reads()->size() ? comp.reads()->Get(read) : nullptr;
+  if (!r || r->node() >= count || (r->frame() != eval::kWorldFrame && r->frame() >= count)) {
+    unresolved = true;
+    return;
+  }
+  out.push_back(r->node());  // its target, whatever its frame
+  if (r->channel() == S::ReadChannel::Property) return;
+  // A World or box read composes each node's locals up to its frame (a box read's every node, each
+  // with its point frame): one framed above the group, of a node under it, composes the group's too.
+  std::vector<eval::ReadTarget> placed;
+  eval::read_targets(comp, *r, children_, placed_, placed);
+  for (const eval::ReadTarget& t : placed) {
+    if (t.node >= count) {
+      unresolved = true;
+      continue;
+    }
+    out.push_back(t.node);
+    if (view_ != kNone && under_[t.node] && t.frame != view_ && !(t.frame < count && under_[t.frame]))
+      out.push_back(view_);
+  }
 }
 
 std::vector<std::uint32_t> SinkReach::subtree(std::uint32_t node) const {
@@ -731,100 +775,65 @@ std::vector<std::uint32_t> SinkReach::subtree(std::uint32_t node) const {
   return out;
 }
 
-std::vector<std::uint32_t> SinkReach::item_lengths(std::uint32_t node) const {
-  std::vector<std::uint32_t> out;
-  const auto put = [&](const S::LayoutItem* item) {
-    if (!item) return;
-    for (const auto& [type, v] : {std::pair{item->basis_type(), item->basis()}, std::pair{item->width_type(), item->width()},
-                                  std::pair{item->height_type(), item->height()}})
-      if (type == S::Value::ExprRef)
-        if (const auto* ref = static_cast<const S::ExprRef*>(v); ref && ref->outputs())
-          out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
-  };
-  const S::Composition& comp = *pkg_.composition();
-  put(comp.nodes()->Get(node)->layout_item());
-  if (const auto* poses = comp.layout_poses())  // what a pose sets on it
-    for (const S::LayoutPose* p : *poses)
-      if (p->sets())
-        for (const S::LayoutSet* set : *p->sets())
-          if (set->node() == node) put(set->state_as_LayoutItem());
-  return out;
+std::vector<std::uint32_t> SinkReach::measured(std::uint32_t node, bool container) const {
+  return container ? std::vector<std::uint32_t>{node} : subtree(node);
 }
 
-SinkReach::Reached SinkReach::reach(std::span<const std::uint32_t> nodes, std::span<const std::uint32_t> outputs) const {
-  Reached out;
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> queue;  // a node and the frame it is reached under
-  // `by_up`: reached from an ancestor taken for its inherited values (Reached::up), not as a value.
-  const auto visit = [&](std::uint32_t x, std::uint32_t frame, std::uint32_t by, std::uint32_t read, bool by_up) {
-    auto [it, fresh] = out.value.try_emplace(x, Visit{by, read, frame, by_up, kNone, kNone, false});
-    Visit& v = it->second;
-    if (read != kNone && v.read_at == kNone) {
-      v.read_by = by;
-      v.read_at = read;
-      v.read_by_up = by_up;
-    }
-    if (!fresh) {
-      if (!higher(frame, v.frame)) return;
-      v.frame = frame;
-    }
-    queue.emplace_back(x, frame);
-  };
-  const auto follow = [&](const Edge& e, std::uint32_t by, bool by_up) {
-    if (e.read == kNone) {
-      out.opaque = true;
-      return;
-    }
-    visit(e.at.node, e.at.frame, by, e.read, by_up);
+SinkReach::Closure SinkReach::closure(std::span<const std::uint32_t> nodes) const {
+  Closure out;
+  std::vector<std::uint32_t> queue;
+  const auto visit = [&](std::uint32_t x, std::uint32_t by, std::uint32_t read) {
+    if (!out.nodes.try_emplace(x, Visit{by, read}).second) return;
+    out.order.push_back(x);
+    queue.push_back(x);
   };
   for (const std::uint32_t n : nodes) {
-    const std::uint32_t f = frame_of(n);
-    visit(n, f, kNone, kNone, false);
-    if (f == eval::kWorldFrame) continue;
-    for (std::int32_t a = std::int32_t(f); a >= 0; a = parent_[std::size_t(a)])  // inherited Visible and Opacity
-      if (out.up.try_emplace(std::uint32_t(a), n).second)
-        for (const Edge& e : inherit_[std::size_t(a)]) follow(e, std::uint32_t(a), true);
+    out.under = out.under || under(n);
+    visit(n, kNone, kNone);
   }
-  if (!outputs.empty()) {
-    std::vector<std::uint32_t> stamp(graph_.nodes.size(), 0);
-    std::vector<Edge> edges;
-    edges_of(outputs, stamp, 1, edges);
-    for (const Edge& e : edges) follow(e, kNone, false);
-  }
-  while (!queue.empty()) {
-    const auto [m, f] = queue.back();
-    queue.pop_back();
-    if (m != f && parent_[m] >= 0 && std::uint32_t(parent_[m]) != f) visit(std::uint32_t(parent_[m]), f, m, kNone, false);
-    for (const Edge& e : own_[m]) follow(e, m, false);
-    if (m != f)  // a node reached as its own frame: what makes its points, not what places it
-      for (const Edge& e : place_[m]) follow(e, m, false);
+  std::vector<std::uint32_t> t;
+  for (std::size_t k = 0; k < queue.size(); ++k) {
+    const std::uint32_t m = queue[k];
+    if (unresolved_[m] && out.unresolved == kNone) out.unresolved = m;
+    // Its parent (and so every ancestor): up to, not including, the group for a node under it.
+    if (const std::int32_t p = parent_[m]; p >= 0 && !(under_[m] && std::uint32_t(p) == view_))
+      visit(std::uint32_t(p), m, kNone);
+    for (const std::uint32_t e : morphs_[m]) visit(e, m, kNone);
+    for (const std::uint32_t r : reads_[m]) {
+      t.clear();
+      bool lost = false;
+      targets(r, t, lost);
+      if (lost && out.unresolved == kNone) out.unresolved = m;
+      for (const std::uint32_t x : t) visit(x, m, r);
+    }
   }
   return out;
 }
 
-std::vector<std::uint32_t> SinkReach::Reached::chain(std::uint32_t x) const {
-  std::vector<std::uint32_t> out;
-  auto it = value.find(x);
-  if (it == value.end()) return out;
-  out.push_back(x);
-  std::uint32_t y = it->second.by;
-  bool up_next = it->second.by_up;
-  // Each step goes to a node reached before it (a tree of first visits), or to an ancestor taken for
-  // its inherited values, from the start that took it.
-  while (y != kNone && out.size() <= value.size() + this->up.size()) {
-    out.push_back(y);
-    if (up_next) {
-      const auto u = this->up.find(y);
-      if (u == this->up.end()) break;
-      if (u->second != y) out.push_back(u->second);
-      const auto s = value.find(u->second);
-      y = s == value.end() ? kNone : s->second.by;
-      up_next = s != value.end() && s->second.by_up;
-      continue;
+SinkReach::Closure SinkReach::dependencies(std::span<const std::uint32_t> nodes) const {
+  Closure out = closure(nodes);
+  if (!out.under) return out;
+  // The inherited Visible and Opacity, from the group to the root: what they read, with its closure.
+  std::vector<std::uint32_t> more;
+  std::vector<std::uint32_t> t;
+  for (std::int32_t a = std::int32_t(view_); a >= 0; a = parent_[std::size_t(a)])
+    for (const std::uint32_t r : inherit_[std::size_t(a)]) {
+      t.clear();
+      bool lost = false;
+      targets(r, t, lost);
+      more.insert(more.end(), t.begin(), t.end());
     }
-    const auto v = value.find(y);
-    if (v == value.end()) break;
-    up_next = v->second.by_up;
-    y = v->second.by;
+  const Closure extra = closure(more);
+  for (const std::uint32_t x : extra.order)
+    if (out.nodes.try_emplace(x, extra.nodes.at(x)).second) out.order.push_back(x);
+  return out;
+}
+
+std::vector<std::uint32_t> SinkReach::Closure::chain(std::uint32_t x) const {
+  std::vector<std::uint32_t> out;
+  for (auto it = nodes.find(x); it != nodes.end() && out.size() <= nodes.size(); it = nodes.find(it->second.by)) {
+    out.push_back(it->first);
+    if (it->second.by == kNone) break;
   }
   std::reverse(out.begin(), out.end());
   return out;
@@ -832,61 +841,50 @@ std::vector<std::uint32_t> SinkReach::Reached::chain(std::uint32_t x) const {
 
 std::string SinkReach::named(std::uint32_t i) const { return layout::named(pkg_, i); }
 
-std::optional<SinkReach::CameraRead> SinkReach::camera_read(const Reached& r) const {
+std::optional<SinkReach::CameraRead> SinkReach::camera_read(const Closure& c) const {
   if (!has_camera()) return std::nullopt;
-  if (r.opaque)
-    return CameraRead{"a read this stage cannot follow, which it takes as a read of the camera's view group " + named(view_),
-                      kNone, false};
-  const auto* reads = pkg_.composition()->reads();
-  const auto text = [&](std::uint32_t x, std::uint32_t by, std::uint32_t read, std::vector<std::uint32_t> chain) {
-    CameraRead c;
-    c.node = x;
-    std::string what;
-    if (read != kNone) {
-      const S::Read& e = *reads->Get(read);
-      switch (e.channel()) {
-        case S::ReadChannel::Property: {
-          const eval::PropertyInfo* info = eval::property_info(e.property());
-          what = "the " + std::string(info ? info->name : "?") + " of " + named(x);
-          c.stroke_scale = e.property() == S::PropertyId::StrokeScale;
-          break;
-        }
-        case S::ReadChannel::World:
-          what = e.node() == x ? "the transform of " + named(x)
-                               : "the transform of " + named(x) + ", which places " + named(e.node());
-          break;
-        default:
-          what = e.node() == x ? "the box of " + named(x) : named(x) + ", in the box of " + named(e.node());
-          break;
-      }
+  if (c.unresolved != kNone)
+    return CameraRead{"a read or expression of " + named(c.unresolved) +
+                          " this stage cannot follow, which it takes as leaving the camera's view group " + named(view_),
+                      false};
+  // Under the group: the first node reached that is not strictly under it. Outside: the first node
+  // a read reaches that is the group or holds it.
+  std::uint32_t x = kNone;
+  for (const std::uint32_t y : c.order) {
+    const Visit& v = c.nodes.at(y);
+    if (c.under ? !under_[y] : (holds_[y] && v.read != kNone)) {
+      x = y;
+      break;
+    }
+  }
+  if (x == kNone) return std::nullopt;
+  const Visit& v = c.nodes.at(x);
+  CameraRead out;
+  std::string what;
+  if (v.read != kNone) {
+    const S::Read& e = *pkg_.composition()->reads()->Get(v.read);
+    if (e.node() != x) {
+      what = x == view_ && !holds_[e.node()] ? "the transform of " + named(x) + ", through which it places " + named(e.node())
+                                             : named(x) + ", in the box of " + named(e.node());
+    } else if (e.channel() == S::ReadChannel::Property) {
+      const eval::PropertyInfo* info = eval::property_info(e.property());
+      what = "the " + std::string(info ? info->name : "?") + " of " + named(x);
+      out.stroke_scale = x == view_ && e.property() == S::PropertyId::StrokeScale;
     } else {
-      what = by == kNone ? named(x) : "the transform of " + named(x) + ", which places " + named(by);
+      what = (e.channel() == S::ReadChannel::World ? "the transform of " : "the box of ") + named(x);
     }
-    what += x == view_ ? ", a property of the camera's view group"
-                       : ", a property of a node that holds the camera's view group " + named(view_);
-    if (chain.size() > 1) {
-      what += ", through ";
-      for (std::size_t k = 0; k < chain.size(); ++k) what += (k ? " -> " : "") + named(chain[k]);
-    }
-    c.clause = std::move(what);
-    return c;
-  };
-  if (const auto g = r.value.find(view_); g != r.value.end())  // the group: by any edge
-    return text(view_, g->second.by, g->second.read, r.chain(view_));
-  for (std::int32_t a = parent_[view_]; a >= 0; a = parent_[std::size_t(a)])  // a holder: only through a read
-    if (const auto h = r.value.find(std::uint32_t(a)); h != r.value.end() && h->second.read_at != kNone) {
-      const std::uint32_t by = h->second.read_by;
-      std::vector<std::uint32_t> chain;
-      if (by != kNone && h->second.read_by_up) {  // an inherited value's read, of the start's ancestor
-        if (const auto u = r.up.find(by); u != r.up.end() && u->second != by) chain.push_back(u->second);
-        chain.push_back(by);
-      } else if (by != kNone) {
-        chain = r.chain(by);
-      }
-      chain.push_back(std::uint32_t(a));
-      return text(std::uint32_t(a), h->second.read_by, h->second.read_at, chain);
-    }
-  return std::nullopt;
+  } else {
+    what = named(x);  // a Morph's endpoint, or an ancestor
+  }
+  what += x == view_   ? ", the camera's view group"
+          : holds_[x] ? ", which holds the camera's view group " + named(view_)
+                      : ", which lies outside the camera's view group " + named(view_);
+  if (const std::vector<std::uint32_t> chain = c.chain(x); chain.size() > 1) {
+    what += ", through ";
+    for (std::size_t k = 0; k < chain.size(); ++k) what += (k ? " -> " : "") + named(chain[k]);
+  }
+  out.clause = std::move(what);
+  return out;
 }
 
 const AvoidWork& last_avoid_work() { return g_last; }
@@ -1074,10 +1072,10 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
   }
   if (!ok) return report(false);
 
-  // What each choice reads: the node's subtree and each obstacle's, with what they reach, each in
-  // the frame it is measured in (SinkReach): below the camera's view group, nothing above the group
-  // places it, so a camera that follows the node (its transform reads the node framed on the group)
-  // is not in what an obstacle there reads. NodeReach::of checks the package's reads first.
+  // What each choice reads: the closure of the node's subtree and of each obstacle's (SinkReach):
+  // under the camera's view group its ancestors stop below the group, so a camera that follows the
+  // node (its transform reads the node framed on the group) is not in what an obstacle there reads.
+  // NodeReach::of checks the package's reads first.
   {
     if (!eval::NodeReach::of(pkg, d)) return report(false);
     const SinkReach sinks(pkg);
@@ -1086,27 +1084,27 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       for (std::size_t k = 0; k < chain.size(); ++k) s += (k ? " -> " : "") + named(pkg, chain[k]);
       return s;
     };
-    // A sink that reads the camera (the view group, or a node that holds it, other than inherited
-    // Visible and Opacity) is refused by name: its box or footprint would follow the camera.
+    // A sink whose closure leaves the group (under it) or reads the camera (outside it) is refused
+    // by name: its box or footprint could follow the camera.
     const auto stroke_fact = [&](const SinkReach::CameraRead& c, std::uint32_t node) {
-      return c.stroke_scale && sinks.frame_of(node) != eval::kWorldFrame
+      return c.stroke_scale && sinks.under(node)
                  ? std::string(" The camera's zoom already reaches every stroke below the group through the inherited "
                                "stroke_scale.")
                  : std::string();
     };
     for (const Avoider& a : avoiders) {
       if (!sinks.has_camera()) break;
-      if (const auto c = sinks.camera_read(sinks.reach(sinks.subtree(a.node)))) {
+      if (const auto c = sinks.camera_read(sinks.closure(sinks.subtree(a.node)))) {
         at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), a.node,
-           named(pkg, a.node) + ": its box reads " + c->clause + ", so its choice would follow the camera." +
+           named(pkg, a.node) + ": its box reads " + c->clause + ", so its choice could follow the camera." +
                stroke_fact(*c, a.node) + " Drop its avoid");
         ok = false;
       }
       for (const std::uint32_t o : a.obstacles)
-        if (const auto c = sinks.camera_read(sinks.reach(sinks.subtree(o)))) {
+        if (const auto c = sinks.camera_read(sinks.closure(sinks.subtree(o)))) {
           at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), a.node,
              named(pkg, a.node) + ": its obstacle " + named(pkg, o) + "'s footprint reads " + c->clause +
-                 ", so the choice would follow the camera." + stroke_fact(*c, o) + " Drop " + named(pkg, o) +
+                 ", so the choice could follow the camera." + stroke_fact(*c, o) + " Drop " + named(pkg, o) +
                  " from its obstacles");
           ok = false;
         }
@@ -1118,9 +1116,9 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       std::vector<std::uint32_t> from = subtree(children, a.node);
       for (const std::uint32_t o : a.obstacles)
         for (const std::uint32_t m : subtree(children, o)) from.push_back(m);
-      const SinkReach::Reached reached = sinks.reach(from);
+      const SinkReach::Closure reached = sinks.dependencies(from);
       std::vector<std::uint32_t> later;
-      for (const auto& [b, visit] : reached.value)
+      for (const auto& [b, visit] : reached.nodes)
         if (rank[b] > rank[a.node]) later.push_back(b);
       std::sort(later.begin(), later.end());
       for (const std::uint32_t b : later) {
@@ -1131,7 +1129,7 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
         ok = false;
       }
       for (const std::uint32_t o : a.obstacles) {
-        const SinkReach::Reached from_o = sinks.reach(subtree(children, o));
+        const SinkReach::Closure from_o = sinks.dependencies(subtree(children, o));
         if (const std::vector<std::uint32_t> c = from_o.chain(a.node); !c.empty()) {
           at(d, pkg, ir::code("BAKE_INPUT_UNAVAILABLE"), a.node,
              named(pkg, a.node) + ": its obstacle " + named(pkg, o) +

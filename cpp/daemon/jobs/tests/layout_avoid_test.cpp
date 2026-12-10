@@ -1838,9 +1838,10 @@ TEST(ViewGroupLayout, ACameraThatFollowsTheLabelBakesTheSameRows) {
   EXPECT_EQ(rows_of(*x1), rows_of(*x0));
 }
 
-// A layout sink whose inputs read a property of the view group or of a node that holds it, other
-// than inherited Visible and Opacity, is refused by name (LAYOUT_UNSUPPORTED): a measured item, an
-// avoider, a named obstacle, on either side of the group. Each remedy, as worded, builds.
+// A layout sink whose closure leaves the view group (under it) or reads the group or a node that
+// holds it (outside it), inherited Visible and Opacity apart, is refused by name
+// (LAYOUT_UNSUPPORTED; layout_avoid.h SinkReach): a measured item, an avoider, a named obstacle, on
+// either side of the group. Each remedy, as worded, builds.
 struct Camera {
   et::Package p;
   std::uint32_t g = 0;
@@ -1893,8 +1894,8 @@ TEST(ViewGroupLayout, AnObstacleWhoseStrokeReadsTheCameraIsRefused) {
   avoid(c.p, label, {{0, 0}, {0, 2}}, {o, other});
   const std::string m = refusal(c.p);
   EXPECT_EQ(m, "Path[label] (node 4, scene.py:14): its obstacle Path[o] (node 2, scene.py:12)'s footprint reads the "
-               "stroke_scale of Group[view] (node 1, scene.py:11), a property of the camera's view group, through "
-               "Path[o] (node 2, scene.py:12) -> Group[view] (node 1, scene.py:11), so the choice would follow the "
+               "stroke_scale of Group[view] (node 1, scene.py:11), the camera's view group, through "
+               "Path[o] (node 2, scene.py:12) -> Group[view] (node 1, scene.py:11), so the choice could follow the "
                "camera. The camera's zoom already reaches every stroke below the group through the inherited "
                "stroke_scale. Drop Path[o] (node 2, scene.py:12) from its obstacles");
   c.p.pkg->composition->nodes[label]->avoid->obstacles = {other};  // the remedy as worded
@@ -1908,9 +1909,9 @@ TEST(ViewGroupLayout, AnItemWhoseStrokeReadsTheCameraIsRefused) {
   c.keyed(square(c.p, 0.3, {0, 0}, row), "plain");
   const std::string m = refusal(c.p);
   EXPECT_EQ(m, "Path[item] (node 3, scene.py:13), an in-flow item of Flex[row] (node 2, scene.py:12): its measured "
-               "box reads the stroke_scale of Group[view] (node 1, scene.py:11), a property of the camera's view "
+               "box reads the stroke_scale of Group[view] (node 1, scene.py:11), the camera's view "
                "group, through Path[item] (node 3, scene.py:13) -> Group[view] (node 1, scene.py:11), so its baked box "
-               "would follow the camera. The camera's zoom already reaches every stroke below the group through the "
+               "could follow the camera. The camera's zoom already reaches every stroke below the group through the "
                "inherited stroke_scale. Take the item out of the flow (LayoutItem.in_flow false, set by no layout "
                "pose)");
   auto out = std::make_unique<S::LayoutItemT>();
@@ -1925,9 +1926,9 @@ TEST(ViewGroupLayout, AnAvoiderWhoseBoxReadsTheCamerasScaleIsRefused) {
   const std::uint32_t label = c.scale_follows(c.g, "label");
   avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
   const std::string m = refusal(c.p);
-  EXPECT_EQ(m, "Path[label] (node 3, scene.py:13): its box reads the scale of Group[view] (node 1, scene.py:11), a "
-               "property of the camera's view group, through Path[label] (node 3, scene.py:13) -> Group[view] (node 1, "
-               "scene.py:11), so its choice would follow the camera. Drop its avoid");
+  EXPECT_EQ(m, "Path[label] (node 3, scene.py:13): its box reads the scale of Group[view] (node 1, scene.py:11), the "
+               "camera's view group, through Path[label] (node 3, scene.py:13) -> Group[view] (node 1, "
+               "scene.py:11), so its choice could follow the camera. Drop its avoid");
   c.p.pkg->composition->nodes[label]->avoid.reset();
   builds(c.p);
 }
@@ -1942,7 +1943,7 @@ TEST(ViewGroupLayout, ASinkOutsideTheGroupThatReadsTheCameraIsRefused) {
     c.keyed(square(c.p, 0.3, {0, 0}, row), "plain");
     const std::string m = refusal(c.p);
     EXPECT_TRUE(has(m, "Path[item] (node 3, scene.py:13), an in-flow item of Flex[row] (node 2, scene.py:12): its "
-                       "measured box reads the scale of Group[view] (node 1, scene.py:11), a property of the camera's "
+                       "measured box reads the scale of Group[view] (node 1, scene.py:11), the camera's "
                        "view group"))
         << m;
     EXPECT_TRUE(has(m, ". Take the item out of the flow")) << m;
@@ -2006,9 +2007,9 @@ TEST(ViewGroupLayout, AHolderCountsOnlyWhenAReadReachesIt) {
     et::Package p;
     scene(p, true);
     const std::string m = refusal(p);
-    EXPECT_EQ(m, "Path[label] (node 4, scene.py:14): its box reads the scale of Group[holder] (node 1, scene.py:11), a "
-                 "property of a node that holds the camera's view group Group[view] (node 2, scene.py:12), through "
-                 "Path[label] (node 4, scene.py:14) -> Group[holder] (node 1, scene.py:11), so its choice would follow "
+    EXPECT_EQ(m, "Path[label] (node 4, scene.py:14): its box reads the scale of Group[holder] (node 1, scene.py:11), "
+                 "which holds the camera's view group Group[view] (node 2, scene.py:12), through "
+                 "Path[label] (node 4, scene.py:14) -> Group[holder] (node 1, scene.py:11), so its choice could follow "
                  "the camera. Drop its avoid");
   }
   et::Package p;
@@ -2159,8 +2160,11 @@ TEST(ViewGroupLayout, AnObstacleThatReadsANodeBesideTheGroupIsRefused) {
   print(d);
   const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
   ASSERT_EQ(said.size(), 1u) << et::messages(d);
-  EXPECT_TRUE(has(said[0], "its obstacle Path[o] (node 4)'s footprint reads Path[x] (node 3)")) << said[0];
-  EXPECT_TRUE(has(said[0], "Drop Path[o] (node 4) from its obstacles")) << said[0];
+  EXPECT_EQ(said[0], "Path[label] (node 6, scene.py:16): its obstacle Path[o] (node 4, scene.py:14)'s footprint reads "
+                     "the transform of Path[x] (node 3, scene.py:13), which lies outside the camera's view group "
+                     "Group[view] (node 2, scene.py:12), through Path[o] (node 4, scene.py:14) -> Path[x] (node 3, "
+                     "scene.py:13), so the choice could follow the camera. Drop Path[o] (node 4, scene.py:14) from its "
+                     "obstacles");
   p.pkg->composition->nodes[label]->avoid->obstacles = {other};
   ir::Diagnostics ok;
   EXPECT_TRUE(layout_only(p, ok)) << et::messages(ok);

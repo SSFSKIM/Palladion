@@ -71,24 +71,30 @@ struct AvoidWork {
   std::int64_t place_ns = 0;    // place() calls in total
 };
 
-/// What a layout sink's inputs read, followed in the frame the sink is measured in (C3 AD4), for
-/// the stage's dependency checks: the refusal of a sink that reads the camera, and avoidance's
-/// order and trial checks. A sink is a measured item, an avoider's box or a named obstacle's
-/// footprint, each over its node's subtree.
+/// A layout sink's closure (C3 AD4), for the stage's dependency checks: the refusal of a sink that
+/// reads the camera, and avoidance's order and trial checks. A sink is a measured item (its subtree,
+/// or a nested container alone: its children keep their own flow states), an avoider's subtree or
+/// a named obstacle's subtree. Its closure holds those nodes and, for every node in it:
+/// - its ancestors: up to, not including, the view group (Composition.view_group) for a node
+///   strictly under the group; up to the root for any other;
+/// - the target of every read leaf in every expression of the node (its properties' base values and
+///   clips, its geometry, its layout tables' Values and what a layout pose sets on it): the node
+///   read, a box read's whole subtree, and the group itself where a World or box read composes
+///   through it (framed above it); a Morph's endpoints.
+/// A package with no reads has nothing to follow. A read or an expression this cannot resolve
+/// counts as leaving the group.
 ///
-/// From a node of a sink: its own values (every read in its properties, its tracks' clips and its
-/// geometry), and the placement of each ancestor strictly below its frame (the view group for a
-/// node below it, else the world: every ancestor); the ancestors from that frame up bring only
-/// their Visible and Opacity reads (inherited by the sink). Each node a read targets brings its own
-/// values and the ancestors strictly below the read's frame (eval::read_targets, a box read's
-/// subtree with each node's point frame), transitively; a node reached only as its own frame
-/// brings what makes its points, not its placing values (NodeReach::reached's rule). Per node, as
-/// the evaluator's mask is: reaching a node reaches all of its values. A read this cannot follow (a
-/// malformed expression or read) is taken as reaching the camera.
+/// Refused (LAYOUT_UNSUPPORTED, naming the sink and what it reaches): a sink strictly under the
+/// group whose closure reaches a node not strictly under it (the group, a node that holds it, or one
+/// beside it); a sink outside the group whose closure holds a read whose target is the group or a
+/// node that holds it. The inherited Visible and Opacity of the group and its ancestors are not in
+/// the closure: the stage asks them separately, up to the root.
 ///
-/// The camera is the view group (Composition.view_group) and every node that holds it. The group
-/// counts as reached by any edge; a node that holds it only through a read (never by being an
-/// ancestor of a sink's node, whose own placement it is).
+/// Soundness, a claim to break: for a sink under the group, every value it is computed from then
+/// belongs to nodes strictly under the group, none of whose expressions reads anything at or above
+/// it; so no value of the camera reaches the sink, whatever the camera. Over-refused by name, as the
+/// cut accepts: a box read of the root (the SDK's read of the frame rewritten to a read of the
+/// group), and a World read of the root.
 class SinkReach {
  public:
   explicit SinkReach(const schema::ScenePackage& pkg);
@@ -96,68 +102,61 @@ class SinkReach {
   static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
   struct Visit {
     std::uint32_t by = kNone;    // the node it was first reached from; kNone for a start
-    std::uint32_t read = kNone;  // the read that first reached it, or kNone (a parent edge, a start)
-    std::uint32_t frame = eval::kWorldFrame;  // the highest frame it was reached under
-    bool by_up = false;  // `by` is an ancestor taken for its inherited values (Reached::up)
-    std::uint32_t read_by = kNone;  // the first read edge into it: from, and the read
-    std::uint32_t read_at = kNone;
-    bool read_by_up = false;
+    std::uint32_t read = kNone;  // the read that first reached it; kNone for an ancestor or a start
   };
-  struct Reached {
-    std::unordered_map<std::uint32_t, Visit> value;  // the nodes reached, with how
-    std::unordered_map<std::uint32_t, std::uint32_t> up;  // an ancestor reached for its inherited values: from
-    bool opaque = false;  // some read could not be followed
+  struct Closure {
+    std::unordered_map<std::uint32_t, Visit> nodes;
+    std::vector<std::uint32_t> order;  // as first reached
+    std::uint32_t unresolved = kNone;  // a node with a read or expression this cannot resolve
+    bool under = false;                // the sink lies strictly under the view group
     /// From a start to `x`, `x` last, as first reached; empty when it was not.
     std::vector<std::uint32_t> chain(std::uint32_t x) const;
   };
-  /// What the nodes of `nodes` reach (each in its frame: frame_of), and the reads in the
-  /// expressions whose outputs are `outputs` (a layout length's).
-  Reached reach(std::span<const std::uint32_t> nodes, std::span<const std::uint32_t> outputs = {}) const;
-  /// The view group for a node strictly below it; the world for any other.
-  std::uint32_t frame_of(std::uint32_t node) const;
+  /// The closure of a sink made of `nodes` (strictly under the group, or none of them).
+  Closure closure(std::span<const std::uint32_t> nodes) const;
+  /// The closure, and for a sink under the group what the inherited Visible and Opacity of the
+  /// group and its ancestors read: everything a choice depends on (avoidance's order and trial).
+  Closure dependencies(std::span<const std::uint32_t> nodes) const;
+
+  /// The nodes the stage measures for item `node`: itself for a container, its subtree otherwise.
+  std::vector<std::uint32_t> measured(std::uint32_t node, bool container) const;
   /// `node` and its descendants.
   std::vector<std::uint32_t> subtree(std::uint32_t node) const;
-  /// The expression outputs of item `node`'s layout lengths (basis, width, height), its own and
-  /// what a layout pose sets on it.
-  std::vector<std::uint32_t> item_lengths(std::uint32_t node) const;
-  /// "Path[probe] (node 2, scene.py:12)".
-  std::string named(std::uint32_t node) const;
+  /// Whether `node` lies strictly under the view group.
+  bool under(std::uint32_t node) const { return node < under_.size() && under_[node]; }
   /// Whether `node` is the view group or one of its ancestors.
   bool holds_camera(std::uint32_t node) const { return node < holds_.size() && holds_[node]; }
   /// Whether a view group exists (only then is there a camera to read).
-  bool has_camera() const { return view_ != eval::kWorldFrame; }
+  bool has_camera() const { return view_ != kNone; }
+  /// "Path[probe] (node 2, scene.py:12)".
+  std::string named(std::uint32_t node) const;
 
-  /// The first read of the camera in `r`: its clause ("the scale of Group[view] (node 1), a property
-  /// of the camera's view group, through A -> B"), the node read, and whether the property is its
-  /// StrokeScale; nothing when `r` reads none.
+  /// Why `c` refuses its sink: the clause naming what it reaches ("the stroke_scale of Group[view]
+  /// (node 1), the camera's view group, through A -> B"), and whether that is the group's
+  /// StrokeScale; nothing when the sink is free of the camera.
   struct CameraRead {
     std::string clause;
-    std::uint32_t node = kNone;
     bool stroke_scale = false;
   };
-  std::optional<CameraRead> camera_read(const Reached& r) const;
+  std::optional<CameraRead> camera_read(const Closure& c) const;
 
  private:
-  struct Edge {
-    eval::ReadTarget at;
-    std::uint32_t read = kNone;  // kNone: a read this cannot follow
-  };
-  // The reads under expression outputs `roots`, each node of the graph walked once per `mark`.
-  void edges_of(std::span<const std::uint32_t> roots, std::vector<std::uint32_t>& stamp, std::uint32_t mark,
-                std::vector<Edge>& out) const;
-  bool higher(std::uint32_t a, std::uint32_t b) const;  // frame a brings more ancestors than b
+  void targets(std::uint32_t read, std::vector<std::uint32_t>& out, bool& unresolved) const;
+  // The reads under expression outputs `roots` (unresolved: an output out of the graph).
+  void reads_of(std::span<const std::uint32_t> roots, std::vector<std::uint32_t>& stamp, std::uint32_t mark,
+                std::vector<std::uint32_t>& out, bool& unresolved) const;
 
   const schema::ScenePackage& pkg_;
   std::vector<std::int32_t> parent_;
-  std::vector<std::uint32_t> depth_;
   std::vector<std::vector<std::uint32_t>> children_;
-  std::vector<std::uint32_t> placed_;   // eval::point_frames
-  std::vector<std::vector<Edge>> own_;      // per node: the reads of its non-placing values and geometry
-  std::vector<std::vector<Edge>> place_;    // per node: the reads of its placing values (eval::places)
-  std::vector<std::vector<Edge>> inherit_;  // per node: the reads of its Visible and Opacity
-  std::uint32_t view_ = eval::kWorldFrame;
-  std::vector<char> holds_;  // per node: the view group or one of its ancestors
-  eval::Graph graph_;  // Composition.expr (its reads are what is followed; no table is evaluated)
+  std::vector<std::vector<std::uint32_t>> reads_;     // per node: the reads of its expressions
+  std::vector<std::vector<std::uint32_t>> inherit_;   // per node: those of its Visible and Opacity
+  std::vector<std::vector<std::uint32_t>> morphs_;    // per node: a Morph's endpoints
+  std::vector<char> unresolved_;
+  std::vector<char> under_, holds_;
+  std::vector<std::uint32_t> placed_;  // eval::point_frames
+  std::uint32_t view_ = kNone;
+  eval::Graph graph_;
 };
 
 /// The pass. `avoids`: whether any node states `avoid` (make_index's scan); where none does, the
