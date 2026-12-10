@@ -25,8 +25,10 @@
 //    cpp/render/tier1/tests/tile_pixel_rate.py checks both: each export a per-sample fragment calls
 //    is a leaf in the emitted MSL, and, where the Metal toolchain is installed, the fragment's AIR
 //    calls no function of the module. A new callee on the fragment path is [ForceInline].
-//  * The tile stage's exports are [noinline] (tileSize aside, which the fragment stage calls): the
-//    kernel runs once per pixel, so nothing is lost.
+//  * The tile stage's exports are left to the Metal compiler to inline. They were [noinline], which
+//    slangc 2026.17 ignored and 2026.23 honours: a real call per composited fragment and per sample,
+//    passing the stack by thread pointer, cost the tile pass about 11 ms at 8 steps on W-3d (K6.d's E2,
+//    K6.f's reading of the two compilers' MSL).
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
@@ -83,14 +85,11 @@ uint2 tileOpaque(float3 world, float3 nrm, uint draw, bool front) {
 // ---- tile stage -------------------------------------------------------------------------------
 
 // The step's sizes (width, height, node capacity, store capacity) and its band (first row, lights,
-// end row). tileSize is called by the fragment stage too (an overflow's node capacity), so it is not
-// [noinline].
+// end row). tileSize is called by the fragment stage too (an overflow's node capacity).
 uint4 tileSize() { return gScene.step.size; }
-[noinline]
 uint4 tileBand() { return gScene.step.band; }
 
 // Composites one fragment under the sample's stack; the stack is (O, W) in `ow`, (S, T) in `st`.
-[noinline]
 void tileUnder(uint id, uint rg, uint ba, inout float4 ow, inout float4 st, inout uint front) {
     Acc a;
     a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
@@ -101,7 +100,6 @@ void tileUnder(uint id, uint rg, uint ba, inout float4 ow, inout float4 st, inou
 }
 
 // Ends the sample's stack with the header's opaque surface, or the background; the sample's words.
-[noinline]
 uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uint front) {
     Acc a;
     a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
@@ -114,10 +112,8 @@ uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uin
 }
 
 // The entity-table slot of a key (tier1_scene.slang).
-[noinline]
 uint tileEntitySlot(uint key) { return entitySlot(key); }
 
-[noinline]
 float4 tileCombine(uint4 w0, uint4 w1, uint4 w2, uint4 w3, out float3 s, out uint differ) {
     float4 ow;
     bool d;
