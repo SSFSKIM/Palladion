@@ -2,10 +2,11 @@
 the same frames on Vulkan (the L4).
 
 `replay` leaves, per scene of examples/SUPPORTED, four frames rendered with no cache by the frame
-job, as DIR/<scene>/xbackend/<frame>.png with frames.json saying whether each ran the 3D pass.
-Each pair is compared by K4's pld-compare under FD15's profile for it: `within-1` (every pixel
-within one code) for a 2D-only frame, `xbackend-3d` for a frame with Tier-1 content. A frame on
-one host only, or whose 3D flags differ, fails.
+job, as DIR/<scene>/xbackend/<frame>.png with frames.json saying whether each ran the 3D pass,
+and for a frame that did, its entity buffer as <frame>.entity. Each pair is compared by K4's
+pld-compare under FD15's profile for it: `within-1` (every pixel within one code) for a 2D-only
+frame, `xbackend-3d` (which includes the entity measure) for a frame with Tier-1 content. A frame
+on one host only, whose 3D flags differ, or with Tier-1 content and no entity buffer, fails.
 
     python3 examples/tools/examples_xbackend.py MAC_DIR L4_DIR --out DIR   # exit 0 when every pair passes
 """
@@ -54,9 +55,17 @@ def main() -> int:
                 continue
             profile = "xbackend-3d" if f["tier1"] else "within-1"
             report = out / f"{scene}-{f['frame']:06d}.json"
-            p = subprocess.run([str(COMPARE), "image", str(mac / scene / "xbackend" / f["file"]),
-                                str(l4 / scene / "xbackend" / g["file"]), "--profile", profile, "--json", str(report)],
-                               capture_output=True, text=True)
+            cmd = [str(COMPARE), "image", str(mac / scene / "xbackend" / f["file"]),
+                   str(l4 / scene / "xbackend" / g["file"]), "--profile", profile, "--json", str(report)]
+            if f["tier1"]:
+                if not (f.get("entity") and g.get("entity")):
+                    results.append({"scene": scene, "frame": f["frame"], "profile": profile, "pass": False,
+                                    "why": "a frame with Tier-1 content left no entity buffer on one host"})
+                    ok = False
+                    continue
+                cmd += ["--entity", str(mac / scene / "xbackend" / f["entity"]),
+                        str(l4 / scene / "xbackend" / g["entity"])]
+            p = subprocess.run(cmd, capture_output=True, text=True)
             passed = p.returncode == 0
             ok = ok and passed
             results.append({"scene": scene, "frame": f["frame"], "profile": profile, "pass": passed,
