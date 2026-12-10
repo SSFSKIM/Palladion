@@ -149,8 +149,15 @@ def test_a_header_read_from_outside_the_four_places_is_named_with_its_object(tmp
     r = subprocess.run([sys.executable, str(REPO / "tools/lib/check_build_deps.py"), str(build)],
                        capture_output=True, text=True, cwd=src)
     assert r.returncode == 1 and f"CMakeFiles/t.dir/main.cpp.o: {header}" in r.stderr, r.stderr
-    monkeypatch.setattr(check_build_deps, "OUTSIDE", {header: "a test's"})  # listed by path: accepted
+    obj = "CMakeFiles/t.dir/main.cpp.o"
+    monkeypatch.setattr(check_build_deps, "OUTSIDE", {header: ((obj,), "a test's")})  # listed for it: accepted
     assert check_build_deps.foreign(src, build) == []
+    # another object reading the listed file does not inherit the exception
+    (src / "other.cpp").write_text("#include <pld_shadow.h>\nint other() { return kShadow; }\n")
+    (src / "CMakeLists.txt").write_text(SHADOW_PROJECT.format(shadow=shadow).replace("main.cpp)", "main.cpp other.cpp)"))
+    r = subprocess.run(["cmake", "--build", build], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert check_build_deps.foreign(src, build) == [("CMakeFiles/t.dir/other.cpp.o", header)]
     if sys.platform == "darwin":  # the SDK is named outright, so Apple clang adds no -I/usr/local/include
         cache = (build / "CMakeCache.txt").read_text()
         assert "CMAKE_OSX_SYSROOT:PATH=/" in cache, cache

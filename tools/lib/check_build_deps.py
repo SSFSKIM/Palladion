@@ -16,7 +16,7 @@ Cargo target directory). A build may read:
 - the platform SDK: macOS's SDK; on Linux, the files of the C library's and the kernel's
   header packages (PLATFORM_PACKAGES), never /usr/include as a whole, which holds
   whatever a machine installed there;
-- a file listed in OUTSIDE, by path, with why.
+- a file listed in OUTSIDE, by path, for the objects named there, with why.
 Anything else (a header from /usr/local, Homebrew or another system prefix) is named with
 the object that read it: a header the install provides read from elsewhere compiles
 against one version and links against the lock's.
@@ -44,11 +44,16 @@ ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_PACKAGES = re.compile(r"(libc6-dev|linux-libc-dev|libstdc\+\+-[0-9]+-dev|libgcc-[0-9]+-dev"
                                r"|libclang-common-[0-9]+-dev|libclang-rt-[0-9]+-dev)")
 
-# Files outside every place above that a build legitimately reads, by path, with why.
-OUTSIDE = {
-    "/usr/include/zlib.h": "Linux: zlib from the system (zlib1g-dev); the lock carries none, and "
-                           "perf/tools/pdl's PNG writer links the system's libz",
-    "/usr/include/zconf.h": "Linux: zlib.h's configuration header, as zlib.h",
+# Files outside every place above that named objects legitimately read, by path: the
+# objects (relative to the build directory) and why. Any other object reading one fails.
+_ZLIB_READERS = ("perf/tools/pdl/CMakeFiles/pld-tier0-gpu.dir/tools/pld_tier0_gpu.cpp.o",
+                 "tests/reference/CMakeFiles/pld_reference.dir/src/image.cpp.o",
+                 "tests/reference/CMakeFiles/pld_reference_test.dir/tests/compare_test.cpp.o")
+_ZLIB_WHY = ("Linux: zlib from the system (zlib1g-dev), whose libz these PNG writers and readers link; "
+             "the lock carries no zlib (on macOS it is the SDK's)")
+OUTSIDE: dict[str, tuple[tuple[str, ...], str]] = {
+    "/usr/include/zlib.h": (_ZLIB_READERS, _ZLIB_WHY),
+    "/usr/include/zconf.h": (_ZLIB_READERS, "zlib.h's configuration header: " + _ZLIB_WHY),
 }
 
 
@@ -186,7 +191,7 @@ def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
     root, build = root.resolve(), build.resolve()
     platform_dirs, platform_files = platform_places(build)
     ok = allowed_roots() + platform_dirs
-    outside = {os.path.realpath(p) for p in OUTSIDE}
+    outside = {os.path.realpath(p): set(objects) for p, (objects, _) in OUTSIDE.items()}
     tree = Tree(root)
     crate_dirs = sorted({p.parent for p in root.rglob("Cargo.toml") if build not in p.parents
                          and "target" not in p.parts and "vendor" not in p.relative_to(root).parts})
@@ -195,7 +200,7 @@ def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
         for p in paths:
             q = os.path.realpath(p)  # through any link, to the file itself
             if tree.where(os.path.dirname(q)) == "in" or any(q.startswith(a) for a in ok) \
-                    or q in platform_files or q in outside:
+                    or q in platform_files or target in outside.get(q, ()):
                 continue
             bad.append((target, q))
     return bad
@@ -289,7 +294,7 @@ def main(argv: list[str]) -> int:
         print("A file in another checkout: remove the build directory and build again. A header from a system "
               "prefix (/usr/local, Homebrew): the compile read it ahead of, or instead of, the install's; the "
               "include search order is wrong (cmake/toolchain.cmake). A file a build must read from there: list "
-              "it in tools/lib/check_build_deps.py OUTSIDE, with why.", file=sys.stderr)
+              "it in tools/lib/check_build_deps.py OUTSIDE with the objects that read it, and why.", file=sys.stderr)
         return 1
     if rc:
         return rc
