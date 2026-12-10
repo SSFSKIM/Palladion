@@ -12,11 +12,14 @@
 #include <map>
 #include <string>
 
+#include "../../curve/tests/json_lite.h"
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/eval/morph_bake.h"
+#include "palladion/ir/hash.h"
+#include "palladion/ir/self_check.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
 
@@ -326,11 +329,12 @@ TEST(Morph, AReadOfAMorphsStyleSeesTheMorphedValue) {
   }
 }
 
-// What the morph node itself sets or animates on those five is not its style. Here its own
-// fill opacity reads a node after it, so that step runs late, and its own stroke width is
-// animated: both come out morphed. A capture of the animated one, taken halfway through the
-// morph, holds the morphed value of that instant.
-TEST(Morph, TheMorphsStyleStandsOverWhatTheNodeSetsOrAnimates) {
+// What the morph node itself sets as the base of those five is not its style. Here its own
+// fill opacity reads a node after it, so that step runs late, and comes out morphed. A capture
+// of its stroke width, taken halfway through the morph, holds the morphed value of that
+// instant. (A clip of its own on one of them applies over the style from the morph's end on,
+// and is refused before it: MorphPaint below.)
+TEST(Morph, TheMorphsStyleStandsOverWhatTheNodeSets) {
   Package s;
   const auto iv = s.frames(20), held = s.frames(5);
   s.t().root = s.seq({s.frames(5), s.par({iv, s.seq({s.frames(10), held, s.frames(5)})}), s.frames(5)});
@@ -342,7 +346,6 @@ TEST(Morph, TheMorphsStyleStandsOverWhatTheNodeSetsOrAnimates) {
   const auto later = tracker(s);
   s.base(later, P::Value, constant({0.9, 0}));
   s.base(m, P::FillOpacity, expr({read(s, later, C::Property, 0, P::Value).id}));
-  s.tween(m, P::StrokeWidth, iv, constant({3}), constant({4}));
   // A ProgressClip over frames 15 to 20 whose value is the width captured at its start.
   const auto capture = tracker(s);
   progress(s, capture, P::Value, held, {captured(s, m, C::Property, 0, P::StrokeWidth), s.b.constant(0)});
@@ -887,22 +890,342 @@ TEST(Morph, TheWireCarriesNoMorphBakes) {
   EXPECT_NE(messages(d).find("only the build writes"), std::string::npos) << messages(d);
 }
 
-TEST(Morph, AnEndpointThatIsAMorphIsRefused) {
-  for (const bool as_source : {true, false}) {
-    SquareToRing f;
-    const auto other = f.s.path(0, data_of(kTriangle));
-    as_source ? morph(f.s, 0, f.m, other, f.iv) : morph(f.s, 0, other, f.m, f.iv);
-    const ir::Diagnostics d = refused(f.s);
-    EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << as_source << messages(d);
-    EXPECT_NE(messages(d).find(as_source ? "source" : "target"), std::string::npos) << messages(d);
-  }
-  // A morph of itself is one too.
+// ---------------------------------------------------------------- chains (C3 AD15)
+
+/// A square that morphs into a ring over `first` and then, as the morph held at its end, into
+/// a triangle over `second`: the morph `m` names the first one as its source, or as its target
+/// with the triangle its source.
+struct Chain {
   Package s;
-  s.t().root = s.frames(10);
-  const auto a = s.path(0, data_of(kSquare));
-  const auto m = morph(s, 0, a, a, 0);
-  s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = m;
-  EXPECT_TRUE(refused(s).contains("MORPH_ENDPOINT"));
+  std::uint32_t a = 0, z = 0, tri = 0, one = 0, two = 0, first = 0, second = 0;
+  Chain(bool as_source = true, double end = 1) {
+    first = s.frames(10);
+    second = s.frames(10);
+    s.t().root = s.seq({s.frames(2), first, second, s.frames(2)});
+    a = s.path(0, data_of(kSquare));
+    z = s.path(0, data_of(kRing));
+    tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    style(s, tri, {0, 0, 1}, 0.25, {1, 0, 1}, 0.75, 0.08);
+    one = morph(s, 0, a, z, first);
+    s.tween(one, P::MorphProgress, first, constant({0}), constant({end}));
+    two = as_source ? morph(s, 0, one, tri, second) : morph(s, 0, tri, one, second);
+    s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+  }
+};
+
+std::vector<double> lerp(const std::vector<double>& a, const std::vector<double>& b, double p) {
+  std::vector<double> out(a.size());
+  for (std::size_t i = 0; i < a.size(); ++i) out[i] = (1 - p) * a[i] + p * b[i];
+  return out;
+}
+
+// An earlier morph held at its end is an endpoint: taken as it draws there, its points at its
+// last progress as Manim's object holds them (a curve per aligned cubic, the padding its first
+// alignment gave it included) and its paint at that progress; as source or as target, its
+// rate ending at 1, between, or at 0 (where it is its source as aligned, not its source).
+TEST(Morph, AnEndpointMorphHeldAtItsEndIsTakenAsItDraws) {
+  for (const bool as_source : {true, false})
+    for (const double end : {1.0, 0.5, 0.0}) {
+      SCOPED_TRACE(std::string(as_source ? "source" : "target") + " ending at " + std::to_string(end));
+      Chain f(as_source, end);
+      auto built = build(f.s);
+      ASSERT_TRUE(built);
+      const auto one = bake_of(*built, f.one), two = bake_of(*built, f.two);
+      ASSERT_TRUE(one && two);
+      const curve::Aligned first{one->verbs, one->source, one->target};
+      const std::vector<double> held =
+          curve::aligned_manim_points({one->verbs, curve::morph_points(first, end)});
+      EXPECT_EQ(held.size(), 8 * std::size_t(std::count(one->verbs.begin(), one->verbs.end(),
+                                                          std::uint8_t(curve::Verb::Cubic))));
+      const std::vector<double> tri = curve::manim_points(moved(kTriangle, 1, 1, 0.5, 0));
+      const curve::Aligned want = as_source ? curve::align(held, tri, curve::MorphRule::Manim)
+                                            : curve::align(tri, held, curve::MorphRule::Manim);
+      EXPECT_EQ(two->verbs, want.verbs);
+      EXPECT_EQ(two->source, want.source);
+      EXPECT_EQ(two->target, want.target);
+      const std::vector<double> paint = lerp(one->source_style, one->target_style, end);
+      EXPECT_EQ(as_source ? two->source_style : two->target_style, paint);
+      // The second morph waits for the first: one level each, in that order.
+      ir::Diagnostics d;
+      const auto levels = plan_morphs(*built->container->package(), d);
+      ASSERT_TRUE(levels) << messages(d);
+      EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{f.one}, {f.two}}));
+    }
+}
+
+// Held means ended by the start of the morph that names it: one still playing there, or not
+// started yet, is refused, as source or as target, naming it and its frames.
+TEST(Morph, AnEndpointMorphNotEndedByTheStartIsRefused) {
+  for (const bool as_source : {true, false})
+    for (const char* when : {"overlapping", "later", "the same interval"}) {
+      SCOPED_TRACE(std::string(as_source ? "source " : "target ") + when);
+      Package s;
+      const std::string w = when;
+      const auto iv1 = s.frames(10), iv2 = w == "the same interval" ? iv1 : s.frames(10);
+      if (w == "overlapping")  // the second starts 5 frames into the first
+        s.t().root = s.seq({s.par({iv1, s.seq({s.frames(5), iv2})}), s.frames(2)});
+      else
+        s.t().root = s.seq({iv1, w == "later" ? iv2 : s.frames(1), s.frames(2)});
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+      const auto first_iv = w == "later" ? iv2 : iv1;  // later: the first plays after the second
+      const auto second_iv = w == "later" ? iv1 : iv2;
+      const auto one = morph(s, 0, a, z, first_iv);
+      const auto two = as_source ? morph(s, 0, one, tri, second_iv) : morph(s, 0, tri, one, second_iv);
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << messages(d);
+      EXPECT_NE(messages(d).find("node " + std::to_string(two) + "): its morph's " + (as_source ? "source" : "target") +
+                                 " Morph (node " + std::to_string(one) + ") is a Morph that has not ended"),
+                std::string::npos)
+          << messages(d);
+    }
+  // The daemon's validation decides it on a built package, which carries the solved intervals:
+  // a chain that was held, with the first interval moved to end after the second starts.
+  Chain f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  ir::Diagnostics ok;
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+    EXPECT_TRUE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), ok)) << messages(ok);
+  }
+  const std::uint32_t first = t->composition->nodes[f.one]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::uint32_t second = t->composition->nodes[f.two]->kind.AsPath2D()->source.AsMorph()->interval;
+  t->baked->solved[first] = S::SolvedInterval(t->baked->solved[first].start(), t->baked->solved[second].start() + 1);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << messages(d);
+}
+
+// A chain of three bakes in three levels, in node order; and editing the first target re-bakes
+// every later link: the middle one ends half way, so what the last starts from holds the first
+// target's shape. The package's bytes, which every key is of, change with them.
+TEST(Morph, AChainBakesLinkByLinkAndAnEditReachesEveryLaterLink) {
+  auto chain = [](const curve::PathD& first_target, std::vector<std::uint32_t>& ms) {
+    auto s = std::make_unique<Package>();
+    const auto iv1 = s->frames(10), iv2 = s->frames(10), iv3 = s->frames(10);
+    s->t().root = s->seq({iv1, iv2, iv3, s->frames(2)});
+    const auto a = s->path(0, data_of(kSquare)), z = s->path(0, data_of(first_target));
+    const auto tri = s->path(0, data_of(kTriangle)), ring = s->path(0, data_of(moved(kRing, 0.5, 0.5, 1, 0)));
+    ms.clear();
+    ms.push_back(morph(*s, 0, a, z, iv1));
+    ms.push_back(morph(*s, 0, ms[0], tri, iv2));
+    ms.push_back(morph(*s, 0, ms[1], ring, iv3));
+    const std::uint32_t ivs[3] = {iv1, iv2, iv3};
+    for (int k = 0; k < 3; ++k)
+      s->tween(ms[std::size_t(k)], P::MorphProgress, ivs[k], constant({0}), constant({k == 1 ? 0.5 : 1.0}));
+    return s;
+  };
+  std::vector<std::uint32_t> ms, ms2;
+  auto s1 = chain(kRing, ms);
+  auto s2 = chain(moved(kRing, 1.5, 1, 0.25, 0), ms2);
+  auto b1 = build(*s1), b2 = build(*s2);
+  ASSERT_TRUE(b1 && b2);
+  ir::Diagnostics d;
+  const auto levels = plan_morphs(*b1->container->package(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{ms[0]}, {ms[1]}, {ms[2]}}));
+  for (std::size_t k = 0; k < 3; ++k) {
+    SCOPED_TRACE(k);
+    const auto x = bake_of(*b1, ms[k]), y = bake_of(*b2, ms[k]);
+    ASSERT_TRUE(x && y);
+    EXPECT_FALSE(x->source == y->source && x->target == y->target);  // every link changed
+  }
+  EXPECT_NE(b1->file, b2->file);
+}
+
+// Under the held rule two morphs can name each other only at zero length: refused as a read
+// cycle, naming both, and neither is baked. A morph of itself likewise, at any length. And on a
+// built package that carries both bakes, by the daemon's validation.
+TEST(Morph, MorphsThatNameEachOtherAreRefused) {
+  {
+    Package s;
+    const auto zero1 = s.frames(0), zero2 = s.frames(0);
+    s.t().root = s.seq({s.frames(5), s.par({zero1, zero2}), s.frames(5)});
+    const auto a = s.path(0, data_of(kSquare));
+    const auto one = morph(s, 0, a, a, zero1), two = morph(s, 0, a, a, zero2);
+    s.pkg->composition->nodes[one]->kind.AsPath2D()->source.AsMorph()->source = two;
+    s.pkg->composition->nodes[two]->kind.AsPath2D()->source.AsMorph()->source = one;
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(one)), std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(two)), std::string::npos) << messages(d);
+  }
+  for (const std::int64_t length : {0, 10}) {
+    SCOPED_TRACE(length);
+    Package s;
+    const auto iv = s.frames(length);
+    s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+    const auto a = s.path(0, data_of(kSquare));
+    const auto m = morph(s, 0, a, a, iv);
+    s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = m;
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("is the morph itself"), std::string::npos) << messages(d);
+  }
+  // The daemon's validation, on a built package that carries both bakes: a held chain whose
+  // intervals are made zero length at one instant, the first then naming the second.
+  Chain f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  auto& nodes = t->composition->nodes;
+  const std::uint32_t first = nodes[f.one]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::uint32_t second = nodes[f.two]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::int64_t at = t->baked->solved[second].start();
+  t->baked->solved[first] = S::SolvedInterval(at, at);
+  t->baked->solved[second] = S::SolvedInterval(at, at);
+  nodes[f.one]->kind.AsPath2D()->source.AsMorph()->source = f.two;
+  ASSERT_EQ(t->baked->morphs.size(), 2u);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  EXPECT_FALSE(d.contains("MORPH_ENDPOINT")) << messages(d);  // both held, at zero length
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.one)), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.two)), std::string::npos) << messages(d);
+  // A morph of itself over a span of its own, on a built package: the cycle alone, not also an
+  // endpoint that has not ended by its own start.
+  {
+    std::unique_ptr<S::ScenePackageT> u(built->container->package()->UnPack());
+    u->composition->nodes[f.one]->kind.AsPath2D()->source.AsMorph()->target = f.one;
+    flatbuffers::FlatBufferBuilder self;
+    self.Finish(S::ScenePackage::Pack(self, u.get()));
+    ir::Diagnostics e;
+    EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(self.GetBufferPointer()), e));
+    EXPECT_TRUE(e.contains("EXPR_READ_CYCLE")) << messages(e);
+    EXPECT_FALSE(e.contains("MORPH_ENDPOINT")) << messages(e);
+    EXPECT_EQ(e.items().size(), 1u) << messages(e);
+  }
+}
+
+// A closed contour whose ends, part way, are apart by more than manim_points' 1e-4 (they are
+// equal within Manim's relative tolerance at coordinates of a hundred): the held morph keeps its
+// curve count, with no closing curve added.
+TEST(Morph, AHeldMorphsClosedContourGainsNoClosingCurve) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  // Polygons whose last point stops short of the first, closed within Manim's tolerance.
+  const curve::PathD from{{0, 1, 1, 1, 1}, {-100, -100, 100, -100, 100, 100, -100, 100, -100, -99.9995}};
+  const curve::PathD to{{0, 1, 1, 1, 1}, {-120, -120, 120, -120, 120, 120, -120, 120, -120, -119.9995}};
+  const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to));
+  const auto tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, 0, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({0.5}));
+  const auto two = morph(s, 0, one, tri, iv2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto first = bake_of(*built, one), second = bake_of(*built, two);
+  ASSERT_TRUE(first && second);
+  EXPECT_EQ(std::count(first->verbs.begin(), first->verbs.end(), std::uint8_t(curve::Verb::Close)), 1);
+  const curve::PathD drawn{first->verbs, curve::morph_points({first->verbs, first->source, first->target}, 0.5)};
+  const std::vector<double> held = curve::aligned_manim_points(drawn);
+  EXPECT_EQ(curve::manim_points(drawn).size(), held.size() + 8);  // what manim_points would add
+  EXPECT_EQ(second->source, curve::align(held, curve::manim_points(kTriangle), curve::MorphRule::Manim).source);
+}
+
+// A contour the morph closes (each end on its start within Manim's tolerance, which is relative)
+// can stop short of its start by more than that tolerance part way, where its points come near
+// the origin: the drawn path's spline then holds its closing edge as a line, and a trim of the
+// held morph that is not whole exposes it as a Line verb. It is raised to a cubic as
+// manim_points raises one, so the morph that names it aligns the trimmed shape as drawn.
+TEST(Morph, ATrimmedHeldMorphsLineIsRaisedToACubic) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  // Short of its start by 5e-4 at coordinates of a hundred; at 0.9 of the way to the square,
+  // whose corner is at 100/9, by 5e-5 at the origin.
+  const curve::PathD from{{0, 1, 1, 1, 1}, {-100, -100, 100, -100, 100, 100, -100, 100, -100, -99.9995}};
+  const double c = 100.0 / 9;
+  const curve::PathD to{{0, 1, 1, 1, 1}, {c, c, c + 5, c, c + 5, c + 5, c, c + 5, c, c}};
+  const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to)), tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, 0, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({0.9}));
+  s.base(one, P::TrimStart, constant({0.1}));  // to the end: the closing edge, not the whole contour
+  const auto two = morph(s, 0, one, tri, iv2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(10 * s.frame);  // as held at the second's start
+  const EvaluatedPath& drawn = geometry(scene, one);
+  ASSERT_NE(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Line)), drawn.verbs.end());
+  ASSERT_EQ(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Close)), drawn.verbs.end());
+  const auto second = bake_of(*built, two);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->source,
+            curve::align(curve::manim_points({drawn.verbs, drawn.points}), curve::manim_points(kTriangle),
+                         curve::MorphRule::Manim)
+                .source);
+}
+
+// Chains of Transforms of one object against the pinned Manim's (tests/parity/goldens/
+// v2_morph_chain.json, made by tests/parity/generators/v2_morph_chain.py, through Manim's Animation
+// API): each link's object at three progresses, points and style, every curve of Manim's
+// included (its count is the padding the links before gave it), within the 1e-12 of the other
+// morph goldens. The links play one after another over 20 frames each; a link Manim plays with
+// a rate whose value at 1 is r is a tween of progress to r, which is all a later link reads.
+TEST(MorphParity, AChainEqualsManimsChainOfTransforms) {
+  const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v2_morph_chain.json");
+  ASSERT_EQ(g["manim"].s, "0.20.1");
+  double worst = 0;
+  int samples = 0;
+  for (const auto& c : g["cases"].a) {
+    SCOPED_TRACE(c["name"].s);
+    Package s;
+    const auto& links = c["links"].a;
+    std::vector<std::uint32_t> ivs, seq = {s.frames(2)};
+    for (std::size_t k = 0; k < links.size(); ++k) {
+      ivs.push_back(s.frames(20));
+      seq.push_back(ivs.back());
+    }
+    seq.push_back(s.frames(2));
+    s.t().root = s.seq(seq);
+    std::vector<std::uint32_t> shapes;
+    for (std::size_t k = 0; k < c["shapes"].a.size(); ++k) {
+      shapes.push_back(s.path(0, data_of(curve::path_of_manim_points(c["shapes"][k].numbers()))));
+      const auto st = c["styles"][k].numbers();
+      style(s, shapes.back(), {st[0], st[1], st[2]}, st[3], {st[4], st[5], st[6]}, st[7], st[8]);
+    }
+    std::vector<std::uint32_t> ms;
+    for (std::size_t k = 0; k < links.size(); ++k) {
+      ms.push_back(morph(s, 0, k == 0 ? shapes[0] : ms.back(), shapes[k + 1], ivs[k], links[k]["path_arc"].n));
+      s.tween(ms.back(), P::MorphProgress, ivs[k], constant({0}), constant({links[k]["rate_end"].n}));
+    }
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const auto& x : c["samples"].a) {
+      const std::size_t k = std::size_t(x["link"].n);
+      SCOPED_TRACE("link " + std::to_string(k) + " at " + std::to_string(x["alpha"].n));
+      ASSERT_EQ(links[k]["rate_end"].n, 1.0);  // sampled on a linear progress
+      const EvaluatedScene scene = e->evaluate((2 + 20 * std::int64_t(k) + std::llround(x["alpha"].n * 20)) * s.frame);
+      const EvaluatedPath& path = geometry(scene, ms[k]);
+      const std::vector<double> got = curve::aligned_manim_points({path.verbs, path.points});
+      const auto want = x["points"].numbers();
+      ASSERT_EQ(got.size(), want.size());
+      double diff = max_diff(got, want);
+      const EvaluatedNode& n = scene.nodes[ms[k]];
+      const std::vector<double> paint = {n[P::FillColor][0],   n[P::FillColor][1],   n[P::FillColor][2],
+                                         n[P::FillOpacity][0], n[P::StrokeColor][0], n[P::StrokeColor][1],
+                                         n[P::StrokeColor][2], n[P::StrokeOpacity][0], n[P::StrokeWidth][0]};
+      diff = std::max(diff, max_diff(paint, x["style"].numbers()));
+      EXPECT_LE(diff, 1e-12);
+      if (std::isfinite(diff)) worst = std::max(worst, diff);
+      ++samples;
+    }
+  }
+  EXPECT_EQ(samples, 24);
+  std::printf("largest deviation from Manim's chain of Transforms: %.3g units\n", worst);
 }
 
 TEST(Morph, EndpointsAndTheIntervalAreChecked) {
@@ -1074,6 +1397,52 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
     EXPECT_EQ(built, !c.refused) << messages(d);
     EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), c.refused) << messages(d);
   }
+}
+
+// A held morph read as an endpoint (C3 AD15) is its points and style at its progress, so a
+// runtime input in that progress (its base value, a clip, or a node it reads) would be baked into
+// the morph that names it: refused. The same morph with no morph naming it is accepted, as a
+// morph's own progress may follow a slider.
+TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
+  for (const char* how : {"base", "clip", "read"})
+    for (const bool named : {true, false}) {
+      SCOPED_TRACE(std::string(how) + (named ? ", named" : ", not named"));
+      Package s;
+      const auto iv1 = s.frames(10), iv2 = s.frames(10);
+      s.t().root = s.seq({iv1, iv2, s.frames(2)});
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+      const auto one = morph(s, 0, a, z, iv1);
+      const std::string h = how;
+      if (h == "base") {
+        s.base(one, P::MorphProgress, expr({s.slider("k").id}));
+      } else if (h == "clip") {
+        s.tween(one, P::MorphProgress, iv1, constant({0}), expr({s.slider("k").id}));
+      } else {
+        const auto t = tracker(s);
+        s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
+        s.base(one, P::MorphProgress, expr({read(s, t, C::Property, 0, P::Value).id}));
+      }
+      const auto two = morph(s, 0, named ? one : z, tri, iv2);
+      ir::Diagnostics d;
+      const bool built = ir::build_package(s.wire(), d).has_value();
+      EXPECT_EQ(built, !named) << messages(d);
+      EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), named) << messages(d);
+      if (named)
+        EXPECT_NE(messages(d).find("node " + std::to_string(two) + "): a Morph is baked at build, but its source Morph (node " +
+                                   std::to_string(one) + ")'s progress"),
+                  std::string::npos)
+            << messages(d);
+    }
+  // A plain path may carry a progress (it does nothing there): on a slider it is no refusal of
+  // the morph that names the path, whose bake does not read it.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto a = s.path(0, data_of(kSquare)), tri = s.path(0, data_of(kTriangle));
+  s.base(a, P::MorphProgress, expr({s.slider("k").id}));
+  morph(s, 0, a, tri, iv);
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
 }
 
 // ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)
@@ -1530,6 +1899,181 @@ TEST(Morph, OnlyClipsThatGiveAValueAtASampleAreDependencies) {
   }
 }
 
+// A morph's source placed by a child's position in a view group's coordinates (Read.frame),
+// and the view following the morph's box: the source reads nothing of the view's own place,
+// so the morph does not depend on itself.
+TEST(Morph, ASourceReadingInAViewThatFollowsTheMorphIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto view = s.group();
+  const auto child = s.group(view);
+  s.base(child, P::Translation, constant({1.5, 0, 0}));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, child, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// A morph's source placed by a group's box in the group's own coordinates, and the group
+// following the morph's box: the box reads the group's content, nothing of its own place.
+TEST(Morph, ASourceReadingAGroupsBoxInItsOwnCoordinatesIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto g = s.group();
+  s.path(g, data_of(kSquare));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = g;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(g, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// Chains and framed reads together (C3 AD15 with V1's Read.frame): morph A lives in a group
+// moved off the origin; morph B starts from A held at its end, under a group placed by the box
+// of A's group in that group's own coordinates. B waits for A (its source, and what its parent
+// reads), the box at B's start is the held shape's in the group's frame (the group's own place
+// not in it), and B bakes from the held shape carried into its parent's space.
+TEST(Morph, AChainUnderAFramedBoxReadOfTheHeldMorphsGroup) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  const auto g = s.group();
+  s.base(g, P::Translation, constant({2, 1, 0}));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, g, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({1}));
+  const auto holder = s.group();
+  s.base(holder, P::Translation, expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = g;
+  const auto two = morph(s, holder, one, tri, iv2);
+  s.tween(two, P::MorphProgress, iv2, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto levels = plan_morphs(*built->container->package(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{one}, {two}}));
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(10 * s.frame);  // B's start: A held at its end
+  const EvaluatedPath& held = geometry(scene, one);
+  double right = -INFINITY;
+  for (std::size_t k = 0; k + 1 < held.points.size(); k += 2) right = std::max(right, held.points[k]);
+  const double tx = scene.nodes[holder][P::Translation][0];
+  EXPECT_EQ(tx, right);  // in the group's frame: its own (2, 1) is not in it
+  // The ring's right edge, at 2 in the world, is at 0 in the group placed at (2, 1); in the
+  // world's coordinates the box would give 2.
+  EXPECT_EQ(right, 0.0);
+  std::vector<double> from = curve::aligned_manim_points({held.verbs, held.points});
+  for (std::size_t k = 0; k + 1 < from.size(); k += 2) {
+    from[k] = (from[k] + 2) - tx;  // through the group to the world, then into B's parent
+    from[k + 1] = from[k + 1] + 1;
+  }
+  const auto bake = bake_of(*built, two);
+  ASSERT_TRUE(bake);
+  EXPECT_LE(max_diff(bake->source, curve::align(from, curve::manim_points(kTriangle), curve::MorphRule::Manim).source),
+            1e-12);
+}
+
+/// A WarpClip on `node` over `interval`: (x, y) to (x + progress y, y).
+void warp(Package& s, std::uint32_t node, std::uint32_t interval) {
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {(s.b.param(1) + s.b.param(0) * s.b.param(2)).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(node, P::Geometry, interval, std::move(u));
+}
+
+// A morph's source placed by a warped square's box in the coordinates of the card it lies
+// on, and the card following the morph's box. The warp, started with the morph, captured
+// the square's placement in the card, below the card's root: the card's own place is not
+// in it, nor, while it has not started, is the screen placement a later warp captures.
+TEST(Morph, ASourceReadingAWarpedBoxInItsEmbeddingIsNoCycle) {
+  for (const bool card : {true, false}) {
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10), later = s.frames(4);
+    s.t().root = s.seq({iv, later});
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
+    const auto sq = s.path(view, data_of(kSquare));
+    warp(s, sq, card ? iv : later);
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    s.base(a, P::Translation, expr({read(s, sq, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.pkg->composition->reads.back()->frame = view;
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.base(view, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << card << messages(d);
+    EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << card << messages(d);
+  }
+}
+
+// A warp's start brings what placed its node then. On the screen that is its whole chain: a
+// morph's source follows, in a view's coordinates, a square whose warp started before the
+// morph, when a group above the view followed the morph's box (by a clip released since,
+// while the warp holds what it captured). The morph waits for itself.
+TEST(Morph, AWarpOnTheScreenBringsItsPlacementAtItsStart) {
+  Package s;
+  const auto w = s.frames(6), drive = s.frames(3), iv = s.frames(10);
+  s.t().root = s.seq({s.par({w, drive}), iv, s.frames(2)});
+  const auto top = s.group();
+  const auto view = s.group(top);
+  const auto sq = s.path(view, data_of(kSquare));
+  warp(s, sq, w);
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, sq, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto c = s.expr_clip(top, P::Translation, drive,
+                             {read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.track(top, P::Translation).clips[c]->release = true;
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// Without a read in a frame, a warp's start brings its node's whole chain, as before reads
+// named frames: on a card, the card's place too. Morph A's source follows a warped square on
+// a card whose place followed morph B's box at the warp's start (a clip released before A
+// starts): A bakes after B.
+TEST(Morph, AFramelessWarpOnACardBringsTheCardsPlaceAtItsStart) {
+  Package s;
+  s.camera();
+  const auto bi = s.frames(4), w = s.frames(6), drive = s.frames(3), ai = s.frames(6);
+  s.t().root = s.seq({bi, s.par({w, drive}), ai, s.frames(2)});
+  const auto b = morph(s, 0, s.path(0, data_of(kSquare)), s.path(0, data_of(kTriangle)), bi);
+  s.tween(b, P::MorphProgress, bi, constant({0}), constant({1}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  const auto sq = s.path(card, data_of(kSquare));
+  warp(s, sq, w);
+  const auto c = s.expr_clip(card, P::Translation, drive,
+                             {read(s, b, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.track(card, P::Translation).clips[c]->release = true;
+  const auto a = morph(s, 0, follower(s, sq), s.path(0, data_of(kTriangle)), ai);
+  s.tween(a, P::MorphProgress, ai, constant({0}), constant({1}));
+  ir::Diagnostics d;  // solved, so that each sample has its instant
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+  const auto levels = plan_morphs(pb->view(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{b}, {a}}));
+}
+
 // A cycle among morphs: each one's source follows the other's box, so neither can be baked
 // first. And a morph whose own source follows its box waits for itself.
 TEST(Morph, ACycleAmongMorphsIsRefused) {
@@ -1888,6 +2432,50 @@ TEST(Morph, UnderDeferredBakesAMorphNotBakedYetIsNaNAndRefusedNamingIt) {
   EXPECT_EQ(messages(in), "BAKE_INPUT_UNAVAILABLE: " + morph_msg + "\n");
 }
 
+// The mask is per node: a node under a view whose place follows a morph not baked yet is
+// NaN, its own placement included, so a read of it in the view's coordinates, which
+// takes that placement, is NaN too, and the reader is masked and refused like any other.
+TEST(Morph, UnderDeferredBakesAReadInAFrameOfANodeUnderAMaskedViewIsMasked) {
+  MorphInAGroup f;
+  const auto view = f.s.group();
+  f.s.base(view, P::Translation, expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  const auto sq = f.s.path(view, data_of(kSquare));
+  f.s.base(sq, P::Translation, constant({0.5, 0, 0}));
+  const auto in_view = f.s.path(0, data_of(kTriangle));
+  f.s.base(in_view, P::Translation, expr({read(f.s, sq, C::World, 12).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  f.s.pkg->composition->reads.back()->frame = view;
+  // Every component of sq's place in the view, and of its place in its own coordinates
+  // (the identity, which no masked value enters), read by a node that reads nothing else.
+  std::vector<std::uint32_t> placed, own;
+  E sum = f.s.b.constant(1);
+  for (std::uint32_t c = 0; c < 16; ++c)
+    for (const std::uint32_t frame : {view, sq}) {
+      sum = sum + read(f.s, sq, C::World, c) * 0.0;
+      f.s.pkg->composition->reads.back()->frame = frame;
+      (frame == view ? placed : own).push_back(std::uint32_t(f.s.pkg->composition->reads.size() - 1));
+    }
+  f.s.base(f.s.group(), P::Opacity, expr({sum.id}));
+  auto b = f.unbaked();
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (const std::int64_t frame : {0, 15, 30}) {
+    const EvaluatedScene sc = e->evaluate(frame * f.s.frame);
+    for (const std::uint32_t n : {view, sq, in_view}) EXPECT_TRUE(masked(sc, n)) << frame << " " << n;
+    for (std::uint32_t c = 0; c < 16; ++c) {
+      ASSERT_TRUE(sc.has_read[placed[c]] && sc.has_read[own[c]]) << c;
+      EXPECT_TRUE(nan(sc.reads[placed[c]])) << frame << " " << c;
+      EXPECT_EQ(sc.reads[own[c]], identity[c]) << frame << " " << c;
+    }
+  }
+  const std::uint32_t asked[] = {in_view};
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->bakes_available(asked, d));
+  EXPECT_NE(messages(d).find("Morph (node " + std::to_string(f.m) + ") draws a Morph"), std::string::npos)
+      << messages(d);
+}
+
 // Without the option, the build's own evaluator before a morph's level is as it was: the morph
 // draws the empty path, says nothing, and every query is answered.
 TEST(Morph, WithoutDeferredBakesAMorphNotBakedYetStillDrawsNothing) {
@@ -1929,6 +2517,489 @@ TEST(Morph, UnderDeferredBakesABakedMorphEvaluatesAsWithout) {
   EXPECT_TRUE(e->clip_memo({Memo::Kind::End, 1, 0}, d));
   EXPECT_EQ(snapshot_of(*e, 15), snapshot_of(*plain, 15));
   EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
+// ------------------------------------------------------------------ paint on a held morph (C3 AD15)
+
+/// Runs `body` with the self-check (ir/self_check.h) off and on, as PALLADION_SELF_CHECK 0
+/// and 1 would set it, and restores it.
+void each_self_check(const std::function<void()>& body) {
+  const bool was = ir::self_check();
+  for (const bool on : {false, true}) {
+    SCOPED_TRACE(on ? "PALLADION_SELF_CHECK=1" : "PALLADION_SELF_CHECK=0");
+    ir::set_self_check(on);
+    body();
+  }
+  ir::set_self_check(was);
+}
+
+/// The five paint values of node `n` in a scene, in MorphData's order.
+std::vector<double> paint_of(const EvaluatedScene& scene, std::uint32_t n) {
+  const EvaluatedNode& x = scene.nodes[n];
+  return {x[P::FillColor][0],   x[P::FillColor][1],   x[P::FillColor][2],   x[P::FillOpacity][0], x[P::StrokeColor][0],
+          x[P::StrokeColor][1], x[P::StrokeColor][2], x[P::StrokeOpacity][0], x[P::StrokeWidth][0]};
+}
+
+/// A square that morphs into a ring over frames 2 to 12, its progress ending at `end`; then
+/// `gap` frames, then `paint`, frames 12 + gap to 22 + gap, where the tests write on the morph.
+struct Held {
+  Package s;
+  std::uint32_t a = 0, z = 0, m = 0, iv = 0, gap = 0, paint = 0;
+  std::int64_t paint_start = 0;
+  explicit Held(double end = 1, std::int64_t gap_frames = 2) {
+    iv = s.frames(10);
+    gap = s.frames(gap_frames);
+    paint = s.frames(10);
+    s.t().root = s.seq({s.frames(2), iv, gap, paint, s.frames(4)});
+    paint_start = 12 + gap_frames;
+    a = s.path(0, data_of(kSquare));
+    z = s.path(0, data_of(kRing));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({end}));
+  }
+  /// The morph's paint at progress `p`: the bake's endpoints' styles interpolated.
+  static std::vector<double> at(double p) {
+    return lerp({1, 0, 0, 1, 0, 0, 1, 1, 0.04}, {0, 1, 0, 0.5, 1, 1, 0, 0.5, 0.12}, p);
+  }
+};
+
+void expect_near(const std::vector<double>& got, const std::vector<double>& want, double tol = 1e-12) {
+  ASSERT_EQ(got.size(), want.size());
+  for (std::size_t k = 0; k < got.size(); ++k) EXPECT_NEAR(got[k], want[k], tol) << "value " << k;
+}
+
+// A morph with no paint track of its own draws as before schema version 21: the snapshots
+// and frame keys of a morph and of a chain, at one and at eight shutter steps, are those the
+// engine gave at the endpoint head (ed4f484f), pinned here.
+TEST(MorphPaint, AMorphWithNoPaintTrackDrawsAsBefore) {
+  struct Pin {
+    const char* what;
+    std::int64_t frame;
+    std::uint32_t steps;
+    const char* snapshot;
+    const char* key;
+  };
+  const Pin pins[] = {
+      {"ring", 0, 1, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "4cb7066683dfccfb10152767c90ebbf7be11ce17e86af6be45eeba21dec21223"},
+      {"ring", 0, 8, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "4cb7066683dfccfb10152767c90ebbf7be11ce17e86af6be45eeba21dec21223"},
+      {"ring", 5, 1, "0568f20c94fd86a230f5c8114ff5fa45b87375c18ac6c1b99d30028e035d37b9", "4cb7066683dfccfb10152767c90ebbf7be11ce17e86af6be45eeba21dec21223"},
+      {"ring", 5, 8, "f66eef669d4894103501e28a458f268738648236e8ff802e6dfeeae92842cc72", "ee1e6031aa63177973dbc00503e789d2f6cddd3302f63045272cd0487de1ecae"},
+      {"ring", 15, 1, "cbfca46adfa2e6a90ca07f5b1ae2e9ff468d515e262f54c62b9c1d9b7a784dfa", "dd71ac9f97528ba7e797863b40727e749114c05538c7df843b14939061b02076"},
+      {"ring", 15, 8, "d98ab98b2d952ca4b7cc8772fe9761e26b350eff6d9c3ffda6c7effabd45c5ea", "d4afbc3f3cb1fec41ed081124d05f87827eb07a7740bf6bf67116a3758ebb6ef"},
+      {"ring", 25, 1, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "f5ca3a65dc394f24f28d04ef46c1c4fea13f1d2d306db658a82e7332fba51795"},
+      {"ring", 25, 8, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "f5ca3a65dc394f24f28d04ef46c1c4fea13f1d2d306db658a82e7332fba51795"},
+      {"ring", 28, 1, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "f5ca3a65dc394f24f28d04ef46c1c4fea13f1d2d306db658a82e7332fba51795"},
+      {"ring", 28, 8, "e134ed97d58c7e1c8538ac15c16231ec046adec3dcc4f9250b21984b6dca1bb2", "f5ca3a65dc394f24f28d04ef46c1c4fea13f1d2d306db658a82e7332fba51795"},
+      {"chain", 0, 1, "c06b2b420d22b7ddf49af2ba7186d79c51c2c2769214de1ddd96cf541f597abe", "8a82b3f16f87452b63dcc3d60f5bce81360564f563130b6493337157fdbd9992"},
+      {"chain", 0, 8, "c06b2b420d22b7ddf49af2ba7186d79c51c2c2769214de1ddd96cf541f597abe", "8a82b3f16f87452b63dcc3d60f5bce81360564f563130b6493337157fdbd9992"},
+      {"chain", 5, 1, "faf71ee9e57e9201b938cdcdc30eacc5c08335dc089e470486c8453da60af530", "9912f5c38be557556c5872e0eac64ca9f3f05842b6c2d41c8d156ebe243b298e"},
+      {"chain", 5, 8, "cdc7c0ee1ca5cc053476071911e5288182723caba85ff5cf2ff9c028788745bc", "06fe9daaf45415cffa9062411d1cd544d0a519e1efdd6d95f7dc8f08d0e2f4e0"},
+      {"chain", 15, 1, "1f7d40d399d134002192290a1e9bc52f1d9bd23518bfab960efa7276a1be572e", "feecc9aaf98581f9dd01b3c48333029061ecc72893f96470495064b6305b63c0"},
+      {"chain", 15, 8, "8bcb6d9da1cb15b23fab511e2e8f62424db57bdf97b81ac64bb440dff6aea8d6", "60c1af9973d59af5c03e8f2dc0405be8610bec4c69e5035ebb3d5d24f30aa548"},
+      {"chain", 25, 1, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "7a4979bae9d98c564f31d35277f193926db1ce12c7f04e79eb7494e8dbe66ead"},
+      {"chain", 25, 8, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "7a4979bae9d98c564f31d35277f193926db1ce12c7f04e79eb7494e8dbe66ead"},
+      {"chain", 28, 1, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "7a4979bae9d98c564f31d35277f193926db1ce12c7f04e79eb7494e8dbe66ead"},
+      {"chain", 28, 8, "0761f5e562a77e3eafda98b74eb9594e50d300367a76e02ffb5ab8a32f62c625", "7a4979bae9d98c564f31d35277f193926db1ce12c7f04e79eb7494e8dbe66ead"},
+  };
+  each_self_check([&] {
+    SquareToRing ring;
+    Chain chain(true, 0.5);
+    auto r = build(ring.s), c = build(chain.s);
+    ASSERT_TRUE(r && c);
+    auto er = evaluator(*r), ec = evaluator(*c);
+    ASSERT_TRUE(er && ec);
+    std::string got;
+    int unpinned = 0;
+    for (const char* what : {"ring", "chain"})
+      for (const std::int64_t frame : {0, 5, 15, 25, 28})
+        for (const std::uint32_t steps : {1u, 8u}) {
+          const SceneEvaluator& e = std::string(what) == "ring" ? *er : *ec;
+          const auto bytes = snapshot_of(e, frame, steps);
+          const std::string snap = ir::blake3(bytes).hex(), key = key_of(e, frame, steps).hex();
+          got += "      {\"" + std::string(what) + "\", " + std::to_string(frame) + ", " + std::to_string(steps) +
+                 ", \"" + snap + "\", \"" + key + "\"},\n";
+          const Pin* pin = nullptr;
+          for (const Pin& p : pins)
+            if (std::string(p.what) == what && p.frame == frame && p.steps == steps) pin = &p;
+          if (!pin) {
+            ++unpinned;
+            continue;
+          }
+          EXPECT_EQ(snap, pin->snapshot) << what << " frame " << frame << " steps " << steps;
+          EXPECT_EQ(key, pin->key) << what << " frame " << frame << " steps " << steps;
+        }
+    EXPECT_EQ(unpinned, 0) << "the values here:\n" << got;
+  });
+}
+
+// Paint written on a held morph from its end on applies over the paint it holds: a clip that
+// starts from the current value with nothing before it starts from the morph's style at the
+// progress in force there (its last, 1 or between), and holds its end after; before it the
+// morph's style stands. A fade of the fill and stroke opacity to 0 is the terminal opacities
+// interpolated toward 0 by the clip's rate, as Manim's set_opacity from the held paint.
+TEST(MorphPaint, AClipFromTheCurrentValueStartsFromTheHeldPaint) {
+  each_self_check([] {
+    for (const double end : {1.0, 0.5}) {
+      SCOPED_TRACE("progress ending at " + std::to_string(end));
+      Held f(end);
+      f.s.tween(f.m, P::FillColor, f.paint, from_current(), constant({0, 0, 1}));
+      f.s.tween(f.m, P::FillOpacity, f.paint, from_current(), constant({0}));
+      f.s.tween(f.m, P::StrokeOpacity, f.paint, from_current(), constant({0}));
+      auto built = build(f.s);
+      ASSERT_TRUE(built);
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e);
+      const std::vector<double> held = Held::at(end);
+      // Inside the morph and after it, before the paint: the morph's style.
+      expect_near(paint_of(e->evaluate(7 * f.s.frame), f.m), Held::at(end * 0.5));
+      expect_near(paint_of(e->evaluate(13 * f.s.frame), f.m), held);
+      // The clip's first value is the held paint; half way, half way from it.
+      expect_near(paint_of(e->evaluate(f.paint_start * f.s.frame), f.m), held);
+      const std::vector<double> half = paint_of(e->evaluate((f.paint_start + 5) * f.s.frame), f.m);
+      expect_near(half, {held[0] / 2, held[1] / 2, 0.5 + held[2] / 2, held[3] / 2, held[4], held[5], held[6],
+                         held[7] / 2, held[8]});
+      // Held after it.
+      expect_near(paint_of(e->evaluate((f.paint_start + 12) * f.s.frame), f.m),
+                  {0, 0, 1, 0, held[4], held[5], held[6], 0, held[8]});
+      // The frame draws it: the fill half way to blue at half the held opacity.
+      const auto bytes = snapshot_of(*e, f.paint_start + 5);
+      int fills = 0;
+      for (const S::Draw2D* draw : *root(bytes).overlay()->steps()->Get(0)->draws())
+        if (draw->geometry_as_InlinePath() && !draw->stroke()) {
+          ++fills;
+          EXPECT_FLOAT_EQ(draw->paint_as_SolidPaint()->color()->z(), float(0.5 + held[2] / 2));
+          EXPECT_FLOAT_EQ(draw->paint_as_SolidPaint()->color()->w(), float(held[3] / 2));
+        }
+      EXPECT_EQ(fills, 1);
+    }
+  });
+}
+
+// The progress in force at the clip's start, not the morph's last: a later clip moves the
+// progress back to 0.25 before the paint starts, and the paint starts from the style there.
+TEST(MorphPaint, TheStartIsTheStyleAtTheProgressInForceThen) {
+  each_self_check([] {
+    Held f(1, 4);
+    f.s.tween(f.m, P::MorphProgress, f.gap, from_current(), constant({0.25}));
+    f.s.tween(f.m, P::StrokeWidth, f.paint, from_current(), constant({1}));
+    f.s.tween(f.m, P::FillColor, f.paint, from_current(), constant({1, 1, 1}));
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    expect_near(paint_of(e->evaluate(12 * f.s.frame), f.m), Held::at(1));
+    expect_near(paint_of(e->evaluate(14 * f.s.frame), f.m), Held::at(0.625));  // the progress half way back
+    const std::vector<double> start = Held::at(0.25);
+    expect_near(paint_of(e->evaluate(16 * f.s.frame), f.m), start);
+    const std::vector<double> half = paint_of(e->evaluate(21 * f.s.frame), f.m);
+    EXPECT_NEAR(half[8], (start[8] + 1) / 2, 1e-12);
+    EXPECT_NEAR(half[0], (start[0] + 1) / 2, 1e-12);
+    EXPECT_NEAR(half[1], (start[1] + 1) / 2, 1e-12);
+    // The clip's start as the evaluator computes it once, from the state at its start.
+    ir::Diagnostics d;
+    const S::ScenePackage& pkg = *built->container->package();
+    std::uint32_t track = 0;
+    for (; track < pkg.composition()->tracks()->size(); ++track)
+      if (pkg.composition()->tracks()->Get(track)->node() == f.m &&
+          pkg.composition()->tracks()->Get(track)->property() == P::StrokeWidth)
+        break;
+    const auto memo = e->clip_memo({Memo::Kind::Start, track, 0}, d);
+    ASSERT_TRUE(memo) << messages(d);
+    EXPECT_NEAR(memo->values[0], start[8], 1e-12);
+  });
+}
+
+// An additive clip adds to the morph's style; a released clip gives it back at its end.
+TEST(MorphPaint, AnAdditiveClipAddsToTheStyleAndAReleasedOneGivesItBack) {
+  each_self_check([] {
+    Held f;
+    f.s.tween(f.m, P::StrokeWidth, f.paint, constant({0}), constant({0.1}), S::ClipMode::Additive);
+    const auto c = f.s.tween(f.m, P::FillOpacity, f.paint, from_current(), constant({0}));
+    f.s.track(f.m, P::FillOpacity).clips[c]->release = true;
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const std::vector<double> held = Held::at(1);
+    EXPECT_NEAR(paint_of(e->evaluate(13 * f.s.frame), f.m)[8], held[8], 1e-12);
+    EXPECT_NEAR(paint_of(e->evaluate(19 * f.s.frame), f.m)[8], held[8] + 0.05, 1e-12);
+    EXPECT_NEAR(paint_of(e->evaluate(19 * f.s.frame), f.m)[3], held[3] / 2, 1e-12);
+    EXPECT_NEAR(paint_of(e->evaluate(26 * f.s.frame), f.m)[8], held[8] + 0.1, 1e-12);
+    EXPECT_NEAR(paint_of(e->evaluate(26 * f.s.frame), f.m)[3], held[3], 1e-12);  // released: the style again
+  });
+}
+
+// At eight shutter steps, the frames before the paint starts and the frame it starts in draw,
+// step by step, what the evaluator gives at each step's time.
+TEST(MorphPaint, ShutterStepsAroundThePaintsStartDrawEachStepsValue) {
+  each_self_check([] {
+    Held f;
+    f.s.tween(f.m, P::FillColor, f.paint, from_current(), constant({0, 0, 1}));
+    f.s.tween(f.m, P::MorphProgress, f.paint, from_current(), constant({0.5}));  // moves under the paint
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const std::int64_t frame : {f.paint_start - 1, f.paint_start, f.paint_start + 1}) {
+      SCOPED_TRACE(frame);
+      const auto bytes = snapshot_of(*e, frame, 8);
+      const std::vector<std::int64_t> times = e->step_times(frame, 8);
+      const std::uint32_t n = root(bytes).overlay()->steps()->size();  // 1 where every step is the first
+      ASSERT_TRUE(n == 1 || n == 8) << n;
+      for (std::uint32_t k = 0; k < 8; ++k) {
+        const std::vector<double> want = paint_of(e->evaluate(times[k]), f.m);
+        int fills = 0;
+        for (const S::Draw2D* draw : *root(bytes).overlay()->steps()->Get(std::min(k, n - 1))->draws())
+          if (draw->geometry_as_InlinePath() && !draw->stroke()) {
+            ++fills;
+            const S::Vec4f& c = *draw->paint_as_SolidPaint()->color();
+            EXPECT_FLOAT_EQ(c.x(), float(want[0])) << "step " << k;
+            EXPECT_FLOAT_EQ(c.y(), float(want[1])) << "step " << k;
+            EXPECT_FLOAT_EQ(c.z(), float(want[2])) << "step " << k;
+          }
+        EXPECT_EQ(fills, 1) << "step " << k;
+      }
+    }
+  });
+}
+
+// Another node's reads of the morph's paint after its end see what the morph draws: a live
+// read at each frame, and a capture at a clip's start equal to the value a frame gives there.
+TEST(MorphPaint, ReadsOfAHeldMorphsPaintSeeWhatItDraws) {
+  each_self_check([] {
+    Package s;
+    const auto iv = s.frames(10), paint = s.frames(10), later = s.frames(5);
+    s.t().root = s.seq({s.frames(2), iv, s.frames(2), s.par({paint, s.seq({s.frames(5), later})}), s.frames(4)});
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.tween(m, P::FillOpacity, paint, from_current(), constant({0}));
+    const auto live = tracker(s), cap = tracker(s);
+    s.base(live, P::Value, expr({read(s, m, C::Property, 0, P::FillOpacity).id, s.b.constant(0).id}));
+    progress(s, cap, P::Value, later, {captured(s, m, C::Property, 0, P::FillOpacity), s.b.constant(0)});
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const std::int64_t frame : {13, 14, 19, 22, 25}) {
+      const EvaluatedScene scene = e->evaluate(frame * s.frame);
+      EXPECT_EQ(scene.nodes[live][P::Value][0], scene.nodes[m][P::FillOpacity][0]) << frame;
+    }
+    const double at_capture = e->evaluate(19 * s.frame).nodes[m][P::FillOpacity][0];
+    EXPECT_NEAR(at_capture, Held::at(1)[3] / 2, 1e-12);
+    EXPECT_EQ(e->evaluate(21 * s.frame).nodes[cap][P::Value][0], at_capture);
+  });
+}
+
+// What is refused and what is not: a paint clip that starts inside the morph or before it
+// (MORPH_PAINT_DURING, at build and by the daemon's check of a built package); one that starts
+// at its end is accepted; a Spring on its paint starts from the bake (BAKE_INPUT_UNAVAILABLE).
+// Node opacity is not paint: a fade of it over the morph's end, or after it, is accepted, and
+// inside it the node's opacity is the clip's while the paint stays the bake's.
+TEST(MorphPaint, PaintBeforeTheEndIsRefusedAndNodeOpacityIsNot) {
+  for (const char* when : {"inside", "before", "over the end"}) {
+    SCOPED_TRACE(when);
+    Package s;
+    const auto lead = s.frames(2), iv = s.frames(10), tail = s.frames(10);
+    const std::string w = when;
+    const auto over = s.frames(4);
+    if (w == "over the end")
+      s.t().root = s.seq({lead, s.par({iv, s.seq({s.frames(8), over})}), tail});
+    else
+      s.t().root = s.seq({lead, iv, tail});
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.tween(m, P::StrokeColor, w == "inside" ? iv : w == "before" ? lead : over, constant({0, 0, 0}),
+            constant({1, 1, 1}));
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("MORPH_PAINT_DURING")) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(m) + "): its stroke_color clip 0 starts at frame"),
+              std::string::npos)
+        << messages(d);
+  }
+  each_self_check([] {
+    // At the end: accepted. A Spring there: refused before any bake.
+    Held f(1, 0);
+    f.s.tween(f.m, P::StrokeColor, f.paint, from_current(), constant({1, 1, 1}));
+    EXPECT_TRUE(build(f.s));
+    Held g(1, 0);
+    g.s.spring(g.m, P::FillOpacity, g.paint, constant({0}), 100, 20);
+    const ir::Diagnostics d = refused(g.s);
+    EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
+    EXPECT_NE(messages(d).find("starts from that Morph's style"), std::string::npos) << messages(d);
+  });
+  // The daemon's check on a built package: the paint clip moved to start inside the morph.
+  {
+    Held f(1, 0);
+    f.s.tween(f.m, P::StrokeColor, f.paint, from_current(), constant({1, 1, 1}));
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+    t->baked->solved[f.paint] = S::SolvedInterval(t->baked->solved[f.paint].start() - 1, t->baked->solved[f.paint].end());
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+    ir::Diagnostics d;
+    EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+    EXPECT_TRUE(d.contains("MORPH_PAINT_DURING")) << messages(d);
+  }
+  // Node opacity over the morph's end and after it.
+  each_self_check([] {
+    Package s;
+    const auto iv = s.frames(10), over = s.frames(6), after = s.frames(6);
+    s.t().root = s.seq({s.frames(2), s.par({iv, s.seq({s.frames(6), over})}), after, s.frames(2)});
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.tween(m, P::Opacity, over, constant({1}), constant({0.5}));
+    s.tween(m, P::Opacity, after, from_current(), constant({0}));
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene inside = e->evaluate(10 * s.frame), later = e->evaluate(17 * s.frame);
+    EXPECT_NEAR(inside.nodes[m][P::Opacity][0], 1 - 0.5 * 2 / 6, 1e-12);
+    expect_near(paint_of(inside, m), Held::at(0.8));
+    EXPECT_NEAR(later.nodes[m][P::Opacity][0], 0.5 * (1 - 3.0 / 6), 1e-12);
+    expect_near(paint_of(later, m), Held::at(1));
+  });
+}
+
+// A held morph's paint, as an endpoint of the next morph, is what it draws: a colour set on it
+// after its end is the second morph's source style; an Indicate-like clip that went to yellow
+// and back (a ProgressClip from the current value ending where it started) leaves the held one.
+TEST(MorphPaint, AChainAlignsThePaintTheHeldMorphShows) {
+  each_self_check([] {
+    for (const bool indicate : {false, true}) {
+      SCOPED_TRACE(indicate ? "indicate" : "set colour");
+      Package s;
+      const auto first = s.frames(10), paint = s.frames(4), second = s.frames(10);
+      s.t().root = s.seq({s.frames(2), first, paint, second, s.frames(2)});
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
+                 tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+      style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+      style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+      style(s, tri, {0, 0, 1}, 0.25, {1, 0, 1}, 0.75, 0.08);
+      const auto one = morph(s, 0, a, z, first);
+      s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
+      if (indicate) {
+        // current + 4 p (1 - p) (yellow - current), per channel: yellow half way, current at the end.
+        const E p = s.b.param(0);
+        const E k = p * (1.0 - p) * 4.0;
+        std::vector<E> value;
+        const double yellow[3] = {1, 1, 0};
+        for (std::uint32_t j = 0; j < 3; ++j) value.push_back(s.b.param(1 + j) + k * (yellow[j] - s.b.param(1 + j)));
+        progress(s, one, P::FillColor, paint, value);
+      } else {
+        s.tween(one, P::FillColor, paint, from_current(), constant({0.25, 0.5, 0.75}));
+      }
+      const auto two = morph(s, 0, one, tri, second);
+      s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+      auto built = build(s);
+      ASSERT_TRUE(built);
+      const auto bake = bake_of(*built, two);
+      ASSERT_TRUE(bake);
+      std::vector<double> want = Held::at(1);
+      if (!indicate) want[0] = 0.25, want[1] = 0.5, want[2] = 0.75;
+      expect_near(bake->source_style, want);
+      if (indicate) {  // yellow half way through the Indicate
+        auto e = evaluator(*built);
+        ASSERT_TRUE(e);
+        const std::vector<double> mid = paint_of(e->evaluate(14 * s.frame), one);
+        expect_near({mid[0], mid[1], mid[2]}, {1, 1, 0});
+      }
+    }
+  });
+}
+
+// A paint clip that starts from a held morph's style depends on what its progress depends on at
+// the clip's start, though the clip reads nothing: here A's progress follows B's stroke width
+// through a released clip, a paint clip holds A's colour from inside it, and B, a morph from A,
+// samples A after the progress clip is over. B's stroke width is B's bake, so B would be baked
+// from itself: a cycle, refused naming both, nothing baked.
+TEST(MorphPaint, APaintClipsStartDependsOnTheProgressThen) {
+  Package s;
+  const auto first = s.frames(10), drive = s.frames(6), paint = s.frames(2), second = s.frames(10);
+  s.t().root = s.seq({s.frames(2), first, s.par({drive, s.seq({s.frames(2), paint})}), s.frames(2), second,
+                      s.frames(2)});
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
+             tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+  style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+  style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+  const auto one = morph(s, 0, a, z, first);
+  s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
+  const auto two = morph(s, 0, one, tri, second);
+  s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+  // A's progress: B's stroke width, while `drive` runs; released at its end.
+  progress(s, one, P::MorphProgress, drive, {read(s, two, C::Property, 0, P::StrokeWidth)});
+  s.track(one, P::MorphProgress).clips.back()->release = true;
+  // A's colour held from inside `drive`: its current value, at every progress of the clip.
+  progress(s, one, P::FillColor, paint, {s.b.param(1), s.b.param(2), s.b.param(3)});
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(one) + ")"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(two) + ")"), std::string::npos) << messages(d);
+}
+
+// A runtime input in a held morph's progress reaches the paint a clip starting from its style
+// holds, and a later morph that samples it is refused, though the progress clip is released by
+// then: the paint clip starts while the slider drives the progress and holds the colour it
+// captured there (a ProgressClip that returns its start), and the second morph samples the node
+// after the drive is released. A morph driven by a slider, with such a paint clip, that no
+// morph names, builds.
+TEST(MorphPaint, ARuntimeInputInTheProgressAPaintClipStartsFromIsRefusedWhereBaked) {
+  for (const bool named : {true, false}) {
+    SCOPED_TRACE(named ? "named by a later morph" : "standalone");
+    Package s;
+    const auto first = s.frames(10), drive = s.frames(6), paint = s.frames(2), second = s.frames(10);
+    s.t().root = s.seq({s.frames(2), first, s.par({drive, s.seq({s.frames(2), paint})}), s.frames(2), second,
+                        s.frames(2)});
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
+               tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    const auto one = morph(s, 0, a, z, first);
+    s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
+    s.tween(one, P::MorphProgress, drive, from_current(), expr({s.slider("k").id}));
+    s.track(one, P::MorphProgress).clips.back()->release = true;
+    progress(s, one, P::FillColor, paint, {s.b.param(1), s.b.param(2), s.b.param(3)});
+    if (named) {
+      const auto two = morph(s, 0, one, tri, second);
+      s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    } else {
+      EXPECT_TRUE(build(s));
+    }
+  }
+}
+
+// The daemon's check of a built package refuses a Spring on a morph's paint as the build does:
+// here one baked on another path's fill opacity, moved onto the held morph's after its end.
+TEST(MorphPaint, ABuiltPackagesSpringOnAMorphsPaintIsRefused) {
+  Held f(1, 0);
+  const auto other = f.s.path(0, data_of(kTriangle));
+  f.s.base(other, P::FillOpacity, constant({1}));
+  f.s.spring(other, P::FillOpacity, f.paint, constant({0}), 100, 20);
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  ASSERT_TRUE(built->container->package()->baked()->tracks() &&
+              built->container->package()->baked()->tracks()->size() == 1);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  for (auto& tr : t->composition->tracks)
+    if (tr->node == other && tr->property == P::FillOpacity) tr->node = f.m;
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
+  EXPECT_NE(messages(d).find("starts from that Morph's style"), std::string::npos) << messages(d);
 }
 
 // What the morph bakes cost: N morphs between N pairs of shapes under one parent, each

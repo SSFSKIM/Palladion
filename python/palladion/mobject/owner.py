@@ -130,6 +130,9 @@ class Owner(Mobject):
         """The guarded read of a member's geometry this owner draws: `_member_read` first,
         then its point groups (a grouping owner's, what it draws; `placed`, as placement
         reads take them), through `_member_groups`."""
+        from .typeset import refuse_bent_read
+
+        refuse_bent_read(member)
         self._member_read(member)
         if member._owns_members() and not member.RIGID:
             groups = member._drawn_groups(anchors, placed)

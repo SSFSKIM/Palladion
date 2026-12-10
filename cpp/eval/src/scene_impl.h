@@ -13,6 +13,7 @@
 #include <set>
 #include <tuple>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -169,6 +170,7 @@ struct NodePrep {
   std::shared_ptr<const Program> curve;
   bool curve_varies = false;
   bool curve_time = false;  // it reads time, itself or through a read (K1.e)
+  bool in_framed_box = false;  // under a box read in a frame (Read.frame): run_geometry's stretch
   double t_min = 0, t_max = 0;
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
@@ -260,6 +262,9 @@ struct NodePrep {
     const auto k = chosen(n);
     return k ? choice_items[*k].ops_source : none;
   }
+  /// Its geometry step does not wait for its transform (ReadGraph::unplaced): the
+  /// transform step places its bounds too, whichever of the two runs last.
+  bool unplaced = false;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
@@ -327,10 +332,13 @@ struct SceneEvaluator::Impl {
     S::PropertyId property = S::PropertyId::Translation;
     std::uint32_t component = 0;
     bool captured = false;  // read only by captures, at clip starts: never taken in a frame
+    std::uint32_t frame = kWorldFrame;  // Read.frame: the node whose coordinates it answers in
   };
   std::vector<EvalStep> order;
   std::vector<ReadEntry> read_entries;
-  std::map<std::pair<std::uint32_t, S::ReadChannel>, std::vector<std::uint32_t>> read_boxes;
+  /// The reads that share one computation, by (node, channel, frame): a box's (one subtree
+  /// walk serves them all), and a World read's in a frame (one product of locals).
+  std::map<std::tuple<std::uint32_t, S::ReadChannel, std::uint32_t>, std::vector<std::uint32_t>> read_groups;
   std::vector<std::vector<std::uint32_t>> children;
 
   // Captures (captures.h): the clips with the read graph's steps, and each of its
@@ -393,12 +401,34 @@ struct SceneEvaluator::Impl {
   EvaluatedScene blank_scene(std::int64_t t) const;
   /// Runs step `s` of `order` at `t` in `scene`, the clips `activation` leaves out left out.
   void run_step(EvaluatedScene& scene, std::size_t s, std::int64_t t, const Activation& activation) const;
+  /// Node i's transform in its parent's frame at `t` (EvaluatedNode::local) from its
+  /// evaluated properties `n`: T * R * Rz(angle) * S, a Glyph's item placement and the
+  /// layout origin in force. The one list of the factors the world transform and a read in
+  /// a frame compose (relative).
+  Mat4 local_of(const EvaluatedNode& n, std::uint32_t i, std::int64_t t, const Activation& activation) const;
+  /// Node n's transform in the coordinates of its ancestor-or-self `frame` (Read.frame):
+  /// the locals of the nodes below `frame` down to n, each composed below the product
+  /// above it (below()), top-down as the transform step composes the world transform, so
+  /// that relative(n, kWorldFrame) is world(n) bit for bit; the identity for n = frame.
+  /// From the nodes' properties alone: no transform step need have run.
+  /// Each product it composes is kept in `scene.in_frame`, so a chain or a subtree costs
+  /// one product per node in a state, whatever reads it.
+  const Mat4& relative(EvaluatedScene& scene, std::uint32_t n, std::uint32_t frame,
+                       const Activation& activation) const;
   /// Node i's geometry and bounds at `t`; its trim and dash only when `ops` is set.
   void run_geometry(EvaluatedScene& scene, std::uint32_t i, std::int64_t t, const Activation& activation,
                     bool ops) const;
-  /// Takes the values of the reads `step` waits for into `scene`.
-  void take_reads(const EvalStep& step, EvaluatedScene& scene) const;
-  void take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene) const;
+  /// Takes the values of the reads `step` waits for into `scene`, in the state
+  /// `activation` evaluates (a layout pose in a read in a frame follows it).
+  void take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const;
+  void take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene, const Activation& activation) const;
+  /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
+  /// is in force or held, and what a clip that starts from the current value with no
+  /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
+  /// `scene` holds for it (morph_bake.h morph_style), over which its own track applies; else
+  /// the node's value as it sets it, its reads taken from `scene`.
+  void base_value(std::uint32_t node, schema::PropertyId property, std::int64_t t, EvaluatedScene& scene,
+                  Vec4& out) const;
 
   // captures.cpp: what a clip computes once (captures.h).
   /// A clip's start (from the current value) and end values.
@@ -410,10 +440,11 @@ struct SceneEvaluator::Impl {
   const std::vector<std::uint32_t>& captured_reads(const TrackEval& tr, const ClipEval& c) const;
   /// Takes into `scene` the live reads of clip `c` of `tr`, or of its base when `c`
   /// is null: the reads of the value in force (ClipGraph::in_force).
-  void take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene) const;
+  void take_in_force(const TrackEval& tr, const ClipEval* c, EvaluatedScene& scene,
+                     const Activation& activation) const;
   /// A WarpClip's geometry at `t` inside its span, its live reads taken into `scene`; and after it.
   std::shared_ptr<const EvaluatedPath> warp_at(const TrackEval& tr, const ClipEval& c, std::int64_t t,
-                                               EvaluatedScene& scene) const;
+                                               EvaluatedScene& scene, const Activation& activation) const;
   std::shared_ptr<const EvaluatedPath> warp_end(const TrackEval& tr, const ClipEval& c) const;
   /// A fixed-map warp's points (ClipEval::warp_fixed): one path for the clip and its
   /// hold, from its captures, with no evaluation of the scene at another instant.
@@ -503,5 +534,10 @@ const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);
 std::array<double, 6> affine2(const Mat4& m);
 Mat4 multiply(const Mat4& a, const Mat4& b);
 Mat4 inverse(const Mat4& m);
+/// A node's transform composed below the product `above` of the transforms above it, or
+/// its `local` alone where nothing is above (a root's world, or the first node below a
+/// read's frame): the one step of composition the world transform and a read in a frame
+/// share (SceneEvaluator::Impl::relative).
+inline Mat4 below(const Mat4* above, const Mat4& local) { return above ? multiply(*above, local) : local; }
 
 }  // namespace palladion::eval

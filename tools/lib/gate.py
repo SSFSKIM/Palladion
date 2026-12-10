@@ -399,12 +399,19 @@ def git(*args: str, cwd: Path = ROOT) -> str:
 
 
 def head_and_dirty(root: Path) -> tuple[str, bool]:
+    """The commit a run tests and whether the tree differs from it. A checkout tools/on made
+    holds no git: there `.pld-sync-commit` says what the last sync carried, a commit's files
+    (that commit, clean) or a worktree's ("worktree": unknown, and dirty)."""
+    if (root / ".git").exists():  # the checkout's own git, never a repository above it (a home kept in git)
+        try:
+            return git("rev-parse", "HEAD", cwd=root), bool(git("status", "--porcelain", cwd=root))
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return ("unknown", True)
     try:
-        head = git("rev-parse", "HEAD", cwd=root)
-        dirty = bool(git("status", "--porcelain", cwd=root))
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return ("unknown", True)
-    return head, dirty
+        synced = (root / ".pld-sync-commit").read_text().strip()
+    except OSError:
+        synced = ""
+    return (synced, False) if re.fullmatch(r"[0-9a-f]{40}", synced) else ("unknown", True)
 
 
 # ------------------------------------------------------------------ executing one node here
@@ -520,16 +527,14 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             env["PALLADION_SCCACHE_NICE"] = str(min(os.nice(0), 19))
         else:
             env.pop("PALLADION_SCCACHE_NICE", None)
-        proc = subprocess.Popen(cmd, cwd=root,
-                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = launch(cmd, cwd=root, env=env)  # a stopped run ends it (stop_in_flight) before its reaping
+        if proc is None:
+            return "fail", "the run is stopping"
         expired = threading.Event()
 
         def expire(p=proc):
             expired.set()
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            killpg_quiet(p.pid)
 
         killer = threading.Timer(e.timeout * 60, expire)
         killer.daemon = True  # a gate stopped by a signal never waits for it
@@ -544,6 +549,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             raise
         finally:
             killer.cancel()
+            untrack(proc)
         if expired.is_set():
             return "fail", f"timed out after {e.timeout:g} min ({e.source})"
         if rc != 0:
@@ -728,16 +734,136 @@ def others(lines: list[str], run_id: str) -> list[str]:
     return [x for x in lines if x.startswith("proc\t") and not on.own(x, run_id)]
 
 
-def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
-    """End the processes in this checkout that are the run's own (SIGTERM, then SIGKILL after
-    `grace` seconds), and remove the run's runtime directory. Nothing else is touched: on
-    Linux each process is held by a pidfd taken before a second scan confirms it is still
-    the run's own, and signalled through it, so a pid reused meanwhile is never signalled;
-    elsewhere a process is confirmed again before each signal. Returns `<pid> <name>` per
-    process ended."""
+def exe_of(pid: int) -> str:
+    """The file process `pid` executes, as the kernel records it ("" when it cannot be read:
+    another user's, gone, a zombie). A file replaced or removed since (a rebuilt daemon) is
+    named where it was."""
+    if os.path.isdir("/proc/self"):
+        try:
+            return os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+        except OSError:
+            return ""
+    if sys.platform == "darwin":
+        import ctypes
+        buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+        n = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidpath(pid, buf, len(buf))
+        return buf.raw[:n].decode(errors="replace") if n > 0 else ""
+    return ""
+
+
+def daemons_from(root: Path) -> dict[int, str]:
+    """This user's palladiond processes whose executable lies inside `root` (a run's checkout,
+    so its build), wherever they work and whatever their environment (a test's fixture starts
+    one under an environment of its own, out of the run's runtime directory): pid ->
+    `palladiond <file relative to root>`. Found by pid and confirmed by the executable's path,
+    never by a name alone: another checkout's daemon is never one of them."""
+    base = str(root.resolve()).rstrip("/") + "/"
+    if os.path.isdir("/proc/self"):
+        pids = [int(d) for d in os.listdir("/proc") if d.isdigit()]
+    else:
+        r = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "uid="], capture_output=True, text=True)
+        pids = [int(f[0]) for f in (x.split() for x in r.stdout.splitlines())
+                if len(f) == 2 and f[0].isdigit() and f[1] == str(os.getuid())]
+    found = {}
+    for pid in pids:
+        if pid <= 1 or pid == os.getpid():
+            continue
+        exe = exe_of(pid)
+        if not exe.startswith(base):
+            continue
+        name = exe.rsplit("/", 1)[-1]
+        if name.startswith(".nfs") and os.path.isdir("/proc/self"):  # rebuilt under NFS: its command line says
+            with contextlib.suppress(OSError):
+                name = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
+                name = name.rsplit("/", 1)[-1]
+        if name == on.DAEMON:
+            found[pid] = f"{on.DAEMON} {exe[len(base):]}"
+    return found
+
+
+def started_at(pid: int) -> str:
+    """When process `pid` started, as the kernel says ("" when it cannot be read): with the
+    pid, an identity a reused pid does not share."""
+    if os.path.isdir("/proc/self"):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]  # starttime
+        except (OSError, IndexError):
+            return ""
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def synced_checkout(root: Path) -> bool:
+    """A checkout tools/on made (no git; `.pld-sync-commit` says what it carries): only gate
+    runs work there, one at a time (the live lock), so every daemon of its build is a run's."""
+    return (root / ".pld-sync-commit").is_file() and not (root / ".git").exists()  # never a repository above it
+
+
+def daemons_before(root: Path) -> dict[int, str]:
+    """The daemons of this checkout's build running as a run begins: pid -> started_at."""
+    return {pid: started_at(pid) for pid in daemons_from(root)}
+
+
+def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
+              grace: float = 5.0) -> tuple[list[str], list[str]]:
+    """End the processes in this checkout that are the run's own, and the palladiond processes
+    its build runs (daemons_from) that are the run's to end (SIGTERM, then SIGKILL after
+    `grace` seconds), and remove the run's runtime directory. Returns (ended, kept): `<pid>
+    <name>` per process seen to end, and per daemon left running, with why. It scans again
+    after a pass that ended something: a node ended in it (a stopped run's) may have left a
+    daemon its job had just started.
+
+    Which daemons: in a synced checkout (synced_checkout), every one, an earlier run's leak
+    included. In a git checkout, where a person or a session may run a daemon that other
+    clients share (one per user runtime directory: CLAUDE.md's traps), only those not running
+    when the run began (`before`, daemons_before; a pid whose start differs is a new process);
+    with no `before` (a remote `tools/gate reap` in a git checkout), none. Two runs from one
+    git checkout at once on one machine can still end each other's daemons: on a shared
+    machine, one run per checkout.
+
+    Nothing else is touched: on Linux each process is held by a pidfd taken before a second
+    scan confirms it is still one of them, and signalled through it, so a pid reused meanwhile
+    is never signalled; elsewhere a process is confirmed again before each signal."""
+    ended: list[str] = []
+    kept: dict[int, str] = {}
+    for i in range(3):  # a second look always: a launcher ending as the first looked may have left one
+        now = reap_pass(root, run_id, before, grace, kept)
+        ended += now
+        if i and not now:
+            break
+    if not any(k.endswith("(another checkout's executable)") for k in kept.values()):
+        shutil.rmtree(runtime_dir(run_id), ignore_errors=True)  # else the daemon left there keeps its socket
+    gone = {int(x.split()[0]) for x in ended}
+    return ended, [kept[pid] for pid in sorted(kept) if pid not in gone]
+
+
+def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: float,
+              kept: dict[int, str]) -> list[str]:
+    """One scan and its signals (reap_here); what it leaves running goes in `kept`."""
+    synced = synced_checkout(root)
+
     def owned() -> dict[int, str]:
+        found = {}
+        for pid, label in daemons_from(root).items():
+            if synced:
+                found[pid] = label
+            elif before is None:
+                kept[pid] = f"{pid} {label} (not a synced checkout, and no record of what ran before the run)"
+            elif pid in before and before[pid] == started_at(pid):
+                kept[pid] = f"{pid} {label} (running before the run began: not the run's)"
+            else:
+                found[pid] = label
+        base = str(root.resolve()).rstrip("/") + "/"
         rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
-        return {int(f[1]): f[2] for f in rows if f[1].isdigit() and int(f[1]) > 1}  # never a group or init
+        for f in rows:  # the run's own, by its environment or runtime directory
+            if not (f[1].isdigit() and int(f[1]) > 1) or int(f[1]) in found or int(f[1]) in kept:
+                continue  # never a group or init; a daemon of this checkout is decided above
+            if f[2] == on.DAEMON and not (exe := exe_of(int(f[1]))).startswith(base):
+                if exe:  # unreadable: gone since the scan, or not to be signalled unknown
+                    kept[int(f[1])] = f"{f[1]} {f[2]} (another checkout's executable)"
+            else:
+                found[int(f[1])] = f[2]
+        return found
 
     first = owned()
     held: dict[int, int | None] = {}
@@ -754,6 +880,7 @@ def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
             if held[pid] is not None:
                 os.close(held[pid])
             del held[pid]
+    sent: set[int] = set()
 
     def send(sig: int) -> None:
         confirmed = owned() if any(h is None for h in held.values()) else {}
@@ -761,8 +888,10 @@ def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
             with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
                 if h is not None:
                     signal.pidfd_send_signal(h, sig)
+                    sent.add(pid)
                 elif pid in confirmed:
                     os.kill(pid, sig)
+                    sent.add(pid)
 
     def running(pid: int) -> bool:
         h = held[pid]
@@ -779,12 +908,17 @@ def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
             time.sleep(0.2)
         if any(running(pid) for pid in held):
             send(signal.SIGKILL)
+            end = time.time() + 2
+            while time.time() < end and any(running(pid) for pid in held):
+                time.sleep(0.1)
+        survivors = {pid for pid in held if pid in sent and running(pid)}
     finally:
         for h in held.values():
             if h is not None:
                 os.close(h)
-    shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
-    return [f"{pid} {first[pid]}" for pid in held]
+    for pid in survivors:
+        kept[pid] = f"{pid} {first[pid]} (signalled, and still running)"
+    return [f"{pid} {first[pid]}" for pid in held if pid in sent and pid not in survivors]
 
 
 def alive(pid: int) -> bool:
@@ -898,7 +1032,7 @@ def cmd_hold(a) -> int:
                     sys.stdout.flush()
             rc = proc.wait()
         except BaseException:  # stopped: take its ssh down with it, as a remote node's
-            os.killpg(proc.pid, signal.SIGKILL)
+            killpg_quiet(proc.pid)
             proc.wait()
             raise
         finally:
@@ -932,8 +1066,11 @@ def cmd_hold(a) -> int:
 def cmd_reap(a) -> int:
     """Remote half: end this run's own processes in this checkout (Machine.reap)."""
     check_run_id(a.run_id)
-    for x in reap_here(ROOT, a.run_id):
+    ended, kept = reap_here(ROOT, a.run_id)
+    for x in ended:
         print(f"gate-reap: {x}", flush=True)
+    for x in kept:
+        print(f"gate-kept: {x}", flush=True)
     return 0
 
 
@@ -1001,6 +1138,11 @@ class Machine:
         self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
         self.announced: dict[str, tuple[str, dict]] = {}  # announce_file -> (a host of this run, the spec naming it)
         self.holds: list[MachineHold] = []  # the run's holds on this machine (`hold_dir`)
+        self.reap_lock = threading.Lock()
+        self.reaped = False
+        self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
+        self.kept: list[str] = []  # `<pid> <name> (why)` per daemon of the checkout it left running
+        self.before: dict[int, str] | None = None  # this machine's: daemons_before, as the run began
 
     def broke(self, what: str, text: str) -> Exception:
         """What an ssh exit 255 mid-run is: a refusal retrying cannot change, or a loss."""
@@ -1015,25 +1157,45 @@ class Machine:
         for h in self.holds:
             h.abandon()
 
-    def reap(self, root: Path, run_id: str) -> None:
-        """The run has no more nodes here: end what of it is still running in its checkout
-        there (reap_here), before its line and hold let anything else onto the machine."""
-        if self.lost or not self.contacted:
-            return  # never contacted again; or not contacted at all (every node resumed)
-        if self.ssh is None:
-            ended = reap_here(root, run_id)
-        else:
-            r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
-                         f"tools/gate reap --run-id {shlex.quote(run_id)}"], 120)
-            ended = [x[len("gate-reap: "):] for x in r.stdout.splitlines() if x.startswith("gate-reap: ")]
-            if r.returncode:
-                print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})", flush=True)
+    def reap(self, root: Path, run_id: str, stopping: bool = False) -> None:
+        """The run has no more nodes here, or it was stopped (`stopping`): end what of it is
+        still running there, and every daemon its checkout's build runs (reap_here), before
+        its line and hold let anything else onto the machine. Once per run; what it ended is
+        kept in `ended`, for the run's record."""
+        with self.reap_lock:
+            if self.reaped or self.lost or not self.contacted:
+                return  # done; never contacted again; or not contacted at all (every node resumed)
+            if self.ssh is not None and STOPPING.is_set() and not stopping:
+                return  # the run is stopping: its own reaping goes there (an ssh now would be refused)
+            if self.ssh is None:
+                ended, kept = reap_here(root, run_id, self.before)
+            else:
+                r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
+                             f"tools/gate reap --run-id {shlex.quote(run_id)}"], 60 if stopping else 120,
+                            force=stopping)
+                ended = [x[len("gate-reap: "):] for x in r.stdout.splitlines() if x.startswith("gate-reap: ")]
+                kept = [x[len("gate-kept: "):] for x in r.stdout.splitlines() if x.startswith("gate-kept: ")]
+                if r.returncode:
+                    print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})",
+                          flush=True)
+                    if not stopping:
+                        return  # not done: a stopped run's own reaping tries again
+            self.reaped = True
+            self.ended += ended
+            self.kept += kept
         if ended:
             print(f"gate: {self.name}: ended the run's own processes: {', '.join(ended)}", flush=True)
+        if kept:
+            print(f"gate: {self.name}: left running: {', '.join(kept)}", flush=True)
 
-    def release(self, root: Path, run_id: str, hosts: dict[str, dict]) -> None:
-        """The run has no more nodes here: remove its line (release_here)."""
-        for path, (host, spec) in self.announced.items():
+    def release(self, root: Path, run_id: str, hosts: dict[str, dict], stopping: bool = False) -> None:
+        """The run has no more nodes here, or it was stopped (`stopping`, after its reaping):
+        remove its line (release_here), once."""
+        if self.ssh is not None and STOPPING.is_set() and not stopping:
+            return  # the run is stopping: its own release goes there (an ssh now would be refused)
+        with self.reap_lock:
+            todo, self.announced = self.announced, {}
+        for path, (host, spec) in todo.items():
             if self.ssh is None:
                 said = release_here(spec, run_id)
             elif self.lost:
@@ -1041,7 +1203,7 @@ class Machine:
             else:
                 r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
                              f"tools/gate release --host {shlex.quote(host)} --machine {shlex.quote(self.name)} "
-                             f"--run-id {shlex.quote(run_id)}"], 120)
+                             f"--run-id {shlex.quote(run_id)}"], 60 if stopping else 120, force=stopping)
                 said = next((x[len("gate-release: "):] for x in r.stdout.splitlines()
                              if x.startswith("gate-release: ")), None) \
                     or f"could not release {path} (exit {r.returncode}); its line expires on its own"
@@ -1188,15 +1350,17 @@ class Machine:
         cmd = [*on_, "--no-sync", " ".join(shlex.quote(x) for x in cmd)]
         size = None  # the machine's measure of the node's artifacts, once it has printed it
         result = None  # the node's last word: its absence with ssh's 255 is a broken connection
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        proc = launch(cmd)
+        if proc is None:
+            return "fail", "the run is stopping"
         # Reaching the machine is bounded; the job's deadline runs from its start, so other
         # runs' slots do not count against it.
         never_arrived = threading.Event()
 
         def unreached():
             never_arrived.set()
-            os.killpg(proc.pid, signal.SIGKILL)
-        kill = lambda: os.killpg(proc.pid, signal.SIGKILL)  # noqa: E731
+            killpg_quiet(proc.pid)
+        kill = lambda: killpg_quiet(proc.pid)  # noqa: E731
         startup, killer = threading.Timer(STARTUP_TIMEOUT, unreached), threading.Timer(timeout, kill)
         startup.start()
         tail: list[str] = []
@@ -1231,6 +1395,7 @@ class Machine:
         finally:
             startup.cancel()
             killer.cancel()
+            untrack(proc)
         if never_arrived.is_set():
             raise Lost(f"{self.name} did not start the node within {STARTUP_TIMEOUT} s")
         if rc == on.SSH_LOST and result is None:
@@ -1495,7 +1660,7 @@ class MachineHold:
             return subprocess.CompletedProcess(p.args, p.returncode, out, err)
         except subprocess.TimeoutExpired:
             if not keep:
-                os.killpg(p.pid, signal.SIGKILL)
+                killpg_quiet(p.pid)
                 p.communicate()
             return subprocess.CompletedProcess(p.args, 124, "", f"no answer in {timeout:.0f} s")
         finally:
@@ -1525,8 +1690,7 @@ class MachineHold:
             self.abandoned = True  # remove() sends nothing, whatever a renewal in flight reports
             p = self.proc
         if p is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
+            killpg_quiet(p.pid)
 
     def remove(self) -> None:
         """Stop renewing, and remove the file without keeping the run waiting long: a removal
@@ -1535,8 +1699,7 @@ class MachineHold:
             self.stop.set()
             p = self.proc
         if p is not None:  # a renewal now could land after the removal
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
+            killpg_quiet(p.pid)
         if not self.contacted or self.absent or self.abandoned:  # nothing to remove, and no ssh that could wake it
             return
         try:
@@ -1548,7 +1711,7 @@ class MachineHold:
             self.tell(f"not removed on {self.ssh} ({err}); it lapses within {gate_announce.WINDOW.seconds // 60} min")
 
 
-IN_FLIGHT: set[int] = set()  # process groups of this run's transfers and remote nodes
+IN_FLIGHT: set[int] = set()  # process groups of this run's transfers, remote nodes and jobs here
 IN_FLIGHT_LOCK = threading.Lock()
 STOPPING = threading.Event()  # set by stop_in_flight: nothing bounded starts after it
 
@@ -1559,17 +1722,38 @@ def stop_in_flight() -> None:
     with IN_FLIGHT_LOCK:
         STOPPING.set()
         pgids = list(IN_FLIGHT)
-    for pgid in pgids:
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    for pgid in pgids:  # each group alone: one that cannot be signalled leaves the rest to kill
+        killpg_quiet(pgid)
 
 
-def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedProcess:
-    """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
+def launch(cmd: list[str], **kw) -> subprocess.Popen | None:
+    """A node's job here, or its ssh to another machine, in a group stop_in_flight ends; None,
+    and nothing started, once the run is stopping (checked and registered under one lock)."""
     with IN_FLIGHT_LOCK:
         if STOPPING.is_set():
+            return None
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **kw)
+        IN_FLIGHT.add(p.pid)
+    return p
+
+
+def untrack(p: subprocess.Popen) -> None:
+    with IN_FLIGHT_LOCK:
+        IN_FLIGHT.discard(p.pid)
+
+
+def killpg_quiet(pgid: int) -> None:
+    """SIGKILL a process group that may be gone: macOS answers EPERM for a group with no
+    member left to signal (only zombies), Linux ESRCH."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)
+
+
+def bounded(cmd: list[str], timeout: float, stdin=None, force: bool = False) -> subprocess.CompletedProcess:
+    """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies. Once
+    the run is stopping, only what its stop itself runs (`force`) starts."""
+    with IN_FLIGHT_LOCK:
+        if STOPPING.is_set() and not force:
             return subprocess.CompletedProcess(cmd, 1, "", "the run is stopping\n")
         p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              start_new_session=True)
@@ -1578,7 +1762,7 @@ def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedP
         out, err = p.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        killpg_quiet(p.pid)
         p.communicate()
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s: {cmd[0]}\n")
     finally:
@@ -1687,8 +1871,8 @@ def cmd_run(a) -> int:
         if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter or resume goes with it")
-        if dirty:
-            raise GateError("--post needs a clean worktree (no changes, no untracked files): "
+        if dirty or not (ROOT / ".git").exists():
+            raise GateError("--post needs a clean worktree (a git checkout, with no changes and no untracked files): "
                             "a status says what one exact commit did")
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
                           capture_output=True).returncode:
@@ -1703,7 +1887,7 @@ def cmd_run(a) -> int:
     run_dir = run_dir or RUNS_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     if not a.resume:  # the directory is this run's now: no earlier run's pass may be resumed from it
-        for st in run_dir.glob("*/*/status.json"):
+        for st in [*run_dir.glob("*/*/status.json"), *run_dir.glob("ended.json")]:
             st.unlink()
     # What the run tests: a clean worktree's commit, synced as that commit's files to every
     # machine (so an edit made while the run goes reaches none of them, and a reused tree's
@@ -1749,11 +1933,15 @@ def cmd_run(a) -> int:
     lock_hash = subprocess.run([str(ROOT / "tools/env"), "--lock-hash"], capture_output=True, text=True,
                                check=True).stdout.strip()  # what the remote machines must have installed
     machines: dict[str, Machine] = {}
+    # the daemons this checkout's build runs here as the run begins: in a git checkout, not the run's to end
+    before_here = None if synced_checkout(ROOT) else daemons_before(ROOT)
 
     def machine(name: str) -> Machine:
         if name not in machines:
             machines[name] = Machine("local", None, run_id=run_id) if name == "local" else \
                 Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id)
+            if name == "local":
+                machines[name].before = before_here
         return machines[name]
 
     machine_of: dict[tuple[str, str], str | None] = {}
@@ -1971,6 +2159,7 @@ def cmd_run(a) -> int:
         started[mkey].start()
 
     live = None
+    finished = False
     remote = sorted({cfg.machines[x]["ssh"] for x in (set(v for v in machine_of.values() if v) | candidates)
                      if x != "local" and x in cfg.machines})
     for name in {v for v in machine_of.values() if v and v != "local"} | candidates:  # written by the
@@ -2009,13 +2198,38 @@ def cmd_run(a) -> int:
             start(mkey)
         for t in list(started.values()):
             t.join()
+        finished = True
     finally:
+        if live is not None or not finished:
+            stop_in_flight()  # stopped by a signal: nothing of this run writes there or runs after this
+        if not finished:  # stopped (a signal, an error here): its workers' own reaping may never come;
+            # a remote node whose ssh went is ended by that reaping (its command names the run)
+            def stop_there(m: Machine) -> None:  # its processes first, then its line: other CI yields to it
+                try:
+                    m.reap(ROOT, run_id, True)
+                finally:
+                    m.release(ROOT, run_id, cfg.hosts, True)
+            stops = [threading.Thread(target=stop_there, args=(m,), daemon=True) for m in machines.values()]
+            for t in stops:
+                t.start()
+            for t in stops:
+                t.join(90)
         if live is not None:
-            stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
             os.close(live)
         for m in machines.values():
             for h in m.holds:
                 h.remove()
+        ended = {m.name: m.ended for m in machines.values() if m.ended}
+        kept = {m.name: m.kept for m in machines.values() if m.kept}
+        if ended or kept:  # the run's record of what it stopped and what it left, however it ended
+            # (summary.json's too, when one is written); a resume's adds to its earlier attempts'
+            were: dict[str, dict[str, list[str]]] = {}
+            with contextlib.suppress(OSError, ValueError):
+                were = json.loads((run_dir / "ended.json").read_text()) if a.resume else {}
+            for key, now in (("ended", ended), ("kept", kept)):
+                for k, v in now.items():
+                    were.setdefault(key, {}).setdefault(k, []).extend(v)
+            (run_dir / "ended.json").write_text(json.dumps(were, indent=2) + "\n")
 
     lost = {m.name: m.lost for m in machines.values() if m.lost}
     for n in nodes.values():  # a node that did not pass in this run leaves no pass of an earlier one behind
@@ -2031,7 +2245,7 @@ def cmd_run(a) -> int:
               "(those on other machines ran the commit)", flush=True)
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed,
                "requested": a.names, "hosts": hosts, "as": here,
-               "picks": picks, "lost": lost, "gate_errors": crashed,
+               "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended, "kept": kept,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
@@ -2194,6 +2408,26 @@ def cmd_sweep(a) -> int:
 WORKFLOW = ".github/workflows/gate.yml"
 
 
+# The hosted job's caches. Only a run on main saves (SAVES); a pull request restores and
+# never saves, since a cache saved on a pull request's merge ref serves that pull request
+# alone and, at about 0.8 GB a save, pushes the repository past GitHub's 10 GB, whose
+# eviction then takes main's too. So the caches a pull request restores are main's newest:
+# the newest of a prefix is the one restored, and every restore refreshes its last access,
+# which is what eviction goes by (oldest first), so eviction reaches main's newest entries
+# last. Older entries are never restored again and are what eviction removes.
+# - deps: the packages under pkgs/, one directory per recipe. A lock that changes restores
+#   main's newest by prefix, and tools/bootstrap builds only the recipes it lacks.
+# - sccache: a new key per main run (a key is immutable once saved). Before the save, every
+#   entry the run neither read nor wrote is dropped (sccache stamps an entry's mtime when it
+#   reads it), so a saved cache is one commit's two builds and does not grow with history.
+#   Saved only after a gate that passed.
+DEPS_DIR = "~/.local/share/palladion-deps/linux-x86_64"
+SCCACHE_DIR = f"{DEPS_DIR}/cache/sccache"
+SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
+ON_MAIN = "github.ref == 'refs/heads/main'"
+SAVES = f"{ON_MAIN} && !cancelled()"  # not led by `!`, which YAML reads as a tag
+
+
 def render_workflow(cfg: Config) -> str:
     out = [
         "# Generated by `tools/gate ci-workflow` from ci/hosts.toml; edit that and regenerate.",
@@ -2203,6 +2437,7 @@ def render_workflow(cfg: Config) -> str:
         "# runners: the owner's machines post their own statuses (tools/gate run premerge --post).",
         "# The repository is public: no job prints its environment, and no session approves",
         "# a fork's workflow run (.doperpowers/repo-facts.md).",
+        "# Caches: only a run on main saves; a pull request restores main's (tools/lib/gate.py).",
         "name: gate",
         "on:",
         "  pull_request:",
@@ -2212,11 +2447,16 @@ def render_workflow(cfg: Config) -> str:
         "  workflow_dispatch:",
         "concurrency:",
         "  group: gate-${{ github.event.pull_request.number || github.ref }}",
-        "  cancel-in-progress: true",
+        "  # a pull request's superseded run is cancelled; a run on main finishes, and saves the caches",
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
         "permissions:",
         "  contents: read",
         "env:",
         "  PALLADION_SCCACHE_CACHE_SIZE: 3G",
+        "  # the server outlives the gate's builds, so the stats step reads the whole run's",
+        "  SCCACHE_IDLE_TIMEOUT: 0",
+        "  # a fresh runner gains nothing from incremental state, and sccache caches no incremental compile",
+        "  CARGO_INCREMENTAL: 0",
         "jobs:",
     ]
     for h, spec in cfg.hosts.items():
@@ -2234,9 +2474,13 @@ def render_workflow(cfg: Config) -> str:
             *cache_steps(),
             "      # bootstrap checks for the Rust rust-toolchain.toml pins and installs none",
             "      - run: rustup toolchain install --profile minimal \"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' rust-toolchain.toml)\"",
-            "      - run: tools/bootstrap",
-            f"      - run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
+            "      - id: bootstrap",
+            "        run: tools/bootstrap",
+            "      - id: gate",
+            f"        run: tools/gate run premerge --host {h} --as {h} --skip-consumers --no-remote"
             " --run-dir \"$RUNNER_TEMP/gate\"",
+            "      - if: always() && steps.bootstrap.outcome == 'success'",
+            "        run: tools/env sccache --stop-server || true",
             "      - if: always()",
             "        uses: actions/upload-artifact@v7",
             "        with:",
@@ -2250,40 +2494,52 @@ def render_workflow(cfg: Config) -> str:
 
 
 def cache_steps() -> list[str]:
-    # Dependency packages by recipe hash: the newest cache of any lock restores, and
-    # tools/bootstrap reuses every package whose recipe hash is unchanged.
     return [
         "      - id: deps",
         "        uses: actions/cache/restore@v6",
         "        with:",
         "          path: |",
-        "            ~/.local/share/palladion-deps/linux-x86_64/pkgs",
-        "            ~/.local/share/palladion-deps/linux-x86_64/tools",
+        f"            {DEPS_DIR}/pkgs",
+        f"            {DEPS_DIR}/tools",
         "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
         "          restore-keys: deps-linux-x86_64-",
         "      - uses: actions/cache/restore@v6",
         "        with:",
-        "          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache",
+        f"          path: {SCCACHE_DIR}",
         "          key: sccache-linux-x86_64-${{ github.run_id }}",
         "          restore-keys: sccache-linux-x86_64-",
+        f"      - if: {ON_MAIN}",
+        f"        run: touch \"{SCCACHE_MARK}\"",
     ]
 
 
 def cache_save_steps() -> list[str]:
+    deps = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
+    # only after a gate that passed: one that failed may have built neither preset, and the trim
+    # would then leave less than was restored, which the next pull request would restore
+    sccache = f"{SAVES} && steps.gate.outcome == 'success'"
     return [
-        "      - if: always() && steps.deps.outputs.cache-hit != 'true'",
+        f"      - if: {deps}",
         "        run: tools/bootstrap --gc",
-        "      - if: always() && steps.deps.outputs.cache-hit != 'true'",
+        f"      - if: {deps}",
         "        uses: actions/cache/save@v6",
         "        with:",
         "          path: |",
-        "            ~/.local/share/palladion-deps/linux-x86_64/pkgs",
-        "            ~/.local/share/palladion-deps/linux-x86_64/tools",
+        f"            {DEPS_DIR}/pkgs",
+        f"            {DEPS_DIR}/tools",
         "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
-        "      - if: always()",
+        f"      - if: {sccache}",
+        "        id: trim",
+        "        run: |",
+        f"          find {SCCACHE_DIR} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
+        f"          find {SCCACHE_DIR} -mindepth 1 -type d -empty -delete",
+        f"          du -sh {SCCACHE_DIR}",
+        f"      - if: {sccache} && steps.trim.outcome == 'success'",
         "        uses: actions/cache/save@v6",
         "        with:",
-        "          path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache",
+        f"          path: {SCCACHE_DIR}",
+        # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
+        # finds the key taken and saves nothing over the newer commits' cache
         "          key: sccache-linux-x86_64-${{ github.run_id }}",
     ]
 

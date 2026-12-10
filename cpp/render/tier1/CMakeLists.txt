@@ -19,6 +19,10 @@ pld_test(pld_render_tier1_test SOURCES tests/tier1_test.cpp DEPS pld_render_tier
 # gpu, so the gate's gpu-smoke runs it on the mini and the L4; it skips outside a gate job.
 pld_test(pld_render_tier1_half_encode SOURCES tests/half_encode_test.cpp DEPS pld_render_tier1 pld_render_tier0_gpu pld_tier1_shaders LABELS gpu)
 
+# CardDepthGpu (K6.g): the production card depth on the device, bit for bit the CPU's (src/internal.h,
+# card_centre_depth), so a compiler that reorders its sums fails. Labelled gpu: gpu-smoke runs it.
+pld_test(pld_render_tier1_card_depth_gpu SOURCES tests/card_depth_gpu_test.cpp DEPS pld_render_tier1 pld_tier1_shaders LABELS gpu)
+
 # The tile variant's pixel-rate shading: nothing its per-sample fragments compute is left a call
 # (shaders/tier1/tier1_tile.slang, "Inlining"). The AIR step runs where the Metal toolchain is installed;
 # labelled gpu so that it runs in the gate's mac GPU job, whose PALLADION_REQUIRE_METAL_TOOLCHAIN=1

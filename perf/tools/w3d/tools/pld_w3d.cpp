@@ -13,6 +13,10 @@
 //   pld-w3d --flat layers:N [...]                 N full-frame translucent scene-referred quads at distinct
 //                                               depths: every covered sample's list is N long (the sorts'
 //                                               shallow and deep cases)
+//   pld-w3d --flat cards:N [...]                  N tilted display-referred cards over the frame at distinct
+//                                               depths, each a translucent backing and a square on it (two
+//                                               layers of one card at every pixel of the square; K6.g's
+//                                               card-heavy case)
 //   pld-w3d --flat overlay:N [...]                a 2D-only frame: N overlay rectangles at fractional positions
 //                                               at every shutter step, half of them translucent, no Tier-1
 //                                               content (Tier 0's resolve and the 2D composite alone)
@@ -22,7 +26,9 @@
 // 8-bit target and the entity buffer, Y5 (the overlay's records), and per shutter step every part of
 // Y10 through the capture seam: ow, s, entity and depth; edge as whether the pixel's samples differ,
 // and the store's record of each such pixel in pixel order (which slot a pixel takes depends on the
-// order invocations reach an atomic, so the index itself is not hashed). Two builds whose files are equal stored the same values (K6.f: the identity a change of
+// order invocations reach an atomic, so the index itself is not hashed). With PLD_W3D_DUMP=DIR in the
+// environment each step's ow, s, entity and depth are also written raw, packed rows, to
+// DIR/f<frame>-s<step>-<name>.bin (a diagnosis of what two builds' differing hashes differ in). Two builds whose files are equal stored the same values (K6.f: the identity a change of
 // shader code must keep).
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
@@ -148,8 +154,9 @@ Args parse(int argc, char** argv) {
     else usage("unknown argument " + k);
   }
   if (a.sync != "derived" && a.sync != "oracle") usage("--sync is derived or oracle");
-  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0 && a.flat.rfind("overlay:", 0) != 0)
-    usage("--flat is scene, display, layers:N or overlay:N");
+  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0 && a.flat.rfind("overlay:", 0) != 0 &&
+      a.flat.rfind("cards:", 0) != 0)
+    usage("--flat is scene, display, layers:N, cards:N or overlay:N");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   if (!a.hash.empty()) {
     a.entity = true;  // a hash covers the entity buffer, so the frame renders it
@@ -236,6 +243,11 @@ class StoredHash {
         const auto* p = static_cast<const uint8_t*>(dev_.mapRead(st.tex[i]));
         std::vector<uint8_t> packed(px * kBpp[i]);
         for (uint32_t r = 0; r < st.h; ++r) std::memcpy(&packed[size_t(r) * st.w * kBpp[i]], p + size_t(r) * st.row[i], size_t(st.w) * kBpp[i]);
+        if (i != 2 && !dump.empty()) {
+          std::FILE* df = std::fopen((dump + "-s" + std::to_string(k) + "-" + names[i] + ".bin").c_str(), "wb");
+          if (!df || std::fwrite(packed.data(), 1, packed.size(), df) != packed.size()) throw std::runtime_error("PLD_W3D_DUMP: cannot write");
+          std::fclose(df);
+        }
         if (i != 2) {
           o += std::string(i ? ", " : "") + "\"" + names[i] + "\": \"" + hex(packed) + "\"";
           continue;
@@ -260,6 +272,8 @@ class StoredHash {
     }
     return o + "]}";
   }
+
+  std::string dump;  // PLD_W3D_DUMP's DIR/f<frame>, or empty
 
   void clear() {
     for (Step& st : steps_) {
@@ -309,6 +323,7 @@ int argc, char** argv) try {
   std::vector<uint8_t> preset;
   const std::map<Hash, std::vector<uint8_t>>* res = nullptr;
   cf::Built fixture;
+  std::map<Hash, std::vector<uint8_t>> card_paths;  // --flat cards:N's path
   if (!a.flat.empty()) {
     namespace kit = cf::kit;
     kit::Scene sc(a.width, a.height, a.steps);
@@ -319,6 +334,49 @@ int argc, char** argv) try {
       for (uint32_t k = 0; k < n; ++k)
         sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0 + 0.5 * k), 1 + k, S::RadiometricDomain::SceneReferred, true,
                 {0.2 + 0.05 * (k % 8), 0.3, 0.5 - 0.03 * (k % 8)}, 0.25, {0.1, 0.1, 0.1});
+    } else if (a.flat.rfind("cards:", 0) == 0) {
+      const uint32_t n = uint32_t(std::stoul(a.flat.substr(6)));
+      if (n == 0 || n > 64) usage("--flat cards:N takes N from 1 to 64");
+      S::PathDataT pd;  // the unit square
+      pd.verbs = {uint8_t(S::PathVerb::MoveTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo),
+                  uint8_t(S::PathVerb::Close)};
+      pd.points = {0, 0, 1, 0, 1, 1, 0, 1};
+      flatbuffers::FlatBufferBuilder fbb;
+      fbb.ForceDefaults(true);
+      fbb.Finish(S::PathData::Pack(fbb, &pd));
+      const std::vector<uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+      const Hash h = palladion::ir::blake3(bytes);
+      card_paths.emplace(h, bytes);
+      // Tilted about X by t radians, so depth varies down the frame: the plane rises towards the camera by
+      // H tan t over the frame's height, at most 900 m so every card stays between the near and far planes
+      // (0.5 and 1000 m); its bottom edge is 20 m away.
+      const double W = a.width, H = a.height, t = std::atan(std::min(std::tan(0.5), 900.0 / H));
+      for (uint32_t k = 0; k < n; ++k) {
+        auto card = std::make_unique<S::InWorldCardT>();
+        card->entity = 1 + k;
+        card->domain = S::RadiometricDomain::DisplayReferred;
+        // Plane units are pixels: x across, y up the tilted plane, which spans the frame's height on screen.
+        const float m[16] = {1, 0, 0, 0, 0, float(std::cos(t)), float(std::sin(t)), 0, 0, float(-std::sin(t)), float(std::cos(t)), 0,
+                             float(-W / 2 + 3.0 * k), float(-H / 2 + 2.0 * k), float(-20.0 - H * std::tan(t) - 0.5 * k), 1};
+        card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+        const double hp = H / std::cos(t);
+        auto glyph = [&](std::array<float, 6> map, std::array<float, 4> c, float opacity) {
+          auto d = std::make_unique<S::Draw2DT>();
+          S::PathGeometryT g;
+          g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+          d->geometry.Set(std::move(g));
+          d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(map.data(), 6));
+          d->fill_rule = S::FillRule::NonZero;
+          S::SolidPaintT paint;
+          paint.color = std::make_unique<S::Vec4f>(c[0], c[1], c[2], c[3]);
+          d->paint.Set(std::move(paint));
+          d->opacity = opacity;
+          card->draws.push_back(std::move(d));
+        };
+        glyph({float(W), 0, 0, float(hp), 0, 0}, {0.2f, 0.25f, 0.3f, 1}, 0.3f);
+        glyph({float(W / 2), 0, 0, float(hp / 2), float(W / 4), float(hp / 4)}, {0.9f, 0.8f, 0.6f, 1}, 0.5f);
+        sc.snapshot().tier1->cards.push_back(std::move(card));
+      }
     } else if (a.flat.rfind("overlay:", 0) == 0) {
       const uint32_t n = uint32_t(std::stoul(a.flat.substr(8)));
       if (n == 0 || n > 100000) usage("--flat overlay:N takes N from 1 to 100000");
@@ -337,6 +395,7 @@ int argc, char** argv) try {
               scene ? cf::Rgb{2.0, 1.5, 1.0} : cf::Rgb{0, 0, 0});
     }
     sc.finish(fixture, a.view, 4);
+    for (auto& [h, b] : card_paths) fixture.resources.emplace(h, b);
     snapshots.assign(a.frames, fixture.snapshot);
     preset = fixture.preset;
     res = &fixture.resources;
@@ -416,6 +475,7 @@ int argc, char** argv) try {
           palladion::reference::write_png((std::filesystem::path(a.png) / ("w3d-" + a.transparency + "-" + std::to_string(f) + ".png")).string(), img);
         }
         if (hashing && hasher) {
+          if (const char* d = std::getenv("PLD_W3D_DUMP")) hasher->dump = std::string(d) + "/f" + std::to_string(f);
           std::fprintf(hash_file, "{\"frame\": %u, \"transparency\": \"%s\", \"steps\": %u, \"hashes\": %s}\n", f, a.transparency.c_str(),
                        a.steps, hasher->json(c).c_str());
           hasher->clear();
