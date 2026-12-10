@@ -422,6 +422,13 @@ struct SceneEvaluator::Impl {
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const;
   void take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene, const Activation& activation) const;
+  /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
+  /// is in force or held, and what a clip that starts from the current value with no
+  /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
+  /// `scene` holds for it (morph_bake.h morph_style), over which its own track applies; else
+  /// the node's value as it sets it, its reads taken from `scene`.
+  void base_value(std::uint32_t node, schema::PropertyId property, std::int64_t t, EvaluatedScene& scene,
+                  Vec4& out) const;
 
   // captures.cpp: what a clip computes once (captures.h).
   /// A clip's start (from the current value) and end values.
