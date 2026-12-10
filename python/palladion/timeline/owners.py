@@ -45,6 +45,7 @@ owner's text indexed (`g[1]`), and otherwise the class and the line that made it
 from __future__ import annotations
 
 import ast
+import bisect
 import inspect
 import linecache
 from dataclasses import dataclass
@@ -101,6 +102,7 @@ class Held:
     members: tuple
     authored: tuple
     edges: tuple
+    slots: tuple = ()  # (authored slot, member) of each member as Manim holds it
 
     @property
     def changed(self) -> bool:
@@ -122,70 +124,82 @@ def _is_owner(x) -> bool:
 class Owners:
     """The per-item table (the module's docstring): its entries are per member
     (`entries`: in owner `g`, the member authored at slot `i`, source → target), and
-    `at` gathers them per owner."""
+    `at` gathers them per owner. Each edited owner keeps its versions, one per edit, so
+    an item's point reads each owner it reaches by a search, not by replaying the edits."""
 
     def __init__(self, scene_list: SL.SceneList | None = None, marks: dict | None = None,
                  stopped: Exception | None = None):
         self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
         self.edges: list[Edge] = []
+        # id(owner) -> ([edge count after each version], [(Held, {slot: Entry})]), in order
+        self._versions: dict[int, tuple[list, list]] = {}
         self._upto = [0]  # writes -> the edges they made
-        self._states: dict[int, tuple] = {}
         if scene_list is None:
             return
         for w, ev in zip(scene_list.writes, scene_list.write_events, strict=True):
             item = getattr(w.animation, "item", None)
             for x in w.removed_from:
                 if _is_owner(x):
-                    self.edges.append(Edge(x, None, w.source, w.target, item, ev))
+                    self._edit(Edge(x, None, w.source, w.target, item, ev))
             if _is_owner(w.owner):
-                self.edges.append(Edge(w.owner, w.index, w.source, w.target, item, ev))
+                self._edit(Edge(w.owner, w.index, w.source, w.target, item, ev))
             self._upto.append(len(self.edges))
+        order = scene_list.applied
+        self._concurrent = order is not None and order.concurrent
+
+    def _edit(self, e: Edge) -> None:
+        self.edges.append(e)
+        counts, versions = self._versions.setdefault(id(e.owner), ([], []))
+        authored = self._authored(e.owner)
+        if versions:
+            held, entries = versions[-1]
+            cur = list(held.slots)
+        else:
+            cur, entries = list(enumerate(authored)), {}
+        if e.index is None:
+            k = next(k for k, (_, m) in enumerate(cur) if m is e.target)
+            slot = cur.pop(k)[0]
+        else:
+            slot = cur[e.index][0]
+            cur[e.index] = (slot, e.target)
+        entries = dict(entries)
+        now = dict(cur)
+        before = entries.get(slot)
+        edits = (*(before.edges if before is not None else ()), e)
+        if now.get(slot) is authored[slot]:
+            entries.pop(slot, None)
+        else:
+            entries[slot] = Entry(e.owner, slot, authored[slot], now.get(slot), edits)
+        held = Held(e.owner, tuple(m for _, m in cur), authored,
+                    (*(versions[-1][0].edges if versions else ()), e), tuple(cur))
+        counts.append(len(self.edges))
+        versions.append((held, entries))
 
     def __bool__(self) -> bool:
         """Whether Manim's replace edits any owner the author can name."""
         return bool(self.edges)
 
-    def _state(self, n: int) -> tuple:
-        """After the first `n` writes: `(entries, held)`, the entries by `(id(owner), slot)`
-        of every member Manim changed, and every edited owner's `Held` by its id."""
-        got = self._states.get(n)
-        if got is None:
-            slots: dict[int, list] = {}  # id(owner) -> [(slot, member)] as Manim holds them
-            touched: dict[tuple, list] = {}  # (id(owner), slot) -> its edits
-            owned: dict[int, list] = {}  # id(owner) -> its edits
-            objs: dict[int, object] = {}
-            for e in self.edges[:self._upto[n]]:
-                key = id(e.owner)
-                objs[key] = e.owner
-                cur = slots.get(key)
-                if cur is None:
-                    cur = slots[key] = list(enumerate(self._authored(e.owner)))
-                if e.index is None:
-                    k = next(k for k, (_, m) in enumerate(cur) if m is e.target)
-                    slot = cur.pop(k)[0]
-                else:
-                    slot = cur[e.index][0]
-                    cur[e.index] = (slot, e.target)
-                touched.setdefault((key, slot), []).append(e)
-                owned.setdefault(key, []).append(e)
-            entries, held = {}, {}
-            for key, cur in slots.items():
-                owner, authored = objs[key], self._authored(objs[key])
-                now = dict(cur)
-                for slot, source in enumerate(authored):
-                    target = now.get(slot)
-                    if target is not source:
-                        entries[(key, slot)] = Entry(owner, slot, source, target, tuple(touched.get((key, slot), ())))
-                held[key] = Held(owner, tuple(m for _, m in cur), authored, tuple(owned[key]))
-            got = self._states[n] = (entries, held)
-        return got
-
     def _authored(self, owner) -> tuple:
         got = self.scene_list._authored.get(id(owner))
         return tuple(got) if got is not None else _members_now(owner)
 
+    def _version(self, key: int, n: int):
+        """`(Held, entries)` of the owner `key` after the first `n` writes, else None."""
+        got = self._versions.get(key)
+        if got is None:
+            return None
+        k = bisect.bisect_right(got[0], self._upto[n]) - 1
+        return got[1][k] if k >= 0 else None
+
     def _mark(self, item, kind: str):
         return self.marks.get((id(item), kind)) if self else None
+
+    def held(self, item, owner, kind: str = "start") -> Held | None:
+        """What Manim's `owner` holds at `item`'s start (or clean-up), where Manim's replace
+        has edited it by then, else None."""
+        mark = self._mark(item, kind)
+        got = self._version(id(owner), mark[0]) if mark is not None else None
+        return got[0] if got is not None else None
 
     def entries(self, item, kind: str = "start") -> dict:
         """The table's entries for `item`: every member of an owner that Manim's replace
@@ -193,7 +207,14 @@ class Owners:
         it that takes its subject off ("cleanup"), by `(id(owner), slot)`. Empty where none
         has changed or the model did not reach `item`."""
         mark = self._mark(item, kind)
-        return self._state(mark[0])[0] if mark is not None else {}
+        out: dict = {}
+        if mark is None:
+            return out
+        for key in self._versions:
+            got = self._version(key, mark[0])
+            if got is not None:
+                out.update(((key, slot), e) for slot, e in got[1].items())
+        return out
 
     def at(self, item, kind: str = "start") -> dict | None:
         """The same gathered per owner, by its id (`Held`: what Manim's owner holds then);
@@ -201,32 +222,37 @@ class Owners:
         mark = self._mark(item, kind)
         if mark is None:
             return {} if kind == "start" else None
-        return self._state(mark[0])[1]
+        out = {}
+        for key in self._versions:
+            got = self._version(key, mark[0])
+            if got is not None:
+                out[key] = got[0]
+        return out
 
-    def unordered(self, item, kind: str = "start") -> list[Edge]:
-        """The edits whose order against `item`'s start (or clean-up) the tree leaves to the
-        solve: in another branch of a `Parallel`, neither before nor after it."""
+    def unordered(self, item, owner, kind: str = "start") -> Edge | None:
+        """An edit of `owner` whose order against `item`'s start (or clean-up) the tree
+        leaves to the solve (in another branch of a `Parallel`, neither before nor after
+        it), else None."""
         mark = self._mark(item, kind)
-        order = self.scene_list.applied if self.scene_list is not None else None
-        if mark is None or order is None:
-            return []
-        i = mark[1]
+        got = self._versions.get(id(owner))
+        if mark is None or got is None or not self._concurrent:
+            return None
+        order, i = self.scene_list.applied, mark[1]
         tied = order.anc[i] | order.desc[i]
-        return [e for e in self.edges if e.event != i and not tied >> e.event & 1]
+        return next((e for e in got[1][-1][0].edges if e.event != i and not tied >> e.event & 1), None)
 
     def final(self) -> dict:
         """What every edited owner holds at the timeline's end, by its id."""
-        return self._state(len(self._upto) - 1)[1] if self else {}
+        return {key: v[1][-1][0] for key, v in self._versions.items()}
 
     def changed_ever(self) -> dict:
         """Every owner whose members Manim's replace changed at some point, by id: its
         state after the last edit that left it changed."""
         out: dict = {}
-        for n in range(1, len(self._upto)):
-            if self._upto[n] != self._upto[n - 1]:
-                for key, held in self._state(n)[1].items():
-                    if held.changed:
-                        out[key] = held
+        for key, (_, versions) in self._versions.items():
+            last = next((h for h, _ in reversed(versions) if h.changed), None)
+            if last is not None:
+                out[key] = last
         return out
 
 
@@ -260,39 +286,41 @@ def refuse(compiler) -> None:
         return
     from .composition import AnimationGroup
 
+    edited = set(owners._versions)
     names = None
     for item in compiler.items:
         named = _named(item, AnimationGroup)
         if not named:
             continue
         for kind in ("start", "cleanup"):
-            held = owners.at(item, kind)
-            if held is None:
+            if owners._mark(item, kind) is None:
                 continue
-            changed = {k: h for k, h in held.items() if h.changed}
-            loose = {}
-            for e in owners.unordered(item, kind):
-                loose.setdefault(id(e.owner), e)
-            if not changed and not loose:
-                continue
-            hit = _reach(named, set(changed) | set(loose))
+
+            def hits(h, kind=kind):
+                if id(h) not in edited:
+                    return False
+                held = owners.held(item, h, kind)
+                return (held is not None and held.changed) or owners.unordered(item, h, kind) is not None
+
+            hit = _reach(named, hits)
             if hit is None:
                 continue
             names = names or _Names(compiler)
             root, role, path, owner = hit
-            if id(owner) in loose:
-                final = owners.final().get(id(owner))
-                raise _unordered(names, item, root, role, path, owner, loose[id(owner)], final)
-            if kind == "cleanup" and id(owner) not in {k for k, h in owners.at(item).items() if h.changed}:
-                raise _in_play(names, item, root, role, path, changed[id(owner)], owners.at(item).get(id(owner)))
-            raise _later(names, item, root, role, path, changed[id(owner)])
+            loose = owners.unordered(item, owner, kind)
+            if loose is not None:
+                raise _unordered(names, item, root, role, path, owner, loose, owners.final().get(id(owner)))
+            held, before = owners.held(item, owner, kind), owners.held(item, owner)
+            if kind == "cleanup" and not (before is not None and before.changed):
+                raise _in_play(names, item, root, role, path, held, before)
+            raise _later(names, item, root, role, path, held)
     ever = owners.changed_ever()
     if not ever:
         return
     from palladion.mobject.animate import live_reads
 
     for handle, site, what, role in live_reads():
-        hit = _reach([(handle, role)], set(ever))
+        hit = _reach([(handle, role)], lambda h: id(h) in ever)
         if hit is not None:
             names = names or _Names(compiler)
             raise _live(names, handle, site, what, hit, ever[id(hit[3])])
@@ -323,14 +351,14 @@ def _named(item, group_cls) -> list:
     return out
 
 
-def _reach(named, owner_ids: set):
-    """The first of `named`'s handles whose authored family reaches one of `owner_ids`,
-    depth first: `(root, role, path of member indices, owner)`, else None."""
+def _reach(named, hits):
+    """The first of `named`'s handles whose authored family reaches a handle `hits`
+    answers, depth first: `(root, role, path of member indices, that handle)`, else None."""
     for root, role in named:
         stack, seen = [(root, ())], set()
         while stack:
             h, path = stack.pop()
-            if id(h) in owner_ids:
+            if hits(h):
                 return root, role, path, h
             if id(h) in seen:
                 continue

@@ -217,10 +217,16 @@ class SceneList:
 
     def _put(self, owner, members: list) -> None:
         self.edited[id(owner)] = tuple(members)
-        self._members_changed()
+        self._members_changed(owner)
 
-    def _members_changed(self) -> None:
-        self._family.clear()
+    def _members_changed(self, owner=None) -> None:
+        """Members changed: of `owner` (only the families holding it are read again), or
+        of anything."""
+        if owner is None:
+            self._family.clear()
+        else:
+            key = id(owner)
+            self._family = {k: f for k, f in self._family.items() if key not in f}
         self._version += 1
 
     def owner(self, key: int):
@@ -336,6 +342,9 @@ class SceneList:
                         self.write_events.append(self._event)
                     return True
             for mob in list(lst):
+                family = self.family(mob)
+                if id(old_mobject) not in family and id(new_mobject) not in family:
+                    continue  # its lists hold neither: searching them finds nothing and takes nothing out
                 if replace_in_list(self.submobjects(mob), mob, "submobjects"):
                     return True
             return False
