@@ -1507,13 +1507,13 @@ TEST(Morph, UnderTheViewGroupAPathEndpointBakesTheSameUnderAnyCamera) {
 // camera that moves with time, and is refused under one on a runtime input, as on trunk.
 TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
   enum class Drive { Static, Time, Runtime };
-  auto fill = [](Package& s, double zoom, Drive drive, std::uint32_t* m) {
+  auto fill = [](Package& s, double zoom, Drive drive, std::uint32_t* m, double angle = 0.7) {
     const auto iv = s.frames(10);
     s.t().root = s.seq({iv, s.frames(2)});
     const std::uint32_t view = s.group();
     s.pkg->composition->view_group = view;
-    s.base(view, P::Angle, constant({0.7}));
-    s.base(view, P::Translation, constant({1.5, -0.5, 0}));
+    s.base(view, P::Angle, constant({angle}));
+    s.base(view, P::Translation, constant({1.5 * angle, -0.5, 0}));
     if (drive == Drive::Runtime)
       s.base(view, P::Scale, expr({s.slider("zoom").id, s.b.constant(1).id, s.b.constant(1).id}));
     else if (drive == Drive::Time)
@@ -1550,6 +1550,20 @@ TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
     EXPECT_LE(worst, std::sqrt(5.0) * kFrameTolerance);
   }
   EXPECT_NE(sizes[0], sizes[1]) << "an octave of zoom changes the sampling: the named exception";
+  {
+    // Within one octave (a zoom in (1, 2) samples at one tolerance) the bytes are the same,
+    // whatever the camera's zoom, angle and translation there.
+    SCOPED_TRACE("two cameras within an octave");
+    std::uint32_t m0 = 0, m1 = 0;
+    Package s0, s1;
+    fill(s0, 1.25, Drive::Static, &m0, 0.7);
+    fill(s1, 1.75, Drive::Static, &m1, -2.1);
+    const auto b0 = build(s0), b1 = build(s1);
+    ASSERT_TRUE(b0 && b1);
+    const auto bytes = morph_bytes(*b0, m0);
+    ASSERT_FALSE(bytes.empty());
+    EXPECT_EQ(bytes, morph_bytes(*b1, m1));
+  }
   {
     SCOPED_TRACE("a camera that moves with time");
     std::uint32_t m = 0;
