@@ -307,9 +307,10 @@ def check_copied(compiler, item, targets) -> None:
                 whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
                 when = "before it" if before(w, item) else "beside it"
                 what, by = type(item).__name__, type(w).__name__
-                # the one remedy that builds for every writer refused here: played after, a writer
-                # is skipped above whatever it writes (a geometry writer is refused whatever it
-                # ends on, and one whose end is not a number cannot be written into the base)
+                # the one remedy that builds for every writer refused here: played after the fade, a
+                # writer is skipped above whatever it writes. Its end written into the base builds
+                # only with the writer removed (a geometry writer is refused whatever it ends on),
+                # and loses its move
                 raise NotImplementedError(
                     f"{what} at {item.site[0]}:{item.site[1]}: {by} at {w.site[0]}:{w.site[1]} changes {prop} of "
                     f"{whose} {when}, and the play fades in a copy of the target as authored (Manim copies it as it "
