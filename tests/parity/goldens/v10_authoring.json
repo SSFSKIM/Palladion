@@ -1,0 +1,5286 @@
+{
+ "cases": [
+  {
+   "class": "Add",
+   "kind": "arrow",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "axes",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "brace",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "dashed",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "equation",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "graph",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "group",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "group with text",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "layout",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "letter",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "number",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "part",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "shape",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "surface",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "table",
+   "manim": "ValueError"
+  },
+  {
+   "class": "Add",
+   "kind": "text",
+   "manim": "ValueError"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextLetterByLetter",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "AddTextWordByWord",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyComplexFunction",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyFunction",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMatrix",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyMethod",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunction",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "arrow",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "axes",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "brace",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "dashed",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "equation",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "graph",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "group",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "group with text",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "layout",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "letter",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "number",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "part",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "shape",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "surface",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "table",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "text",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ApplyWave",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Blink",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Broadcast",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "arrow",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "axes",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "brace",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "dashed",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "equation",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "graph",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "group",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "group with text",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "layout",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "letter",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "part",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "shape",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "surface",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "table",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "text",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "arrow",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "axes",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "brace",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "dashed",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "equation",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "graph",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "group",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "group with text",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "layout",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "letter",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "part",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "shape",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "surface",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "table",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "text",
+   "manim": "TypeError"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Circumscribe",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ClockwiseTransform",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ComplexHomotopy",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "CounterclockwiseTransform",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Create",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "CyclicReplace",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "DrawBorderThenFill",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeIn",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeOut",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeToColor",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransform",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "FadeTransformPieces",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Flash",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "FocusOn",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "axes",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "brace",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "dashed",
+   "manim": "TypeError"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "equation",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "graph",
+   "manim": "TypeError"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "group",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "group with text",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "layout",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "letter",
+   "manim": "TypeError"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "number",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "part",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "shape",
+   "manim": "TypeError"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "surface",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "table",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
+   "kind": "text",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromCenter",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromEdge",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "GrowFromPoint",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Homotopy",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Indicate",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "MaintainPositionRelativeTo",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveAlongPath",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "MoveToTarget",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "PhaseFlow",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "RemoveTextLetterByLetter",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ReplacementTransform",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Restore",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotate",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Rotating",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ScaleInPlace",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowIncreasingSubsets",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "arrow",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "axes",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "brace",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "dashed",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "equation",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "graph",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "group",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "group with text",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "layout",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "letter",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "number",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "part",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "shape",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "surface",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "table",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "text",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlash",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "ShrinkToCenter",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "arrow",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "axes",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "brace",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "dashed",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "equation",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "graph",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "group",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "group with text",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "layout",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "letter",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "number",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "part",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "shape",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "surface",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "table",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "text",
+   "manim": "NameError"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "SpinInFromNothing",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "SpiralIn",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Swap",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Transform",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformFromCopy",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingShapes",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "arrow",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "axes",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "brace",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "dashed",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "graph",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "group",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "group with text",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "layout",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "letter",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "number",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "part",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "shape",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "surface",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "table",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "text",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "graph",
+   "manim": "IndexError"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "letter",
+   "manim": "IndexError"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "shape",
+   "manim": "IndexError"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "TypeWithCursor",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Uncreate",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "graph",
+   "manim": "IndexError"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "letter",
+   "manim": "IndexError"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "shape",
+   "manim": "IndexError"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "UntypeWithCursor",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Unwrite",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromAlphaFunc",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "UpdateFromFunc",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Wiggle",
+   "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "arrow",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "axes",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "brace",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "dashed",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "group",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "group with text",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "layout",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "letter",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "number",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "part",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "shape",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "surface",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "table",
+   "manim": "ok"
+  },
+  {
+   "class": "Write",
+   "kind": "text",
+   "manim": "ok"
+  }
+ ],
+ "generator": "tests/parity/generators/v10_authoring.py",
+ "manim": "0.20.1"
+}

@@ -1,0 +1,2266 @@
+# The authoring grid's record (C3 composite, V10; tests/parity/authoring/test_authoring.py reads it).
+# A head that changes a cell's outcome edits that cell's line and nothing else in this directory, and lists it among other owners' files in its facts.
+# A new cell, a new kind or class, or a change to what an outcome means is V10's alone.
+#
+# Each cell is "builds", {refused = "<diagnostic code>"} (the SDK refuses at the author's line,
+# naming its fix), or {gap = "<owning head or lane>", why = "...", saw = "<what the probe
+# met>"}. Ranked builds > refused > gap: a cell that ranks lower than its line fails the test;
+# one that ranks higher fails it too, until its line is flipped in the same head.
+# {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself refuses (the golden
+# goldens/v10_authoring.json, from generators/v10_authoring.py): outside the ranking, owned by
+# no one, and not observed; only V10 records it, from that golden.
+# Cells are one to a line with a blank line between, so two heads that flip neighbouring
+# cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
+# runner's default provider does is the two lines below, and no cell depends on them. Until
+# "selects a part of an equation" reads "builds", every cell whose subject is a part or a number
+# fails at the author's line in an author's run; until "selects a letter of a text" does, every
+# cell whose subject is a letter does.
+
+["the runner's default provider"]
+"selects a part of an equation" = {gap = "K9", why = "the runner's default provider does not ask the daemon for structure", saw = "RuntimeError"}
+
+"selects a letter of a text" = {gap = "K9", why = "the runner's default provider does not ask the daemon for structure", saw = "RuntimeError"}
+
+
+[Add]
+arrow = {manim = "ValueError"}
+
+axes = {manim = "ValueError"}
+
+brace = {manim = "ValueError"}
+
+dashed = {manim = "ValueError"}
+
+equation = {manim = "ValueError"}
+
+graph = {manim = "ValueError"}
+
+group = {manim = "ValueError"}
+
+"group with text" = {manim = "ValueError"}
+
+layout = {manim = "ValueError"}
+
+letter = {manim = "ValueError"}
+
+number = {manim = "ValueError"}
+
+part = {manim = "ValueError"}
+
+shape = {manim = "ValueError"}
+
+surface = {manim = "ValueError"}
+
+table = {manim = "ValueError"}
+
+text = {manim = "ValueError"}
+
+
+[AddTextLetterByLetter]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[AddTextWordByWord]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ApplyComplexFunction]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ApplyFunction]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[ApplyMatrix]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ApplyMethod]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[ApplyPointwiseFunction]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ApplyPointwiseFunctionToCenter]
+arrow = {manim = "TypeError"}
+
+axes = {manim = "TypeError"}
+
+brace = {manim = "TypeError"}
+
+dashed = {manim = "TypeError"}
+
+equation = {manim = "TypeError"}
+
+graph = {manim = "TypeError"}
+
+group = {manim = "TypeError"}
+
+"group with text" = {manim = "TypeError"}
+
+layout = {manim = "TypeError"}
+
+letter = {manim = "TypeError"}
+
+number = {manim = "TypeError"}
+
+part = {manim = "TypeError"}
+
+shape = {manim = "TypeError"}
+
+surface = {manim = "TypeError"}
+
+table = {manim = "TypeError"}
+
+text = {manim = "TypeError"}
+
+
+[ApplyWave]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Blink]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[Broadcast]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = {gap = "V5", why = "Broadcast of <TextGlyph 0 'H' of Text>: a copy of it is drawn inside Text (a copy of a part stays in its owner), and Bro", saw = "NotImplementedError"}
+
+number = "builds"
+
+part = {gap = "V5", why = "Broadcast of TexSelection(part 0 'a^2' of MathTex): a copy of it is drawn inside MathTex (a copy of a part stays in its ", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[ChangeDecimalToValue]
+arrow = {manim = "AttributeError"}
+
+axes = {manim = "AttributeError"}
+
+brace = {manim = "AttributeError"}
+
+dashed = {manim = "AttributeError"}
+
+equation = {manim = "AttributeError"}
+
+graph = {manim = "AttributeError"}
+
+group = {manim = "AttributeError"}
+
+"group with text" = {manim = "AttributeError"}
+
+layout = {manim = "AttributeError"}
+
+letter = {manim = "AttributeError"}
+
+number = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {manim = "AttributeError"}
+
+shape = {manim = "AttributeError"}
+
+surface = {manim = "AttributeError"}
+
+table = {manim = "AttributeError"}
+
+text = {manim = "AttributeError"}
+
+
+[ChangingDecimal]
+arrow = {manim = "TypeError"}
+
+axes = {manim = "TypeError"}
+
+brace = {manim = "TypeError"}
+
+dashed = {manim = "TypeError"}
+
+equation = {manim = "TypeError"}
+
+graph = {manim = "TypeError"}
+
+group = {manim = "TypeError"}
+
+"group with text" = {manim = "TypeError"}
+
+layout = {manim = "TypeError"}
+
+letter = {manim = "TypeError"}
+
+number = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {manim = "TypeError"}
+
+shape = {manim = "TypeError"}
+
+surface = {manim = "TypeError"}
+
+table = {manim = "TypeError"}
+
+text = {manim = "TypeError"}
+
+
+[Circumscribe]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[ClockwiseTransform]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ComplexHomotopy]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[CounterclockwiseTransform]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Create]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+
+[CyclicReplace]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[DrawBorderThenFill]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+
+[FadeIn]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[FadeOut]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[FadeToColor]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[FadeTransform]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[FadeTransformPieces]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Flash]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[FocusOn]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[GrowArrow]
+arrow = "builds"
+
+axes = {manim = "Exception"}
+
+brace = {manim = "Exception"}
+
+dashed = {manim = "TypeError"}
+
+equation = {manim = "Exception"}
+
+graph = {manim = "TypeError"}
+
+group = {manim = "Exception"}
+
+"group with text" = {manim = "Exception"}
+
+layout = {manim = "Exception"}
+
+letter = {manim = "TypeError"}
+
+number = {manim = "Exception"}
+
+part = {manim = "Exception"}
+
+shape = {manim = "TypeError"}
+
+surface = {manim = "Exception"}
+
+table = {manim = "Exception"}
+
+text = {manim = "Exception"}
+
+
+[GrowFromCenter]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[GrowFromEdge]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[GrowFromPoint]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[Homotopy]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = {gap = "V5", why = "Homotopy: a Flex node has no geometry to warp", saw = "TypeError"}
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "Homotopy: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+
+[Indicate]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[MaintainPositionRelativeTo]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[MoveAlongPath]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[MoveToTarget]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[PhaseFlow]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[RemoveTextLetterByLetter]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ReplacementTransform]
+arrow = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
+
+axes = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+brace = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
+
+"group with text" = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
+
+layout = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+letter = {gap = "V5", why = "a morph whose source is a glyph of a typeset node", saw = "NotImplementedError"}
+
+number = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+part = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+table = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[Restore]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[Rotate]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[Rotating]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[ScaleInPlace]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[ShowIncreasingSubsets]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+
+equation = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters a", saw = "NotImplementedError"}
+
+graph = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+
+number = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: let", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "ShowIncreasingSubsets shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are its ", saw = "NotImplementedError"}
+
+shape = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+
+surface = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+
+table = "builds"
+
+text = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters and ", saw = "NotImplementedError"}
+
+
+[ShowPartial]
+arrow = {manim = "NotImplementedError"}
+
+axes = {manim = "NotImplementedError"}
+
+brace = {manim = "NotImplementedError"}
+
+dashed = {manim = "NotImplementedError"}
+
+equation = {manim = "NotImplementedError"}
+
+graph = {manim = "NotImplementedError"}
+
+group = {manim = "NotImplementedError"}
+
+"group with text" = {manim = "NotImplementedError"}
+
+layout = {manim = "NotImplementedError"}
+
+letter = {manim = "NotImplementedError"}
+
+number = {manim = "NotImplementedError"}
+
+part = {manim = "NotImplementedError"}
+
+shape = {manim = "NotImplementedError"}
+
+surface = {manim = "NotImplementedError"}
+
+table = {manim = "NotImplementedError"}
+
+text = {manim = "NotImplementedError"}
+
+
+[ShowPassingFlash]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+
+[ShowPassingFlashWithThinningStrokeWidth]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+
+[ShowSubmobjectsOneByOne]
+arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.fill_opacity (the node at <line>): the clip at <line> [0, 30) overlaps t", saw = "build PROPERTY_CONFLICT"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters", saw = "NotImplementedError"}
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: l", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are it", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V5", why = "Surface has no animatable property 'fill_opacity'", saw = "AttributeError"}
+
+table = "builds"
+
+text = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters an", saw = "NotImplementedError"}
+
+
+[ShrinkToCenter]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[SmoothedVectorizedHomotopy]
+arrow = {manim = "NameError"}
+
+axes = {manim = "NameError"}
+
+brace = {manim = "NameError"}
+
+dashed = {manim = "NameError"}
+
+equation = {manim = "NameError"}
+
+graph = {manim = "NameError"}
+
+group = {manim = "NameError"}
+
+"group with text" = {manim = "NameError"}
+
+layout = {manim = "NameError"}
+
+letter = {manim = "NameError"}
+
+number = {manim = "NameError"}
+
+part = {manim = "NameError"}
+
+shape = {manim = "NameError"}
+
+surface = {manim = "NameError"}
+
+table = {manim = "NameError"}
+
+text = {manim = "NameError"}
+
+
+[SpinInFromNothing]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+
+[SpiralIn]
+arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.translation (the node at <line>): the clip at <line> [0, 30) overlaps th", saw = "build PROPERTY_CONFLICT"}
+
+axes = "builds"
+
+brace = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+dashed = "builds"
+
+equation = {gap = "V5", why = "SpiralIn shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters and glyphs as ", saw = "NotImplementedError"}
+
+graph = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+layout = "builds"
+
+letter = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+number = {gap = "V5", why = "SpiralIn shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: letters and glyp", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "SpiralIn shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are its letters or gl", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+table = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+text = {gap = "V5", why = "SpiralIn shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters and glyphs as mem", saw = "NotImplementedError"}
+
+
+[Swap]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[Transform]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[TransformFromCopy]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[TransformMatchingShapes]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[TransformMatchingTex]
+arrow = {manim = "AssertionError"}
+
+axes = {manim = "AssertionError"}
+
+brace = {manim = "AssertionError"}
+
+dashed = {manim = "AssertionError"}
+
+equation = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {manim = "AssertionError"}
+
+group = {manim = "AssertionError"}
+
+"group with text" = {manim = "AssertionError"}
+
+layout = {manim = "AssertionError"}
+
+letter = {manim = "AssertionError"}
+
+number = {manim = "AssertionError"}
+
+part = {manim = "AttributeError"}
+
+shape = {manim = "AssertionError"}
+
+surface = {manim = "AssertionError"}
+
+table = {manim = "AssertionError"}
+
+text = {manim = "AssertionError"}
+
+
+[TypeWithCursor]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {manim = "IndexError"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {manim = "IndexError"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {manim = "IndexError"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Uncreate]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+
+[UntypeWithCursor]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {manim = "IndexError"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {manim = "IndexError"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {manim = "IndexError"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Unwrite]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+
+[UpdateFromAlphaFunc]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[UpdateFromFunc]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+layout = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+
+[Wiggle]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+graph = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+layout = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+
+[Write]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}

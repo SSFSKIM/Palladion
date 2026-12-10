@@ -31,3 +31,14 @@ field names that script. A generator that writes several goldens says so in
 `SHARED` of `python/palladion/mobject/tests/test_parity_harness.py` (today `v2_paths`:
 `v2_dash`, `v2_partial`, `v2_shape_key`; `v2_morph`: `v2_align`, `v2_warp`; `v7_coords`: `v7_number_line`, `v7_axes`, `v7_polar_plane`). That test (c3-sdk) enforces both, so adding
 a golden needs no edit here.
+
+`authoring/` is the authoring grid (V10): every animation class on every kind of subject, built
+as an author's run builds it, against `authoring/outcomes.toml`. The classes are every class the
+coverage table (`palladion.compat.table`) lists among the release's animations, less those that
+take no subject (they hold other animations, are an abstract base, or hold nothing; listed in
+`authoring_cells.py`). The kinds are one subject per way the SDK represents what an animation
+acts on: each node kind a drawn handle wraps, each collection, each selection, and each
+composite whose members an animation reaches otherwise than a plain collection's
+(`authoring_cells.KINDS`). A cell the pinned release itself refuses is its own outcome, set
+apart from the others and owned by no one, from the golden `goldens/v10_authoring.json`. A head edits the
+line of a cell whose outcome it changes; everything else in `authoring/` is V10's.
