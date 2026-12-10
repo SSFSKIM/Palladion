@@ -18,7 +18,7 @@ import pytest
 from palladion.mobject import using_measure_provider
 
 from . import golden
-from .test_transform_fade import _effectively_visible, _owned_play
+from .test_transform_fade import _owned_play, _painted, built
 from .test_transform_typeset_build import daemon, release  # noqa: F401 (fixtures)
 
 FT_TMS = ["FadeTransform", "TransformMatchingShapes"]
@@ -47,25 +47,6 @@ def _run(scene, tmp: Path, pld_ir: str):
     return ev
 
 
-def _leaves(ev, frame: int) -> list:
-    """The keys of the nodes that draw at `frame`: visible, with every node holding them,
-    and holding none (an owner's frame draws only its members)."""
-    parents = {n["parent"] for n in ev.nodes}
-    return [n.get("key") for i, n in enumerate(ev.nodes)
-            if i not in parents and _effectively_visible(ev, str(n["id"]), frame)]
-
-
-def _top(ev, frame: int) -> list:
-    """The keys of the scene's top-level nodes at `frame` that draw something, in paint order."""
-    drawing, parents = set(), {n["parent"] for n in ev.nodes}
-    for i, n in enumerate(ev.nodes):
-        if i not in parents and _effectively_visible(ev, str(n["id"]), frame):
-            while n["parent"] > 0:
-                n = ev.nodes[n["parent"]]
-            drawing.add(n.get("key"))
-    return [k for k in ev.drawn(frame) if k in drawing]
-
-
 def _world(ev, key: str, frame: int) -> np.ndarray:
     return golden._hex(ev.node(key, frame)["world"]).reshape(4, 4).T
 
@@ -77,30 +58,29 @@ def _world(ev, key: str, frame: int) -> np.ndarray:
 def test_an_equation_part_on_screen_keeps_its_glyphs_and_places_at_the_clean_up(kind, release, pld_ir,
                                                                                  tmp_path) -> None:
     """Built, the frames around the clean-up draw every glyph of the equation and the
-    triangle, the glyph y where the equation drew it before the play, and the copy the
-    play faded in ends on y. Where y paints is the open item below."""
+    triangle (the square and the copy gone), the glyph y where the equation drew it before
+    the play, and the copy the play faded in ends on y. Where y paints is the open item
+    below."""
     ev = _run(_owned_play("FadeTransform", kind, on_screen=True), tmp_path, pld_ir)
     end = len(ev.frames) - 1
     assert ev.spans["f"][1] == end - 1
-    for k in (0, end - 1, end):
-        drawn = _leaves(ev, k)  # the unkeyed: the plus, and before the play the square
-        assert sorted(x for x in drawn if x is not None) == ["o", "x", "y"], (k, drawn)
-        assert drawn.count(None) == (2 if k == 0 else 1), (k, drawn)
+    assert _painted(ev, 0) == ["a", "x", "p", "y", "o"]  # Manim's draw before the play
+    for k in (end - 1, end):
+        assert _painted(ev, k) == ["x", "p", "y", "o"], k
     np.testing.assert_allclose(_world(ev, "y", end), _world(ev, "y", 0), rtol=0, atol=1e-6)
     np.testing.assert_allclose(_world(ev, "f.target.0", end - 1), _world(ev, "y", end), rtol=0, atol=1e-6)
 
 
-@pytest.mark.xfail(strict=True, reason="open, V3's (who holds a target after a clean-up): the glyph stays drawn in "
-                                       "the equation, below the triangle, where Manim's scene.add draws it on top")
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="open, V3's (who holds a target after a clean-up): the glyph stays drawn in the equation, "
+                          "below the triangle, where Manim's scene.add draws it on top")
 @pytest.mark.parametrize("kind", ["part", "glyph"])
 def test_an_equation_part_on_screen_comes_out_on_top_at_the_clean_up(kind, release, pld_ir, tmp_path) -> None:
     """Manim 0.20.1: the clean-up's `scene.add(eq[2])` removes the part, which
     restructures the equation (its other parts in its place), then adds the part at the
-    top, above the triangle added after the equation."""
-    ev = _run(_owned_play("FadeTransform", kind, on_screen=True), tmp_path, pld_ir)
-    end = len(ev.frames) - 1
-    order = [k for k in ev.drawn(end) if k in ("o", "y")]
-    assert order == ["o", "y"], ev.drawn(end)
+    top: after the play Manim draws x, the plus, the triangle, then y (pinned venv)."""
+    ev = built(lambda: _run(_owned_play("FadeTransform", kind, on_screen=True), tmp_path, pld_ir))
+    assert _painted(ev, len(ev.frames) - 1) == ["x", "p", "o", "y"]
 
 
 # -- a laid-out item -----------------------------------------------------------------------
@@ -128,7 +108,7 @@ def _laid_out_play(cls_name: str):
     provider = RecordedLayout({layout_request(owner): BOXES})
     with using_measure_provider(provider):
         a, o = Square().shift([-3.0, 0.0, 0.0]), Triangle()
-        o.node.key = "o"
+        a.node.key, o.node.key = "a", "o"
         scene = Scene(fps=30)
         scene.add(a, o)
         src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
@@ -141,8 +121,8 @@ def test_a_laid_out_item_off_screen_comes_on_alone_where_the_build_places_it(cls
                                                                            tmp_path) -> None:
     """The row off screen until the clean-up, its layout measured: the build places the
     circle at the solve's origin (the measurement's premise), the copy the play faded in
-    ends on it, and the clean-up frame draws the triangle and then the row, of which the
-    circle alone (Manim's `scene.add(circle)`)."""
+    ends on it, and from the play's last frame the draw is the triangle, then the circle
+    alone, the source and the copy gone (Manim's `scene.add(circle)`)."""
     scene, provider = _laid_out_play(cls_name)
     with using_measure_provider(provider):
         ev = _run(scene, tmp_path, pld_ir)
@@ -150,6 +130,6 @@ def test_a_laid_out_item_off_screen_comes_on_alone_where_the_build_places_it(cls
     np.testing.assert_allclose(_world(ev, "y", end)[:2, 3], BOXES[2][4:6], rtol=0, atol=1e-6)
     copy = next(k for k in ev.ids if k.startswith("f.") and k.endswith("target.0"))
     np.testing.assert_allclose(ev.points(copy, end - 1), ev.points("y", end), rtol=0, atol=1e-6)
+    assert _painted(ev, 0) == ["a", "o"]
     for k in (end - 1, end):
-        assert _top(ev, k) == ["o", "own"], (k, _top(ev, k))
-        assert sorted(_leaves(ev, k)) == ["o", "y"], (k, _leaves(ev, k))
+        assert _painted(ev, k) == ["o", "y"], k

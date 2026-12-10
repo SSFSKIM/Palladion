@@ -285,7 +285,9 @@ def _owned_play(cls_name: str, kind: str, on_screen: bool):
     """`cls_name` from a square onto a part drawn inside an owner: `kind` "part" (an
     equation's `eq[2]`, its glyph `y`), "glyph" (that glyph declared) or "axes" (the
     x axis's tip). The owner, keyed `own`, is on screen from the start where `on_screen`,
-    with a triangle `o` added after it (above it)."""
+    with the square `a` before it and a triangle `o` added after it (above it). Every
+    node that draws is keyed (`_painted`): the axes' `x.line`, `x.tick<i>`, `y.line`,
+    `y.tip`, `y.tick<i>` and the target `y`; the equation's glyphs `x`, `p`, `y`."""
     import palladion
     from palladion import MathTex, Square, Triangle, VGroup
     from palladion.plot import Axes
@@ -294,15 +296,18 @@ def _owned_play(cls_name: str, kind: str, on_screen: bool):
     if kind == "axes":
         owner = Axes(x_range=(-2, 2, 1), y_range=(-1, 1, 1), x_length=4, y_length=2)
         target = owner.x_axis.tip
-        target.node.key = "y"
+        for k, axis in (("x", owner.x_axis), ("y", owner.y_axis)):
+            axis.node.key, axis.tip.node.key = f"{k}.line", "y" if k == "x" else "y.tip"
+            for i, tick in enumerate(axis.ticks):
+                tick.node.key = f"{k}.tick{i}"
     else:
         owner = MathTex("x", "+", "y")
         glyphs = owner.declare_glyphs()
-        glyphs[0].node.key, glyphs[2].node.key = "x", "y"
+        glyphs[0].node.key, glyphs[1].node.key, glyphs[2].node.key = "x", "p", "y"
         target = owner[2] if kind == "part" else glyphs[2]
     owner.node.key = "own"
     a, o = Square().shift([-3.0, 0.0, 0.0]), Triangle()
-    o.node.key = "o"
+    a.node.key, o.node.key = "a", "o"
     scene = Scene(fps=30)
     scene.add(a, *([owner, o] if on_screen else [o]))
     src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
@@ -314,41 +319,55 @@ EVALUATED = [("FadeTransform", "axes"), ("TransformMatchingShapes", "axes")]
 TYPESET = [("FadeTransform", "part"), ("FadeTransform", "glyph")]
 
 
-@pytest.mark.xfail(strict=True, reason="open, V3's (who holds a target after a clean-up): the tip stays drawn in the "
-                                       "axes, below the triangle, where Manim's scene.add draws it on top")
+# Manim 0.20.1's draw of the axes scene, every mobject with points of the scene's list in
+# order (pinned venv): before the play, and after the clean-up with the axes on screen.
+MANIM_AXES_BEFORE = ["a", "x.line", "y", "x.tick0", "x.tick1", "x.tick2", "y.line", "y.tip", "y.tick0", "o"]
+MANIM_AXES_AFTER = ["x.tick0", "x.tick1", "x.tick2", "y.line", "y.tip", "y.tick0", "o", "y"]
+
+
+def built(make):
+    """`make()`, a build and its evaluation; a failure there fails the test outright, so
+    a strict xfail (`raises=AssertionError`) accepts only its own assertion."""
+    try:
+        return make()
+    except AssertionError as e:
+        pytest.fail(f"the build failed: {e}")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="open, V3's (who holds a target after a clean-up): the tip stays drawn in the axes, below "
+                          "the triangle, the x axis's line still drawn, where Manim's scene.add draws the tip on top")
 @pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
 def test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up(cls_name, kind, fake, pld_ir,
                                                                              tmp_path) -> None:
     """Manim 0.20.1, this scene: the clean-up's `scene.add(tip)` first removes the tip,
     which restructures the axes (`restructure_mobjects`: each mobject whose family holds
-    the tip gives way to its members, in its place), then adds the tip at the top. The
-    scene's list after the play is `[VGroup (the x axis's ticks), NumberLine (the y
-    axis), Triangle, ArrowTriangleFilledTip]`: the triangle is below the tip, and the x
-    axis's own line, whose mobject gave way, is no longer drawn. Asserted here: the
-    triangle then the tip, at its scene points."""
-    ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=True), tmp_path)
-    end = len(ev.frames) - 1
-    order = [k for k in ev.drawn(end) if k in ("own", "o", "y")]
-    assert order == ["own", "o", "y"], order
-    np.testing.assert_allclose(ev.points("y", end), _tip_points(), rtol=0, atol=golden.TOL)
+    the tip gives way to its members, in its place), then adds the tip at the top. So
+    after the play Manim draws the x axis's ticks, the y axis, the triangle, then the tip;
+    the x axis's own line, whose mobject gave way, is no longer drawn
+    (`MANIM_AXES_AFTER`). Before the play the draw is Manim's (checked outside the xfail)."""
+    ev = built(lambda: golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=True), tmp_path))
+    if _painted(ev, 0) != MANIM_AXES_BEFORE:
+        pytest.fail(f"before the play: {_painted(ev, 0)}")
+    assert _painted(ev, len(ev.frames) - 1) == MANIM_AXES_AFTER
 
 
 @pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
 def test_a_target_inside_an_owner_off_screen_is_introduced_alone_at_the_top(cls_name, kind, fake, pld_ir,
                                                                            tmp_path) -> None:
     """The owner off screen until the clean-up: Manim's `scene.add(tip)` draws the tip
-    alone, above the triangle. Here the clean-up brings the tip on (the kernel's
-    `introduces_at_end`) and the axes as its frame, at the top: at the clean-up frame the
-    triangle and then the axes are drawn, and of the axes the tip alone, at its scene
-    points, where the copy the play faded in ends."""
+    alone, above the triangle (Manim's draw after the play: the triangle, the tip). Here
+    the clean-up brings the tip on (the kernel's `introduces_at_end`) and the axes as its
+    frame, at the top: at the play's last frame and after it the draw is the triangle and
+    the tip, the source and the copy gone, the tip at its scene points, where the copy the
+    play faded in ends."""
     ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=False), tmp_path)
     end = len(ev.frames) - 1
     assert ev.spans["f"][1] == end - 1  # the play ends a frame before the last, its clean-up there
     copy = next(k for k in ev.ids if k.startswith("f.") and k.endswith("target.0"))
+    assert _painted(ev, 0) == ["a", "o"]
     for k in (end - 1, end):
-        assert [x for x in ev.drawn(k) if x is not None] == ["o", "own"], (k, ev.drawn(k))
-        assert _drawn_inside(ev, "own", k) == ["y"], k
-    assert not ev.visible("y", 0) and not _effectively_visible(ev, ev.ids["own"], end - 2)
+        assert _painted(ev, k) == ["o", "y"], k
     tip = _tip_points()
     np.testing.assert_allclose(ev.points("y", end), tip, rtol=0, atol=golden.TOL)
     np.testing.assert_allclose(ev.points(copy, end - 1), tip, rtol=0, atol=golden.TOL)
@@ -374,18 +393,29 @@ def _effectively_visible(ev, nid: str, frame: int) -> bool:
         n = ev.nodes[n["parent"]]
 
 
-def _drawn_inside(ev, key: str, frame: int) -> list:
-    """The nodes drawn inside `key`'s node at `frame` (their keys), in the package's order."""
-    own = ev.ids[key]
+def _painted(ev, frame: int) -> list:
+    """What draws at `frame`, flattened, in paint order: every leaf node visible with every
+    node that holds it, siblings by `z_index` and then by their order (AD5), an owner's
+    members where the owner paints. Keys, or the type of an unkeyed node."""
+    children: dict[int, list] = {}
+    for i, n in enumerate(ev.nodes):
+        children.setdefault(n["parent"], []).append(i)
+    at = ev.frames[frame]
+    out = []
 
-    def inside(n) -> bool:
-        while n["parent"] > 0:
-            n = ev.nodes[n["parent"]]
-            if str(n["id"]) == own:
-                return True
-        return False
+    def walk(i: int) -> None:
+        n = ev.nodes[i]
+        if i and not at[str(n["id"])]["visible"]:
+            return
+        kids = children.get(i, [])
+        if not kids:
+            out.append(n.get("key", n["type_name"]))
+        z = {k: float.fromhex(at[str(ev.nodes[k]["id"])]["properties"].get("z_index", ["0x0p+0"])[0]) for k in kids}
+        for k in sorted(kids, key=lambda k: (z[k], k)):
+            walk(k)
 
-    return [n.get("key") for n in ev.nodes if inside(n) and _effectively_visible(ev, str(n["id"]), frame)]
+    walk(0)
+    return out
 
 
 # An equation drawn by its glyphs is built by the daemon's typeset stage (`pld-ir` refuses
@@ -428,6 +458,27 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
     placed = m.clips(m.node("own"), z)
     assert len(placed) == 1 and _at_end(m, placed[0].interval)
     assert placed[0].end[0] > m.base[(m.node("o"), z)][0]
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="V6's cure (c3/v6-part-place): an equation never on screen whose part alone is brought on is "
+                          "not centred on its ink, so the part stands off where the equation drawn whole puts it")
+@pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
+def test_an_equation_part_off_screen_stands_where_the_whole_equation_draws_it(cls_name, kind, fake) -> None:
+    """The clean-up brings on the part of an equation never on screen; Manim's equation is
+    centred at construction, on screen or not, so the part stands where the equation on
+    screen draws it. What places the glyph is the equation's translation and its own,
+    compared on the wire with the same play onto the equation on screen."""
+    from palladion.ir import schema_fb as fb
+
+    def placed(on_screen: bool) -> tuple:
+        m = built(lambda: _wire(_owned_play(cls_name, kind, on_screen=on_screen)))
+        return tuple(m.base.get((m.node(k), fb.PropertyId.Translation)) for k in ("own", "y"))
+
+    whole, alone = placed(True), placed(False)
+    if whole[0] is None:
+        pytest.fail("the equation on screen carries no translation: nothing to compare with")
+    assert alone == whole
 
 
 @pytest.mark.parametrize("cls_name, kind, refused", [
