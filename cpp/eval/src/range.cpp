@@ -320,6 +320,7 @@ struct ReadInfo {
   S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t component = 0;
   bool captured = false;
+  std::uint32_t frame = kWorldFrame;  // Read.frame: not enclosed yet (framed)
 };
 
 using RangeKey = std::tuple<std::uint32_t, std::int64_t, std::int64_t>;
@@ -471,6 +472,15 @@ struct RangeEvaluator::Impl {
   }
   bool unavailable(ir::Diagnostics& d, std::uint32_t node, const std::string& what) const {
     return refuse(d, ir::code("BAKE_INPUT_UNAVAILABLE"), node, name(node) + ": " + what);
+  }
+  /// A World or box read in a frame (Read.frame): what this file encloses is the world read,
+  /// so one in a frame is refused where it is used, naming the form that is enclosed.
+  bool framed(ir::Diagnostics& d, const ReadInfo& e) const {
+    return unsupported(d, e.node,
+                       std::string("a read in a frame (Read.frame) is not enclosed yet; read its ") +
+                           channel_name(e.channel) +
+                           " with no frame, in world coordinates, and compose the frame's inverse (from the "
+                           "frame's own World read) in the expression");
   }
   bool invalid(ir::Diagnostics& d, std::int64_t node, const std::string& what) const {
     return refuse(d, ir::code("PACKAGE_INVALID"), node, (node >= 0 ? name(std::uint32_t(node)) + ": " : "") + what);
@@ -934,7 +944,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   if (const auto* rs = comp->reads())
     for (const S::Read* r : *rs) {
       if (r->node() >= count) return invalid(d, -1, "a read names a node out of range");
-      reads.push_back({r->node(), r->channel(), r->property(), r->component(), r->captured()});
+      reads.push_back({r->node(), r->channel(), r->property(), r->component(), r->captured(), r->frame()});
     }
 
   // Nodes, parents first.
@@ -1442,6 +1452,7 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
+  if (e.frame != kWorldFrame && e.channel != S::ReadChannel::Property) return framed(d, e);
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
@@ -1854,6 +1865,7 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
+  if (e.frame != kWorldFrame && e.channel != S::ReadChannel::Property) return framed(d, e), std::nullopt;
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
