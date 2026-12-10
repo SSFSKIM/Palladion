@@ -187,10 +187,12 @@ class RangeEvaluator {
   /// Below the view group, in the group's units: the stroke is StrokeWidth times the
   /// StrokeScale strictly below the group, which is what is drawn where the group's own
   /// StrokeScale is its magnification by the package's structure (its own Scale's x read
-  /// live, or the abs of it, with x and y one expression; its ancestors adding nothing);
-  /// where that structure is not there and a stroke may draw, LAYOUT_UNSUPPORTED names the
-  /// group, what failed and the remedy. A stroke counts as drawn wherever that width may be
-  /// other than 0 (the group's factor may carry it past f32's rounding to 0).
+  /// live, or the abs of it, with x and y one expression; its ancestors adding nothing; neither
+  /// it nor an ancestor a Glyph, whose transform takes in its typeset item's); where that
+  /// structure is not there and a stroke may draw, LAYOUT_UNSUPPORTED names the group, what
+  /// failed and the remedy. A stroke counts as drawn wherever that width may be other than 0
+  /// (the group's factor may carry it past f32's rounding to 0, or past a partial product's
+  /// rounding to 0, which this product, taken apart from its powers of two, never meets).
   ///
   /// Named limits, which the caller's clearance margin stands in front of:
   /// - sized from the path's style (Path2D join, cap, miter_limit): a Miter join's tip
