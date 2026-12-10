@@ -1,0 +1,304 @@
+"""What the warps of this package share (C3 V5, M4; AD8): the depth a traced map reads,
+the check that it keeps z, and each drawn member's handle settings.
+
+- **Depth.** A map is traced with the point's `z` as its own parameter (`Z`, param 3).
+  The engine's warp hands the map a point's two coordinates in the node's embedding; where
+  the map reads `z`, that is the point's depth as it stood when the clip started: its
+  points' own depth (Python's: on screen the depth is not drawn, as Manim's camera drops
+  it, so the engine's points have none) through the node's world transform captured then
+  (`depth`), so a shape at a depth, or one turned out of the plane by an earlier clip, is
+  mapped as Manim maps its points. The points must lie at one depth; what writes them on
+  the timeline is a warp, which holds z, so their depth is Python's throughout. On an
+  in-world card (`InWorld`) the warp hands the map the card's own coordinates, not the
+  scene's, and the depth there is not read yet: a map that reads z on a card is refused.
+- **z kept.** A node's warp holds each point's z. A map whose `z'` is not 0 by its form
+  at `z = 0` moves z: refused at the author's line, as the settled ruling has it. One whose
+  `z'` is 0 there but not `z` itself by its form (a flow's z velocity that is not 0, a
+  matrix that scales z) keeps z only on the plane z = 0: each member must be known to lie
+  there when the animation starts (`on_plane`, asked in the compile's check), else it is
+  refused.
+- **Handles.** Manim's `VMobject.apply_function` pulls each handle to
+  `pre_function_handle_to_anchor_scale_factor` of its distance (0.01), maps it, and pushes
+  it back; where `make_smooth_after_applying_functions` is set it then smooths the
+  handles. Both settings are the receiver's, for its whole family: a `Homotopy` applies
+  the function to each member (`member_smooths`), a transform or a flow to the subject
+  (`receiver_smooths`). A receiver that is not a `VMobject` (a `Group`) maps handles as
+  points (`Mobject.apply_function`), which equals carrying them only for an affine map.
+  The engine carries handles by 0.01 and smooths by the clip's flag; another factor is
+  refused.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from palladion import expr as X
+
+Z = X.param(3)
+
+
+def bind(roots, params: dict) -> tuple:
+    """`roots` with domain parameter `i` replaced by `params[i]`, all at once (a parameter
+    not in `params` stays)."""
+    return replace(roots, lambda e: X.lift(params[e.index]) if e.op == X.Op.Param and e.index in params else None)
+
+
+def replace(roots, leaf) -> tuple:
+    """`roots` with each node `e` for which `leaf(e)` is not None replaced by it, all at
+    once."""
+    done: dict[int, X.Expr] = {}
+    stack = [(r, False) for r in roots]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        got = leaf(e)
+        if got is not None:
+            done[id(e)] = got
+        elif not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in e.args if isinstance(a, X.Expr) and id(a) not in done)
+        else:
+            args = tuple(done[id(a)] if isinstance(a, X.Expr) else a for a in e.args)
+            same = len(args) == len(e.args) and all(a is b for a, b in zip(args, e.args, strict=True))
+            done[id(e)] = e if same else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
+    return tuple(done[id(r)] for r in roots)
+
+
+def zero(e) -> bool:
+    """Whether `e` is 0 by its form: a constant 0, a product with one, a sum of them."""
+    if not isinstance(e, X.Expr):
+        return e == 0
+    if e.op == X.Op.Const:
+        return e.value == 0.0
+    if e.op == X.Op.Mul:
+        return zero(e.args[0]) or zero(e.args[1])
+    if e.op in (X.Op.Add, X.Op.Sub):
+        return zero(e.args[0]) and zero(e.args[1])
+    if e.op in (X.Op.Neg, X.Op.Div):
+        return zero(e.args[0])
+    return False
+
+
+def neutral(e):
+    """`e` with its neutral operations taken off: `a + 0`, `0 + a`, `a - 0`, `a * 1`,
+    `1 * a`, `a / 1`, `--a` (what numpy's arithmetic on a point leaves, `p + RIGHT`'s z)."""
+    while isinstance(e, X.Expr):
+        op, args = e.op, e.args
+        if op == X.Op.Add and _const(args[1], 0.0):
+            e = args[0]
+        elif op == X.Op.Add and _const(args[0], 0.0):
+            e = args[1]
+        elif op == X.Op.Sub and _const(args[1], 0.0):
+            e = args[0]
+        elif op == X.Op.Mul and _const(args[1], 1.0):
+            e = args[0]
+        elif op == X.Op.Mul and _const(args[0], 1.0):
+            e = args[1]
+        elif op == X.Op.Div and _const(args[1], 1.0):
+            e = args[0]
+        elif op == X.Op.Neg and args[0].op == X.Op.Neg:
+            e = args[0].args[0]
+        else:
+            return e
+    return e
+
+
+def _const(e, v: float) -> bool:
+    return isinstance(e, X.Expr) and e.op == X.Op.Const and e.value == v
+
+
+def keeps_z(z_out, what: str, kind: str = "its function", *, velocity: bool = False) -> bool:
+    """Refuses `z'` (a velocity's z with `velocity`) that is not 0 by its form at `z = 0`
+    (it would move z); returns whether it keeps z only on the plane z = 0: `z'` not `z`
+    by its form (a velocity's z not 0)."""
+    z_out = X.lift(z_out)
+    at0 = bind((z_out,), {3: 0.0})[0]
+    if not zero(at0):
+        raise NotImplementedError(f"{what}: {kind} moves z (z' = {at0!r} at z = 0); a node's warp maps the two "
+                                  "coordinates of its plane: keep z")
+    return not zero(z_out) if velocity else neutral(z_out) is not Z
+
+
+def own_depth(member):
+    """The one depth of `member`'s own points as Python holds them, or None where they lie
+    at several depths or one follows a value. (On screen the depth is not drawn, as
+    Manim's camera drops it: the engine's points have none, so a map reads it from here.)"""
+    get = getattr(member, "_own_depths", None)
+    if get is None:
+        return 0.0
+    try:
+        d = np.asarray(get(), dtype=float).reshape(-1)
+    except TypeError:
+        return None
+    if len(d) == 0:
+        return 0.0
+    return float(d[0]) if np.all(d == d[0]) else None
+
+
+def on_plane(compiler, member, at) -> bool:
+    """Whether `member` is known, when `at` starts, to lie on the plane z = 0: its own
+    points at depth 0, and its node and every node above it holding a translation with z
+    0 and a turn about z alone, numbers the compile knows (`compiler.held`)."""
+    if own_depth(member) != 0:
+        return False
+    n = member.node
+    while n is not None:
+        t, q = compiler.held(n, "translation", at=at), compiler.held(n, "rotation", at=at)
+        if t is None or q is None or t[2] != 0 or q[0] != 0 or q[1] != 0:
+            return False
+        n = n.parent
+    return True
+
+
+def turns_in_plane(compiler, node, at) -> bool:
+    """Whether `node` and every node above it are known, when `at` starts, to turn about z
+    alone (`compiler.held`): its z then stays out of the x and y it is drawn at."""
+    n = node
+    while n is not None:
+        q = compiler.held(n, "rotation", at=at)
+        if q is None or q[0] != 0 or q[1] != 0:
+            return False
+        n = n.parent
+    return True
+
+
+def check_depth(animation, compiler, what: str, kind: str, *, reads_z: bool, plane_only: bool) -> None:
+    """The compile's check of a warp whose map reads z (`reads_z`) or keeps z only on the
+    plane z = 0 (`plane_only`). Reading z, a member whose points lie at a depth of their
+    own must be known to turn about z alone: the engine draws its points without that
+    depth, so where a turn brings it into x and y the map would read another point than
+    Manim's (`depth`). Keeping z only on z = 0, each member lies there when it starts. (A
+    member's own depth is Python's throughout: what writes a node's points on the timeline
+    is a warp, which holds z.)"""
+    if not (reads_z or plane_only):
+        return
+    for m in animation.mobject.family_members_with_points():
+        if reads_z and not turns_in_plane(compiler, m.node, animation):
+            earlier = [w for w in compiler.writers(m.node, "geometry")
+                       if w is not animation and not compiler.before(animation, w)]
+            if earlier:
+                raise NotImplementedError(
+                    f"{what}: {kind} reads z, and {type(earlier[0]).__name__} warps {m!r} before it on a node that "
+                    "is, or may be, turned out of the plane: the engine keeps a warped point in the node's plane, "
+                    "where Manim keeps its z, so the depth read here is not Manim's; turn the node about z alone, "
+                    "or write the map without z")
+        if reads_z and own_depth(m) not in (0.0, None) and not turns_in_plane(compiler, m.node, animation):
+            raise NotImplementedError(
+                f"{what}: {kind} reads z, and {m!r}'s points lie at a depth of their own ({own_depth(m)}) on a node "
+                "that is, or may be, turned out of the plane when it starts: the engine draws and warps them without "
+                "that depth, so the map would read x and y that are not Manim's; give the shape its depth by a node "
+                "that is not turned, or turn it about z alone")
+        if plane_only and not on_plane(compiler, m, animation):
+            raise NotImplementedError(
+                f"{what}: {kind} keeps z only on the plane z = 0, and {m!r} is not known to lie there when it "
+                "starts (a depth, a turn out of the plane, or a place the compile does not know): Manim would move "
+                "its points in z, which a node's warp cannot; give the map z' = z (a velocity with z 0), or play it "
+                "on a shape on the plane")
+
+
+def live_reads(roots) -> list:
+    """The Read leaves of `roots` not captured, and the scene's time, each once."""
+    out, seen, stack = [], set(), list(roots)
+    while stack:
+        e = stack.pop()
+        if not isinstance(e, X.Expr) or id(e) in seen:
+            continue
+        seen.add(id(e))
+        if e.op == X.Op.Time or (e.op == X.Op.Read and not e.owner.captured):
+            out.append(e)
+        stack.extend(e.args)
+    return out
+
+
+def captured(roots) -> tuple:
+    """`roots` with each live read taken at the clip's start (`captured=True`); the
+    scene's time, which no capture holds, stays."""
+    from dataclasses import replace as copied
+
+    return replace(roots, lambda e: X.read(copied(e.owner, captured=True))
+                   if e.op == X.Op.Read and not e.owner.captured else None)
+
+
+def reads(roots, index: int) -> bool:
+    """Whether `roots` read domain parameter `index`."""
+    seen, stack = set(), list(roots)
+    while stack:
+        e = stack.pop()
+        if id(e) in seen or not isinstance(e, X.Expr):
+            continue
+        seen.add(id(e))
+        if e.op == X.Op.Param and e.index == index:
+            return True
+        stack.extend(e.args)
+    return False
+
+
+def depth(member, x, y, what: str):
+    """The depth of the point drawn at `(x, y)` of `member`'s node's embedding when the
+    clip started: the point `(u, v, w)` of the node's own coordinates, `w` its points' one
+    depth (`own_depth`), through the captured world transform (column-major `e`): `z = e2·u
+    + e6·v + e10·w + e14`, `(u, v)` solved from `(x, y)` by the affine the engine draws and
+    warps with, the x and y rows at `w = 0` (`path_ops.cpp`'s `apply_warp`). Where the node
+    turns its z into x or y and `w` is not 0, that `(x, y)` is not Manim's: refused in the
+    compile's check (`check_depth`). Refused on an in-world card, whose embedding is the
+    card's own, and where the points lie at several depths (the module's docstring)."""
+    from palladion.core import Node
+    from palladion.mobject.embed import _card_above
+
+    node = member.node
+
+    if node.embedding == Node.EMBEDDINGS["planar_in_world"] or _card_above(node) is not None:
+        raise NotImplementedError(f"{what}: its map reads z, and the {node.type_name} it warps is drawn on an "
+                                  "in-world card (InWorld), where the warp hands the map the card's own coordinates "
+                                  "and the depth is not read yet: write the map without z, or warp the shape as "
+                                  "screen content")
+    w = own_depth(member)
+    if w is None:
+        raise NotImplementedError(f"{what}: its map reads z, and {member!r}'s points lie at several depths (or one "
+                                  "follows a value): a map of a point's x and y cannot read each one's z")
+    e0, e1, e2, e4, e5, e6, e10, e12, e13, e14 = (node.read_world(i, captured=True)
+                                                  for i in (0, 1, 2, 4, 5, 6, 10, 12, 13, 14))
+    dx, dy = x - e12, y - e13
+    det = e0 * e5 - e4 * e1
+    u, v = (e5 * dx - e4 * dy) / det, (e0 * dy - e1 * dx) / det
+    z = e2 * u + e6 * v + e14
+    return z if w == 0 else z + e10 * w
+
+
+def point_map(roots, member, x, y, more: dict, what: str) -> tuple:
+    """`roots` (x', y' of params 0, 1, the depth 3 and what `more` binds) at the point
+    `(x, y)` of `member`: the depth bound only where the map reads it."""
+    params = {0: x, 1: y, **more}
+    if reads(roots, 3):
+        params[3] = depth(member, x, y, what)
+    return bind(roots, params)
+
+
+def member_smooths(member, what: str) -> bool:
+    """Whether Manim's `apply_function` smooths `member`'s handles after its map; refuses a
+    handle factor the engine does not carry by."""
+    from .fading import shown, unwrapped
+
+    factor = unwrapped(getattr(member, "pre_function_handle_to_anchor_scale_factor", 0.01))
+    if isinstance(factor, X.Expr) or factor != 0.01:  # an expression is refused as such, not by its `!=`
+        raise NotImplementedError(f"{what}: {member!r} pulls its handles to {shown(factor)} of their distance before "
+                                  "the map; the warp carries them at Manim's 0.01")
+    return bool(getattr(member, "make_smooth_after_applying_functions", False))
+
+
+def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
+    """Whether Manim's `receiver.apply_function` smooths the handles of `receiver`'s whole
+    family after the map; refuses a receiver whose handles the engine would not carry as
+    Manim does (the module's docstring)."""
+    if not hasattr(receiver, "make_smooth_after_applying_functions"):
+        if affine:
+            return False
+        raise NotImplementedError(f"{what}: {receiver!r} is not a VMobject, so Manim's apply_function maps its "
+                                  "members' handles as points, where the warp carries each with its anchor (the two "
+                                  "agree for an affine map only): give the members in a VGroup")
+    return member_smooths(receiver, what)
+
+
+__all__ = ["Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths", "neutral",
+           "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "replace", "turns_in_plane", "zero"]
