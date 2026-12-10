@@ -49,7 +49,7 @@ from palladion.core.nodes import layout_members
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import Mobject
 from palladion.mobject.handle import family_nodes
-from palladion.mobject.membership import held, members_now, owner_of
+from palladion.mobject.membership import members_now, owner_of
 
 from . import members as _members
 from . import reach as _reach
@@ -145,26 +145,36 @@ def check_items(container, name: str, call: str, also=()) -> None:
                 "members to the container directly, or put them in a nested Flex or Grid, which is one item")
 
 
+def is_one_object(m) -> bool:
+    """Whether `m` is a collection that is one object (its class sets `ONE_OBJECT`: a table,
+    a matrix, a brace label) with no node of its own: a container given it as a member lays
+    it out as one item, under a group of its own (`containers._ItemGroup`)."""
+    return isinstance(m, Mobject) and m.node is None and bool(getattr(type(m), "ONE_OBJECT", False))
+
+
 def _several(m) -> bool:
     """Whether a member stands for items other than itself, by the membership's own walk
     (`family_nodes`: through a collection with no node, and through a handle whose node
-    does not own its members)."""
+    does not own its members). A collection that is one object is one item."""
+    if is_one_object(m):
+        return False
     return m.node is None or len(family_nodes([m], "a container's member")) > 1
 
 
 def _one_object(m):
-    """The first collection that is one object (its class sets `ONE_OBJECT`) and has no node
-    of its own that `m` puts in a container, walking as the membership does: through a
-    handle with no node and one that does not own its members, stopping at an owner. Reads
-    the members as declared now (`members_now`), so it resolves nothing; iterative, so any
-    depth of plain groups passes."""
+    """The first collection that is one object held inside `m` (not `m` itself), walking as
+    the membership does: through a handle with no node and one that does not own its
+    members, stopping at an owner. Reads the members as declared now (`members_now`), so it
+    resolves nothing; iterative, so any depth of plain groups passes."""
+    if is_one_object(m):
+        return None
     stack, seen = [m], set()
     while stack:
         h = stack.pop()
         if not isinstance(h, Mobject) or id(h) in seen:
             continue
         seen.add(id(h))
-        if h.node is None and getattr(type(h), "ONE_OBJECT", False):
+        if h is not m and is_one_object(h):
             return h
         if h.node is None or not h._owns_members():
             stack.extend(reversed(members_now(h)))
@@ -173,18 +183,19 @@ def _one_object(m):
 
 def check_one_object(container, call: str, x) -> None:
     """Refuses a join of a collection that is one object (a table, a matrix, a brace label:
-    its class sets `ONE_OBJECT`) while it has no node of its own: a container lays out a
-    collection with no node as its members, one item each, which would pull the object's
-    pieces apart (C3 AD11: what is meant as one item has a node of its own)."""
+    its class sets `ONE_OBJECT`) held inside another member `x` (a plain collection, or a
+    path holding parts): the container lays out `x`'s members as items one by one and groups
+    only its own members that are one object, since an edit of `x` does not pass through the
+    container, which could then neither make the group nor let it go (C3 AD11)."""
     o = _one_object(x)
     if o is None:
         return
-    inside = "" if o is x else f", inside {x!r},"
     raise TypeError(
-        f"{call}: {o!r}{inside} is one object made of pieces, and it has no node of its own, so "
-        f"{_members.label(container)} would lay out each piece as an item of its own and pull them apart. It is laid "
-        f"out as one item once {type(o).__name__} has a node of its own; until then place it outside the container, "
-        f"relative to one of its items (`obj.next_to(row[0], DOWN)`)")
+        f"{call}: {_members.label(o)}, inside {_members.label(x)}, is one object made of pieces, and "
+        f"{_members.label(container)} lays one out as one item only when it is given to the container itself: "
+        f"{_members.label(x)}'s members are items one by one, so its "
+        f"pieces would be pulled apart. Give {type(o).__name__} to the container directly "
+        f"(`{_members.var(container)}.add(obj)`), or put it in a nested Flex or Grid")
 
 
 def check_held(container, name: str, call: str, xs) -> None:
@@ -200,17 +211,18 @@ def check_held(container, name: str, call: str, xs) -> None:
         for x in xs:
             check_one_object(container, call, x)
     for x in xs:
-        if not isinstance(x, Mobject) or x.node is None:
+        if not isinstance(x, Mobject) or (x.node is None and not is_one_object(x)):
             continue
-        through = next((m for m in container.submobjects
-                        if m is not x and any(n is x.node for n in family_nodes([m], call))), None)
+        through = None if x.node is None else next(
+            (m for m in container.submobjects if m is not x and any(n is x.node for n in family_nodes([m], call))),
+            None)
         if through is not None:
             raise ValueError(
                 f"{call}: {_members.label(x)} is an item of {_members.label(container)} through {through!r}, whose "
                 "members are items of the container one by one, so adding or removing it by name is not one edit of "
                 "the members: pass that member's members to the container directly, or put them in a nested Flex or "
                 "Grid, which is one item")
-        if name in _JOINING and not any(x is h for h in held(container)):
+        if name in _JOINING and not any(x is h for h in container._items()):
             inside = next((m for m in container.submobjects if m is not x and any(h is x for h in m.get_family())),
                           None)
             if inside is not None:
@@ -252,7 +264,7 @@ def bind(container, name: str, args, kwargs) -> dict:
     for m in named:
         if name in _JOINING:
             check_one_object(container, call, m)
-        if not isinstance(m, Mobject) or m.node is None:
+        if not isinstance(m, Mobject) or (m.node is None and not is_one_object(m)):
             what = "has no node of its own" if isinstance(m, Mobject) else f"is a {type(m).__name__}"
             raise TypeError(f"{call}: {m!r} {what}: an item of a pose is a handle with a node of its own (name each "
                             "member of a collection)")
@@ -273,7 +285,7 @@ def members_of(container, b: dict, call: str) -> tuple:
         node, table = container.node, container.node.TABLE
         m = _members.container_members(table, b["members"], call, _members.var(container))
     else:
-        node, table = b["item"].node, "LayoutItem"
+        node, table = container._item_node(b["item"]), "LayoutItem"
         m = _members.item_members(container, b["item"], b["members"], call)
     layout_members(table, m, node, pose=True)  # refuses a value of the wrong kind, before anything merges it
     return node, table, m
@@ -291,16 +303,18 @@ class Flow:
     def base(cls, container) -> Flow:
         """The base: the members in order, each in the flow unless its node says otherwise."""
         seq = list(container.submobjects)
-        return cls(container, seq, {id(m): m.node is None or flowing(m.node) for m in seq})
+        nodes = {id(m): container._item_node(m) for m in seq}
+        return cls(container, seq, {id(m): nodes[id(m)] is None or flowing(nodes[id(m)]) for m in seq})
 
     @classmethod
     def at_pose(cls, container, scene) -> Flow:
         """At a pose's start: the items (node order), then each pose of the container
         declared before it in this build, by `order` in force, then node order."""
-        items = held(container)
-        on = {id(h): flowing(h.node) for h in items}
-        order = {id(h): (h.node.layout_item or {}).get("order", 0) for h in items}
-        by_node = {id(h.node): h for h in items}
+        items = container._items()
+        nodes = {id(h): container._item_node(h) for h in items}
+        on = {id(h): flowing(nodes[id(h)]) for h in items}
+        order = {id(h): (nodes[id(h)].layout_item or {}).get("order", 0) for h in items}
+        by_node = {id(nodes[id(h)]): h for h in items}
         for sets in declared(container, scene):
             for nid, members in sets:
                 h = by_node.get(nid)
@@ -368,10 +382,11 @@ def presence(container, name: str, args, kwargs) -> tuple[list, list]:
     """`_layout_presence`: what the call introduces at the animation's end, and what it
     removes there."""
     b = bind(container, name, args, kwargs)
+    xs = list(b.get("mobjects", ()))  # an object as itself: its group exists only once it is a member
     if name in _JOINING:
-        return list(b["mobjects"]), []
+        return xs, []
     if name == "remove":
-        return [], list(b["mobjects"])
+        return [], xs
     return [], []
 
 
@@ -413,7 +428,7 @@ def adopt(container, calls):
     new: list = []
     known: dict[int, tuple] = {}  # id -> (handle, in the flow), where the chain says so
     writes: list = []  # (the call's keywords, their checked form)
-    items = held(container)  # its resolved direct children: a collection's members included
+    items = container._items()  # its resolved direct children: a collection's members included
     for name, args, kwargs in calls:
         call = _call(container, name)
         b = bind(container, name, args, kwargs)
@@ -439,12 +454,13 @@ def adopt(container, calls):
         kwargs.update(checked)
     if not new:
         return None
+    # An object's group is made by the join itself, so it has nothing to restore.
     had = [(weakref.ref(m), None if m.node.layout_item is None else dict(m.node.layout_item),
-            None if m.node.parent is None else weakref.ref(m.node.parent)) for m in new]
+            None if m.node.parent is None else weakref.ref(m.node.parent)) for m in new if m.node is not None]
     try:  # the writes on the items come last; one that fails undoes those made before it
         container.add(*new)
         for m in new:
-            m.node.set_layout_item(in_flow=False)
+            container._item_node(m).set_layout_item(in_flow=False)
     except BaseException:
         _restore(had, after_undo=False)
         raise
@@ -520,7 +536,7 @@ def plan(container, calls, scene, site) -> list:
         elif name == "sort":
             if p["submob_func"] is None:
                 for m in flow.flow():
-                    no_base_slot(m, call + where)
+                    no_base_slot(container, m, call + where)
             flow.sort(sort_key(p["point_to_num_func"], p["submob_func"], call + where))
         elif name == "invert":
             flow.invert()
@@ -544,7 +560,7 @@ def plan(container, calls, scene, site) -> list:
         for i, h in enumerate(flow.seq):
             state(h)["order"] = i
     out = [(container.node, own)] if own else []
-    return out + [(h.node, m) for h, m in stated.values()]
+    return out + [(container._item_node(h), m) for h, m in stated.values()]
 
 
 def sort_key(point_to_num_func, submob_func, call: str):
@@ -557,10 +573,10 @@ def sort_key(point_to_num_func, submob_func, call: str):
     return lambda m: constant(point_to_num_func(m.get_center()), "sort")
 
 
-def no_base_slot(m, call: str) -> None:
+def no_base_slot(container, m, call: str) -> None:
     """In a pose, the default sort key cannot read an item with no slot on the base (it
     joins the flow by a pose)."""
-    if not flowing(m.node):
+    if not flowing(container._item_node(m)):
         raise ValueError(f"{call}: sort's default key reads each item's centre on the base, and "
                          f"{_members.label(m)} has no slot on the base (it joins the flow by a pose): give the key "
                          "as `sort(submob_func=...)`, a function of the item")

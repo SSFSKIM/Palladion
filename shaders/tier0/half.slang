@@ -1,26 +1,22 @@
-// Ported from S1 (spike/s1 at 5197ba0, shaders/half.slang).
-// IEEE binary16 <-> binary32 with integer ops only (round to nearest even), so no target needs
-// a 16-bit-float or 16-bit-int capability (slangc lowers f32tof16 to OpFConvert via half on SPIR-V,
-// which requires shaderFloat16 + shaderInt16).
+// Y5's halves (palladion/render/tier0/gpu_resolve.h, Rounding; C1 FD10, Rounding).
+// f2h is the device's cast: on SPIR-V GLSL.std.450 PackHalf2x16, which needs no 16-bit capability
+// (Slang's f32tof16 there goes through a half type and declares Float16 and Int16); on Metal, a
+// conversion to half. The CPU's to_half (gpu_resolve.cpp) is the rule it must equal: round to
+// nearest, ties to even, subnormals kept, a magnitude from 65520 up an infinity (below that it rounds
+// to at most 65504). tier0-gpu's mirror row (b_s identical) and tier0-xbackend (b_s hashes equal
+// across the hosts) fail if a device's cast moves off it; the reported HalfEncode
+// (cpp/render/tier1/tests/half_encode_test.cpp) runs it over every finite float and both infinities.
+// A NaN is outside the rule.
 uint f2h(float f) {
-  uint x = asuint(f);
-  uint sign = (x >> 16) & 0x8000u;
-  int e = int((x >> 23) & 0xFFu) - 112;
-  uint m = x & 0x7FFFFFu;
-  if (e >= 31) return sign | 0x7C00u;
-  if (e <= 0) {
-    if (e < -10) return sign;
-    m |= 0x800000u;
-    uint shift = uint(14 - e);
-    uint h = m >> shift, rem = m & ((1u << shift) - 1u), halfway = 1u << (shift - 1u);
-    if (rem > halfway || (rem == halfway && (h & 1u) != 0u)) h++;
-    return sign | h;
+  __target_switch {
+  case spirv:
+    float2 v = float2(f, 0.0);
+    return spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
+  default:
+    return f32tof16(f);
   }
-  uint h = (uint(e) << 10) | (m >> 13);
-  uint rem = m & 0x1FFFu;
-  if (rem > 0x1000u || (rem == 0x1000u && (h & 1u) != 0u)) h++;
-  return sign | h;
 }
+// Ported from S1 (spike/s1 at 5197ba0, shaders/half.slang): a half's value with integer ops only.
 float h2f(uint h) {
   uint sign = (h & 0x8000u) << 16;
   uint e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;

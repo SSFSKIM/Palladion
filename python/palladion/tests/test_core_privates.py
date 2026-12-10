@@ -29,24 +29,12 @@ C1_OWNED = ("core/", "ir/", "expr/", "client/", "runner/")
 
 # file (relative to python/palladion), attribute -> the accessor it waits for.
 ALLOWED: dict[tuple[str, str], str] = {
-    # V6's equations (#62): a node's set properties, snapshotted to undo a failed conversion
-    # and copied from an equation to its glyphs; waits for a public accessor of a node's set
-    # properties (C1), or V6 moving to the per-property accessors. Moved to glyphs/ with
-    # V6's M6 (the lazy base an equation and a text share).
-    ("glyphs/typeset.py", "_props"): "a public read/write of a node's set properties (C1)",
-    ("glyphs/parts.py", "_props"): "a public read/write of a node's set properties (C1)",
     # #84's membership snapshot: every set property of each node in the trees a
     # conversion touches, restored when it fails.
     ("mobject/membership.py", "_props"): "a public read/write of a node's set properties (C1)",
     # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
-    # `Compiler.held`: whether every clip on a node's property is one the compile wrote (an
-    # animation may write one on the node directly), counted; `Compiler.outside`: what a
-    # node's clips read, for the transaction to restore; `Compiler._touch` and
-    # `restore_enrolled`: a node outside the transaction the compile writes clips on, its
-    # clips put back (or a transaction that takes a node once the block has begun, C1).
-    ("timeline/compile.py", "_clips"): "K9's `Node.clips(prop=None)`",
 }
 
 

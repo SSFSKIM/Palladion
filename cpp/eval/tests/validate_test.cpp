@@ -415,7 +415,7 @@ struct LayoutPkg : Pkg {
   /// A pose of `container` with provenance at line 40 + its index.
   S::LayoutPoseT& pose(std::uint32_t container) {
     auto p = std::make_unique<S::LayoutPoseT>();
-    p->container = container;
+    p->node = container;
     p->provenance = std::make_unique<S::ProvenanceT>();
     p->provenance->file = "scene.py";
     p->provenance->line = 40 + std::uint32_t(pkg->composition->layout_poses.size());

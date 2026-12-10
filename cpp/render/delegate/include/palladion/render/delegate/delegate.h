@@ -38,6 +38,7 @@
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/keys.h"
+#include "palladion/render/delegate/frame_cache.h"
 #include "palladion/render/frame/frame.h"
 #include "palladion/rhi/preset.h"
 #include "palladion/rhi/rhi.h"
@@ -134,27 +135,84 @@ class RenderDelegate {
 
 // ------------------------------------------------------------------ frames, in order
 
-struct FrameResult {
+/// Where a delivered frame's pixels came from.
+enum class FrameSource : std::uint8_t {
+  Rendered,  // through the frame entry point
+  Reused,    // its frame key equals the frame delivered before it: that frame's pixels
+  Cached,    // its render key's entry in the frame cache (frame_cache.h)
+};
+
+class FrameResult {
+ public:
   std::int64_t frame = 0;
   ir::Hash frame_key;
-  bool rendered = false;  // false: equal to the previous frame's key, its pixels reused
-  const frame::CpuFrame* pixels = nullptr;  // valid during the callback
+  ir::Hash render_key;  // H(frame key, preset key, RenderOptions::epoch)
+  FrameSource source = FrameSource::Rendered;
+  bool rendered = false;  // source == Rendered
+  /// With RenderOptions::repeat, the earlier frame this one repeats (its frame key's first
+  /// frame in this call), not adjacent to it; else -1. Such a frame has no output and no pixels
+  /// of its own: the consumer uses what it kept of that frame.
+  std::int64_t repeats = -1;
+  /// The BLAKE3 of the pixels when it is known without hashing them (a cached frame's header).
+  std::optional<ir::Hash> digest;
+  /// The frame on the GPU, valid during the callback: the final target of the rendered frame
+  /// this is or repeats (frame.h: read it with passes recorded after finish, on this thread, as
+  /// K7's sinks do). Null when the pixels came from the cache, or repeat a cached frame.
+  const frame::FrameOutput* output = nullptr;
+  /// The frame's pixels (and entity ids with RenderOptions::entity). A frame on the GPU is read
+  /// back on the first call, which blocks; a frame from the cache is already on the CPU.
+  const frame::CpuFrame& pixels() const { return fetch_(); }
+
+  std::function<const frame::CpuFrame&()> fetch_;
 };
 
 struct RenderStats {
   std::uint64_t frames = 0;    // delivered
   std::uint64_t rendered = 0;  // through the frame entry point
   std::uint64_t reused = 0;    // a run of equal frame keys after its first frame
+  std::uint64_t cached = 0;    // served from the frame cache
+  std::uint64_t stored = 0;    // entries published to the frame cache
+  std::uint64_t store_errors = 0;
+  std::string store_error;     // the first store's failure
+  std::uint64_t readback_bytes = 0;  // frame bytes read back off the GPU (FrameResult::pixels, entries)
+  EntryWriter::Counts cache_writes;  // where the cache's writes spent their time (the cost table)
+};
+
+struct RenderOptions {
+  bool entity = false;  // also the entity-id buffer (FD5); never served from or written to the cache
+  bool reuse = true;    // false: every frame not served from the cache is rendered
+  /// With `reuse`: a frame whose frame key an earlier, non-adjacent frame of this call had is
+  /// not rendered either, and is delivered with FrameResult::repeats (no output, no pixels).
+  bool repeat = false;
+  ir::Hash epoch;       // FD6's render epoch of this process's frames, for render keys
+  /// The frame cache, or null: neither read nor written (--no-cache), with the same arithmetic.
+  const FrameCache* cache = nullptr;
+  bool cache_read = true;   // serve a frame whose entry verifies
+  bool cache_write = true;  // write an entry for each frame rendered (which reads it back)
+  unsigned cache_writers = 0;  // the writers' threads; 0: EntryWriter's default
+  /// Whether `frame`'s entry may be published, asked on this call's thread before the entry is
+  /// queued and again when its turn to be published comes (EntryWriter): false at a frame ends the
+  /// cache's writes for the rest of the call, and no entry from that frame on is published (the
+  /// job's GPU reported an error). Entries published before stay: each was of a frame known good.
+  std::function<bool(std::int64_t frame)> may_store;
 };
 
 /// Renders `frames` in the order given, keeping the delegate's frames in flight, and calls
-/// `deliver` once per frame in that order. A frame whose frame key equals the previously
-/// delivered frame's is not rendered: its pixels are that frame's. With `entity`, the
-/// snapshots must also be equal, since the frame key leaves entity ids out. `reuse` false
-/// renders every frame (the test that the reuse changes no pixel). Throws std::runtime_error
-/// naming the frame, with the evaluator's or the renderer's diagnostics, when a frame cannot be
-/// made; frame::Refused, and whatever `deliver` throws, pass through. Every frame in flight is
-/// finished before anything is thrown, so the delegate renders the next call.
+/// `deliver` once per frame in that order. A frame whose render key has an entry in the cache
+/// is not rendered: its pixels are the entry's. A frame whose frame key equals the previously
+/// delivered frame's is not rendered: its pixels are that frame's (with `entity`, the snapshots
+/// must also be equal, since the frame key leaves entity ids out). Each rendered frame's entry is
+/// written by background writers under staged names and published in frame order as each is
+/// known good (EntryWriter, RenderOptions::may_store); the writers are joined before this
+/// returns. A call that throws publishes nothing more: its staged entries are unlinked. Throws std::runtime_error naming
+/// the frame, with the evaluator's or the renderer's diagnostics, when a frame cannot be made;
+/// frame::Refused, and whatever `deliver` throws, pass through. Every frame in flight is finished
+/// and every queued entry written (and discarded) before anything is thrown, so the delegate
+/// renders the next call.
+RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
+                          const std::function<void(const FrameResult&)>& deliver, const RenderOptions& options);
+
+/// The same with no cache: `entity` and `reuse` as RenderOptions has them.
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,
                           const std::function<void(const FrameResult&)>& deliver, bool entity = false,
                           bool reuse = true);

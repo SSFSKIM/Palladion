@@ -1,3 +1,4 @@
+#include <chrono>
 #include "palladion/daemon/jobs/build.h"
 
 #include <fcntl.h>
@@ -389,10 +390,10 @@ bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
 bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
   struct Parent {
     std::vector<std::uint32_t> glyphs;  // its Glyph children, in node order
-    std::vector<eval::GlyphKey> declared;
+    std::vector<eval::GlyphDecl> declared;
   };
   std::map<std::uint32_t, Parent> parents;
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> bound;  // (glyph node, item)
+  std::vector<std::pair<std::uint32_t, std::vector<std::uint32_t>>> bound;  // (glyph node, item per choice)
   bool ok = true;
   {
     const S::ScenePackage& pkg = build.view();
@@ -402,7 +403,11 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       if (const S::Glyph* g = nodes->Get(i)->kind_as_Glyph(); g && nodes->Get(i)->parent() >= 0) {
         Parent& p = parents[std::uint32_t(nodes->Get(i)->parent())];
         p.glyphs.push_back(i);
-        p.declared.push_back({g->source_start(), g->source_end(), g->ordinal()});
+        eval::GlyphDecl& decl = p.declared.emplace_back();
+        decl.key = {g->source_start(), g->source_end(), g->ordinal()};
+        if (g->alternates())  // C3 AD9: further items the glyph may draw, each its own key
+          for (const S::GlyphAlt* a : *g->alternates())
+            decl.alternates.push_back({a->source_start(), a->source_end(), a->ordinal()});
       }
     if (parents.empty()) return true;
     const eval::TypesetIndex typeset(pkg);
@@ -414,7 +419,7 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
       if (const S::TypesetResult* r = typeset.of(parent); r && r->items())
         for (const S::TypesetItem* it : *r->items()) keys.push_back({it->source_start(), it->source_end(), it->ordinal()});
       ir::Diagnostics why;
-      const auto items = eval::bind_glyphs(p.declared, keys, eval::GlyphBinding::Declared, name, why);
+      auto items = eval::bind_glyphs(p.declared, keys, eval::GlyphBinding::Declared, name, why);
       if (!items) {
         // The binding names the typeset node; the report carries its id and source line.
         for (const ir::Diagnostic& x : why.items()) {
@@ -428,12 +433,19 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics) {
         ok = false;
         continue;
       }
-      for (std::size_t k = 0; k < p.glyphs.size(); ++k) bound.emplace_back(p.glyphs[k], (*items)[k]);
+      for (std::size_t k = 0; k < p.glyphs.size(); ++k) bound.emplace_back(p.glyphs[k], std::move((*items)[k]));
     }
   }
   if (!ok) return false;
   auto& nodes = build.object().composition->nodes;
-  for (const auto& [glyph, item] : bound) nodes[glyph]->kind.AsGlyph()->item = item;
+  for (const auto& [glyph, items] : bound) {
+    S::GlyphT& g = *nodes[glyph]->kind.AsGlyph();
+    g.item = items[0];
+    for (std::size_t c = 1; c < items.size(); ++c) {
+      const S::GlyphAlt& a = g.alternates[c - 1];
+      g.alternates[c - 1] = S::GlyphAlt(a.source_start(), a.source_end(), a.ordinal(), items[c]);
+    }
+  }
   return true;
 }
 
@@ -628,18 +640,27 @@ bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::
 
 std::optional<ir::BuiltPackage> build_package(std::span<const std::uint8_t> wire, ir::Diagnostics& d,
                                               const BuildOptions& options) {
-  std::optional<ir::PackageBuild> build = ir::PackageBuild::from_wire(wire, d);
+  // Each stage timed when asked (the edit loop's phases); the stages and their order are FD3's.
+  auto timed = [&](const char* name, auto&& stage) {
+    const auto t0 = std::chrono::steady_clock::now();
+    auto ok = stage();
+    if (options.stage_seconds)
+      options.stage_seconds->emplace_back(
+          name, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return ok;
+  };
+  std::optional<ir::PackageBuild> build = timed("from_wire", [&] { return ir::PackageBuild::from_wire(wire, d); });
   if (!build) return std::nullopt;
-  if (!ir::validate_stage(*build, d)) return std::nullopt;
-  if (!typeset_stage(*build, d)) return std::nullopt;
-  if (!glyph_stage(*build, d)) return std::nullopt;
-  if (!ir::solve_stage(*build, d)) return std::nullopt;
-  if (!ir::resolve_stage(*build, d)) return std::nullopt;
-  if (!layout_stage(*build, d)) return std::nullopt;
-  if (!ir::bake_stage(*build, d, options.threads)) return std::nullopt;
-  if (!blob_stage(*build, options.blob_root, d)) return std::nullopt;
-  if (!ir::entity_stage(*build, d)) return std::nullopt;
-  return build->finish(d);
+  if (!timed("validate", [&] { return ir::validate_stage(*build, d); })) return std::nullopt;
+  if (!timed("typeset", [&] { return typeset_stage(*build, d); })) return std::nullopt;
+  if (!timed("glyph", [&] { return glyph_stage(*build, d); })) return std::nullopt;
+  if (!timed("solve", [&] { return ir::solve_stage(*build, d); })) return std::nullopt;
+  if (!timed("resolve", [&] { return ir::resolve_stage(*build, d); })) return std::nullopt;
+  if (!timed("layout", [&] { return layout_stage(*build, d); })) return std::nullopt;
+  if (!timed("bake", [&] { return ir::bake_stage(*build, d, options.threads); })) return std::nullopt;
+  if (!timed("blob", [&] { return blob_stage(*build, options.blob_root, d); })) return std::nullopt;
+  if (!timed("entity", [&] { return ir::entity_stage(*build, d); })) return std::nullopt;
+  return timed("finish", [&] { return build->finish(d); });
 }
 
 }  // namespace palladion::daemon::jobs

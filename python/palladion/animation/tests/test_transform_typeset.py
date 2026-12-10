@@ -1,6 +1,6 @@
-"""A morph of typeset subjects (C3 V5 M3): the morph declares an equation's or a text's
-glyphs before it walks the two families, so its pairs are glyphs, as Manim's
-`Transform` pairs the glyph paths (an undeclared equation would be one member, a node
+"""A morph of typeset subjects (C3 V5 M3): the morph names both ends (`_members_needed`),
+and the hand-over declares an equation's or a text's glyphs before any play prepares,
+so its pairs are glyphs, as Manim's `Transform` pairs the glyph paths (an undeclared equation would be one member, a node
 drawn by glyph children, which no morph can take as an end). pld-ir evaluates no
 glyph-drawn equation until K9.b, so the pairing is checked on the wire against Manim's
 (`v5_transform_typeset`)."""
@@ -92,9 +92,10 @@ def test_the_glyph_pairs_on_the_wire_are_manims(case, fake) -> None:
 
 @pytest.mark.parametrize("first", ["FadeToColor", "FadeIn"])
 def test_what_an_earlier_play_did_to_the_equation_reaches_the_glyphs_the_morph_takes(first, fake) -> None:
-    """The morph declares the glyphs when its prepare runs, after the earlier play's: the
-    first export is the second's, byte for byte (before the morph declared them, the first
-    export morphed the equation's own node and only a second export paired the glyphs),
+    """The morph names both ends (`_members_needed`), so the hand-over declares the glyphs
+    before any play prepares: the first export is the second's, byte for byte (before the
+    morph declared them, the first export morphed the equation's own node and only a
+    second export paired the glyphs),
     and the glyphs the morph starts from are the ones the earlier play reddened or
     faded in (a fade in on the equation's own node, which draws its glyphs)."""
     from palladion import RED, FadeIn, FadeToColor, MathTex, ReplacementTransform, Square
@@ -130,11 +131,6 @@ def test_what_an_earlier_play_did_to_the_equation_reaches_the_glyphs_the_morph_t
         assert not any(m.clips(g, fb.PropertyId.Opacity) for g in glyphs)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="a play before the morph prepares before the morph declares the equation's glyphs, so the "
-                          "author's one export fades the equation in as one node, and only a second export staggers "
-                          "the glyphs; V3's kernel hook `_members_needed`, declaring what every play's families need "
-                          "before any play prepares, fixes it (`morph.family.declare` marks where it plugs in)")
 def test_a_lagged_fade_in_before_a_morph_staggers_the_glyphs_in_the_one_export(fake) -> None:
     """`FadeIn(eq, lag_ratio=0.5)` and then a morph of `eq`: Manim fades the three glyphs
     in one after another (each over half the play, a quarter apart); the one export an

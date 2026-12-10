@@ -28,7 +28,7 @@ namespace palladion::daemon::jobs::layout_poses {
 inline constexpr std::uint32_t kLinear = 0xFFFFFFFFu;  // LayoutPose.rate's sentinel, as Tween.rate's
 
 /// The node a pose acts on: the one place the stage reads it.
-inline std::uint32_t pose_node(const schema::LayoutPose& pose) { return pose.container(); }
+inline std::uint32_t pose_node(const schema::LayoutPose& pose) { return pose.node(); }
 
 /// A member's field id from its generated vtable offset (a Value member is named by its value's id).
 constexpr std::uint16_t field(flatbuffers::voffset_t vt) { return std::uint16_t((vt - 4) / 2); }

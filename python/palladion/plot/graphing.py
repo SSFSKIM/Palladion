@@ -1,0 +1,809 @@
+"""What a coordinate system does with graphs: plots, points on them, lines to them, labels,
+areas, Riemann rectangles and slopes (C3 V7, M2). A mixin of `CoordinateSystem`.
+
+Ported from `manim/mobject/graphing/coordinate_systems.py` of Manim CE 0.20.1 (MIT: the
+licences of 3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
+MANIM-LICENSE.community.txt beside this file; NOTICE.md), operation for operation, and
+`binary_search` from `manim/utils/simple_functions.py`.
+
+**Values** (C3 AD3). `input_to_graph_point(x, graph)` of a traced graph is the graph's
+function at `x`, so an `x` that reads a tracker gives a point that follows it.
+
+**Constant regions are clipped as the curve is.** An area or a Riemann rectangle is a
+closed path; where the graph runs past the box the engine clips a plot to (2^8 frames about the
+frame's centre, `functions.py`), the region's polygon is clipped to that box at build
+(Sutherland–Hodgman), so its edges keep their slopes. The box is taken about the scene's
+origin when the region is made: a region moved afterwards by more than about a thousand
+units is not cut again.
+
+**A region whose bounds or graph read a value that varies** is a `MovingRegion`
+(`regions.py`): one closed polygon whose vertices are expressions, evaluated by the engine
+at each frame, not clipped, placed at its box at the base values. Three differences from
+Manim, named:
+
+- *The edge is a second approximation of the drawn graph.* The area's edge is the
+  graph's function at n + 1 fixed fractions of the moving interval, x_i = a + (i/n)(b - a),
+  joined by straight lines, while the graph is drawn from the engine's own sampling: the
+  two agree within the chord error, not exactly. (Manim's area takes the graph's own
+  points.)
+- *The vertex count is fixed at build,* where Manim's polygon grows with its interval:
+  n = ceil(w / step), w the widest interval the region can take (b - a for bounds that
+  are numbers, else the graph's range, else the x axis's) and step the graph's sample
+  step, so a narrower interval is denser than Manim's. A count that would pass 4096 is
+  built at 4096, and its edge is then coarser than Manim's.
+- *A pole inside the interval* leaves its vertex out (the engine's rule for expression
+  paths): the fill closes across the pole's two neighbours and the outline is drawn open
+  there, where Manim's polygon runs out along the pole and back. Against the constant,
+  polygon-clipped form the difference is in the stroke only, in the pole's columns, and
+  the fill is equal (`cpp/eval/tests/plot_region_render_test.cpp`).
+
+A bounded area's interval is the bounds within the bounded graph's range, as Manim's; one
+Manim refuses at the base values is refused, and one that moves apart later draws nothing
+there (every vertex one point); one whose ends Python cannot evaluate (a read of geometry,
+a run-time input) is left to that test alone. An edge is the graph as drawn, as the constant
+area reads it: where the graph has moved relative to its axes since it was plotted, the
+function's points at the two ends and, between, the drawn curve over each x of the
+interval on the axes, in the order of the graph's parameter (a reflected graph's runs
+back), a sample beyond the graph's range no point of the edge; a graph turned or sheared
+relative to its axes is refused (its drawn x depends on its y). A rectangle's sign is its plotted point's
+coordinate against the base, as Manim's.
+
+Riemann rectangles of a moving graph keep their count and each x (the range and dx are
+numbers); each is a four-vertex polygon, Manim's `Rectangle` over the box of its corners,
+whose height follows the graph, coloured by the sign of its height as Manim colours it
+(a fill colour that is an expression).
+
+**An area's colours.** Manim's default `get_area` colours (BLUE, GREEN), and any list of
+colours, are a gradient across the one shape, which the package does not paint yet: the
+area is drawn in one colour, the middle of that gradient by Manim's interpolation. The
+difference closes with the gradient paint.
+"""
+
+from __future__ import annotations
+
+from functools import reduce
+
+import numpy as np
+
+from palladion import expr as X
+from palladion.geometry.line import DashedLine
+from palladion.mobject import VGroup, VMobject
+from palladion.mobject import manim_math as mm
+from palladion.mobject.frame import add, mul
+from palladion.mobject.values import fold, split_constant
+from palladion.theme.colors import BLACK, BLUE, GREEN, PURE_YELLOW, WHITE, Color
+from palladion.theme.constants import DOWN, MED_SMALL_BUFF, PI, RIGHT, UP
+from palladion.theme.default import current_theme
+
+from ._values import constant, contains_expr, varies
+from .functions import ImplicitFunction, ParametricFunction
+from .regions import MovingRegion, at_base
+from .scale import LinearBase
+
+_BOX_FRAMES = 2 ** 7  # half the clip box, in frames: the engine's curve clip (cpp/eval curve_clip.h)
+_TRACED_DIFFERENCE = 1e-2  # half the width of a traced derivative's central difference
+
+
+def binary_search(function, target: float, lower_bound: float, upper_bound: float, tolerance: float = 1e-4):
+    """Manim's: the input in the bounds at which `function` meets `target` within
+    `tolerance`, or None."""
+    lh = lower_bound
+    rh = upper_bound
+    mh = np.mean(np.array([lh, rh]))
+    while abs(rh - lh) > tolerance:
+        mh = np.mean(np.array([lh, rh]))
+        lx, mx, rx = (function(h) for h in (lh, mh, rh))
+        if lx == target:
+            return lh
+        if rx == target:
+            return rh
+        if lx <= target <= rx:
+            if mx > target:
+                rh = mh
+            else:
+                lh = mh
+        elif lx > target > rx:
+            lh, rh = rh, lh
+        else:
+            return None
+    return mh
+
+
+def invert_color(color) -> Color:
+    """Manim's `ManimColor.invert` of an opaque colour: one less each component."""
+    return Color(tuple(1.0 - float(c) for c in np.asarray(color, dtype=float)[:3]))
+
+
+def clip_to_box(polygon) -> list:
+    """A closed polygon of scene points clipped to the engine's clip box (2^8 frames about
+    the frame's centre), Sutherland–Hodgman against its four edges: the edges keep their
+    slopes, the cut points lie on the box."""
+    theme = current_theme()
+    hx, hy = _BOX_FRAMES * theme.frame_width, _BOX_FRAMES * theme.frame_height
+    pts = [np.array(p, dtype=float) for p in polygon]
+    for axis, sign, edge in ((0, -1, -hx), (0, 1, hx), (1, -1, -hy), (1, 1, hy)):
+        inside = (lambda q: q[axis] >= edge) if sign < 0 else (lambda q: q[axis] <= edge)
+        out = []
+        for k, cur in enumerate(pts):
+            prev = pts[k - 1]
+            if inside(cur) != inside(prev):
+                s = (edge - prev[axis]) / (cur[axis] - prev[axis])
+                cut = prev + s * (cur - prev)
+                cut[axis] = edge
+                out.append(cut)
+            if inside(cur):
+                out.append(cur)
+        pts = out
+        if not pts:
+            break
+    return pts
+
+
+def _colour_sequence(color) -> bool:
+    """Whether `color` is a sequence of colours, not one colour (a Color, a name, or an
+    RGB(A) triple of numbers)."""
+    if isinstance(color, (Color, str)) or not isinstance(color, (list, tuple, np.ndarray)):
+        return False
+    return not all(isinstance(c, (int, float, np.number)) for c in color)
+
+
+def _midpoint_colour(colours) -> Color:
+    """The middle of Manim's gradient through `colours` (color_gradient, interpolate_color)."""
+    rgbs = [np.asarray(Color(c), dtype=float)[:3] for c in colours]
+    if len(rgbs) == 1:
+        return Color(tuple(rgbs[0]))
+    a = 0.5 * (len(rgbs) - 1)
+    i = min(int(a), len(rgbs) - 2)
+    return Color(tuple(mm.interpolate_color(rgbs[i], rgbs[i + 1], a - i)))
+
+
+_REGION_VERTICES_MAX = 4096  # a moving area's edge vertices at most (module docstring)
+
+
+def _moving(*graphs) -> bool:
+    """Whether a graph among `graphs` reads a value that varies."""
+    return any(isinstance(g, ParametricFunction) and g._varies() for g in graphs)
+
+
+def _traced(f, x, what: str):
+    """`f(x)` for an `x` that may be an expression. A number `x` at which `f` divides by
+    zero (a fixed sample on a pole) is traced as a constant expression, as the plot traces
+    its function, so the pole reaches the engine as a vertex that is not finite. Refused,
+    naming why, where `f` needs a number at a moving input."""
+    try:
+        return f(x)
+    except (ZeroDivisionError, OverflowError, FloatingPointError):
+        if contains_expr(x):
+            raise
+        return f(X.lift(x))
+    except Exception as e:  # noqa: BLE001 -- the function's own failure on an expression
+        if not contains_expr(x):
+            raise
+        raise TypeError(f"{what}: a bound or a graph varies, so the graph's function is traced at moving inputs, and "
+                        f"it needs a number ({type(e).__name__}: {e}): write it with numpy's functions so it "
+                        "traces") from e
+
+
+def _xyz(p) -> list:
+    """A point's three components, a missing z 0 (a two-coordinate curve's)."""
+    c = list(np.asarray(p, dtype=object).reshape(-1)[:3])
+    return c + [0.0] * (3 - len(c))
+
+
+def _split_diff(a, b):
+    """`a - b` as a number where the two differ by one (they share an expression), else None."""
+    (ea, ca), (eb, cb) = split_constant(a), split_constant(b)
+    return ca - cb if ea is eb else None
+
+
+def _placed_points(graph, points) -> np.ndarray:
+    """Points of `graph`'s function (where the curve is when made, as its control points
+    are) through its placement since, its node's transform and its owners', to the scene:
+    where its drawn points are, as the constant area's edge reads them."""
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.membership import to_scene
+    from palladion.mobject.placement import _stack
+
+    rows = np.empty((len(points), 3), dtype=object)
+    for i, p in enumerate(points):
+        rows[i] = _xyz(p)
+    return _stack(to_scene(graph, frame_of(graph).map_groups([(rows, (None, None, None))])))
+
+
+def _diff(a, b):
+    """`a - b`, a number where the two share an expression (`_split_diff`)."""
+    d = _split_diff(a, b)
+    return d if d is not None else fold(a - b)
+
+
+def _number_or_expr(v):
+    """A number (numpy's included) as a float, an expression as itself: numpy's numbers
+    compare with an expression elementwise, as arrays."""
+    return v if isinstance(v, X.Expr) else float(v)
+
+
+def _ordered(a, b, take_min: bool):
+    """min or max of two values that may be expressions."""
+    if not (isinstance(a, X.Expr) or isinstance(b, X.Expr)):
+        return min(a, b) if take_min else max(a, b)
+    return (X.minimum if take_min else X.maximum)(a, b)
+
+
+class GraphMethods:
+    """`CoordinateSystem`'s graphing (Manim's), on a system with `c2p`, `p2c` and axes."""
+
+    num_sampled_graph_points_per_tick = 10
+
+    # -- lines to a point --------------------------------------------------------------------
+    def get_line_from_axis_to_point(self, index: int, point, line_func=None, line_config=None, color=None,
+                                    stroke_width: float = 2):
+        """A line from the projection of `point` on axis `index` to the point (Manim's
+        default is a `DashedLine`)."""
+        if line_func is None:
+            line_func = DashedLine
+        line_config = dict(line_config) if line_config is not None else {}
+        if color is None:
+            color = current_theme().color
+        line_config["color"] = color
+        line_config["stroke_width"] = stroke_width
+        axis = self.get_axis(index)
+        return line_func(axis.get_projection(point), point, **line_config)
+
+    def get_vertical_line(self, point, **kwargs):
+        return self.get_line_from_axis_to_point(0, point, **kwargs)
+
+    def get_horizontal_line(self, point, **kwargs):
+        return self.get_line_from_axis_to_point(1, point, **kwargs)
+
+    def get_lines_to_point(self, point, **kwargs) -> VGroup:
+        return VGroup(self.get_horizontal_line(point, **kwargs), self.get_vertical_line(point, **kwargs))
+
+    # -- graphing ----------------------------------------------------------------------------
+    def _plot(self, function, x_range=None, use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1,
+              samples: int | None = None, key: str | None = None, **kwargs) -> ParametricFunction:
+        t_range = list(np.array(self.x_range, dtype=float))
+        if x_range is not None:
+            t_range[: len(x_range)] = list(x_range)  # an end may be an expression: the plot's reveal
+        if x_range is None or len(x_range) < 3:
+            # The third term of an axis's range is its tick step; for a function, a sample step.
+            t_range[2] /= self.num_sampled_graph_points_per_tick
+        if colorscale:
+            raise NotImplementedError("a colorscale strokes one curve with a gradient, which the package does not "
+                                      "draw yet: plot the pieces in their colours")
+        graph = ParametricFunction(lambda t: self.coords_to_point(t, function(t)), t_range=t_range,
+                                   scaling=self.x_axis.scaling, use_vectorized=use_vectorized, samples=samples,
+                                   key=key, **kwargs)
+        graph.underlying_function = function
+        graph._plotted_on = (self, self._probe())  # where the axes were (a moving area's edge, `_drawn_map`)
+        return graph
+
+    def _probe(self):
+        """Three points of the axes as they are now, at coordinates the axes define (each
+        axis's range start and end, through its scaling, so a log axis's are defined): how
+        they have moved since is how the points `c2p` gives have (`_drawn_map`). `(coords,
+        points)`; a point may hold an expression (axes a value moves). None where a point
+        has no value there."""
+        sx, sy = self.get_x_axis().scaling.function, self.get_y_axis().scaling.function
+        (x0, x1), (y0, y1) = self.x_range[:2], self.y_range[:2]
+        coords = ((sx(x0), sy(y0)), (sx(x1), sy(y0)), (sx(x0), sy(y1)))
+        pts = []
+        for c in coords:
+            try:
+                q = np.asarray(self.c2p(*c), dtype=object).reshape(-1)
+            except Exception:  # noqa: BLE001 -- a scaling with no point there
+                return None
+            if any(not np.isfinite(split_constant(v)[1]) for v in q):
+                return None
+            pts.append(q)
+        return coords, tuple(pts)
+
+    def plot_implicit_curve(self, func, min_depth: int = 5, max_quads: int = 1500, **kwargs) -> ImplicitFunction:
+        x_scale = self.get_x_axis().scaling
+        y_scale = self.get_y_axis().scaling
+        graph = ImplicitFunction(func=(lambda x, y: func(x_scale.function(x), y_scale.function(y))),
+                                 x_range=self.x_range[:2], y_range=self.y_range[:2], min_depth=min_depth,
+                                 max_quads=max_quads, **kwargs)
+        (graph.stretch(self.get_x_unit_size(), 0, about_point=np.zeros(3))
+         .stretch(self.get_y_unit_size(), 1, about_point=np.zeros(3))
+         .shift(self.get_origin()))
+        return graph
+
+    def plot_parametric_curve(self, function, use_vectorized: bool = False, **kwargs) -> ParametricFunction:
+        dim = self.dimension
+        graph = ParametricFunction(lambda t: self.coords_to_point(*function(t)[:dim]), use_vectorized=use_vectorized,
+                                   **kwargs)
+        graph.underlying_function = function
+        return graph
+
+    def plot_polar_graph(self, r_func, theta_range=None, **kwargs) -> ParametricFunction:
+        theta_range = theta_range if theta_range is not None else [0, 2 * PI]
+        graph = ParametricFunction(function=lambda th: self.pr2pt(r_func(th), th), t_range=theta_range, **kwargs)
+        graph.underlying_function = r_func
+        return graph
+
+    # -- points on a graph -------------------------------------------------------------------
+    def input_to_graph_point(self, x, graph):
+        """The point of `graph` above `x`: its function there for a plotted graph (an
+        expression when `x` is), else Manim's search along the path."""
+        if hasattr(graph, "underlying_function"):
+            return graph.function(x)
+        alpha = binary_search(function=lambda a: self.point_to_coords(graph.point_from_proportion(a))[0], target=x,
+                              lower_bound=0, upper_bound=1)
+        if alpha is not None:
+            return graph.point_from_proportion(alpha)
+        raise ValueError(f"x={x} not located in the range of the graph ([{self.p2c(graph.get_start())[0]}, "
+                         f"{self.p2c(graph.get_end())[0]}])")
+
+    def input_to_graph_coords(self, x, graph) -> tuple:
+        return x, graph.underlying_function(x)
+
+    def i2gc(self, x, graph) -> tuple:
+        return self.input_to_graph_coords(x, graph)
+
+    def i2gp(self, x, graph):
+        return self.input_to_graph_point(x, graph)
+
+    def get_graph_label(self, graph, label="f(x)", x_val=None, direction=RIGHT, buff: float = MED_SMALL_BUFF,
+                        color=None, dot: bool = False, dot_config: dict | None = None):
+        from palladion.geometry import Dot
+
+        from .axes import _shift_onto_screen
+
+        if dot_config is None:
+            dot_config = {}
+        if color is None:
+            color = graph.get_color()
+        label_object = self.x_axis._create_label_tex(label).set_color(color)
+        if x_val is None:
+            # Search from right to left.
+            for x in np.linspace(self.x_range[1], self.x_range[0], 100):
+                point = self.input_to_graph_point(x, graph)
+                if point[1] < current_theme().frame_y_radius:
+                    break
+        else:
+            point = self.input_to_graph_point(x_val, graph)
+        label_object.next_to(point, direction, buff=buff)
+        _shift_onto_screen(label_object)
+        if dot:
+            dot = Dot(point=point, **dot_config)
+            label_object.add(dot)
+            label_object.dot = dot
+        return label_object
+
+    # -- calculus ----------------------------------------------------------------------------
+    def get_riemann_rectangles(self, graph, x_range=None, dx: float = 0.1, input_sample_type: str = "left",
+                               stroke_width: float = 1, stroke_color=BLACK, fill_opacity: float = 1,
+                               color=(BLUE, GREEN), show_signed_area: bool = True, bounded_graph=None,
+                               blend: bool = False, width_scale_factor: float = 1.001) -> VGroup:
+        from palladion.geometry import Rectangle
+        from palladion.mobject import VectorizedPoint
+
+        if varies(dx):
+            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                            "needs a fixed step: give dx a number, not a value that varies")
+        dx = constant(dx)
+        if varies([] if x_range is None else list(x_range)[:2]):  # before any comparison of the ends
+            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                            "needs a fixed range: give x_range numbers, not values that vary")
+        if x_range is not None:
+            x_range = [constant(v) for v in list(x_range)[:2]]
+        elif varies([(g.t_min, g.t_max) for g in (graph, bounded_graph) if g is not None]):
+            raise TypeError("get_riemann_rectangles: the count of rectangles is fixed when the scene is built, so it "
+                            "needs a fixed range, and a graph's range varies: give x_range numbers")
+        moving = _moving(graph, bounded_graph)  # the count and each x fixed, the heights following the graph
+        if x_range is None:
+            if bounded_graph is None:
+                x_range = [graph.t_min, graph.t_max]
+            else:
+                x_range = [max(graph.t_min, bounded_graph.t_min), min(graph.t_max, bounded_graph.t_max)]
+        x_range = [*x_range[:2], dx]
+        rectangles = VGroup()
+        x_range_array = np.arange(*x_range)
+        color = [Color(c) for c in color] if isinstance(color, (list, tuple)) and not isinstance(color, Color) \
+            else [Color(color)]
+        colors = mm.color_gradient(color, len(x_range_array))
+        for x, color in zip(x_range_array, colors, strict=True):
+            if input_sample_type == "left":
+                sample_input = x
+            elif input_sample_type == "right":
+                sample_input = x + dx
+            elif input_sample_type == "center":
+                sample_input = x + 0.5 * dx
+            else:
+                raise ValueError("Invalid input sample type")
+            if moving:
+                rectangles.add(self._moving_rectangle(graph, bounded_graph, x, sample_input, width_scale_factor * dx,
+                                                      color, show_signed_area, blend, stroke_color, stroke_width,
+                                                      fill_opacity))
+                continue
+            graph_point = self.input_to_graph_point(sample_input, graph)
+            if bounded_graph is None:
+                y_point = self._origin_shift(self.y_range)
+            else:
+                y_point = bounded_graph.underlying_function(x)
+            corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width_scale_factor * dx, y_point),
+                       graph_point]
+            # The rectangle Manim makes (the box of the three points), clipped whole to the box.
+            lo, hi = np.min(corners, axis=0), np.max(corners, axis=0)
+            box = clip_to_box([lo, (hi[0], lo[1], lo[2]), hi, (lo[0], hi[1], lo[2])])
+            points = VGroup(*map(VectorizedPoint, box or [np.zeros(3)]))
+            rect = Rectangle().replace(points, stretch=True)
+            rectangles.add(rect)
+            # A rectangle below the axis is drawn in the inverted colour.
+            if self.p2c(graph_point)[1] < y_point and show_signed_area:
+                color = invert_color(color)
+            if blend:
+                stroke_color = color
+            rect.set_style(fill_color=Color(color), fill_opacity=fill_opacity, stroke_color=stroke_color,
+                           stroke_width=stroke_width)
+        return rectangles
+
+    def _moving_rectangle(self, graph, bounded_graph, x, sample_input, width, color, show_signed_area, blend,
+                          stroke_color, stroke_width, fill_opacity) -> MovingRegion:
+        """One rectangle of a moving graph: Manim's `Rectangle` over the box of its three
+        corners, its vertices in Rectangle's order (UR, UL, DL, DR), its fill (and, blended,
+        its stroke) inverted where the graph is below the base, as Manim's is."""
+        what = "get_riemann_rectangles"
+        y_point = (self._origin_shift(self.y_range) if bounded_graph is None
+                   else _traced(bounded_graph.underlying_function, x, what))
+        graph_point = _traced(lambda t: self.input_to_graph_point(t, graph), sample_input, what)
+        y_graph = self.p2c(graph_point)[1]  # Manim's sign: the plotted point's coordinate against the base
+        corners = [self.coords_to_point(x, y_point), self.coords_to_point(x + width, y_point), graph_point]
+        lo = [reduce(lambda u, v: _ordered(u, v, True), [c[d] for c in corners]) for d in (0, 1)]
+        hi = [reduce(lambda u, v: _ordered(u, v, False), [c[d] for c in corners]) for d in (0, 1)]
+        rect = MovingRegion([(hi[0], hi[1]), (lo[0], hi[1]), (lo[0], lo[1]), (hi[0], lo[1])], type_name="Rectangle")
+        color, by_sign = Color(color), None
+        if show_signed_area:
+            below = _number_or_expr(y_graph) < _number_or_expr(y_point)
+            if isinstance(below, X.Expr):  # the colour by the height's sign: an expression per sRGB component
+                by_sign = tuple(X.where(below, float(i), float(c))
+                                for i, c in zip(invert_color(color), color[:3], strict=True))
+            elif below:
+                color = invert_color(color)
+        if blend:
+            stroke_color = color
+        rect.set_style(fill_color=color, fill_opacity=fill_opacity, stroke_color=stroke_color,
+                       stroke_width=stroke_width)
+        if by_sign is not None:
+            rect.node.fill_color = by_sign
+            if blend:
+                rect.node.stroke_color = by_sign
+        return rect
+
+    def get_area(self, graph, x_range=None, color=(BLUE, GREEN), opacity: float = 0.3, bounded_graph=None,
+                 **kwargs):
+        """Manim's: the region under `graph` over `x_range`, or between it and
+        `bounded_graph`, clipped to the box; where a bound or a graph varies, a
+        `MovingRegion` (module docstring). A list of colours is drawn as the middle of its
+        gradient."""
+        from palladion.geometry import Polygon
+
+        if x_range is None:
+            a, b = graph.t_min, graph.t_max
+        else:
+            a, b = x_range
+        if varies((a, b)) or _moving(graph, bounded_graph):
+            return self._moving_area(graph, a, b, color, opacity, bounded_graph, **kwargs)
+        a, b = constant(a), constant(b)
+        if bounded_graph is not None:
+            if bounded_graph.t_min > b:
+                raise ValueError(f"Ranges not matching: {bounded_graph.t_min} < {b}")
+            if bounded_graph.t_max < a:
+                raise ValueError(f"Ranges not matching: {bounded_graph.t_max} > {a}")
+            a = max(a, bounded_graph.t_min)
+            b = min(b, bounded_graph.t_max)
+        if bounded_graph is None:
+            points = ([self.c2p(a), graph.function(a)] + [p for p in graph.points if a <= self.p2c(p)[0] <= b]
+                      + [graph.function(b), self.c2p(b)])
+        else:
+            graph_points, bounded_graph_points = (
+                [g.function(a)] + [p for p in g.points if a <= self.p2c(p)[0] <= b] + [g.function(b)]
+                for g in (graph, bounded_graph))
+            points = graph_points + bounded_graph_points[::-1]
+        points = clip_to_box(points)
+        if _colour_sequence(color):
+            color = _midpoint_colour(color)
+        # A region the box leaves nothing of is a path with no points, styled as asked.
+        region = Polygon(*points, **kwargs) if points else VMobject(**kwargs)
+        return region.set_opacity(opacity).set_color(color)
+
+    def _moving_area(self, graph, a, b, color, opacity, bounded_graph, **kwargs) -> MovingRegion:
+        """get_area where a bound or a graph varies: one closed polygon, the graph's function
+        at fixed fractions of the interval, closed along the axis or back along
+        `bounded_graph` at the same fractions (module docstring: the edge, the count, a
+        pole). Not clipped."""
+        what = "get_area"
+        for g in (graph, bounded_graph):
+            if g is not None and not isinstance(g, ParametricFunction):
+                raise TypeError(f"{what}: a bound or a graph varies, so the region is traced from the graphs' "
+                                f"functions, and {type(g).__name__} has none: give a plotted graph")
+        empty = None
+        if bounded_graph is not None:  # Manim's interval: the bounds within the bounded graph's range
+            lo, hi = bounded_graph.t_min, bounded_graph.t_max
+            try:  # Manim's refusals, where the interval's base values are knowable at build
+                at = {k: float(at_base([v], what)[0]) for k, v in (("a", a), ("b", b), ("lo", lo), ("hi", hi))}
+            except NotImplementedError:  # an end that reads geometry or a run-time input: the engine's test below
+                at = None
+            if at is not None and at["lo"] > at["b"]:
+                raise ValueError(f"Ranges not matching: {at['lo']} < {at['b']}")
+            if at is not None and at["hi"] < at["a"]:
+                raise ValueError(f"Ranges not matching: {at['hi']} > {at['a']}")
+            a, b = _ordered(a, lo, False), _ordered(b, hi, True)
+            if isinstance(a, X.Expr) or isinstance(b, X.Expr):
+                # An interval that moves apart later draws nothing there: the upper end held at
+                # the lower, and the bounded edge on the graph's, so every vertex is one point.
+                empty = _number_or_expr(b) < _number_or_expr(a)
+                b = _ordered(b, a, False)
+        n = self._region_count(graph, bounded_graph, a, b)
+        xs = [a, *(a + (i / n) * (b - a) for i in range(1, n)), b]
+        edge = self._drawn_edge(graph, a, b, xs, what)
+        if bounded_graph is None:
+            points = [self.c2p(a), *edge, self.c2p(b)]
+        else:
+            points = [*edge, *self._drawn_edge(bounded_graph, a, b, xs, what)[::-1]]
+            if empty is not None:  # apart: every vertex the first one, so nothing is drawn
+                points = [[X.where(empty, points[0][c], p[c]) for c in range(2)] for p in points]
+        if _colour_sequence(color):
+            color = _midpoint_colour(color)
+        return MovingRegion(points, **kwargs).set_opacity(opacity).set_color(color)
+
+    def _drawn_edge(self, graph, a, b, xs, what: str) -> list:
+        """The graph as drawn over the interval, at the inputs `xs` (fixed fractions of
+        [a, b]), in the scene. On the axes it was plotted on, unmoved relative to them, its
+        function's points (`graph.function`, which reads the axes as they are now). Moved
+        relative to its axes since (`_drawn_map`), as the constant area reads it (Manim's
+        `get_area`): the function's points at `a` and `b`, and between them the drawn curve
+        over each x of the interval on the axes in the order of its parameter, as Manim
+        takes the graph's points; a sample whose parameter is outside the graph's range,
+        where nothing is drawn, is not a point of the edge (it sits on the end it is
+        beyond, so it adds nothing)."""
+        drawn = self._drawn_map(graph, what)
+        if drawn is None:
+            return [_xyz(_traced(graph.function, x, what)) for x in xs]
+        M, c, x0, slope = drawn
+        start, end = _xyz(_traced(graph.function, a, what)), _xyz(_traced(graph.function, b, what))
+        ts = [(x - x0) / slope for x in xs]
+        if slope < 0:  # the drawn x falls as the parameter rises: the parameter's order, as Manim's points
+            ts = ts[::-1]
+        lo, hi = _ordered(graph.t_min, graph.t_max, True), _ordered(graph.t_min, graph.t_max, False)
+        rows = np.empty((len(ts), 3), dtype=object)
+        for i, t in enumerate(ts):
+            rows[i] = _xyz(_traced(graph.function, _ordered(_ordered(t, lo, False), hi, True), what))
+        from palladion.mobject.frame import map_rows
+
+        inside = []
+        for t, q in zip(ts, map_rows(rows, M, c), strict=True):
+            below, above = _number_or_expr(t) < _number_or_expr(lo), _number_or_expr(hi) < _number_or_expr(t)
+            if isinstance(below, X.Expr) or isinstance(above, X.Expr):
+                inside.append([X.where(below, start[i], X.where(above, end[i], q[i])) for i in range(3)])
+            else:
+                inside.append(start if below else end if above else list(q))
+        return [start, *inside, end]
+
+    def _drawn_map(self, graph, what: str):
+        """How the graph has moved relative to these axes since it was plotted: None where it
+        has not (its function's points are where it is drawn); else `(M, c, x0, slope)`,
+        drawn = M p + c for a point p of its function as the axes are now, and the drawn
+        curve's x on the axes at input t is x0 + slope t. A move by a value that varies,
+        shared by the axes and the graph, cancels. Refused where the drawn x depends on the
+        curve's y (a graph turned or sheared relative to its axes), where the x axis is not
+        linear, or where the graph was not plotted on these axes and has moved."""
+        plotted = getattr(graph, "_plotted_on", None)
+        ours = plotted is not None and plotted[0] is self
+        then = plotted[1] if ours else None
+        now = self._probe() if ours else None
+        if ours and (then is None or now is None):
+            raise NotImplementedError(f"{what}: a bound or a graph varies, and the axes have no point at their "
+                                      "ranges' ends to measure how the graph moved relative to them")
+        if ours:
+            coords, then, now = then[0], then[1], now[1]
+        else:
+            coords = None
+            then = now = (np.zeros(3), np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0]))
+        drawn = _placed_points(graph, list(then))  # where those points of the graph are drawn
+        # The map R with R(now_j) = drawn_j: R = D E^-1 on the differences, then the offset;
+        # a shared expression cancels in each difference (equal expressions are one object).
+        E = [[_diff(now[j][i], now[0][i]) for j in (1, 2)] for i in (0, 1)]
+        if any(constant(v) is None for row in E for v in row):
+            raise NotImplementedError(f"{what}: a bound or a graph varies, and the axes are scaled or turned by a "
+                                      "value that varies: a moving region needs axes sized by numbers")
+        Einv = np.linalg.inv(np.array([[constant(v) for v in row] for row in E]))
+        D = [[_diff(drawn[j][i], drawn[0][i]) for j in (1, 2)] for i in (0, 1)]
+        L = [[fold(D[i][0] * Einv[0][k] + D[i][1] * Einv[1][k]) for k in (0, 1)] for i in (0, 1)]
+        c = [_diff(drawn[0][i], add(mul(L[i][0], now[0][0]), mul(L[i][1], now[0][1]))) for i in (0, 1)]
+        numbers = [constant(v) for v in (*L[0], *L[1], *c)]
+        if all(v is not None for v in numbers) and np.allclose(numbers, [1, 0, 0, 1, 0, 0], rtol=0, atol=1e-9):
+            return None
+        if not ours:
+            raise NotImplementedError(f"{what}: a bound varies and the graph has moved since it was made, and it was "
+                                      "not plotted on these axes, so where its input lies on them is not known: plot "
+                                      "it with these axes' plot")
+        if not isinstance(self.get_x_axis().scaling, LinearBase):
+            raise NotImplementedError(f"{what}: a bound or a graph varies, and the graph has moved relative to a "
+                                      "nonlinear x axis, where its drawn x is not a line in its input: give the "
+                                      "region numbers")
+        # The drawn curve's x on the axes: affine in the input t and in y (linear x axis).
+        h = [self.p2c(drawn[j])[0] for j in range(3)]
+        slope = _diff(h[1], h[0]) / (coords[1][0] - coords[0][0])
+        by_y = _diff(h[2], h[0]) / (coords[2][1] - coords[0][1])
+        if constant(by_y) is None or abs(constant(by_y)) > 1e-9 or constant(slope) is None or constant(slope) == 0:
+            raise NotImplementedError(f"{what}: a bound or a graph varies, and the graph is turned or sheared "
+                                      "relative to its axes since it was plotted, so its drawn x depends on its y: "
+                                      "turn the axes with it (a Group of both), or give the region numbers")
+        slope = constant(slope)
+        M = np.array([[L[0][0], L[0][1], 0.0], [L[1][0], L[1][1], 0.0], [0.0, 0.0, 1.0]], dtype=object)
+        return M, [c[0], c[1], 0.0], fold(h[0] - slope * coords[0][0]), slope
+
+    def _region_count(self, graph, bounded_graph, a, b) -> int:
+        """A moving area's edge intervals: Manim's density, one per sample step of the graph,
+        over the widest interval the region can take (module docstring), at most 4096: the
+        interval itself where its ends are numbers, else the range it lies in (the bounded
+        graph's within the graph's, the graph's, the x axis's)."""
+        step = abs(constant(graph.t_step))
+        ranges = [(a, b)]
+        if bounded_graph is not None:
+            ranges.append((_ordered(graph.t_min, bounded_graph.t_min, False),
+                           _ordered(graph.t_max, bounded_graph.t_max, True)))
+        ranges += [(graph.t_min, graph.t_max), tuple(self.x_range[:2])]
+        for lo, hi in ranges:
+            lo, hi = constant(lo), constant(hi)
+            if lo is not None and hi is not None:
+                return max(1, min(_REGION_VERTICES_MAX, int(np.ceil(abs(hi - lo) / step))))
+        raise AssertionError("the x axis's range is numbers")
+
+    def angle_of_tangent(self, x, graph, dx: float = 1e-8):
+        from palladion.geometry._space import angle_of_vector
+
+        p0 = np.array([*self.input_to_graph_coords(x, graph)])
+        p1 = np.array([*self.input_to_graph_coords(x + dx, graph)])
+        return angle_of_vector(p1 - p0)
+
+    def slope_of_tangent(self, x, graph, **kwargs):
+        return np.tan(self.angle_of_tangent(x, graph, **kwargs))
+
+    def plot_derivative_graph(self, graph, color=GREEN, **kwargs) -> ParametricFunction:
+        """Manim's: the slope of the secant 1e-8 wide at each x, Manim's numbers sampled at
+        build. Where anything it reads varies (the graph, or the range's end), which Manim
+        cannot animate, a traced central difference of half-width h = 1e-2: the engine
+        cannot certify a quotient over 1e-8 (its interval of the difference is far wider
+        than the difference, so the sampling runs out of budget, PLOT_UNRESOLVED), and it
+        certifies this one in about 10 to 20 ms a sampling. Its error against the
+        derivative is h^2/6 times the third derivative: none on a quadratic, under a pixel
+        on default axes while the third derivative is below about 600, and visibly off on
+        a fast oscillation (about 0.13 graph units on sin 20x)."""
+        traced = (isinstance(graph, ParametricFunction) and graph._varies()) or varies(kwargs.get("x_range"))
+
+        def deriv(x):
+            if traced:
+                f, h = graph.underlying_function, _TRACED_DIFFERENCE
+                return (f(x + h) - f(x - h)) / (2 * h)
+            if contains_expr(x):
+                raise TypeError("a constant graph's derivative is sampled at build")
+            return self.slope_of_tangent(x, graph)
+
+        return self.plot(deriv, color=color, **kwargs)
+
+    def plot_antiderivative_graph(self, graph, y_intercept: float = 0, samples: int = 50,
+                                  use_vectorized: bool = False, **kwargs) -> ParametricFunction:
+        """Manim's: the trapezoid sum of `samples` values of the graph's function from 0 to
+        x, plus `y_intercept`. Where anything it reads varies (the graph, `y_intercept`, or
+        the range's end), the same sum traced (one loop), so the curve follows it: then each
+        frame on which it moves pays a sampling of about ten times a plain graph's (some 70
+        to 110 ms against 8 to 10 for k x^2 with its 50 terms, process start included).
+        Fewer terms (`samples=`) cost less; where nothing it reads varies it is Manim's
+        numbers, sampled once at build."""
+        from palladion.expr import summation
+
+        traced = ((isinstance(graph, ParametricFunction) and graph._varies()) or varies(y_intercept)
+                  or varies(kwargs.get("x_range")))
+        f = graph.underlying_function
+        if not traced:
+            y_intercept = constant(y_intercept)
+
+        def antideriv(x):
+            if traced:
+                h = x / (samples - 1)  # numpy.linspace's step, its last value x itself
+
+                def term(k):
+                    return h * (f(k * h) + f((k + 1) * h)) / 2
+
+                return summation(samples - 1, term) + y_intercept
+            if contains_expr(x):
+                raise TypeError("a constant graph's antiderivative is sampled at build")
+            x_vals = np.linspace(0, x, samples, axis=1 if use_vectorized else 0)
+            y_vals = np.vectorize(f)(x_vals)
+            return np.trapezoid(y_vals, x_vals) + y_intercept
+
+        return self.plot(antideriv, use_vectorized=use_vectorized, **kwargs)
+
+    def get_secant_slope_group(self, x, graph, dx=None, dx_line_color=PURE_YELLOW, dy_line_color=None,
+                               dx_label=None, dy_label=None, include_secant_line: bool = True,
+                               secant_line_color=GREEN, secant_line_length: float = 10) -> VGroup:
+        from palladion.geometry import Line
+
+        group = VGroup()
+        dx = dx or float(self.x_range[1] - self.x_range[0]) / 10
+        dy_line_color = dy_line_color or graph.get_color()
+        p1 = self.input_to_graph_point(x, graph)
+        p2 = self.input_to_graph_point(x + dx, graph)
+        interim_point = p2[0] * RIGHT + p1[1] * UP
+        group.dx_line = Line(p1, interim_point, color=dx_line_color)
+        group.df_line = Line(interim_point, p2, color=dy_line_color)
+        group.add(group.dx_line, group.df_line)
+        labels = VGroup()
+        if dx_label is not None:
+            group.dx_label = self.x_axis._create_label_tex(dx_label)
+            labels.add(group.dx_label)
+            group.add(group.dx_label)
+        if dy_label is not None:
+            group.df_label = self.x_axis._create_label_tex(dy_label)
+            labels.add(group.df_label)
+            group.add(group.df_label)
+        if len(labels) > 0:
+            max_width = 0.8 * group.dx_line.width
+            max_height = 0.8 * group.df_line.height
+            if labels.width > max_width:
+                labels.width = max_width
+            if labels.height > max_height:
+                labels.height = max_height
+        if dx_label is not None:
+            group.dx_label.next_to(group.dx_line, np.sign(dx) * DOWN, buff=group.dx_label.height / 2)
+            group.dx_label.set_color(group.dx_line.get_color())
+        if dy_label is not None:
+            group.df_label.next_to(group.df_line, np.sign(dx) * RIGHT, buff=group.df_label.height / 2)
+            group.df_label.set_color(group.df_line.get_color())
+        if include_secant_line:
+            group.secant_line = Line(p1, p2, color=secant_line_color)
+            group.secant_line.scale(secant_line_length / group.secant_line.get_length())
+            group.add(group.secant_line)
+        return group
+
+    def get_vertical_lines_to_graph(self, graph, x_range=None, num_lines: int = 20, **kwargs) -> VGroup:
+        x_range = x_range if x_range is not None else self.x_range
+        return VGroup(*(self.get_vertical_line(self.i2gp(x, graph), **kwargs)
+                        for x in np.linspace(x_range[0], x_range[1], num_lines)))
+
+    def get_T_label(self, x_val, graph, label=None, label_color=None, triangle_size: float = MED_SMALL_BUFF,
+                    triangle_color=WHITE, line_func=None, line_color=PURE_YELLOW) -> VGroup:
+        from palladion.geometry import Line, RegularPolygon
+
+        T_label_group = VGroup()
+        triangle = RegularPolygon(n=3, start_angle=np.pi / 2, stroke_width=0).set_fill(color=triangle_color,
+                                                                                        opacity=1)
+        triangle.height = triangle_size
+        triangle.move_to(self.coords_to_point(x_val, 0), UP)
+        if label is not None:
+            t_label = self.x_axis._create_label_tex(label, color=label_color)
+            t_label.next_to(triangle, DOWN)
+            T_label_group.add(t_label)
+        v_line = self.get_vertical_line(self.i2gp(x_val, graph), color=line_color,
+                                        line_func=Line if line_func is None else line_func)
+        T_label_group.add(triangle, v_line)
+        return T_label_group
+
+
+def plot_line_graph(axes, x_values, y_values, z_values=None, line_color=PURE_YELLOW, add_vertex_dots: bool = True,
+                    vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
+    """`Axes.plot_line_graph` (Manim's): the points joined by straight lines, as a `VDict`
+    with `"line_graph"` and, unless told not to, `"vertex_dots"`."""
+    from palladion.geometry import Dot
+    from palladion.mobject import VDict
+    from palladion.theme.constants import DEFAULT_DOT_RADIUS
+
+    x_values, y_values = map(np.array, (x_values, y_values))
+    if z_values is None:
+        z_values = np.zeros(x_values.shape)
+    line_graph = VDict()
+    graph = VMobject(color=line_color, **kwargs)
+    vertices = [axes.coords_to_point(x, y, z) for x, y, z in zip(x_values, y_values, z_values, strict=True)]
+    graph.set_points_as_corners(vertices)
+    line_graph["line_graph"] = graph
+    if add_vertex_dots:
+        vertex_dot_style = vertex_dot_style or {}
+        radius = DEFAULT_DOT_RADIUS if vertex_dot_radius is None else vertex_dot_radius
+        vertex_dots = VGroup(*(Dot(point=vertex, radius=radius, **vertex_dot_style) for vertex in vertices))
+        line_graph["vertex_dots"] = vertex_dots
+    return line_graph
+
+
+__all__: list[str] = []
