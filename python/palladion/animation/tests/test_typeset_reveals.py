@@ -20,12 +20,14 @@ import pytest
 from palladion.core.nodes import Glyph, Prop
 from palladion.core.properties import UNSET
 from palladion.glyphs.parts import TypesetGlyph
+from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.mobject.handle import Mobject
-from palladion.mobject.style import STROKE_WIDTH_UNIT
+from palladion.mobject.style import STROKE_WIDTH_UNIT, _color
+from palladion.theme.colors import RED, WHITE
 from palladion.timeline import Scene, Sequential, Wait
-from palladion.timeline.animation import Change
+from palladion.timeline.animation import Change, Item
 from palladion.timeline.tests.wiremodel import Model
 from palladion.core.timing import FLICKS_PER_SECOND as FLICKS
 
@@ -281,3 +283,159 @@ def test_a_lagged_create_of_an_equation_ends_each_glyph_whole(fake, monkeypatch)
     s = Scene(fps=30)
     s.timeline = Sequential(Create(eq, lag_ratio=0.2, rate_func=linear), Uncreate(eq))
     s.to_wire()
+
+
+# -- when the glyphs are declared ------------------------------------------------------------
+# An equation's glyphs are declared at the hand-over by the first reveal whose `_prepare`
+# walks them, so in the first export an item prepared before it saw the equation lazy, and
+# in the second (the glyphs exist from the first) declared. What each item writes is
+# asked of the nodes once the clips are written (`_paint_nodes`), so the order costs
+# nothing, except where an earlier item counts the members at its own `_prepare`: a lag.
+# The kernel's settle of every item's needed members before any `_prepare` (the
+# `_members_needed` hook, V3), V6's parent-only paint kept apart from what undeclared
+# glyphs start from, and a count of drawn members that declares nothing (`_drawn_count`,
+# V6) close the three cases that remain (the strict expected failures below).
+WAITS_FOR_SETTLE = not hasattr(Item, "_members_needed")
+WAITS_FOR_COUNT = not hasattr(GlyphTypeset, "_drawn_count")
+
+
+def _exported_twice(build, *, fps: int = 10):
+    """The equation `x + y` on screen, then `build(eq)`'s two animations (each 0.5 s,
+    keys "a" and "b"): both wires (the same scene written twice), the model of the first,
+    its frame spans and the wire index of each glyph node, in the equation's order."""
+    from palladion.tex import MathTex
+
+    eq = MathTex("x", "+", "y")
+    eq.node.key = "eq"
+    s = Scene(fps=fps)
+    s.add(eq)
+    first, second = build(eq)
+    first.key, second.key = "a", "b"
+    s.timeline = Sequential(first, second)
+    wires = s.to_wire(), s.to_wire()
+    model = Model(wires[0])
+    half = fps // 2
+    spans = _spans(model, fps, {"a": (0, half), "b": (half, 2 * half)})
+    at = model.node("eq")
+    wired = [i for i, parent in enumerate(model.parents) if parent == at]
+    glyphs = [wired[eq.node.children.index(g.node)] for g in eq.family_members_with_points()]
+    assert len(glyphs) == 3 and all(isinstance(g, TypesetGlyph) for g in eq.family_members_with_points())
+    return wires, model, spans, at, glyphs
+
+
+def _value(model, spans, node, pid, frame) -> tuple:
+    return model.value(node, pid, frame, spans, unset=UNSET[pid])
+
+
+@pytest.mark.parametrize("second", ["Unwrite", "Uncreate", "DrawBorderThenFill"])
+def test_a_colour_faded_onto_an_equation_before_a_reveal_reaches_its_glyphs(second, fake, monkeypatch) -> None:
+    """`FadeToColor(eq, RED)`, then a reveal that declares the glyphs: the fade is written
+    on the glyph nodes in the first export too, and both exports are the same."""
+    import palladion
+
+    _stand_in(monkeypatch)
+    wires, model, spans, _, glyphs = _exported_twice(
+        lambda eq: (palladion.FadeToColor(eq, RED, run_time=0.5), getattr(palladion, second)(eq, run_time=0.5)))
+    assert wires[0] == wires[1]
+    red = tuple(_color(RED))
+    for g in glyphs:
+        for frame in (5, 7):
+            np.testing.assert_allclose(_value(model, spans, g, P.FillColor, frame), red, atol=1e-6)
+
+
+@pytest.mark.parametrize("second", ["Write", "Create"])
+def test_a_fade_in_before_a_reveal_is_inherited_by_the_glyphs(second, fake, monkeypatch) -> None:
+    """`FadeIn(eq)`, then a reveal that declares the glyphs: the fade is on the
+    equation's node, which the glyph nodes hang under, so they inherit it; both exports
+    are the same."""
+    import palladion
+
+    _stand_in(monkeypatch)
+    wires, model, spans, at, glyphs = _exported_twice(
+        lambda eq: (palladion.FadeIn(eq, run_time=0.5), getattr(palladion, second)(eq, run_time=0.5)))
+    assert wires[0] == wires[1]
+    faded = [_value(model, spans, at, P.Opacity, k)[0] for k in (0, 2, 5)]
+    assert faded[0] == 0.0 and 0.0 < faded[1] < 1.0 and faded[2] == 1.0
+    for g in glyphs:
+        assert all(_value(model, spans, g, P.Opacity, k) == (1.0,) for k in range(11))
+
+
+def test_a_shift_before_write_is_inherited_by_the_glyphs(fake, monkeypatch) -> None:
+    """`eq.animate.shift(UP)`, then `Write(eq)`: the shift is the equation's node's, and
+    the glyph nodes under it keep their own place; both exports are the same."""
+    from palladion import UP, Write
+
+    _stand_in(monkeypatch)
+    wires, model, spans, at, glyphs = _exported_twice(
+        lambda eq: (eq.animate(run_time=0.5).shift(UP), Write(eq, run_time=0.5)))
+    assert wires[0] == wires[1]
+    lift = _value(model, spans, at, P.Translation, 5)[1] - _value(model, spans, at, P.Translation, 0)[1]
+    assert lift == pytest.approx(1.0)
+    for g in glyphs:
+        assert len({_value(model, spans, g, P.Translation, k) for k in range(11)}) == 1
+
+
+@pytest.mark.xfail(WAITS_FOR_SETTLE, strict=True, raises=AssertionError,
+                   reason="the kernel's settle of every item's needed members before any _prepare (the "
+                          "`_members_needed` hook, V3): FadeIn counts its members at its own _prepare, before "
+                          "Write's declares the glyphs, in the first export only")
+def test_a_lagged_fade_in_before_write_is_the_same_in_both_exports(fake, monkeypatch) -> None:
+    """Finding (a): `FadeIn(eq, lag_ratio=0.5)`, then `Write(eq)`. In the first export the
+    fade staggers the lazy equation as one member, in the second each glyph."""
+    from palladion import FadeIn, Write
+
+    _stand_in(monkeypatch)
+    wires, *_ = _exported_twice(lambda eq: (FadeIn(eq, lag_ratio=0.5, run_time=0.5), Write(eq, run_time=0.5)))
+    assert wires[0] == wires[1]
+
+
+@pytest.mark.xfail(WAITS_FOR_COUNT, strict=True, raises=AssertionError,
+                   reason="V6's parent-only paint kept apart from what undeclared glyphs start from, and Write's "
+                          "count of drawn members that declares nothing (`_drawn_count`, V6)")
+def test_writes_timing_read_before_a_parent_only_paint_changes_nothing(fake, monkeypatch) -> None:
+    """Finding (b): reading `Write(eq).run_time` counts the glyphs, which declares them
+    today, before `eq.set_fill(RED, family=False)`. Manim's parent-only paint leaves the
+    glyphs white whether or not the time was read; here an undeclared equation's glyphs
+    start from its own paint, so they are red when the read did not come first."""
+    from palladion import Write
+    from palladion.tex import MathTex
+
+    _stand_in(monkeypatch)
+    white = tuple(_color(WHITE))
+    for read in (True, False):
+        eq = MathTex("x", "+", "y")
+        eq.node.key = "eq"
+        w = Write(eq)
+        if read:
+            assert w.run_time == 1
+        eq.set_fill(RED, family=False)
+        s = Scene(fps=10)
+        s.add(eq)
+        s.timeline = Sequential(w)
+        model = Model(s.to_wire())
+        at = model.node("eq")
+        drawn = [i for i, parent in enumerate(model.parents) if parent == at]
+        assert len(drawn) == 3
+        for g in drawn:
+            assert model.base.get((g, P.FillColor)) == white, f"read first: {read}"
+
+
+@pytest.mark.xfail(WAITS_FOR_COUNT, strict=True, raises=AssertionError,
+                   reason="Write's count of drawn members that declares nothing (`_drawn_count`, V6)")
+def test_an_unscheduled_writes_timing_read_changes_nothing_drawn(fake) -> None:
+    """Finding (c): `Write(eq).run_time` read and never played declares the glyphs of
+    `MathTex(r"\\not=", fill_opacity=0.5)` today, and its overlapping glyphs are then
+    drawn one by one at half opacity (AD10) where the lazy equation draws as one."""
+    from palladion import Write
+    from palladion.tex import MathTex
+
+    wires = []
+    for read in (False, True):
+        eq = MathTex(r"\not=", fill_opacity=0.5)
+        eq.node.key = "eq"
+        if read:
+            Write(eq).run_time
+        s = Scene(fps=10)
+        s.add(eq)
+        wires.append(s.to_wire())
+    assert wires[0] == wires[1]
