@@ -90,6 +90,22 @@ for tip in TIPS:
         new("cls", "ClassRef", tip), new("m", "DoubleArrow", A, B, tip_shape_start="$cls"),
         new("n", "DoubleArrow", B, A, tip_shape_end="$cls", tip_shape_start="$cls")]))
 
+# The copies Manim's animations take of an arrow with its own `scale` (GrowFromCenter's
+# and GrowFromEdge's start, `scale(0)` then a move; Indicate's target): the line scaled,
+# its stroke set from its length, the tips kept at their size and put back.
+SCALED_COPIES = [(0.0, {}), (0.5, {}), (1.2, {}), (2.5, {"about_point": [1.0, -1.0, 0.0]}),
+                 (0.0, {"about_edge": [-1.0, 0.0, 0.0]}), (1.2, {"scale_tips": True})]
+for cls, ends in (("Arrow", (A, B)), ("DoubleArrow", (A, B)), ("Arrow", ([0.0, 0.0, 0.0], [0.9, 0.3, 0.0]))):
+    for k, kw in SCALED_COPIES:
+        what = ", ".join(f"{key}={val}" for key, val in kw.items())
+        short = " short" if ends[1][0] < 1 else ""
+        CASES.append((f"{cls}{short} copy scaled by {k}{', ' + what if what else ''}", [
+            new("m", cls, *ends), let("c", "m", "copy"), do("c", "scale", [k], kw), get("c", "get_stroke_width"),
+            get("c", "get_start"), get("c", "get_end")]))
+CASES.append(("Arrow copy scaled by 0, moved to the arrow's centre", [
+    new("m", "Arrow", A, B), let("c", "m", "copy"), do("c", "scale", [0.0]), let("p", "m", "get_center"),
+    do("c", "move_to", ["$p"])]))
+
 L1 = (["new", "l1", "Line", [-2.0, -1.0, 0.0], [2.0, 1.0, 0.0]],
       ["new", "l2", "Line", [-1.0, 2.0, 0.0], [1.0, -2.0, 0.0]])
 for q in ([1, 1], [1, -1], [-1, 1], [-1, -1]):

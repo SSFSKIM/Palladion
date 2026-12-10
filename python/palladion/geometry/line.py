@@ -341,11 +341,71 @@ class Arrow(Line):
             old_tips = self.pop_tips()
         super().scale(factor, **kwargs)
         self._set_stroke_width_from_length()
-        if has_tip:
-            self.add_tip(tip=old_tips[0])
-        if has_start_tip:
-            self.add_tip(tip=old_tips[1], at_start=True)
+        # Scaled by 0, the line is a point, and Manim's `add_tip` leaves its ends where they
+        # are (its length is 0). Where the ends vary that length is not known to be 0, so the
+        # tips are put back here without moving the ends (a double arrow's second tip can
+        # find a length of 1 ulp in Manim and pull the line out to it, which numbers repeat).
+        collapsed = not varies(factor) and float(factor) == 0 and varies(self.get_length())
+        for tip, at_start, kept in ((old_tips[0] if has_tip else None, False, has_tip),
+                                    (old_tips[1] if has_start_tip else None, True, has_start_tip)):
+            if not kept:
+                continue
+            if collapsed:
+                self.position_tip(tip, at_start)
+                self.assign_tip_attr(tip, at_start)
+                self.add(tip)
+            else:
+                self.add_tip(tip=tip, at_start=at_start)
         return self
+
+    # Animations that build a copy with the subject's own `scale` (Manim's GrowFromCenter,
+    # GrowFromEdge, Indicate) ask an arrow for that copy and for each part's map to it.
+    scale.scales_by_parts = True
+
+    def _scaled_copy(self, factor, scale_tips: bool = False, **kwargs):
+        """A copy edited by this arrow's own `scale`, as Manim's animations take one: the
+        line scaled, its stroke set from its length, the tips kept at their size and put
+        back at its ends (all of it scaled with `scale_tips`)."""
+        return self.copy().scale(factor, scale_tips=scale_tips, **kwargs)
+
+    def _scale_parts(self, copy) -> list[tuple]:
+        """For each part of the arrow (the line, then its tip and its start tip), the map
+        of the plane of the screen `z -> a z + c` (a, c complex; `c`'s third value the move
+        along OUT) that takes its points to those of the same part of `copy`, a copy of
+        it edited by similarities (`_scaled_copy`, a move): `(part, copy's part, (re a,
+        im a), c)`, numbers or expressions. Each part of such a copy is one similarity of
+        the original's, so the point-wise blend of the two (Manim's interpolation) is one
+        at every instant: `((1 - t) + t a) z + t c`. Refused for an arrow out of the plane
+        of the screen."""
+        # The line's own ends (`get_end` is the tip's point where it has one).
+        pairs = [(self, copy, lambda: self.points[0], lambda: self.points[-1], lambda: copy.points[0],
+                  lambda: copy.points[-1])]
+        for role in ("tip", "start_tip"):
+            mine = getattr(self, role) if (self.has_tip() if role == "tip" else self.has_start_tip()) else None
+            if mine is None:
+                continue
+            theirs = getattr(copy, role)
+            pairs.append((mine, theirs, lambda m=mine: m.tip_point, lambda m=mine: m.base,
+                          lambda m=theirs: m.tip_point, lambda m=theirs: m.base))
+        length = self.get_length()
+        if not varies(length) and length == 0:  # Manim's `scale` leaves it as it is
+            return [(part, other, (1.0, 0.0), (0.0, 0.0, 0.0)) for part, other, *_ in pairs]
+        out = []
+        for part, other, z0, z1, w0, w1 in pairs:
+            z0, z1, w0, w1 = z0(), z1(), w0(), w1()
+            for point_set in (part, other):
+                if not _flat(point_set):
+                    raise NotImplementedError(
+                        f"{self!r}: a part of an arrow that leaves the plane of the screen is not one map of that "
+                        "plane, so an animation that scales it with the arrow's own `scale` has no form here; keep "
+                        "the arrow in a plane facing the screen")
+            p, q = w1[0] - w0[0], w1[1] - w0[1]
+            r, u = z1[0] - z0[0], z1[1] - z0[1]
+            d = r * r + u * u
+            re, im = (p * r + q * u) / d, (q * r - p * u) / d
+            c = (w0[0] - (re * z0[0] - im * z0[1]), w0[1] - (re * z0[1] + im * z0[0]), w0[2] - z0[2])
+            out.append((part, other, (re, im), c))
+        return out
 
     def get_normal_vector(self) -> np.ndarray:
         p0, p1, p2 = self.tip.get_start_anchors()[:3]
@@ -363,6 +423,19 @@ class Arrow(Line):
         max_ratio = self.max_stroke_width_to_length_ratio
         self.set_stroke(width=_min(self.initial_stroke_width, max_ratio * self.get_length()), family=False)
         return self
+
+
+def _flat(mob) -> bool:
+    """Whether `mob`'s own points lie in one plane facing the screen (one height), as
+    numbers or as one expression."""
+    pts = mob.points
+    if len(pts) == 0:
+        return True
+    zs = [z for z in np.asarray(pts)[:, 2]]
+    first = zs[0]
+    if varies(first) or any(varies(z) for z in zs):
+        return all(z is first for z in zs)
+    return all(float(z) == float(first) for z in zs)
 
 
 class Vector(Arrow):
