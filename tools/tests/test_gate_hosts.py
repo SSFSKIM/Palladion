@@ -743,7 +743,8 @@ def test_a_stopped_run_still_ends_the_daemons_and_records_them(world, tmp_path):
         out, _ = p.communicate(timeout=120)
         assert gone(pid), f"{pid} still runs:\n{out}"
         said = f"{pid} palladiond build/release/bin/palladiond"
-        assert json.loads((rd / "ended.json").read_text())["ended"]["main"] == [said], out
+        # with the job still running there, which Linux also knows as the run's by its environment
+        assert said in json.loads((rd / "ended.json").read_text())["ended"]["main"], out
     finally:
         if pid:
             with contextlib.suppress(ProcessLookupError):
