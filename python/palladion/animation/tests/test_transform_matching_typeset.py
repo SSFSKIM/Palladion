@@ -586,23 +586,40 @@ def test_a_lag_refuses_rules_of_one_box_on_one_side_whatever_the_order(case) -> 
     assert _morph_nodes(_lagged_play(case, "ReplacementTransform"))
 
 
-def test_copies_of_one_rule_on_a_cell_boundary_are_no_collision() -> None:
-    """Two copies of one 20:1 rule (one signature), one on each side, stretched by 1.00049
-    and 1.00051: their keys are two (the stretch rounds to 1.000 and 1.001) and their boxes
-    one cell, but one signature is no split of a box: the play builds and both fade."""
-    from palladion import TransformMatchingShapes
+STRETCHED = (r"are one outline stretched past what this key distinguishes: .* Morph the two objects with "
+             r"ReplacementTransform$")
+
+
+# Manim's key of each copy (a rectangle, centred, `set(height=1)`, its points rounded to
+# three decimals: the corners' and the thirds' x, the edges' y):
+#   20:1 by 1.00049 and by 1.00051: x 10.005, 3.335, -3.335, -10.005; y 0.5: one key.
+#   1:50 (0.02 x 1 em) by 1 and by 1.01 along its width: x 0.01, 0.003, -0.003, -0.01;
+#   y 0.5: one key.
+# Manim pairs each two copies; here their maps round apart (1.000 and 1.001; 1.000 and
+# 1.010) in one box cell, so the play is refused and the remedy as worded builds.
+@pytest.mark.parametrize("rule, stretches", [((20.0, 1.0, b"R"), (1.00049, 1.00051)),
+                                             ((0.02, 1.0, b"T"), (1.0, 1.01))], ids=["20:1", "1:50"])
+def test_copies_of_one_rule_whose_keys_round_apart_in_one_cell_are_refused(rule, stretches) -> None:
+    """Two copies of one rule (one signature), one on each side, stretched along x by
+    slightly different factors: two keys of one box cell, which Manim keys as one (the
+    comment above). Refused, naming one outline stretched past what this key
+    distinguishes; `ReplacementTransform` builds."""
+    import palladion
     from palladion.tex.structure import RecordedStructure
 
-    rule = (20.0, 1.0, b"R")
-    with using_measure_provider(RecordedStructure({"A": _rules("A", rule), "B": _rules("B", rule)})):
-        a, b = _keyed("math", "A", "s"), _keyed("math", "B", "t")
-        a.declare_glyphs()[0].stretch(1.00049, 0)
-        b.declare_glyphs()[0].stretch(1.00051, 0)
-        scene = Scene(fps=30)
-        scene.add(a)
-        scene.timeline = Sequential(TransformMatchingShapes(a, b, key="m"), Wait(1 / 30))
-        m = Model(scene.to_wire())
-    assert not _pairs(m) and _faded_out(m, 1) == [0]
+    def play(cls_name):
+        with using_measure_provider(RecordedStructure({"A": _rules("A", rule), "B": _rules("B", rule)})):
+            a, b = _keyed("math", "A", "s"), _keyed("math", "B", "t")
+            a.declare_glyphs()[0].stretch(stretches[0], 0)
+            b.declare_glyphs()[0].stretch(stretches[1], 0)
+            scene = Scene(fps=30)
+            scene.add(a)
+            scene.timeline = Sequential(getattr(palladion, cls_name)(a, b, key="m"), Wait(1 / 30))
+            return Model(scene.to_wire())
+
+    with pytest.raises(NotImplementedError, match=STRETCHED):
+        play("TransformMatchingShapes")
+    assert _morph_nodes(play("ReplacementTransform"))
 
 
 def _scaled_glyph(scale, cls_name: str):
