@@ -257,3 +257,96 @@ def test_a_reveal_of_a_plot_left_partial_is_refused_as_a_paths_is(samples) -> No
                 s.to_wire()
         else:
             s.to_wire()
+
+
+def test_the_range_form_is_the_curve_traced_at_construction() -> None:
+    """The reveal substitutes its range into the curve traced when the plot was made; it
+    does not call the plotting function again, which would read the axes where they are
+    now (they moved after the plot was made, the plot did not)."""
+    from palladion.theme.constants import RIGHT
+
+    ax = Axes()
+    g = ax.plot(lambda x: x, x_range=(0, 2))
+    made = [float(_Eval(2.0, (0.0, 1.0)).value(X.lift(c), None)) for c in g.node.components[:2]]
+    ax.shift(2 * RIGHT)
+    ends = _revealed_ends(g, None, lambda p: p, 1.0)
+    np.testing.assert_allclose(_drawn(g, 1.0, ends), made, atol=1e-12)
+    np.testing.assert_allclose(_drawn(g, 1.0, ends), g.get_end()[:2], atol=1e-12)
+
+
+def test_a_refused_reveal_leaves_the_scene_as_it_was() -> None:
+    """The range form is written inside the compile's transaction, so a compile that is
+    refused (or that ends) leaves the plot's node as it was."""
+    ax = Axes()
+    g = ax.plot(lambda x: x * x, x_range=(-2, 2))
+    s = Scene(fps=30)
+    s.add(g)
+    before = s.to_wire()
+    s.timeline = Sequential(Uncreate(g), Create(g))
+    with pytest.raises(NotImplementedError, match="whose visible range is not all of it"):
+        s.to_wire()
+    s.timeline = None
+    assert s.to_wire() == before
+    s.timeline = Sequential(Create(g))
+    s.to_wire()
+    s.timeline = None
+    assert s.to_wire() == before
+
+
+def test_a_traced_plot_with_a_trim_of_its_own_is_refused() -> None:
+    ax = Axes()
+    g = ax.plot(lambda x: x, x_range=(0, 4))
+    g.node.trim_start = 0.25
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = Sequential(Create(g, rate_func=R.linear))
+    with pytest.raises(NotImplementedError, match=r"trim_start of its own.*revealed by its parameter range"):
+        s.to_wire()
+
+
+def test_a_sampled_plot_trimmed_by_arc_length_is_refused() -> None:
+    from palladion.ir import schema_fb as fb
+
+    ax = Axes()
+    g = ax.plot(np.sin, x_range=(0, 2), samples=21)
+    g.node.trim_mode = fb.TrimMode.ArcLength
+    with pytest.raises(NotImplementedError, match="ArcLength"):
+        g._reveal(None, lambda p: p)
+
+
+def test_manims_curve_count_is_found_without_its_samples() -> None:
+    """`np.arange`'s length and last value, found arithmetically: a step of 1e-9 over
+    [0, 1] is a billion curves, counted without making them."""
+    from palladion.plot import ParametricFunction
+
+    import tracemalloc
+
+    g = ParametricFunction(lambda t: (t, t, 0.0), t_range=(0, 1, 1e-9))
+    tracemalloc.start()
+    knots = g._manim_curve_knots()
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 2 ** 20
+    n = len(np.arange(0.0, 1.0, 1e-3)) * 1_000_000  # 10^9, the length np.arange would give
+    assert knots[0] == (0.0, 0.0) and knots[-1] == (1.0, 1.0)
+    assert knots[1][0] == (n - 1) / n and knots[1][1] == pytest.approx(1.0 - 1e-9, abs=1e-15)
+    for t_range in ((-3, 2.995, 0.1), (0, 1, 1 / 3), (5, -2, 0.25), (0, 1e-12, 0.1), (-2, 2, 0.01)):
+        g = ParametricFunction(lambda t: (t, t, 0.0), t_range=t_range)
+        a = np.arange(*t_range[:2], t_range[2] if t_range[1] >= t_range[0] else -t_range[2])
+        k = g._manim_curve_knots()
+        assert k[-2] == ((len(a) - 1) / len(a), float(a[-1])) or len(a) == 1, t_range
+
+
+def test_a_copy_of_a_revealed_plot_is_revealed_on_its_own() -> None:
+    ax = Axes()
+    g = ax.plot(np.sin, x_range=(0, 2))
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = Sequential(Create(g))
+    s.to_wire()
+    h = g.copy()
+    s.add(h)
+    s.timeline = Sequential(Create(g), Create(h))
+    s.to_wire()
+    [a], [b] = g._reveal(None, lambda p: p), h._reveal(None, lambda p: p)
+    assert a.node is not b.node
