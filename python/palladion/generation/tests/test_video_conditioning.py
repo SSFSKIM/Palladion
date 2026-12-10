@@ -467,6 +467,29 @@ def test_the_validators_conditioning_refusals_name_the_argument_refused(tmp_path
         passes(fixed)
 
 
+@pytest.mark.parametrize("kw, said", [
+    ({"first": BLOB, "reference_video": BLOB}, "drop reference_video="),
+    ({"first": BLOB, "references": (BLOB,), "reference_video": BLOB}, "drop references= and reference_video="),
+    ({"references": (BLOB,), "reference_video": BLOB}, "drop reference_video="),
+])
+def test_a_reference_combination_refusal_names_the_arguments_given(tmp_path, kw, said) -> None:
+    s = scene(tmp_path)
+    with pytest.raises(DiagnosticError) as e:
+        s.video("gen/v", "p", duration_s=2, **kw)
+    assert e.value.code == "CONDITIONING_UNSUPPORTED" and said in str(e.value)
+    s.timeline = s.video("gen/v", "p", duration_s=2, **remedied(str(e.value), kw))  # the remedy as worded
+    passes(s)
+
+
+def test_references_may_be_any_iterable(tmp_path) -> None:
+    s = scene(tmp_path)
+    a = s.video("gen/a", "p", duration_s=2, references=iter([BLOB]))
+    b = s.video("gen/b", "p", duration_s=2, references=(r for r in [BLOB, BLOB]))
+    assert [len(v.request["conditioning"]) for v in (a, b)] == [1, 2]
+    s.timeline = Sequential(a, b)
+    passes(s)
+
+
 def test_the_compiles_refusals_name_dropping_the_input_which_passes(tmp_path) -> None:
     def unplaced(s, kw):  # an anchor not on the timeline
         s.video("gen/later", "p", duration_s=2)
