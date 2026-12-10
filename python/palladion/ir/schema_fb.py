@@ -5338,7 +5338,10 @@ class Composition(object):
     # none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
     # a Group, when it or an ancestor is not Screen content, when it is a layout item, is
     # placed by avoidance or has a layout box or travel, and when anything under it is not
-    # Screen 2D content (an in-world card, Curve3D content, a Surface, a Camera or a Light).
+    # Screen content, or is of a kind other than Group, Tracker, Path2D, Text, Equation or
+    # Glyph. So is a World, AnchorBox or PointsBox read of it or of anything under it whose
+    # frame (Read.frame) is none or an ancestor of the view group: such a read would carry
+    # the camera.
     # Composition
     def ViewGroup(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
