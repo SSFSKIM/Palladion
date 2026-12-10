@@ -35,13 +35,14 @@ STORE = _REAL_HOME / "blobs"  # the host's real store: the example's audio is pl
 
 
 @pytest.fixture
-def host(tmp_path):
+def host(tmp_path, engine_runtime_dir):
     files = {k: str(secret(n)) for k, n in (("PALLADION_S3_ENDPOINT_FILE", "R2_ENDPOINT"),
                                              ("PALLADION_S3_ACCESS_KEY_ID_FILE", "R2_ACCESS_KEY_ID"),
                                              ("PALLADION_S3_SECRET_ACCESS_KEY_FILE", "R2_SECRET_ACCESS_KEY"))}
     env = Env(tmp_path / "host", remote="s3://palladion-blobs", extra_env={
         **files, "PALLADION_S3_REGION": "auto", "PALLADION_ELEVENLABS_KEY_FILE": str(secret("ELEVENLABS_API_KEY")),
-        "PALLADION_CLI": str(CLI), "PALLADION_PYTHON": script_python(), "PALLADION_BLOB_ROOT": str(STORE)})
+        "PALLADION_CLI": str(CLI), "PALLADION_PYTHON": script_python(), "PALLADION_BLOB_ROOT": str(STORE),
+        "PALLADION_RUNTIME_DIR": engine_runtime_dir})
     env.home.mkdir(parents=True)
     (env.home / "config.json").write_text(json.dumps({"accounts": {"elevenlabs": "studio"}}))
     yield env
