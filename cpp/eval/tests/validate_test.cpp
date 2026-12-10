@@ -464,38 +464,20 @@ TEST(Layout, APackageThatUsesNoneOfV8sMembersIsUnchanged) {
   EXPECT_TRUE(p.validate().items().empty());
 }
 
-/// Every member the stage does not read yet is refused by name, wherever it is used. A member's entry
-/// goes when its refusal is lifted (one line in validate.cpp).
-TEST(Layout, EachMemberNotLaidOutYetIsRefusedByName) {
-  using Edit = std::function<void(LayoutPkg&)>;
-  const std::vector<std::pair<std::string, Edit>> uses = {
-      {"Composition.layout_poses", [](LayoutPkg& p) { p.pose(1); }},
-  };
-  for (const auto& [member, use] : uses) {
-    LayoutPkg p;
-    use(p);
-    const ir::Diagnostics d = p.validate();
-    ASSERT_EQ(d.items().size(), 1u) << member << ": " << (d.items().empty() ? "" : d.items()[0].message);
-    EXPECT_EQ(d.items()[0].code->code, "SCHEMA_MEMBER_UNIMPLEMENTED") << member;
-    EXPECT_NE(d.items()[0].message.find(member + " is not laid out yet"), std::string::npos) << d.items()[0].message;
-  }
-}
-
-/// A set naming only laid-out members is refused only for the pose itself: the walk of a set's members adds
-/// nothing once every member is laid out. Goes with the last two lines, when poses are laid out.
-TEST(Layout, ASetNamingOnlyLaidOutMembersIsRefusedOnlyForThePoseItself) {
+/// The layout stage bakes declared poses (C3 Z6) and the evaluator reads their travels: a pose, and a set that
+/// names live members, validate with nothing said.
+TEST(Layout, APoseAndItsSetsAreBuildInputTheValidatorAccepts) {
   LayoutPkg p;
   S::FlexContainerT state;
   state.width = constant(3);
   state.gap = constant(1);
   p.set(p.pose(1), 1, std::move(state), {5, 9});  // gap and width
-  const std::vector<std::string> m = messages(p.validate(), "SCHEMA_MEMBER_UNIMPLEMENTED");
-  ASSERT_EQ(m.size(), 1u);
-  EXPECT_TRUE(has(m, "Composition.layout_poses is not laid out yet")) << m[0];
-  EXPECT_FALSE(has(m, "FlexContainer.width"));
+  p.pose(4);                                       // a grid's pose with no sets: it changes nothing
+  const ir::Diagnostics d = p.validate();
+  EXPECT_TRUE(d.items().empty()) << d.items()[0].code->code << ": " << d.items()[0].message;
 }
 
-/// The structural checks run while the members are refused: each adds PACKAGE_INVALID beside the refusal.
+/// The structural checks of a pose's sets: each adds PACKAGE_INVALID naming the set.
 TEST(Layout, ASetNamesLiveMembersOfItsNodesKindInAscendingOrder) {
   auto invalid = [](LayoutPkg& p) { return messages(p.validate(), "PACKAGE_INVALID"); };
   {
@@ -548,7 +530,7 @@ TEST(Layout, ASetNamesLiveMembersOfItsNodesKindInAscendingOrder) {
 TEST(Layout, APoseNamesAContainerAndAnIntervalAndItsRateIsAProgressFunctionBakedAtBuild) {
   {
     LayoutPkg p;
-    p.pose(2);  // a group
+    p.set(p.pose(2), 2, S::LayoutItemT{}, {0});  // a group, with a set
     S::LayoutPoseT& late = p.pose(4);
     late.interval = 1;
     const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
@@ -900,6 +882,237 @@ TEST(Layout, AnItemsAreaIsAName) {
   EXPECT_TRUE(has(m, "node 2: LayoutItem.area \"2col\" is not a name"));
   EXPECT_TRUE(has(m, "node 3: LayoutItem.area \"a b\" is not a name"));
   EXPECT_TRUE(has(m, "layout_poses[0].sets[0]: LayoutItem.area"));
+}
+
+// ---------------------------------------------------------------- avoidance (C3 V8, Node.avoid)
+
+/// LayoutPkg, and: 6 a label at the root (line 16) that avoids 8; 7 a group (17) holding 8 (18), which holds 9
+/// (19). Node 6's provenance names every refusal of its Avoid.
+std::string dump(const ir::Diagnostics& d) {
+  std::string out;
+  for (const ir::Diagnostic& x : d.items()) out += std::string(x.code->code) + ": " + x.message + "\n";
+  return out;
+}
+
+struct AvoidPkg : LayoutPkg {
+  AvoidPkg() {
+    node(group(), 16);
+    node(group(), 17);
+    node(group(), 18).parent = 7;
+    node(group(), 19).parent = 8;
+    avoid(6, {{0, 0}, {1, 1}}, {8}, 0.1);
+  }
+
+  S::AvoidT& avoid(std::uint32_t n, std::vector<S::Vec2> candidates, std::vector<std::uint32_t> obstacles,
+                   double clearance) {
+    auto a = std::make_unique<S::AvoidT>();
+    a->candidates = std::move(candidates);
+    a->obstacles = std::move(obstacles);
+    a->clearance = clearance;
+    pkg->composition->nodes[n]->avoid = std::move(a);
+    return *pkg->composition->nodes[n]->avoid;
+  }
+
+  /// A property's base value: an expression of one output per component.
+  void base(std::uint32_t n, S::PropertyId id, std::vector<E> outputs) {
+    auto prop = std::make_unique<S::PropertyT>();
+    prop->id = id;
+    S::ExprRefT r;
+    for (const E& e : outputs) r.outputs.push_back(e.id);
+    prop->value.Set(std::move(r));
+    pkg->composition->nodes[n]->properties.push_back(std::move(prop));
+  }
+
+  /// A read of `n`'s `property` (component 0).
+  E read(std::uint32_t n, S::PropertyId property) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = n;
+    r->channel = S::ReadChannel::Property;
+    r->property = property;
+    pkg->composition->reads.push_back(std::move(r));
+    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
+  }
+};
+
+TEST(Avoid, ANodeThatAvoidsAndItsRechoicesAreValid) {
+  {
+    AvoidPkg p;
+    p.pose(6).rate = (p.b.param(0) * p.b.param(0)).id;  // a re-choice: no sets
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
+  {
+    AvoidPkg p;  // an item out of its container's flow, set by no pose; no obstacles at all
+    p.item(2).in_flow = false;
+    p.avoid(2, {{0.5, -0.5}}, {}, 1e-9);
+    p.avoid(9, {{0, 0}}, {6, 2}, 2);  // obstacles may avoid too
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
+}
+
+/// Each malformed member is PACKAGE_INVALID at the node, as the layout stage's own check says it.
+TEST(Avoid, ItsMembersAreRefusedAtTheNode) {
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  const std::vector<std::pair<std::function<void(AvoidPkg&)>, std::string>> bad = {
+      {[](AvoidPkg& p) { p.avoid(6, {}, {8}, 0.1); }, "node 6: its Avoid has no candidates"},
+      {[&](AvoidPkg& p) { p.avoid(6, {{0, 0}, {nan, 0}}, {8}, 0.1); }, "node 6: its Avoid candidate 1 is not finite"},
+      {[&](AvoidPkg& p) { p.avoid(6, {{0, -inf}}, {8}, 0.1); }, "node 6: its Avoid candidate 0 is not finite"},
+      {[](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {8, 99}, 0.1); },
+       "node 6: its Avoid obstacle 1 names node 99, which does not exist"},
+      {[](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {6}, 0.1); },
+       "node 6: its Avoid names N (node 6) as an obstacle, which is the node, its ancestor or its descendant"},
+      {[](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {0}, 0.1); },
+       "node 6: its Avoid names N (node 0) as an obstacle, which is the node, its ancestor or its descendant"},
+      {[](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {8}, 0); }, "node 6: its Avoid clearance 0 is not a finite positive length"},
+      {[](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {8}, -1); }, "node 6: its Avoid clearance -1 is not a finite positive"},
+      {[&](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {8}, nan); }, "node 6: its Avoid clearance nan is not a finite positive"},
+      {[&](AvoidPkg& p) { p.avoid(6, {{0, 0}}, {8}, inf); }, "node 6: its Avoid clearance inf is not a finite positive"},
+  };
+  for (const auto& [edit, why] : bad) {
+    AvoidPkg p;
+    edit(p);
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << why << ": " + dump(d);
+    const ir::Diagnostic& x = d.items()[0];
+    EXPECT_EQ(std::string_view(x.code->code), "PACKAGE_INVALID") << why;
+    EXPECT_NE(x.message.find(why), std::string::npos) << x.message;
+    EXPECT_EQ(x.node_id, 0x1000u + 16) << why;
+    EXPECT_EQ(x.line, 16u) << why;
+  }
+  AvoidPkg p;  // a descendant, from the group that holds the obstacle
+  p.avoid(7, {{0, 0}}, {9}, 0.1);
+  const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+  ASSERT_EQ(m.size(), 1u);
+  EXPECT_TRUE(has(m, "node 7: its Avoid names N (node 9) as an obstacle, which is the node, its ancestor or its "
+                     "descendant")) << m[0];
+}
+
+/// A flex or grid container cannot avoid, nor an item in a container's flow (LAYOUT_UNSUPPORTED, the layout
+/// stage's code and remedy): an item stating in_flow false that no pose's set names may.
+TEST(Avoid, AContainerOrAnItemInAFlowCannotAvoid) {
+  const auto refused = [](AvoidPkg& p) { return messages(p.validate(), "LAYOUT_UNSUPPORTED"); };
+  {
+    AvoidPkg p;
+    p.avoid(1, {{0, 0}}, {8}, 0.1);
+    const auto m = refused(p);
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_TRUE(has(m, "N (node 1) states avoid and is a flex or grid container")) << m[0];
+    EXPECT_TRUE(has(m, "place the container by its own transform, or let a node that holds no container avoid"));
+  }
+  for (const int in_flow : {-1, 1}) {  // no item stated (in the flow by default); in_flow stated true
+    AvoidPkg p;
+    if (in_flow > 0) p.item(2).in_flow = true;
+    p.avoid(2, {{0, 0}}, {8}, 0.1);
+    const auto m = refused(p);
+    ASSERT_EQ(m.size(), 1u) << in_flow;
+    EXPECT_TRUE(has(m, "N (node 2) states avoid and is an item of a container")) << m[0];
+    EXPECT_TRUE(has(m, "take it out of the flow (in_flow false, set by no pose)")) << m[0];
+  }
+  {
+    AvoidPkg p;  // out of the flow, but a pose's set names it
+    p.item(5).in_flow = false;
+    p.avoid(5, {{0, 0}}, {8}, 0.1);
+    S::LayoutItemT state;
+    state.grow = 1;
+    p.set(p.pose(4), 5, std::move(state), {2});
+    const auto m = refused(p);
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_TRUE(has(m, "N (node 5) states avoid and is an item of a container")) << m[0];
+  }
+}
+
+/// A pose with no sets is a re-choice, valid on a node that states avoid; on a flex or grid container it changes
+/// nothing; on any other node it is refused. A pose with sets names a container, as before.
+TEST(Avoid, APoseWithNoSetsIsARechoiceOfANodeThatAvoids) {
+  {
+    AvoidPkg p;
+    p.pose(7);  // a group that states no avoid
+    p.pose(1);  // a container: valid
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << dump(d);
+    const ir::Diagnostic& x = d.items()[0];
+    EXPECT_EQ(std::string_view(x.code->code), "PACKAGE_INVALID");
+    EXPECT_NE(x.message.find("Composition.layout_poses[0]: it has no sets, and its node 7 is neither a flex or grid "
+                             "container nor a node that states avoid"),
+              std::string::npos)
+        << x.message;
+    EXPECT_EQ(x.line, 40u);
+  }
+  {
+    AvoidPkg p;  // a set on the node that avoids: a pose with sets re-lays out a container
+    p.set(p.pose(6), 6, S::LayoutItemT{}, {0});
+    const std::vector<std::string> m = messages(p.validate(), "PACKAGE_INVALID");
+    EXPECT_TRUE(has(m, "Composition.layout_poses[0]: its container, node 6, is not a flex or grid container"))
+        << (m.empty() ? "" : m[0]);
+  }
+  {
+    AvoidPkg p;
+    p.pose(99);
+    EXPECT_TRUE(has(messages(p.validate(), "PACKAGE_INVALID"), "Composition.layout_poses[0]: its node 99 does not exist"));
+  }
+}
+
+/// A runtime input that reaches what the choice reads (the geometry, transform and Visible of the node and of each
+/// obstacle with their ancestors; an obstacle's opacity, stroke width and opacity, and fill opacity; a re-choice's
+/// rate) is refused at validation, naming Node.avoid and the chain; elsewhere it stays a run-time value.
+TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
+  using P = S::PropertyId;
+  const auto slider = [](AvoidPkg& p) { return p.b.runtime_input(0); };
+  const auto zero = [](AvoidPkg& p) { return p.b.constant(0); };
+  const std::vector<std::pair<std::function<void(AvoidPkg&)>, std::string>> reached = {
+      {[&](AvoidPkg& p) { p.base(8, P::Translation, {slider(p), zero(p), zero(p)}); },
+       "it reads the translation of its obstacle N (node 8), which depends on runtime input 'slider'"},
+      {[&](AvoidPkg& p) { p.base(7, P::Visible, {slider(p)}); },
+       "it reads the visible of N (node 7), an ancestor of its obstacle N (node 8), which depends on runtime "
+       "input 'slider'"},
+      {[&](AvoidPkg& p) { p.base(9, P::StrokeWidth, {slider(p) * 0.1}); },
+       "it reads the stroke_width of N (node 9), under its obstacle N (node 8), which depends on runtime input"},
+      {[&](AvoidPkg& p) { p.base(9, P::FillOpacity, {slider(p)}); }, "the fill_opacity of N (node 9), under its"},
+      {[&](AvoidPkg& p) { p.base(8, P::StrokeOpacity, {slider(p)}); }, "the stroke_opacity of its obstacle"},
+      {[&](AvoidPkg& p) { p.base(7, P::Opacity, {slider(p)}); }, "the opacity of N (node 7), an ancestor of its"},
+      {[&](AvoidPkg& p) { p.base(6, P::Scale, {slider(p), slider(p), slider(p)}); },
+       "it reads its own scale, which depends on runtime input 'slider'"},
+      {[&](AvoidPkg& p) { p.base(0, P::Angle, {slider(p)}); },
+       "it reads the angle of N (node 0), an ancestor of the node, which depends on runtime input 'slider'"},
+      {[&](AvoidPkg& p) { p.base(6, P::Visible, {slider(p)}); }, "it reads its own visible"},
+      {[&](AvoidPkg& p) {  // through a read of an unrelated node that follows the slider
+         p.base(4, P::Opacity, {slider(p)});
+         p.base(9, P::Translation, {p.read(4, P::Opacity), zero(p), zero(p)});
+       },
+       "it reads the translation of N (node 9), under its obstacle N (node 8), which depends on a runtime input, "
+       "through what it reads of another node"},
+  };
+  for (const auto& [edit, why] : reached) {
+    AvoidPkg p;
+    edit(p);
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << why << ": " + dump(d);
+    const ir::Diagnostic& x = d.items()[0];
+    EXPECT_EQ(std::string_view(x.code->code), "RUNTIME_INPUT_IN_BAKED_SINK") << x.message;
+    EXPECT_NE(x.message.find("N (node 6): Node.avoid chooses the node's place at build, but " ), std::string::npos)
+        << x.message;
+    EXPECT_NE(x.message.find(why), std::string::npos) << x.message;
+    EXPECT_EQ(x.node_id, 0x1000u + 16) << why;
+    EXPECT_EQ(x.line, 16u) << why;
+  }
+  {
+    AvoidPkg p;  // a re-choice's rate makes its travel, baked at build
+    p.pose(6).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
+    const ir::Diagnostics d = p.validate();
+    const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
+    ASSERT_NE(x, nullptr);
+    EXPECT_NE(x->message.find("LayoutPose.rate is baked at build"), std::string::npos) << x->message;
+    EXPECT_EQ(x->line, 40u);
+  }
+  {
+    AvoidPkg p;  // what the choice does not read: the node's own opacity, an obstacle's fill colour, another node
+    p.base(6, P::Opacity, {slider(p)});
+    p.base(8, P::FillColor, {slider(p), slider(p), slider(p)});
+    p.base(4, P::Translation, {slider(p), zero(p), zero(p)});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
 }
 
 }  // namespace

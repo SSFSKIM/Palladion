@@ -269,6 +269,55 @@ TEST(Reads, AWorldOrBoxReadUnderATravelVariesWithTime) {
   }
 }
 
+TEST(Reads, AReadOfANodeThatAvoidsVariesWithTimeWhenARechoiceNamesIt) {
+  // A label outside any container states avoid, and holds a child. Before the build bakes its
+  // rows, its place changes at each re-choice pose and over its span: reads of its world, of its
+  // child's world and of its points box vary with time where a re-choice names it, and a read of
+  // what reads it does too. Without one its place is chosen once, and nothing varies.
+  for (const bool rechosen : {true, false}) {
+    Package u;
+    const auto label = u.path(u.group(), unit_square());
+    const auto child = u.path(label, unit_square());
+    const auto other = u.path(0, unit_square());
+    const auto iv = u.frames(10);
+    u.t().root = iv;
+    auto avoid = std::make_unique<S::AvoidT>();
+    avoid->candidates = {S::Vec2(0, 0), S::Vec2(2, 0)};
+    avoid->obstacles = {other};
+    avoid->clearance = 0.1;
+    u.pkg->composition->nodes[label]->avoid = std::move(avoid);
+    if (rechosen) {
+      auto pose = std::make_unique<S::LayoutPoseT>();
+      pose->node = label;
+      pose->interval = iv;
+      pose->rate = kNone;
+      u.pkg->composition->layout_poses.push_back(std::move(pose));
+    }
+    const E world = read(u, label, C::World, 12);
+    const E under = read(u, child, C::World, 12);
+    const E box = read(u, label, C::PointsBox, 3);
+    const auto follower = u.group();
+    u.base(follower, P::Opacity, expr({(world + under + box).id}));
+    const E second = read(u, follower, C::Property, 0, P::Opacity);
+    u.base(u.group(), P::Opacity, expr({second.id}));
+    const E still = read(u, other, C::World, 12);
+    u.base(u.group(), P::Opacity, expr({still.id}));
+    const S::ScenePackage& pkg = u.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, 0, err);
+    ASSERT_FALSE(plain.empty()) << err;
+    ir::Diagnostics d;
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    EXPECT_EQ((*through)[world.id].has_time, rechosen);
+    EXPECT_EQ((*through)[under.id].has_time, rechosen);
+    EXPECT_EQ((*through)[box.id].has_time, rechosen);
+    EXPECT_EQ((*through)[second.id].has_time, rechosen);
+    EXPECT_FALSE((*through)[still.id].has_time);
+  }
+}
+
 TEST(Reads, WorldAndBoxReadsSeeTheAncestorsLayoutOrigin) {
   // A row at x = 1 holds a square laid out at origin (3, 0); b reads the square's
   // world x, its anchor box and the row's points box.

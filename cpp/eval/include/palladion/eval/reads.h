@@ -34,14 +34,16 @@
 // style, its MorphProgress's as well); a world
 // read, that of the transform properties of the node and its ancestors (a Glyph's
 // Choice among them; and time
-// where an ancestor lays out its children, or a travel places it or an ancestor:
-// Baked.layout_travel); a box read, that of the world and of
+// where an ancestor lays out its children, a re-choice pose names it or an ancestor
+// that states avoid, or a travel places it or an ancestor: Baked.layout_travel); a box
+// read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree.
 // They are computed to a fixpoint over the graph.
 #pragma once
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -66,6 +68,26 @@ std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId pr
 std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePackage& package, const Graph& graph,
                                                           std::span<const NodeFacts> facts,
                                                           ir::Diagnostics& diagnostics);
+
+/// The expressions evaluation computes a node's values from, the ones facts_through_reads
+/// carries into a read of it: per property, its base value and every clip on its track
+/// (a tween's ends and rate, a clip's value or map, a spring's target); per node, its
+/// geometry's own expressions (a curve's or a surface's coordinates, an ExprPath's
+/// points). With facts_through_reads' facts, what a runtime input or time reaches of a
+/// node, as a check of a value baked at build asks (validate.cpp's of avoidance).
+class ValueRoots {
+ public:
+  explicit ValueRoots(const schema::Composition& composition);
+  ~ValueRoots();
+  ValueRoots(const ValueRoots&) = delete;
+  ValueRoots& operator=(const ValueRoots&) = delete;
+  std::span<const std::uint32_t> property(std::uint32_t node, schema::PropertyId property) const;
+  std::span<const std::uint32_t> geometry(std::uint32_t node) const;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);

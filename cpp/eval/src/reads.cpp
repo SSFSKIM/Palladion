@@ -131,6 +131,23 @@ struct Roots {
   }
 };
 
+}  // namespace
+
+struct ValueRoots::Impl {
+  explicit Impl(const S::Composition& comp) : roots(comp) {}
+  Roots roots;
+};
+ValueRoots::ValueRoots(const S::Composition& comp) : impl_(std::make_unique<Impl>(comp)) {}
+ValueRoots::~ValueRoots() = default;
+std::span<const std::uint32_t> ValueRoots::property(std::uint32_t node, S::PropertyId property) const {
+  return impl_->roots.of(node, property);
+}
+std::span<const std::uint32_t> ValueRoots::geometry(std::uint32_t node) const {
+  return impl_->roots.of_geometry(node);
+}
+
+namespace {
+
 std::vector<std::vector<std::uint32_t>> children_of(const S::Composition& comp) {
   const std::size_t count = comp.nodes() ? comp.nodes()->size() : 0;
   std::vector<std::vector<std::uint32_t>> out(count);
@@ -279,11 +296,18 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     if (roots.tracked.count(Roots::key(node, p))) t.time = true;
     of_roots(roots.of(node, p), t);
   };
-  // The nodes a travel places (Baked.layout_travel): their layout origin moves with time.
+  // The nodes a travel places (Baked.layout_travel), and those that state avoid and that a
+  // re-choice pose (one with no sets) names, which the layout stage gives a box at each pose
+  // whose choice changes and a travel over its span: their layout origin moves with time.
   std::vector<char> travels(nodes, 0);
   if (const auto* rows = pkg.baked() ? pkg.baked()->layout_travel() : nullptr)
     for (const S::LayoutTravel* row : *rows)
       if (row->node() < nodes) travels[row->node()] = 1;
+  if (const auto* poses = comp->layout_poses())
+    for (const S::LayoutPose* pose : *poses)
+      if (pose->node() < nodes && (!pose->sets() || pose->sets()->size() == 0) &&
+          comp->nodes()->Get(pose->node())->avoid())
+        travels[pose->node()] = 1;
   auto of_property = [&](std::uint32_t node, S::PropertyId p, Taint& t) {
     of_own(node, p, t);
     // A morph's style is a value of its progress (and its own value, where no bake is read).

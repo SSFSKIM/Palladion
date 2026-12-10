@@ -19,6 +19,13 @@
 // - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
 //   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
 //   no item (not an integer from 0 to the number of the glyph's alternates).
+// - V8's layout members (C3 Z6) are build input the layout stage bakes: their structure
+//   is checked, poses and travels included. A node that states avoid (package.fbs Avoid)
+//   has well-formed members and is no container nor an item in a flow, a pose with no
+//   sets is a re-choice of such a node (or a container's re-layout that changes
+//   nothing), and a runtime input reaching what its choice reads (the geometry,
+//   transform and presence of it and of its obstacles, an obstacle's paint) is
+//   RUNTIME_INPUT_IN_BAKED_SINK, as in a baked sink, naming Node.avoid and the chain.
 #pragma once
 #include <cstdint>
 #include <functional>
