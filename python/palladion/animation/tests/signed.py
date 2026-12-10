@@ -14,7 +14,8 @@ from palladion.mobject.typeset import MeasureProvider
 
 RECORDED = Path(__file__).with_name("signed_structures.json")
 SUBJECTS = [("math", "x^2 + y"), ("math", "y + x^2"), ("text", "hello"), ("text", "hole"), ("math", "x^x + a"),
-            ("math", "x - x"), ("math", r"\frac{a}{b}"), ("math", r"\frac{b}{a}"), ("math", r"x^{\frac{a}{b}}")]
+            ("math", "x - x"), ("math", r"\frac{a}{b}"), ("math", r"\frac{b}{a}"), ("math", r"x^{\frac{a}{b}}"),
+            ("math", "x"), ("math", r"\text{k}^{\text{k}}"), ("math", r"\text{k}")]
 
 
 def make(kind: str, source: str):

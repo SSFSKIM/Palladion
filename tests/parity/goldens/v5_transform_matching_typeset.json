@@ -36,7 +36,8 @@
     ]
    ],
    "source": "x^2 + y",
-   "target": "y + x^2"
+   "target": "y + x^2",
+   "target_do": []
   },
   {
    "glyphs": [
@@ -80,7 +81,8 @@
     ]
    ],
    "source": "hello",
-   "target": "hole"
+   "target": "hole",
+   "target_do": []
   },
   {
    "glyphs": [
@@ -112,7 +114,8 @@
     ]
    ],
    "source": "x^x + a",
-   "target": "x - x"
+   "target": "x - x",
+   "target_do": []
   },
   {
    "glyphs": [
@@ -144,7 +147,85 @@
     ]
    ],
    "source": "\\frac{a}{b}",
-   "target": "\\frac{b}{a}"
+   "target": "\\frac{b}{a}",
+   "target_do": []
+  },
+  {
+   "glyphs": [
+    1,
+    1
+   ],
+   "in": [
+    0
+   ],
+   "kind": "math",
+   "name": "x into x stretched",
+   "out": [
+    0
+   ],
+   "pairs": [],
+   "source": "x",
+   "target": "x",
+   "target_do": [
+    [
+     "stretch",
+     [
+      2,
+      0
+     ]
+    ]
+   ]
+  },
+  {
+   "glyphs": [
+    1,
+    1
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "x into x scaled",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ]
+   ],
+   "source": "x",
+   "target": "x",
+   "target_do": [
+    [
+     "scale",
+     [
+      2
+     ]
+    ]
+   ]
+  },
+  {
+   "glyphs": [
+    2,
+    1
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "text k to the k into text k",
+   "out": [
+    1
+   ],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ]
+   ],
+   "source": "\\text{k}^{\\text{k}}",
+   "target": "\\text{k}",
+   "target_do": []
   }
  ],
  "generator": "tests/parity/generators/v5_transform_matching_typeset.py",

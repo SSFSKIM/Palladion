@@ -44,6 +44,14 @@ CASES = [
     dict(name="x^x + a into x - x", kind="math", source="x^x + a", target="x - x"),
     # a fraction's bar pairs with a bar of one size
     dict(name="a over b into b over a", kind="math", source=r"\frac{a}{b}", target=r"\frac{b}{a}"),
+    # a stretch of the target is another key (Manim's key keeps the aspect): x fades out,
+    # the wide x in; an even scale is not (the control)
+    dict(name="x into x stretched", kind="math", source="x", target="x", target_do=[["stretch", [2, 0]]]),
+    dict(name="x into x scaled", kind="math", source="x", target="x", target_do=[["scale", [2]]]),
+    # text in a script: Manim's template sets it in another optical design (another
+    # shape), so the baseline k goes into the k and the raised one fades out; here the
+    # face's one k is one signature (a named difference: the test asserts this side's)
+    dict(name="text k to the k into text k", kind="math", source=r"\text{k}^{\text{k}}", target=r"\text{k}"),
 ]
 
 
@@ -56,9 +64,11 @@ def _index(m, glyphs) -> int:
     return k
 
 
-def record(name, kind, source, target) -> dict:
+def record(name, kind, source, target, target_do=()) -> dict:
     make = manim.MathTex if kind == "math" else manim.Text
     a, b = make(source), make(target)
+    for method, args in target_do:
+        getattr(b, method)(*args)
     sa, sb = a.family_members_with_points(), b.family_members_with_points()
     anim = manim.TransformMatchingShapes(a, b)
     scene = manim.Scene()
@@ -79,7 +89,8 @@ def record(name, kind, source, target) -> dict:
             inn = sorted(_index(m, sb) for m in sub.mobject.family_members_with_points())
         else:
             sys.exit(f"{name}: an unexpected {type(sub).__name__}")
-    return {"name": name, "kind": kind, "source": source, "target": target, "glyphs": [len(sa), len(sb)],
+    return {"name": name, "kind": kind, "source": source, "target": target, "target_do": [list(d) for d in target_do],
+            "glyphs": [len(sa), len(sb)],
             "pairs": sorted(pairs), "out": out, "in": inn}
 
 
