@@ -1018,7 +1018,7 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
 /// the group or a node that holds it (the stage composes below the group). So a camera driven by a
 /// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle;
 /// a slider below the group, on a curve's points, or on the group's presence is still refused, naming
-/// it; and an avoider not under the group still reads the camera's transform.
+/// it; and without a view group the same group's transform is read, as it places the avoider.
 TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
   struct Case {
     const char* name;
@@ -1115,21 +1115,21 @@ TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
     EXPECT_NE(all.find("Node.avoid chooses the node's place at build, but it reads "), std::string::npos) << all;
     EXPECT_NE(all.find(c.refusal), std::string::npos) << all;
   }
-  {  // an avoider outside the group, its obstacle the group: the camera's transform is read (and the
-     // side is refused besides)
+  {  // without a view group, the same group's translation is what places the avoider, and is read. (An
+     // avoider beside the group whose chain holds it is refused by the side rule before this walk.)
     Package s;
     s.t().root = s.frames(2);
-    const std::uint32_t mark = s.group();
-    s.pkg->composition->view_group = mark;
-    s.path(mark, unit_square());
+    const std::uint32_t mark = s.group(s.group());
+    const std::uint32_t sub = s.group(mark);
+    avoid(s, s.path(sub, unit_square()), {s.path(sub, unit_square())});
     const E pan = s.slider("pan");
     s.base(mark, P::Translation, expr({pan.id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
-    avoid(s, s.path(0, unit_square()), {mark});
     ir::Diagnostics d;
     EXPECT_FALSE(validate_expressions(s.pack(), d));
-    const std::string all = messages(d);
-    EXPECT_NE(all.find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << all;
-    EXPECT_NE(all.find("the translation of its obstacle Group (node 1)"), std::string::npos) << all;
+    EXPECT_NE(messages(d).find("it reads the translation of Group (node 2), an ancestor of the node, which depends on "
+                               "runtime input 'pan'"),
+              std::string::npos)
+        << messages(d);
   }
 }
 

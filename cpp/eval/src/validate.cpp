@@ -1258,6 +1258,10 @@ namespace {
 ///   stroke opacity and stroke width, and the transform, Visible and opacity of the part and of every node above
 ///   it (whether and where it shows). A part that draws nothing (a group, a tracker) obstructs with nothing of
 ///   its own, and a trim or a dash leaves a path inside the hull of its untrimmed segments.
+/// Under the view group (Composition.view_group), the proof composes below the group: for a node strictly under
+/// it, "above" stops below the group for transforms, so the camera's transform and its holders' are not read; the
+/// group's and its holders' Visible and Opacity still are. A curve is sampled there at a tolerance taken below the
+/// group, so its own expressions are what it reads.
 /// A re-choice pose's rate is a baked_sink of the schema, refused by the walk. One diagnostic per node, at the
 /// node, naming Node.avoid and the chain to the value, through the reads that carry it.
 bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std::span<const NodeFacts> facts,
@@ -1302,6 +1306,27 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
     std::vector<P> out(std::begin(kTransform), std::end(kTransform));
     if (nodes->Get(x)->kind_type() == schema::NodeKind::Glyph) out.push_back(P::Choice);
     return out;
+  };
+  // The view group's frame: for a node strictly under the group, the layout stage composes the choice
+  // below the group (SinkReach's frame_of, range.cpp world(node, group)), so the group and each node
+  // that holds it enter the choice by their inherited Visible and Opacity alone, never by what places
+  // them; nothing else of them is read. Any other node's chain is walked to the root, as without a group.
+  std::vector<char> beneath(count, 0), framing(count, 0);  // strictly under the group; the group or holding it
+  if (const std::uint32_t g = comp.view_group(); g < count) {
+    for (std::int64_t a = g; a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent())
+      framing[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i)
+      for (std::int64_t a = nodes->Get(i)->parent(); a >= 0 && a < std::int64_t(i);
+           a = nodes->Get(std::uint32_t(a))->parent())
+        if (std::uint32_t(a) == g) {
+          beneath[i] = 1;
+          break;
+        }
+  }
+  // What of ancestor `y` places a node of the chain from `start`: its transform, unless `start` is under the
+  // group and `y` is the group or holds it.
+  const auto placing = [&](std::uint32_t start, std::uint32_t y) {
+    return beneath[start] && framing[y] ? std::vector<P>{} : transform_of(y);
   };
 
   // What a runtime input reaches in `rs` (expressions), named through the reads that carry it: "runtime input
@@ -1393,12 +1418,12 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
     look(a, true, with(with(transform_of(a), visible), kTrimmed), "its own @,");
     const auto above = chain_of(a);
     for (std::size_t k = 1; k < above.size(); ++k)
-      look(above[k], false, with(transform_of(above[k]), visible),
+      look(above[k], false, with(placing(a, above[k]), visible),
            "the @ of " + node_named(comp, above[k]) + ", an ancestor of the node,");
     for (std::uint32_t x : subtree(a))
       if (x != a) look(x, true, with(transform_of(x), kTrimmed), "the @ of " + node_named(comp, x) + ", under the node,");
     // Each obstacle: each part that may draw, its untrimmed points and its paint, and the chain above it.
-    std::set<std::uint32_t> chained;  // nodes whose transform and paint are looked at already
+    std::set<std::pair<std::uint32_t, bool>> chained;  // nodes looked at already, and whether with a transform
     const P paint[] = {P::Visible, P::Opacity};
     const P style[] = {P::FillOpacity, P::StrokeOpacity, P::StrokeWidth};
     for (std::uint32_t k = 0; av.obstacles() && k < av.obstacles()->size() && !hit; ++k) {
@@ -1418,8 +1443,10 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
       for (std::uint32_t x : subtree(o)) {
         if (!draws(x)) continue;
         const auto up = chain_of(x);
-        for (auto y = up.rbegin(); y != up.rend(); ++y)  // from the root down
-          if (chained.insert(*y).second) look(*y, false, with(transform_of(*y), paint), name(*y));
+        for (auto y = up.rbegin(); y != up.rend(); ++y) {  // from the root down
+          std::vector<P> props = placing(x, *y);
+          if (chained.insert({*y, !props.empty()}).second) look(*y, false, with(std::move(props), paint), name(*y));
+        }
         look(x, true, with(std::vector<P>(std::begin(style), std::end(style)), kUntrimmed), name(x));
       }
     }
