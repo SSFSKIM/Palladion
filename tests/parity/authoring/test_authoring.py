@@ -1,5 +1,5 @@
 """The authoring grid (C3 composite, V10): every animation class of `cells.CLASSES` applied to
-every kind of subject of `cells.KINDS`, built as an author's run builds it, against its line in
+every kind of subject of `recipe.KINDS`, built as an author's run builds it, against its line in
 `outcomes.toml`. A cell that does worse than its line fails, naming the cell and its owner; one
 that does better fails until the head flips its line; a gap that meets something else, at the
 same rank, is reported in the run's summary and fails nothing."""
@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE)]
 import authoring_cells as cells  # noqa: E402
 import authoring_grid as grid  # noqa: E402
+import recipe  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -27,16 +28,19 @@ def observed(pld_ir):
 
 
 def test_the_record_holds_every_cell_and_only_those():
-    want = {grid.cell_name(n, k) for n in cells.CLASSES for k in cells.KINDS} | {grid.cell_name(grid.PROVIDER, w) for w in grid.SELECTS}
+    want = {grid.cell_name(n, k) for n in cells.CLASSES for k in recipe.KINDS} | {grid.cell_name(grid.PROVIDER, w) for w in grid.SELECTS}
     assert set(grid.recorded()) == want
 
 
 def test_the_release_refuses_the_cells_recorded_as_its_refusals_and_only_those():
     import json
 
-    golden = json.loads(grid.GOLDEN.read_text())["cases"]
+    doc = json.loads(grid.GOLDEN.read_text())
+    assert doc["recipe"] == grid.recipe_digest(), \
+        "recipe.py changed since the golden was made: rerun tests/parity/generators/v10_authoring.py"
+    golden = doc["cases"]
     assert {grid.cell_name(c["class"], c["kind"]) for c in golden} == {
-        grid.cell_name(n, k) for n in cells.CLASSES for k in cells.KINDS}, \
+        grid.cell_name(n, k) for n in cells.CLASSES for k in recipe.KINDS}, \
         "the golden's cells are not the grid's: rerun tests/parity/generators/v10_authoring.py"
     assert {k: r["manim"] for k, r in grid.recorded().items() if r["outcome"] == "manim"} == grid.manim_refuses()
     assert {k for k, r in grid.recorded().items() if r["outcome"] == "no-op"} <= grid.manim_still()
@@ -79,9 +83,8 @@ def test_a_no_op_that_starts_failing_falls_below_its_line_and_one_that_acts_is_r
     assert len(moved) == 1 and moved[0].startswith("B x shape")
 
 
-def test_putting_a_node_on_screen_is_not_an_effect_but_for_add():
+def test_visibility_clips_are_counted_for_add_alone():
     package = {"tracks": [{"node": 1, "property": grid.VISIBLE, "clips": [{}]},
                           {"node": 1, "property": 4, "clips": [{}, {}]}]}
-    assert grid._effects(package, presence=False) == 2
-    assert grid._effects(package, presence=True) == 3
-    assert grid._effects({"tracks": [{"node": 1, "property": grid.VISIBLE, "clips": [{}]}]}, presence=False) == 0
+    assert grid._visibility(package) == 1
+    assert grid._visibility({"tracks": [{"node": 1, "property": 4, "clips": [{}]}]}) == 0

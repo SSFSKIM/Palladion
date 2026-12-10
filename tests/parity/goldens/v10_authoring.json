@@ -33,7 +33,19 @@
   {
    "changes": true,
    "class": "Add",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Add",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Add",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -46,12 +58,6 @@
    "changes": true,
    "class": "Add",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Add",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -94,6 +100,12 @@
    "changes": true,
    "class": "Add",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Add",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -129,7 +141,19 @@
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "AddTextLetterByLetter",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "AddTextLetterByLetter",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -142,12 +166,6 @@
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "AddTextLetterByLetter",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -190,6 +208,12 @@
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "AddTextLetterByLetter",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -225,7 +249,19 @@
   {
    "changes": false,
    "class": "AddTextWordByWord",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": false,
+   "class": "AddTextWordByWord",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": false,
+   "class": "AddTextWordByWord",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -241,12 +277,6 @@
    "manim": "ok"
   },
   {
-   "changes": false,
-   "class": "AddTextWordByWord",
-   "kind": "layout",
-   "manim": "ok"
-  },
-  {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "letter",
@@ -289,6 +319,12 @@
    "manim": "ok"
   },
   {
+   "changes": false,
+   "class": "AddTextWordByWord",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "arrow",
@@ -321,7 +357,19 @@
   {
    "changes": true,
    "class": "ApplyComplexFunction",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyComplexFunction",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyComplexFunction",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -334,12 +382,6 @@
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ApplyComplexFunction",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -386,6 +428,12 @@
   },
   {
    "changes": true,
+   "class": "ApplyComplexFunction",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ApplyFunction",
    "kind": "arrow",
    "manim": "ok"
@@ -417,7 +465,19 @@
   {
    "changes": true,
    "class": "ApplyFunction",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyFunction",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyFunction",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -430,12 +490,6 @@
    "changes": true,
    "class": "ApplyFunction",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ApplyFunction",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -478,6 +532,12 @@
    "changes": true,
    "class": "ApplyFunction",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyFunction",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -513,7 +573,19 @@
   {
    "changes": true,
    "class": "ApplyMatrix",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyMatrix",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyMatrix",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -531,12 +603,6 @@
   {
    "changes": true,
    "class": "ApplyMatrix",
-   "kind": "layout",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ApplyMatrix",
    "kind": "letter",
    "manim": "ok"
   },
@@ -578,6 +644,12 @@
   },
   {
    "changes": true,
+   "class": "ApplyMatrix",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ApplyMethod",
    "kind": "arrow",
    "manim": "ok"
@@ -609,7 +681,19 @@
   {
    "changes": true,
    "class": "ApplyMethod",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyMethod",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyMethod",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -622,12 +706,6 @@
    "changes": true,
    "class": "ApplyMethod",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ApplyMethod",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -674,6 +752,12 @@
   },
   {
    "changes": true,
+   "class": "ApplyMethod",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "arrow",
    "manim": "ok"
@@ -705,7 +789,19 @@
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyPointwiseFunction",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyPointwiseFunction",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -718,12 +814,6 @@
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ApplyPointwiseFunction",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -769,6 +859,12 @@
    "manim": "ok"
   },
   {
+   "changes": true,
+   "class": "ApplyPointwiseFunction",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
    "class": "ApplyPointwiseFunctionToCenter",
    "kind": "arrow",
    "manim": "TypeError"
@@ -795,7 +891,17 @@
   },
   {
    "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "flex layout",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
    "kind": "graph",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "grid layout",
    "manim": "TypeError"
   },
   {
@@ -806,11 +912,6 @@
   {
    "class": "ApplyPointwiseFunctionToCenter",
    "kind": "group with text",
-   "manim": "TypeError"
-  },
-  {
-   "class": "ApplyPointwiseFunctionToCenter",
-   "kind": "layout",
    "manim": "TypeError"
   },
   {
@@ -849,6 +950,11 @@
    "manim": "TypeError"
   },
   {
+   "class": "ApplyPointwiseFunctionToCenter",
+   "kind": "world group",
+   "manim": "TypeError"
+  },
+  {
    "changes": true,
    "class": "ApplyWave",
    "kind": "arrow",
@@ -881,7 +987,19 @@
   {
    "changes": true,
    "class": "ApplyWave",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyWave",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ApplyWave",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -894,12 +1012,6 @@
    "changes": true,
    "class": "ApplyWave",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ApplyWave",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -946,6 +1058,12 @@
   },
   {
    "changes": true,
+   "class": "ApplyWave",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Blink",
    "kind": "arrow",
    "manim": "ok"
@@ -977,7 +1095,19 @@
   {
    "changes": true,
    "class": "Blink",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Blink",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Blink",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -990,12 +1120,6 @@
    "changes": true,
    "class": "Blink",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Blink",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1042,6 +1166,12 @@
   },
   {
    "changes": true,
+   "class": "Blink",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Broadcast",
    "kind": "arrow",
    "manim": "ok"
@@ -1073,7 +1203,19 @@
   {
    "changes": true,
    "class": "Broadcast",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Broadcast",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Broadcast",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1086,12 +1228,6 @@
    "changes": true,
    "class": "Broadcast",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Broadcast",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1134,6 +1270,12 @@
    "changes": true,
    "class": "Broadcast",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Broadcast",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -1163,7 +1305,17 @@
   },
   {
    "class": "ChangeDecimalToValue",
+   "kind": "flex layout",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
    "kind": "graph",
+   "manim": "AttributeError"
+  },
+  {
+   "class": "ChangeDecimalToValue",
+   "kind": "grid layout",
    "manim": "AttributeError"
   },
   {
@@ -1178,11 +1330,6 @@
   },
   {
    "class": "ChangeDecimalToValue",
-   "kind": "layout",
-   "manim": "AttributeError"
-  },
-  {
-   "class": "ChangeDecimalToValue",
    "kind": "letter",
    "manim": "AttributeError"
   },
@@ -1218,6 +1365,11 @@
    "manim": "AttributeError"
   },
   {
+   "class": "ChangeDecimalToValue",
+   "kind": "world group",
+   "manim": "AttributeError"
+  },
+  {
    "class": "ChangingDecimal",
    "kind": "arrow",
    "manim": "TypeError"
@@ -1244,7 +1396,17 @@
   },
   {
    "class": "ChangingDecimal",
+   "kind": "flex layout",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
    "kind": "graph",
+   "manim": "TypeError"
+  },
+  {
+   "class": "ChangingDecimal",
+   "kind": "grid layout",
    "manim": "TypeError"
   },
   {
@@ -1255,11 +1417,6 @@
   {
    "class": "ChangingDecimal",
    "kind": "group with text",
-   "manim": "TypeError"
-  },
-  {
-   "class": "ChangingDecimal",
-   "kind": "layout",
    "manim": "TypeError"
   },
   {
@@ -1299,6 +1456,11 @@
    "manim": "TypeError"
   },
   {
+   "class": "ChangingDecimal",
+   "kind": "world group",
+   "manim": "TypeError"
+  },
+  {
    "changes": true,
    "class": "Circumscribe",
    "kind": "arrow",
@@ -1331,7 +1493,19 @@
   {
    "changes": true,
    "class": "Circumscribe",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Circumscribe",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Circumscribe",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1344,12 +1518,6 @@
    "changes": true,
    "class": "Circumscribe",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Circumscribe",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1396,6 +1564,12 @@
   },
   {
    "changes": true,
+   "class": "Circumscribe",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ClockwiseTransform",
    "kind": "arrow",
    "manim": "ok"
@@ -1427,7 +1601,19 @@
   {
    "changes": true,
    "class": "ClockwiseTransform",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ClockwiseTransform",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ClockwiseTransform",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1440,12 +1626,6 @@
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ClockwiseTransform",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1492,6 +1672,12 @@
   },
   {
    "changes": true,
+   "class": "ClockwiseTransform",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ComplexHomotopy",
    "kind": "arrow",
    "manim": "ok"
@@ -1523,7 +1709,19 @@
   {
    "changes": true,
    "class": "ComplexHomotopy",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ComplexHomotopy",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ComplexHomotopy",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1536,12 +1734,6 @@
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ComplexHomotopy",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1588,6 +1780,12 @@
   },
   {
    "changes": true,
+   "class": "ComplexHomotopy",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "arrow",
    "manim": "ok"
@@ -1619,7 +1817,19 @@
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "CounterclockwiseTransform",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "CounterclockwiseTransform",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1632,12 +1842,6 @@
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "CounterclockwiseTransform",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1684,6 +1888,12 @@
   },
   {
    "changes": true,
+   "class": "CounterclockwiseTransform",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Create",
    "kind": "arrow",
    "manim": "ok"
@@ -1715,7 +1925,19 @@
   {
    "changes": true,
    "class": "Create",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Create",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Create",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1728,12 +1950,6 @@
    "changes": true,
    "class": "Create",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Create",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1780,6 +1996,12 @@
   },
   {
    "changes": true,
+   "class": "Create",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "CyclicReplace",
    "kind": "arrow",
    "manim": "ok"
@@ -1811,7 +2033,19 @@
   {
    "changes": true,
    "class": "CyclicReplace",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "CyclicReplace",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "CyclicReplace",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1824,12 +2058,6 @@
    "changes": true,
    "class": "CyclicReplace",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "CyclicReplace",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1876,6 +2104,12 @@
   },
   {
    "changes": true,
+   "class": "CyclicReplace",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "arrow",
    "manim": "ok"
@@ -1907,7 +2141,19 @@
   {
    "changes": true,
    "class": "DrawBorderThenFill",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "DrawBorderThenFill",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "DrawBorderThenFill",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -1920,12 +2166,6 @@
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "DrawBorderThenFill",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -1972,6 +2212,12 @@
   },
   {
    "changes": true,
+   "class": "DrawBorderThenFill",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "FadeIn",
    "kind": "arrow",
    "manim": "ok"
@@ -2003,7 +2249,19 @@
   {
    "changes": true,
    "class": "FadeIn",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeIn",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeIn",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2016,12 +2274,6 @@
    "changes": true,
    "class": "FadeIn",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "FadeIn",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2068,6 +2320,12 @@
   },
   {
    "changes": true,
+   "class": "FadeIn",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "FadeOut",
    "kind": "arrow",
    "manim": "ok"
@@ -2099,7 +2357,19 @@
   {
    "changes": true,
    "class": "FadeOut",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeOut",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeOut",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2112,12 +2382,6 @@
    "changes": true,
    "class": "FadeOut",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "FadeOut",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2164,6 +2428,12 @@
   },
   {
    "changes": true,
+   "class": "FadeOut",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "FadeToColor",
    "kind": "arrow",
    "manim": "ok"
@@ -2195,7 +2465,19 @@
   {
    "changes": true,
    "class": "FadeToColor",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeToColor",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeToColor",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2208,12 +2490,6 @@
    "changes": true,
    "class": "FadeToColor",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "FadeToColor",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2260,6 +2536,12 @@
   },
   {
    "changes": true,
+   "class": "FadeToColor",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "FadeTransform",
    "kind": "arrow",
    "manim": "ok"
@@ -2291,7 +2573,19 @@
   {
    "changes": true,
    "class": "FadeTransform",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeTransform",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeTransform",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2304,12 +2598,6 @@
    "changes": true,
    "class": "FadeTransform",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "FadeTransform",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2356,6 +2644,12 @@
   },
   {
    "changes": true,
+   "class": "FadeTransform",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "FadeTransformPieces",
    "kind": "arrow",
    "manim": "ok"
@@ -2387,7 +2681,19 @@
   {
    "changes": true,
    "class": "FadeTransformPieces",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeTransformPieces",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FadeTransformPieces",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2400,12 +2706,6 @@
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "FadeTransformPieces",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2452,6 +2752,12 @@
   },
   {
    "changes": true,
+   "class": "FadeTransformPieces",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Flash",
    "kind": "arrow",
    "manim": "ok"
@@ -2483,7 +2789,19 @@
   {
    "changes": true,
    "class": "Flash",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Flash",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Flash",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2496,12 +2814,6 @@
    "changes": true,
    "class": "Flash",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Flash",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2548,6 +2860,12 @@
   },
   {
    "changes": true,
+   "class": "Flash",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "FocusOn",
    "kind": "arrow",
    "manim": "ok"
@@ -2579,7 +2897,19 @@
   {
    "changes": true,
    "class": "FocusOn",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FocusOn",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FocusOn",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2592,12 +2922,6 @@
    "changes": true,
    "class": "FocusOn",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "FocusOn",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2640,6 +2964,12 @@
    "changes": true,
    "class": "FocusOn",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "FocusOn",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -2670,22 +3000,27 @@
   },
   {
    "class": "GrowArrow",
+   "kind": "flex layout",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
    "kind": "graph",
    "manim": "TypeError"
   },
   {
    "class": "GrowArrow",
+   "kind": "grid layout",
+   "manim": "Exception"
+  },
+  {
+   "class": "GrowArrow",
    "kind": "group",
    "manim": "Exception"
   },
   {
    "class": "GrowArrow",
    "kind": "group with text",
-   "manim": "Exception"
-  },
-  {
-   "class": "GrowArrow",
-   "kind": "layout",
    "manim": "Exception"
   },
   {
@@ -2724,6 +3059,11 @@
    "manim": "Exception"
   },
   {
+   "class": "GrowArrow",
+   "kind": "world group",
+   "manim": "Exception"
+  },
+  {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "arrow",
@@ -2756,7 +3096,19 @@
   {
    "changes": true,
    "class": "GrowFromCenter",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "GrowFromCenter",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "GrowFromCenter",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2769,12 +3121,6 @@
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "GrowFromCenter",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2821,6 +3167,12 @@
   },
   {
    "changes": true,
+   "class": "GrowFromCenter",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "GrowFromEdge",
    "kind": "arrow",
    "manim": "ok"
@@ -2852,7 +3204,19 @@
   {
    "changes": true,
    "class": "GrowFromEdge",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "GrowFromEdge",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "GrowFromEdge",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2865,12 +3229,6 @@
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "GrowFromEdge",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -2917,6 +3275,12 @@
   },
   {
    "changes": true,
+   "class": "GrowFromEdge",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "GrowFromPoint",
    "kind": "arrow",
    "manim": "ok"
@@ -2948,7 +3312,19 @@
   {
    "changes": true,
    "class": "GrowFromPoint",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "GrowFromPoint",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "GrowFromPoint",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -2961,12 +3337,6 @@
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "GrowFromPoint",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3013,6 +3383,12 @@
   },
   {
    "changes": true,
+   "class": "GrowFromPoint",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Homotopy",
    "kind": "arrow",
    "manim": "ok"
@@ -3044,7 +3420,19 @@
   {
    "changes": true,
    "class": "Homotopy",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Homotopy",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Homotopy",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3057,12 +3445,6 @@
    "changes": true,
    "class": "Homotopy",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Homotopy",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3109,6 +3491,12 @@
   },
   {
    "changes": true,
+   "class": "Homotopy",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Indicate",
    "kind": "arrow",
    "manim": "ok"
@@ -3140,7 +3528,19 @@
   {
    "changes": true,
    "class": "Indicate",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Indicate",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Indicate",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3153,12 +3553,6 @@
    "changes": true,
    "class": "Indicate",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Indicate",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3205,6 +3599,12 @@
   },
   {
    "changes": true,
+   "class": "Indicate",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "MaintainPositionRelativeTo",
    "kind": "arrow",
    "manim": "ok"
@@ -3236,7 +3636,19 @@
   {
    "changes": true,
    "class": "MaintainPositionRelativeTo",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "MaintainPositionRelativeTo",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "MaintainPositionRelativeTo",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3249,12 +3661,6 @@
    "changes": true,
    "class": "MaintainPositionRelativeTo",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "MaintainPositionRelativeTo",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3301,6 +3707,12 @@
   },
   {
    "changes": true,
+   "class": "MaintainPositionRelativeTo",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "MoveAlongPath",
    "kind": "arrow",
    "manim": "ok"
@@ -3332,7 +3744,19 @@
   {
    "changes": true,
    "class": "MoveAlongPath",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "MoveAlongPath",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "MoveAlongPath",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3345,12 +3769,6 @@
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "MoveAlongPath",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3397,6 +3815,12 @@
   },
   {
    "changes": true,
+   "class": "MoveAlongPath",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "MoveToTarget",
    "kind": "arrow",
    "manim": "ok"
@@ -3428,7 +3852,19 @@
   {
    "changes": true,
    "class": "MoveToTarget",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "MoveToTarget",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "MoveToTarget",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3441,12 +3877,6 @@
    "changes": true,
    "class": "MoveToTarget",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "MoveToTarget",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3493,6 +3923,12 @@
   },
   {
    "changes": true,
+   "class": "MoveToTarget",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "PhaseFlow",
    "kind": "arrow",
    "manim": "ok"
@@ -3524,7 +3960,19 @@
   {
    "changes": true,
    "class": "PhaseFlow",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "PhaseFlow",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "PhaseFlow",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3537,12 +3985,6 @@
    "changes": true,
    "class": "PhaseFlow",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "PhaseFlow",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3589,6 +4031,12 @@
   },
   {
    "changes": true,
+   "class": "PhaseFlow",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "arrow",
    "manim": "ok"
@@ -3620,7 +4068,19 @@
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "RemoveTextLetterByLetter",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "RemoveTextLetterByLetter",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3633,12 +4093,6 @@
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "RemoveTextLetterByLetter",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3685,6 +4139,12 @@
   },
   {
    "changes": true,
+   "class": "RemoveTextLetterByLetter",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ReplacementTransform",
    "kind": "arrow",
    "manim": "ok"
@@ -3716,7 +4176,19 @@
   {
    "changes": true,
    "class": "ReplacementTransform",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ReplacementTransform",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ReplacementTransform",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3729,12 +4201,6 @@
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ReplacementTransform",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3781,6 +4247,12 @@
   },
   {
    "changes": true,
+   "class": "ReplacementTransform",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Restore",
    "kind": "arrow",
    "manim": "ok"
@@ -3812,7 +4284,19 @@
   {
    "changes": true,
    "class": "Restore",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Restore",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Restore",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3825,12 +4309,6 @@
    "changes": true,
    "class": "Restore",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Restore",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3877,6 +4355,12 @@
   },
   {
    "changes": true,
+   "class": "Restore",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Rotate",
    "kind": "arrow",
    "manim": "ok"
@@ -3908,7 +4392,19 @@
   {
    "changes": true,
    "class": "Rotate",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Rotate",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Rotate",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -3921,12 +4417,6 @@
    "changes": true,
    "class": "Rotate",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Rotate",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -3973,6 +4463,12 @@
   },
   {
    "changes": true,
+   "class": "Rotate",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Rotating",
    "kind": "arrow",
    "manim": "ok"
@@ -4004,7 +4500,19 @@
   {
    "changes": true,
    "class": "Rotating",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Rotating",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Rotating",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4017,12 +4525,6 @@
    "changes": true,
    "class": "Rotating",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Rotating",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4069,6 +4571,12 @@
   },
   {
    "changes": true,
+   "class": "Rotating",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ScaleInPlace",
    "kind": "arrow",
    "manim": "ok"
@@ -4100,7 +4608,19 @@
   {
    "changes": true,
    "class": "ScaleInPlace",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ScaleInPlace",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ScaleInPlace",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4113,12 +4633,6 @@
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ScaleInPlace",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4161,6 +4675,12 @@
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ScaleInPlace",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -4191,6 +4711,12 @@
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowIncreasingSubsets",
+   "kind": "flex layout",
    "manim": "ok"
   },
   {
@@ -4202,6 +4728,12 @@
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
+   "kind": "grid layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowIncreasingSubsets",
    "kind": "group",
    "manim": "ok"
   },
@@ -4209,12 +4741,6 @@
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ShowIncreasingSubsets",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4260,6 +4786,12 @@
    "manim": "ok"
   },
   {
+   "changes": true,
+   "class": "ShowIncreasingSubsets",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
    "class": "ShowPartial",
    "kind": "arrow",
    "manim": "NotImplementedError"
@@ -4286,7 +4818,17 @@
   },
   {
    "class": "ShowPartial",
+   "kind": "flex layout",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
    "kind": "graph",
+   "manim": "NotImplementedError"
+  },
+  {
+   "class": "ShowPartial",
+   "kind": "grid layout",
    "manim": "NotImplementedError"
   },
   {
@@ -4297,11 +4839,6 @@
   {
    "class": "ShowPartial",
    "kind": "group with text",
-   "manim": "NotImplementedError"
-  },
-  {
-   "class": "ShowPartial",
-   "kind": "layout",
    "manim": "NotImplementedError"
   },
   {
@@ -4340,6 +4877,11 @@
    "manim": "NotImplementedError"
   },
   {
+   "class": "ShowPartial",
+   "kind": "world group",
+   "manim": "NotImplementedError"
+  },
+  {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "arrow",
@@ -4372,7 +4914,19 @@
   {
    "changes": true,
    "class": "ShowPassingFlash",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowPassingFlash",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowPassingFlash",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4385,12 +4939,6 @@
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ShowPassingFlash",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4437,6 +4985,12 @@
   },
   {
    "changes": true,
+   "class": "ShowPassingFlash",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "arrow",
    "manim": "ok"
@@ -4468,7 +5022,19 @@
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4481,12 +5047,6 @@
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ShowPassingFlashWithThinningStrokeWidth",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4533,6 +5093,12 @@
   },
   {
    "changes": true,
+   "class": "ShowPassingFlashWithThinningStrokeWidth",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "arrow",
    "manim": "ok"
@@ -4564,7 +5130,19 @@
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowSubmobjectsOneByOne",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4577,12 +5155,6 @@
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ShowSubmobjectsOneByOne",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4629,6 +5201,12 @@
   },
   {
    "changes": true,
+   "class": "ShowSubmobjectsOneByOne",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "ShrinkToCenter",
    "kind": "arrow",
    "manim": "ok"
@@ -4660,7 +5238,19 @@
   {
    "changes": true,
    "class": "ShrinkToCenter",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShrinkToCenter",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "ShrinkToCenter",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4673,12 +5263,6 @@
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "ShrinkToCenter",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4724,6 +5308,12 @@
    "manim": "ok"
   },
   {
+   "changes": true,
+   "class": "ShrinkToCenter",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
    "class": "SmoothedVectorizedHomotopy",
    "kind": "arrow",
    "manim": "NameError"
@@ -4750,7 +5340,17 @@
   },
   {
    "class": "SmoothedVectorizedHomotopy",
+   "kind": "flex layout",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
    "kind": "graph",
+   "manim": "NameError"
+  },
+  {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "grid layout",
    "manim": "NameError"
   },
   {
@@ -4761,11 +5361,6 @@
   {
    "class": "SmoothedVectorizedHomotopy",
    "kind": "group with text",
-   "manim": "NameError"
-  },
-  {
-   "class": "SmoothedVectorizedHomotopy",
-   "kind": "layout",
    "manim": "NameError"
   },
   {
@@ -4804,6 +5399,11 @@
    "manim": "NameError"
   },
   {
+   "class": "SmoothedVectorizedHomotopy",
+   "kind": "world group",
+   "manim": "NameError"
+  },
+  {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "arrow",
@@ -4836,7 +5436,19 @@
   {
    "changes": true,
    "class": "SpinInFromNothing",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "SpinInFromNothing",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "SpinInFromNothing",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4849,12 +5461,6 @@
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "SpinInFromNothing",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4901,6 +5507,12 @@
   },
   {
    "changes": true,
+   "class": "SpinInFromNothing",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "SpiralIn",
    "kind": "arrow",
    "manim": "ok"
@@ -4932,7 +5544,19 @@
   {
    "changes": true,
    "class": "SpiralIn",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "SpiralIn",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "SpiralIn",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -4945,12 +5569,6 @@
    "changes": true,
    "class": "SpiralIn",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "SpiralIn",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -4997,6 +5615,12 @@
   },
   {
    "changes": true,
+   "class": "SpiralIn",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Swap",
    "kind": "arrow",
    "manim": "ok"
@@ -5028,7 +5652,19 @@
   {
    "changes": true,
    "class": "Swap",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Swap",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Swap",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5041,12 +5677,6 @@
    "changes": true,
    "class": "Swap",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Swap",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5093,6 +5723,12 @@
   },
   {
    "changes": true,
+   "class": "Swap",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Transform",
    "kind": "arrow",
    "manim": "ok"
@@ -5124,7 +5760,19 @@
   {
    "changes": true,
    "class": "Transform",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Transform",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Transform",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5137,12 +5785,6 @@
    "changes": true,
    "class": "Transform",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Transform",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5189,6 +5831,12 @@
   },
   {
    "changes": true,
+   "class": "Transform",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "TransformFromCopy",
    "kind": "arrow",
    "manim": "ok"
@@ -5220,7 +5868,19 @@
   {
    "changes": true,
    "class": "TransformFromCopy",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TransformFromCopy",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TransformFromCopy",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5233,12 +5893,6 @@
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "TransformFromCopy",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5285,6 +5939,12 @@
   },
   {
    "changes": true,
+   "class": "TransformFromCopy",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "arrow",
    "manim": "ok"
@@ -5316,7 +5976,19 @@
   {
    "changes": true,
    "class": "TransformMatchingShapes",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TransformMatchingShapes",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TransformMatchingShapes",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5329,12 +6001,6 @@
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "TransformMatchingShapes",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5377,6 +6043,12 @@
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TransformMatchingShapes",
+   "kind": "world group",
    "manim": "ok"
   },
   {
@@ -5407,7 +6079,17 @@
   },
   {
    "class": "TransformMatchingTex",
+   "kind": "flex layout",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
    "kind": "graph",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "grid layout",
    "manim": "AssertionError"
   },
   {
@@ -5418,11 +6100,6 @@
   {
    "class": "TransformMatchingTex",
    "kind": "group with text",
-   "manim": "AssertionError"
-  },
-  {
-   "class": "TransformMatchingTex",
-   "kind": "layout",
    "manim": "AssertionError"
   },
   {
@@ -5458,6 +6135,11 @@
   {
    "class": "TransformMatchingTex",
    "kind": "text",
+   "manim": "AssertionError"
+  },
+  {
+   "class": "TransformMatchingTex",
+   "kind": "world group",
    "manim": "AssertionError"
   },
   {
@@ -5488,6 +6170,12 @@
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TypeWithCursor",
+   "kind": "flex layout",
    "manim": "ok"
   },
   {
@@ -5498,6 +6186,12 @@
   {
    "changes": true,
    "class": "TypeWithCursor",
+   "kind": "grid layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "TypeWithCursor",
    "kind": "group",
    "manim": "ok"
   },
@@ -5505,12 +6199,6 @@
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "TypeWithCursor",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5555,6 +6243,12 @@
   },
   {
    "changes": true,
+   "class": "TypeWithCursor",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Uncreate",
    "kind": "arrow",
    "manim": "ok"
@@ -5586,7 +6280,19 @@
   {
    "changes": true,
    "class": "Uncreate",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Uncreate",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Uncreate",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5599,12 +6305,6 @@
    "changes": true,
    "class": "Uncreate",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Uncreate",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5651,6 +6351,12 @@
   },
   {
    "changes": true,
+   "class": "Uncreate",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "UntypeWithCursor",
    "kind": "arrow",
    "manim": "ok"
@@ -5677,6 +6383,12 @@
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "equation",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "UntypeWithCursor",
+   "kind": "flex layout",
    "manim": "ok"
   },
   {
@@ -5687,6 +6399,12 @@
   {
    "changes": true,
    "class": "UntypeWithCursor",
+   "kind": "grid layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "UntypeWithCursor",
    "kind": "group",
    "manim": "ok"
   },
@@ -5694,12 +6412,6 @@
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "UntypeWithCursor",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5744,6 +6456,12 @@
   },
   {
    "changes": true,
+   "class": "UntypeWithCursor",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Unwrite",
    "kind": "arrow",
    "manim": "ok"
@@ -5775,7 +6493,19 @@
   {
    "changes": true,
    "class": "Unwrite",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Unwrite",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Unwrite",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5788,12 +6518,6 @@
    "changes": true,
    "class": "Unwrite",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Unwrite",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5840,6 +6564,12 @@
   },
   {
    "changes": true,
+   "class": "Unwrite",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "arrow",
    "manim": "ok"
@@ -5871,7 +6601,19 @@
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "UpdateFromAlphaFunc",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "UpdateFromAlphaFunc",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5884,12 +6626,6 @@
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "UpdateFromAlphaFunc",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -5936,6 +6672,12 @@
   },
   {
    "changes": true,
+   "class": "UpdateFromAlphaFunc",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "UpdateFromFunc",
    "kind": "arrow",
    "manim": "ok"
@@ -5967,7 +6709,19 @@
   {
    "changes": true,
    "class": "UpdateFromFunc",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "UpdateFromFunc",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "UpdateFromFunc",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -5980,12 +6734,6 @@
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "UpdateFromFunc",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -6032,6 +6780,12 @@
   },
   {
    "changes": true,
+   "class": "UpdateFromFunc",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Wiggle",
    "kind": "arrow",
    "manim": "ok"
@@ -6063,7 +6817,19 @@
   {
    "changes": true,
    "class": "Wiggle",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Wiggle",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Wiggle",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -6076,12 +6842,6 @@
    "changes": true,
    "class": "Wiggle",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Wiggle",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -6128,6 +6888,12 @@
   },
   {
    "changes": true,
+   "class": "Wiggle",
+   "kind": "world group",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
    "class": "Write",
    "kind": "arrow",
    "manim": "ok"
@@ -6159,7 +6925,19 @@
   {
    "changes": true,
    "class": "Write",
+   "kind": "flex layout",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Write",
    "kind": "graph",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Write",
+   "kind": "grid layout",
    "manim": "ok"
   },
   {
@@ -6172,12 +6950,6 @@
    "changes": true,
    "class": "Write",
    "kind": "group with text",
-   "manim": "ok"
-  },
-  {
-   "changes": true,
-   "class": "Write",
-   "kind": "layout",
    "manim": "ok"
   },
   {
@@ -6220,9 +6992,16 @@
    "changes": true,
    "class": "Write",
    "kind": "text",
+   "manim": "ok"
+  },
+  {
+   "changes": true,
+   "class": "Write",
+   "kind": "world group",
    "manim": "ok"
   }
  ],
  "generator": "tests/parity/generators/v10_authoring.py",
- "manim": "0.20.1"
+ "manim": "0.20.1",
+ "recipe": "746f313f29a81b9c987ce4e75c4020991d00d85d99e07ab2b553533c61a84be8"
 }

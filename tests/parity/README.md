@@ -13,6 +13,8 @@ repository or of any test.
   decimal text at nine places, as registered (its hash is in the parity ledger on
   `main`, so writing it as `f64le` arrays needs a new registration), and it has two
   top-level keys beside the three above, `fps` and `pixel`.
+- `goldens/v10_authoring.json` has one top-level key beside the three, `recipe`: the digest
+  of `authoring/recipe.py` its cells came from.
 - `generators/<name>.py` makes `goldens/<name>.json` offline, under the pinned
   release's venv:
   `~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/<name>.py`.
@@ -35,12 +37,13 @@ a golden needs no edit here.
 `authoring/` is the authoring grid (V10): every animation class on every kind of subject, built
 as an author's run builds it, against `authoring/outcomes.toml`. The classes are every class the
 coverage table (`palladion.compat.table`) lists among the release's animations, less those that
-take no subject (they hold other animations, are an abstract base, or hold nothing; listed in
-`authoring_cells.py`). The kinds are one subject per way the SDK represents what an animation
-acts on: each node kind a drawn handle wraps, each collection, each selection, and each
-composite whose members an animation reaches otherwise than a plain collection's
-(`authoring_cells.KINDS`). A cell the pinned release itself refuses is its own outcome, set
-apart from the others and owned by no one, and so is a cell that builds and changes nothing
-where the release's own run of it changes nothing drawn; both come from the golden
-`goldens/v10_authoring.json`. A head edits the
-line of a cell whose outcome it changes; everything else in `authoring/` is V10's.
+are not one animation of a subject (they compose other animations, are an abstract base, or hold
+nothing; listed in `authoring/recipe.py`). The kinds are one subject per way the SDK represents
+what an animation acts on: each node kind a drawn handle wraps, each collection, each selection,
+and each composite whose members an animation reaches otherwise than a plain collection's
+(`recipe.KINDS`). The cells are `recipe.py`'s, played by the SDK's side and by the pinned release's
+(`generators/v10_authoring.py`). A cell the release itself refuses is its own outcome, set apart
+from the others and owned by no one, and so is a cell that builds and changes nothing where the
+release's own run of it changes nothing drawn; both come from the golden
+`goldens/v10_authoring.json`. A head edits the line of a cell whose outcome it changes;
+everything else in `authoring/` is V10's.

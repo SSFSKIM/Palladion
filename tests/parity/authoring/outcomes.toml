@@ -12,10 +12,11 @@
 # from that order, owned by no one, and not observed; only V10 records it, from that golden.
 # Cells are one to a line with a blank line between, so two heads that flip neighbouring
 # cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
-# runner's default provider does is the two lines below, and no cell depends on them. Until
-# "selects a part of an equation" reads "builds", every cell whose subject is a part or a number
-# fails at the author's line in an author's run; until "selects a letter of a text" does, every
-# cell whose subject is a letter does.
+# runner's default provider does is the two lines below, each a scene script that resolves the
+# selection and plays nothing, and no cell depends on them. Until "selects a part of an equation"
+# reads "builds", an author's run fails where it first resolves a part of an equation or a
+# number's digits (a part or number cell's subject, once an animation reaches its glyphs); until
+# "selects a letter of a text" does, where it first resolves a letter of a text.
 
 ["the runner's default provider"]
 "selects a part of an equation" = {gap = "K9", why = "the runner's default provider does not ask the daemon for structure", saw = "RuntimeError"}
@@ -34,13 +35,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -56,6 +59,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [AddTextLetterByLetter]
 arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
@@ -68,13 +73,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -89,6 +96,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [AddTextWordByWord]
@@ -102,13 +111,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -123,6 +134,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [ApplyComplexFunction]
@@ -136,13 +149,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -157,6 +172,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [ApplyFunction]
@@ -170,13 +187,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -191,6 +210,8 @@ surface = {refused = "MANIM_IDIOM"}
 table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
 
 
 [ApplyMatrix]
@@ -204,13 +225,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -226,6 +249,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [ApplyMethod]
 arrow = {refused = "MANIM_IDIOM"}
@@ -238,13 +263,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -260,6 +287,8 @@ table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
 
+"world group" = {refused = "MANIM_IDIOM"}
+
 
 [ApplyPointwiseFunction]
 arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
@@ -272,13 +301,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -294,6 +325,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [ApplyPointwiseFunctionToCenter]
 arrow = {manim = "TypeError"}
@@ -306,13 +339,15 @@ dashed = {manim = "TypeError"}
 
 equation = {manim = "TypeError"}
 
+"flex layout" = {manim = "TypeError"}
+
 graph = {manim = "TypeError"}
+
+"grid layout" = {manim = "TypeError"}
 
 group = {manim = "TypeError"}
 
 "group with text" = {manim = "TypeError"}
-
-layout = {manim = "TypeError"}
 
 letter = {manim = "TypeError"}
 
@@ -328,6 +363,8 @@ table = {manim = "TypeError"}
 
 text = {manim = "TypeError"}
 
+"world group" = {manim = "TypeError"}
+
 
 [ApplyWave]
 arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
@@ -340,13 +377,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -362,6 +401,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [Blink]
 arrow = "builds"
@@ -374,13 +415,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -396,6 +439,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [Broadcast]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -408,13 +453,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = {gap = "V5", why = "Broadcast of <TextGlyph 0 'H' of Text>: a copy of it is drawn inside Text (a copy of a part stays in its owner), and Bro", saw = "NotImplementedError"}
 
@@ -430,6 +477,8 @@ table = {gap = "V4", why = "a scale-based animation of a class that overrides sc
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [ChangeDecimalToValue]
 arrow = {manim = "AttributeError"}
@@ -442,13 +491,15 @@ dashed = {manim = "AttributeError"}
 
 equation = {manim = "AttributeError"}
 
+"flex layout" = {manim = "AttributeError"}
+
 graph = {manim = "AttributeError"}
+
+"grid layout" = {manim = "AttributeError"}
 
 group = {manim = "AttributeError"}
 
 "group with text" = {manim = "AttributeError"}
-
-layout = {manim = "AttributeError"}
 
 letter = {manim = "AttributeError"}
 
@@ -464,6 +515,8 @@ table = {manim = "AttributeError"}
 
 text = {manim = "AttributeError"}
 
+"world group" = {manim = "AttributeError"}
+
 
 [ChangingDecimal]
 arrow = {manim = "TypeError"}
@@ -476,13 +529,15 @@ dashed = {manim = "TypeError"}
 
 equation = {manim = "TypeError"}
 
+"flex layout" = {manim = "TypeError"}
+
 graph = {manim = "TypeError"}
+
+"grid layout" = {manim = "TypeError"}
 
 group = {manim = "TypeError"}
 
 "group with text" = {manim = "TypeError"}
-
-layout = {manim = "TypeError"}
 
 letter = {manim = "TypeError"}
 
@@ -498,6 +553,8 @@ table = {manim = "TypeError"}
 
 text = {manim = "TypeError"}
 
+"world group" = {manim = "TypeError"}
+
 
 [Circumscribe]
 arrow = "builds"
@@ -510,13 +567,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -531,6 +590,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [ClockwiseTransform]
@@ -544,13 +605,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -565,6 +628,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [ComplexHomotopy]
@@ -578,13 +643,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -599,6 +666,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [CounterclockwiseTransform]
@@ -612,13 +681,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -633,6 +704,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [Create]
@@ -646,27 +719,31 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
 
 
 [CyclicReplace]
@@ -680,13 +757,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -701,6 +780,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [DrawBorderThenFill]
@@ -714,27 +795,31 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
 
 
 [FadeIn]
@@ -748,13 +833,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -769,6 +856,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [FadeOut]
@@ -782,13 +871,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -803,6 +894,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [FadeToColor]
@@ -816,13 +909,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -837,6 +932,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [FadeTransform]
@@ -850,13 +947,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -871,6 +970,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [FadeTransformPieces]
@@ -884,13 +985,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -906,6 +1009,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [Flash]
 arrow = "builds"
@@ -918,13 +1023,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -939,6 +1046,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [FocusOn]
@@ -952,13 +1061,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -974,6 +1085,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [GrowArrow]
 arrow = "builds"
@@ -986,13 +1099,15 @@ dashed = {manim = "TypeError"}
 
 equation = {manim = "Exception"}
 
+"flex layout" = {manim = "Exception"}
+
 graph = {manim = "TypeError"}
+
+"grid layout" = {manim = "Exception"}
 
 group = {manim = "Exception"}
 
 "group with text" = {manim = "Exception"}
-
-layout = {manim = "Exception"}
 
 letter = {manim = "TypeError"}
 
@@ -1008,6 +1123,8 @@ table = {manim = "Exception"}
 
 text = {manim = "Exception"}
 
+"world group" = {manim = "Exception"}
+
 
 [GrowFromCenter]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -1020,13 +1137,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1041,6 +1160,8 @@ surface = "builds"
 table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [GrowFromEdge]
@@ -1054,13 +1175,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1075,6 +1198,8 @@ surface = "builds"
 table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [GrowFromPoint]
@@ -1088,13 +1213,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1110,6 +1237,8 @@ table = {gap = "V4", why = "a scale-based animation of a class that overrides sc
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [Homotopy]
 arrow = "builds"
@@ -1122,13 +1251,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = {gap = "V5", why = "Homotopy: a Flex node has no geometry to warp", saw = "TypeError"}
+
 graph = "builds"
+
+"grid layout" = {gap = "V5", why = "Homotopy: a Grid node has no geometry to warp", saw = "TypeError"}
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = {gap = "V5", why = "Homotopy: a Flex node has no geometry to warp", saw = "TypeError"}
 
 letter = "builds"
 
@@ -1144,6 +1275,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = {gap = "V5", why = "Homotopy: a InWorld node has no geometry to warp", saw = "TypeError"}
+
 
 [Indicate]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -1156,13 +1289,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1178,6 +1313,8 @@ table = {gap = "V4", why = "a scale-based animation of a class that overrides sc
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [MaintainPositionRelativeTo]
 arrow = {refused = "MANIM_IDIOM"}
@@ -1190,13 +1327,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -1212,6 +1351,8 @@ table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
 
+"world group" = {refused = "MANIM_IDIOM"}
+
 
 [MoveAlongPath]
 arrow = "builds"
@@ -1224,13 +1365,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1246,6 +1389,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [MoveToTarget]
 arrow = {refused = "MANIM_IDIOM"}
@@ -1258,13 +1403,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -1280,6 +1427,8 @@ table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
 
+"world group" = {refused = "MANIM_IDIOM"}
+
 
 [PhaseFlow]
 arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
@@ -1292,13 +1441,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -1313,6 +1464,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [RemoveTextLetterByLetter]
@@ -1326,13 +1479,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -1348,6 +1503,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [ReplacementTransform]
 arrow = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
@@ -1360,13 +1517,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
 graph = "builds"
+
+"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
 
 group = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
 
 "group with text" = {gap = "V5", why = "a morph of one family into another", saw = "NotImplementedError"}
-
-layout = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
 
 letter = {gap = "V5", why = "a morph whose source is a glyph of a typeset node", saw = "NotImplementedError"}
 
@@ -1382,6 +1541,8 @@ table = {gap = "V5", why = "a morph of one family into another", saw = "NotImple
 
 text = "builds"
 
+"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
 
 [Restore]
 arrow = {refused = "MANIM_IDIOM"}
@@ -1394,13 +1555,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -1416,6 +1579,8 @@ table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
 
+"world group" = {refused = "MANIM_IDIOM"}
+
 
 [Rotate]
 arrow = "builds"
@@ -1428,13 +1593,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1449,6 +1616,8 @@ surface = "builds"
 table = "builds"
 
 text = "builds"
+
+"world group" = "builds"
 
 
 [Rotating]
@@ -1462,13 +1631,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1484,6 +1655,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [ScaleInPlace]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -1496,13 +1669,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1518,6 +1693,8 @@ table = {gap = "V4", why = "a scale-based animation of a class that overrides sc
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [ShowIncreasingSubsets]
 arrow = "builds"
@@ -1530,13 +1707,15 @@ dashed = {gap = "V5", why = "builds with no effect where Manim's run of the cell
 
 equation = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters a", saw = "NotImplementedError"}
 
+"flex layout" = "builds"
+
 graph = "no-op"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
 
@@ -1552,6 +1731,8 @@ table = "builds"
 
 text = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters and ", saw = "NotImplementedError"}
 
+"world group" = "builds"
+
 
 [ShowPartial]
 arrow = {manim = "NotImplementedError"}
@@ -1564,13 +1745,15 @@ dashed = {manim = "NotImplementedError"}
 
 equation = {manim = "NotImplementedError"}
 
+"flex layout" = {manim = "NotImplementedError"}
+
 graph = {manim = "NotImplementedError"}
+
+"grid layout" = {manim = "NotImplementedError"}
 
 group = {manim = "NotImplementedError"}
 
 "group with text" = {manim = "NotImplementedError"}
-
-layout = {manim = "NotImplementedError"}
 
 letter = {manim = "NotImplementedError"}
 
@@ -1586,6 +1769,8 @@ table = {manim = "NotImplementedError"}
 
 text = {manim = "NotImplementedError"}
 
+"world group" = {manim = "NotImplementedError"}
+
 
 [ShowPassingFlash]
 arrow = "builds"
@@ -1598,27 +1783,31 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
 
 
 [ShowPassingFlashWithThinningStrokeWidth]
@@ -1632,27 +1821,31 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
 
 
 [ShowSubmobjectsOneByOne]
@@ -1666,13 +1859,15 @@ dashed = "builds"
 
 equation = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters", saw = "NotImplementedError"}
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1688,6 +1883,8 @@ table = "builds"
 
 text = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters an", saw = "NotImplementedError"}
 
+"world group" = "builds"
+
 
 [ShrinkToCenter]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -1700,13 +1897,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1722,6 +1921,8 @@ table = {gap = "V4", why = "a scale-based animation of a class that overrides sc
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [SmoothedVectorizedHomotopy]
 arrow = {manim = "NameError"}
@@ -1734,13 +1935,15 @@ dashed = {manim = "NameError"}
 
 equation = {manim = "NameError"}
 
+"flex layout" = {manim = "NameError"}
+
 graph = {manim = "NameError"}
+
+"grid layout" = {manim = "NameError"}
 
 group = {manim = "NameError"}
 
 "group with text" = {manim = "NameError"}
-
-layout = {manim = "NameError"}
 
 letter = {manim = "NameError"}
 
@@ -1756,6 +1959,8 @@ table = {manim = "NameError"}
 
 text = {manim = "NameError"}
 
+"world group" = {manim = "NameError"}
+
 
 [SpinInFromNothing]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -1768,13 +1973,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1790,6 +1997,8 @@ table = {gap = "V4", why = "a scale-based animation of a class that overrides sc
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [SpiralIn]
 arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.translation (the node at <line>): the clip at <line> [0, 30) overlaps th", saw = "build PROPERTY_CONFLICT"}
@@ -1802,13 +2011,15 @@ dashed = "builds"
 
 equation = {gap = "V5", why = "SpiralIn shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters and glyphs as ", saw = "NotImplementedError"}
 
+"flex layout" = "builds"
+
 graph = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
-
-layout = "builds"
 
 letter = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
 
@@ -1824,6 +2035,8 @@ table = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, 
 
 text = {gap = "V5", why = "SpiralIn shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters and glyphs as mem", saw = "NotImplementedError"}
 
+"world group" = {gap = "V5", why = "SpiralIn moves <Square>, drawn on the in-world plane of InWorld: this form does not move a member of an in-world card, e", saw = "NotImplementedError"}
+
 
 [Swap]
 arrow = "builds"
@@ -1836,13 +2049,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -1858,6 +2073,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [Transform]
 arrow = {refused = "MANIM_IDIOM"}
@@ -1870,13 +2087,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -1892,6 +2111,8 @@ table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
 
+"world group" = {refused = "MANIM_IDIOM"}
+
 
 [TransformFromCopy]
 arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
@@ -1904,13 +2125,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -1925,6 +2148,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [TransformMatchingShapes]
@@ -1938,13 +2163,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
@@ -1960,6 +2187,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [TransformMatchingTex]
 arrow = {manim = "AssertionError"}
@@ -1972,13 +2201,15 @@ dashed = {manim = "AssertionError"}
 
 equation = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {manim = "AssertionError"}
+
 graph = {manim = "AssertionError"}
+
+"grid layout" = {manim = "AssertionError"}
 
 group = {manim = "AssertionError"}
 
 "group with text" = {manim = "AssertionError"}
-
-layout = {manim = "AssertionError"}
 
 letter = {manim = "AssertionError"}
 
@@ -1994,6 +2225,8 @@ table = {manim = "AssertionError"}
 
 text = {manim = "AssertionError"}
 
+"world group" = {manim = "AssertionError"}
+
 
 [TypeWithCursor]
 arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
@@ -2006,13 +2239,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {manim = "IndexError"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {manim = "IndexError"}
 
@@ -2027,6 +2262,8 @@ surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 
 [Uncreate]
@@ -2040,27 +2277,31 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
 
 
 [UntypeWithCursor]
@@ -2074,13 +2315,15 @@ dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 graph = {manim = "IndexError"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 "group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
-
-layout = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 letter = {manim = "IndexError"}
 
@@ -2096,6 +2339,8 @@ table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
 text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
 
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
 
 [Unwrite]
 arrow = "builds"
@@ -2108,27 +2353,31 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 3 '4' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 1 '2' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
 
 
 [UpdateFromAlphaFunc]
@@ -2142,13 +2391,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -2163,6 +2414,8 @@ surface = {refused = "MANIM_IDIOM"}
 table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
 
 
 [UpdateFromFunc]
@@ -2176,13 +2429,15 @@ dashed = {refused = "MANIM_IDIOM"}
 
 equation = {refused = "MANIM_IDIOM"}
 
+"flex layout" = {refused = "MANIM_IDIOM"}
+
 graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
 
 group = {refused = "MANIM_IDIOM"}
 
 "group with text" = {refused = "MANIM_IDIOM"}
-
-layout = {refused = "MANIM_IDIOM"}
 
 letter = {refused = "MANIM_IDIOM"}
 
@@ -2198,6 +2453,8 @@ table = {refused = "MANIM_IDIOM"}
 
 text = {refused = "MANIM_IDIOM"}
 
+"world group" = {refused = "MANIM_IDIOM"}
+
 
 [Wiggle]
 arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
@@ -2210,13 +2467,15 @@ dashed = "builds"
 
 equation = "builds"
 
+"flex layout" = "builds"
+
 graph = "builds"
+
+"grid layout" = "builds"
 
 group = "builds"
 
 "group with text" = "builds"
-
-layout = "builds"
 
 letter = "builds"
 
@@ -2232,6 +2491,8 @@ table = "builds"
 
 text = "builds"
 
+"world group" = "builds"
+
 
 [Write]
 arrow = "builds"
@@ -2244,24 +2505,28 @@ dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = 
 
 equation = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
 graph = {gap = "V7", why = "a reveal by proportion of a plotted curve", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
 
 group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-layout = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
 
-letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
 
-number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
-
-part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
 
 shape = "builds"
 
-surface = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
 
 table = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 text = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}

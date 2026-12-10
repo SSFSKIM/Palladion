@@ -15,11 +15,19 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE)]
 import authoring_cells as cells  # noqa: E402
 import authoring_grid as grid  # noqa: E402
+import recipe  # noqa: E402
 
 CAUSES = [  # (text of the detail, owner, why)
     ("DaemonMeasure answers only ink_box", "K9", "the runner's default provider does not ask the daemon for structure"),
     ("cannot be revealed by proportion: it is a ParametricCurve", "V7", "a reveal by proportion of a plotted curve"),
-    ("cannot be revealed by proportion", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a Text node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a MathTex node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a Tex node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a MarkupText node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a DecimalNumber node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a Integer node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a Paragraph node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a Title node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
     ("dash after dash", "V5", "a reveal of a dashed path, dash after dash"),
     ("has members of their own", "V5", "a morph of one family into another"),
     ("no control points", "V5", "a morph whose source has no control points of its own"),
@@ -47,10 +55,11 @@ HEADER = """\
 # from that order, owned by no one, and not observed; only V10 records it, from that golden.
 # Cells are one to a line with a blank line between, so two heads that flip neighbouring
 # cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
-# runner's default provider does is the two lines below, and no cell depends on them. Until
-# "selects a part of an equation" reads "builds", every cell whose subject is a part or a number
-# fails at the author's line in an author's run; until "selects a letter of a text" does, every
-# cell whose subject is a letter does.
+# runner's default provider does is the two lines below, each a scene script that resolves the
+# selection and plays nothing, and no cell depends on them. Until "selects a part of an equation"
+# reads "builds", an author's run fails where it first resolves a part of an equation or a
+# number's digits (a part or number cell's subject, once an animation reaches its glyphs); until
+# "selects a letter of a text" does, where it first resolves a letter of a text.
 """
 
 
@@ -96,7 +105,7 @@ def main() -> None:
         parts.append(line(toml_str(what), gap_owned(grid.cell_name(grid.PROVIDER, what), got, old, "K9")) + "\n\n")
     for name in sorted(cells.CLASSES):
         parts.append(f"\n[{name}]\n")
-        for kind in sorted(cells.KINDS):
+        for kind in sorted(recipe.KINDS):
             key = grid.cell_name(name, kind)
             parts.append(line(kind, gap_owned(key, got, old, grid.class_owner(name))) + "\n\n")
     grid.OUTCOMES.write_text("".join(parts).rstrip("\n") + "\n")
