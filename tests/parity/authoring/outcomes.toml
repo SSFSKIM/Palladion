@@ -45,11 +45,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V5", why = "Add of a selection draws it at the origin, not at its place in its whole", saw = "no effect"}
+letter = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "no effect"}
 
 number = "builds"
 
-part = {gap = "V5", why = "Add of a selection draws it at the origin, not at its place in its whole", saw = "no effect"}
+part = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "no effect"}
 
 shape = "builds"
 
@@ -843,11 +843,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+letter = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+part = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1147,11 +1147,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+letter = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+part = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1185,11 +1185,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+letter = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+part = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1223,11 +1223,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+letter = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+part = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1983,11 +1983,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+letter = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
+part = {gap = "V3", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 

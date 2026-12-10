@@ -94,7 +94,7 @@ def gap_owned(key: str, got: dict, old: dict, default_owner: str) -> dict:
                     g["owner"], g["why"] = o or default_owner, w
                     break
             if g.get("saw") == "misplaced" and key.split(" x ")[1] in recipe.SELECTIONS:
-                g["owner"], g["why"] = "V6", "an introduced part or letter is drawn at the origin, not at its place in its whole"
+                g["owner"], g["why"] = "V3", "an introduced part or letter is drawn at the origin, not at its place in its whole"
     return g
 
 
