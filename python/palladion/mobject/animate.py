@@ -289,12 +289,10 @@ class AnimationBuilder(Animation):
         if name.startswith("_") or "_views" not in self.__dict__:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
-        if callable(getattr(type(real), name, None)):  # a method, not a probe
-            from .handle import _marked, read_only_node, refuse_read_only
+        if "_read_only" in real.__dict__ and callable(getattr(type(real), name, None)):  # a method, not a probe
+            from .handle import refuse_read_only
 
-            marked = _marked(real, "_read_only", read_only_node)  # its own mark, or its node's
-            if marked is not None:
-                refuse_read_only(marked, f"`.animate.{name}`")
+            refuse_read_only(real, f"`.animate.{name}`")
         layout = getattr(real, "_layout_method", None)
         if layout is not None and layout(name):
             def pose(*args, **kwargs):

@@ -711,18 +711,10 @@ def read_only_by(handle):
 
 
 def read_only_node(node):
-    """The read-only handle whose family holds `node` or one of its ancestors
-    (`read_only`), else None: what a read-only handle's node holds is drawn by it, however
-    the nodes came there (a morph's pair nodes, which its transform puts under the morph's
-    group node at the hand-over, after `read_only` marked the group), so a write reaching
-    one by any handle or any item but the owner is refused."""
-    while node is not None:
-        ref = _READ_ONLY_NODES.get(node)
-        h = ref() if ref is not None else None
-        if h is not None and "_read_only" in h.__dict__:
-            return h
-        node = node.parent
-    return None
+    """The read-only handle whose family holds `node` (`read_only`), else None."""
+    ref = _READ_ONLY_NODES.get(node)
+    h = ref() if ref is not None else None
+    return h if h is not None and "_read_only" in h.__dict__ else None
 
 
 def refuse_read_only(handle, what: str, site=None) -> None:

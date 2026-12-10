@@ -30,7 +30,7 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
     a = Square()
     rt = ReplacementTransform(a, Circle(), key="m")
     morph = rt.morph
-    played(a, rt)
+    s = played(a, rt)
     node = morph.node
     before = tuple(node.translation)
     with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
@@ -38,19 +38,22 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
     assert "ReplacementTransform 'm'" in str(e.value) and "draws a morph" in str(e.value)
     assert e.value.file == __file__
     assert tuple(node.translation) == before
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
-        Mobject(node).animate.shift(UP)  # refused at its first method, as on the marking handle
+    writer = Mobject(node).animate.shift(UP)  # recorded: its clip is the compile's to refuse
+    s.timeline = Sequential(rt, writer)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        s.to_wire()
+    assert (e.value.file, e.value.line) == writer.site
     morph.live.get_center()  # the remedy the message names: others read it
 
 
 def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
     """The pair nodes the transform puts under its morph's group node at the hand-over
-    (`m.morph.0`), after the group was marked: what the read-only handle draws. An author's edit is refused; the compile's
-    clips ask the node itself (another item may write nodes held under the morph's)."""
+    (`m.morph.0`), each marked read-only with the transform as owner: a base edit through
+    a handle on one is refused at the author's line, a clip at the compile."""
     a = Square()
     rt = ReplacementTransform(a, Circle(), key="m")
     morph = rt.morph
-    played(a, rt)
+    s = played(a, rt)
     (pair,) = morph.node.children
     assert pair.key == "m.morph.0"
     before = tuple(pair.translation)
@@ -58,8 +61,11 @@ def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
         Mobject(pair).shift(RIGHT)
     assert "ReplacementTransform 'm'" in str(e.value) and e.value.file == __file__
     assert tuple(pair.translation) == before
-    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
-        Mobject(pair).animate.shift(UP)
+    writer = Mobject(pair).animate.set_fill(RED)
+    s.timeline = Sequential(rt, writer)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        s.to_wire()
+    assert (e.value.file, e.value.line) == writer.site
 
 
 def test_a_second_handle_on_a_taken_node_is_refused_after_the_timeline_names_it() -> None:
@@ -278,12 +284,12 @@ def test_the_visible_remedy_shows_an_object_that_appears_later(introduce, pld_ir
     from palladion.animation.tests import golden
 
     late, other = Square(), Square()
-    late.node.key = "late"
     s = Scene(fps=10)
     s.add(VGroup(late, other))
-    s.timeline = Sequential(Wait(1), other.animate.shift(UP))
+    late.visible = False  # hidden in the base, meant to come on with its introduction: it never does
+    s.timeline = Sequential(Wait(1), FadeIn(late) if introduce == "FadeIn" else Add(late), Wait(1))
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
-        late.visible = False
+        late.visible = True
     body = str(e.value).split(" Fix: ")[0]
     assert "leave it out of the scene's initial `scene.add`" in body and f"`{introduce}(mob)`" in body
 
