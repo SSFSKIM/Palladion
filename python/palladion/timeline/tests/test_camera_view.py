@@ -77,7 +77,7 @@ def reads_of(model: Model, key: str) -> list[tuple[int, int]]:
 def test_a_scene_whose_camera_never_moves_emits_what_it_did_without_the_group(monkeypatch, camera) -> None:
     s, _ = follower_scene(camera=camera)
     with_hook = s.to_wire()
-    monkeypatch.setattr(V, "emit", lambda scene: None)
+    monkeypatch.setattr(V, "emit", lambda scene, compiler=None: None)
     assert s.to_wire() == with_hook
     assert V.VIEW_TYPE not in Model(with_hook).types
     assert Model(with_hook).comp.ViewGroup() == 0xFFFFFFFF  # no mark: no field
@@ -595,7 +595,7 @@ def test_the_view_group_takes_only_the_cameras_scale_and_translation(write) -> N
         g.opacity = 0.5
     with pytest.raises(NotImplementedError, match="the 2D camera") as e:
         s.to_wire()
-    assert "set_frame" in str(e.value) and "frame_changes" in str(e.value)
+    assert STATED in str(e.value)
     s2, _ = follower_scene()
     V.set_frame(s2, center=(0.5, 0.0), height=4.0)  # the remedy as worded
     assert V.VIEW_TYPE in Model(s2.to_wire()).types
@@ -1136,12 +1136,12 @@ def test_each_refusal_names_the_placement_the_animation_or_the_fact() -> None:
     V.set_frame(s, center=(0.5, 0.0), height=4.0)  # the remedy as worded
     s.to_wire()
     s, h = follower_scene()
-    line = inspect.currentframe().f_lineno + 1
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Stretch(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
+    stretch = Stretch(s, h["a"], run_time=1.0)  # its site: the first line outside the package (here its class's)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), stretch, TL.Wait(1 / FPS))
     with pytest.raises(NotImplementedError) as e:
         s.to_wire()
     assert str(e.value) == (f"the 2D camera's view group has a progress clip of its scale written by Stretch at "
-                            f"{here}:{line}: {ANIMATED}")
+                            f"{stretch.site[0]}:{stretch.site[1]}: {ANIMATED}")
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, factor=0.5))  # as worded
     s.to_wire()
     s, h = follower_scene(camera="moved")
