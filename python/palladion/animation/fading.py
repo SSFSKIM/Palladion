@@ -96,7 +96,7 @@ class _Fade(Recorded):
                                   (cur[0] * (1.0 - self.alpha(p, i, count)),)))
         out.extend(super().changes())
         if not self.fade_in:  # off screen, as `interpolate(0)` leaves it
-            whole = all(self.alpha(0.0, i, count) == 0 for _, i, count in faded)
+            whole = all(_is_zero(self.alpha(0.0, i, count)) for _, i, count in faded)
             out = [replace(c, tween=None, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
         return out
 
@@ -147,6 +147,11 @@ def _times(v, k: float):
     from palladion.mobject import as_point
 
     return as_point(v) * k
+
+
+def _is_zero(v) -> bool:
+    """Whether `v` is the number 0 (an expression is not, whatever its `==` builds)."""
+    return isinstance(v, (int, float)) and v == 0
 
 
 def _is_one(v) -> bool:
