@@ -118,3 +118,16 @@ def test_a_point_made_a_segment_has_no_map_and_a_still_arrow_moves() -> None:
     start = still._scaled_copy(0).move_to(still.get_corner((-1, 0, 0)))
     for part, other, a, c in still._scale_parts(start):
         np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
+
+
+def test_a_varying_double_arrow_refuses_scale_0_about_a_point_before_any_edit() -> None:
+    arrow = G.DoubleArrow(A, (V, 1.0, 0.0))
+    with pytest.raises(NotImplementedError, match="rounding"):
+        arrow.scale(0, about_point=(0, 0, 0))
+    assert arrow.has_tip() and arrow.has_start_tip()
+
+
+def test_a_far_copy_does_not_widen_the_check() -> None:
+    arrow = G.DoubleArrow((-1.5, -0.5, 0.0), (3.0, 1.0, 0.0))
+    line, *_ = arrow._scale_parts(arrow._scaled_copy(0.0).shift((1e9, 0, 0)))
+    assert line[2] is None

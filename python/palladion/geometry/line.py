@@ -337,23 +337,23 @@ class Arrow(Line):
             return self
         has_tip = self.has_tip()
         has_start_tip = self.has_start_tip()
-        if has_tip or has_start_tip:
-            old_tips = self.pop_tips()
-        super().scale(factor, **kwargs)
-        self._set_stroke_width_from_length()
         # Scaled by 0, the line is a point, and Manim's `add_tip` leaves its ends where they
         # are (its length is 0). Where the ends vary that length is not known to be 0, so a
         # single tip is put back here without moving the ends. A double arrow's second tip
         # finds the line's length (read to its first tip) 0 or a rounding, by its numbers,
         # and on a rounding pulls the line out to the tip's base: with ends that vary, which
-        # one Manim gives has no answer when the scene is written.
+        # one Manim gives has no answer when the scene is written (refused before any edit).
         k = fold(factor)
-        collapsed = not varies(k) and float(k) == 0 and varies(self.get_length())
+        collapsed = not varies(k) and float(k) == 0 and varies(length)
         if collapsed and has_tip and has_start_tip:
             raise NotImplementedError(
                 f"{self!r}.scale(0): the ends of this double arrow vary, and whether Manim's second tip pulls the "
                 "line out to its base turns on a rounding of its numbers at each instant, which has no answer when "
                 "the scene is written; scale by a factor other than 0, or give the arrow numbers as its ends")
+        if has_tip or has_start_tip:
+            old_tips = self.pop_tips()
+        super().scale(factor, **kwargs)
+        self._set_stroke_width_from_length()
         for tip, at_start, kept in ((old_tips[0] if has_tip else None, False, has_tip),
                                     (old_tips[1] if has_start_tip else None, True, has_start_tip)):
             if not kept:
@@ -446,15 +446,16 @@ def _numbers(mob):
 
 
 def _extent(*mobs) -> float:
-    """The largest coordinate of the parts' points that are numbers, at least 1: the
-    scale of the rounding the checks below allow (1e-9 of it)."""
-    out = 1.0
+    """The size the checks below allow 1e-9 of: the span of the parts' points that are
+    numbers (at least 1), and the rounding of coordinates as large as theirs."""
+    span, big = 1.0, 0.0
     for m in mobs:
         for part in [m, *m.submobjects]:
             pts = _numbers(part)
             if pts is not None and len(pts):
-                out = max(out, float(np.abs(pts).max()))
-    return out
+                span = max(span, float(np.ptp(pts, axis=0).max()))
+                big = max(big, float(np.abs(pts).max()))
+    return span + 64 * np.finfo(float).eps * big / 1e-9
 
 
 def _flat(mob, size: float) -> bool:
