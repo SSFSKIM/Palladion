@@ -188,6 +188,32 @@ def test_a_family_holding_one_drawable_twice_is_refused_and_a_copy_in_the_second
     assert "m.morph.0" in ev.ids
 
 
+def test_one_drawable_in_two_members_on_both_sides_is_refused_and_a_copy_in_each_second_place_builds(built) -> None:
+    """`VGroup(VGroup(x), VGroup(x))` into `VGroup(VGroup(y), VGroup(y))`: the pinned release
+    gives one pair (its family counts each drawable once on both sides, so the zip does not
+    raise), and here it is refused as any twice-held drawable is. The remedy as the message
+    words it, a copy in the second place, applied to each drawable it names in turn, builds."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+
+    def scene(copy_x: bool, copy_y: bool):
+        x, y = Square(), Circle()
+        a = VGroup(VGroup(x), VGroup(x.copy() if copy_x else x))
+        b = VGroup(VGroup(y), VGroup(y.copy() if copy_y else y))
+        return ReplacementTransform(a, b, key="m"), a
+
+    m, a = scene(False, False)
+    with pytest.raises(ValueError, match=r"ReplacementTransform: <Square> is in the family of .* twice \(as its member "
+                                         r"\[0\]\[0\] and as \[1\]\[0\]\).*put a copy of it in the second place"):
+        _wire(m, adds=[a])
+    m, a = scene(True, False)
+    with pytest.raises(ValueError, match=r"ReplacementTransform: <Circle> is in the family of .* twice \(as its member "
+                                         r"\[0\]\[0\] and as \[1\]\[0\]\).*put a copy of it in the second place"):
+        _wire(m, adds=[a])
+    m, a = scene(True, True)
+    ev = built(m, adds=[a])
+    assert "m.morph.0" in ev.ids
+
+
 def test_a_group_given_one_drawable_twice_holds_it_once_and_builds(built) -> None:
     """`VGroup(x, x)` holds `x` once, as Manim's does (`add` skips a member it has), so its
     family is one drawable and morphs as one."""
