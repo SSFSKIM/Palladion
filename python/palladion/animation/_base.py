@@ -103,17 +103,6 @@ class ManimAnimation(HandOver, Animation):
         self.remover, self.introducer = remover, introducer
         self.suspend_mobject_updating = suspend_mobject_updating
 
-    def _members_needed(self) -> list:
-        """Under a lag that may be nonzero, the subjects, drawn by their members: Manim's
-        lag staggers `family_members_with_points`, an equation's or a text's glyphs, so
-        the hand-over declares them before any item prepares (`Item._members_needed`).
-        With no lag the subject moves or fades whole, and nothing is named, so a typeset
-        node stays one node."""
-        from .fading import known_number
-
-        lag = self.lag_ratio
-        return [] if known_number(lag) == 0 else list(self.mobjects)
-
     def alpha(self, p, index: int = 0, count: int = 1):
         if not self.reverse_rate_function:
             return super().alpha(p, index, count)
