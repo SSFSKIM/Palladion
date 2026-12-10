@@ -88,18 +88,21 @@ class VectorFamily:
         if any(m._T != (None, None, None) for m in paths):
             raise TypeError("apply_function maps the points through a Python function, which cannot move a "
                             "path whose position is an expression: a warp does (C3 AD8)")
-        entries = [m._base_warp_entry(function, "apply_function") for m in warped]
         factor = self.pre_function_handle_to_anchor_scale_factor
         mapped = lambda points: np.apply_along_axis(function, 1, points)  # noqa: E731
         if not warped:
             self.scale_handle_to_anchor_distances(factor)
             self.apply_points_function_about_point(mapped, C.ORIGIN)
             self.scale_handle_to_anchor_distances(1.0 / factor)
-        else:  # the paths' points here, the outlines' by the warp at the scene's start
-            for m in paths:
-                m._scale_handles_own(factor)
-                m.apply_points_function_about_point(mapped, C.ORIGIN)
-                m._scale_handles_own(1.0 / factor)
+        else:  # the paths' own points here, the outlines' by the warp at the scene's start
+            if factor != 0.01:
+                raise NotImplementedError(f"apply_function: {self!r} pulls its handles to {factor} of their distance "
+                                          "before the map, and the warp at the scene's start carries the outlines' "
+                                          "at Manim's 0.01")
+            entries = [m._base_warp_entry(function, "apply_function") for m in warped]
+            points = [m._function_mapped(mapped, factor) for m in paths]  # all refused before any is written
+            for m, p in zip(paths, points, strict=True):
+                m._set_function_mapped(p)
             for m, e in zip(warped, entries, strict=True):
                 m._add_base_warp(e)
         if self.make_smooth_after_applying_functions:

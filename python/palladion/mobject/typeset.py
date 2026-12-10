@@ -196,6 +196,45 @@ def refuse_turned(handle, M: np.ndarray, what: str) -> None:
             "it, and turn it about an explicit about_point")
 
 
+def _edited(handle):
+    """The typeset whose outline `handle` draws (itself, or a glyph's or a selection's
+    equation) when an edit before the timeline maps that outline (`Typeset._base_warp`),
+    else None. A view reads the engine's state, which knows where the outline is."""
+    from .handle import is_view
+
+    eq = handle if isinstance(handle, Typeset) else getattr(handle, "_equation", None)
+    if not isinstance(eq, Typeset) or eq.__dict__.get("_base_warp") is None or is_view(handle):
+        return None
+    return eq
+
+
+def refuse_bent_read(handle) -> None:
+    """Refuses a read of geometry that an edit of the outline before the timeline changed
+    (`apply_function`, `make_smooth`): the typeset's own, or its glyphs'. The build alone
+    knows where the edited outline lies; the measurements taken before it stay the
+    typeset's own (`Typeset._ink_box`)."""
+    eq = _edited(handle)
+    if eq is None:
+        return
+    how = "smoothed by make_smooth" if eq._base_warp[0] is None else "bent by apply_function"
+    raise NotImplementedError(f"{type(eq).__name__} {eq.node.source!r} has its outline {how} before the timeline: "
+                              "where its points are, only the build knows, so a read that needs them (a centre, a "
+                              "box, an edge, a size, a glyph's) is not available after it: read it before the edit, "
+                              "or give an about_point; on the timeline, reads of it are the engine's")
+
+
+def refuse_bent_glyph_edit(handle) -> None:
+    """Refuses a base edit of a glyph's own place after its equation's outline was bent
+    before the timeline: the bend mapped the glyph where it stood, and the warp the
+    compile writes maps it where it stands at the scene's start."""
+    eq = _edited(handle)
+    if eq is None or eq is handle or eq._base_warp[0] is None:
+        return
+    raise NotImplementedError(f"{handle!r}: its {type(eq).__name__} {eq.node.source!r} was bent by apply_function "
+                              "before the timeline, which mapped each glyph where it stood: a glyph's own move after "
+                              "the bend is not available: move the glyph before the bend, or move the whole equation")
+
+
 class Typeset(VectorFamily, Mobject):
     """The base of `MathTex` and `Text` while each is one node (until V2's glyph nodes)."""
 
@@ -210,7 +249,13 @@ class Typeset(VectorFamily, Mobject):
         return TypesetRequest(self._KIND, node.source, engine, st.font_family, st.weight, st.italic)
 
     def ink_box(self) -> tuple[float, float, float, float]:
-        """The ink box in the node's own coordinates, in units (the provider's em box times the em)."""
+        """The ink box in the node's own coordinates, in units (the provider's em box times the em);
+        refused once an edit before the timeline maps the outline (`refuse_bent_read`)."""
+        refuse_bent_read(self)
+        return self._ink_box()
+
+    def _ink_box(self) -> tuple[float, float, float, float]:
+        """The ink box as measured, whatever edit of the outline followed."""
         box = self.__dict__.get("_ink")
         if box is None:
             em = self.node.style.font_size
@@ -276,7 +321,7 @@ class Typeset(VectorFamily, Mobject):
             return
         from .handle import settling
 
-        x0, y0, x1, y1 = self.ink_box()
+        x0, y0, x1, y1 = self._ink_box()
         f = frame_of(self)
         vector = -(f.M @ np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0]))
         with settling():  # Manim's construction, not an edit of the author's
@@ -325,14 +370,8 @@ class Typeset(VectorFamily, Mobject):
         return True
 
     def _point_groups(self, anchors: bool) -> list:
-        done = self.__dict__.get("_base_warp")
-        if done is not None and done[0] is not None:
-            raise NotImplementedError(f"{type(self).__name__} {self.node.source!r} has its outline bent by "
-                                      "apply_function before the timeline: where its points are, only the build "
-                                      "knows, so a base edit or read that needs them (a centre, a box, an edge) "
-                                      "is not available after it: give those first, or an about_point; on the "
-                                      "timeline, reads of it are the engine's")
-        x0, y0, x1, y1 = self.ink_box()
+        refuse_bent_read(self)
+        x0, y0, x1, y1 = self._ink_box()
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         f = self._typeset_frame()
         self._refuse_turned(f.M)
@@ -363,13 +402,20 @@ class Typeset(VectorFamily, Mobject):
     # scene's first instant (`Compiler._emit_base_warps`). The engine carries each handle
     # with its anchor through the whole composition, which is Manim's carrying through each
     # function in turn: `f(a) + 0.01 d` is `f(a + 0.01 d0)` by the same step. Its smoothing
-    # comes once, after the map, so a function after `make_smooth` is refused.
+    # comes once, after the map, so a function after `make_smooth` is refused. An equation
+    # drawn by its glyph nodes is edited as one: each glyph stands in the equation's
+    # coordinates under its own transform, so the one map bends every glyph where it stood,
+    # and the compile writes it on each glyph node. After the edit a read of the outline is
+    # refused (`refuse_bent_read`), and after a bend so is a glyph's own move
+    # (`refuse_bent_glyph_edit`).
     def _base_warp_entry(self, function, what: str):
         """The edit `what` (`function`, or None for `make_smooth`) as a map of the node's
         own coordinates: params 0 and 1, the point there now. Refuses before anything
         changes."""
-        from .handle import _guard_edit
+        from .handle import _guard_edit, is_view
 
+        if is_view(self):
+            self._refuse_on_view(what)
         _guard_edit(self)
         name = f"{what} on {type(self).__name__} {self.node.source!r}"
         if self._in_container():
@@ -385,7 +431,13 @@ class Typeset(VectorFamily, Mobject):
         from palladion import expr as X
         from palladion.animation.pointwise import traced_point_map
 
-        C2, d2, z = self._plane_frame(name)
+        C2, d2, z = self._frame_in(name, scene=True)
+        for g in self.__dict__.get("_glyphs") or ():
+            f = frame_of(g)
+            if any(is_expr(v) for v in [*np.asarray(f.M).reshape(-1), *f.t]):
+                raise NotImplementedError(f"{name}: its glyph {g!r} is placed by an expression, so where it stands "
+                                          "when the function maps it is not one point; on the timeline, "
+                                          "ApplyPointwiseFunction maps it where it stands then")
         fx, fy = traced_point_map(function, name, z)  # refused where it would move z at that depth
         inv = np.linalg.inv(C2)
         x, y = X.param(0), X.param(1)
@@ -394,11 +446,29 @@ class Typeset(VectorFamily, Mobject):
         qx, qy = qx - d2[0], qy - d2[1]
         return inv[0, 0] * qx + inv[0, 1] * qy, inv[1, 0] * qx + inv[1, 1] * qy
 
+    def _refuse_on_view(self, what: str) -> None:
+        """An edit of the outline on a view: `.animate` records a change of progress and
+        `.live` reads the engine's state, and neither is an outline's base."""
+        from .animate import _LiveView
+
+        call = f"{what}(...)" if what == "apply_function" else f"{what}()"
+        kind = type(self._real).__name__
+        if isinstance(self, _LiveView):
+            raise TypeError(f"`.live`.{what} edits {self._real!r} through a read of the engine's state: write "
+                            f"{call} before the timeline, on the {kind} itself")
+        raise NotImplementedError(f"{what} under `.animate` edits the outline of {self._real!r}, which is not a "
+                                  f"change of progress: write {call} before the timeline, on the {kind} itself, or "
+                                  "on the timeline as a warp (ApplyPointwiseFunction, SmoothedVectorizedHomotopy)")
+
     def _add_base_warp(self, entry) -> None:
-        """Composes an entry of `_base_warp_entry` after the edits kept before it."""
+        """Composes an entry of `_base_warp_entry` after the edits kept before it; the
+        first edit's line is the warp's (`_base_warp_site`)."""
         from palladion import expr as X
 
         done = self.__dict__.get("_base_warp")
+        if done is None:
+            site = X.call_site()
+            self._base_warp_site = site if site[1] > 0 else getattr(self.node, "site", None)
         if entry is None:  # make_smooth: once, after the map
             self._base_warp = (None if done is None else done[0], True)
         elif done is None or done[0] is None:
@@ -406,29 +476,37 @@ class Typeset(VectorFamily, Mobject):
         else:
             self._base_warp = (X.substitute(entry, {0: done[0][0], 1: done[0][1]}), False)
 
-    def _plane_frame(self, what: str):
-        """`(C, d, z)`: the node's own plane in the scene, `x_scene = C x + d` for a point
-        `x` of its outline (2x2 and 2) at the depth `z`, as it stands now; numbers only."""
-        from .membership import scene_affine
+    def _frame_in(self, what: str, *, scene: bool):
+        """`(C, d, z)`: `x = C u + d` for a point `u` of the node's own plane (2x2 and 2),
+        at the depth `z`, as it stands now; numbers only. `x` is in the scene's coordinates,
+        where the author's function maps it (`scene`), else in those of the node's
+        embedding, where the engine's warp hands its map a point: the scene's, and on an
+        in-world card the card's own (`membership.embedding_affine`)."""
+        from .membership import embedding_affine, scene_affine
 
         f = self._typeset_frame()
         M, t = np.asarray(f.M), list(f.t)
-        chain = scene_affine(self)
+        chain = scene_affine(self) if scene else embedding_affine(self)
         A, b = (np.identity(3), [0.0, 0.0, 0.0]) if chain is None else (np.asarray(chain[0]), list(chain[1]))
         if any(is_expr(v) for v in [*M.reshape(-1), *t, *A.reshape(-1), *b]):
-            raise NotImplementedError(f"{what}: its place is an expression, so where its outline stands when the "
-                                      "edit maps it is not one point: give the edit before it follows a value")
+            when = ("so where its outline stands when the edit maps it is not one point" if scene else
+                    "after its outline was edited before the timeline, and the warp at the scene's start is "
+                    "written for an outline placed by numbers")
+            raise NotImplementedError(f"{what}: its place is an expression (it follows a value), {when}: give the "
+                                      "edit on the timeline instead, as ApplyPointwiseFunction, which maps the outline "
+                                      "where it stands then, or place it by numbers")
         C = A.astype(float) @ M.astype(float)
         d = A.astype(float) @ np.asarray(t, dtype=float) + np.asarray(b, dtype=float)
-        if C[2, 0] != 0 or C[2, 1] != 0:
+        tol = 1e-12 * float(np.max(np.abs(C)))  # a flip's roundoff, as `refuse_turned`'s
+        if abs(C[2, 0]) > tol or abs(C[2, 1]) > tol:
             raise NotImplementedError(f"{what}: it is turned out of the scene's plane; a warp maps a plane's two "
                                       "coordinates")
         return C[:2, :2], d[:2], float(d[2])
 
     def _base_warp_scene(self):
         """What the compile writes at the scene's start: `(fn(p, x, y), smooth)` in the
-        scene's coordinates, from the node's own map through its place as handed over;
-        None where no edit was given."""
+        coordinates of the node's embedding, from the node's own map through its place as
+        handed over; None where no edit was given."""
         done = self.__dict__.get("_base_warp")
         if done is None:
             return None
@@ -437,13 +515,13 @@ class Typeset(VectorFamily, Mobject):
         local, smooth = done
         if local is None:
             return (lambda p, x, y: (x, y)), smooth
-        C2, d2, _ = self._plane_frame(f"{type(self).__name__} {self.node.source!r}'s edits of its outline")
+        C2, d2, _ = self._frame_in(f"{type(self).__name__} {self.node.source!r}'s edits of its outline", scene=False)
         inv = np.linalg.inv(C2)
         x, y = X.param(0), X.param(1)
         lx, ly = x - d2[0], y - d2[1]
         ox, oy = X.substitute(local, {0: inv[0, 0] * lx + inv[0, 1] * ly, 1: inv[1, 0] * lx + inv[1, 1] * ly})
-        scene = (C2[0, 0] * ox + C2[0, 1] * oy + d2[0], C2[1, 0] * ox + C2[1, 1] * oy + d2[1])
-        return (lambda p, x, y: X.substitute(scene, {0: x, 1: y})), smooth
+        mapped = (C2[0, 0] * ox + C2[0, 1] * oy + d2[0], C2[1, 0] * ox + C2[1, 1] * oy + d2[1])
+        return (lambda p, x, y: X.substitute(mapped, {0: x, 1: y})), smooth
 
     def get_num_points(self) -> int:
         return 4
@@ -456,12 +534,13 @@ class Typeset(VectorFamily, Mobject):
         node's and the owners' linear parts, which a position does not change: where the
         scene's y reads the box's y alone, the ratio is that scale and needs no box. With
         members of its own (Manim's family), the height is the family's."""
+        refuse_bent_read(self)
         M = frame_of(self).M
         A = scene_linear(self)  # the owners above scale it too, on screen
         C = M if A is None else A @ M
         if not self._submobjects and abs(C[1, 0]) <= 1e-12 * float(np.max(np.abs(C[:, :2]))):  # as `_refuse_turned`
             return self._font_size * abs(float(C[1, 1]))
-        x0, y0, x1, y1 = self.ink_box()
+        x0, y0, x1, y1 = self._ink_box()
         if y1 == y0:
             raise ValueError(f"{type(self).__name__} {self.node.source!r} has no height, so it has no font size to "
                              "read (Manim divides by its height when made)")
@@ -511,4 +590,5 @@ class Typeset(VectorFamily, Mobject):
 
 __all__ = ["TypesetRequest", "MeasureProvider", "RecordedBoxes", "set_measure_provider", "measure_provider",
            "using_measure_provider", "register_default_measure_provider", "current_measure_provider",
-           "MeasureProviderUnset", "MeasureProviderUnavailable", "TypesetMeasureError", "Typeset", "refuse_turned"]
+           "MeasureProviderUnset", "MeasureProviderUnavailable", "TypesetMeasureError", "Typeset", "refuse_turned",
+           "refuse_bent_read", "refuse_bent_glyph_edit"]
