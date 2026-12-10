@@ -121,6 +121,13 @@ SHRUNK_FADED = [["new", "p", "Triangle"], ["do", "p", "shift", [[-2.0, 0.0, 0.0]
                 transform("t0", "c"), ["new", "f", "FadeOut", "$a"]]
 INDICATED = CIRCLE_TRIANGLE_SQUARE[:4] + [["new", "f", "Indicate", "$a"]]
 CHAIN_FADED = CIRCLE_TRIANGLE_SQUARE + [["new", "f", "FadeOut", "$a"]]
+# The first target filled, the second at half opacity: on Palladion's side the first is
+# authored unfilled and filled by an animation before the plays, the second drawn at node
+# opacity 0.5 (`test_transform_chain.py`), so the second link's opacity reads the paint
+# the first bake held, not the authored one.
+PAINTED = [["new", "a", "Circle"], ["new", "b", "Triangle", {"fill_opacity": 1.0}],
+           ["new", "c", "Square", {"fill_opacity": 1.0}], ["do", "c", "set_opacity", [0.5]],
+           transform("t0", "b"), transform("t1", "c")]
 
 CASES = [
     dict(name="a circle into a triangle, then into a square", steps=CIRCLE_TRIANGLE_SQUARE, plays=["t0", "t1"],
@@ -135,6 +142,8 @@ CASES = [
          frames=[30, 30], source="a", add=["a"]),
     dict(name="a circle into a triangle, then into a square, then faded out", steps=CHAIN_FADED,
          plays=["t0", "t1", "f"], frames=[30, 30, 30], source="a", add=["a"]),
+    dict(name="a chain whose first target was filled before it, into one at half opacity", steps=PAINTED,
+         plays=["t0", "t1"], frames=[30, 30], source="a", add=["a"]),
     dict(name="a circle into a triangle, then indicated", steps=INDICATED, plays=["t0", "f"], frames=[30, 30],
          source="a", add=["a"]),
 ]

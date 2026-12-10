@@ -89,14 +89,13 @@ class Result:
 
     def paint(self, prop: str):
         """The paint `prop` the bake holds at the morph's last progress: the pair's two
-        ends' values at the progress the rate function ends on (its final value), as the
-        bake interpolates them; None where an end's value is not a number."""
-        from .morphing import _paint_of
-
+        ends' values where the bake samples them, at the progress the rate function ends
+        on (its final value), as the bake interpolates them; None where an end's value is
+        not a number."""
         pairs = self.transform._ready()
         pr = pairs[self.index]
         r = float(self.transform._progress(1.0, self.index, len(pairs)))
-        s, e = _paint_of(pr.source, prop), _paint_of(pr.target, prop)
+        s, e = self._sampled(pr.source, prop), self._sampled(pr.target, prop)
         if isinstance(s, tuple) and isinstance(e, tuple):
             if not all(isinstance(x, (int, float)) for x in (*s, *e)):
                 return None
@@ -104,6 +103,28 @@ class Result:
         if isinstance(s, (int, float)) and isinstance(e, (int, float)):
             return (1 - r) * float(s) + r * float(e)
         return None
+
+    def _sampled(self, end, prop: str):
+        """An end's paint `prop` as the earlier bake samples it: its authored value where
+        no clip writes it, else the value the timeline holds when the transform starts
+        (`Compiler.held`), which is the value at its end too, since its target holds still
+        while it plays (`hold_still`) and its source is read at its start; refused where
+        the compile cannot prove that value."""
+        from .morphing import _paint_of
+
+        node = None if end.point or isinstance(end.handle, Result) else getattr(end.handle, "node", None)
+        if node is None or not node.clips(prop):
+            return _paint_of(end, prop)
+        t = self.transform
+        compiler = t.__dict__.get("_compiler")
+        got = None if compiler is None else compiler.held(node, prop, at=t._held_at)
+        if got is None:
+            raise NotImplementedError(
+                f"{type(t).__name__}{_at(t)}: an animation changes the {prop} of {end.handle!r}, an end of it, to a "
+                "value the compile cannot prove where the morph samples it (an expression, a spring, or a clip the "
+                f"timeline does not order against it), and a later {type(t).__name__} of its source starts from that "
+                f"paint: change it with a plain animation the Sequential orders before the {type(t).__name__}")
+        return got[0] if len(got) == 1 else tuple(got)
 
     def __repr__(self) -> str:
         t = self.transform

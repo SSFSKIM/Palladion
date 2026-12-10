@@ -503,3 +503,37 @@ def test_a_base_edit_of_a_result_through_a_handle_on_its_node_is_refused() -> No
         for node in t._nodes:
             with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE.*results of Transform"):
                 Mobject(node).shift(RIGHT)
+
+
+def _painted_chain(before):
+    """A chain whose first target is authored unfilled and filled by `before(b)`."""
+    from palladion import Circle, Square, Triangle
+    from palladion.morph import Transform
+
+    a, b, c = Circle(), Triangle(fill_opacity=0.0), Square(fill_opacity=1.0)
+    c.node.opacity = 0.5
+    return _scene(before(b), Transform(a, b), Transform(a, c), adds=[a])
+
+
+def test_a_first_targets_paint_written_after_the_later_link_read_it_is_refused_and_a_plain_animation_builds(
+        built) -> None:
+    from palladion import Succession
+    from palladion.rate import smooth
+    from palladion.timeline import Wait
+
+    with pytest.raises(NotImplementedError, match=r"is written after this morph read it .*change the target's paint "
+                                                  r"with a plain animation of the Sequential, before the first "
+                                                  r"Transform"):
+        _painted_chain(lambda b: Succession(b.animate.set_fill(opacity=1.0), Wait(0.1), rate_func=smooth)).to_wire()
+    _painted_chain(lambda b: b.animate.set_fill(opacity=1.0)).to_wire()
+
+
+def test_a_first_targets_paint_the_compile_cannot_prove_is_refused_and_a_plain_animation_builds() -> None:
+    from palladion import ValueTracker
+
+    tracker = ValueTracker(1.0)
+    with pytest.raises(NotImplementedError, match=r"to a value the compile cannot prove where the morph samples it.*"
+                                                  r"change it with a plain animation the Sequential orders before "
+                                                  r"the Transform"):
+        _painted_chain(lambda b: b.animate.set_fill(opacity=tracker.live.get_value())).to_wire()
+    _painted_chain(lambda b: b.animate.set_fill(opacity=1.0)).to_wire()

@@ -166,8 +166,27 @@ class Transform(Morphing):
         standing.routes(self, compiler)
         self._mark_read_only(standing.writers_of_results(self, compiler))
 
+    def changes(self):
+        self._sampled_paint = self._paint_read()
+        return super().changes()
+
+    def _paint_read(self) -> list:
+        """What this morph's opacity factor reads of each earlier result it starts from:
+        its paint alphas and whether its stroke has no width (`standing.Result.paint`)."""
+        from .morphing import _alphas, _unstroked
+
+        return [(_alphas(pr.source), _unstroked(pr.source)) for pr in self._ready()
+                if isinstance(pr.source.handle, standing.Result)]
+
     def _check(self, compiler) -> None:
         standing.hold_still(self, compiler)  # first: a writer of the target beside the play, whatever it writes
+        read = self.__dict__.get("_sampled_paint")
+        if read is not None and read != self._paint_read():
+            raise NotImplementedError(
+                f"{type(self).__name__}{standing._at(self)}: an animation the timeline orders before the "
+                f"{type(self).__name__} it follows changes that one's target's paint, and is written after this "
+                "morph read it (a member of a Succession under a rate function is written last): change the "
+                "target's paint with a plain animation of the Sequential, before the first Transform")
         super()._check(compiler)
         standing.reads(self, compiler)
         self._keep_target(compiler)

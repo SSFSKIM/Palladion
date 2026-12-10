@@ -28,7 +28,8 @@ from . import golden
 from .morph_golden import compare_paint
 
 CASES = golden.load("v5_transform_chain")
-CHAINS = [c for c in CASES if all(link["kind"] == "Transform" for link in c["chain"])]
+PAINTED = "a chain whose first target was filled before it, into one at half opacity"
+CHAINS = [c for c in CASES if all(link["kind"] == "Transform" for link in c["chain"]) and c["name"] != PAINTED]
 FADED = [c for c in CASES if c["chain"][-1]["kind"] == "FadeOut"]
 INDICATED = [c for c in CASES if c["chain"][-1]["kind"] == "Indicate"]
 
@@ -44,15 +45,18 @@ def _program(case):
                                lambda step, v: None)
 
 
-def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: bool = False) -> golden.Evaluated:
+def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: bool = False,
+            prelude=None) -> golden.Evaluated:
     """Builds the case's first `plays` plays (all by default) and compares them (the
     module's docstring); returns the evaluation. With `succession`, the plays are the
     members of one `Succession`, each beginning as the one before ends (no wait between,
-    so the results are compared after the last only)."""
+    so the results are compared after the last only). `prelude(objs)` edits the objects
+    and returns items played before the first play, where Manim's program makes their
+    end state in its steps instead."""
     chain = case["chain"][:plays]
     objs = _program(case)
     fps = case["fps"]
-    items, plays_ = [Wait(1 / fps)], []
+    items, plays_ = [Wait(1 / fps), *(prelude(objs) if prelude is not None else [])], []
     for j, link in enumerate(chain):
         anim = objs[link["play"]]
         assert anim.run_time == link["run_time"], f"play {j}: run time {anim.run_time}, Manim's {link['run_time']}"
@@ -116,7 +120,7 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
         for key in drawn_by[j - 1]:
             assert ev.visible(key, o - 1) and not ev.visible(key, o), f"play {j - 1}'s {key}"
     for m in own:
-        assert all(not ev.visible(m.node.key, f) for f in range(1, last + 1)), f"{m.node.key}: on screen"
+        assert all(not ev.visible(m.node.key, f) for f in range(ev.spans["play0"][0], last + 1)), m.node.key
     for m in targets:
         assert all(not ev.visible(m.node.key, f) for f in range(last + 1)), f"{m.node.key}: a target drawn"
     return ev
@@ -173,3 +177,20 @@ def test_an_indicate_of_the_source_after_a_transform_shows_on_its_results(case, 
     """AD15's gate, its second half: an `Indicate` of the source after the first play shows
     its colour on the results, as Manim's on its transformed source."""
     compare(case, pld_ir, tmp_path)
+
+
+def test_a_later_link_reads_the_paint_the_earlier_bake_held(pld_ir, tmp_path) -> None:
+    """The first target is authored unfilled and filled by an animation before the plays,
+    and the second is drawn at node opacity 0.5 (Manim's: filled from the start, and at
+    paint opacity 0.5). The second link's opacity factor is computed from the first
+    result's paint as its bake holds it, the animated fill, so both plays equal Manim's."""
+    def prelude(objs):
+        b, c = objs["b"], objs["c"]
+        b.set_fill(opacity=0.0)
+        c.set_fill(opacity=1.0)
+        c.set_stroke(opacity=1.0)
+        c.node.opacity = 0.5
+        return [b.animate.set_fill(opacity=1.0)]
+
+    case = next(c for c in CASES if c["name"] == PAINTED)
+    compare(case, pld_ir, tmp_path, prelude=prelude)
