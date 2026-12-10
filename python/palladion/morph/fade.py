@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from dataclasses import replace as _with
 
 from palladion.animation._base import ManimAnimation
+from palladion.expr import Expr
 from palladion.timeline.animation import Change, _handles_only
 
 from .morphing import child_key
@@ -78,7 +79,7 @@ class FadeTransform(ManimAnimation):
                 raise NotImplementedError(f"{what}: {k} moves the points along a path of Python's; give no path")
         arc = kwargs.pop("path_arc", 0)
         kwargs.pop("path_arc_axis", None)
-        if arc != 0:
+        if isinstance(arc, Expr) or arc != 0:  # an expression is refused as such, not by its `!=`
             raise NotImplementedError(f"{what}: path_arc moves the points of a stretch along arcs, which no "
                                       "transform of a node holds; fade along straight paths, or write the arc as "
                                       "a warp (ApplyMatrix, ApplyPointwiseFunction)")
