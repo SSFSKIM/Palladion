@@ -5,7 +5,7 @@
 
 struct TileDepthParams {
     Texture2D<float> resolved;  // Depth32Float, sample 0 of the pass's depth
-    RWTexture2D<float> outDepth;
+    WTexture2D<float> outDepth;
 };
 ParameterBlock<TileDepthParams> gDepth;
 
@@ -14,5 +14,5 @@ ParameterBlock<TileDepthParams> gDepth;
 void csTileDepth(uint3 t : SV_DispatchThreadID) {
     int2 p = int2(t.x, t.y + gScene.step.band.x);
     if (t.x >= gScene.step.size.x || uint(p.y) >= gScene.step.band.z) return;
-    gDepth.outDepth[p] = gDepth.resolved.Load(int3(p, 0));
+    gDepth.outDepth.Store(p, gDepth.resolved.Load(int3(p, 0)));
 }

@@ -50,7 +50,7 @@ struct CompositeParams {
     StructuredBuffer<float> viewTables;    // the OpenColorIO views' tables (view_transforms.slang)
 #endif
 #if COMPOSITE_STEP != COMPOSITE_RUN
-    RWTexture2D<float4> target;            // rgba8unorm, sRGB-encoded
+    WTexture2D<float4> target;             // rgba8unorm, sRGB-encoded; write-only, so Metal gets no texture fence
 #endif
 #if COMPOSITE_STEP == COMPOSITE_RUN
     RWStructuredBuffer<float4> runOW;      // the open run: sum O', sum W'
@@ -135,7 +135,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
 void writeFinal(int2 p, float3 lin) {
     float3 e = srgbEncode(saturate(lin));
     float3 code = floor(e * 255.0 + 0.5);
-    gC.target[p] = float4(code / 255.0, 1.0);
+    gC.target.Store(p, float4(code / 255.0, 1.0));
 }
 #endif
 
