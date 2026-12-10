@@ -209,3 +209,58 @@ def test_a_tracker_value_reaches_the_helpers() -> None:
 def test_a_helper_that_cannot_take_an_expression_names_what_to_write() -> None:
     with pytest.raises(TypeError, match="rotation_matrix"):
         H.z_to_vector(point([T, 0.0, 1.0]))
+
+
+# -- the HIGH review's cases ----------------------------------------------------------------
+
+def test_interpolate_between_expressions_and_numbers() -> None:
+    assert at(H.interpolate(T, 1.0, T), 0.25) == H.interpolate(0.25, 1.0, 0.25)
+    assert at(H.interpolate(0.0, T, T), 0.5) == H.interpolate(0.0, 0.5, 0.5)
+    np.testing.assert_array_equal(at(H.interpolate(np.array([0.0, 1.0]), 2.0, T), 0.5), [1.0, 1.5])
+    np.testing.assert_array_equal(at(H.interpolate(T, np.array([1.0, 2.0]), 0.5), 3.0), [2.0, 2.5])
+
+
+def test_partial_bezier_points_of_expression_bounds_takes_no_python_branch() -> None:
+    cubic = np.array([[0.0, 0, 0], [1, 2, 0], [3, 2, 0], [4, 0, 0]])
+    got = H.partial_bezier_points(cubic, T, 1.0)
+    np.testing.assert_allclose(at(got, 0.2), H.partial_bezier_points(cubic, 0.2, 1.0), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(at(got, 1.0), [[4.0, 0, 0]] * 4, rtol=0, atol=1e-12)
+    # a constant expression is its number, endpoint shortcut included
+    np.testing.assert_array_equal(H.partial_bezier_points(cubic, X.const(1.0), 1.0), [[4.0, 0, 0]] * 4)
+
+
+def test_higher_degree_bezier_over_a_column_of_times() -> None:
+    quartic = np.array([[0.0, 0, 0], [1, 2, 0], [3, 2, 0], [4, 0, 0], [5, 5, 0]])
+    np.testing.assert_array_equal(H.bezier(quartic)(np.array([[0.3], [0.6]])),
+                                  [[1.5482999999999998, 1.3929, 0.0], [3.2208, 1.6464, 0.0]])
+    times = np.array([[T], [0.6]], dtype=object)
+    np.testing.assert_allclose(at(H.bezier(quartic)(times), 0.3), [[1.5482999999999998, 1.3929, 0.0],
+                                                                    [3.2208, 1.6464, 0.0]], rtol=0, atol=1e-12)
+    moving = quartic.astype(object)
+    moving[4, 1] = T
+    np.testing.assert_allclose(at(H.bezier(moving)(np.array([[0.3], [0.6]])), 5.0),
+                               [[1.5482999999999998, 1.3929, 0.0], [3.2208, 1.6464, 0.0]], rtol=0, atol=1e-12)
+
+
+def test_helpers_keep_the_numeric_shapes() -> None:
+    assert isinstance(H.midpoint(T, 3.0), Expr) and at(H.midpoint(T, 3.0), 1.0) == H.midpoint(1.0, 3.0) == 2.0
+    assert at(H.center_of_mass([T, 2.0, 4.0]), 1.0) == pytest.approx(2.3333333333333335, abs=1e-15)
+    square = np.array([[T, 4.0], [0.0, 12.0]], dtype=object)
+    got = H.normalize(square)
+    assert np.shape(got) == (2, 2)
+    np.testing.assert_allclose(at(got, 3.0), [[0.23076923076923078, 0.3076923076923077], [0.0, 0.9230769230769231]],
+                               rtol=0, atol=1e-15)
+
+
+def test_line_intersection_of_an_expression_z() -> None:
+    line2 = [np.array([0.0, 1.0, 0.0]), np.array([1.0, 0.0, 0.0])]
+    got = H.line_intersection([point([0.0, T, X.const(0.0)]), np.array([1.0, 1.0, 0.0])], line2)
+    assert has_expr(got)
+    with pytest.raises(ValueError, match="xy-plane"):
+        H.line_intersection([point([0.0, T, X.const(1.0)]), np.array([1.0, 1.0, 0.0])], line2)
+    with pytest.raises(TypeError, match="z"):
+        H.line_intersection([point([0.0, 0.0, T]), np.array([1.0, 1.0, 0.0])], line2)
+
+
+def test_R3_to_complex_takes_manims_keyword() -> None:
+    assert H.R3_to_complex(point=np.array([1.5, -2.0, 7.0])) == 1.5 - 2j

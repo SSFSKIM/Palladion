@@ -31,7 +31,7 @@ from palladion.expr import Expr
 from . import manim_math as mm
 from .frame import add, mul
 from .tracker import ComplexValue
-from .values import Vector, pack, point
+from .values import Vector, fold, is_expr, pack, point
 
 OUT = np.array((0.0, 0.0, 1.0))
 RIGHT = np.array((1.0, 0.0, 0.0))
@@ -57,6 +57,10 @@ def _has(*values) -> bool:
         elif isinstance(v, (list, tuple)) and _has(*v):
             return True
     return False
+
+
+def _arraylike(v) -> bool:
+    return isinstance(v, (np.ndarray, list, tuple))
 
 
 def _comps(v) -> list:
@@ -92,11 +96,14 @@ def normalize(vect, fall_back=None):
     """`vect` scaled to length 1; `fall_back` (or zeros) where its length is 0."""
     if not _has(vect, fall_back):
         return mm.normalize(vect, fall_back)
-    c = _comps(vect)
+    a = np.asarray(vect, dtype=object)
+    c = list(a.reshape(-1))
     n = _norm(c)
     safe = X.where(n > 0, n, 1.0)
-    fb = _comps(fall_back) if fall_back is not None else [0.0] * len(c)
-    return point([X.where(n > 0, x / safe, f) for x, f in zip(c, fb, strict=True)])
+    fb = (list(np.broadcast_to(np.asarray(fall_back, dtype=object), a.shape).reshape(-1)) if fall_back is not None
+          else [0.0] * len(c))
+    out = np.array([X.where(n > 0, x / safe, f) for x, f in zip(c, fb, strict=True)], dtype=object)
+    return pack(out.reshape(a.shape))
 
 
 def rotation_matrix(angle, axis, homogeneous: bool = False) -> np.ndarray:
@@ -188,8 +195,11 @@ def center_of_mass(points):
     """The mean of `points`."""
     if not _has(points):
         return np.average(points, 0, np.ones(len(points)))
-    rows = [_comps(p) for p in points]
-    return point([_sum([r[d] for r in rows]) / len(rows) for d in range(len(rows[0]))])
+    rows = [np.asarray(p, dtype=object) for p in points]
+    mean = [_sum([r.reshape(-1)[i] for r in rows]) / len(rows) for i in range(rows[0].size)]
+    if rows[0].ndim == 0:
+        return mean[0]  # points that are numbers: the mean is one, as numpy's average
+    return pack(np.array(mean, dtype=object).reshape(rows[0].shape))
 
 
 def _sum(values):
@@ -215,8 +225,15 @@ def line_intersection(line1, line2):
             raise ValueError("The lines are parallel, there is no unique intersection point.")
         return np.array([x / z, y / z, 0])
     rows = [[_comps(p) for p in line] for line in (line1, line2)]
-    if any(not isinstance(p[2], Expr) and p[2] != 0 for line in rows for p in line):
-        raise ValueError("Coords must be in the xy-plane.")
+    for line in rows:
+        for p in line:
+            z = fold(p[2])
+            if is_expr(z):
+                raise TypeError("line_intersection() of a point whose z coordinate varies: Manim's lines lie in the "
+                                "xy-plane, which a varying z cannot be checked to keep; give each point z = 0 (its x "
+                                "and y may vary)")
+            if z != 0:
+                raise ValueError("Coords must be in the xy-plane.")
     # Lines that are parallel at some time give a non-finite point there: Manim's refusal is a Python test.
     l1, l2 = (_cross([a[0], a[1], 1.0], [b[0], b[1], 1.0]) for a, b in rows)
     x, y, z = _cross(l1, l2)
@@ -252,10 +269,10 @@ def complex_to_R3(complex_num):
     return np.array((complex_num.real, complex_num.imag, 0))
 
 
-def R3_to_complex(point_):
-    if not _has(point_):
-        return complex(*point_[:2])
-    c = _comps(point_)
+def R3_to_complex(point):  # Manim's parameter name, shadowing the module's point() here
+    if not _has(point):
+        return complex(*point[:2])
+    c = _comps(point)
     return ComplexValue(c[0], c[1])
 
 
@@ -263,16 +280,20 @@ def R3_to_complex(point_):
 
 def _obj(v):
     """`v` as an array that broadcasts with an expression on either side."""
+    if not _arraylike(v):
+        return v
     a = np.asarray(v)
     return a.astype(object).view(Vector) if a.ndim else a.item()
 
 
 def interpolate(start, end, alpha):
     """`(1 - alpha) * start + alpha * end`."""
-    if isinstance(alpha, Expr) and (np.ndim(start) or np.ndim(end)):
-        # An expression on the left of an array has no product (expr's operators take numbers):
-        # the arrays go first, the same sum.
-        return _obj(start) * (1 - alpha) + _obj(end) * alpha
+    if _has(start, end, alpha) and (_arraylike(start) or _arraylike(end)):
+        # An expression on the left of an array has no operator (expr's take numbers): each
+        # array goes on the left of its product and of the sum; the same sum.
+        s_term = _obj(start) * (1 - alpha) if _arraylike(start) else (1 - alpha) * start
+        e_term = _obj(end) * alpha if _arraylike(end) else alpha * end
+        return s_term + e_term if _arraylike(start) else e_term + s_term
     return (1 - alpha) * start + alpha * end
 
 
@@ -319,11 +340,13 @@ def _nth_grade(P: np.ndarray):
 
     def nth_grade_bezier(t):
         is_scalar = not isinstance(t, np.ndarray)
+        # expressions among the points or the times: an object workspace
+        dtype = object if P.dtype == object or (not is_scalar and t.dtype == object) else float
         if is_scalar:
-            B = np.empty((1, *P.shape), dtype=P.dtype if P.dtype == object else float)
+            B = np.empty((1, *P.shape), dtype=dtype)
         else:
             t = t.reshape(-1, *[1 for _ in P.shape])
-            B = np.empty((t.shape[0], *P.shape))
+            B = np.empty((t.shape[0], *P.shape), dtype=dtype)
         B[:] = P
         for i in range(degree):
             B[:, : degree - i] += t * (B[:, 1: degree - i + 1] - B[:, : degree - i])
@@ -334,19 +357,29 @@ def _nth_grade(P: np.ndarray):
 
 def partial_bezier_points(points, a, b) -> np.ndarray:
     """The control points of the part of a Bezier curve from t = a to t = b."""
-    if not _has(a, b):
-        if a == 1:
-            arr = np.array(points)
-            arr[:] = arr[-1]
-            return arr
-        if b == 0:
-            arr = np.array(points)
-            arr[:] = arr[0]
-            return arr
+    # A constant expression is its number; a varying bound takes no Python branch.
+    a, b = fold(a), fold(b)
+    if not is_expr(a) and a == 1:
+        arr = np.array(points)
+        arr[:] = arr[-1]
+        return arr
+    if not is_expr(b) and b == 0:
+        arr = np.array(points)
+        arr[:] = arr[0]
+        return arr
     points = np.asarray(points)
     degree = points.shape[0] - 1
     if degree == 3:
-        return mm.partial_bezier_points(points, a, b)
+        if not _has(a, b):
+            return mm.partial_bezier_points(points, a, b)
+        ma, mb = 1 - a, 1 - b
+        a2, b2, ma2, mb2 = a * a, b * b, ma * ma, mb * mb
+        a3, b3, ma3, mb3 = a2 * a, b2 * b, ma2 * ma, mb2 * mb
+        portion = np.array([[ma3, 3 * ma2 * a, 3 * ma * a2, a3],
+                            [ma2 * mb, 2 * ma * a * mb + ma2 * b, a2 * mb + 2 * ma * a * b, a2 * b],
+                            [ma * mb2, a * mb2 + 2 * ma * mb * b, 2 * a * mb * b + ma * b2, a * b2],
+                            [mb3, 3 * mb2 * b, 3 * mb * b2, b3]], dtype=object)
+        return _rows(portion, points)
     if degree == 2:
         ma, mb = 1 - a, 1 - b
         portion = np.array([[ma * ma, 2 * a * ma, a * a], [ma * mb, a * mb + ma * b, a * b],
