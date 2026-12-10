@@ -829,7 +829,8 @@ class _Names:
         """`(named, replacement, rewritten)`: the text the author gave `root` in `item`'s
         call, the text to write in its place, and the call with it in place, every other
         operand that reaches an owner Manim changed rewritten too (`FadeOut(g, h)`, which
-        packs its operands into a group of them). Where an owner it writes draws itself
+        packs its operands into a group of them), and every argument that does, as Manim's
+        is at the item's start (`FadeOut(g, target_position=h)`). Where an owner it writes draws itself
         (`drawn`), a fade names the targets beside it instead (`FadeOut(g, t)`: what
         Manim's `g` holds that was not authored there)."""
         self.use, self.drawn = item.site, False
@@ -837,13 +838,18 @@ class _Names:
         node = got[2][id(root)][1] if got is not None and id(root) in got[2] else None
         named = ast.get_source_segment(got[0], node) if node is not None else self.of(root)
         edits, replacement = [], None
-        for h in [root, *(m for m in self._packed(item) if m is not root)]:
+        owners = self.c.owners
+        read = (lambda x: owners.held(item, x, "start")) if owners else held_of  # an argument is read at the start
+        packed = [m for m in self._packed(item) if m is not root]
+        args = [h for h, r in _named(item, type(None)) if r == "its argument" and h is not root
+                and got is not None and id(h) in got[2] and all(h is not m for m in packed)]
+        for h, of in [(root, held_of), *((m, held_of) for m in packed), *((a, read) for a in args)]:
             at = got[2][id(h)][1] if got is not None and id(h) in got[2] else None
-            if h is not root and not _reaches(h, lambda x: (held := held_of(x)) is not None and held.changed):
+            if h is not root and not _reaches(h, lambda x, of=of: (held := of(x)) is not None and held.changed):
                 continue
             text = ast.get_source_segment(got[0], at) if at is not None else self.of(h)
             drawn, self.drawn = self.drawn, False
-            new = self.rewrite(h, text, at, got[0] if at is not None else None, held_of)
+            new = self.rewrite(h, text, at, got[0] if at is not None else None, of)
             if self.drawn:
                 added = _added(h, held_of)
                 if not (_plain_fade(item) and at is not None and added is not None) or self._reintroduced(item, h, held_of):
