@@ -262,6 +262,8 @@ requirements and never relaxes a plan.
    - with a clean worktree at the pushed head, run `tools/gate run premerge --post`. It
      sets the commit statuses `premerge (mac)`, `premerge (l4)` and `premerge (cross)`
      on that exact commit;
+     `--post --machine l4=l40s` posts only `premerge (mac)`: a role run on a machine of its
+     `others` is evidence, not a status, and the run says so (that landing passes `--owe l4`);
    - wait for the hosted check `premerge (linux)`.
 3. Land: `tools/land <branch> --message "<body, ending with your session line>"`. It refuses:
    - a main checkout with changes, or a local `main` ahead of `origin/main`;

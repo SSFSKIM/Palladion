@@ -4,6 +4,7 @@ not answer is told apart (ssh's 255), with ssh and rsync replaced by the stand-i
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,13 @@ def started_in(cwd: Path, exe: str = "sleep", name: str | None = None) -> subpro
     prog = shutil.which(exe)
     if name:
         copy = cwd.parent / name
-        shutil.copy(prog, copy)
+        if sys.platform == "darwin":  # macOS kills a copied system binary: build a sleeper of that name
+            src = cwd.parent / f"{name}.c"
+            src.write_text("#include <stdlib.h>\n#include <unistd.h>\n"
+                           "int main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 60); return 0; }\n")
+            subprocess.run(["cc", "-o", str(copy), str(src)], check=True, capture_output=True)
+        else:
+            shutil.copy(prog, copy)
         prog = str(copy)
     # not as a process of the gate run these tests may themselves run inside
     env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
