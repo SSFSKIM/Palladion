@@ -1787,6 +1787,36 @@ TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
       ir::Diagnostics d;
       EXPECT_TRUE(layout_only(p, d)) << et::messages(d);
     }
+  for (const bool out_of_flow : {false, true}) {  // the view group itself as an item of the row
+    SCOPED_TRACE(out_of_flow ? "the view group out of the flow" : "the view group in the flow");
+    et::Package p;
+    p.t().root = p.frames(10);
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
+    p.pkg->composition->nodes[row]->key = "row";
+    p.path(row, et::unit_square());
+    const std::uint32_t g = p.group(row);
+    p.pkg->composition->nodes[g]->key = "view";
+    p.pkg->composition->view_group = g;
+    p.base(g, P::Scale, et::constant({3, 3, 1}));
+    square(p, 0.5, {0, 0}, g);
+    if (out_of_flow) {
+      auto item = std::make_unique<S::LayoutItemT>();
+      item->in_flow = false;
+      p.pkg->composition->nodes[g]->layout_item = std::move(item);
+    }
+    ir::Diagnostics d;
+    const bool built = layout_only(p, d);
+    if (out_of_flow) {
+      EXPECT_TRUE(built) << et::messages(d);
+      continue;
+    }
+    EXPECT_FALSE(built);
+    const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(said.size(), 1u) << et::messages(d);
+    EXPECT_EQ(said[0], "Group[view] (node 3), the view group, is an in-flow item of Flex[row] (node 1): the item's "
+                       "box would be measured through the camera. Take the item out of the flow (LayoutItem.in_flow "
+                       "false, set by no layout pose)");
+  }
   {  // a LayoutItem in the flow on a holder under no container is not read: no item, nothing measured
     et::Package p;
     p.t().root = p.frames(10);
