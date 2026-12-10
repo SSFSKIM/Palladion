@@ -5,6 +5,7 @@
 # runners: the owner's machines post their own statuses (tools/gate run premerge --post).
 # The repository is public: no job prints its environment, and no session approves
 # a fork's workflow run (.doperpowers/repo-facts.md).
+# Caches: only a run on main saves; a pull request restores main's (tools/lib/gate.py).
 name: gate
 on:
   pull_request:
@@ -14,11 +15,16 @@ on:
   workflow_dispatch:
 concurrency:
   group: gate-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # a pull request's superseded run is cancelled; a run on main finishes, and saves the caches
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
   PALLADION_SCCACHE_CACHE_SIZE: 3G
+  # the server outlives the gate's builds, so the stats step reads the whole run's
+  SCCACHE_IDLE_TIMEOUT: 0
+  # a fresh runner gains nothing from incremental state, and sccache caches no incremental compile
+  CARGO_INCREMENTAL: 0
 jobs:
   premerge-linux:
     name: premerge (linux)
@@ -41,10 +47,16 @@ jobs:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
           key: sccache-linux-x86_64-${{ github.run_id }}
           restore-keys: sccache-linux-x86_64-
+      - if: github.ref == 'refs/heads/main'
+        run: touch "$RUNNER_TEMP/sccache-restored"
       # bootstrap checks for the Rust rust-toolchain.toml pins and installs none
       - run: rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-      - run: tools/bootstrap
-      - run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate"
+      - id: bootstrap
+        run: tools/bootstrap
+      - id: gate
+        run: tools/gate run premerge --host linux --as linux --skip-consumers --no-remote --run-dir "$RUNNER_TEMP/gate"
+      - if: always() && steps.bootstrap.outcome == 'success'
+        run: tools/env sccache --stop-server || true
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -52,17 +64,22 @@ jobs:
           path: ${{ runner.temp }}/gate
           if-no-files-found: ignore
           retention-days: 7
-      - if: always() && steps.deps.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         run: tools/bootstrap --gc
-      - if: always() && steps.deps.outputs.cache-hit != 'true'
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
             ~/.local/share/palladion-deps/linux-x86_64/pkgs
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
-      - if: always()
+      - if: github.ref == 'refs/heads/main' && !cancelled() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
+        run: |
+          find ~/.local/share/palladion-deps/linux-x86_64/cache/sccache -type f ! -newer "$RUNNER_TEMP/sccache-restored" -delete
+          find ~/.local/share/palladion-deps/linux-x86_64/cache/sccache -mindepth 1 -type d -empty -delete
+          du -sh ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
+      - if: github.ref == 'refs/heads/main' && !cancelled() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
-          key: sccache-linux-x86_64-${{ github.run_id }}
+          key: sccache-linux-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
