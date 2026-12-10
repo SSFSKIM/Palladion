@@ -471,7 +471,8 @@ class Scene:
         return errors
 
     def _hand_over(self, adopted: list | None = None) -> None:
-        """Settles the scene's tree (every owner's members and the root's children, from
+        """Declares the members every item of the timeline needs (`Item._members_needed`),
+        settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
         or the timeline names; then refuses a depth an in-world plane would not draw."""
@@ -488,6 +489,11 @@ class Scene:
                     adopt(on_scene)
                     if fresh and item._adopted is not None and adopted is not None:
                         adopted.append(item)
+            needed = [h for item in self._timeline_items() for h in item._members_needed()]
+            for m in reachable(needed):  # decided once, from the whole timeline, before any item prepares
+                declare = getattr(m, "_resolve_for_view", None)
+                if declare is not None:
+                    declare()
             self._sync_root()
             handles = reachable(list(self._handles) + self._timeline_handles())
             for m in handles:

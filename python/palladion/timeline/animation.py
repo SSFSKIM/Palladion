@@ -108,10 +108,21 @@ class Item:
         equation's glyphs, which declaring asks a provider for) it asks here, since no
         handle's members may change once the clips are being written (`handle.emitting`).
         Every item of the tree is asked, groups' and successions' members included, in
-        authored order, under `settling()`; it is asked again at each hand-over (a scene
+        authored order, under `settling()`, after every handle any item names in
+        `_members_needed` is declared; it is asked again at each hand-over (a scene
         written twice), so what it keeps it computes afresh. It has no compiler: what an
         animation decides from the rest of the timeline it decides in
         `Animation._plan(compiler)`, which the compile asks after this."""
+
+    def _members_needed(self) -> list:
+        """The handles this item needs drawn by their members in this export: an equation
+        or text it reveals or lags glyph by glyph. The hand-over declares each, and every
+        handle it reaches that declares members when asked (`_resolve_for_view`), before
+        any item prepares, so whether a typeset is drawn by its glyphs is decided once per
+        export from what the whole timeline names, never by which item prepares first or
+        by a read. Declaring stays (as a part access does); a handle declared already is
+        left as it is. None by default."""
+        return []
 
     def at(self, point):
         """Starts this item at `point`: a narration cue, another item's `.start` or
