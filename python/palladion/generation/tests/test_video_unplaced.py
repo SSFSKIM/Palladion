@@ -96,8 +96,25 @@ def test_a_declarations_warning_is_given_again_with_the_requests(tmp_path) -> No
     assert (w.message.code, Path(w.filename).name, w.lineno) == ("DRAFT_ASSET_BOUND", "test_video_unplaced.py", line)
 
 
-def test_a_warning_code_is_a_registered_warning() -> None:
-    with pytest.raises(KeyError):
-        GenerationWarning("NOT_A_CODE", "gen/a", "x")
-    with pytest.raises(ValueError, match="not a warning code"):
-        GenerationWarning("MANIFEST_INVALID", "gen/a", "x")
+def test_a_warning_is_made_whatever_the_registry_says(monkeypatch) -> None:
+    """Making a warning never consults the registry: an unregistered code, or a registry that
+    does not load, reaches the runner, which records it (runner/tests/test_builder_diagnostics.py)."""
+    import palladion.ir.diagnostics as D
+
+    assert GenerationWarning("NOT_A_CODE", "gen/a", "x").code == "NOT_A_CODE"
+
+    def broken():
+        raise D.RegistryError("no registry here")
+
+    monkeypatch.setattr(D, "registry", broken)
+    assert GenerationWarning("GENERATED_VIDEO_UNPLACED", "gen/a", "x").text == "x"
+
+
+def test_another_scenes_video_of_the_same_id_does_not_place_this_ones(tmp_path) -> None:
+    s, other = scene(tmp_path / "one"), scene(tmp_path / "two")
+    line = here()
+    s.video("gen/a", "push in", duration_s=2)
+    theirs = other.video("gen/a", "push in", duration_s=2)
+    s.timeline = Sequential(Wait(1), theirs)  # refused at the compile; the requests are written before
+    [w] = built(s)
+    assert (w.message.code, w.message.asset_id, w.lineno) == ("GENERATED_VIDEO_UNPLACED", "gen/a", line)
