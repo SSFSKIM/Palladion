@@ -184,6 +184,26 @@ def test_a_fade_out_of_several_brings_them_to_the_top_in_its_order(pld_ir, tmp_p
     check(pld_ir, s, tmp_path, [(0, 28, ["c", "b", "a"]), (29, 30, ["c"])])
 
 
+def test_a_fade_in_of_several_leaves_the_foreground_in_its_order(pld_ir, tmp_path) -> None:
+    """Manim's `Scene.add` adds the foreground mobjects again after the group."""
+    h = keyed(x0=Square, x1=Triangle, x2=Dot)
+    g0 = VGroup(h["x1"], h["x2"], h["x0"])
+    s = scene_of(h["x1"], h["x2"], h["x0"], g0)
+    s.add_foreground_mobjects(VGroup(g0))
+    s.timeline = Sequential(FadeIn(g0, h["x2"]))
+    check(pld_ir, s, tmp_path, [(0, 1, []), (2, 30, ["x1", "x2", "x0"])])
+
+
+def test_a_fade_out_of_several_brings_a_collections_members_outside_the_foreground(pld_ir, tmp_path) -> None:
+    """Frames of the play only: after it Manim still draws `b`, a foreground mobject that
+    `Scene.remove` of the group leaves in the foreground list."""
+    h = keyed(a=Square, b=Triangle, c=Dot, d=Star)
+    s = scene_of(h["a"], h["b"], h["c"], h["d"])
+    s.add_foreground_mobjects(h["b"])
+    s.timeline = Sequential(FadeOut(VGroup(h["a"], h["b"]), h["c"]))
+    check(pld_ir, s, tmp_path, [(0, 28, ["d", "a", "c", "b"]), (29, 29, ["d"])])
+
+
 # -- a copy whose target is off screen (presence's slot cycle) -----------------------------
 
 @PRESENCE
