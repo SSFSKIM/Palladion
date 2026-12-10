@@ -118,6 +118,7 @@ def record(name: str, frames: int, steps: list, subject: str, add: bool, add_own
         if add:
             scene.add(mob)
         before = present()
+        owner_x = [float(u.get_center()[0]) for u in glyphs]  # where they stand before the play edits them
         scene.add_mobjects_from_animations([anim])
         anim._setup_scene(scene)
         anim.begin()
@@ -137,7 +138,7 @@ def record(name: str, frames: int, steps: list, subject: str, add: bool, add_own
         manim.VMobject.pointwise_become_partial = partial
     return {"name": name, "steps": steps, "subject": subject, "add": add, "add_owner": add_owner, "fps": FPS,
             "frames": frames, "run_time": float(anim.run_time), "rate_func": anim.rate_func.__name__,
-            "lag_ratio": float(anim.lag_ratio), "owner_x": [float(u.get_center()[0]) for u in glyphs],
+            "lag_ratio": float(anim.lag_ratio), "owner_x": owner_x,
             "units": [where[id(u)] for u in units], "bounds": f64(np.array(bounds)), "style": f64(np.array(style)),
             "present": {"before": before, "during": during, "after": after}}
 

@@ -96,6 +96,20 @@ def _spans(model, fps: int, laid: dict) -> dict:
     return spans
 
 
+def _in_succession(model, fps: int, labels) -> dict:
+    """The spans, in frames, of the timeline's intervals `labels`, played one after another
+    from the scene's start: each one's length as the wire fixes it (`Preferred`, with
+    `Min` and `Max` equal to it)."""
+    t, at, out = model.comp.Timing(), 0.0, {}
+    for label in labels:
+        iv = t.Intervals(model.labels.index(label))
+        assert iv.Min() == iv.Preferred() == iv.Max(), f"{label}: a fixed length"
+        length = iv.Preferred() * fps / FLICKS
+        out[label] = (at, at + length)
+        at += length
+    return out
+
+
 def _compare(case) -> None:
     with using_measure_provider(_provider(case)):
         objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
@@ -110,7 +124,9 @@ def _compare(case) -> None:
             scene.add(subject)
         scene.timeline = Sequential(Wait(1 / fps, key="before"), anim, Wait(1 / fps, key="after"))
         model = Model(scene.to_wire())
-        spans = _spans(model, fps, {"before": (0, 1), "w": (1, 1 + frames), "after": (1 + frames, 2 + frames)})
+        laid = _in_succession(model, fps, ("before", "w", "after"))
+        assert [b - a for a, b in laid.values()] == [1, frames, 1], f"frames on the wire {laid}, Manim's {frames}"
+        spans = _spans(model, fps, laid)
         assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
         assert anim.rate_func.__name__ == case["rate_func"]
         assert anim.lag_ratio == pytest.approx(case["lag_ratio"], abs=1e-15)
@@ -341,6 +357,14 @@ def test_a_colour_faded_onto_an_equation_before_a_reveal_reaches_its_glyphs(seco
     for g in glyphs:
         for frame in (5, 7):
             np.testing.assert_allclose(_value(model, spans, g, P.FillColor, frame), red, atol=1e-6)
+        if second == "Uncreate":
+            continue  # no outline
+        # The outline is drawn in the glyph's stroke colour, which the fade made red.
+        outlined = [k for k in range(5, 11) if _value(model, spans, g, P.StrokeWidth, k)[0] > 0
+                    and _value(model, spans, g, P.StrokeOpacity, k)[0] > 0]
+        assert outlined, "the outline shows on some frame of the reveal"
+        for k in outlined:
+            np.testing.assert_allclose(_value(model, spans, g, P.StrokeColor, k), red, atol=1e-6)
 
 
 @pytest.mark.parametrize("second", ["Write", "Create"])
