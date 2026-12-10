@@ -9,6 +9,7 @@
 // Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
 [ForceInline]
 uint f2h(float f) {
+    return f32tof16(clamp(f, -65504.0, 65504.0));  // K6.d HW2 (measurement only): the hardware conversion
     uint x = asuint(min(abs(f), 65504.0)) | (asuint(f) & 0x80000000u);
     uint sign = (x >> 16) & 0x8000u;
     int e = int((x >> 23) & 0xFFu) - 112;
