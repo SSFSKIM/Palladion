@@ -17,24 +17,32 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 import palladion
+from palladion.animation.reveal import drawn_members
 from palladion.animation.tests import golden
 from palladion.animation.tests import test_typeset_reveals as v5
 from palladion.core import Glyph
 from palladion.core.properties import UNSET
 from palladion.glyphs.structure import Structure
 from palladion.ir import schema_fb as fb
+from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures, fake_structure
-from palladion.text.tests.conftest import Letters
+from palladion.text.tests.conftest import Letters, letters
 from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline.animation import Change
 from palladion.timeline.tests.test_animate import Played
 
 P = fb.PropertyId
-CASES = golden.load("v6_glyph_reveal")
+ALL = golden.load("v6_glyph_reveal")
+CASES = [c for c in ALL if "classes" not in c]  # glyphs only: V5's comparison
+MIXED = [c for c in ALL if "classes" in c]  # a number, a table, a brace label: glyphs and paths in one walk
+# Our drawn member's class -> Manim's
+MANIM_CLASS = {"TexGlyph": "VMobjectFromSVGPath", "TextGlyph": "VMobjectFromSVGPath", "Line": "Line",
+               "Brace": "Brace"}
 COMPILES = pytest.mark.skipif(not hasattr(Glyph, "trim_start"),
                               reason="the Python Glyph node has no trim properties until V1's land")
 
@@ -49,6 +57,18 @@ class InklessSpaces(FakeStructures):
             items = tuple(replace(it, ink=None) if src[it.source[0]:it.source[1]] == b"\\ " else it
                           for it in st.items)
             self.structures[request.source] = Structure(items, st.syntax)
+        return super()._get(request)
+
+
+class Composed(InklessSpaces):
+    """`InklessSpaces` for an equation, `letters` for a text (a table's entries)."""
+
+    def _get(self, request):
+        if request.kind == "text":
+            key = ("text", request.source)
+            if key not in self.structures:
+                self.structures[key] = letters(request.source)
+            return self.structures[key]
         return super()._get(request)
 
 
@@ -85,6 +105,79 @@ def test_the_glyphs_trim_and_paint_equal_manims(case, monkeypatch) -> None:
     time and lag from the count of glyphs with ink, as Manim decides them."""
     monkeypatch.setattr(v5, "_provider", _provider)
     v5._compare(case)
+
+
+def _order(ours: list, case: dict) -> None:
+    """Our walk is Manim's family order: member for member the same class, and of two
+    members of one class the same one stands left of (below) the other wherever Manim's
+    centres are apart (in y, by a row: glyphs of one line sit as their typesetter places
+    them, Manim's decimal point low); a path runs the same way (wider than high, or not)."""
+    assert [MANIM_CLASS[type(m).__name__] for m in ours] == case["classes"], [type(m).__name__ for m in ours]
+    centres = [m.get_center() for m in ours]
+    theirs = list(zip(case["centre_x"], case["centre_y"], strict=True))
+    for i in range(len(ours)):
+        for j in range(i + 1, len(ours)):
+            if case["classes"][i] != case["classes"][j]:
+                continue
+            for axis, apart in ((0, 0.1), (1, 0.5)):
+                d = theirs[j][axis] - theirs[i][axis]
+                if abs(d) > apart:
+                    assert np.sign(float(centres[j][axis] - centres[i][axis])) == np.sign(d), (i, j, axis)
+    for m, (w, h) in zip(ours, case["extent"], strict=True):
+        if not hasattr(m, "item"):  # a path
+            assert (float(m.width) > float(m.height)) == (w > h), m
+
+
+def _compare_mixed(case) -> None:
+    """V5's comparison (`test_typeset_reveals._compare`), member for member in the walk's
+    order once `_order` holds, for members that are glyphs or paths."""
+    with using_measure_provider(Composed()):
+        objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
+        anim, subject = objs["w"], objs[case["subject"]]
+        anim.key = "w"
+        scene = Scene(fps=case["fps"])
+        scene.add(subject)
+        scene.timeline = Sequential(anim)
+        pl = Played(scene, "w")
+        assert pl.spans[pl.model.labels.index("w")] == (0, case["frames"])
+        assert (anim.run_time, anim.rate_func.__name__) == (case["run_time"], case["rate_func"])
+        assert anim.lag_ratio == pytest.approx(case["lag_ratio"], abs=1e-15)
+        ours = drawn_members(subject)
+        assert len(ours) == case["members"], f"{len(ours)} drawn members, Manim's {case['members']}"
+        _order(ours, case)
+        index = [next(i for i, n in enumerate(pl.order) if n is m.node) for m in ours]
+
+        def prop(i, pid, k):
+            return pl.model.value(index[i], pid, k, pl.spans, unset=UNSET[pid])
+
+        bounds, style = golden.decode(case["bounds"]), golden.decode(case["style"])
+        for k in range(case["frames"]):
+            for i in range(len(ours)):
+                m, at = style[k, i], f"{case['name']}: member {i}, frame {k}"
+                got = (prop(i, P.TrimStart, k)[0], prop(i, P.TrimEnd, k)[0])
+                np.testing.assert_allclose(got, bounds[k, i], rtol=0, atol=golden.TOL, err_msg=f"{at}: range")
+                np.testing.assert_allclose(prop(i, P.FillOpacity, k)[0], m[3], rtol=0, atol=golden.TOL,
+                                           err_msg=f"{at}: fill opacity")
+                np.testing.assert_allclose(prop(i, P.StrokeOpacity, k)[0], m[7], rtol=0, atol=golden.TOL,
+                                           err_msg=f"{at}: stroke opacity")
+                if m[7] > 0:
+                    np.testing.assert_allclose(prop(i, P.StrokeWidth, k)[0] / STROKE_WIDTH_UNIT, m[8], rtol=0,
+                                               atol=golden.TOL, err_msg=f"{at}: stroke width")
+                if m[3] > 0:
+                    np.testing.assert_allclose(prop(i, P.FillColor, k)[:3], m[:3], rtol=0, atol=golden.TOL,
+                                               err_msg=f"{at}: fill colour")
+                if m[7] > 0 and m[8] > 0:
+                    np.testing.assert_allclose(prop(i, P.StrokeColor, k)[:3], m[4:7], rtol=0, atol=golden.TOL,
+                                               err_msg=f"{at}: stroke colour")
+
+
+@COMPILES
+@pytest.mark.parametrize("case", MIXED, ids=[c["name"] for c in MIXED])
+def test_a_typeset_inside_a_shape_reveals_in_one_walk_with_its_paths(case) -> None:
+    """A DecimalNumber, a Table and a BraceLabel build under Write and Create, and every
+    drawn member, glyph or path, has Manim's trim range and paint at every frame, under
+    the lag, in Manim's family order."""
+    _compare_mixed(case)
 
 
 def _played(subject, anim, provider_glyphs):
