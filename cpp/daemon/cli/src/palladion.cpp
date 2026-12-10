@@ -17,6 +17,9 @@
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
+// Each entry of frames.json names its frame, file, frame_key, render_key and BLAKE3 (with "same_as" for a
+// frame that is another's file), and, when no frame can come from the cache (--no-cache, or --entity),
+// "tier1": whether the frame ran the 3D pass, as in frame's JSON.
 // encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
 // readback sink, lossless) and FILE.json listing each frame's render key.
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
