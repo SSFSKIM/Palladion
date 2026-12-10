@@ -28,7 +28,7 @@ from palladion.mobject import at_start
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _paint_color
 from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
-from palladion.timeline.animation import Change, _handles_only
+from palladion.timeline.animation import Animation, Change, _handles_only
 
 from ._base import ManimAnimation
 from ._direct import placed
@@ -53,9 +53,77 @@ class _Prepared(ManimAnimation):
                 for f, made in self._ready() for c in made]
 
 
+def _paint_only(anim) -> bool:
+    """Whether `anim` is one of the animations known to write paint and opacity only, by
+    a closed list (its class exactly, and its arguments): `FadeToColor`, and `FadeIn` or
+    `FadeOut` with no shift, target position or scale."""
+    from .fading import FadeIn, FadeOut, _is_one
+    from .transform import FadeToColor
+
+    if type(anim) is FadeToColor:
+        return True
+    return (type(anim) in (FadeIn, FadeOut) and anim.shift_vector is None and anim.target_position is None
+            and _is_one(anim.scale_factor))
+
+
+def _member_at(i: int, n: int):
+    """`(animation, p, member i's progress)`: what a change that needs the play's end too reads."""
+    return lambda anim, p: (anim, p, anim.alpha(p, i, n))
+
+
 def _member(i: int, n: int):
     """Member `i` of `n`'s own progress (`alpha`, rate function, lag and reversal applied)."""
     return lambda anim, p: anim.alpha(p, i, n)
+
+
+def _partial(curve: np.ndarray, a: float, b: float) -> np.ndarray:
+    """Manim's `partial_bezier_points` of a cubic: its part from `a` to `b`."""
+    if a == 1:
+        return np.repeat(curve[-1:], 4, axis=0)
+    if b == 0:
+        return np.repeat(curve[:1], 4, axis=0)
+    ma, mb = 1 - a, 1 - b
+    a2, b2, ma2, mb2 = a * a, b * b, ma * ma, mb * mb
+    a3, b3, ma3, mb3 = a2 * a, b2 * b, ma2 * ma, mb2 * mb
+    return np.array([
+        [ma3, 3 * ma2 * a, 3 * ma * a2, a3],
+        [ma2 * mb, 2 * ma * a * mb + ma2 * b, a2 * mb + 2 * ma * a * b, a2 * b],
+        [ma * mb2, a * mb2 + 2 * ma * mb * b, 2 * a * mb * b + ma * b2, a * b2],
+        [mb3, 3 * mb2 * b, 3 * mb * b2, b3],
+    ]) @ curve
+
+
+def _drawn_whole_at(m, b: float) -> bool:
+    """Whether the range `[0, 1]` draws what Manim draws for `m` revealed to `b`: Manim's
+    camera closes the partial path `[0, b]` (`Camera.set_cairo_context_path`: a subpath
+    whose last point is within `consider_points_equals_2d` of its first is closed, a
+    segment from its end back to its start, drawn with a join where an open one has two
+    caps), and the rest of the path, `[b, 1]`, lies within that tolerance of the start
+    (each control point of Manim's `pointwise_become_partial(b, 1)`, whose hull bounds
+    the curve), so the two differ by no more than Manim's own closing segment does. The
+    partial paths by Manim's arithmetic (`integer_interpolate`, `partial_bezier_points`).
+    False where that cannot be said: `b` is not in [0, 1), or `m`'s points are not
+    numbers or form several subpaths."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    if not hasattr(m, "consider_points_equals_2d") or not 0.0 <= b < 1.0:  # a glyph: its outline is the build's
+        return False
+    try:
+        pts = np.asarray(m.points, dtype=float).reshape(-1, 3)
+    except (TypeError, ValueError, AttributeError, NotImplementedError, DiagnosticError):  # not numbers here
+        return False
+    n = len(pts) // 4
+    if n == 0 or not np.isfinite(pts).all():
+        return False
+    curves = pts[:4 * n].reshape(n, 4, 3)
+    if any(not m.consider_points_equals_2d(curves[k - 1][-1], curves[k][0]) for k in range(1, n)):
+        return False  # several subpaths: the first one's start is not the partial end's partner
+    i, r = (0, 0.0) if b <= 0 else (int(n * b), (n * b) % 1)
+    end = _partial(curves[i], 0.0, r)[-1]
+    if not m.consider_points_equals_2d(curves[0][0], end):
+        return False
+    rest = [_partial(curves[i], r, 1.0), *curves[i + 1:]]
+    return all(m.consider_points_equals_2d(curves[0][0], q) for c in rest for q in c)
 
 
 def _revealed(m, start, end, what: str) -> list:
@@ -97,10 +165,82 @@ class ShowPartial(_Prepared):
         members = drawn_members(self.mobjects[0])
         n = len(members)
         lo, hi = self._bounds(0.0)
-        start = None if lo is None else (lambda a: self._bounds(a)[0])
-        end = None if hi is None else (lambda a: self._bounds(a)[1])
+        start = None if lo is None else (lambda pa: self._bounds(pa[2])[0])
         what = type(self).__name__
-        return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+        return [(_member_at(i, n), _revealed(m, start, None if hi is None else self._end(m, i, n, lo is None), what))
+                for i, m in enumerate(members)]
+
+    def _end(self, m, i: int, n: int, from_0: bool):
+        """Member `i`'s end at `(anim, p, a)`: `_bounds(a)`'s, except the value it holds at
+        the play's end (`p` 1, and the hold after it), written 1 where it is short of 1 and
+        Manim draws all of the path there (`_drawn_whole_at`): a lagged member's
+        progress can end a roundoff short (`1.4 - 0.4`), which Manim draws joined and a
+        trim would leave open, two caps at the seam. Only for a range from 0, and a path
+        nothing else scales, reshapes or moves before or during the play (`_plan`):
+        anything else is written as computed."""
+        held = self._held_end(i, n)
+        closes = from_0 and held is not None and _drawn_whole_at(m, held)
+
+        def end(pa):
+            anim, p, a = pa
+            e = self._bounds(a)[1]
+            if not (closes and self.__dict__.get("_still", {}).get(id(m.node)) and self._held_end(i, n, anim) == held):
+                return e
+            if isinstance(p, X.Expr) or isinstance(e, X.Expr):
+                return X.where(p >= 1.0, 1.0, e)
+            return 1.0 if p >= 1.0 else e
+        return end
+
+    def _held_end(self, i: int, n: int, anim=None) -> float | None:
+        """Member `i`'s end at the play's end under `anim`'s rate and lag (this one's), as
+        a number; None where it is not one."""
+        from palladion.ir.diagnostics import DiagnosticError
+
+        try:
+            return float(self._bounds((anim or self).alpha(1.0, i, n))[1])
+        except (TypeError, ValueError, DiagnosticError):
+            return None
+
+    def _plan(self, compiler) -> None:
+        """Which members' paths nothing else may scale, reshape or move before or during
+        the play, decided from the tree before any clip is written, conservatively: no
+        transform or geometry of the member's node or of a node that draws it follows an
+        expression, and no other animation that the tree does not prove to start after
+        this one carries one of those nodes, unless it changes paint and opacity only
+        (`_paint_only`). Those, and only those, may have the end they hold written whole
+        (`_end`)."""
+        from palladion.timeline.compile import _follows
+
+        mine = set()
+        x = self
+        while x is not None:
+            mine.add(id(x))
+            x = compiler.places[id(x)].parent
+        others = [o for o in compiler.items if isinstance(o, Animation) and id(o) not in mine and o is not self
+                  and not _paint_only(o) and not compiler.before(self, o)]
+        carried = {}
+        still = {}
+        for _, made in self._ready():
+            for c in made:
+                node = c.node
+                if id(node) in still:
+                    continue
+                chain, k = [], node
+                while k is not None:
+                    chain.append(k)
+                    k = k.parent
+                ids = {id(k) for k in chain}
+                followed = any(_follows(k, prop) for k in chain
+                               for prop in ("translation", "rotation", "angle", "scale", "geometry"))
+                moved = False
+                for o in others:
+                    if id(o) not in carried:
+                        carried[id(o)] = {id(y) for y in o.subjects()}
+                    if carried[id(o)] & ids:
+                        moved = True
+                        break
+                still[id(node)] = not followed and not moved
+        self._still = still
 
     def _check(self, compiler) -> None:
         super()._check(compiler)
