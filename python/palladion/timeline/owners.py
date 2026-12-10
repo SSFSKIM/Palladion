@@ -35,8 +35,8 @@ authored family at any depth, an owner whose members Manim had changed by its st
 refused, and so is one whose clean-up takes off such an owner (its subjects, not what it
 only reads). A plain fade that also names what Manim's owner holds that was not authored
 there (`FadeOut(g, t)`) takes off what Manim's does and is not refused (`_covered`),
-unless an item that introduces one of the owner's replaced members may come after the
-replacement. An owner Manim did not write into is never refused, nor one whose members a
+unless an item that names one of the owner's replaced members (and so may bring it back
+on) may fall between the replacement and the fade's clean-up. An owner Manim did not write into is never refused, nor one whose members a
 later replacement put back as authored. Where the model stops early (Manim raises, or a
 play reaches what the model does not port) the items after it are not judged.
 `OrderRefused` from the model is the compile's refusal, unchanged. An author's live read
@@ -386,23 +386,51 @@ def _covered(compiler, item, operands, owner, held: Held) -> bool:
 
 
 def _reintroduced(compiler, item, held: Held) -> bool:
-    """Whether an item other than `item` that introduces may bring a source `held`'s edges
-    replaced back on after its replacement took it off (any but one the tree orders before
-    that replacement): then a fade of the owner and its targets takes that source off,
-    where Manim's fade of the owner leaves it."""
+    """Whether a source `held`'s edges replaced may be back on the scene when `item` (a
+    fade of the owner and its targets) cleans up: then it takes that source off, where
+    Manim's fade of the owner leaves it. Any other item that names the source (its
+    subject or a target: a play adds its subjects that are not on the scene, and a
+    replacement's or `FadeTransform`'s clean-up puts its target on) counts, unless the tree
+    orders it wholly before that replacement or wholly after the fade's clean-up."""
     owners = compiler.owners
+    order = owners.scene_list.applied
+    ends: dict[int, int] = {}
+    for ev in order.events:
+        if ev.kind == "end":
+            ends[id(ev.play)] = ev.index
+
+    def span(x):
+        """(its first event, the end of its play), else None where the model did not reach it."""
+        mark = owners._mark(x, "start")
+        return None if mark is None else (mark[1], ends.get(id(order.events[mark[1]].play), mark[1]))
+
+    own = span(item)
+    cleanup = owners._mark(item, "cleanup")
+    fade_end = cleanup[1] if cleanup is not None else own[1] if own is not None else None
     for e in held.edges:
         for other in compiler.items:
-            if other is item or not getattr(other, "introducer", False):
+            if other is item or other is e.item:
                 continue
-            mark = owners._mark(other, "start")
-            if mark is not None and mark[1] < e.event and other is not e.item and \
-                    owners.scene_list.applied.desc[mark[1]] >> e.event & 1:
-                continue  # brought on before the replacement took it off
-            if any(r != "its argument" and _reaches(h, lambda x, s=e.source: x is s)
-                   for h, r in _named(other, type(None))):
-                return True
+            if not any(_reaches(h, lambda x, s=e.source: x is s) for h in _brings(other)):
+                continue
+            got = span(other)
+            if got is not None and order.anc[e.event] >> got[1] & 1:
+                continue  # it ends before the replacement takes the source off
+            if got is not None and fade_end is not None and order.desc[fade_end] >> got[0] & 1:
+                continue  # it starts after the fade's clean-up
+            return True
     return False
+
+
+def _brings(item) -> list:
+    """The handles `item` may put on the scene: its subjects (a play adds those not on it)
+    and a transform's target (a replacement's clean-up writes it in, `FadeTransform`'s adds
+    it), not what it only reads (a fade's `target_position`, a placement's argument)."""
+    from palladion.mobject.handle import Mobject
+
+    out = [h for h, r in _named(item, type(None)) if r == "its subject"]
+    target = getattr(item, "target_mobject", None)
+    return out + ([_real(target)] if isinstance(target, Mobject) else [])
 
 
 def _named(item, group_cls) -> list:
