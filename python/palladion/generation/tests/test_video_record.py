@@ -132,32 +132,46 @@ def test_a_duplicate_asset_id_is_refused_at_the_authors_line_and_its_remedy_buil
     assert [c.Key() for c in clips] == [b"gen/clip", b"gen/clip-2"]
 
 
-MALFORMED = [
-    ("Gen/Clip", "gen/clip"),  # upper case
-    ("gen//clip", "gen/clip-2"),  # an empty segment
-    ("gen/clip.json", "gen/clip-json"),  # a lock entry's own file name
-    ("gen/" + "c" * 200, "gen/" + "c" * 196),  # over 200 characters
-]
+def _vectors():
+    """V1's shared vectors of C6's asset id grammar (cpp/ir/tests/data/asset_ids.txt), read by the
+    materializer's own reader of them, which the engine's copy of the rule is held to as well."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[3] / "palladion_materializer" / "tests" / "test_asset_id_vectors.py"
+    spec = importlib.util.spec_from_file_location("_asset_id_vectors", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.vectors()
 
 
-@pytest.mark.parametrize("bad, good", MALFORMED)
-def test_a_malformed_asset_id_is_refused_at_the_authors_line_and_its_remedy_builds(tmp_path, bad, good) -> None:
+VECTORS = _vectors()
+ACCEPTED = [asset_id for _, accept, asset_id, _ in VECTORS if accept]
+REFUSED = [(line, asset_id, reason) for line, accept, asset_id, reason in VECTORS if not accept]
+
+
+@pytest.mark.parametrize("vector, asset_id, reason", REFUSED, ids=[f"line{v[0]}" for v in REFUSED])
+def test_a_malformed_asset_id_is_refused_at_the_authors_line_and_its_remedy_builds(tmp_path, vector, asset_id,
+                                                                                   reason) -> None:
     s = scene(tmp_path)
     line = here(2)
     with pytest.raises(DiagnosticError) as e:
-        s.video(bad, "push in", duration_s=2)
+        s.video(asset_id, "push in", duration_s=2)
     assert (e.value.code, Path(e.value.file).name, e.value.line) == ("MANIFEST_INVALID", "test_video_record.py",
-                                                                    line)
+                                                                    line), f"asset_ids.txt line {vector}: {reason}"
     assert "an asset id is one or more '/'-separated segments" in str(e.value) and s.requests == []
-    s.timeline = s.video(good, "push in", duration_s=2)  # the remedy
+    good = ACCEPTED[vector % len(ACCEPTED)]  # the remedy: an id the grammar names
+    s.timeline = s.video(good, "push in", duration_s=2)
     _, _, [clip] = package(s)
     assert clip.Key() == good.encode()
 
 
-def test_pld_ir_builds_the_remedied_ids(pld_ir, tmp_path) -> None:
-    """The engine's own grammar and uniqueness check accept what the remedies above write."""
+def test_pld_ir_builds_every_accepted_id(pld_ir, tmp_path) -> None:
+    """The engine's grammar and uniqueness check accept every id the vectors accept, as the
+    declaration did: what the author's line lets through, the build takes."""
     s = scene(tmp_path)
-    s.timeline = Sequential(*(s.video(good, "push in", duration_s=2) for _, good in MALFORMED))
+    s.timeline = Sequential(*(s.video(a, "push in", duration_s=2) for a in ACCEPTED))
+    _, _, clips = package(s)
+    assert [c.Key() for c in clips] == [a.encode() for a in ACCEPTED]
     p = pld_ir.build(s)
     assert p.returncode == 0, p.stderr
 
