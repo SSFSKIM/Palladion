@@ -227,7 +227,23 @@ Each change is marked `Palladion:` in the source.
   longest collected line, each item's flex basis floored by its minimum width, plus margins and
   floored by padding and border, where Chromium takes its largest min-content contribution.
   That arm is not the unclamped min-content floor above, which bounds the max-content and
-  fit-content widths only. Columns are unchanged. Rows,
+  fit-content widths only. Columns are unchanged.
+
+  Known differences from Chromium that this change introduced. Each is in a shape only the C
+  interface can state: the daemon's layout stage writes no `aspect-ratio`, `min-*`/`max-*`,
+  inset or keyword width. Each is logged on the repository's tech-debt issue:
+  - An item whose width comes through its aspect ratio from a height that `max-height` clamps
+    contributes the width of the unclamped height (`height: 2em; max-height: 1em;
+    aspect-ratio: 2; flex-basis: content` makes a max-content row 4 wide, not 2).
+  - Substituting the hypothetical main size applies the cross-axis limits transferred through
+    the ratio as width limits (`width: 4em; max-height: .5em; aspect-ratio: 2; flex-basis:
+    1.5em; min-width: 0` gives a max-content row 1, not 1.5).
+  - The stretched aspect-ratio contribution ignores a row height that insets resolve (an
+    absolute row with `top` and `bottom`), and transfers a stretched height not yet floored by
+    the item's padding and border.
+  - A column item whose cross size its aspect ratio filled in from its main size is taken as
+    having a definite cross size for its automatic minimum (`width: min-content; height: 1em;
+    aspect-ratio: .5; flex-basis: .5em` in a 0.25-em column ends 1 high, not 0.5). Rows,
   each `display: flex; width: max-content`, as
   Chromium lays them out, against this taffy before the change: A, one item with
   `flex-basis: 1em; width: 1.5em` is 1 wide, not 1.5; B, one empty item with `flex-basis:
