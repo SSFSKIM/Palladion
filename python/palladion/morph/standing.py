@@ -389,10 +389,18 @@ def _reader_of(item, t) -> bool:
 
 
 def _unordered(it, t) -> None:
+    """Refuses `it` and `t`, a `Transform`, which both name its source and which the tree
+    does not order, naming the Sequential that builds for each order."""
+    what, name = type(t).__name__, type(it).__name__
+    if isinstance(it, type(t)) and it.mobject is t.mobject:  # two links: either order is a chain
+        form = (f"in the order meant (either builds): Sequential({what}(a, b), {name}(a, c))")
+    else:
+        form = (f"Sequential({name}(a), {what}(a, b)) for {name} first, or Sequential(ReplacementTransform(a, b), "
+                f"{name}(b)) for it after the morph")
     raise NotImplementedError(
-        f"{type(it).__name__}{_at(it)} and {type(t).__name__}{_at(t)} both name {t.mobject!r}, and the timeline "
-        f"does not order them: a {type(t).__name__}'s source stands for its results only for what the tree orders "
-        "after it. Write the two in a Sequential, one after the other, as Manim plays them")
+        f"{name}{_at(it)} and {what}{_at(t)} both name {t.mobject!r}, and the timeline does not order them: a "
+        f"{what}'s source stands for its results only for what the tree orders after it. Write the two in a "
+        f"Sequential{',' if form.startswith('in') else ':'} {form}")
 
 
 def _at(item) -> str:

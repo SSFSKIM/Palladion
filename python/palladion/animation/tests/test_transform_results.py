@@ -149,15 +149,27 @@ def test_a_transform_of_a_member_of_the_source_after_it_is_refused_and_its_remed
     built(ReplacementTransform(g, b), Transform(b[0], Circle(0.2)), adds=[g])
 
 
-def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_and_one_before_it_builds(built) -> None:
-    from palladion import Circle, Indicate, Square
+UNORDERED = (r"Indicate at .* and Transform at .* both name .* does not order them.*Write the two in a "
+             r"Sequential: Sequential\(Indicate\(a\), Transform\(a, b\)\) for Indicate first, or "
+             r"Sequential\(ReplacementTransform\(a, b\), Indicate\(b\)\) for it after the morph")
+
+
+def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_and_either_order_as_named_builds(
+        built) -> None:
+    """The refusal names the Sequential that builds for each order; applied to each scene
+    in the order it was written, it builds."""
+    from palladion import Circle, Indicate, ReplacementTransform, Square
     from palladion.morph import Transform
     from palladion.timeline import Parallel
 
     a = Square()
-    with pytest.raises(NotImplementedError, match=r"Indicate at .* and Transform at .* both name .* does not "
-                                                  r"order them.*Write the two in a Sequential"):
+    with pytest.raises(NotImplementedError, match=UNORDERED):  # Indicate written second: meant after the morph
         _scene(Parallel(Transform(a, Circle()), Indicate(a)), adds=[a]).to_wire()
+    a, b = Square(), Circle()
+    built(ReplacementTransform(a, b), Indicate(b), adds=[a])
+    a = Square()
+    with pytest.raises(NotImplementedError, match=UNORDERED):  # written first: meant before it
+        _scene(Parallel(Indicate(a), Transform(a, Circle())), adds=[a]).to_wire()
     a = Square()
     built(Indicate(a), Transform(a, Circle()), adds=[a])
 
@@ -242,7 +254,9 @@ def test_two_transforms_of_one_source_the_timeline_does_not_order_are_refused_an
 
     a = Square()
     with pytest.raises(NotImplementedError, match=r"Transform at .* and Transform at .* both name .* does not "
-                                                  r"order them.*Write the two in a Sequential"):
+                                                  r"order them.*Write the two in a Sequential, in the order meant "
+                                                  r"\(either builds\): Sequential\(Transform\(a, b\), "
+                                                  r"Transform\(a, c\)\)"):
         _scene(Parallel(Transform(a, Circle()), Transform(a, Triangle())), adds=[a]).to_wire()
     a = Square()
     built(Transform(a, Circle()), Transform(a, Triangle()), adds=[a])
