@@ -1592,17 +1592,18 @@ TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
 // sampled curve cannot stand for it.
 TEST(Morph, AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy) {
   enum class Source { Constant, Varying, Sampled };
-  auto fill = [](Package& s, Source source, bool slider, std::uint32_t* m, std::uint32_t* view_out) {
+  auto fill = [](Package& s, Source source, bool slider, std::uint32_t* m, std::uint32_t* view_out, bool pan = false) {
     const auto iv = s.frames(10);
     s.t().root = s.seq({iv, s.frames(2)});
     const std::uint32_t view = s.group();
     *view_out = view;
     s.pkg->composition->view_group = view;
     s.base(view, P::Angle, constant({0.4}));
-    if (slider)
+    if (slider && !pan)
       s.base(view, P::Scale, expr({(s.slider("zoom") + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
     else
       s.base(view, P::Scale, constant({1.5, 1, 1}));
+    if (pan) s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
     const std::uint32_t inner = s.group(view);
     s.base(inner, P::Scale, constant({2, 2, 1}));
     std::uint32_t a = 0;
@@ -1650,6 +1651,19 @@ TEST(Morph, AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy) {
     }
     ASSERT_FALSE(bytes[0].empty());
     EXPECT_EQ(bytes[0], bytes[1]);
+  }
+  {
+    // A camera that only pans on the input leaves the curve's stretch unchanged: still refused
+    // (closed, as on trunk), with the general message, which claims no scale.
+    SCOPED_TRACE("a constant curve under a camera that pans on the input");
+    Package s;
+    std::uint32_t m = 0, view = 0;
+    fill(s, Source::Constant, true, &m, &view, true);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
+    EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
   }
   {
     SCOPED_TRACE("a curve that varies in time");

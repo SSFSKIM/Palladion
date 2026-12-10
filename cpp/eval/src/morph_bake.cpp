@@ -346,16 +346,19 @@ std::optional<RuntimeParts> parts_with_runtime_input(const S::ScenePackage& pkg,
   return out;
 }
 
-/// The name of the first runtime input an expression of node `x`'s transform names itself
-/// (not through a read), if it has one.
-std::optional<std::string> transform_input(const S::ScenePackage& pkg, const S::Composition& comp, const Graph& g,
-                                           std::uint32_t x) {
+/// The name of the first runtime input that an expression of node `x`'s linear part (Scale,
+/// Angle, Rotation: what changes a stretch, not Translation) names itself, not through a read.
+std::optional<std::string> linear_input(const S::ScenePackage& pkg, const S::Composition& comp, const Graph& g,
+                                        std::uint32_t x) {
+  auto linear = [](S::PropertyId p) {
+    return p == S::PropertyId::Scale || p == S::PropertyId::Angle || p == S::PropertyId::Rotation;
+  };
   std::optional<std::string> out;
-  each_part_root(comp, [&](std::uint32_t node, std::uint8_t part, std::uint32_t root) {
-    if (out || node != x || part != kPartTransform || root >= g.nodes.size()) return;
+  auto search = [&](std::uint32_t root) {
+    if (out || root >= g.nodes.size()) return;
     std::vector<std::uint32_t> stack{root};
     std::vector<char> seen(g.nodes.size(), 0);
-    while (!stack.empty() && !out) {
+    while (!stack.empty()) {
       const std::uint32_t e = stack.back();
       stack.pop_back();
       if (seen[e]) continue;
@@ -368,7 +371,16 @@ std::optional<std::string> transform_input(const S::ScenePackage& pkg, const S::
       }
       for (std::uint32_t o : g.nodes[e].operands()) stack.push_back(o);
     }
-  });
+  };
+  if (const auto* props = comp.nodes()->Get(x)->properties())
+    for (const S::Property* p : *props)
+      if (linear(p->id()) && p->value_type() == S::Value::ExprRef)
+        if (const auto* outputs = static_cast<const S::ExprRef*>(p->value())->outputs())
+          for (std::uint32_t o : *outputs) search(o);
+  if (const auto* tracks = comp.tracks())
+    for (const S::Track* tr : *tracks)
+      if (tr->node() == x && linear(tr->property()) && tr->clips())
+        for (const S::Clip* clip : *tr->clips()) each_clip_root(*clip, search);
   return out;
 }
 
@@ -688,7 +700,7 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
           };
           const std::optional<std::string> input =
               c && c->z() == kNone && fixed(c->x()) && fixed(c->y())
-                  ? transform_input(pkg, comp, runtime->graph, std::uint32_t(x))
+                  ? linear_input(pkg, comp, runtime->graph, std::uint32_t(x))
                   : std::nullopt;
           if (input) {
             ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
