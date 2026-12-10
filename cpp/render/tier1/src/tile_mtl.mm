@@ -64,7 +64,10 @@ const char* kMsl = R"msl(
 #define TILE_STRIPES 64u
 #define TILE_NODE_WORDS 5u
 #define TILE_MAX_WALK 4096u
-#define TILE_LOCAL 8
+// A list of up to TILE_LOCAL fragments sorts in a thread-local array; a longer one by repeated
+// selection, which walks the list again per layer. 16, S3's `tiler`: K6.d measured it free at 4 and 8
+// layers and 35% faster at 12 than 8 (pixels identical), where 8 had been carried over from the resolve.
+#define TILE_LOCAL 16
 #define TILE_NO_DRAW 0xFFFFFFFFu
 
 // vsMesh's outputs, matched by their user() names.
@@ -189,8 +192,8 @@ struct TileCardVaryings {
 }
 
 // One sample's list, sorted front to back by tileInFront, coinciding fragments of one key once,
-// composited under one another (tier1_resolve.slang's compositeList: up to TILE_LOCAL in registers,
-// longer lists by repeated selection). Returns the layers composited.
+// composited under one another (tier1_resolve.slang's compositeList's order: up to TILE_LOCAL in a
+// local array, longer lists by repeated selection). Returns the layers composited.
 static uint tileComposite(uint4 slot, uint n, uint head, const device uint* nodes, thread float4& ow, thread float4& st, thread uint& front,
                           KernelContext_0 thread* kc) {
     if (n == 0u) return 0u;
