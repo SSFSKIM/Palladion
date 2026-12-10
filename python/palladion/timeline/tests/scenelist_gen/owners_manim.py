@@ -477,6 +477,31 @@ def review3(s):
         out[f"a1_{order}"] = {"F": _names_of(F.submobjects, names), "mobjects": _names_of(sc.mobjects, names),
                               "foreground": _names_of(sc.foreground_mobjects, names)}
 
+    def raises(play) -> bool:
+        try:
+            play()
+        except ValueError:
+            return True
+        return False
+
+    for order in ("xy", "yx"):  # a raise in some orders: a fade of the source cleaned up before or after its
+        sc = _fresh()           # replacement's, both begun (one play: its clean-ups run in the order given)
+        p, r, t, z = M.Square(), M.Circle(), M.Triangle(), M.Dot()
+        g = M.VGroup(p, r)
+        sc.add(g, z)
+        anims = {"x": M.FadeOut(p), "y": M.ReplacementTransform(p, t)}
+        out[f"raise_some_{order}"] = raises(lambda: sc.play(*(anims[k] for k in order)))
+
+    for order in ("xy", "yx"):  # a raise in every order: a replacement by the group that holds the source
+        sc = _fresh()
+        p, d, r, t = M.Square(), M.Dot(), M.Circle(), M.Triangle()
+        g, h = M.VGroup(p), M.VGroup(d, r)
+        sc.add(g, h)
+        got = False
+        for k in order:
+            got = got or raises(lambda k=k: sc.play(M.ReplacementTransform(p, g) if k == "x" else M.FadeOut(d)))
+        out[f"raise_every_{order}"] = got
+
     sc = _fresh()  # the residual: a replace before the timeline where the SDK's search differs
     x, y, p = M.Square(), M.Circle(), M.Square()
     h, eq = M.VGroup(x, y), M.MathTex("a", "+", "b")

@@ -35,6 +35,7 @@ from palladion.animation import Add
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline import owners as O
+from palladion.timeline import scenelist as SL
 from palladion.timeline.compile import Compiler
 from palladion.timeline.tests.test_scenelist import CASES as RECORD_CASES, GENERATED
 
@@ -799,6 +800,35 @@ def test_p1_1_the_stop_remedy_as_worded_builds(pld_ir):
         make(False).to_wire()
     assert e.value.rewritten == "FadeTransform(a, b)"
     _package(pld_ir, make(True))
+
+
+def test_a_raise_in_some_orders_is_judged_by_the_part_rule():
+    """Manim raises where the fade of `p` is cleaned up before its replacement's, and not
+    the other way round (`raise_some_*`): which comes first is the solve's, so the pair is
+    refused (A.2), not passed with what follows unjudged."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    assert R3["raise_some_xy"] != R3["raise_some_yx"]
+    p, r, t, z = Square(), Circle(), Triangle(), Dot()
+    g = VGroup(p, r)
+    s = scene(g, z, timeline=Sequential(
+        Parallel(Sequential(Hold(), FadeOut(p)), Sequential(Hold(), ReplacementTransform(p, t))), FadeOut(g)))
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
+def test_a_raise_in_every_order_passes_with_what_follows_unjudged():
+    """Manim raises at the replacement of `p` by the group that holds it whichever order
+    the solve gives the fade beside it (`raise_every_*`): no picture of Manim's exists past
+    it to differ from, so the scene builds, and the fade of `h` after a replacement into it
+    is not judged."""
+    assert R3["raise_every_xy"] and R3["raise_every_yx"]
+    p, d, r, t = Square(), Dot(), Circle(), Triangle()
+    g, h = VGroup(p), VGroup(d, r)
+    s = scene(g, h, timeline=Sequential(Parallel(ReplacementTransform(p, g), Sequential(Hold(), FadeOut(d))),
+                                        ReplacementTransform(r, t), FadeOut(h)))
+    assert isinstance(Compiler(s).owners.stopped, SL.ManimRaises)
+    s.to_wire()
 
 
 def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
