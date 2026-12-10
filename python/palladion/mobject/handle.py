@@ -610,23 +610,28 @@ def take(handles, item) -> None:
         seen.add(id(h))
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
-        if h.node is not None and _taken_node(h.node) is None:
-            _TAKEN_NODES[h.node] = weakref.ref(h)
+        if h.node is not None:
+            refs = _TAKEN_NODES.setdefault(h.node, [])
+            if not any(r() is h for r in refs):
+                refs.append(weakref.ref(h))
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
 
 
-# node -> the first taken handle on it: weak both ways, so the mark lives as long as that
-# handle (its item holds it) and never keeps a node alive, as `_READ_ONLY_NODES`.
+# node -> every taken handle on it, in the order they were taken: weak both ways, so the
+# mark lives while any of them does (its item holds it) and never keeps a node or a dead
+# scene alive, as `_READ_ONLY_NODES`.
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 def _taken_node(node):
-    """The taken handle whose family holds `node` (`take`), else None."""
-    ref = _TAKEN_NODES.get(node)
-    h = ref() if ref is not None else None
-    return h if h is not None and h.__dict__.get("_taken_by") is not None else None
+    """The first live taken handle whose family holds `node` (`take`), else None."""
+    refs = _TAKEN_NODES.get(node)
+    if not refs:
+        return None
+    refs[:] = [r for r in refs if r() is not None]
+    return next((h for h in (r() for r in refs) if h is not None and h.__dict__.get("_taken_by") is not None), None)
 
 
 def is_taken(handle) -> bool:
@@ -691,23 +696,15 @@ def read_only_by(handle):
 
 
 def read_only_node(node):
-    """The read-only handle whose family holds `node` (`read_only`), else None."""
-    ref = _READ_ONLY_NODES.get(node)
-    h = ref() if ref is not None else None
-    return h if h is not None and "_read_only" in h.__dict__ else None
-
-
-def _read_only_held(node):
-    """The read-only handle whose family holds `node` or one of its ancestors, else None:
-    what a read-only handle's node holds is drawn by it, however the nodes came there (a
-    morph's pair nodes, which its transform puts under the morph's group node at the
-    hand-over, after `read_only` marked the group), so an author's edit of one through a
-    handle is refused. Only the author's edits ask this: the compile's clips ask
-    `read_only_node`, since an item may write nodes another item holds under its own (a
-    matching transform's parts under its pairing's morph)."""
+    """The read-only handle whose family holds `node` or one of its ancestors
+    (`read_only`), else None: what a read-only handle's node holds is drawn by it, however
+    the nodes came there (a morph's pair nodes, which its transform puts under the morph's
+    group node at the hand-over, after `read_only` marked the group), so a write reaching
+    one by any handle or any item but the owner is refused."""
     while node is not None:
-        h = read_only_node(node)
-        if h is not None:
+        ref = _READ_ONLY_NODES.get(node)
+        h = ref() if ref is not None else None
+        if h is not None and "_read_only" in h.__dict__:
             return h
         node = node.parent
     return None
@@ -734,35 +731,64 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     timeline has taken: the edit would change the object from the first frame. A change
     of its members (`membership`, or a method of `FAMILY_METHODS`), however the author
     wrote it (`submobjects.append`, ...), names the membership remedy: `.animate` does
-    not change members."""
+    not change members.
+
+    The marks are read on the handle and on its node (`_marked`): a second handle made on
+    a marked node (`Mobject(node)`) writes the node's state, and is refused as the marked
+    one is. Its members are its own, not the node's (unless it is an owner, whose node's
+    children are its members' nodes), so a change of them alone passes."""
     if _QUIET[0]:
         return
-    marked = _marked(handle, "_read_only", _read_only_held)
-    if marked is not None:
-        refuse_read_only(marked, f"{_authored_method()}(...)")
-    marked = _marked(handle, "_taken_by", _taken_node)
-    if marked is None:
+    ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
+    if ro is None and taken is None:
         return
-    item = marked.__dict__["_taken_by"]
+    from .animate import FAMILY_METHODS
+
+    method = _authored_method()
+    members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
+    if members and not handle._owns_members():  # its own members: only its own marks refuse
+        ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
+        if ro is None and taken is None:
+            return
+    prop = isinstance(getattr(type(handle), method, None), property)
+    what = f"`.{method} = ...`" if prop else f"{method}(...)"
+    if ro is not None:
+        refuse_read_only(ro, what)
+    item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
 
-    from .animate import FAMILY_METHODS
-
     file, line = call_site()
-    method = _authored_method()
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
-    if membership or method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+    if members:
         how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
                "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+    elif method in _NOT_RECORDED:
+        how = _NOT_RECORDED[method]
+    elif prop and method not in _RECORDED_AS:
+        how = f"set `mob.{method}` before the timeline names it"
     else:
-        how = (f"to change it at that point of the timeline, write `mob.animate.{method}(...)` there, or "
-               f"`mob.animate(run_time=0).{method}(...)` to change it at once; to change it from the start, edit "
+        form = _RECORDED_AS.get(method, method)
+        how = (f"to change it at that point of the timeline, write `mob.animate.{form}(...)` there, or "
+               f"`mob.animate(run_time=0).{form}(...)` to change it at once; to change it from the start, edit "
                "it before the timeline names it")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{method}(...) edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
+        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
         f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+
+
+# Base edits `.animate` does not record (its view refuses them): the remedy each names.
+_NOT_RECORDED = {
+    "visible": ("to hide or show it at a point of the timeline, write `FadeOut(mob)` or `FadeIn(mob)` there; to "
+                "change it from the start, set `mob.visible` before the timeline names it"),
+    "z_index": "z_index is not interpolated: set it before the timeline names it",
+    "set_z_index": "z_index is not interpolated: set it before the timeline names it",
+}
+# Manim's attribute forms (a property assignment): the method `.animate` records for it.
+_RECORDED_AS = {"color": "set_color", "fill_color": "set_fill", "stroke_color": "set_stroke",
+                "fill_opacity": "set_fill", "stroke_opacity": "set_stroke", "stroke_width": "set_stroke",
+                "width": "set_width", "height": "set_height", "depth": "set_depth"}
 
 
 def _marked(handle, mark: str, by_node):

@@ -290,9 +290,9 @@ class AnimationBuilder(Animation):
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}", name=name, obj=self)
         real = self.mobjects[0]
         if callable(getattr(type(real), name, None)):  # a method, not a probe
-            from .handle import _marked, _read_only_held, refuse_read_only
+            from .handle import _marked, read_only_node, refuse_read_only
 
-            marked = _marked(real, "_read_only", _read_only_held)  # its own mark, or its node's
+            marked = _marked(real, "_read_only", read_only_node)  # its own mark, or its node's
             if marked is not None:
                 refuse_read_only(marked, f"`.animate.{name}`")
         layout = getattr(real, "_layout_method", None)

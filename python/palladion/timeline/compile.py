@@ -1174,7 +1174,12 @@ class Compiler(PresenceMixin):
     def _owned_by(self, w: Item, owner) -> bool:
         """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the
         stand-in a wrapper plays, followed back through `_copy_of`), the stand-in played in
-        the owner's place, or an item one of those holds."""
+        the owner's place, or an item one of those holds. An owner whose clips another item
+        writes as its own (a matching transform's morph, `Morphing._plan_as`'s `_held_at`)
+        writes as that item too."""
+        plays = owner.__dict__.get("_held_at")
+        if plays is not None and plays is not owner and self._owned_by(w, plays):
+            return True
         x = w
         while x is not None:
             if x is self.stood.get(id(owner)):

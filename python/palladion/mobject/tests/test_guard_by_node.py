@@ -12,7 +12,7 @@ import weakref
 import numpy as np
 import pytest
 
-from palladion import RIGHT, UP, Circle, ReplacementTransform, Square
+from palladion import RED, RIGHT, UP, Circle, FadeOut, Group, ReplacementTransform, Square
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import Mobject
 from palladion.timeline import Scene, Sequential
@@ -121,3 +121,109 @@ def test_a_mark_keeps_no_node_alive_and_reaches_no_other_scene() -> None:
     s.add(g)
     Mobject(g.node).shift(RIGHT)
     np.testing.assert_allclose(tuple(g.node.translation)[0], 1.0)
+
+
+def test_a_second_handles_own_members_stay_its_own_to_change() -> None:
+    """Two handles share a node, not a member list: a change of the second's members
+    writes nothing of the taken node, so it passes; a write of the node does not."""
+    square, label = Square(), Square()
+    alias = Mobject(square.node)
+    s = Scene(fps=10)
+    s.add(square)
+    s.timeline = Sequential(square.animate.shift(UP))
+    alias.add(label)
+    assert alias.submobjects == [label] and square.submobjects == [] and not square.node.children
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        alias.shift(RIGHT)
+    s.to_wire()
+
+
+def test_the_mark_lives_while_any_taken_handle_on_the_node_does() -> None:
+    """A temporary wrapper's timeline takes the node first; a live scene then takes the
+    original. Once the wrapper and its scene are collected, the live one still marks it."""
+    square = Square()
+
+    def temporary():
+        w = Mobject(square.node)
+        t = Scene(fps=10)
+        t.timeline = Sequential(w.animate.shift(UP))
+        return weakref.ref(w)
+
+    gone = temporary()
+    s = Scene(fps=10)
+    s.add(square)
+    s.timeline = Sequential(square.animate.shift(UP))
+    gc.collect()
+    assert gone() is None
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        Mobject(square.node).shift(RIGHT)
+
+
+@pytest.mark.parametrize("how", ["a collection's animate", "a fade of a collection"])
+def test_a_write_reaching_a_pair_node_through_a_collection_is_refused_at_the_compile(how) -> None:
+    """A collection holding a handle on the morph's pair node writes the pair's clips:
+    the compile refuses them at the writer's line (the transform's own clips pass)."""
+    a = Square()
+    rt = ReplacementTransform(a, Circle(), key="m")
+    morph = rt.morph
+    s = played(a, rt)
+    (pair,) = morph.node.children
+    writer = Group(Mobject(pair)).animate.set_fill(RED) if how == "a collection's animate" else FadeOut(
+        Group(Mobject(pair)))
+    s.timeline = Sequential(rt, writer)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        s.to_wire()
+    assert "ReplacementTransform 'm'" in str(e.value) and (e.value.file, e.value.line) == writer.site
+
+
+@pytest.mark.xfail(strict=True, reason="a one-pair morph nobody read draws by a standalone node, which only its "
+                   "maker (morph/morphing.py, V5's) can mark read-only when it makes it")
+def test_a_one_pair_morph_nobody_read_is_read_only() -> None:
+    a = Square()
+    rt = ReplacementTransform(a, Circle(), key="m")
+    played(a, rt)
+    ((drawn, _),) = rt.replaces()
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
+        Mobject(drawn.node).shift(RIGHT)
+
+
+def taken_square():
+    h = Square()
+    s = Scene(fps=10)
+    s.add(h)
+    first = h.animate.shift(UP)
+    s.timeline = Sequential(first)
+    return h, s, first
+
+
+def test_a_property_assignment_names_a_remedy_that_builds() -> None:
+    """Manim's attribute forms are refused as their methods are, each naming a remedy the
+    author can write: the method `.animate` records, an animation of presence for
+    `visible`, and the base before the timeline where nothing records a change."""
+    h, s, first = taken_square()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        Mobject(h.node).visible = False
+    assert "`.visible = ...`" in str(e.value) and "`FadeOut(mob)`" in str(e.value)
+    assert "animate.visible" not in str(e.value)
+    s.timeline = Sequential(first, FadeOut(h))
+    s.to_wire()
+
+    h, s, first = taken_square()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        h.color = RED
+    assert "`mob.animate.set_color(...)`" in str(e.value)
+    s.timeline = Sequential(first, h.animate.set_color(RED))
+    s.to_wire()
+
+    h, s, first = taken_square()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        h.z_index = 2
+    body = str(e.value).split(" Fix: ")[0]  # the code's generic fix line follows the message's own
+    assert "set it before the timeline names it" in body and "animate" not in body
+
+    h = Square()  # the remedy both name for the start: the base, before the timeline
+    h.visible, h.z_index = False, 2
+    s = Scene(fps=10)
+    s.add(h)
+    s.timeline = Sequential(h.animate.shift(UP))
+    s.to_wire()
