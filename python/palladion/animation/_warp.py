@@ -278,10 +278,12 @@ def point_map(roots, member, x, y, more: dict, what: str) -> tuple:
 def member_smooths(member, what: str) -> bool:
     """Whether Manim's `apply_function` smooths `member`'s handles after its map; refuses a
     handle factor the engine does not carry by."""
-    factor = getattr(member, "pre_function_handle_to_anchor_scale_factor", 0.01)
+    from .fading import shown, unwrapped
+
+    factor = unwrapped(getattr(member, "pre_function_handle_to_anchor_scale_factor", 0.01))
     if isinstance(factor, X.Expr) or factor != 0.01:  # an expression is refused as such, not by its `!=`
-        raise NotImplementedError(f"{what}: {member!r} pulls its handles to {factor!r} of their distance before the "
-                                  "map; the warp carries them at Manim's 0.01")
+        raise NotImplementedError(f"{what}: {member!r} pulls its handles to {shown(factor)} of their distance before "
+                                  "the map; the warp carries them at Manim's 0.01")
     return bool(getattr(member, "make_smooth_after_applying_functions", False))
 
 

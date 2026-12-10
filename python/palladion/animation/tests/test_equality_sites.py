@@ -83,3 +83,81 @@ def test_change_speed_names_a_speed_that_varies_and_builds_numbers() -> None:
     for speed in (2, np.float32(2), X.const(2.0)):
         s = Square()
         build(ChangeSpeed(Rotate(s), {1: speed}), s)
+
+def test_a_0d_array_is_the_number_or_the_expression_it_holds() -> None:
+    """NumPy's 0-d arrays (what `np.array(2.0)` and `np.where` on numbers give) are read as
+    the number or the object they hold; higher-dimensional arrays are not numbers."""
+    import numpy as np
+
+    from palladion import ChangeSpeed, Rotate
+    from palladion.animation.fading import known_number, unwrapped
+
+    assert known_number(np.array(2.0)) == 2.0 and known_number(np.array(np.float32(0))) == 0.0
+    assert known_number(np.array([2.0])) is None and unwrapped(np.asarray(X.time(), dtype=object)) is X.time()
+    s = Square()
+    build(ChangeSpeed(Rotate(s), {1: np.array(2.0)}), s)  # a 0-d speed builds, as at 171db89f
+    with pytest.raises(NotImplementedError, match="a value that varies"):
+        ChangeSpeed(Rotate(Square()), {1: np.asarray(X.time(), dtype=object)})
+    with pytest.raises(NotImplementedError, match="a value that varies"):
+        ChangeSpeed(Rotate(Square()), {1: np.array([2.0])})
+
+
+def test_a_fade_rate_starting_at_a_0d_zero_ends_as_it_was() -> None:
+    """`np.where` on numbers gives a 0-d array: a rate starting at such a zero is known to
+    start at 0, so a FadeTransform onto the faded target afterwards builds, as with a
+    plain rate. A rate starting at a 0-d array of a varying expression takes the general
+    path."""
+    import numpy as np
+
+    rate = lambda t: np.where(t < 0.5, np.float32(0), t * np.float32(1))  # noqa: E731
+    a, b = Square(), Circle()
+    s = Scene(fps=30)
+    s.add(a, b)
+    s.timeline = Sequential(FadeOut(b, rate_func=rate), FadeTransform(a, b), Wait(1 / 30))
+    s.to_wire()
+    assert not _is_zero(np.asarray(X.time(), dtype=object)) and _is_zero(np.where(True, np.float32(0), 1.0))
+
+
+def test_an_arc_or_a_handle_factor_given_as_a_0d_array_of_an_expression_is_refused_by_name() -> None:
+    import numpy as np
+
+    a, b = Square(), Circle()
+    with pytest.raises(NotImplementedError, match="path_arc moves the points"):
+        FadeTransform(a, b, path_arc=np.asarray(X.time(), dtype=object))
+    build(FadeTransform(a, b, path_arc=np.array(0.0)), a)
+    s = Square()
+    s.pre_function_handle_to_anchor_scale_factor = np.asarray(X.time(), dtype=object)
+    with pytest.raises(NotImplementedError, match="of their distance before the map"):
+        build(Homotopy(H.bend, s, run_time=1), s)
+    s = Square()
+    s.pre_function_handle_to_anchor_scale_factor = np.array(0.01)
+    build(Homotopy(H.bend, s, run_time=1), s)
+
+
+def _deep(n: int = 5000):
+    v = X.time()
+    for _ in range(n):
+        v = v + 1
+    return v
+
+
+def test_a_refusal_shows_a_deep_expression_bounded() -> None:
+    """A value past the recursion limit is shown by the expression's bounded rendering,
+    not by `repr`; the control, a number, is shown as it is."""
+    import sys
+
+    from palladion import ChangeSpeed, Rotate
+
+    deep = _deep(sys.getrecursionlimit() + 100)
+    with pytest.raises(NotImplementedError, match="a value that varies") as got:
+        ChangeSpeed(Rotate(Square()), {1: deep})
+    assert len(str(got.value)) < 1500
+    s = Square()
+    s.pre_function_handle_to_anchor_scale_factor = deep
+    with pytest.raises(NotImplementedError, match="of their distance before the map") as got:
+        build(Homotopy(H.bend, s, run_time=1), s)
+    assert len(str(got.value)) < 1500
+    s = Square()
+    s.pre_function_handle_to_anchor_scale_factor = 0.001
+    with pytest.raises(NotImplementedError, match=r"to 0\.001 of their distance"):
+        build(Homotopy(H.bend, s, run_time=1), s)
