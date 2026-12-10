@@ -3,8 +3,8 @@
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/owners_manim.py
 
-writes `owners_manim.json` beside this file (given case names, only their entries,
-keeping the rest: the generated cases' shape keys are this process's hashes). Each scene is the unported form of a test's
+writes `owners_manim.json` beside this file (given case names, only their entries and the
+held members they record, keeping the rest: the generated cases' shape keys are this process's hashes). Each scene is the unported form of a test's
 case; its entry is, per named object, whether it is on the scene at the end (in the
 family of `Scene.mobjects`), or, for a placed dot, its centre at the end. The tests apply
 each refusal's remedy as worded and compare what the remedied scene draws with this
@@ -616,6 +616,18 @@ def review4(s):
     out["alias"] = {"g": _names_of(g.submobjects, {id(t): "t", id(r): "r", id(p): "p"})}
     sc.play(M.FadeOut(outer))
     out["alias"]["on"] = _on(sc, dict(p=p, r=r, t=t))
+
+    sc = _fresh()  # a node that draws itself inside the owner's structure, both written into
+    p, q, a, t = M.Square(), M.Circle(), M.Dot(), M.Triangle()
+    h = M.Square().add(a)
+    g = M.VGroup(p, h)
+    sc.add(g)
+    sc.play(M.ReplacementTransform(p, q))
+    sc.play(M.ReplacementTransform(a, t))
+    names = {id(x): k for k, x in dict(p=p, q=q, a=a, t=t, h=h).items()}
+    out["inner_drawn"] = {"g": _names_of(g.submobjects, names), "h": _names_of(h.submobjects, names)}
+    sc.play(M.FadeOut(g))
+    out["inner_drawn"]["on"] = _on(sc, dict(p=p, q=q, a=a, t=t, h=h))
     return out
 
 
@@ -676,6 +688,7 @@ def main() -> None:
                 s = _Scene()
                 s.setup()
                 out[case.__name__] = case(s)
+        out["held"].update(HELD)  # the members the selected cases record, beside the rest
         OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
         print(f"{only} -> {OUT.name}")
         return

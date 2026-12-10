@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import runpy
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -113,14 +114,44 @@ def _no_source(msg: str, *texts) -> None:
             assert not re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", bare), (t, msg)
 
 
+def _closes(e, sentence: str) -> None:
+    """The refusal ends on `sentence`, its one closing condition: no alternative in it, and
+    no "To build" anywhere (no rewrite, no promise of what builds)."""
+    assert e.closing == sentence, (e.closing, sentence)
+    assert str(e).endswith(" " + sentence), str(e)
+    assert " or " not in sentence and "To build" not in str(e) and "the refusal that follows" not in str(e), str(e)
+
+
+def it(item) -> str:
+    """An item as a message names it."""
+    return f"the {O._cls(item)} at {at(item)}"
+
+
+def cap(text: str) -> str:
+    return text[0].upper() + text[1:]
+
+
+def foreground_closing(*entries: str) -> str:
+    if len(entries) == 1:
+        return f"{cap(entries[0])} is not in the scene's foreground list when its timeline begins."
+    named = ", ".join(entries[:-1]) + " and " + entries[-1]
+    return f"None of {named} is in the scene's foreground list when its timeline begins."
+
+
+def names_closing(item, owner) -> str:
+    return f"The {O._cls(item)} at {at(item)} names neither {made(owner)} nor any handle that holds it among its " \
+           "members, at any depth."
+
+
+def orders_closing(a: str, b: str) -> str:
+    return f"The timeline's structure orders {a} and {b}, one wholly before the other."
+
+
 def _order_property(e, first, then) -> None:
-    """An order refusal states one order-neutral property for the pair it names (`first`,
-    `then`, the two SDK items), by class and line, with no alternative, and nothing of a
+    """An order refusal closes on the timeline's structure ordering the pair it names
+    (`first`, `then`, the two SDK items, by class and line), and names nothing of a
     Sequential or an anchor."""
-    x, y = (f"the {type(i).__name__} at {at(i)}" for i in (first, then))
-    assert e.remedy == (f"{x} and {y} do not overlap: one of them ends before the other begins, in the order Manim "
-                        "should play them"), e.remedy
-    assert str(e).endswith(f" To build it, {e.remedy}.") and " or " not in e.remedy
+    _closes(e, orders_closing(it(first), it(then)))
     for word in ("Sequential", ".at", ".until", "anchor", "pin"):
         assert word not in str(e), (word, str(e))
 
@@ -367,7 +398,7 @@ CALLS = {"plain": "FadeOut(g)", "nested": "FadeOut(Group(a, g))", "chain": "Fade
 # Per case: the refusal's kind, the owner, Manim's members of it as the message lists them
 # (by the case's names; a member Manim also changed, `[name, [its members]]`), and the call
 # once every refusal met is satisfied by hand (None: the owner draws itself, so the
-# property is that its drawing becomes a member of a group).
+# closing sentence holds and it is restructured by hand).
 REFUSED = {
     "plain": ("ordered", "g", ["t", "r"], "FadeOut(VGroup(t, r))"),
     "nested": ("ordered", "g", ["t", "r"], "FadeOut(Group(a, VGroup(t, r)))"),
@@ -446,14 +477,14 @@ def _message_states_the_facts(err, items: dict, handles: dict, call: str) -> Non
 
 
 @pytest.mark.parametrize("name", list(REFUSED))
-def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_and_its_remedy_builds(name):
+def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts_and_its_closing(name):
     """The refusal states the facts (the item, the owner, Manim's members of it at the
     item's start and the replacement that wrote each, by class and line: checked against
-    the pinned Manim's members where recorded) and the property the scene must have,
-    with no source expression. Satisfied by hand (and each further refusal it meets, an
-    owner the first did not name), the scene builds. An owner that draws itself has no
-    group of members to stand for it: the property is that its drawing becomes a member
-    of a group."""
+    the pinned Manim's members where recorded), with no source expression, and closes on
+    the item naming neither the owner nor a handle holding it. Changed by hand so that
+    holds (Manim's structure written in its place, and each further refusal it meets, an
+    owner the first did not name), the scene builds. An owner that draws itself is said
+    to; the fade of its members alone, written by hand, builds."""
     import contextlib
 
     def provider():
@@ -466,17 +497,18 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_and_its_remedy_buil
     assert err.kind == kind and err.owner is handles[owner], str(err)
     _no_source(str(err), *handles, *_texts(CALLS[name]))
     if kind == "restructure":
-        assert err.drawn == [handles[owner]] and "draws itself beside its members" in str(err)
-        assert f"the own drawing of {made(handles[owner])} becomes a member of a group" in err.remedy
+        assert err.drawn == [handles[owner]] and f"{made(handles[owner])[4:]} draws itself beside its members" in str(err)
+        _closes(err, names_closing(err.item, handles[owner]))
+        MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # the closing holds: no such refusal
         return
     if kind == "in_play":
-        assert err.remedy == f"this FadeOut begins after the ReplacementTransform at {at(items['rt'])} ends"
+        _closes(err, f"The FadeOut at {at(err.item)} begins after {it(items['rt'])} ends.")
         with provider():
-            s, handles, items = MAKERS[name](CALLS[name])  # satisfied by hand: played after the replacement
+            s, handles, items = MAKERS[name](CALLS[name])  # the closing holds: played after the replacement
             err = refused(s)
         assert err.kind == "ordered"
     assert _tree(err.structure, handles) == members
-    assert err.remedy == f"this {O._cls(err.item)} names that structure in place of {made(handles[owner])}"
+    _closes(err, names_closing(err.item, handles[owner]))
     _message_states_the_facts(err, items, handles, CALLS[name])
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         want = [_manim_named(k, handles) for k in MANIM["held"][name]]
@@ -725,7 +757,7 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
 
     for how in ("placed", "timed_add"):  # the solve's placing; a kind the windows are not allowed
         s, _ = three_branches(how)
-        with pytest.raises(OrderRefused, match="ends before the .* begins"):
+        with pytest.raises(OrderRefused, match="The timeline.s structure orders the .* one wholly before the other.$"):
             s.to_wire()
     timed, ordered = three_branches("timed"), three_branches("ordered")
     assert _tree(refused(timed[0]).structure, timed[1]) == _tree(refused(ordered[0]).structure, ordered[1])
@@ -984,10 +1016,10 @@ def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where():
     assert f"at {at(tms)}" in str(e.value) or "TransformMatchingShapes" in str(e.value)
 
 
-def test_p1_1_the_stop_remedy_as_worded_builds(pld_ir):
-    """The property of a stop a neighbour causes, that the taker begins after the
-    TransformMatchingShapes ends, satisfied by hand (a Sequential of the two), builds a
-    package: the model then plays the scene to its end."""
+def test_p1_1_a_stop_a_neighbour_causes_closes_on_the_structure_ordering_them(pld_ir):
+    """A stop a neighbour causes closes on the timeline's structure ordering the taker and
+    the TransformMatchingShapes' play; changed by hand so that holds (a Sequential of the
+    two), it builds a package: the model then plays the scene to its end."""
     def make(ordered: bool):
         a, z, b, p, t, v = Square(), Dot(), Square(), Square(), Triangle(), Circle()
         E = VGroup(p, v)
@@ -998,7 +1030,7 @@ def test_p1_1_the_stop_remedy_as_worded_builds(pld_ir):
     with pytest.raises(O.ModelStopped) as e:
         s.to_wire()
     assert e.value.kind == "neighbour" and e.value.taker is add.items[1]
-    assert e.value.remedy == f"the Add at {at(add.items[1])} begins after the TransformMatchingShapes at {at(tms)} ends"
+    _closes(e.value, orders_closing(it(add.items[1]), it(tms)))
     _package(pld_ir, make(True)[0])
 
 
@@ -1057,12 +1089,13 @@ def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to
     """own0687: `x3`, a member of both TransformMatchingShapes' sources, is in the
     foreground list, so each one's own start takes its groups apart (Manim's add puts the
     foreground back on top). The refusal names the entry and what taking it out changes;
-    the remedy, as worded, then the refusals it meets, builds."""
+    changed by hand so its closing holds, then the refusals it meets, it builds."""
     e, script, path, _ = _stop("own0687", tmp_path)
     x3 = _made_in(path, "x3")
-    assert e.kind == "foreground" and e.remedy == f"{x3} is out of the scene's foreground list before its timeline begins"
+    assert e.kind == "foreground" and [made(x) for x in e.entries] == [x3]
+    _closes(e, foreground_closing(x3))
     assert f"where {x3} of its source is in the foreground list" in str(e)
-    assert "it is no longer kept above what is added later, for the whole scene" in str(e)
+    assert f"Before the timeline the foreground list holds {x3}, whose family holds" in str(e)
     _no_source(str(e), "x3", "g0", "g1", "t1")
     ns, met, other = _remedied(script, path, "own0687")
     assert other is None and met[0][1].kind == "foreground"
@@ -1079,7 +1112,8 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
     import json as _json
 
     e, script, path, at_line = _stop("gen0538", tmp_path)
-    assert e.kind == "foreground" and e.remedy.startswith(f"{_made_in(path, 'g2')} is out of the scene's foreground")
+    assert e.kind == "foreground"
+    _closes(e, foreground_closing(_made_in(path, "g2")))
     ns, met, other = _remedied(script, path, "gen0538")
     assert other is None
     built = pld_ir.build(ns["s"])
@@ -1163,7 +1197,7 @@ def test_a_stop_of_neither_cause_is_refused_as_the_sdks_defect():
     e = c.owners.stopped
     e.cause = (None, "")
     got = O._stopped(c, e)
-    assert got.kind == "internal" and got.remedy is None
+    assert got.kind == "internal" and got.closing is None
     assert f"TransformMatchingShapes at {at(tms)}" in str(got) and "a defect of the SDK: report it" in str(got)
 
 
@@ -1175,7 +1209,7 @@ def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     tms, taker = (f"{path}:{k}" for k in sorted(at_line, key=lambda k: at_line[k]) if at_line[k] in ("a3", "a4"))
     assert e.kind == "neighbour"
     assert f"the start of the FadeTransform at {taker} takes them apart" in str(e)
-    assert e.remedy == f"the FadeTransform at {taker} begins after the TransformMatchingShapes at {tms} ends"
+    _closes(e, orders_closing(f"the FadeTransform at {taker}", f"the TransformMatchingShapes at {tms}"))
     ns, met, other = _remedied(script, path, "own0446")
     assert other is None
     _package(pld_ir, ns["s"])
@@ -1206,8 +1240,7 @@ def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir):
         s.to_wire()
     assert e.value.kind == "neighbour" and e.value.taker is ft
     assert "may take them apart, in an order the solve decides" in str(e.value)
-    assert e.value.remedy == (f"the FadeTransform at {at(ft)} begins after the TransformMatchingShapes at "
-                              f"{at(branch.items[1])} ends")
+    _closes(e.value, orders_closing(it(ft), it(branch.items[1])))
     assert ".at" not in str(e.value)
     _package(pld_ir, make(True)[0])
 
@@ -1251,16 +1284,16 @@ def _ancestor(fix=None, grouped=False):
 
 def test_an_ancestor_that_draws_itself_is_restructured_and_then_draws_manims_picture(pld_ir):
     """`outer` draws itself (a Square) beside `inner`, which Manim's clean-up wrote into:
-    no group of members stands for `outer`, so the property is that its own drawing becomes
-    a member of a group, and the message lists Manim's members of `inner`. Satisfied by
-    hand (`outer` a VGroup of the square and `inner`), the next refusal lists `inner`'s
-    members; named in its place, the scene draws Manim's picture: the square and the
-    target fade together, and nothing is left (`review4`'s `ancestor`)."""
+    the message says so and lists Manim's members of `inner`, and closes on the fade naming
+    neither `inner` nor what holds it. A correct scene written by hand (`outer` a VGroup of
+    the square and `inner`, the fade naming Manim's structure) closes that refusal and
+    draws Manim's picture: the square and the target fade together, and nothing is left
+    (`review4`'s `ancestor`)."""
     s, h = _ancestor()
     err = refused(s)
     assert err.kind == "restructure" and err.owner is h["inner"] and err.drawn == [h["outer"]]
-    assert err.remedy == (f"the own drawing of {made(h['outer'])} becomes a member of a group, so that a group of "
-                          "members stands for it")
+    assert f"{made(h['outer'])[4:]} draws itself beside its members, which Manim changed" in str(err)
+    _closes(err, names_closing(err.item, h["inner"]))
     assert f"in Manim, {made(h['inner'])} holds [{made(h['tgt'])}" in str(err)
     _no_source(str(err), *h, *_texts("FadeOut(outer)"))
     s, h = _ancestor(grouped=True)
@@ -1304,7 +1337,7 @@ def test_a_target_whose_own_members_manim_changed_is_listed_with_them_and_draws_
     assert [want["g"], want["h"]] == [["h", "r"], ["t", "b"]]
     msg = str(err)
     assert (f"{made(h['held'])} (which the ReplacementTransform at {at(rp)} wrote in place of {made(h['src'])}), "
-            f"which Manim's clean-up changed too and which holds [{made(h['tgt'])} (which the ReplacementTransform at "
+            f"which Manim's clean-up changed too, which holds [{made(h['tgt'])} (which the ReplacementTransform at "
             f"{at(ra)} wrote in place of {made(h['first'])}); {made(h['second'])}]") in msg
     _no_source(msg, *h, *_texts("FadeOut(grp)"))
     call = _by_hand("FadeOut(grp)", err, h)
@@ -1365,7 +1398,7 @@ def test_an_unordered_use_states_that_it_ends_before_the_replacement_and_names_n
     s, h, (rt, use) = make(False)
     err = refused(s)
     assert err.kind == "unordered" and err.edge.item is rt
-    assert err.remedy == f"this .animate ends before the ReplacementTransform at {at(rt)} begins"
+    _closes(err, orders_closing(it(err.item), it(rt)))
     assert "Sequential" not in str(err) and ".at" not in str(err) and "anchor" not in str(err)
     _no_source(str(err), *h, *_texts("dot.animate.next_to(grp)"))
     _package(pld_ir, make(True)[0])
@@ -1393,9 +1426,7 @@ def test_a_foreground_stop_names_every_entry_in_the_source_family_and_the_proper
     s, h = make()
     e = _stopped(s)
     assert e.kind == "foreground" and e.entries == [h["left"], h["right"]]
-    assert e.remedy == (f"{made(h['left'])} and {made(h['right'])} are out of the scene's foreground list before its "
-                        "timeline begins")
-    assert f"To build it, {e.remedy}: from there they are no longer kept above" in str(e)
+    _closes(e, foreground_closing(made(h["left"]), made(h["right"])))
     _no_source(str(e), *h)
     s, h = make(["left"])
     assert _stopped(s).entries == [h["right"]]  # one taken out: the other still stops the same transform
@@ -1429,16 +1460,17 @@ def test_a_foreground_stop_names_the_entry_by_class_and_line_not_by_a_helpers_na
     s, h = make(False)
     e = _stopped(s)
     assert e.kind == "foreground"
-    assert e.remedy == f"{made(h['piece'])} is out of the scene's foreground list before its timeline begins"
+    _closes(e, foreground_closing(made(h["piece"])))
     _no_source(str(e), *h, "sc", "entry", "local", "target")
     make(True)[0].to_wire()
 
 
 def test_a_neighbours_stop_names_no_anchor_into_an_animation_group_member(pld_ir):
     """The wait beside the two branches is anchored to `fade`, a member of the Succession:
-    the property is that `fade` begins after the transform ends, and no anchor is named
-    (with the anchors kept the build refuses it, the timeline's refusal); satisfied by hand
-    with the anchors taken off, the scene builds a package."""
+    the stop names the Succession, the play the tree leaves unordered against the
+    transform, closes on the structure ordering the two, and names no anchor (with the
+    anchors kept the build refuses it, the timeline's refusal); changed by hand so the
+    closing holds, the anchors taken off, the scene builds a package."""
     def make(ordered: bool, unpin: bool = False):
         piece = Square()
         tgt = Square()
@@ -1453,12 +1485,12 @@ def test_a_neighbours_stop_names_no_anchor_into_an_animation_group_member(pld_ir
         w = Wait(1) if unpin else Wait(1).at(fade.start).until(1.5)
         s.timeline = Sequential(Parallel(Sequential(tm, sg), w) if ordered else Parallel(tm, sg, w),
                                 ReplacementTransform(src, star))
-        return s, (tm, fade, w), dict(piece=piece, tgt=tgt, dot=dot, src=src, star=star)
+        return s, (tm, sg, w), dict(piece=piece, tgt=tgt, dot=dot, src=src, star=star)
 
-    s, (tm, fade, w), h = make(False)
+    s, (tm, sg, w), h = make(False)
     e = _stopped(s)
-    assert e.kind == "neighbour" and e.taker is fade
-    assert e.remedy == f"the FadeIn at {at(fade)} begins after the TransformMatchingShapes at {at(tm)} ends"
+    assert e.kind == "neighbour" and e.taker is sg  # the play the solve leaves unordered, not a member of it
+    _closes(e, orders_closing(it(sg), it(tm)))
     assert ".at" not in str(e) and ".until" not in str(e)
     _no_source(str(e), *h)
     assert pld_ir.build(make(True)[0]).returncode != 0  # the anchors kept: the solve cannot meet them
@@ -1491,9 +1523,9 @@ def test_a_sibling_in_an_animation_group_is_named_as_the_taker(nested, pld_ir):
     """`AnimationGroup(TransformMatchingShapes(grp, tgt), FadeIn(VGroup(left, dot)))`, and
     the read's nested form inside `AnimationGroup(..., Wait(2))`: the fade-in's set-up adds
     `left`, taking the transform's groups apart. The stop names the fade-in (the member then
-    acting, not the group holding both), and the property is that it begins after the
-    transform ends; satisfied by hand (the transform's group first, the fade-in after it
-    in a Sequential), the scene builds a package."""
+    acting, not the group holding both) and closes on the structure ordering it and the
+    play holding the transform; changed by hand so that holds (the transform's group
+    first, the fade-in after it in a Sequential), the scene builds a package."""
     def make(fix: bool):
         left = Square()
         right = Circle()
@@ -1508,16 +1540,241 @@ def test_a_sibling_in_an_animation_group_is_named_as_the_taker(nested, pld_ir):
             both = Sequential(AnimationGroup(tms, Wait(2)), fade) if nested else Sequential(tms, fade)
         else:
             both = AnimationGroup(AnimationGroup(tms, fade), Wait(2)) if nested else AnimationGroup(tms, fade)
-        return scene(grp, src, timeline=Sequential(both, ReplacementTransform(src, star))), (tms, fade), \
+        return scene(grp, src, timeline=Sequential(both, ReplacementTransform(src, star))), (tms, fade, both), \
             dict(left=left, right=right, top=top, bottom=bottom, dot=dot, src=src, star=star, grp=grp, tgt=tgt)
 
-    s, (tms, fade), h = make(False)
+    s, (tms, fade, both), h = make(False)
     e = _stopped(s)
-    assert e.kind == "neighbour" and e.taker is fade
+    assert e.kind == "neighbour" and e.taker is fade and e.play is both
     assert f"the start of the FadeIn at {at(fade)} takes them apart" in str(e)
-    assert e.remedy == f"the FadeIn at {at(fade)} begins after the TransformMatchingShapes at {at(tms)} ends"
+    assert f"while the play of {it(tms)} runs (its play is {it(both)})" in str(e)
+    _closes(e, orders_closing(it(fade), it(both)))
     _no_source(str(e), *h)
     _package(pld_ir, make(True)[0])
+
+
+# -- the closing rule: every refusal states facts and ends on one condition, false whenever
+# it is raised, under which (by the detection's own definition) it is not; per kind, a scene
+# changed by hand so that condition holds no longer raises that refusal
+def _inner_drawn(fixed: bool = False):
+    """The read's P1 shape: `h`, a Square that draws itself, holds `a`; `g` holds `p` and
+    `h`; both `p` and `a` are replaced, then `g` faded. `fixed`: a correct scene written by
+    hand (`h` a VGroup of its own square and `a`, the fade naming Manim's structure)."""
+    p, q, a, t = Square(), Circle(), Dot(), Triangle()
+    hsq = Square()
+    h = VGroup(hsq, a) if fixed else hsq.add(a)
+    g = VGroup(p, h)
+    out = FadeOut(VGroup(q, VGroup(hsq, t))) if fixed else FadeOut(g)
+    s = scene(g, timeline=Sequential(ReplacementTransform(p, q), ReplacementTransform(a, t), out))
+    return s, keyed(p=p, q=q, a=a, t=t, hsq=hsq) | dict(h=h, g=g), out
+
+
+def _in_play(fixed: bool = False):
+    """The read's (b) shape: the fade of `g` in the Succession that holds the replacement
+    of its member, after a wait; `fixed`: the fade after the Succession."""
+    p, r, t = Square(), Circle(), Triangle()
+    g = VGroup(p, r)
+    rt = ReplacementTransform(p, t)
+    out = FadeOut(g)
+    timeline = Sequential(Succession(rt, Wait(1), group=g), out) if fixed else Succession(rt, Wait(1), out, group=g)
+    return scene(g, timeline=timeline), dict(p=p, r=r, t=t, g=g), (rt, out, timeline)
+
+
+def _unordered_after_a_write(fixed: bool = False):
+    """The read's (c) shape: `g`'s first member replaced, then its second replaced beside a
+    use of `g` (of another length: two plays); `fixed`: the use after that replacement."""
+    a, b, t, u, dot = Square(), Circle(), Triangle(), Star(), Dot()
+    g = VGroup(a, b)
+    rb = ReplacementTransform(b, u, run_time=2)
+    use = dot.animate.next_to(g)
+    later = Sequential(rb, use) if fixed else Parallel(rb, use)
+    return scene(g, dot, timeline=Sequential(ReplacementTransform(a, t), later)), dict(a=a, b=b, t=t, u=u, g=g), \
+        (rb, use)
+
+
+def _unfollowed(fixed: bool = False):
+    p, r, t, q, u = Square(), Circle(), Triangle(), Dot(), Star()
+    g = VGroup(p, r)
+    s = TL.Scene(fps=30)
+    s.add(g)
+    s.replace(p, t), (line := sys._getframe().f_lineno)
+    if fixed:
+        g.add(q)
+    else:
+        g.submobjects.append(q)
+    s.timeline = Sequential(ReplacementTransform(q, u), FadeOut(g))
+    return s, dict(p=p, r=r, t=t, q=q, u=u, g=g), line
+
+
+def _foreground_through_a_write(fixed: bool = False):
+    """The read's (e) shape: `VGroup(a, b)` in the foreground before the timeline; `a` is
+    replaced by `t` (written into the group), `b` faded out (which splits the group's
+    entry, leaving `t` an entry), then `t` matched: the stop's foreground member is `t`,
+    which came from the group; `fixed`: the group out of the foreground list first."""
+    a, b, t, u, p, w = Square(), Circle(), Triangle(), Star(), Dot(), Square()
+    grp = VGroup(a, b)
+    s = TL.Scene(fps=30)
+    s.add(grp, p)
+    s.add_foreground_mobjects(grp)
+    if fixed:
+        s.remove_foreground_mobjects(grp)
+    s.timeline = Sequential(ReplacementTransform(a, t), FadeOut(b), TransformMatchingShapes(t, u),
+                            ReplacementTransform(p, w))
+    return s, dict(a=a, b=b, t=t, u=u, grp=grp)
+
+
+def _neighbour(fixed: bool = False):
+    a, z, b, p, t = Square(), Dot(), Square(), Square(), Triangle()
+    E = VGroup(p, Circle())
+    tms, add = TransformMatchingShapes(a, b), Sequential(Hold(), Add(VGroup(a, z)))
+    s = scene(E, a, timeline=Sequential(Sequential(tms, add) if fixed else Parallel(add, tms),
+                                        ReplacementTransform(p, t)))
+    return s, dict(a=a, z=z, b=b, p=p, t=t, E=E), (tms, add.items[1])
+
+
+def _order_by_times(fixed: bool = False):
+    """A.5's shape with the fade out pinned at 0 s and the fade in at 2 s: their times part
+    them, but the tree leaves them unordered (the solve places pinned leaves);
+    `fixed`: a Sequential of the two, unpinned."""
+    s_, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E, m = VGroup(s_, b), VGroup(b, c)
+    out, back = (FadeOut(c), FadeIn(m)) if fixed else (FadeOut(c).at(0), FadeIn(m).at(2))
+    both = Sequential(out, back) if fixed else Parallel(out, back)
+    return scene(m, E, timeline=Sequential(both, ReplacementTransform(s_, t))), dict(b=b, c=c, E=E, m=m), (out, back)
+
+
+def _raised(s):
+    from palladion.timeline.scenelist import OrderRefused
+
+    try:
+        s.to_wire()
+    except (O.OwnerRefused, OrderRefused) as e:
+        return e
+    return None
+
+
+def _signature(e) -> tuple:
+    return None if e is None else (type(e).__name__, getattr(e, "kind", ""), e.closing)
+
+
+CLOSING_KINDS = ["ordered", "restructure", "unordered", "in_play", "unfollowed", "foreground", "neighbour", "order"]
+
+
+@pytest.mark.parametrize("kind", CLOSING_KINDS)
+def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(kind):
+    """Each refusal of this head states facts and ends on one closing sentence: no "To
+    build", no " or " in it, nothing of what a later refusal does; the facts are asserted
+    on its shape. A scene changed by hand so the closing holds no longer raises that
+    refusal (it may raise another, or build)."""
+    if kind == "ordered":
+        s, h, items = plain()
+        e = refused(s)
+        assert e.kind == "ordered"
+        _closes(e, names_closing(items["out"], h["g"]))
+        _message_states_the_facts(e, items, h, "FadeOut(g)")
+        fixed = plain("FadeOut(VGroup(t, r))")[0]
+    elif kind == "restructure":
+        s, h, out = _inner_drawn()
+        e = refused(s)
+        assert e.kind == "restructure" and e.owner is h["g"] and e.drawn == [h["h"]]
+        assert _tree(e.structure, h) == [("q"), ["h", ["t"]]]
+        assert (f"{made(h['h'])} (which the ReplacementTransform" not in str(e)
+                and f"{made(h['h'])}, which Manim's clean-up changed too, which draws itself beside its members and "
+                    f"holds [{made(h['t'])}" in str(e))
+        assert f"{made(h['h'])[4:]} draws itself beside its members, which Manim changed" in str(e)
+        _closes(e, names_closing(out, h["g"]))
+        _no_source(str(e), *h, "hsq")
+        fixed = _inner_drawn(True)[0]
+    elif kind == "unordered":
+        s, h, (rb, use) = _unordered_after_a_write()
+        e = refused(s)
+        assert e.kind == "unordered" and e.owner is h["g"] and [x.item for x in e.edges] == [rb]
+        assert f"whose members Manim's clean-up of {it(rb)} changes" in str(e)
+        _closes(e, orders_closing(it(e.item), it(rb)))
+        _no_source(str(e), *h, "rb", "use", "dot")
+        fixed = _unordered_after_a_write(True)[0]
+    elif kind == "in_play":
+        s, h, (rt, out, timeline) = _in_play()
+        e = refused(s)
+        assert e.kind == "in_play" and e.owner is h["g"]
+        assert f"the clean-up of {it(timeline)} writes into it ({it(rt)} changing its members" in str(e)
+        _closes(e, f"The FadeOut at {at(e.item)} begins after {it(timeline)} ends.")
+        _no_source(str(e), *h, "rt", "out")
+        fixed = _in_play(True)[0]
+    elif kind == "unfollowed":
+        s, h, line = _unfollowed()
+        e = refused(s)
+        assert e.kind == "unfollowed" and e.owner is h["g"]
+        call = f"the scene call at {__file__}:{line}"
+        assert str(e).startswith(f"{cap(call)} left {made(h['g'])}, in Manim, holding other members")
+        assert "made by add, add_to_back, insert and remove" in str(e)
+        _closes(e, f"Every edit of the members of {made(h['g'])} after {call} is made by one of those four methods.")
+        fixed = _unfollowed(True)[0]
+    elif kind == "foreground":
+        s, h = _foreground_through_a_write()
+        e = _stopped(s)
+        assert e.kind == "foreground" and e.entries == [h["grp"]]
+        assert f"where {made(h['t'])} of its source is in the foreground list" in str(e)
+        assert f"Before the timeline the foreground list holds {made(h['grp'])}, whose family holds" in str(e)
+        _closes(e, foreground_closing(made(h["grp"])))
+        _no_source(str(e), *h)
+        fixed = _foreground_through_a_write(True)[0]
+    elif kind == "neighbour":
+        s, h, (tms, add) = _neighbour()
+        e = _stopped(s)
+        assert e.kind == "neighbour" and e.taker is add and e.play is tms
+        assert f"the start of {it(add)} may take them apart" in str(e) and f"while the play of {it(tms)} runs" in str(e)
+        _closes(e, orders_closing(it(add), it(tms)))
+        _no_source(str(e), *h, "tms", "add")
+        fixed = _neighbour(True)[0]
+    else:
+        from palladion.timeline.scenelist import OrderRefused
+
+        s, h, (out, back) = _order_by_times()
+        with pytest.raises(OrderRefused) as got:
+            s.to_wire()
+        e = got.value
+        _order_property(e, out, back)
+        _no_source(str(e), *h, "out", "back")
+        fixed = _order_by_times(True)[0]
+    assert _signature(_raised(fixed)) != _signature(e)
+
+
+def test_a_node_that_draws_itself_inside_the_listed_structure_is_restructured_and_the_correct_scene_draws_manims(
+        pld_ir):
+    """The read's P1: `h` (a Square that draws itself) inside `g`'s structure, both written
+    into. Writing the listed structure in `g`'s place would leave `h`'s own square on
+    screen where Manim's fade takes it off, so the refusal is "restructure", naming `h`. A
+    correct scene written by hand (`h` a VGroup of its square and `a`) draws Manim's
+    picture: nothing is left (`review4`'s `inner_drawn`)."""
+    want = R4["inner_drawn"]
+    assert want["g"] == ["q", "h"] and want["h"] == ["t"]
+    s, h, _ = _inner_drawn()
+    assert refused(s).kind == "restructure"
+    s, h, _ = _inner_drawn(True)
+    ev, last = _evaluated(pld_ir, s)
+    on = want["on"]
+    assert {k: ev.visible(k, last) for k in ("p", "q", "a", "t", "hsq")} == \
+        {"p": on["p"], "q": on["q"], "a": on["a"], "t": on["t"], "hsq": on["h"]}
+
+
+def test_a_copy_is_named_by_the_line_that_copied_it():
+    """A handle made by `copy()` is named by the copy's line, for every handle class that
+    stamps one: a group (no node), a leaf (its node), and a selection of an equation."""
+    original = VGroup(Dot())
+    copied, line = original.copy(), sys._getframe().f_lineno
+    assert O.made_at(copied) == (__file__, line) != O.made_at(original)
+    leaf = Square()
+    twin, line = leaf.copy(), sys._getframe().f_lineno
+    assert O.made_at(twin) == (__file__, line) != O.made_at(leaf)
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("a", "+", "b")
+        part = eq[1]
+        again, line = part.copy(), sys._getframe().f_lineno
+        assert O.made_at(again) == (__file__, line) != O.made_at(part)
+    s = scene(copied, timeline=Sequential(ReplacementTransform(copied[0], Square()), FadeOut(copied)))
+    e = refused(s)
+    assert e.owner is copied and f"names, as its subject, {made(copied)}" in str(e)
 
 
 def test_a_transform_the_tree_proves_after_a_manim_raise_is_no_stop():
@@ -2215,7 +2472,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
                 named = {id(v): k for k, v in ns.items() if not k.startswith("_")}
                 for x in err.entries:
                     entry = named[id(x)]
-                    assert O._desc(x) in err.remedy and entry not in script.unforeground, f"{name}: {err}"
+                    assert O._desc(x)[4:] in err.closing and entry not in script.unforeground, f"{name}: {err}"
                     script.unforeground.append(entry)
             else:  # the taker begins after the transform ends: the transform's item first
                 top = _top(script.case, label)
