@@ -222,7 +222,7 @@ def test_restore_of_what_names_its_own_text_raises_that_text() -> None:
 
     with pytest.raises(DiagnosticError) as e:
         P.Restore(Frame())
-    assert e.value.code == "MANIM_IDIOM" and str(e.value).endswith(SAVE_STATE_FRAME), str(e.value)
+    assert e.value.code == "MANIM_IDIOM" and f"MANIM_IDIOM: {SAVE_STATE_FRAME}" in str(e.value), str(e.value)
     with pytest.raises(DiagnosticError) as e:
         P.Restore(P.Square())
     general = row("top", "Restore").form
