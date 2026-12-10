@@ -1047,16 +1047,10 @@ class _Order:
                     if snk:
                         done = snk
                 return
-            src = sources(node, t)
-            for a, b in zip(src, src[1:]):
-                edge(a, b)
-            if src:
-                ids = {id(e) for e in src}
-                for e in linear(node, t):
-                    if id(e) not in ids:
-                        edge(src[-1], e)
-                if sum(1 for c, tc in zip(node.children, t, strict=True) if linear(c, tc)) > 1:
-                    self.concurrent = True
+            # An untimed Par: nothing proves how its branches' times relate (an anchor, a hold
+            # the solve sizes, a group's rate function), so no edge joins two branches.
+            if sum(1 for c, tc in zip(node.children, t, strict=True) if linear(c, tc)) > 1:
+                self.concurrent = True
 
         relate(root, tree)
         self.events = _topological(linear(root, tree), preds)
