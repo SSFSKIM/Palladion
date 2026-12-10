@@ -258,6 +258,26 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
+  // A deferred choice (validate_stage's list, which bake_stage empties once it has checked it)
+  // still here was never checked: a constant choice that selects no item would draw nothing.
+  if (!deferred_choices.empty()) {
+    const std::uint32_t g = deferred_choices.front();
+    const std::size_t more = deferred_choices.size() - 1;
+    Diagnostic& diag = diagnostics.add(
+        code("PACKAGE_INVALID"),
+        "node " + std::to_string(g) + " is a Glyph whose constant Choice validation deferred" +
+            (more ? ", as are " + std::to_string(more) + " more" : "") +
+            ": no stage of this build checked it, and the bake stage (ir::bake_stage) checks every one");
+    if (g < nodes.size()) {
+      const schema::NodeT& n = *nodes[g];
+      diag.node_id = n.id;
+      if (n.provenance) {
+        diag.file = n.provenance->file;
+        diag.line = n.provenance->line;
+      }
+    }
+    return std::nullopt;
+  }
   return closed_so_far(diagnostics);
 }
 
@@ -384,6 +404,7 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
     if (!package) return false;
     package->verified = Verify::Full;  // its hashes were computed from these bytes just now
     if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics)) return false;
+    build.deferred_choices.clear();  // checked: finish() refuses a build that leaves one unchecked
   }
   return true;
 }

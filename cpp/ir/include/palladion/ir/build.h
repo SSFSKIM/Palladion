@@ -64,12 +64,13 @@ class PackageBuild {
   std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
 
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
-  /// PACKAGE_INVALID for a Morph node with no bake: the build did not run the bake stage.
+  /// PACKAGE_INVALID for a Morph node with no bake, or a glyph left in `deferred_choices`: the
+  /// build did not run the bake stage.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
   /// box; C3 AD9): written by validate_stage, checked by bake_stage once the package is laid
-  /// out and typeset. Empty, the bake stage does no such work.
+  /// out and typeset, which empties it once they pass. Empty, the bake stage does no such work.
   std::vector<std::uint32_t> deferred_choices;
 
  private:
