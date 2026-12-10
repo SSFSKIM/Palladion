@@ -148,30 +148,47 @@ class Indicate(Recorded):
     def _record(self, target) -> None:
         from palladion.mobject.values import fold, is_expr
 
-        by_parts = False
         k = fold(self.scale_factor)
-        # Manim's scale(1) moves nothing
         if is_expr(k) or float(k) != 1:
             by_parts = D.own_scale(self.mobjects[0], "Indicate", "scales its target", grows=False, by_parts=True)
             if not by_parts:
                 target.scale(self.scale_factor)
+        else:  # Manim's scale(1) moves nothing; an arrow's still sets its line's stroke from its length
+            by_parts = D.scales_by_parts(self.mobjects[0])
         self.__dict__["_by_parts"] = by_parts
         target.set_color(self.color)
 
     def _set_up(self):
+        from palladion.mobject.values import fold, is_expr
+
         super()._set_up()
         if not self.__dict__["_by_parts"]:
             return None
         # An arrow's own `scale` keeps its tips at their size: each part by its own map (`_arrow.py`).
         arrow = self.mobjects[0]
         A.refuse_unknown(self, arrow, self.scale_factor)
-        return {"parts": A.parts(self, arrow, arrow._scaled_copy(self.scale_factor), self.scale_factor)}
+        sh = A.shaft(arrow)
+        k = fold(self.scale_factor)
+        if sh is None and getattr(arrow, "path_arc", 0):
+            raise NotImplementedError(
+                f"Indicate of {arrow!r}: Manim scales a curved arrow about the centre of its line's box as it stands "
+                "when it starts, and the ends of this one vary, so that box is not known here. Give its ends as "
+                "numbers")
+        if not is_expr(k) and float(k) == 0:  # a copy scaled by 0: its line a point, its tip at angle π
+            if sh is None:
+                raise NotImplementedError(
+                    f"Indicate of {arrow!r} by 0: Manim's target is the arrow scaled to the centre of its line's box, "
+                    "and the ends of this one vary, so that point is not known here. Give its ends as numbers")
+            parts = A.parts(self, arrow, arrow._scaled_copy(0), 0, moved=sh.centre)
+        else:
+            parts = A.parts(self, arrow, arrow._scaled_copy(self.scale_factor), self.scale_factor)
+        return {"parts": parts, "shaft": sh}
 
     def changes(self) -> list[Change]:
         out = super().changes()
         made = self._ready()
         if made:  # the copy is the target: its weight is the progress
-            out += A.changes(self, made["parts"], self.alpha)
+            out += A.changes(self, made["parts"], self.alpha, sh=made["shaft"], factor=self.scale_factor)
         return out
 
     def _check(self, compiler) -> None:

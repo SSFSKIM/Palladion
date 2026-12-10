@@ -68,7 +68,8 @@ class GrowFromPoint(Recorded):
             A.refuse_unknown(self, arrow, 0)
             start = arrow._scaled_copy(0)
             centre = start.get_center()
-            return {"parts": A.parts(self, arrow, start, 0, moved=complex(centre[0], centre[1])), "point": point}
+            return {"parts": A.parts(self, arrow, start, 0, moved=complex(centre[0], centre[1])), "point": point,
+                    "depth": self._arrow_depth(arrow, point)}
         return self._more()
 
     def _arrow_point(self, arrow):
@@ -83,11 +84,18 @@ class GrowFromPoint(Recorded):
                 "give the point as numbers")
         return list(self.point)
 
+    def _arrow_depth(self, arrow, point):
+        """The move along OUT that `move_to(point)` gives the start: from the arrow's box
+        centre, read when it starts, to the point's depth (a centre or an edge of the
+        arrow's own box, in its plane, moves it by none)."""
+        return point[2] - D.captured_point(self.target, arrow, C.ORIGIN)[2]
+
     def changes(self) -> list[Change]:
         out = super().changes()
         made = self._ready()
         if made and "parts" in made:  # the copy is the start: its weight is 1 - progress
-            out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n), made["point"])
+            out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n), point=made["point"],
+                             depth=made["depth"])
         return out
 
     def _check(self, compiler) -> None:
@@ -117,6 +125,9 @@ class GrowFromCenter(GrowFromPoint):
     def _arrow_point(self, arrow):
         return D.captured_point(self.target, arrow, C.ORIGIN)  # the arrow's box, when it starts
 
+    def _arrow_depth(self, arrow, point):
+        return 0.0
+
 
 class GrowFromEdge(GrowFromPoint):
     """Puts `mobject` on screen and grows it from the point of its box toward `edge`."""
@@ -130,6 +141,9 @@ class GrowFromEdge(GrowFromPoint):
 
     def _arrow_point(self, arrow):
         return D.captured_point(self.target, arrow, self.edge)  # the arrow's box, when it starts
+
+    def _arrow_depth(self, arrow, point):
+        return 0.0
 
 
 class GrowArrow(GrowFromPoint):

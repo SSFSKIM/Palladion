@@ -24,6 +24,7 @@ RIGHTWARD = [["new", "ar", "Arrow", [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]]
 SLANTED = [["new", "ar", "Arrow", [-1.0, -1.0, 0.0], [2.0, 1.0, 0.0]]]
 # Short enough that its stroke is thinned by its length (5 x 0.6 = 3 < 6): it follows the length.
 SHORT = [["new", "ar", "Arrow", [0.5, -0.5, 0.0], [0.5, 0.1, 0.0], {"buff": 0}]]
+CURVED = [["new", "ar", "Arrow", [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], {"path_arc": 1.6}]]
 DOUBLE = [["new", "ar", "DoubleArrow", [-1.5, 0.5, 0.0], [1.0, -0.5, 0.0]]]
 SHORT_DOUBLE = [["new", "ar", "DoubleArrow", [-0.3, 0.2, 0.0], [0.4, 0.2, 0.0], {"buff": 0}]]
 LINEAR = [["new", "lin", "rate_linear"]]
@@ -76,6 +77,19 @@ CASES = [
     case("Indicate of an arrow in a placed owner, under a lag", "Indicate",
          steps=SLANTED + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [0.4]], ["do", "o", "scale", [0.8]],
                           ["do", "o", "shift", [[0.5, -1.0, 0.0]]]], add=["o"], lag_ratio=0.2),
+    # A curved line's box centre, which Manim's `scale` scales about, is no fixed point of
+    # the line under a turn: Indicate scales about the box of the line as it then stands.
+    case("Indicate of a curved arrow turned before it", "Indicate",
+         steps=CURVED + [["do", "ar", "rotate", [0.7]]], add=True),
+    # By 0 the copy's line is a point and its tip points at angle π, whatever the turn.
+    case("Indicate by 0 of an arrow turned before it", "Indicate", steps=RIGHTWARD + [["do", "ar", "rotate", [0.7]]],
+         add=True, scale_factor=0),
+    case("Indicate by 0 of a curved arrow turned before it", "Indicate",
+         steps=CURVED + [["do", "ar", "rotate", [0.7]]], add=True, scale_factor=0),
+    # By 1 Manim's `scale` moves no point and still sets the line's stroke from its length.
+    case("Indicate by 1 of an arrow its stroke narrowed before it", "Indicate",
+         steps=SLANTED + [["do", "ar", "set_stroke", [], {"width": 2, "family": False}]], add=True, scale_factor=1),
+    case("GrowFromPoint of an arrow from a point off its plane", "GrowFromPoint", [0.5, -0.5, 2.0], frames=15),
     case("GrowFromCenter of an arrow in a placed owner", "GrowFromCenter",
          steps=RIGHTWARD + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [-0.6]], ["do", "o", "scale", [1.3]],
                             ["do", "o", "shift", [[-0.5, 0.5, 0.0]]]], add=["o"]),

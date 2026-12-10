@@ -31,6 +31,11 @@ BEFORE = {
     "Indicate of a short arrow its group scaled before it": (("g", "scale"), lambda o: [o["g"].animate.scale(1.2)]),
     "Indicate of an arrow its stroke narrowed before it": (
         ("ar", "set_stroke"), lambda o: [o["ar"].animate.set_stroke(width=2, family=False)]),
+    "Indicate of a curved arrow turned before it": (("ar", "rotate"), lambda o: [o["ar"].animate.rotate(0.7)]),
+    "Indicate by 0 of an arrow turned before it": (("ar", "rotate"), lambda o: [o["ar"].animate.rotate(0.7)]),
+    "Indicate by 0 of a curved arrow turned before it": (("ar", "rotate"), lambda o: [o["ar"].animate.rotate(0.7)]),
+    "Indicate by 1 of an arrow its stroke narrowed before it": (
+        ("ar", "set_stroke"), lambda o: [o["ar"].animate.set_stroke(width=2, family=False)]),
 }
 
 
@@ -283,4 +288,21 @@ def test_an_owner_moved_while_it_plays_is_refused() -> None:
     s.timeline = Sequential(AnimationGroup(Indicate(arrow), owner.animate.shift(UP)))
     with pytest.raises(NotImplementedError, match=PREFIX + r"AnimationBuilder changes the place of Owned, which it is "
                                                           r"drawn inside, while it plays"):
+        s.to_wire()
+
+
+def test_recorded_refusals_stand() -> None:
+    """Two named refusals kept for this head: an Indicate of the tip alone before one of
+    the arrow (the check compares which animations moved each part, not where they left
+    it, so a tip that comes back is refused), and a numeric GrowFromPoint of an arrow
+    whose line is a point (its length is twice its buff), whose parts' fit fails."""
+    from palladion import ORIGIN, RIGHT, GrowFromPoint
+
+    s = _played(lambda a, o: Indicate(a.tip), lambda a, o: Indicate(a))
+    with pytest.raises(NotImplementedError, match=PREFIX + r"an animation before it left its parts in different poses"):
+        s.to_wire()
+    s = Scene(fps=FPS)
+    s.timeline = Sequential(GrowFromPoint(Arrow(ORIGIN, RIGHT / 2), (1.0, 1.0, 0.0)))
+    with pytest.raises(NotImplementedError, match=r"^<Arrow>: its points are no turn, scale and move of its "
+                                                  r"node's own"):
         s.to_wire()

@@ -216,12 +216,68 @@ def _zero(w) -> bool:
     return not isinstance(w, Expr) and float(w) == 0.0
 
 
-def changes(anim, made: list[Part], weight, point=None) -> list[Change]:
+@dataclass(frozen=True)
+class Shaft:
+    """The arrow's line with its tips popped, as authored (what Manim's `scale` scales,
+    about its box's centre): its points as complex numbers, and that centre. A straight
+    shaft's box centre is its midpoint, which every similarity keeps; a curved one's is
+    not (`posed_centre`)."""
+
+    points: tuple
+    centre: complex
+    straight: bool
+
+
+def shaft(arrow) -> Shaft | None:
+    """The authored shaft (`Shaft`), or None where its points vary."""
+    popped = arrow.copy()
+    popped.pop_tips()
+    if _varies(popped.points):
+        return None
+    pts = np.asarray(popped.points, dtype=float).reshape(-1, 3)
+    z = pts[:, 0] + 1j * pts[:, 1]
+    centre = complex(*np.asarray(popped.get_center(), dtype=float)[:2])
+    chord = z[-1] - z[0]
+    straight = abs(chord) > 0 and float(np.abs(((z - z[0]) * np.conj(chord)).imag).max()) <= _TOL * abs(chord) ** 2
+    return Shaft(tuple(complex(v) for v in z), centre, straight)
+
+
+def _posed_centre(sh: Shaft, d_re, d_im) -> tuple:
+    """The centre of the box of `d` times the shaft's points (no move): where Manim's
+    `scale` of the arrow as it stands, a similarity `D` of the authored one, scales
+    about, less `D(0)`."""
+    if sh.straight:
+        c = sh.centre
+        return d_re * c.real - d_im * c.imag, d_re * c.imag + d_im * c.real
+    xs = [d_re * q.real - d_im * q.imag for q in sh.points]
+    ys = [d_re * q.imag + d_im * q.real for q in sh.points]
+    return (_mid(xs), _mid(ys))
+
+
+def _mid(vs) -> object:
+    lo = hi = vs[0]
+    for v in vs[1:]:
+        lo, hi = X.minimum(lo, v), X.maximum(hi, v)
+    return (lo + hi) / 2
+
+
+def changes(anim, made: list[Part], weight, *, point=None, depth=0.0, sh: Shaft | None = None,
+            factor=None) -> list[Change]:
     """The changes of each part's node at progress `p`: `weight(p, index, count)` is the
     weight of the copy's end in Manim's blend (1 - progress where the copy is the start,
-    the progress where it is the target). `point`: a grower's, read when the animation
-    starts (its start is moved there); None for Indicate. Where the weight is a known 0
-    (a blend at the arrow's own end) each value is the node's own."""
+    the progress where it is the target). Where the weight is a known 0 (a blend at the
+    arrow's own end) each value is the node's own.
+
+    - A grower: `point`, read when it starts, which its start is moved to, and `depth`, the
+      move along OUT that takes the arrow's box centre there.
+    - Indicate (`factor`, `sh` the authored shaft): its copy is `scale(factor)` about the
+      centre of the shaft's box as the arrow stands then. By 0, the copy is a grower's
+      start without the move (its point that centre); by 1, it moves nothing, and only
+      the line's stroke goes to the width Manim's `scale` sets."""
+    k = None if factor is None else fold(factor)
+    known = k is not None and not is_expr(k)
+    zero, one = known and float(k) == 0, known and float(k) == 1
+    absolute = point is not None or zero
     out = []
     for part in made:
         node, frame = part.node, part.frame
@@ -234,30 +290,52 @@ def changes(anim, made: list[Part], weight, point=None) -> list[Change]:
             s, th = node.read("scale", 0, captured=True), node.read("angle", 0, captured=True)
             return s * X.cos(th), s * X.sin(th)
 
-        if point is None:
+        def linear(start=start, frame=frame, ginv=ginv):
+            """`d = f n / gamma`, the linear part of `D`, and `f`, the frame's."""
+            n_re, n_im = start()
+            f_re, f_im = (1.0, 0.0) if frame.W is None else (frame.W[0][0], frame.W[0][1])  # W's first column
+            fn_re, fn_im = f_re * n_re - f_im * n_im, f_re * n_im + f_im * n_re
+            return (fn_re * ginv.real - fn_im * ginv.imag, fn_re * ginv.imag + fn_im * ginv.real), (f_re, f_im)
+
+        def origin(cur, start=start, frame=frame, ginv=ginv, tau=tau):
+            """`D(0) = F(N(G^-1 0)) = f (n (-tau / gamma) + T) + t_F`, and `t_F`."""
+            (_, _), (f_re, f_im) = linear()
+            t = [0.0, 0.0, 0.0] if frame.W is None else frame._t()
+            n_re, n_im = start()
+            m_re = -(tau.real * ginv.real - tau.imag * ginv.imag)
+            m_im = -(tau.real * ginv.imag + tau.imag * ginv.real)
+            y_re, y_im = n_re * m_re - n_im * m_im + cur[0], n_re * m_im + n_im * m_re + cur[1]
+            return (f_re * y_re - f_im * y_im + t[0], f_re * y_im + f_im * y_re + t[1]), t
+
+        if not absolute:
             def blend(p, part=part, a_re=a_re, a_im=a_im):
                 """`(w, A)`: the copy's weight and the blend's turn and scale."""
                 w = weight(p, part.index, part.count)
                 return w, (1 + w * (a_re - 1), w * a_im)
 
-            def moved(p, cur, blend=blend, start=start, c_re=c_re, c_im=c_im, ginv=ginv, tau=tau):
-                """`T + (n / gamma)(w c + (A - 1) tau)`: `N G^-1 S G` on the node."""
+            def moved(p, cur, blend=blend, start=start, linear=linear, c_re=c_re, c_im=c_im, ginv=ginv, tau=tau):
+                """`T + (n / gamma)(w c + (A - 1) tau) + w v / f`: `N G^-1 S G` on the node,
+                then the move `v = (1 - k)(p_X - D(p_A))` by which scaling about the posed
+                shaft's box centre differs from scaling about the authored one's image."""
                 w, (re, im) = blend(p)
                 vx = w * c_re + (re - 1) * tau.real - im * tau.imag
                 vy = w * c_im + im * tau.real + (re - 1) * tau.imag
                 n_re, n_im = start()
                 q_re, q_im = n_re * ginv.real - n_im * ginv.imag, n_re * ginv.imag + n_im * ginv.real
-                return (cur[0] + q_re * vx - q_im * vy, cur[1] + q_im * vx + q_re * vy, cur[2])
+                x, y = cur[0] + q_re * vx - q_im * vy, cur[1] + q_im * vx + q_re * vy
+                if sh is not None and not sh.straight:
+                    (d_re, d_im), (f_re, f_im) = linear()
+                    px, py = _posed_centre(sh, d_re, d_im)
+                    c = sh.centre
+                    ux = (1 - k) * (px - (d_re * c.real - d_im * c.imag))
+                    uy = (1 - k) * (py - (d_re * c.imag + d_im * c.real))
+                    fi = f_re * f_re + f_im * f_im
+                    x = x + w * (ux * f_re + uy * f_im) / fi
+                    y = y + w * (uy * f_re - ux * f_im) / fi
+                return (x, y, cur[2])
         else:
-            def linear(start=start, frame=frame, ginv=ginv):
-                """`d = f n / gamma`, the linear part of `D`, and `f`, the frame's."""
-                n_re, n_im = start()
-                f_re, f_im = (1.0, 0.0) if frame.W is None else (frame.W[0][0], frame.W[0][1])  # W's first column
-                fn_re, fn_im = f_re * n_re - f_im * n_im, f_re * n_im + f_im * n_re
-                return (fn_re * ginv.real - fn_im * ginv.imag, fn_re * ginv.imag + fn_im * ginv.real), (f_re, f_im)
-
             def blend(p, part=part, a_re=a_re, a_im=a_im, linear=linear):
-                """`(w, A)`, `A = (1 - w) + w a e^{-iθ}`: the start's tip is turned by `a`
+                """`(w, A)`, `A = (1 - w) + w a e^{-iθ}`: the copy's tip is turned by `a`
                 from the authored arrow's, whatever the arrow's turn at the start."""
                 w = weight(p, part.index, part.count)
                 if _zero(w):
@@ -267,28 +345,30 @@ def changes(anim, made: list[Part], weight, point=None) -> list[Change]:
                 u_re, u_im = d_re / r, -d_im / r  # e^{-iθ}
                 return w, (1 - w + w * (a_re * u_re - a_im * u_im), w * (a_re * u_im + a_im * u_re))
 
-            def moved(p, cur, blend=blend, linear=linear, start=start, frame=frame, c_re=c_re, c_im=c_im,
-                      ginv=ginv, tau=tau, a_re=a_re, a_im=a_im):
+            def moved(p, cur, blend=blend, linear=linear, origin=origin, frame=frame, c_re=c_re, c_im=c_im,
+                      a_re=a_re, a_im=a_im):
                 """`A T + (K + (A - 1) t_F) / f`: `F^-1 S F N` on the node, with
-                `K = w (P + |d| (c0 - b0) - a e^{-iθ} D(0))`."""
+                `K = w (P + |d| (c0 - b0) - a e^{-iθ} D(0))`, `P` the point the copy is
+                centred at (a grower's; Indicate's by 0: the posed shaft's box centre)."""
                 w, (re, im) = blend(p)
                 (d_re, d_im), (f_re, f_im) = linear()
                 r = X.sqrt(d_re * d_re + d_im * d_im)
                 al_re, al_im = (a_re * d_re + a_im * d_im) / r, (a_im * d_re - a_re * d_im) / r  # a e^{-iθ}
-                t = [0.0, 0.0] if frame.W is None else frame._t()
-                n_re, n_im = start()
-                # D(0) = F(N(G^-1 0)) = f (n (-tau / gamma) + T) + t_F
-                m_re = -(tau.real * ginv.real - tau.imag * ginv.imag)
-                m_im = -(tau.real * ginv.imag + tau.imag * ginv.real)
-                y_re, y_im = n_re * m_re - n_im * m_im + cur[0], n_re * m_im + n_im * m_re + cur[1]
-                e_re, e_im = f_re * y_re - f_im * y_im + t[0], f_re * y_im + f_im * y_re + t[1]
-                k_re = w * (point[0] + r * c_re - (al_re * e_re - al_im * e_im))
-                k_im = w * (point[1] + r * c_im - (al_re * e_im + al_im * e_re))
+                (e_re, e_im), t = origin(cur)
+                if point is not None:
+                    p_re, p_im = point[0], point[1]
+                else:
+                    cx, cy = _posed_centre(sh, d_re, d_im)
+                    p_re, p_im = cx + e_re, cy + e_im
+                k_re = w * (p_re + r * c_re - (al_re * e_re - al_im * e_im))
+                k_im = w * (p_im + r * c_im - (al_re * e_im + al_im * e_re))
                 v_re = k_re + (re - 1) * t[0] - im * t[1]
                 v_im = k_im + im * t[0] + (re - 1) * t[1]
                 fi = f_re * f_re + f_im * f_im
                 x_re, x_im = (v_re * f_re + v_im * f_im) / fi, (v_im * f_re - v_re * f_im) / fi
-                return (re * cur[0] - im * cur[1] + x_re, im * cur[0] + re * cur[1] + x_im, cur[2])
+                fz = 1.0 if frame.W is None else frame.W[2][2]
+                z = cur[2] if _zero(depth) else cur[2] + w * depth / fz
+                return (re * cur[0] - im * cur[1] + x_re, im * cur[0] + re * cur[1] + x_im, z)
 
         def translation(p, cur, blend=blend, moved=moved):
             if _zero(blend(p)[0]):
@@ -306,8 +386,9 @@ def changes(anim, made: list[Part], weight, point=None) -> list[Change]:
             h = _hypot(re, im)
             return (h * cur[0], h * cur[1], cur[2])
 
-        out += [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
-                Change(node, "scale", scale)]
+        if not one:  # by 1 Manim's `scale` moves no point: only the line's stroke changes
+            out += [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
+                    Change(node, "scale", scale)]
         if part.stroke is not None:
             initial, per_length = part.stroke
 
