@@ -1243,6 +1243,29 @@ def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
     s.to_wire()
 
 
+def test_only_the_allowed_kinds_with_their_defaults_are_timed():
+    """The windows' allow-list holds the kinds by their class (a subclass, `LaggedStartMap`,
+    is off it) and their defaults by value (a lag ratio, rate function, run time or group
+    of their own is off it)."""
+    from palladion import rate as R
+    from palladion.timeline import scenelist as SL
+
+    class MySuccession(Succession):
+        pass
+
+    def two():
+        return FadeIn(Dot()), FadeOut(Dot())
+
+    assert SL._allowed(Succession(*two())) and SL._allowed(LaggedStart(*two())) and SL._allowed(AnimationGroup(*two()))
+    assert not SL._allowed(MySuccession(*two()))
+    assert not SL._allowed(LaggedStartMap(FadeIn, VGroup(Dot(), Dot())))
+    assert not SL._allowed(Succession(*two(), rate_func=R.rush_from))
+    assert not SL._allowed(LaggedStart(*two(), lag_ratio=0.2))
+    assert not SL._allowed(AnimationGroup(*two(), run_time=3))
+    assert not SL._allowed(AnimationGroup(*two(), group=VGroup(Dot())))
+    assert not SL._allowed(AnimationGroup(Succession(*two(), rate_func=R.rush_from)))
+
+
 def test_a_raise_in_every_order_with_writes_before_it_that_depend_on_the_order_is_refused(tmp_path, monkeypatch):
     """own0455 with its Parallels untimed: Manim raises in every order the tree allows, but
     the writes before the raise differ between orders, so the part rule refuses the pair:
