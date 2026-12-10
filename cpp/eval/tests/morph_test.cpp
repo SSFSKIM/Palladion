@@ -1124,8 +1124,9 @@ TEST(Morph, ATrimmedHeldMorphsLineIsRaisedToACubic) {
   Package s;
   const auto iv1 = s.frames(10), iv2 = s.frames(10);
   s.t().root = s.seq({iv1, iv2, s.frames(2)});
-  const curve::PathD from{{0, 1, 1, 1, 1}, {-1, -1, 1, -1, 1, 1, -1, 1, -1, -0.5}};
-  const curve::PathD to{{0, 1, 1, 1, 1}, {-2, -2, 2, -2, 2, 2, -2, 2, -2, -1}};
+  // Closed within Manim's tolerance (relative, at coordinates of a hundred), short by 5e-4.
+  const curve::PathD from{{0, 1, 1, 1, 1}, {-100, -100, 100, -100, 100, 100, -100, 100, -100, -99.9995}};
+  const curve::PathD to{{0, 1, 1, 1, 1}, {-120, -120, 120, -120, 120, 120, -120, 120, -120, -119.9995}};
   const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to)), tri = s.path(0, data_of(kTriangle));
   const auto one = morph(s, 0, a, z, iv1);
   s.tween(one, P::MorphProgress, iv1, constant({0}), constant({1}));
