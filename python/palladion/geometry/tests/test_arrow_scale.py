@@ -82,3 +82,39 @@ def test_the_arrows_scale_carries_the_mark_and_an_override_does_not() -> None:
             return super().scale(factor, **kwargs)
 
     assert not getattr(Mine.scale, "scales_by_parts", False)
+
+
+def test_a_part_that_is_not_one_similarity_of_the_arrows_has_no_map() -> None:
+    # Manim's second tip finds the point line a rounding long and pulls it out to its base:
+    # the copy's line is (1.1, 0.4, 0.4, 0.4) along x, which no one map gives.
+    arrow = G.DoubleArrow((-1.5, -0.5, 0.0), (3.0, 1.0, 0.0))
+    line, *tips = arrow._scale_parts(arrow._scaled_copy(0.0))
+    assert line[2] is None and line[3] is None
+    for part, other, a, c in tips:
+        np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
+
+
+def test_a_double_arrow_whose_ends_vary_is_refused_at_scale_0() -> None:
+    with pytest.raises(NotImplementedError, match="rounding"):
+        G.DoubleArrow(A, (V, 1.0, 0.0))._scaled_copy(0.0)
+    single = G.Arrow(A, (V, 1.0, 0.0))
+    assert len(single._scale_parts(single._scaled_copy(X.const(0.0)))) == 2  # a constant 0 folds
+
+
+@pytest.mark.parametrize("make", [lambda: G.Arrow((-1, -0.5, 0.2), (2, 1, 0.2)), lambda: G.Arrow(A, B).flip(),
+                                  lambda: G.Arrow(A, B, tip_length=0)], ids=["height", "flipped", "no-tip-length"])
+def test_rounding_and_points_are_parts_too(make) -> None:
+    arrow = make()
+    for part, other, a, c in arrow._scale_parts(arrow._scaled_copy(1.2)):
+        np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
+
+
+def test_a_point_made_a_segment_has_no_map_and_a_still_arrow_moves() -> None:
+    short = G.Arrow((0, 0, 0), (2, 0, 0), buff=0, tip_length=0.5).scale(0.25)  # its line a point
+    line, _ = short._scale_parts(short._scaled_copy(1.2))
+    assert np.ptp(np.asarray(short.points, dtype=float), axis=0).max() < 1e-12
+    assert line[2] is None or np.ptp(np.asarray(line[1].points, dtype=float), axis=0).max() < 1e-12
+    still = G.Arrow(A, B).scale(0)
+    start = still._scaled_copy(0).move_to(still.get_corner((-1, 0, 0)))
+    for part, other, a, c in still._scale_parts(start):
+        np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
