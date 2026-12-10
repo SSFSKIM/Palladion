@@ -357,6 +357,192 @@ TEST(Dash, NonFiniteOffsetIsZeroAndTrailingMoveOpensThePath) {
   EXPECT_FALSE(is_closed(Spline::of(open)));
 }
 
+// Closure for dashing without a Close (C1 K5.c moved the stroke's closure to the stroker; the SDK
+// stops writing Close, and a pattern's seam is decided on the path's own points instead).
+
+namespace {
+
+// A polygon as the SDK writes it: each edge a cubic with handles at a third and two thirds, the
+// last anchor the first point exactly; with or without the Close the SDK wrote before K5.c.
+PathD sdk_polygon(std::initializer_list<std::array<double, 2>> corners, bool close) {
+  PathD p;
+  std::vector<std::array<double, 2>> c(corners);
+  p.verbs.push_back(std::uint8_t(Verb::Move));
+  p.points.insert(p.points.end(), {c[0][0], c[0][1]});
+  for (std::size_t i = 0; i < c.size(); ++i) {
+    const auto a = c[i], b = c[(i + 1) % c.size()];
+    p.verbs.push_back(std::uint8_t(Verb::Cubic));
+    p.points.insert(p.points.end(), {a[0] + (b[0] - a[0]) / 3, a[1] + (b[1] - a[1]) / 3, a[0] + 2 * (b[0] - a[0]) / 3,
+                                     a[1] + 2 * (b[1] - a[1]) / 3, b[0], b[1]});
+  }
+  if (close) p.verbs.push_back(std::uint8_t(Verb::Close));
+  return p;
+}
+
+// circle(8) with its last anchor the first point exactly (as an SDK shape whose ends are equal),
+// with or without its Close.
+PathD sdk_circle(bool close) {
+  PathD p = circle(8);
+  p.verbs.pop_back();
+  p.points[p.points.size() - 2] = p.points[0];
+  p.points.back() = p.points[1];
+  if (close) p.verbs.push_back(std::uint8_t(Verb::Close));
+  return p;
+}
+
+PathD without_close(PathD p) {
+  p.verbs.erase(std::remove(p.verbs.begin(), p.verbs.end(), std::uint8_t(Verb::Close)), p.verbs.end());
+  return p;
+}
+
+PathD scaled(const PathD& p, double k) {
+  PathD out = p;
+  for (double& v : out.points) v *= k;
+  return out;
+}
+
+bool same_outline(const Path& a, const Path& b) { return a.verbs() == b.verbs() && a.points() == b.points(); }
+
+}  // namespace
+
+TEST(DashClosure, EndsMeetIsTheSdksTestRelativeToTheLastPoint) {
+  // |first - last| <= 1e-6 + 1e-5 |last| per coordinate: at x = 1.000005e-6 from the origin the
+  // ends meet when the far point is last, and not when it is first.
+  const double x = 1.000005e-6;
+  EXPECT_TRUE(ends_meet({0, 0}, {x, 0}));
+  EXPECT_FALSE(ends_meet({x, 0}, {0, 0}));
+  EXPECT_TRUE(ends_meet({0, 0}, {0, x}));
+  EXPECT_FALSE(ends_meet({0, x}, {0, 0}));
+  // The pattern's seam reads it in that order: a contour from the origin ending at x is closed.
+  PathD p = sdk_polygon({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, false);
+  p.points[p.points.size() - 2] = x;
+  EXPECT_TRUE(closed_for_dashing(Spline::of(p), Spline::of(p).subpaths()[0]));
+  PathD q = sdk_polygon({{x, 0}, {1, 0}, {1, 1}, {0, 1}}, false);
+  q.points[q.points.size() - 2] = 0;
+  EXPECT_FALSE(closed_for_dashing(Spline::of(q), Spline::of(q).subpaths()[0]));
+}
+
+TEST(DashClosure, ASquareWithoutItsCloseIsOneDashThroughItsStartCorner) {
+  // V3's case: the unit square as the SDK writes it, no Close, Dash(pattern=(2.5, 1.0)): [0, 2.5],
+  // [3.5, 4] meet at the start corner and are one dash, drawn as one run (a join there, no caps),
+  // byte for byte what the square with its Close gives.
+  const PathD open = sdk_polygon({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, false);
+  const PathD closed = sdk_polygon({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, true);
+  const DashPattern pattern{{2.5, 1.0}, 0};
+  const PathD out = dash(open, pattern);
+  EXPECT_EQ(count(out, Verb::Move), 1);
+  EXPECT_EQ(out, dash(closed, pattern));
+  // Through the stroker, under butt and round caps: the same outline.
+  for (Cap cap : {Cap::Butt, Cap::Round}) {
+    const StrokeStyle style{0.05f, cap, Join::Miter, 4};
+    const Path a = to_path(out), b = to_path(dash(closed, pattern));
+    EXPECT_TRUE(same_outline(stroke_draw(a, Affine{}, a, style, 1e-3f), stroke_draw(b, Affine{}, b, style, 1e-3f)));
+  }
+}
+
+TEST(DashClosure, WithoutItsCloseAClosedShapeDashesAndStrokesAsWithIt) {
+  // C1's property for SDK shapes whose ends are equal: a corner-seamed polygon and a smooth
+  // contour (Manim's cubic circle), under a pattern whose seam joins and one whose single dash
+  // covers the whole contour. The dash geometry differs only by the Close the source carried,
+  // written where a whole closed subpath is emitted; the stroked outlines are the same bytes.
+  struct Case {
+    const char* name;
+    PathD open, closed;
+  };
+  const Case cases[] = {{"polygon", sdk_polygon({{0, 0}, {2, 0}, {2, 1}, {0, 1}}, false),
+                         sdk_polygon({{0, 0}, {2, 0}, {2, 1}, {0, 1}}, true)},
+                        {"circle", sdk_circle(false), sdk_circle(true)}};
+  struct Pattern {
+    DashPattern pattern;
+    int closes;  // Close verbs the closed source's dashes carry: one dash covers it all
+  };
+  const Pattern patterns[] = {{{{2.5, 1.0}, 0}, 0}, {{{1.0, 0.5}, 0.25}, 0}, {{{100, 1}, 0}, 1}};
+  for (const Case& c : cases)
+    for (const Pattern& p : patterns) {
+      const PathD a = dash(c.open, p.pattern), b = dash(c.closed, p.pattern);
+      EXPECT_EQ(count(b, Verb::Close), p.closes) << c.name;
+      EXPECT_EQ(count(a, Verb::Close), 0) << c.name;
+      EXPECT_EQ(a, without_close(b)) << c.name;
+      for (Cap cap : {Cap::Butt, Cap::Round}) {
+        const StrokeStyle style{0.05f, cap, Join::Miter, 4};
+        const Path pa = to_path(scaled(a, 100)), pb = to_path(scaled(b, 100));
+        const Affine to_scene{0.01f, 0, 0, 0.01f, 0, 0};
+        EXPECT_TRUE(same_outline(stroke_draw(pa, to_scene, pa, style, 0.05f), stroke_draw(pb, to_scene, pb, style, 0.05f)))
+            << c.name << " cap " << int(cap);
+      }
+    }
+}
+
+TEST(DashClosure, ClosedForDashingNeverClosesAStroke) {
+  // Ends 5e-7 apart near the origin meet by the local test; drawn at a scale of 1e3 they are 5e-4
+  // apart in scene units, which the stroker's test (K5.c) keeps open. Nothing path operations
+  // write closes the stroke: no Close where the source had none, so the outline is the open
+  // stroke (stroke_draw with no subpath closed is stroke() of the device path).
+  PathD square = sdk_polygon({{0, 0}, {1e-3, 0}, {1e-3, 1e-3}, {0, 1e-3}}, false);
+  square.points[square.points.size() - 2] = 5e-7;
+  ASSERT_TRUE(closed_for_dashing(Spline::of(square), Spline::of(square).subpaths()[0]));
+  PathD two = square;  // and a second subpath beside it, so a trim can show the square whole
+  two.verbs.push_back(std::uint8_t(Verb::Move));
+  two.points.insert(two.points.end(), {0.01, 0});
+  two.verbs.push_back(std::uint8_t(Verb::Line));
+  two.points.insert(two.points.end(), {0.02, 0});
+  const PathD shown[] = {
+      trim(two, 0, 0.9, TrimMode::Proportion),             // the square whole, the line cut
+      dash(square, DashPattern{{1, 1}, 0}),                // one dash covers the whole contour
+      dash(square, DashPattern{{2.5e-3, 1e-3}, 0}),        // a dash through the seam
+  };
+  const Affine to_scene{1000, 0, 0, 1000, 0, 0};
+  for (const PathD& p : shown) {
+    EXPECT_EQ(count(p, Verb::Close), 0);
+    for (Cap cap : {Cap::Butt, Cap::Round}) {
+      const StrokeStyle style{2, cap, Join::Miter, 4};
+      const Path local = to_path(p), device = to_path(scaled(p, 1000));
+      const Path drawn = stroke_draw(local, to_scene, device, style, 0.05f);
+      EXPECT_TRUE(same_outline(drawn, stroke(device, style, 0.05f))) << int(cap);
+      PathD shut = scaled(p, 1000);  // the same, closed: a different outline
+      shut.verbs.insert(shut.verbs.begin() + std::ptrdiff_t(1 + 4), std::uint8_t(Verb::Close));
+      if (count(p, Verb::Move) == 2)  // the trimmed path: its square is curves 1 to 4
+        EXPECT_FALSE(same_outline(drawn, stroke(to_path(shut), style, 0.05f))) << int(cap);
+    }
+  }
+  // The dash through the seam is one open run.
+  EXPECT_EQ(count(shown[2], Verb::Move), 1);
+}
+
+TEST(DashClosure, EndsThatDoNotMeetStayOpenAtTheStart) {
+  PathD p = sdk_polygon({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, false);
+  p.points[p.points.size() - 2] = 0.01;  // the last anchor short of the start
+  EXPECT_FALSE(closed_for_dashing(Spline::of(p), Spline::of(p).subpaths()[0]));
+  EXPECT_EQ(count(dash(p, DashPattern{{2.5, 1.0}, 0}), Verb::Move), 2);
+}
+
+TEST(DashClosure, ManimsDashesAndCountDoNotReadIt) {
+  // ManimDash keeps Manim's is_closed on the path's first and last points: for an SDK shape with
+  // equal ends, its dashes and its DashedLine count are those of the shape with its Close, up to
+  // that Close where a dash holds the whole contour.
+  for (const PathD& open : {sdk_polygon({{0, 0}, {2, 0}, {2, 1}, {0, 1}}, false), sdk_circle(false)}) {
+    PathD closed = open;
+    closed.verbs.push_back(std::uint8_t(Verb::Close));
+    for (const ManimDash& d : {ManimDash{15, 0.5, 0, true}, ManimDash{7, 0.3, 0.4, false}, ManimDash{1, 1, 0, true}})
+      EXPECT_EQ(dash(open, d), without_close(dash(closed, d)));
+    EXPECT_EQ(manim_dash_count(Spline::of(open), 0.1, 0.5), manim_dash_count(Spline::of(closed), 0.1, 0.5));
+    EXPECT_EQ(is_closed(Spline::of(open)), is_closed(Spline::of(closed)));
+  }
+}
+
+TEST(DashClosure, AMorphEndpointWithoutItsCloseHasTheSamePoints) {
+  // The morph bake takes an endpoint by manim_points, which reads a Close only to add Manim's
+  // closing line where the ends lie more than 1e-4 apart. For an SDK shape whose ends are equal
+  // the Close adds nothing, so its points are the same without it. (Ends within the SDK's
+  // tolerance but more than 1e-4 apart, possible only at coordinates beyond about 7, lose that
+  // line without the Close: the SDK's change, not this one's.)
+  for (const PathD& open : {sdk_polygon({{0, 0}, {2, 0}, {2, 1}, {0, 1}}, false), sdk_circle(false)}) {
+    PathD closed = open;
+    closed.verbs.push_back(std::uint8_t(Verb::Close));
+    EXPECT_EQ(manim_points(open), manim_points(closed));
+  }
+}
+
 TEST(ShapeKey, Sha256Vectors) {
   auto hex = [](std::string s) {
     return to_hex(sha256(std::span(reinterpret_cast<const std::uint8_t*>(s.data()), s.size())));

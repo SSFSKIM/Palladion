@@ -30,6 +30,13 @@ CurvePos last(const Spline& s) { return {std::uint32_t(s.size() - 1), 1.0}; }
 
 }  // namespace
 
+bool closed_for_dashing(const Spline& spline, const Spline::Subpath& subpath) {
+  if (subpath.closed) return true;
+  if (subpath.count == 0) return false;
+  const auto& curves = spline.curves();
+  return ends_meet(curves[subpath.first].start(), curves[subpath.first + subpath.count - 1].end());
+}
+
 bool is_closed(const Spline& spline) {
   if (spline.size() == 0) return false;
   const auto p0 = spline.first_point(), p1 = spline.last_point();
@@ -172,8 +179,8 @@ std::vector<Dash> pattern_dashes(const Spline& spline, const ArcLengths& lengths
       e = (e + 1) % l.size();
       remain = l[e];
     }
-    // A closed contour painted across its start is one dash through the seam (as SVG renderers
-    // join it), unless one dash already covers the whole contour.
+    // A contour closed for dashing (closed_for_dashing) painted across its start is one dash
+    // through the seam (as SVG renderers join it), unless one dash already covers the whole contour.
     if (sp.closed && head != SIZE_MAX && tail != SIZE_MAX && head != tail) {
       Dash merged = std::move(out[tail]);
       merged.parts.insert(merged.parts.end(), out[head].parts.begin(), out[head].parts.end());

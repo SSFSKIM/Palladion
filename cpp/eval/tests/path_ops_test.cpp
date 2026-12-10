@@ -817,5 +817,70 @@ TEST(DashLength, ADashedLineEqualsManimsDashedLine) {
   std::printf("largest deviation from Manim's DashedLine through Dash.dash_length: %.3g units\n", worst);
 }
 
+// Closure for a pattern's dashes without a Close (spline.h ends_meet, dash.h closed_for_dashing):
+// the SDK stops writing the Close it wrote for a closed shape (C1 K5.c), and the seam is decided
+// on the path's own points as the evaluator holds them, float64 from the package.
+
+/// The square [-1, 1]^2 as the SDK writes it: four cubics, the last anchor the first point.
+std::vector<std::uint8_t> sdk_square(bool close) {
+  std::vector<V> verbs{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo};
+  if (close) verbs.push_back(V::Close);
+  const double third = 1.0 / 3.0;
+  return path_data(verbs, {-1, -1,                                                      //
+                           -1 + 2 * third, -1, -1 + 4 * third, -1, 1, -1,               //
+                           1, -1 + 2 * third, 1, -1 + 4 * third, 1, 1,                  //
+                           1 - 2 * third, 1, 1 - 4 * third, 1, -1, 1,                   //
+                           -1, 1 - 2 * third, -1, 1 - 4 * third, -1, -1});
+}
+
+TEST(DashClosure, ASquareWithoutItsCloseDashesAsWithIt) {
+  // Pattern (2.5, 1) on the perimeter of 8: [0, 2.5], [3.5, 6] and [7, 8], the last one dash with
+  // the first through the start corner. With the Close or without, the same geometry.
+  std::optional<EvaluatedPath> drawn[2];
+  for (int close = 0; close < 2; ++close) {
+    Package s;
+    S::DashT dash;
+    dash.pattern = {2.5, 1.0};
+    const auto i = dashed_path(s, sdk_square(close == 1), std::move(dash));
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    drawn[close] = geometry(e->evaluate(0), i);
+  }
+  EXPECT_EQ(std::count(drawn[0]->verbs.begin(), drawn[0]->verbs.end(), std::uint8_t(V::MoveTo)), 2);
+  EXPECT_EQ(drawn[0]->verbs, drawn[1]->verbs);
+  EXPECT_EQ(drawn[0]->points, drawn[1]->points);
+}
+
+TEST(DashClosure, AnExpressionPathIsClosedWhereItsEndsMeetAtThatInstant) {
+  // A known difference from the SDK before K5.c (main's record of what renders differently): the
+  // SDK decided an expression path's closure once, by expression identity or a learned alias, so
+  // a subpath whose first and last points are two different expressions was open at every frame.
+  // The evaluator decides on the points at each instant: here the last point, (t - 1, -1) with t
+  // in seconds, meets the first, (0, -1), at t = 1 s only, and there the pattern's seam joins.
+  Package s;
+  const auto iv = s.frames(120);
+  s.t().root = s.seq({iv});
+  const E zero = s.b.constant(0), two = s.b.constant(2), m = s.b.constant(-1), one = s.b.constant(1);
+  const E x = s.b.time() - 1.0;
+  // (0, -1) -> (2, -1) -> (2, 1) -> (0, 1) -> (t - 1, -1): a perimeter of 8 at t = 1.
+  const auto i = s.expr_path(0, path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::LineTo}),
+                             {zero, m, two, m, two, one, zero, one, x, m});
+  S::Path2DT& p = *s.pkg->composition->nodes[i]->kind.AsPath2D();
+  p.dash = std::make_unique<S::DashT>();
+  p.dash->pattern = {2.5, 1.0};
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  auto moves = [&](std::int64_t t) {
+    const EvaluatedPath& g = geometry(e->evaluate(t), i);
+    return std::count(g.verbs.begin(), g.verbs.end(), std::uint8_t(V::MoveTo));
+  };
+  EXPECT_EQ(moves(60 * s.frame), 2);  // t = 1 s: [3.5, 6], and [7, 8] joined to [0, 2.5]
+  EXPECT_EQ(moves(30 * s.frame), 3);  // t = 0.5 s: the ends 0.5 apart, the seam's two dashes apart
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

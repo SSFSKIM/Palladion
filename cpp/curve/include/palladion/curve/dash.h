@@ -38,6 +38,15 @@ struct Dash {
   std::vector<Span> parts;
 };
 
+// Whether a subpath is closed for a pattern's dashes: it ends with a Close, or its first and last
+// points (its first curve's start, its last curve's end) meet by the SDK's test (spline.h
+// ends_meet), on the path's own points as the source gives them, never through the node's
+// transform. A closed subpath painted across its start is one dash through it (pattern_dashes),
+// drawn as one open run. It writes no Close: what draw_dashes and Spline::extract emit closes only
+// where the source's Close is (Subpath::closed), so a stroke is closed by the stroker's own test
+// (C1 K5.c) and never by this one. ManimDash keeps Manim's is_closed (below).
+bool closed_for_dashing(const Spline& spline, const Spline::Subpath& subpath);
+
 // Manim's is_closed: the path's first and last points (a trailing move's included) are equal
 // within numpy.allclose(first, last, atol=1e-6).
 bool is_closed(const Spline& spline);
