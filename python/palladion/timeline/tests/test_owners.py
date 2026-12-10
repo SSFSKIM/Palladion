@@ -965,25 +965,29 @@ def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
 
 
 def test_a_neighbour_stops_remedy_names_the_anchors_to_take_off(pld_ir):
-    """own0446 with the FadeTransform anchored to the TransformMatchingShapes' start: the
-    remedy names that anchor to take off, and so applied builds."""
+    """own0446 with the FadeTransform anchored to the TransformMatchingShapes' start (a
+    possible stop: the order applied plays it after, the solve beside): the remedy, a
+    Sequential of the two branches with that anchor taken off, applied as worded, builds."""
     def make(ordered: bool):
         x0, x1, x2, t2, t3 = Dot(), Square(), Triangle(), Dot(), Star()
         g0, t1 = VGroup(x2), VGroup(t2)
         s = TL.Scene(fps=30)
         s.add(x2)
         tms = TransformMatchingShapes(g0, t1)
+        branch = Sequential(Hold(), tms)
         ft = FadeTransform(x2, t3)
         if not ordered:
             ft.at(tms.start)
-        both = Sequential(tms, ft) if ordered else Parallel(Sequential(Hold(), tms), ft)
+        both = Sequential(branch, ft) if ordered else Parallel(branch, ft)
         s.timeline = Sequential(TransformFromCopy(x0, x2), ReplacementTransform(x1, x0), both)
-        return s, ft
+        return s, branch, ft
 
-    s, ft = make(False)
+    s, branch, ft = make(False)
     with pytest.raises(O.ModelStopped) as e:
         s.to_wire()
     assert e.value.kind == "neighbour" and [x is ft for x in e.value.unpinned] == [True]
+    assert "may take them apart, in an order the solve decides" in str(e.value)
+    assert e.value.remedy == f"Sequential(Sequential at {at(branch)}, FadeTransform at {at(ft)})"
     assert f"taking off the `.at` of the FadeTransform at {at(ft)}" in str(e.value)
     _package(pld_ir, make(True)[0])
 
