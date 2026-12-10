@@ -41,6 +41,6 @@ if machines:
             os.killpg(p.pid, 9)
             print(f"Connection to {host} closed by remote host.", file=sys.stderr)
             sys.exit(255)
-        time.sleep(0.1)
+        time.sleep(0.01)  # a gate run makes dozens of calls: a coarse poll adds up
     sys.exit(p.returncode)
 sys.exit(subprocess.run(["bash", "-c", cmd], cwd=home).returncode)

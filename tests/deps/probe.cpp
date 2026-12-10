@@ -6,10 +6,12 @@
 #include <slang.h>
 #include <spirv_cross/spirv_cross_c.h>
 #include <vulkan/vulkan.h>
+#include <zstd.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
 }
 
 #include <gtest/gtest.h>
@@ -85,4 +87,14 @@ TEST(Deps, FFmpegCodecs) {
   EXPECT_NE(av_find_input_format("mov,mp4,m4a,3gp,3g2,mj2"), nullptr);
   EXPECT_EQ(std::string(avcodec_license()).find("GPL version 2 or later"), std::string::npos)
       << avcodec_license();
+}
+
+// A header read from anywhere but the install (a machine's /usr/local/include, which
+// Apple clang searched ahead of every -isystem directory) compiles against one version
+// and links against the lock's: each library's header and library agree.
+TEST(Deps, HeadersAreTheLinkedLibrarys) {
+  EXPECT_EQ(ZSTD_versionNumber(), unsigned(ZSTD_VERSION_NUMBER)) << ZSTD_versionString();
+  EXPECT_EQ(avcodec_version(), unsigned(LIBAVCODEC_VERSION_INT));
+  EXPECT_EQ(avformat_version(), unsigned(LIBAVFORMAT_VERSION_INT));
+  EXPECT_EQ(avutil_version(), unsigned(LIBAVUTIL_VERSION_INT));
 }

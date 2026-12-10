@@ -707,6 +707,64 @@ TEST(StaticPath, AStepAtATravelsStartAndTheTravelFromIt) {
   same_as_reference("step at a travel's start", *built);
 }
 
+TEST(StaticPath, ANodeThatAvoidsIsKeyedOnItsOwnRowsWithNoContainerAbove) {
+  // A label that avoids, at the root and under a plain group: no container places it, the
+  // layout stage gives it rows of its own (a box at 0, a re-choice that travels over frames 4 to
+  // 9). Its frames are the reference's, and a frame's key follows its baked travel: two builds
+  // that differ only in where it travels to differ inside the travel and after it, not before.
+  for (const bool grouped : {false, true}) {
+    auto make = [&](double to) {
+      Package s;
+      const auto label = s.path(grouped ? s.group() : 0, unit_square());
+      const auto other = s.path(0, unit_square());
+      s.base(other, P::Translation, constant({0, 3, 0}));
+      const auto reader = s.path(0, unit_square());
+      s.base(reader, P::Translation,
+             expr({read(s, label, C::World, 12).id, s.b.constant(-2).id, s.b.constant(0).id}));
+      const auto before = s.frames(4), span = s.frames(5), after = s.frames(3);
+      s.t().root = s.seq({before, span, after});
+      auto avoid = std::make_unique<S::AvoidT>();
+      avoid->candidates = {S::Vec2(0, 0), S::Vec2(to, 0)};
+      avoid->obstacles = {other};
+      avoid->clearance = 0.1;
+      s.pkg->composition->nodes[label]->avoid = std::move(avoid);
+      auto pose = std::make_unique<S::LayoutPoseT>();
+      pose->node = label;
+      pose->interval = span;
+      pose->rate = kNone;
+      s.pkg->composition->layout_poses.push_back(std::move(pose));
+      return build(s, [&](ir::PackageBuild& pb) {
+        pb.laid_out = true;  // the rows below are the layout stage's
+        auto& baked = *pb.object().baked;
+        for (const auto& [f, x] : {std::pair<std::int64_t, double>{0, 0.0}, {9, to}}) {
+          auto box = std::make_unique<S::LayoutBoxT>();
+          box->node = label;
+          box->frame = f;
+          box->origin = std::make_unique<S::Vec2>(x, 0);
+          box->min = std::make_unique<S::Vec2>(x - 1, -1);
+          box->max = std::make_unique<S::Vec2>(x + 1, 1);
+          baked.layout.push_back(std::move(box));
+        }
+        auto row = std::make_unique<S::LayoutTravelT>();
+        row->node = label;
+        row->start = 4;
+        row->end = 9;
+        row->until = 9;
+        row->from = std::make_unique<S::Vec2>(0, 0);
+        row->to = std::make_unique<S::Vec2>(to, 0);
+        baked.layout_travel.push_back(std::move(row));
+      });
+    };
+    const auto near = make(2), far = make(3);
+    ASSERT_TRUE(near && far);
+    same_as_reference(grouped ? "avoid under a group" : "avoid at the root", *near);
+    auto a = evaluator(*near), b = evaluator(*far);
+    ASSERT_TRUE(a && b);
+    for (const std::int64_t f : {0, 3}) EXPECT_EQ(key_of(*a, f, 8), key_of(*b, f, 8)) << "frame " << f;
+    for (const std::int64_t f : {5, 8, 9, 11}) EXPECT_NE(key_of(*a, f, 8), key_of(*b, f, 8)) << "frame " << f;
+  }
+}
+
 /// A still filled square whose red channel is `red`, frame 3 at 8 shutter steps: the
 /// snapshot equals the reference path's; returns how many overlay steps it keeps.
 std::uint32_t overlay_steps_with_red(const std::function<E(Package&)>& red) {

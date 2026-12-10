@@ -12,8 +12,8 @@
 # `palladion` binary with no Python on its path and no cache (raw frames bit-identical, every
 # frame rendered); and once more with the cache on, rendering nothing (cached against
 # --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. On
-# the mini, its package and four frames a scene are what `examples-xbackend` renders again on
-# the L4. Metal on the mini, Vulkan on the L4. The fixture binds its narration at build, so the
+# the mini (Metal) alone it also renders four frames a scene (from 34 probes), which with its
+# package are what `examples-xbackend` renders again on the L4; the L4 (Vulkan) makes none. The fixture binds its narration at build, so the
 # job carries its blob.
 name = "replay"
 hosts = ["mac", "l4"]
