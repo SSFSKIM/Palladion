@@ -49,7 +49,8 @@ def _fake_engine(monkeypatch, mod, device: str, tier1=TIER1, renders=None, compa
         if cmd[1] == "frame":
             f = int(cmd[cmd.index("--frame") + 1])
             Path(cmd[cmd.index("--png") + 1]).write_bytes(b"png")
-            return subprocess.CompletedProcess(cmd, 0, json.dumps({"tier1": f in tier1}), "")
+            reply = {"frame": f, "index": f, "source": "rendered", "tier1": f in tier1}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(reply), "")
         if cmd[1] == "render":
             f = int(cmd[cmd.index("--frames") + 1])
             d = Path(cmd[cmd.index("--out") + 1])
@@ -87,6 +88,22 @@ def test_xbackend_frames_classifies_chooses_and_keeps_entity_buffers_for_3d_fram
         assert ("entity" in f) == f["tier1"] == (f["frame"] in TIER1)
         assert (tmp_path / "x" / f["file"]).is_file()
     assert all("--no-cache" in c for c in renders)
+
+
+@pytest.mark.parametrize("reply", [
+    {"index": 7, "source": "rendered", "tier1": False},  # another frame
+    {"index": 0, "source": "cached", "tier1": False},  # served, though --no-cache asks for a render
+    {"index": 0, "source": "rendered", "tier1": 0},  # a class that is not a JSON boolean
+    {"index": 0, "source": "rendered"},
+])
+def test_a_frame_reply_that_is_not_the_frame_rendered_is_refused(monkeypatch, tmp_path, reply):
+    monkeypatch.setattr(RC.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(reply), ""))
+    with pytest.raises(RuntimeError):
+        RC.frame_tier1(tmp_path / "p", 0, [], {}, tmp_path / "0.png")
+    result: dict = {"failures": []}
+    RC.xbackend_frames(tmp_path / "p", COUNT, [], {}, tmp_path / "x", result)
+    assert result["failures"] and not (tmp_path / "x" / "frames.json").exists()
 
 
 def test_a_failing_frame_job_is_a_failure_not_a_manifest(monkeypatch, tmp_path):

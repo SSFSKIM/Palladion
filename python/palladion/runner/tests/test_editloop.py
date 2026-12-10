@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -69,7 +70,7 @@ def _harness(monkeypatch, tmp_path, scene_status: int, stop_status: int):
         return d
 
     def run(cmd, **kw):
-        calls.append((cmd, kw.get("env", {}).get("PALLADION_RUNTIME_DIR"), kw.get("cwd")))
+        calls.append((cmd, kw.get("env", {}).get("PALLADION_RUNTIME_DIR"), kw.get("cwd"), kw.get("env", {})))
         status = stop_status if cmd[1:3] == ["daemon", "stop"] else scene_status
         return subprocess.CompletedProcess(cmd, status, "", "failed")
 
@@ -136,3 +137,26 @@ def test_every_k_in_the_edit_varies(monkeypatch, tmp_path):
     monkeypatch.setattr(Path, "write_text", lambda self, t, *a, **k: (written.append(t), real_write(self, t, *a, **k))[1])
     mod.main()
     assert any("2.4{1} * t" in t for t in written)
+
+
+def test_the_sigterm_handler_is_restored_and_the_daemon_never_idles_out(monkeypatch, tmp_path):
+    mod, calls, _ = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=0)
+
+    def mine(_n, _f):
+        pass
+
+    before = signal.signal(signal.SIGTERM, mine)
+    try:
+        assert mod.main() == 1  # a return
+        assert signal.getsignal(signal.SIGTERM) is mine
+        assert calls and all(c[3].get("PALLADION_DAEMON_IDLE_EXIT") == "0" for c in calls)
+        mod2, _, _ = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=1)
+        with pytest.raises(RuntimeError):  # an exception
+            mod2.main()
+        assert signal.getsignal(signal.SIGTERM) is mine
+        monkeypatch.setattr(sys, "argv", ["x", "--scene", "no_such_scene", "--out", str(tmp_path / "o")])
+        with pytest.raises(SystemExit):  # a refusal before any scratch
+            mod2.main()
+        assert signal.getsignal(signal.SIGTERM) is mine
+    finally:
+        signal.signal(signal.SIGTERM, before)
