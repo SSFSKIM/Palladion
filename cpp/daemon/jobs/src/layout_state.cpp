@@ -22,8 +22,9 @@ ir::Diagnostic& areas_invalid(ir::Diagnostics& d, const S::ScenePackage& pkg, st
 
 }  // namespace
 
-std::optional<Index> make_index(const S::ScenePackage& pkg) {
+std::optional<Index> make_index(const S::ScenePackage& pkg, bool* avoids) {
   Index index;
+  if (avoids) *avoids = false;
   const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr;
   if (!nodes) return std::nullopt;
   const std::uint32_t count = nodes->size();
@@ -32,11 +33,16 @@ std::optional<Index> make_index(const S::ScenePackage& pkg) {
   std::vector<int>& container_of = index.container_of;
   container_of.assign(count, -1);
   std::vector<std::uint32_t>& container_nodes = index.container_nodes;
-  for (std::uint32_t i = 0; i < count; ++i)
-    if (nodes->Get(i)->kind_as_FlexContainer() || nodes->Get(i)->kind_as_GridContainer()) {
+  bool any_avoid = false;
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const S::Node& n = *nodes->Get(i);
+    any_avoid = any_avoid || n.avoid();
+    if (n.kind_as_FlexContainer() || n.kind_as_GridContainer()) {
       container_of[i] = int(container_nodes.size());
       container_nodes.push_back(i);
     }
+  }
+  if (avoids) *avoids = any_avoid;
   if (container_nodes.empty()) return std::nullopt;
   const auto parent_of = [&](std::uint32_t i) { return nodes->Get(i)->parent(); };
   std::vector<std::vector<std::uint32_t>>& children = index.children;
@@ -64,9 +70,17 @@ Poses read_poses(const S::ScenePackage& pkg) {
   std::vector<std::vector<std::uint32_t>>& by_end = out.by_end;  // the poses of each end, in the vector's order
   if (const auto* declared = pkg.composition()->layout_poses(); declared && declared->size()) {
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+    const auto* nodes = pkg.composition()->nodes();
     for (std::uint32_t k = 0; k < declared->size(); ++k) {
       const S::LayoutPose& t = *declared->Get(k);
+      // A pose with no sets on a node that is no container is a re-choice (layout_avoid.h); on a
+      // container it is read as any pose, and changes nothing.
+      if ((!t.sets() || t.sets()->size() == 0) &&
+          !(nodes && t.node() < nodes->size() &&
+            (nodes->Get(t.node())->kind_as_FlexContainer() || nodes->Get(t.node())->kind_as_GridContainer())))
+        continue;
       Pose x;
+      x.index = k;
       x.node = lp::pose_node(t);
       x.rate = t.rate();
       x.table = &t;
@@ -87,7 +101,7 @@ Poses read_poses(const S::ScenePackage& pkg) {
 }
 
 std::string Poses::name(std::uint32_t k) const {
-  std::string s = "the layout pose Composition.layout_poses[" + std::to_string(k) + "]";
+  std::string s = "the layout pose Composition.layout_poses[" + std::to_string(poses[k].index) + "]";
   if (const S::Provenance* p = poses[k].table->provenance(); p && p->file())
     s += " (" + p->file()->str() + ":" + std::to_string(p->line()) + ")";
   return s;
@@ -114,8 +128,14 @@ bool refuse_ties(const S::ScenePackage& pkg, const Poses& declared, ir::Diagnost
   };
   bool ok = true;
   // The tie rule: at one end a member of a node is assigned by at most one pose.
-  for (std::size_t j = 0; j < ends.size(); ++j)
-    for (const lp::Tie& t : lp::ties(pkg, by_end[j])) {
+  std::map<std::uint32_t, std::uint32_t> of_index;  // a pose's index here from its index in the package
+  for (std::uint32_t k = 0; k < declared.poses.size(); ++k) of_index[declared.poses[k].index] = k;
+  for (std::size_t j = 0; j < ends.size(); ++j) {
+    std::vector<std::uint32_t> in_package;
+    for (const std::uint32_t k : by_end[j]) in_package.push_back(declared.poses[k].index);
+    for (lp::Tie t : lp::ties(pkg, in_package)) {
+      t.first = of_index[t.first];
+      t.second = of_index[t.second];
       const std::string both = pose_name(t.first) + " and " + pose_name(t.second) + " both end at frame " +
                                std::to_string(ends[j]) + " and assign the " + t.member + " of node " +
                                std::to_string(t.node);
@@ -127,6 +147,7 @@ bool refuse_ties(const S::ScenePackage& pkg, const Poses& declared, ir::Diagnost
                                "assignment in one of the two poses, or end them at different times");
       ok = false;
     }
+  }
   return ok;
 }
 

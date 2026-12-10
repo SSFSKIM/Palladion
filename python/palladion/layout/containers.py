@@ -563,12 +563,6 @@ class Grid(_Container):
     placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
 
-    A named limit: until the layout library's fix lands, a column `Flex` justified in its
-    cell (the grid's or its own `justify` other than `"stretch"`), in a track of a length
-    narrower than the longest word of a text it stretches, is laid out as wide as that
-    word but keeps the height the text has at the track's width; `justify="stretch"`, a
-    `width` on the text, or a track at least that wide avoids it.
-
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
     or the tracks as a list or tuple (`2.0` and `"2"` are refused), and a length
     (`column_gap`, `row_gap`) is one number or expression, never `FROM_CURRENT`."""

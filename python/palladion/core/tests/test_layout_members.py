@@ -373,7 +373,7 @@ def test_a_pose_names_its_container_interval_rate_and_sets() -> None:
     comp = package(s).Composition()
     assert comp.LayoutPosesLength() == 1
     p = comp.LayoutPoses(0)
-    assert (p.Container(), p.Interval(), p.Provenance().Line()) == (1, 0, 7)
+    assert (p.Node(), p.Interval(), p.Provenance().Line()) == (1, 0, 7)
     assert p.Provenance().File().decode() == "author.py"
     assert p.Rate() != NONE and comp.Expr().Nodes(p.Rate()).Op() == fb.ExprOp.Mul
     on_row, on_b = p.Sets(0), p.Sets(1)
