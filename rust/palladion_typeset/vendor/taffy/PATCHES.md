@@ -222,9 +222,12 @@ Each change is marked `Palladion:` in the source.
   wrapping row's max-content width puts all its items on one line, as Chromium measures it,
   then takes its max width: taffy measured the lines it had collected against that max width.
   Its floor is its largest item's unclamped min-content contribution alone; taffy floored it
-  by each item's clamped contribution. A wrapping row's min-content width (taffy's
-  `MinContent` arm for a wrapping container) is unchanged: it is its largest flex base size,
-  where Chromium takes its largest min-content contribution. Columns are unchanged. Rows,
+  by each item's clamped contribution. A wrapping row's own min-content width (taffy's
+  `MinContent` arm for a wrapping container, as for `width: min-content`) is unchanged: its
+  longest collected line, each item's flex basis floored by its minimum width, plus margins and
+  floored by padding and border, where Chromium takes its largest min-content contribution.
+  That arm is not the unclamped min-content floor above, which bounds the max-content and
+  fit-content widths only. Columns are unchanged. Rows,
   each `display: flex; width: max-content`, as
   Chromium lays them out, against this taffy before the change: A, one item with
   `flex-basis: 1em; width: 1.5em` is 1 wide, not 1.5; B, one empty item with `flex-basis:

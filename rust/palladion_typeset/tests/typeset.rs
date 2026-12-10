@@ -2697,7 +2697,8 @@ fn a_fit_content_wrapping_rows_stretched_item_breaks_its_lines_at_the_rows_width
 // at most the basis for an item that cannot grow, at least it for one that cannot shrink, the
 // basis clamped by the item's min and max widths (css-flexbox-1 §9.9.1). taffy clamped by the
 // larger of the basis and the item's width, and did not clamp a measured contribution by the
-// basis at all. A wrapping row's min-content width is still taffy's largest flex basis
+// basis at all. A wrapping row's own min-content width (`width: min-content`) is still taffy's
+// longest collected line of floored flex bases, not Chromium's largest min-content contribution
 // (vendor/taffy/PATCHES.md). Each expectation is Chromium's.
 
 #[test]
