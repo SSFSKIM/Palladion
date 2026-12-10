@@ -89,6 +89,8 @@ def test_the_count_of_drawn_glyphs_equals_the_declared_walk_and_declares_nothing
     assert [t.glyphs_declared for t in typesets] == before, f"{name}: Write's timing read declared"
     count = _drawn_count(subject)
     assert [t.glyphs_declared for t in typesets] == before, f"{name}: the count declared"
+    from palladion.animation.reveal import declared as declare
+    declare(subject)  # the hand-over's declaration (`_members_needed`); drawn_members walks, declaring nothing
     declared = len(drawn_members(subject))
     assert all(t.glyphs_declared for t in typesets)
     assert count == declared, (name, count, declared)

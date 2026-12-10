@@ -81,15 +81,19 @@ class ShowPartial(_Prepared):
     `a`, which is the animation's under its rate function and lag (`alpha`), as the
     member answers for that part (`Mobject._reveal`: a path its trim).
 
-    The members are asked at the hand-over (`_prepare`), where an equation declares its
-    glyphs: a reveal of an equation is always per glyph, each with its own range under
-    the lag, as Manim's is.
+    The members are asked at the hand-over (`_prepare`), after it has declared the
+    glyphs of the subject this names (`_members_needed`): a reveal of an equation is
+    always per glyph, each with its own range under the lag, as Manim's is.
 
     Manim reveals the part of the member as it stands when the animation starts (a
     copy, `pointwise_become_partial` of it); here the part of the whole path. Where the
     path's visible range at the start is not provably all of it (an earlier reveal left
     it partial, or one beside this changes it), the reveal is refused once the clips are
     written (`_check`)."""
+
+    def _members_needed(self) -> list:
+        """The subject, drawn by its members: an equation's or a text's glyphs."""
+        return [self.mobjects[0]]
 
     def _bounds(self, a) -> tuple:
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
@@ -328,6 +332,10 @@ class DrawBorderThenFill(_Prepared):
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
         self.stroke_width, self.stroke_color = stroke_width, stroke_color
+
+    def _members_needed(self) -> list:
+        """The subject, drawn by its members: an equation's or a text's glyphs."""
+        return [self.mobjects[0]]
 
     def _members(self) -> list:
         """The drawn members, in the order the lag takes them."""
