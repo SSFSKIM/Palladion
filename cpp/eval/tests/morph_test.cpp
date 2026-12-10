@@ -2475,6 +2475,87 @@ TEST(Morph, ACycleAmongMorphsIsRefused) {
   }
 }
 
+// The view-bake review's second round (C3 AD4, V2): where the bake takes nothing at or above
+// the view group, nothing there orders it or ties it.
+
+// A direct plan over a package whose morph names an endpoint it does not hold is refused as
+// PACKAGE_INVALID, a view group or none: nothing is read of the missing node.
+TEST(Morph, AnEndpointOutOfRangeUnderAViewGroupIsPackageInvalid) {
+  Package s;
+  s.t().root = s.frames(10);
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto a = s.path(view, data_of(kSquare)), z = s.path(view, data_of(kTriangle));
+  const auto m = morph(s, view, a, z, 0);
+  s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->source = 999;
+  ir::Diagnostics d;
+  EXPECT_FALSE(plan_morphs(s.pack(), d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+}
+
+// A tie on the camera's translation at the source's instant, in a package with no reads: the
+// morph, its endpoints and its parent all below the camera, takes nothing of the camera's
+// place, so the tie is no concern of it. (A morph whose parent is the group itself is the
+// next test's.)
+TEST(Morph, ATieOnTheCameraIsNoConcernOfAMorphBelowIt) {
+  for (const bool parent_is_group : {false, true}) {
+    SCOPED_TRACE(parent_is_group ? "the morph's parent is the view group" : "the morph's parent is below it");
+    Package s;
+    const auto z1 = s.elastic(0), z2 = s.elastic(0), iv = s.frames(10);
+    s.t().root = s.seq({s.frames(10), s.par({z1, z2, iv}), s.frames(5)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    s.tween(view, P::Translation, z1, constant({2, 0, 0}), constant({2, 0, 0}));
+    s.tween(view, P::Translation, z2, constant({6, 0, 0}), constant({6, 0, 0}));
+    const std::uint32_t inner = parent_is_group ? view : s.group(view);
+    const auto a = s.path(inner, data_of(kSquare)), z = s.path(inner, data_of(kTriangle));
+    morph(s, inner, a, z, iv);
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
+    EXPECT_FALSE(d.contains("AMBIGUOUS_PREDECESSOR")) << messages(d);
+  }
+}
+
+// The morph's parent is the view group, whose opacity follows the morph's box in the group's
+// own coordinates: the bake takes nothing of the group (the identity, in its coordinates), so
+// the morph does not wait for itself.
+TEST(Morph, AViewGroupThatIsTheMorphsParentAndReadsItIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto a = s.path(view, data_of(kSquare)), z = s.path(view, data_of(kTriangle));
+  const auto m = morph(s, view, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Opacity, expr({(read(s, m, C::PointsBox, 3) * 0.0 + 1.0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// A warp held on the source captured its points below the view group (V1's warp_frames), in a
+// package whose reads name no frame: the camera's translation reads the morph's stroke width.
+// The warp's capture reaches the source's chain up to the group, not the camera, so the morph
+// does not wait for itself.
+TEST(Morph, AWarpedSourceUnderTheViewGroupReachesNoCameraThatReadsTheMorph) {
+  Package s;
+  const auto w = s.frames(4), iv = s.frames(10);
+  s.t().root = s.seq({w, iv, s.frames(2)});
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto a = s.path(view, data_of(kSquare)), z = s.path(view, data_of(kTriangle));
+  warp(s, a, w);
+  const auto m = morph(s, view, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Translation,
+         expr({(read(s, m, C::Property, 0, P::StrokeWidth) * 0.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
 // A state before activation may hold a value through two steps at one instant that nothing
 // orders, where no frame shows it (a tween starts there too). The source is taken in that
 // state: when what it reaches is tied, the morph is refused; the same tie on a node the morph
