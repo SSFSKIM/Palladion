@@ -410,10 +410,12 @@ def partial_bezier_points(points, a, b) -> np.ndarray:
 
 
 def _rows(M: np.ndarray, P: np.ndarray) -> np.ndarray:
-    """`M @ P` where `M` holds expressions."""
+    """`M @ P` where `M` holds expressions, for control values of any trailing shape (a
+    number each, or a point each)."""
     P = np.asarray(P, dtype=object)
-    out = np.empty((M.shape[0], P.shape[1]), dtype=object)
+    flat = P.reshape(P.shape[0], -1)
+    out = np.empty((M.shape[0], flat.shape[1]), dtype=object)
     for i in range(M.shape[0]):
-        for d in range(P.shape[1]):
-            out[i, d] = _dot(list(M[i]), list(P[:, d]))
-    return pack(out)
+        for d in range(flat.shape[1]):
+            out[i, d] = _dot(list(M[i]), list(flat[:, d]))
+    return pack(out.reshape((M.shape[0], *P.shape[1:])))

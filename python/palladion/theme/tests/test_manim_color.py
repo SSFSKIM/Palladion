@@ -251,3 +251,29 @@ def test_what_the_sdk_computes_is_never_refused() -> None:
     assert list(sq.get_fill_color()) == [2.0, 0.5, 0.0]
     decoded = linear_to_srgb((2.0, 0.5, 0.0))  # a material's linear value above 1
     assert decoded[0] > 1 and isinstance(decoded, ManimColor)
+
+
+def test_a_getter_keeps_an_animation_views_recorded_expressions() -> None:
+    from palladion.expr import Expr
+
+    builder = Square(color=BLUE).animate.fade_to(RED, 0.5)
+    builder.get_fill_color()  # a read in the chain, as a custom animation's: it used to raise TIME_VARYING_READ
+    view = builder._views.view(builder.mobjects[0])  # the chain's view, which that read reached
+    got = view.get_fill_color()
+    assert len(got) == 3 and all(isinstance(c, Expr) for c in got)
+    assert isinstance(view.get_fill_color()[0], Expr) and isinstance(view.get_stroke_color()[1], Expr)
+    assert isinstance(Square(color=BLUE).get_fill_color(), ManimColor)  # concrete paint: an opaque ManimColor
+
+
+@pytest.mark.parametrize("field", ["color", "background"])
+def test_an_authors_theme_paint_is_checked_as_a_style_keyword(field) -> None:
+    import dataclasses
+
+    from palladion.theme import DEFAULT_THEME, Theme
+
+    with pytest.raises(ValueError, match="ManimColor\\(\\(255, 128, 0\\)\\)"):
+        Theme(**{field: (255, 128, 0)})
+    with pytest.raises(ValueError, match='"#FF8000"'):
+        dataclasses.replace(DEFAULT_THEME, **{field: (255, 128, 0)})
+    t = Theme(**{field: (1.0, 0.0, 0.0)})
+    assert getattr(t, field) == ManimColor("#FF0000") and isinstance(getattr(t, field), ManimColor)

@@ -264,3 +264,11 @@ def test_line_intersection_of_an_expression_z() -> None:
 
 def test_R3_to_complex_takes_manims_keyword() -> None:
     assert H.R3_to_complex(point=np.array([1.5, -2.0, 7.0])) == 1.5 - 2j
+
+
+def test_partial_bezier_points_of_scalar_control_values() -> None:
+    got = H.partial_bezier_points(np.arange(4.0), T, 1.0)
+    assert np.shape(got) == (4,) and all(isinstance(g, Expr) or isinstance(g, float) for g in got)
+    np.testing.assert_allclose(at(got, 0.2), H.partial_bezier_points(np.arange(4.0), 0.2, 1.0), rtol=0, atol=1e-12)
+    quad = H.partial_bezier_points(np.arange(3.0), T, 1.0)
+    np.testing.assert_allclose(at(quad, 0.2), H.partial_bezier_points(np.arange(3.0), 0.2, 1.0), rtol=0, atol=1e-12)
