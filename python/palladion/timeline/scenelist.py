@@ -1746,6 +1746,9 @@ def may_replace(item) -> bool:
 # timed only where its tree, and the path to it from the root, is made of these alone.
 _WINDOW_LEAVES = frozenset({"FadeIn", "FadeOut", "ReplacementTransform", "TransformFromCopy", "FadeTransform",
                             "FadeTransformPieces", "TransformMatchingShapes", "Indicate", "Wait"})
+# The animation groups it covered, each with its defaults only (lag ratio, a linear rate
+# function, its members' run time, no `group`), over members that are allowed.
+_WINDOW_GROUPS = {"AnimationGroup": 0, "LaggedStart": 0.05, "Succession": 1}
 
 
 def _plain(item) -> bool:
@@ -1759,18 +1762,26 @@ def _allowed(item) -> bool:
     """Whether `item`'s times, from its start, are fixed before the solve up to the frame
     grid, by an allow-list: plain `Sequential`s and `Parallel`s of leaves of the kinds
     `_WINDOW_LEAVES` names exactly (no subclass), each a fixed length (a length that is not
-    whole frames the solve places on one of the two frames around it, `_windows`), and no
-    anchor anywhere in it. Anything else (an anchor, a `Hold`, an animation group, a
-    `Succession` or `LaggedStart`, whose rate function moves its members' set-ups, a
-    narration) is not."""
+    whole frames the solve places on one of the two frames around it, `_windows`), the
+    animation groups `_WINDOW_GROUPS` names with their defaults only, over allowed members,
+    and no anchor anywhere in it. Anything else (an anchor, a `Hold`, a group's rate
+    function or lag ratio of its own, which move its members' set-ups, a narration) is
+    not."""
+    from palladion.rate import linear
+
     from .animation import Animation as SdkAnimation, played
 
     item = played(item)
     if _plain(item):
         return all(_allowed(c) for c in item.items)
-    return (type(item).__name__ in _WINDOW_LEAVES and type(item).__module__.startswith("palladion.")
-            and isinstance(item, SdkAnimation) and item._at is None and item._until is None
-            and item.length[0] == "fixed")
+    name = type(item).__name__
+    if not (type(item).__module__.startswith("palladion.") and isinstance(item, SdkAnimation)
+            and item._at is None and item._until is None and item.length[0] == "fixed"):
+        return False
+    if name in _WINDOW_GROUPS:
+        return (item.rate_func is linear and item.lag_ratio == _WINDOW_GROUPS[name] and item.group is None
+                and abs(item.run_time - item.max_end_time) < 1e-9 and all(_allowed(a) for a in item.animations))
+    return name in _WINDOW_LEAVES
 
 
 def _anchor_targets(root) -> set:
