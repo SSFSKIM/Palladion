@@ -103,8 +103,8 @@ float footT(float a, float b, float c0, float y1, float Y) {
 // The integral of ramp(x(t) - x_e(y(t))) y'(t) over the t where y(t) lies in [ylo, yhi] and on the
 // edge (vi, vj), x_e its line, for the curve (x, y)(t) = A t^2 + B t + C, evaluated about the
 // interval's start so that an edge near horizontal (a steep slope over a short height) loses nothing
-// to cancellation. `crossed`: set when the curve meets the edge in the interval, its ends included (a
-// curve that enters P through a vertex meets two edges there, each at an end of its interval).
+// to cancellation. `crossed`: set when the curve crosses the edge inside the interval (not at its ends:
+// a curve through a vertex is classified by footSide).
 [ForceInline]
 float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, float ylo, float yhi, inout bool crossed) {
     float dy = vj.y - vi.y;
@@ -126,7 +126,7 @@ float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, flo
     if (abs(g2) <= 1e-7 * abs(g1)) {
         if (g1 != 0.0) {
             float u = -g0 / g1;
-            crossed = crossed || (u >= 0.0 && u <= L);
+            crossed = crossed || (u > 0.0 && u < L);
             r1 = clamp(u, 0.0, L);
             r2 = r1;
         }
@@ -135,7 +135,7 @@ float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, flo
         if (D >= 0.0) {
             float q = -0.5 * (g1 + (g1 >= 0.0 ? 1.0 : -1.0) * sqrt(D));
             float u1 = q / g2, u2 = q != 0.0 ? g0 / q : u1;
-            crossed = crossed || (u1 >= 0.0 && u1 <= L) || (u2 >= 0.0 && u2 <= L);
+            crossed = crossed || (u1 > 0.0 && u1 < L) || (u2 > 0.0 && u2 < L);
             r1 = clamp(min(u1, u2), 0.0, L);
             r2 = clamp(max(u1, u2), 0.0, L);
         }
@@ -161,12 +161,28 @@ bool footSlice(float2 vi, float2 vj, float y, out float x) {
     return true;
 }
 
+// Where a curve that crosses no edge of P inside an edge's interval lies at height y: -1 left of P's
+// slice there, 1 right of it, 0 inside it (y(t) = A.y t^2 + B.y t + C.y, its end at y1).
+[ForceInline]
+int footSide(float2 A, float2 B, float2 C, float y1, float2 V0, float2 V1, float2 V2, float2 V3, float y) {
+    float t = footT(A.y, B.y, C.y, y1, y);
+    float px = (A.x * t + B.x) * t + C.x;
+    float xl = 1e30, xr = -1e30, x;
+    if (footSlice(V0, V1, y, x)) { xl = min(xl, x); xr = max(xr, x); }
+    if (footSlice(V1, V2, y, x)) { xl = min(xl, x); xr = max(xr, x); }
+    if (footSlice(V2, V3, y, x)) { xl = min(xl, x); xr = max(xr, x); }
+    if (footSlice(V3, V0, y, x)) { xl = min(xl, x); xr = max(xr, x); }
+    return xl <= xr && px <= xl ? -1 : xl <= xr && px >= xr ? 1 : 0;
+}
+
 // The coverage of glyph g's path over the footprint of the pixel at path-local `at`, d = (dX, dY) its
 // derivatives per pixel (P above). P is first sheared along x by the least-squares slope k of its two
 // sides, x' = x - k (y - at.y), which keeps horizontal lines (so the bands and their order hold) and
 // turns a long thin P near edge-on into one near the axes, then normalized to [-1/2, 1/2] on both axes.
-// A curve that meets P's strip of heights but crosses no edge of P is classified by one of its points,
-// left (nothing), right (P's area between its heights, as footArea's) or inside (the edge-wise form):
+// A curve that meets P's strip of heights but crosses no edge of P inside an edge's interval keeps its
+// side of P between P's vertex heights (-1/2, -m, m, 1/2), so one point of it on each such piece of the
+// strip classifies it: left on every piece (nothing), right on every piece (P's area between its
+// heights, as footArea's), else inside (the edge-wise form, which also takes a curve through a vertex):
 // a curve that never enters P adds exactly what one wholly right or left of it adds, so a pixel that no
 // curve enters is 0 or 1 by construction, not by cancellation.
 [ForceInline]
@@ -176,7 +192,7 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
     if (!(sc > 0.0)) return 0.0;
     float2 an = a0 / sc, bn = b0 / sc;  // the shear's slope from derivatives of order 1, whatever the path's units
     float den = an.y * an.y + bn.y * bn.y;
-    if (!(den > 0.0)) return 0.0;
+    if (!(den > 0.0)) return 0.0;  // derivatives whose y parts are below 2^-63 of the largest: tier1.h, Limits
     float ks = (an.x * an.y + bn.x * bn.y) / den;
     float2 as = float2(a0.x - ks * a0.y, a0.y), bs = float2(b0.x - ks * b0.y, b0.y);
     float2 h = max(float2(abs(as.x) + abs(bs.x), abs(a0.y) + abs(b0.y)), float2(1e-30, 1e-30));
@@ -229,17 +245,16 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
             float e = footEdge(A, B, C, q3.y, V0, V1, Ylo, Yhi, crossed) * s0 + footEdge(A, B, C, q3.y, V1, V2, Ylo, Yhi, crossed) * s1 +
                       footEdge(A, B, C, q3.y, V2, V3, Ylo, Yhi, crossed) * s2 + footEdge(A, B, C, q3.y, V3, V0, Ylo, Yhi, crossed) * s3;
             if (!crossed) {
-                // A point of the curve inside the strip: P's slice at its height decides left, right or inside.
-                float ym = (max(ymin, Ylo) + min(ymax, Yhi)) * 0.5;
-                float t = footT(A.y, B.y, C.y, q3.y, ym);
-                float px = (A.x * t + B.x) * t + C.x;
-                float xl = 1e30, xr = -1e30, x;
-                if (footSlice(V0, V1, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
-                if (footSlice(V1, V2, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
-                if (footSlice(V2, V3, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
-                if (footSlice(V3, V0, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
-                if (xl <= xr && px <= xl) continue;
-                if (xl <= xr && px >= xr) {
+                float lo = max(ymin, Ylo), hi = min(ymax, Yhi);
+                int side = 2;  // 2: none seen yet; -1 left, 1 right, 0 inside or mixed
+                for (int k = 0; k < 3; ++k) {
+                    float plo = max(lo, k == 0 ? -0.5 : k == 1 ? -m : m), phi = min(hi, k == 0 ? -m : k == 1 ? m : 0.5);
+                    if (!(phi > plo)) continue;
+                    int sd = footSide(A, B, C, q3.y, V0, V1, V2, V3, (plo + phi) * 0.5);
+                    side = side == 2 || side == sd ? sd : 0;
+                }
+                if (side == -1) continue;
+                if (side == 1) {
                     cardTwoSum(Ks, Ke, fa.x);
                     cardTwoSum(Ks, Ke, -fa.y);
                     continue;

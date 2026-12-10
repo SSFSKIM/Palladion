@@ -114,7 +114,10 @@
 // edge integrals for one near the footprint; a band's walk stops at the first curve left of it.
 // Limits: non-zero fill takes the footprint's mean winding number, clamped to 1, and even-odd its
 // triangle wave, so a pixel where a path's own contours overlap (winding 2), or where two disjoint
-// contours of opposite winding meet, is mis-covered; and two glyphs of a card sharing a pixel composite
+// contours of opposite winding meet, is mis-covered, and under even-odd a footprint inside hundreds of
+// nested contours can keep its parity's rounding (a coverage of about 2^-14); a glyph whose path units
+// make a pixel's derivative along y below 2^-63 of the other is not drawn (issue #2: none is a scene's
+// input); and two glyphs of a card sharing a pixel composite
 // as layers, a + b - ab where the area they cover is a + b, about 7 codes short at 7 pixels an em
 // (issue #2), which Tier 0 does not do (it resolves such pixels per sample, strips.h).
 // A DisplayReferred card shows its paint as

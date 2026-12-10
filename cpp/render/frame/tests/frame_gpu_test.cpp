@@ -2040,6 +2040,144 @@ TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) 
   }
 }
 
+// K6.h: a glyph claims no pixel it does not reach where its edges lie exactly on the pixel grid, as a
+// card facing the camera can put them (labels, fraction bars). A front-facing card (1 plane unit a pixel,
+// its origin at the frame's lower-left corner, its anchor there) carries 8 x 8 pixel squares, each edge
+// on a pixel boundary, at distances along x and along y from 0 to across the frame; around each, the one
+// pixel ring outside it must hold no layer (every sample's colour 0) and the background's entity, and
+// the square's own edge pixels its entity. The figure printed is the largest distance from the card's
+// anchor at which a ring holds nothing, and the rings that do not.
+TEST_P(FrameGpuTest, AGlyphOnThePixelGridClaimsNoPixelOutsideItAtAnyDistance) {
+  for (const auto& [W, H] : {std::pair<uint32_t, uint32_t>{640, 360}, std::pair<uint32_t, uint32_t>{3840, 2160}}) {
+    SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H));
+    std::vector<SquareGlyph> g;
+    std::vector<std::array<int, 2>> at;  // each square's lower-left corner, pixels from the frame's lower-left
+    for (int d = 0; d + 12 < int(W); d = d < 16 ? d + 16 : d * 3 / 2) at.push_back({4 + d, 4});
+    for (int d = 16; d + 12 < int(H); d = d * 3 / 2) at.push_back({4, 4 + d});
+    for (int d = 16; d + 12 < int(H); d = d * 3 / 2) at.push_back({4 + d * int(W) / int(H), 4 + d});
+    for (const auto& a : at) g.push_back({{8, 0, 0, 8, float(a[0]), float(a[1])}, {1, 1, 1}});
+    const cf::Built b = square_card(W, H, {{1.0, 0.0, 0.0}}, S::RadiometricDomain::DisplayReferred, g);
+    uint32_t seen = dev_->errorCount();
+    Y10Capture y10(*dev_);
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    fr::FrameInput in = input(b);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
+    const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "render");
+    ASSERT_EQ(y10.steps(), 1u);
+    const uint32_t background = f.entity[size_t(H - 1) * W + (W - 1)];  // the frame's top-right corner: empty
+    double clean_to = -1;
+    size_t dirty_rings = 0, wrong_inside = 0;
+    for (size_t j = 0; j < at.size(); ++j) {
+      const int x0 = at[j][0], y0 = at[j][1];
+      bool clean = true;
+      for (int y = y0 - 1; y <= y0 + 8; ++y)
+        for (int x = x0 - 1; x <= x0 + 8; ++x) {
+          const size_t i = size_t(int(H) - 1 - y) * W + size_t(x);  // rows down
+          const bool ring = x == x0 - 1 || x == x0 + 8 || y == y0 - 1 || y == y0 + 8;
+          if (ring) {
+            const Y10Capture::Pixel p = y10.at(0, i);
+            bool empty = f.entity[i] == background;
+            for (int k = 0; k < 4; ++k) empty = empty && p.O[k][0] == 0 && p.O[k][1] == 0 && p.O[k][2] == 0;
+            if (!empty) {
+              clean = false;
+              ADD_FAILURE() << "square " << j << " at (" << x0 << ", " << y0 << "): pixel (" << x << ", " << y << ") outside it holds entity "
+                            << f.entity[i] << ", sample 0 colour " << p.O[0][0];
+            }
+          } else if (x == x0 || x == x0 + 7 || y == y0 || y == y0 + 7) {
+            wrong_inside += f.entity[i] != 100 + j;
+          }
+        }
+      const double dist = std::hypot(double(x0), double(y0));
+      if (clean) clean_to = std::max(clean_to, dist);
+      dirty_rings += !clean;
+    }
+    EXPECT_EQ(wrong_inside, 0u) << "edge pixels inside a square not holding its entity";
+    std::printf("[ card grid ] %s %ux%u: %zu squares, rings holding something %zu, clean out to %.0f pixels from the anchor\n",
+                rhi::backendName(backend()), W, H, at.size(), dirty_rings, clean_to);
+  }
+}
+
+// K6.h: a curve that touches a corner of the pixel's footprint from outside adds nothing. On a card
+// facing the camera (1 plane unit a pixel) two right triangles have hypotenuses on lines x + y = c
+// through pixel corners, one filling below its line and one above, each long (an edge long against the
+// pixel is where the edge integrals would cancel badly); every pixel that touches a hypotenuse only at
+// one corner, from the side the triangle does not fill, holds no layer and the background's entity.
+TEST_P(FrameGpuTest, ACurveTouchingAPixelsCornerFromOutsideAddsNothing) {
+  for (const auto& [W, H] : {std::pair<uint32_t, uint32_t>{640, 360}, std::pair<uint32_t, uint32_t>{3840, 2160}}) {
+    SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H));
+    const int L = int(H) / 2 - 8;
+    kit::Scene sc(W, H, 1);
+    sc.snapshot().view->background = std::make_unique<S::Vec3f>(0.0f, 0.0f, 0.0f);
+    auto card = std::make_unique<S::InWorldCardT>();
+    card->entity = 5;
+    card->domain = S::RadiometricDomain::DisplayReferred;
+    {
+      const float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -float(W) / 2, -float(H) / 2, -10, 1};
+      card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+    }
+    std::map<Hash, cf::Bytes> paths;
+    // Triangle 0 fills x + y <= c0 (corner at (4, 4)); triangle 1 fills x + y >= c1 (corner at (W - 4, H - 4)).
+    const int x0 = 4, y0 = 4, x1 = int(W) - 4, y1 = int(H) - 4;
+    const std::vector<std::vector<double>> tris = {{double(x0), double(y0), double(x0 + L), double(y0), double(x0), double(y0 + L)},
+                                                   {double(x1), double(y1), double(x1 - L), double(y1), double(x1), double(y1 - L)}};
+    for (size_t j = 0; j < tris.size(); ++j) {
+      S::PathDataT pd;
+      pd.verbs = {uint8_t(S::PathVerb::MoveTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::LineTo), uint8_t(S::PathVerb::Close)};
+      pd.points = tris[j];
+      const cf::Bytes bytes = pack(pd);
+      const Hash h = palladion::ir::blake3(bytes);
+      paths.emplace(h, bytes);
+      auto d = std::make_unique<S::Draw2DT>();
+      d->entity = uint32_t(100 + j);
+      S::PathGeometryT g;
+      g.path = std::make_unique<S::Hash256>(flatbuffers::span<const std::uint8_t, 32>(h.bytes.data(), 32));
+      d->geometry.Set(std::move(g));
+      const float id[6] = {1, 0, 0, 1, 0, 0};
+      d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(id));
+      d->fill_rule = S::FillRule::NonZero;
+      S::SolidPaintT paint;
+      paint.color = std::make_unique<S::Vec4f>(1.0f, 1.0f, 1.0f, 1.0f);
+      d->paint.Set(std::move(paint));
+      d->opacity = 1.0f;
+      card->draws.push_back(std::move(d));
+    }
+    sc.snapshot().tier1->cards.push_back(std::move(card));
+    cf::Built b;
+    sc.finish(b, "test:reinhard-w4", 4);
+    for (auto& [h, bytes] : paths) b.resources.emplace(h, std::move(bytes));
+    uint32_t seen = dev_->errorCount();
+    Y10Capture y10(*dev_);
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
+    fr::FrameInput in = input(b);
+    in.capture = y10.fn();
+    const fr::FrameOutput out = r.render(in);
+    const fr::CpuFrame f = r.read(out);
+    expect_no_new_errors(*dev_, seen, "render");
+    ASSERT_EQ(y10.steps(), 1u);
+    const uint32_t background = f.entity[size_t(H / 2) * W + W / 2];  // between the triangles: empty
+    size_t checked = 0, held = 0;
+    for (int k = 1; k < L - 1; ++k) {
+      // Triangle 0: the pixel whose lower-left corner is (x0 + k, y0 + L - k). Triangle 1: the pixel whose
+      // upper-right corner is (x1 - k, y1 - L + k).
+      for (const auto& [px, py] : {std::pair<int, int>{x0 + k, y0 + L - k}, std::pair<int, int>{x1 - k - 1, y1 - L + k - 1}}) {
+        const size_t i = size_t(int(H) - 1 - py) * W + size_t(px);
+        const Y10Capture::Pixel p = y10.at(0, i);
+        bool empty = f.entity[i] == background;
+        for (int s = 0; s < 4; ++s) empty = empty && p.O[s][0] == 0;
+        ++checked;
+        if (!empty && held++ < 5)
+          ADD_FAILURE() << "pixel (" << px << ", " << py << ") touches a hypotenuse at a corner only, yet holds entity " << f.entity[i]
+                        << ", sample 0 colour " << p.O[0][0];
+      }
+    }
+    EXPECT_EQ(held, 0u) << "of " << checked << " pixels touching a hypotenuse at one corner";
+    std::printf("[ card corner ] %s %ux%u: %zu pixels touching a hypotenuse at one corner, %zu holding something\n",
+                rhi::backendName(backend()), W, H, checked, held);
+  }
+}
+
 // Card glyphs of alpha about and below a half's least: 2^-22 to 2^-24, kept, then 2^-26 to 2^-30,
 // whose stored alpha rounds to 0 whatever the coverage (2^-25, the tie, is left out: an interior
 // pixel's coverage is 1 or a rounding below it), lit hard over a lit wall, so that their premultiplied
@@ -2154,10 +2292,10 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
 // A card's coverage has no constant in path units (its tests are relative to the footprint, and the
 // glyph's inverse map scales with its map), so a path and the same path in other units (its points
 // scaled by k, its map by 1 / k: here powers of two, so every product is exact) render the same; at
-// 2^64 a pixel's derivatives in path units are about 2^-68, whose squares are below float's range.
+// 2^-80 a pixel's derivatives in path units are about 2^-84, whose squares are below float's range.
 TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
   const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
-  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16), std::ldexp(1.0, 64)}) {
+  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16), std::ldexp(1.0, -80)}) {
     SCOPED_TRACE("path scale " + std::to_string(k));
     const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
     ASSERT_EQ(f.rgba8.size(), base.rgba8.size());
