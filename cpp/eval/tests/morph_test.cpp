@@ -1117,26 +1117,31 @@ TEST(Morph, AHeldMorphsClosedContourGainsNoClosingCurve) {
   EXPECT_EQ(second->source, curve::align(held, curve::manim_points(kTriangle), curve::MorphRule::Manim).source);
 }
 
-// A trim of a held morph that is not whole exposes the closing edge of a contour that stops short
-// of its start as a Line: raised to a cubic as manim_points raises one, so the morph that names
-// it aligns the trimmed shape Manim's object would hold.
+// A contour the morph closes (each end on its start within Manim's tolerance, which is relative)
+// can stop short of its start by more than that tolerance part way, where its points come near
+// the origin: the drawn path's spline then holds its closing edge as a line, and a trim of the
+// held morph that is not whole exposes it as a Line verb. It is raised to a cubic as
+// manim_points raises one, so the morph that names it aligns the trimmed shape as drawn.
 TEST(Morph, ATrimmedHeldMorphsLineIsRaisedToACubic) {
   Package s;
   const auto iv1 = s.frames(10), iv2 = s.frames(10);
   s.t().root = s.seq({iv1, iv2, s.frames(2)});
-  // Closed within Manim's tolerance (relative, at coordinates of a hundred), short by 5e-4.
+  // Short of its start by 5e-4 at coordinates of a hundred; at 0.9 of the way to the square,
+  // whose corner is at 100/9, by 5e-5 at the origin.
   const curve::PathD from{{0, 1, 1, 1, 1}, {-100, -100, 100, -100, 100, 100, -100, 100, -100, -99.9995}};
-  const curve::PathD to{{0, 1, 1, 1, 1}, {-120, -120, 120, -120, 120, 120, -120, 120, -120, -119.9995}};
+  const double c = 100.0 / 9;
+  const curve::PathD to{{0, 1, 1, 1, 1}, {c, c, c + 5, c, c + 5, c + 5, c, c + 5, c, c}};
   const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to)), tri = s.path(0, data_of(kTriangle));
   const auto one = morph(s, 0, a, z, iv1);
-  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({1}));
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({0.9}));
   s.base(one, P::TrimStart, constant({0.1}));  // to the end: the closing edge, not the whole contour
   const auto two = morph(s, 0, one, tri, iv2);
   auto built = build(s);
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
-  const EvaluatedPath& drawn = geometry(e->evaluate(10 * s.frame), one);  // as held at the second's start
+  const EvaluatedScene scene = e->evaluate(10 * s.frame);  // as held at the second's start
+  const EvaluatedPath& drawn = geometry(scene, one);
   ASSERT_NE(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Line)), drawn.verbs.end());
   ASSERT_EQ(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Close)), drawn.verbs.end());
   const auto second = bake_of(*built, two);
