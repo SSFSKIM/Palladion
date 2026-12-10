@@ -1510,6 +1510,10 @@ TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
         << said[0];
   };
   ViewLayout s(view_cameras()[1]);
+  // No re-choice pose: validation refuses a pose on a node that is no container (check_layout, which
+  // run() lets through) before it reaches check_view_group, so a scene with one meets only the
+  // stage's copy (TheStageRefusesAcrossTheGroupWithoutValidation).
+  s.p.pkg->composition->layout_poses.clear();
   const std::uint32_t outside = square(s.p, 0.3, {3, 3}, 0);
   s.p.pkg->composition->nodes[s.label]->avoid->obstacles.push_back(outside);
   refused(s.p, "which lies outside the view group Group[view] (node 1), while it lies under it");
