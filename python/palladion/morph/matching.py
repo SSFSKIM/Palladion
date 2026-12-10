@@ -35,8 +35,6 @@ does not hold as numbers (an expression path) has no key: it pairs only by `key_
 which names it by its handle (a handle there names a keyed member's key too), and is
 refused unpaired. A glyph of a typeset object is keyed by the build's outline signature,
 which the daemon's `measure` does not return yet (K3.g, K9): it is refused, naming that.
-An equation or a text that a `key_map` entry names by its handle pairs whole, as one
-piece (its glyphs neither declared nor keyed), so that pairing needs no signature.
 
 Named differences: Manim takes the keys in the iteration order of a set of hashes, which
 changes with `PYTHONHASHSEED`; here they are taken in the order their first member
@@ -152,30 +150,14 @@ class TransformMatchingShapes(ManimAnimation):
         return new
 
     # -- the hand-over ---------------------------------------------------------------
-    def _whole(self) -> dict:
-        """The typeset objects (equations, texts) a `key_map` entry names by handle, by id:
-        each pairs whole, as one piece, so its glyphs, which only a signature keys, are
-        neither declared nor keyed for it."""
-        from palladion.mobject.handle import Mobject
-
-        return {id(h): h for h in (*self.key_map, *self.key_map.values())
-                if isinstance(h, Mobject) and hasattr(h, "_resolve_for_view")}
-
-    def _shape_map(self, mobject, whole: dict) -> dict:
+    def _shape_map(self, mobject) -> dict:
         """Manim's `get_shape_map`: each member with points under its shape key, or, for a
         member whose points Python does not hold, under itself (`_Unkeyed`), which only a
-        `key_map` entry naming it pairs; a typeset object in `whole` is one member, under
-        itself. A glyph is refused here."""
+        `key_map` entry naming it pairs. A glyph is refused here."""
         from palladion.core import Glyph
 
-        inside = {id(m) for h in whole.values() for m in h.get_family()[1:]}
         out: dict = {}
-        for part in mobject.get_family():  # Manim's get_mobject_parts
-            if id(part) in inside or not (id(part) in whole or part._has_own_points()):
-                continue
-            if id(part) in whole:
-                out.setdefault(_Unkeyed(part), []).append(part)
-                continue
+        for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
             if isinstance(part.node, Glyph):
                 raise NotImplementedError(
                     f"{type(self).__name__}: {part!r} is a glyph of a typeset object, whose shape key is the build's "
@@ -197,9 +179,8 @@ class TransformMatchingShapes(ManimAnimation):
 
     def _set_up(self):
         what = type(self).__name__
-        whole = self._whole()
-        declare(self.mobject, self.target_mobject, whole=whole.values())  # an equation's glyphs are its parts
-        source, target = self._shape_map(self.mobject, whole), self._shape_map(self.target_mobject, whole)
+        declare(self.mobject, self.target_mobject)  # an equation's glyphs are its parts (refused below)
+        source, target = self._shape_map(self.mobject), self._shape_map(self.target_mobject)
         km_source, km_target = [], []
         for k1, k2 in self.key_map.items():  # an explicit pairing first: it may name a member with no key
             k1, k2 = self._map_key(k1, source), self._map_key(k2, target)

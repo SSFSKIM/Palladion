@@ -68,11 +68,6 @@ def _cell(case: str):
     if case == "number":
         a = DecimalNumber(3.14)
         return a, ReplacementTransform(a, DecimalNumber(42.5))
-    if case == "equation mapped whole":
-        from palladion import TransformMatchingShapes
-
-        a, b = MathTex("x"), MathTex("y")
-        return a, TransformMatchingShapes(a, b, key_map={a: b})
     a = MathTex("x", "+", "y")  # reddened, then morphed
     return a, Sequential(FadeToColor(a, RED), ReplacementTransform(a, MathTex("x", "-", "y")))
 
@@ -122,11 +117,10 @@ def _red() -> tuple:
 
 
 @pytest.mark.parametrize("case", ["equation into fewer glyphs", "copy of an equation into more glyphs", "text",
-                                  "number", "reddened equation", "equation mapped whole"])
+                                  "number", "reddened equation"])
 def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> None:
     """The package the run built morphs glyphs into glyphs, each end's paint baked; a
-    reddened equation's glyphs start the morph red. Mapped whole by `key_map`, the
-    equations fade into each other, with no morph."""
+    reddened equation's glyphs start the morph red."""
     from palladion import runner
 
     subject, play = _cell(case)
@@ -137,9 +131,6 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> N
     status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / "cell.py")
     assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
     morphs = _built(out / "cell.pldn")
-    if case == "equation mapped whole":
-        assert morphs == []
-        return
     assert morphs and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
     if case == "reddened equation":
         red = _red()
