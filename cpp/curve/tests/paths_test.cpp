@@ -433,6 +433,11 @@ TEST(DashClosure, EndsMeetIsTheSdksTestRelativeToTheLastPoint) {
   draw_dashes(ps, dashes, &whole, trimmed);
   EXPECT_EQ(count(trimmed, Verb::Move), 1);
   EXPECT_EQ(count(dash(q, pattern), Verb::Move), 2);
+  // With the source's Close, p is drawn as trunk draws it: the joint's own test, two runs.
+  PathD shut = p;
+  shut.verbs.push_back(std::uint8_t(Verb::Close));
+  for (double offset : {0.0, 0.125, 1.0})
+    EXPECT_EQ(count(dash(shut, DashPattern{{2.5, 1.0}, offset}), Verb::Move), 2) << offset;
 }
 
 TEST(DashClosure, ASquareWithoutItsCloseIsOneDashThroughItsStartCorner) {
