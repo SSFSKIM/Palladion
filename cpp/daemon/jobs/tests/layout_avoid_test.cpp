@@ -2407,9 +2407,11 @@ TEST(ViewGroupLayout, AReadOfAHolderAlreadyReachedAsAnAncestorIsRefused) {
 
 // The container's remedy says what the rule checks, keyed to its side. Under the group a gap that
 // reads a constant tracker beside the group is refused ("read nothing outside the camera's view
-// group"): a tracker under the group, the remedy as worded, builds. Outside the group a gap that
+// group"): a gap that reads nothing, the remedy as worded, builds. Outside the group a gap that
 // reads the group's scale is refused ("read neither the camera's view group nor a node that holds
-// it"): a constant gap builds. Stage-only, as validation refuses any read in a layout length today.
+// it"): a constant gap builds. Stage-only, as validation refuses any read in a layout length today;
+// and the stage itself evaluates a layout length with no read (a bake does not evaluate reads yet,
+// C3 V1 M4), so the remedy that reads a tracker under the group is not built here.
 TEST(ViewGroupLayout, TheContainersRemedyNamesWhatItsSideMayRead) {
   {
     Camera c;
@@ -2431,7 +2433,7 @@ TEST(ViewGroupLayout, TheContainersRemedyNamesWhatItsSideMayRead) {
                        "the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
                        "height, its item's basis, width and height, and its layout poses' rate and sets read nothing "
                        "outside the camera's view group");
-    c.p.pkg->composition->nodes[t]->parent = std::int32_t(c.g);  // the tracker under the group
+    c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});  // reads nothing
     ir::Diagnostics ok;
     EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
   }
