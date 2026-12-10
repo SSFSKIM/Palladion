@@ -3697,6 +3697,57 @@ TEST(RangeViewGroup, TheGroupsAncestorsAddNothing) {
       << messages(tilted.d);
 }
 
+// A Glyph's transform takes in its selected typeset item's linear part, which its Scale does not
+// state (scene.cpp local_of): a view group under one, or one that is one, has a magnification the
+// structure cannot read, and is refused by name where a stroke's reach is needed; the remedy as
+// worded answers. (Unvalidated builds: the stage's check is asked whatever validation admits.)
+TEST(RangeViewGroup, AGlyphThatHoldsTheGroupIsRefusedByName) {
+  enum class Case { Under, Is, Remedied };
+  for (const Case c : {Case::Under, Case::Is, Case::Remedied}) {
+    SCOPED_TRACE(c == Case::Under ? "the group under a Glyph" : c == Case::Is ? "the group a Glyph" : "the group out of it");
+    Package s;
+    const std::uint32_t span = s.frames(10);
+    s.t().root = span;
+    const HandEquation e = three_items(s, true);
+    const std::uint32_t g = c == Case::Is ? e.glyphs[0] : s.group(c == Case::Under ? e.glyphs[0] : 0);
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    const std::uint32_t shape = s.path(g, unit_square());
+    s.base(shape, P::StrokeWidth, constant({0.04}));
+    // Typeset before the entity stage binds its Glyphs (build_typeset's order), no validation.
+    ir::Diagnostics bd;
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, bd);
+    ASSERT_TRUE(pb) << messages(bd);
+    e.typeset(*pb);
+    ASSERT_TRUE(ir::solve_stage(*pb, bd) && ir::resolve_stage(*pb, bd) && ir::entity_stage(*pb, bd)) << messages(bd);
+    auto closed = pb->closed_so_far(bd);
+    ASSERT_TRUE(closed) << messages(bd);
+    auto b = std::make_unique<Built>();
+    b->file = std::move(closed->file);
+    b->container = ir::parse_container(b->file, ir::Verify::Full, bd);
+    ASSERT_TRUE(b->container) << messages(bd);
+    auto r = ranges(*b);
+    ASSERT_TRUE(r);
+    ir::Diagnostics d;
+    const auto feet = r->footprint(shape, 0, s.frame, d);
+    if (c == Case::Remedied) {
+      EXPECT_TRUE(feet) << messages(d);
+      continue;
+    }
+    EXPECT_FALSE(feet);
+    if (c == Case::Under)
+      EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED",
+                       {"[view] (node", "lies under", "a Glyph, whose transform takes in its selected typeset item's",
+                        "take the view group out of the Glyph"}))
+          << messages(d);
+    else
+      EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"[view] (node", "is a Glyph", "make the view group a Group"}))
+          << messages(d);
+  }
+}
+
 // "May a stroke show" below the group is asked of StrokeWidth times the StrokeScale below it with
 // no f32 narrowing: a width f32 rounds to 0 still draws once the camera's factor multiplies it, so
 // it is counted under any zoom. Outside a view group the snapshot's own test decides (it does not
@@ -3719,6 +3770,45 @@ TEST(RangeViewGroup, ATinyStrokeUnderTheGroupIsCounted) {
     s.base(g, P::Scale, constant({2, 0.5, 1}));
   }, 0.0);
   EXPECT_TRUE(none.feet) << messages(none.d);
+}
+
+// The product below the group is taken apart from its powers of two: a width 2^51 under
+// StrokeScales 2^-537, 2^-538 and 2^1023 is 0.5 in the group's units, though its partial product
+// 2^-1075 rounds to 0 in f64. Playback's product starts with the camera's factor, which may lift it
+// (a zoom of 2^100 draws it at 2^99 frame units), so the stroke is counted under every camera, its
+// reach half of 0.5, and an unfilled square's footprint holds it.
+TEST(RangeViewGroup, AStrokeProductThatUnderflowsPartwayIsCounted) {
+  ASSERT_EQ(0x1p-537 * 0x1p-538, 0.0);
+  for (const double zoom : {1.0, 0x1p100}) {
+    SCOPED_TRACE(zoom);
+    Package s;
+    s.t().root = s.frames(10);
+    const std::uint32_t g = s.group();
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    s.base(g, P::Scale, constant({zoom, zoom, 1}));
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    std::uint32_t parent = g;
+    for (const double k : {0x1p-537, 0x1p-538, 0x1p1023}) {
+      parent = s.group(parent);
+      s.base(parent, P::StrokeScale, constant({k}));
+    }
+    const std::uint32_t shape = s.path(parent, unit_square());
+    s.base(shape, P::Scale, constant({0.5, 0.5, 1}));
+    s.base(shape, P::StrokeWidth, constant({0x1p51}));
+    auto b = build_unbaked(s, {}, true);
+    ASSERT_TRUE(b);
+    auto r = ranges(*b);
+    ASSERT_TRUE(r);
+    ir::Diagnostics d;
+    const auto feet = r->footprint(shape, 0, s.frame, d);
+    ASSERT_TRUE(feet) << messages(d);
+    ASSERT_EQ(feet->size(), 4u);  // unfilled: a hull per segment, each widened by the reach
+    double least = 0;
+    for (const FootprintBox& f : *feet) least = std::min(least, f.min[0]);
+    EXPECT_LE(least, -0.5 - 0.25);
+    EXPECT_GT(least, -0.5 - 0.25 * (1 + 0x1p-21));  // the reach's (1 + 2^-22) and its roundings
+  }
 }
 
 // The differential test (contain) over view_group_scene.h's content under cameras: every answer for
