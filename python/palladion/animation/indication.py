@@ -146,9 +146,12 @@ class Indicate(Recorded):
         self.scale_factor, self.color = scale_factor, color
 
     def _record(self, target) -> None:
+        from palladion.mobject.values import fold, is_expr
+
         by_parts = False
+        k = fold(self.scale_factor)
         # Manim's scale(1) moves nothing
-        if not (isinstance(self.scale_factor, (int, float)) and self.scale_factor == 1):
+        if is_expr(k) or float(k) != 1:
             by_parts = D.own_scale(self.mobjects[0], "Indicate", "scales its target", grows=False, by_parts=True)
             if not by_parts:
                 target.scale(self.scale_factor)
@@ -161,9 +164,8 @@ class Indicate(Recorded):
             return None
         # An arrow's own `scale` keeps its tips at their size: each part by its own map (`_arrow.py`).
         arrow = self.mobjects[0]
-        if isinstance(self.scale_factor, (int, float)) and self.scale_factor == 0:
-            A.refuse_double_at_zero(self, arrow)
-        return {"parts": A.parts(self, arrow, arrow._scaled_copy(self.scale_factor))}
+        A.refuse_unknown(self, arrow, self.scale_factor)
+        return {"parts": A.parts(self, arrow, arrow._scaled_copy(self.scale_factor), self.scale_factor)}
 
     def changes(self) -> list[Change]:
         out = super().changes()

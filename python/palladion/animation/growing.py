@@ -61,30 +61,33 @@ class GrowFromPoint(Recorded):
     def _set_up(self) -> dict:
         super()._set_up()
         if self.__dict__["_by_parts"]:
+            # Manim's start: the arrow's own `scale(0)`, then moved to the point (`move_to`:
+            # the copy's box, its tips with it, centred there), read when it starts.
             arrow = self.mobjects[0]
-            A.refuse_double_at_zero(self, arrow)
-            start = arrow._scaled_copy(0)  # Manim's start: the arrow's own `scale(0)`, then put at the point
-            start.move_to(self._arrow_point(arrow))
-            return {"parts": A.parts(self, arrow, start)}
+            point = self._arrow_point(arrow)
+            A.refuse_unknown(self, arrow, 0)
+            start = arrow._scaled_copy(0)
+            centre = start.get_center()
+            return {"parts": A.parts(self, arrow, start, 0, moved=complex(centre[0], centre[1])), "point": point}
         return self._more()
 
     def _arrow_point(self, arrow):
-        """Manim's point, which the start of an arrow scaled by its own `scale` is moved to
-        (`move_to`: the copy's box, its tips with it, centred there)."""
+        """Manim's point, which the start of an arrow scaled by its own `scale` is moved to,
+        as the arrow stands when the animation starts."""
         from palladion.mobject.handle import Mobject
 
         if isinstance(self.point, Mobject):
             raise NotImplementedError(
                 f"{type(self).__name__} of {arrow!r} from {self.point!r}: the start of an arrow scaled by its own "
-                "`scale` is built from the arrow and the point as the scene holds them, and a mobject's place can "
-                "change before the animation starts; give the point as numbers")
-        return self.point
+                "`scale` is moved to the point, and a mobject's place is read here only for the arrow's own box; "
+                "give the point as numbers")
+        return list(self.point)
 
     def changes(self) -> list[Change]:
         out = super().changes()
         made = self._ready()
         if made and "parts" in made:  # the copy is the start: its weight is 1 - progress
-            out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n))
+            out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n), made["point"])
         return out
 
     def _check(self, compiler) -> None:
@@ -112,7 +115,7 @@ class GrowFromCenter(GrowFromPoint):
         super().__init__(mobject, None, point_color, **kwargs)
 
     def _arrow_point(self, arrow):
-        return arrow.get_center()
+        return D.captured_point(self.target, arrow, C.ORIGIN)  # the arrow's box, when it starts
 
 
 class GrowFromEdge(GrowFromPoint):
@@ -126,7 +129,7 @@ class GrowFromEdge(GrowFromPoint):
         target.scale(0, about_edge=self.edge)  # every point at the box's critical point, as Manim's move_to puts it
 
     def _arrow_point(self, arrow):
-        return arrow.get_critical_point(self.edge)
+        return D.captured_point(self.target, arrow, self.edge)  # the arrow's box, when it starts
 
 
 class GrowArrow(GrowFromPoint):

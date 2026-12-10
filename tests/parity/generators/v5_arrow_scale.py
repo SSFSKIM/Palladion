@@ -32,7 +32,8 @@ YELLOW = {"color": "#FFFF00"}
 
 def case(name, cls, *args, frames=30, steps=SLANTED, add=False, **kw):
     kw.setdefault("run_time", frames / 30)
-    return dict(name=name, frames=frames, play="go", watch=["ar"], add=["ar"] if add else [],
+    add = ["ar"] if add is True else list(add or [])
+    return dict(name=name, frames=frames, play="go", watch=["ar"], add=add,
                 steps=steps + [["new", "go", cls, "$ar", *args, kw]])
 
 
@@ -55,6 +56,29 @@ CASES = [
     case("Indicate of a double arrow by its defaults", "Indicate", steps=DOUBLE, add=True),
     case("Indicate of a short double arrow, shrunk, linear", "Indicate", steps=SHORT_DOUBLE + LINEAR, add=True,
          scale_factor=0.6, rate_func="$lin"),
+    # Moved before the animation: Manim's steps make the end state of the animation that
+    # moves it on Palladion's side (`test_arrow_scale`'s `BEFORE`), and its copy is scaled
+    # about the arrow as it then stands.
+    case("Indicate of an arrow moved up before it", "Indicate",
+         steps=SLANTED + [["do", "ar", "shift", [[0.0, 1.0, 0.0]]]], add=True),
+    case("GrowFromCenter of an arrow turned before it", "GrowFromCenter",
+         steps=RIGHTWARD + [["do", "ar", "rotate", [0.7]]], add=True),
+    case("GrowFromEdge of an arrow turned and moved before it, linear", "GrowFromEdge", [1.0, 0.0, 0.0],
+         steps=SLANTED + LINEAR + [["do", "ar", "rotate", [-0.4]], ["do", "ar", "shift", [[0.5, -0.5, 0.0]]]],
+         add=True, rate_func="$lin"),
+    # A group holding a short arrow scaled before: the tips grow with it (the group's own
+    # `scale`), and the copy's stroke is set from the line's length as it then is.
+    case("Indicate of a short arrow its group scaled before it", "Indicate",
+         steps=SHORT + [["new", "g", "VGroup", "$ar"], ["do", "g", "scale", [1.2]]], add=True),
+    case("Indicate of an arrow its stroke narrowed before it", "Indicate",
+         steps=SLANTED + [["do", "ar", "set_stroke", [], {"width": 2, "family": False}]], add=True),
+    # Drawn inside a rigid owner placed, turned and scaled (`Owned`: Manim's VGroup).
+    case("Indicate of an arrow in a placed owner, under a lag", "Indicate",
+         steps=SLANTED + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [0.4]], ["do", "o", "scale", [0.8]],
+                          ["do", "o", "shift", [[0.5, -1.0, 0.0]]]], add=["o"], lag_ratio=0.2),
+    case("GrowFromCenter of an arrow in a placed owner", "GrowFromCenter",
+         steps=RIGHTWARD + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [-0.6]], ["do", "o", "scale", [1.3]],
+                            ["do", "o", "shift", [[-0.5, 0.5, 0.0]]]], add=["o"]),
 ]
 
 if __name__ == "__main__":

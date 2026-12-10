@@ -3,26 +3,43 @@
 point given as numbers) and `Indicate` of an `Arrow`.
 
 Manim's `Arrow.scale` scales the line and keeps the tips at their size, putting them back
-at the line's ends; its stroke follows the line's length. Each of these animations is a
-point-wise interpolation between the arrow and a copy of it edited by that `scale` (and
-moved: a grower's start is put at its point). V4 gives, for each part (the line, the
-tip, the start tip), the map of the screen's plane `z -> a z + c` (a, c complex, `c`'s
-third value a move along OUT) that takes the part to the copy's part. The point-wise
-blend of two similarity images of one part is, at every instant, one similarity:
-`z -> ((1 - w) + w a) z + w c`, `w` the weight of the copy's end. So each part's node is
-written directly, as `_direct.py` writes a map on a node: its translation
-`T -> A (T - q) + M(q)` in the coordinates it is drawn in (`Frame`, `q` the origin), its
-angle turned by `atan2(Im A, Re A)` about OUT, its scale in the plane times `|A|`; and its
-stroke width blended between the two ends'. No morph node.
+at the line's ends; the line's stroke is set from its length (`initial_stroke_width`, at
+most the ratio times the length). Each of these animations is a point-wise interpolation
+between the arrow as it stands when the animation starts and a copy of it edited by
+that `scale` (a grower's start is then moved to its point). V4 gives, for each part (the
+line, the tip, the start tip) of the arrow as authored, the map of the screen's plane
+`z -> a z + c` (complex) that takes it to the copy's part. The point-wise blend of two
+similarity images of one part is, at every instant, one similarity `S = (1 - w) + w M`,
+`w` the weight of the copy's end. Each part's node is written directly: its translation,
+its angle turned by `atan2(Im A, Re A)` about OUT (`A` the blend's turn and scale; at
+`A = 0`, a grower's line at its start or a tip a half turn from its start at the middle,
+`atan2(0, 0) = 0`, at scale 0, every point at Manim's point), its scale in the plane
+times `|A|`, and the line's stroke blended to the copy's.
 
-Where `A` passes through 0 (a grower's line at its start; a tip whose two ends differ by
-a half turn, as a grower's start turns the tip of an arrow pointing right to point at
-angle π, at the middle of its progress) the turn is `atan2(0, 0)`, 0, at scale 0: every
-point of the part is at `M(q)`, Manim's point there, whatever the turn.
+**The arrow as it stands when the animation starts** may be the authored one moved by
+animations before (`.animate.shift`, `.rotate`, a group's scale): every part by one
+similarity `D` of the plane. A part's node `N` (read captured at the start) draws its
+geometry `g`, which the authored arrow holds at `G g` (`G`, fitted from the part's points
+and its node's own, holds an owner's place too); `D = F N G^-1`, `F` the frame the node is
+drawn in (`_direct.Frame`).
 
-The copy is read from the arrow as the scene holds it, so an earlier or a parallel
-animation that moves a part's node, an owner it is drawn inside, or the stroke is
-refused (`check`): the arrow the animation starts from would not be that one.
+- `Indicate`'s copy, `scale(k)` about the line's centre, commutes with any similarity
+  (every step of Manim's `scale` is built from the arrow's own points and tips), so its
+  map at the start is `D S D^-1`, and the node goes to `N G^-1 S G`: no frame term.
+- A grower's copy, `scale(0)`, does not commute with a turn: the line is then a point,
+  whose angle Manim reads as 0, so the tip of the copy points at angle π whatever the
+  arrow's turn; and its point is the arrow's box's (its centre, a critical point), read
+  captured at the start. So the start's map from the arrow at the start is
+  `z -> a e^{-iθ} (z - D(0)) + P + |d| (c0 - b0)` (`d = e^{iθ} |d|` the linear part of
+  `D`, `P` the point, `c0`, `b0` the unmoved copy's map's move and its box's centre), and
+  the node goes to `F^-1 S F N`.
+
+What cannot be known when the scene is written is refused, by name: the arrow's pose,
+its line's stroke or its geometry changed while the animation plays (another animation
+of the same arrow, or of an owner it is drawn inside), its geometry changed before it
+(the maps are the authored geometry's), a pose that follows an expression, parts left in
+different poses (no one `D`), a scale or turn left that is not known as numbers or not a
+turn about OUT and an even scale in the plane, and drawn members the maps do not reach.
 """
 
 from __future__ import annotations
@@ -30,142 +47,372 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
 from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject.style import STROKE_WIDTH_UNIT
+from palladion.mobject.values import fold, is_expr
 from palladion.timeline.animation import Change
 
 from . import _direct as D
 
 _MOVES = ("translation", "angle", "scale", "rotation")
+_IDENTITY_ROTATION = (0.0, 0.0, 0.0, 1.0)
+_TOL = 1e-9
 
 
 @dataclass(frozen=True)
 class Part:
     """A part's node, its index among the arrow's family (Manim's lag order), the frame it
-    is drawn in, its map to the copy's part (`a`, `c`) and the copy's stroke width."""
+    is drawn in, its map to the copy's part (`a`, and `c`: for a grower the unmoved copy's
+    move less that copy's box centre, `c0 - b0`), the authored place of its geometry
+    (`gamma`, `tau`: `G z = gamma z + tau`), and, for the line, how the copy's stroke is
+    set from its length (the initial width, and the ratio times the authored copy's
+    length); None for a tip, whose stroke Manim's `scale` leaves."""
 
     node: object
     index: int
     count: int
     frame: D.Frame
-    a: tuple
-    c: tuple
-    width: object
+    a: complex
+    c: complex
+    gamma: complex
+    tau: complex
+    stroke: tuple | None
 
 
-def parts(anim, arrow, copy) -> list[Part]:
+def _head(anim, arrow) -> str:
+    what = type(anim).__name__
+    where = f" at {anim.site[0]}:{anim.site[1]}" if getattr(anim, "site", None) is not None else ""
+    return f"{what}{where} of {arrow!r}: Manim's {what} blends the arrow as it stands when it starts with a copy " \
+           f"edited by its own `scale` (the line scaled, the tips kept at their size)"
+
+
+def _name(node) -> str:
+    return f"{node.type_name} {node.key or ''}".rstrip()
+
+
+def _mapped(arrow) -> list:
+    """The parts V4 maps: the line, its tip, its start tip."""
+    return [arrow, *([arrow.tip] if arrow.has_tip() else []), *([arrow.start_tip] if arrow.has_start_tip() else [])]
+
+
+def refuse_unknown(anim, arrow, factor) -> None:
+    """At the hand-over, before the copy is made: refuses what no map here draws, by
+    name. A pose of a drawn member that follows an expression (the arrow then is not
+    known when the scene is written); a drawn member the parts' maps do not reach (Manim
+    moves it with the family); a double arrow scaled by 0, whose second tip Manim puts
+    by a rounding that differs between machines."""
+    head = _head(anim, arrow)
+    for m in arrow.family_members_with_points():
+        for prop in _MOVES:
+            v = m.node.base(prop)
+            if any(is_expr(fold(x)) for x in (tuple(v) if isinstance(v, tuple) else (v,))):
+                raise NotImplementedError(
+                    f"{head}, and the {prop} of its {_name(m.node)} follows an expression, so the arrow it starts "
+                    "from is not known when the scene is written. Give the arrow's place as numbers")
+    mapped = {id(m) for m in _mapped(arrow)}
+    others = [m for m in arrow.family_members_with_points() if id(m) not in mapped]
+    if others:
+        raise NotImplementedError(
+            f"{head}, and it holds {', '.join(repr(m) for m in others)} beside its line and tips: Manim moves "
+            "them with the family, and the arrow's own `scale` maps only its line and tips here. Animate them apart "
+            "(a VGroup of the arrow and them scales its family's points)")
+    k = fold(factor)
+    if not is_expr(k) and float(k) == 0 and arrow.has_tip() and arrow.has_start_tip():
+        what = type(anim).__name__
+        end = "starts from" if what != "Indicate" else "goes to"
+        raise NotImplementedError(
+            f"{what} of {arrow!r}: Manim's {what} {end} a copy of the double arrow scaled by 0, where its second "
+            "tip finds the length of the point its line became 0 or a rounding of its numbers, and on a rounding "
+            "pulls the line out to that tip's base: which of the two Manim draws differs between machines. "
+            + ("Grow it with GrowArrow (which scales the tips with the line), or fade it in" if end == "starts from"
+               else "Indicate it by a factor other than 0"))
+
+
+def _placed_by(part, frame) -> tuple[complex, complex]:
+    """`G z = gamma z + tau`: where the authored arrow holds the part's node geometry (its
+    points over the node's own), a similarity of the plane; the node's base where the
+    points vary (at the scene's root only)."""
+    head = None
+    pts, own = part.points, part._local_points(False)
+    if not _varies(pts) and not _varies(own):
+        P, g = np.asarray(pts, dtype=float).reshape(-1, 3), np.asarray(own, dtype=float).reshape(-1, 3)
+        far = int(np.argmax(np.abs(g - g[0]).sum(axis=1)))
+        dg = complex(*g[far, :2]) - complex(*g[0, :2])
+        if abs(dg) > 0:
+            gamma = (complex(*P[far, :2]) - complex(*P[0, :2])) / dg
+            tau = complex(*P[0, :2]) - gamma * complex(*g[0, :2])
+            mapped = gamma * (g[:, 0] + 1j * g[:, 1]) + tau
+            size = max(1.0, float(np.ptp(P[:, :2], axis=0).max()))
+            if float(np.abs(mapped - (P[:, 0] + 1j * P[:, 1])).max()) <= _TOL * size:
+                return gamma, tau
+        head = "its points are no turn, scale and move of its node's own in the screen's plane"
+    if head is None:
+        node = part.node
+        s, angle, t = float(fold(node.base("scale")[0])), float(fold(node.base("angle"))), node.base("translation")
+        if frame is D.ROOT:
+            return complex(s * math.cos(angle), s * math.sin(angle)), complex(float(fold(t[0])), float(fold(t[1])))
+        head = "its ends vary and it is drawn inside an owner's node"
+    raise NotImplementedError(f"{part!r}: {head}, so its parts' maps have no place here")
+
+
+def _varies(v) -> bool:
+    from palladion.geometry.line import varies
+
+    return bool(varies(v))
+
+
+def parts(anim, arrow, copy, factor, *, moved: complex | None = None) -> list[Part]:
     """Each part of `arrow` with its map to `copy`'s (`Arrow._scale_parts`), at the
-    hand-over: refused where a part has no such map (only a point-wise blend draws it:
-    a line that bends as it grows) or where its node is drawn inside another of the
-    arrow's."""
+    hand-over. `moved`: for a grower, the unmoved copy's box centre, taken from each map's
+    move (the point it is moved to is read when the animation starts)."""
+    head = _head(anim, arrow)
     what = type(anim).__name__
     framed = {id(n): f for n, _, _, f in D.placed(arrow, what, None, turns=True, scales=True)}
     family = arrow.get_family()
+    # The ratio times the length `scale` sets the copy's stroke from: the copy's stroke
+    # with no initial width to cap it (a probe edited by the same `scale`).
+    probe = arrow.copy()
+    probe.initial_stroke_width = math.inf
+    per_length = fold(probe._scaled_copy(factor).get_stroke_width())
+    initial = float(arrow.initial_stroke_width)
     out = []
     for part, other, a, c in arrow._scale_parts(copy):
         if a is None:
             raise NotImplementedError(
-                f"{what} of {arrow!r}: Manim blends {part!r} point by point into the copy its own `scale` makes, and "
-                "that copy's part is no turn, scale and move of it (a line that bends as it grows, a point made a "
-                "segment), so no transform of its node draws Manim's frames; no form here blends a part's points "
-                "yet. Scale it by another factor, or fade the arrow in")
+                f"{head}, and that copy's {type(part).__name__} is no turn, scale and move of the arrow's (a line "
+                "that bends as it grows, a point made a segment): Manim blends it point by point, and no form here "
+                "blends a part's points yet. Scale it by another factor, or fade the arrow in")
         frame = framed.get(id(part.node))
         if frame is None:
-            raise NotImplementedError(f"{what} of {arrow!r}: {part!r} is drawn inside another node of the arrow, "
-                                      "and each part moves by a map of its own here")
+            raise NotImplementedError(f"{head}, and its {type(part).__name__} is drawn inside another node of the "
+                                      "arrow: each part moves by its own map here")
+        if not is_expr(fold(c[2])) and abs(float(fold(c[2]))) > _TOL:
+            raise NotImplementedError(f"{head}, and the copy is moved off the arrow's plane (by {c[2]} along OUT): "
+                                      "the parts' maps here are in that plane. Grow it from a point in its plane")
+        gamma, tau = _placed_by(part, frame)
+        stroke = None
+        if part is arrow:
+            stroke = (initial, per_length)
+            if not is_expr(per_length) and not _varies(copy.get_stroke_width()):
+                want = float(copy.get_stroke_width())
+                assert abs(min(initial, float(per_length)) - want) <= _TOL * max(1.0, want), (initial, per_length)
+        a_c = complex(a[0], a[1]) if not any(isinstance(x, Expr) for x in a) else tuple(a)
+        c_c = (c[0], c[1])
+        if moved is not None:
+            c_c = (c[0] - moved.real, c[1] - moved.imag)
         index = next(i for i, m in enumerate(family) if m is part)
-        out.append(Part(part.node, index, len(family), frame, tuple(a), tuple(c), other.get_stroke_width()))
+        out.append(Part(part.node, index, len(family), frame, a_c, c_c, gamma, tau, stroke))
     return out
 
 
-def refuse_double_at_zero(anim, arrow) -> None:
-    """Refuses a copy of a double arrow scaled by 0: Manim's second tip then finds the
-    length of the point its line became 0 or a rounding, by its numbers, and on a
-    rounding pulls the line out to its base (V4's `Arrow.scale`): which one Manim draws
-    differs between machines, so no picture here is Manim's on all of them."""
-    if arrow.has_tip() and arrow.has_start_tip():
-        what = type(anim).__name__
-        raise NotImplementedError(
-            f"{what} of {arrow!r}: Manim's {what} starts from a copy of the double arrow scaled by 0, where its "
-            "second tip finds the length of the point its line became 0 or a rounding of its numbers, and on a "
-            "rounding pulls the line out to that tip's base: which of the two Manim draws differs between "
-            "machines. Grow it with GrowArrow (which scales the tips with the line), or fade it in")
+def _re_im(z):
+    return (z[0], z[1]) if isinstance(z, tuple) else (z.real, z.imag)
 
 
-def changes(anim, made: list[Part], weight) -> list[Change]:
+def _zero(w) -> bool:
+    return not isinstance(w, Expr) and float(w) == 0.0
+
+
+def changes(anim, made: list[Part], weight, point=None) -> list[Change]:
     """The changes of each part's node at progress `p`: `weight(p, index, count)` is the
     weight of the copy's end in Manim's blend (1 - progress where the copy is the start,
-    the progress where it is the target)."""
+    the progress where it is the target). `point`: a grower's, read when the animation
+    starts (its start is moved there); None for Indicate. Where the weight is a known 0
+    (a blend at the arrow's own end) each value is the node's own."""
     out = []
     for part in made:
-        frame = part.frame
-        q = frame.point([0.0, 0.0, 0.0])
-        (re_a, im_a), c = part.a, part.c
+        node, frame = part.node, part.frame
+        a_re, a_im = _re_im(part.a)
+        c_re, c_im = part.c
+        tau, ginv = part.tau, 1.0 / part.gamma
 
-        def similarity(p, part=part, re_a=re_a, im_a=im_a):
-            w = weight(p, part.index, part.count)
-            return w, 1 + w * (re_a - 1), w * im_a
+        def start(node=node):
+            """The node's turn and scale in the plane at the start, `n = s e^{iθ}` (captured)."""
+            s, th = node.read("scale", 0, captured=True), node.read("angle", 0, captured=True)
+            return s * X.cos(th), s * X.sin(th)
 
-        def translation(p, cur, c=c, q=q, frame=frame, similarity=similarity):
-            w, re, im = similarity(p)
-            moved = frame.point([w * c[0], w * c[1], w * c[2]])
-            v = [cur[k] - q[k] for k in range(3)]
-            return (re * v[0] - im * v[1] + moved[0], im * v[0] + re * v[1] + moved[1], v[2] + moved[2])
+        if point is None:
+            def blend(p, part=part, a_re=a_re, a_im=a_im):
+                """`(w, A)`: the copy's weight and the blend's turn and scale."""
+                w = weight(p, part.index, part.count)
+                return w, (1 + w * (a_re - 1), w * a_im)
 
-        def angle(p, cur, similarity=similarity):
-            _, re, im = similarity(p)
-            return (cur[0] + _atan2(im, re),)
+            def moved(p, cur, blend=blend, start=start, c_re=c_re, c_im=c_im, ginv=ginv, tau=tau):
+                """`T + (n / gamma)(w c + (A - 1) tau)`: `N G^-1 S G` on the node."""
+                w, (re, im) = blend(p)
+                vx = w * c_re + (re - 1) * tau.real - im * tau.imag
+                vy = w * c_im + im * tau.real + (re - 1) * tau.imag
+                n_re, n_im = start()
+                q_re, q_im = n_re * ginv.real - n_im * ginv.imag, n_re * ginv.imag + n_im * ginv.real
+                return (cur[0] + q_re * vx - q_im * vy, cur[1] + q_im * vx + q_re * vy, cur[2])
+        else:
+            def linear(start=start, frame=frame, ginv=ginv):
+                """`d = f n / gamma`, the linear part of `D`, and `f`, the frame's."""
+                n_re, n_im = start()
+                f_re, f_im = (1.0, 0.0) if frame.W is None else (frame.W[0][0], frame.W[0][1])  # W's first column
+                fn_re, fn_im = f_re * n_re - f_im * n_im, f_re * n_im + f_im * n_re
+                return (fn_re * ginv.real - fn_im * ginv.imag, fn_re * ginv.imag + fn_im * ginv.real), (f_re, f_im)
 
-        def scale(p, cur, similarity=similarity):
-            _, re, im = similarity(p)
+            def blend(p, part=part, a_re=a_re, a_im=a_im, linear=linear):
+                """`(w, A)`, `A = (1 - w) + w a e^{-iθ}`: the start's tip is turned by `a`
+                from the authored arrow's, whatever the arrow's turn at the start."""
+                w = weight(p, part.index, part.count)
+                if _zero(w):
+                    return w, (1.0, 0.0)
+                (d_re, d_im), _ = linear()
+                r = X.sqrt(d_re * d_re + d_im * d_im)
+                u_re, u_im = d_re / r, -d_im / r  # e^{-iθ}
+                return w, (1 - w + w * (a_re * u_re - a_im * u_im), w * (a_re * u_im + a_im * u_re))
+
+            def moved(p, cur, blend=blend, linear=linear, start=start, frame=frame, c_re=c_re, c_im=c_im,
+                      ginv=ginv, tau=tau, a_re=a_re, a_im=a_im):
+                """`A T + (K + (A - 1) t_F) / f`: `F^-1 S F N` on the node, with
+                `K = w (P + |d| (c0 - b0) - a e^{-iθ} D(0))`."""
+                w, (re, im) = blend(p)
+                (d_re, d_im), (f_re, f_im) = linear()
+                r = X.sqrt(d_re * d_re + d_im * d_im)
+                al_re, al_im = (a_re * d_re + a_im * d_im) / r, (a_im * d_re - a_re * d_im) / r  # a e^{-iθ}
+                t = [0.0, 0.0] if frame.W is None else frame._t()
+                n_re, n_im = start()
+                # D(0) = F(N(G^-1 0)) = f (n (-tau / gamma) + T) + t_F
+                m_re = -(tau.real * ginv.real - tau.imag * ginv.imag)
+                m_im = -(tau.real * ginv.imag + tau.imag * ginv.real)
+                y_re, y_im = n_re * m_re - n_im * m_im + cur[0], n_re * m_im + n_im * m_re + cur[1]
+                e_re, e_im = f_re * y_re - f_im * y_im + t[0], f_re * y_im + f_im * y_re + t[1]
+                k_re = w * (point[0] + r * c_re - (al_re * e_re - al_im * e_im))
+                k_im = w * (point[1] + r * c_im - (al_re * e_im + al_im * e_re))
+                v_re = k_re + (re - 1) * t[0] - im * t[1]
+                v_im = k_im + im * t[0] + (re - 1) * t[1]
+                fi = f_re * f_re + f_im * f_im
+                x_re, x_im = (v_re * f_re + v_im * f_im) / fi, (v_im * f_re - v_re * f_im) / fi
+                return (re * cur[0] - im * cur[1] + x_re, im * cur[0] + re * cur[1] + x_im, cur[2])
+
+        def translation(p, cur, blend=blend, moved=moved):
+            if _zero(blend(p)[0]):
+                return tuple(cur)
+            return moved(p, cur)
+
+        def angle(p, cur, blend=blend):
+            w, (re, im) = blend(p)
+            return (cur[0],) if _zero(w) else (cur[0] + _atan2(im, re),)
+
+        def scale(p, cur, blend=blend):
+            w, (re, im) = blend(p)
+            if _zero(w):
+                return tuple(cur)
             h = _hypot(re, im)
             return (h * cur[0], h * cur[1], cur[2])
 
-        def stroke_width(p, cur, part=part, similarity=similarity):
-            w = similarity(p)[0]
-            return ((1 - w) * cur[0] + w * (part.width * STROKE_WIDTH_UNIT),)
+        out += [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
+                Change(node, "scale", scale)]
+        if part.stroke is not None:
+            initial, per_length = part.stroke
 
-        out += [Change(part.node, "translation", translation), Change(part.node, "angle", angle, from_scene=True),
-                Change(part.node, "scale", scale), Change(part.node, "stroke_width", stroke_width)]
+            def stroke_width(p, cur, part=part, start=start, initial=initial, per_length=per_length, frame=frame):
+                w = weight(p, part.index, part.count)
+                if _zero(w):
+                    return tuple(cur)
+                n_re, n_im = start()
+                f2 = 1.0 if frame.W is None else frame.W[0][0] * frame.W[0][0] + frame.W[0][1] * frame.W[0][1]
+                d = X.sqrt((n_re * n_re + n_im * n_im) * f2) / abs(part.gamma)  # |D|: the line's length ratio
+                return ((1 - w) * cur[0] + w * X.minimum(initial, per_length * d) * STROKE_WIDTH_UNIT,)
+
+            out.append(Change(node, "stroke_width", stroke_width))
     return out
 
 
 def check(anim, compiler, made: list[Part]) -> None:
-    """After emission: refused where an animation before `anim` or beside it moves a
-    part's node or an owner it is drawn inside, or changes a part's stroke (and does not
-    leave it as authored when `anim` starts), or where such a property follows an
-    expression: the copy was read from the arrow as the scene holds it."""
-    from palladion.mobject.membership import _is_root
-    from palladion.mobject.values import fold, is_expr
-
-    what = type(anim).__name__
-    where = f" at {anim.site[0]}:{anim.site[1]}" if anim.site is not None else ""
+    """After emission: refused where what the animation starts from cannot be known when
+    the scene is written (the module's docstring)."""
+    arrow = anim.mobjects[0]
+    head = _head(anim, arrow)
+    poses = []
     for part in made:
-        n, own = part.node, True
-        while n is not None and not _is_root(n):
-            for prop in (*_MOVES, *(("stroke_width",) if own else ())):
-                base = n.base(prop)
-                base = tuple(base) if isinstance(base, tuple) else (base,)
-                why = None
-                if any(is_expr(fold(v)) for v in base):
-                    why = f"its {prop} follows an expression"
-                else:
-                    others = [w for w in compiler.writers(n, prop) if w is not anim and not compiler.before(anim, w)]
-                    beside = [w for w in others if not compiler.before(w, anim)]
-                    if beside:
-                        why = f"{type(beside[0]).__name__} changes its {prop} beside it"
-                    elif others and compiler.held(n, prop, at=anim) != tuple(float(v) for v in base):
-                        why = f"{type(others[-1]).__name__} changes its {prop} before it"
-                if why is not None:
-                    inside = "" if own else f", drawn inside {n.type_name} {n.key or ''}".rstrip()
+        node = part.node
+        for w in compiler.writers(node, "geometry"):
+            if w is not anim and not compiler.before(anim, w):
+                when = "before it" if compiler.before(w, anim) else "while it plays"
+                raise NotImplementedError(
+                    f"{head}, and {_who(w)} changes the geometry of its {_name(node)} {when}: the parts' maps are "
+                    "the authored arrow's, and that arrow's own `scale` of the changed one is not known here. "
+                    "Play it on an arrow built in that shape")
+        moving = D.owner_moving(compiler, node, anim)
+        if moving is not None:
+            owner, by = moving
+            raise NotImplementedError(
+                f"{head}, and {by} changes the place of {_name(owner)}, which it is drawn inside, while it plays, so "
+                "that arrow is not one pose. Play the two one after the other (in a Sequential)")
+        pose, moved = {}, {}
+        for prop in (*_MOVES, *(("stroke_width",) if part.stroke is not None else ())):
+            others = [w for w in compiler.writers(node, prop) if w is not anim and not compiler.before(anim, w)]
+            beside = [w for w in others if not compiler.before(w, anim)]
+            if beside:
+                raise NotImplementedError(
+                    f"{head}, and {_who(beside[0])} changes the {prop} of its {_name(node)} while it plays, so that "
+                    "arrow is not one pose. Play the two one after the other (in a Sequential)")
+            if prop not in _MOVES:
+                continue
+            moved[prop] = frozenset(id(w) for w in others)
+            if others:
+                held = compiler.held(node, prop, at=anim)
+                if held is None and prop in ("scale", "rotation"):
                     raise NotImplementedError(
-                        f"{what}{where} of {anim.mobjects[0]!r}: Manim's {what} edits a copy of the arrow with the "
-                        f"arrow's own `scale` (its tips keep their size), read here from the arrow as the scene "
-                        f"holds it, "
-                        f"and the node of {part.node.type_name}{inside}: {why}, so the arrow the animation starts "
-                        f"from is not that one. Play {what} before that change, or build the arrow where it is to be")
-            n, own = n.parent, False
+                        f"{head}, and the {prop} of its {_name(node)} when it starts, left by {_who(others[-1])}, is "
+                        "not a number known when the scene is written, so whether the arrow is then a turn and an "
+                        "even scale of the one authored is not known. Give the animation before it numbers to end on")
+                pose[prop] = None if held is None else tuple(float(v) for v in held)
+            else:
+                base = node.base(prop)
+                pose[prop] = tuple(float(fold(v)) for v in (tuple(base) if isinstance(base, tuple) else (base,)))
+        sx, sy, _ = pose["scale"]
+        if abs(sx - sy) > _TOL * max(1.0, abs(sx)) or sx == 0 or \
+                any(abs(x - y) > _TOL for x, y in zip(pose["rotation"], _IDENTITY_ROTATION, strict=True)):
+            raise NotImplementedError(
+                f"{head}, and when it starts the node of its {_name(node)} is not a turn about OUT and an even scale "
+                f"in the screen's plane (scale {pose['scale']}, rotation {pose['rotation']}): the arrow is then no "
+                "similarity of the one authored. Leave it unstretched before this animation")
+        poses.append((part, pose, moved))
+    _refuse_apart(head, poses)
+
+
+def _refuse_apart(head, poses) -> None:
+    """Every part in the same pose relative to the authored arrow (`D`): the same
+    animations before this one moved each, and where their poses are numbers, one `D`."""
+    def apart(part):
+        raise NotImplementedError(
+            f"{head}, and an animation before it left its parts in different poses (its {_name(part.node)} apart "
+            "from its line): that arrow is no one similarity of the authored one. Move the arrow as a whole "
+            "before it")
+
+    first = None
+    for part, pose, moved in poses:
+        if first is None:
+            first = (part, pose, moved)
+            continue
+        if moved != first[2]:
+            apart(part)
+        rel = []
+        for q, pt in ((pose, part), (first[1], first[0])):
+            if q["angle"] is None:
+                break
+            s, th = q["scale"][0], q["angle"][0]
+            d = complex(s * math.cos(th), s * math.sin(th)) / pt.gamma
+            e = None if q["translation"] is None else complex(*q["translation"][:2]) + d * (-pt.tau)
+            rel.append((d, e))
+        if len(rel) < 2:
+            continue
+        (d, e), (d0, e0) = rel
+        if abs(d - d0) > _TOL * max(1.0, abs(d)) or (e is not None and e0 is not None
+                                                     and abs(e - e0) > _TOL * max(1.0, abs(e))):
+            apart(part)
+
+
+def _who(item) -> str:
+    key = getattr(item, "key", None)
+    return type(item).__name__ + (f" {key!r}" if key else "")
 
 
 def _atan2(y, x):
