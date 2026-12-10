@@ -45,34 +45,63 @@ def test_phases_are_named_for_what_they_time():
     report = {"builder_seconds": 0.01, "jobs": [
         {"job": "build", "seconds": 0.05, "job_seconds": 0.04, "stages": [["typeset", 0.02]], "write_seconds": 0.001},
         {"job": "lint", "seconds": 0.02, "job_seconds": 0.015},
-        {"job": "sheet", "seconds": 0.1, "job_seconds": 0.09, "rendered": 12}]}
+        {"job": "sheet", "seconds": 0.1, "job_seconds": 0.09, "rendered": 12},
+        {"job": "dump", "seconds": 0.03, "job_seconds": 0.025}]}
     ph = mod.phases(report, 0.5)
     assert "builder" not in ph and ph["to_wire"] == 0.01
-    assert ph["script"] == pytest.approx(0.5 - 0.01 - 0.17)
-    assert ph["protocol"] == pytest.approx(0.025) and ph["sheet_rendered"] == 12
+    assert ph["script"] == pytest.approx(0.5 - 0.01 - 0.2)
+    assert ph["protocol"] == pytest.approx(0.03) and ph["sheet_rendered"] == 12
+    assert ph["build_other"] == pytest.approx(0.04 - 0.02 - 0.001)
+    assert ph["other_jobs"] == pytest.approx(0.025)
+    # every second of the wall is in exactly one phase
+    named = sum(v for k, v in ph.items() if k not in ("total", "sheet_rendered"))
+    assert named == pytest.approx(0.5)
 
 
-def test_a_failed_run_still_stops_its_daemon_and_removes_its_directories(monkeypatch, tmp_path):
+def _harness(monkeypatch, tmp_path, scene_status: int, stop_status: int):
     mod = _load()
     calls, made = [], []
-    real_mkdtemp = mod.tempfile.mkdtemp
+    real = mod.tempfile.mkdtemp
 
-    def mkdtemp(**kw):
-        d = real_mkdtemp(**{**kw, "dir": str(tmp_path)})
+    def mkdtemp(suffix=None, prefix=None, dir=None):
+        d = real(suffix, prefix, str(tmp_path))
         made.append(Path(d))
         return d
 
     def run(cmd, **kw):
-        calls.append((cmd, kw.get("env", {}).get("PALLADION_RUNTIME_DIR")))
-        return subprocess.CompletedProcess(cmd, 1, "", "the scene failed")
+        calls.append((cmd, kw.get("env", {}).get("PALLADION_RUNTIME_DIR"), kw.get("cwd")))
+        status = stop_status if cmd[1:3] == ["daemon", "stop"] else scene_status
+        return subprocess.CompletedProcess(cmd, status, "", "failed")
 
     monkeypatch.setattr(mod.tempfile, "mkdtemp", mkdtemp)
     monkeypatch.setattr(mod.subprocess, "run", run)
-    monkeypatch.setattr(mod, "PALLADION", Path(sys.executable))  # exists, so the stop is issued
-    monkeypatch.setattr(sys, "argv", ["x", "--scene", "expr_surface", "--out", str(tmp_path / "out")])
+    monkeypatch.setattr(mod, "PALLADION", Path(sys.executable))
+    monkeypatch.setattr(sys, "argv", ["x", "--scene", "expr_surface", "--edit", "2.4 * t=2.4{{k}} * t",
+                                      "--out", str(tmp_path / "out")])
+    return mod, calls, made
+
+
+def test_a_failed_run_still_stops_its_own_daemon_and_removes_its_directories(monkeypatch, tmp_path):
+    mod, calls, made = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=0)
     assert mod.main() == 1
     runtime = calls[0][1]
     assert runtime and runtime.startswith(str(tmp_path))
     stop = [c for c in calls if c[0][1:3] == ["daemon", "stop"]]
-    assert stop and stop[0][1] == runtime  # this probe's daemon only
-    assert made and not any(d.exists() for d in made)
+    assert len(stop) == 1 and stop[0][1] == runtime and stop[0][2] == mod.ROOT  # this probe's daemon only
+    assert len(made) == 2 and not any(d.exists() for d in made)
+
+
+def test_a_failed_stop_is_reported_and_the_directories_still_go(monkeypatch, tmp_path):
+    mod, _, made = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=1)
+    with pytest.raises(RuntimeError, match="daemon stop"):
+        mod.main()
+    assert len(made) == 2 and not any(d.exists() for d in made)
+
+
+def test_every_k_in_the_edit_varies(monkeypatch, tmp_path):
+    mod, _, _ = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=0)
+    written = []
+    real_write = Path.write_text
+    monkeypatch.setattr(Path, "write_text", lambda self, t, *a, **k: (written.append(t), real_write(self, t, *a, **k))[1])
+    mod.main()
+    assert any("2.4{1} * t" in t for t in written)

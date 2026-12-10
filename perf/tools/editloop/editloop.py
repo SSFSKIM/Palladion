@@ -15,20 +15,23 @@ Phases, from report.json:
     protocol    what the client measured of each job beyond the daemon's own time (K3's wire)
     stages      each build stage in the daemon (K1's, K3's typeset and layout, C3's glyphs, C6's blobs)
     write       writing the .pldn
+    build_other the build job's daemon time outside its stages and the write (request handling,
+                reading the written package back)
     lint        the lint job (K9's swept checks)
     sheet       the twelve cells (render, through the frame cache unless --no-cache)
+    other_jobs  the daemon time of any other job the flags ask for (--dump, --render, ...)
     script      the rest of the run's wall time: interpreter start, imports, building the scene
                 object (C3's SDK; a scene that typesets before `palladion.run`, as vertex_form does,
                 measures there through the daemon) and the runner's own work; not split further
     import      for scale, the median wall time of `python3 -c "import palladion"` alone, measured
-                beside the runs
+                after the runs (so the loop runs uninterrupted against its warm daemon)
     total       the run's wall time, start to exit
 
 With `--edit OLD=NEW`, each run first replaces the text OLD in the copy with NEW, where NEW must
 hold `{k}`, the run's number, so every run, the warm-up included, sees a scene it has not seen.
 Each run records how many sheet cells it rendered (`sheet_rendered`); an edit that reaches the
-sheet's frames renders them, one that does not is served from the cache, and the output says
-which. Writes DIR/editloop.json with every run and the medians.
+sheet's frames with new values renders them; a run that renders none says so (its frames' render
+keys were all seen before, which an edit can also cause). Writes DIR/editloop.json with every run and the medians.
 """
 
 from __future__ import annotations
@@ -38,11 +41,13 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -56,8 +61,12 @@ def phases(report: dict, wall: float) -> dict:
     for name, seconds in jobs["build"].get("stages", []):
         out[f"stage:{name}"] = seconds
     out["write"] = jobs["build"].get("write_seconds", 0.0)
+    out["build_other"] = max(0.0, jobs["build"].get("job_seconds", 0.0) - out["write"]
+                             - sum(seconds for _, seconds in jobs["build"].get("stages", [])))
     out["lint"] = jobs.get("lint", {}).get("job_seconds", 0.0)
     out["sheet"] = jobs.get("sheet", {}).get("job_seconds", 0.0)
+    out["other_jobs"] = sum(j.get("job_seconds", j["seconds"]) for j in report["jobs"]
+                            if j["job"] not in ("build", "lint", "sheet"))
     out["sheet_rendered"] = jobs.get("sheet", {}).get("rendered", 0)
     out["script"] = max(0.0, wall - out["to_wire"] - sum(j["seconds"] for j in report["jobs"]))
     out["total"] = wall
@@ -101,24 +110,36 @@ def main() -> int:
             ap.error("--edit: NEW must hold {k}, so each run's scene is one it has not seen")
         if old not in (src / "scene.py").read_text():
             ap.error(f"--edit: {old!r} is not in the scene")
+    if not PALLADION.exists():
+        ap.error(f"{PALLADION}: build palladion first (the probe stops its own daemon with it)")
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
     flags = shlex.split(a.flags) + (["--no-cache"] if a.no_cache else [])
-    # The copy sits beside the original, so the scene's project (examples/palladion.json), its
-    # lock directory and its import of the SDK resolve as they do for the original.
-    work = Path(tempfile.mkdtemp(prefix=f".editloop-{a.scene}-", dir=src.parent))
-    private = Path(tempfile.mkdtemp(prefix="pldedit-", dir="/tmp"))  # short: the socket path's limit
-    runtime = private / "rt"
-    runtime.mkdir(mode=0o700)
-    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(private / "cache")}
-    runs, imports = [], []
-    try:
+    # SIGTERM (a cancelled gate node, a timeout) unwinds like an exception, so the cleanup runs.
+    signal.signal(signal.SIGTERM, lambda n, _f: sys.exit(128 + n))
+    runs = []
+    with ExitStack() as stack:
+        # Each directory is removed by the stack from the moment it exists. The scene copy sits
+        # beside the original, so the scene's project (examples/palladion.json), its lock directory
+        # and its import of the SDK resolve as they do for the original.
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=f".editloop-{a.scene}-", dir=src.parent)))
+        private = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pldedit-", dir="/tmp")))  # short: socket
+        runtime = private / "rt"
+        runtime.mkdir(mode=0o700)
+        env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(private / "cache")}
+
+        def stop() -> None:  # this probe's daemon only: the runtime directory is its own
+            q = subprocess.run([str(PALLADION), "daemon", "stop", "--wait", "30"], cwd=ROOT, env=env,
+                               capture_output=True, text=True)
+            if q.returncode != 0:
+                raise RuntimeError(f"palladion daemon stop exited {q.returncode}: {q.stderr.strip()[-500:]}")
+        stack.callback(stop)  # runs before the directories go, so a failed stop is reported first
         shutil.copytree(src, work, dirs_exist_ok=True, symlinks=True)
         script = work / "scene.py"
         text = script.read_text()
         for k in range(a.runs + 1):
             if old is not None:
-                script.write_text(text.replace(old, new.format(k=k + 1)))
+                script.write_text(text.replace(old, new.replace("{k}", str(k + 1))))
             run_out = work / "out"
             t0 = time.perf_counter()
             p = subprocess.run([sys.executable, str(script), "--lint", "--sheet", *flags, "--out", str(run_out)],
@@ -130,12 +151,7 @@ def main() -> int:
             report = json.loads((run_out / "report.json").read_text())
             if k > 0:  # the first run warms the daemon
                 runs.append(phases(report, wall))
-                imports.append(import_seconds(env))
-    finally:
-        if PALLADION.exists():  # this probe's daemon only: the runtime directory is its own
-            subprocess.run([str(PALLADION), "daemon", "stop", "--wait", "30"], cwd="/", env=env, capture_output=True)
-        shutil.rmtree(work, ignore_errors=True)
-        shutil.rmtree(private, ignore_errors=True)
+        imports = [import_seconds(env) for _ in range(a.runs)]
     keys = list(runs[0])
     median = {key: statistics.median(r[key] for r in runs) for key in keys}
     median["import"] = statistics.median(imports)
@@ -149,7 +165,7 @@ def main() -> int:
               f"{'' if key == 'sheet_rendered' else ' ms'}")
     if a.edit is not None:
         print(f"sheet cells rendered per run: {rendered}"
-              + ("" if all(rendered) else " (a run rendered none: the edit did not reach the sheet's frames)"))
+              + ("" if all(rendered) else " (a run rendered no cell: every one of its frames' render keys was seen before)"))
     return 0
 
 
