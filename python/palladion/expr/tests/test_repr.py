@@ -20,18 +20,23 @@ def shared(depth: int):
     return e
 
 
+class TooManyVisits(Exception):
+    pass
+
+
 def test_repr_of_a_widely_shared_graph_visits_a_bounded_number_of_nodes(monkeypatch) -> None:
     calls = [0]
     render = E.Expr._render
 
     def counted(self, depth, budget):
         calls[0] += 1
+        if calls[0] > 10_000:  # fail at the first visit past the bound, never hang
+            raise TooManyVisits
         return render(self, depth, budget)
 
     monkeypatch.setattr(E.Expr, "_render", counted)
     text = repr(shared(200))  # written out whole: some 2^200 terms
-    assert calls[0] < 10_000
-    assert text.endswith("…") or "…" in text
+    assert "…" in text
 
 
 def test_repr_of_a_deep_chain_does_not_exhaust_the_stack() -> None:
@@ -46,7 +51,10 @@ def test_a_small_expression_is_written_out_whole() -> None:
 
 
 def test_a_refusals_text_is_unchanged() -> None:
+    # The text before repr was bounded, byte for byte.
     with pytest.raises(TypeError) as refused:
         float(shared(30))
-    assert shared(30)._shown() in str(refused.value)
-    assert len(shared(30)._shown()) <= 300
+    assert str(refused.value) == (
+        "float() of an expression of a domain parameter (Add(Mul(Add(Mul(Add(Mul(…, …), Param(1)), "
+        "Add(Mul(…, …), Param(1))), Param(1)), Add(Mul(Add(Mul(…, …), Param(1)), Add(Mul(…, …), Param(1))), "
+        "Param(1))), Param(1))): it has no single value.")
