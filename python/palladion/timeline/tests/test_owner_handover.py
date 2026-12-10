@@ -29,7 +29,7 @@ def _built(whole, timeline, *, add_whole: bool):
     if add_whole:
         s.add(whole)
     s.timeline = timeline
-    s.to_wire()
+    s.first = s.to_wire()
     return s
 
 
@@ -76,8 +76,7 @@ def test_whole_and_part_on_the_timeline_centre_once(order) -> None:
         items = [FadeIn(eq), FadeIn(eq[0])] if order == "whole first" else [FadeIn(eq[0]), FadeIn(eq)]
         s = _built(eq, TL.Sequential(*items), add_whole=False)
         np.testing.assert_allclose(_translation(eq.node), _translation(ref.node), rtol=0, atol=1e-12)
-        first = s.to_wire()
-        assert s.to_wire() == first  # a second export changes nothing: no second centring, no drift
+        assert s.to_wire() == s.first  # a second export changes nothing: no second centring, no drift
         np.testing.assert_allclose(_translation(eq.node), _translation(ref.node), rtol=0, atol=1e-12)
 
 
@@ -119,9 +118,10 @@ def test_a_text_in_a_panel_not_added_meets_the_hand_overs_guard() -> None:
 
 
 def test_a_replaced_part_raises_and_leaves_only_the_wholes_centring() -> None:
-    """A glyph replaced by `set_value` raises at its own hand-over. Its whole, handed over
-    first, is left as it is when it is on the scene and the part raises: centred, as
-    Manim centres at construction, not added to the scene, its glyphs as declared."""
+    """A glyph replaced by `set_value` (detached from its number, so no owner chain leads
+    back) raises at its own hand-over, and the number is left as it is when it is on the
+    scene and the glyph raises: not added to the scene, its glyphs as declared, placed
+    alike."""
     from palladion.tex.numbers import DecimalNumber
 
     with using_measure_provider(FakeStructures()):
@@ -181,3 +181,35 @@ def test_a_sibling_is_handed_over_where_the_compile_emits_it() -> None:
         s.add(group)
         with pytest.raises(ValueError, match=refused):
             s.to_wire()
+
+
+def test_an_owner_above_a_handle_only_read_is_handed_over_without_its_other_members(monkeypatch) -> None:
+    """A path a move only reads attaches nothing: its card, never added, emits no node.
+    The card is handed over itself (a read sees its owner settled), and its other
+    members are not, so a sibling's guard does not refuse a scene that does not hold it."""
+    from palladion.animation import MoveAlongPath
+    from palladion.core import scene as core_scene
+    from palladion.geometry import Circle, Dot, Rectangle
+    from palladion.layout import Flex
+    from palladion.text.tests.test_wrapped import Laid
+
+    counts, handed = [], []
+    emit = core_scene._Emitter.emit
+    monkeypatch.setattr(core_scene._Emitter, "emit", lambda self: (out := emit(self), counts.append(len(self.node_index)))[0])
+    with using_measure_provider(Laid()):
+        t = Text("hello world", key="t")
+        t[0].get_center()
+        panel = Flex(t, Rectangle(), width=3.0, key="panel")
+        path = Circle(key="path")
+        card = InWorld(path, panel)
+        for cls in {type(card), type(panel), type(t)}:
+            real = cls._hand_over
+            monkeypatch.setattr(cls, "_hand_over", lambda self, real=real: (handed.append(self), real(self))[1])
+        dot = Dot()
+        s = TL.Scene(fps=30)
+        s.add(dot)
+        s.timeline = TL.Sequential(MoveAlongPath(dot, path))
+        s.to_wire()
+    assert counts == [2]  # the root and the dot
+    assert any(h is card for h in handed)
+    assert not any(h is panel or h is t for h in handed)

@@ -836,3 +836,24 @@ def _read_targets(exprs, seen: set | None = None) -> list:
             out.append(e.owner)
         stack.extend(e.args)
     return out
+
+
+# Every presence method the walk reads (`of`), as `_own_presence` lists them; one an
+# animation does not define reads as none.
+PRESENCE = ("introduces", "introduces_at_end", "removes", "replaces", "places", "places_at_end")
+
+
+def shown(items) -> list:
+    """The handles `items` name through their presence methods (`PRESENCE`): the only
+    handles of a timeline whose top nodes the compile attaches, besides the scene's own
+    and the groups given to animation groups. A handle an item only reads (a path to
+    move along) is named by none of them."""
+    from palladion.mobject.handle import Mobject
+
+    out = []
+    for item in items:
+        for name in PRESENCE:
+            got = getattr(item, name, None)
+            for x in got() if got is not None else ():
+                out.extend(y for y in (x if isinstance(x, tuple) else (x,)) if isinstance(y, Mobject))
+    return out

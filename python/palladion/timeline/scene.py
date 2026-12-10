@@ -491,14 +491,29 @@ class Scene:
                     if fresh and item._adopted is not None and adopted is not None:
                         adopted.append(item)
             self._sync_root()
-            handles = _emitted(list(self._handles) + self._timeline_handles())
+            handles = self._emitted()
             for m in handles:
                 m._hand_over()
             for item in self._timeline_items():
                 item._prepare()
-            handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            handles = self._emitted()  # with what a prepare declared
         for m in handles:
             refuse_off_plane(m)
+
+    def _emitted(self) -> list:
+        """What the hand-over settles (`_emitted`): the scene's handles and the timeline's,
+        the owners above them, and the other members of each owner the compile emits (one
+        above a handle the scene holds, an item shows (`presence.shown`), or an animation
+        group is given)."""
+        from palladion.mobject.handle import Mobject
+
+        from .composition import AnimationGroup
+        from .presence import shown
+
+        items = self._timeline_items()
+        groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
+        emitted = list(self._handles) + shown(items) + groups
+        return _emitted(list(self._handles) + self._timeline_handles(), emitted)
 
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the
@@ -553,21 +568,36 @@ def _restructured(handles: list, gone: set, on_owner=None) -> list:
     return out
 
 
-def _emitted(handles: list) -> list:
+def _emitted(handles: list, emitted: list) -> list:
     """The handles a hand-over settles: each owner whose node holds one of `handles`'
-    reach, up to the root (`membership.owner_of`), outermost first, then what they and
-    `handles` reach (`membership.reachable`), each once. The compile emits an owner's
-    node above any member it emits, so the owner is handed over as if it had been
-    added: a part of an equation introduced alone gets its whole's centring and guards."""
+    reach, up to the root (`membership.owner_of`), outermost first, then what `handles`
+    reach (`membership.reachable`), each once. The compile emits an owner's node, with
+    all its members, above any member whose top node it attaches, and attaches a top node
+    only for what `emitted` holds; so an owner above one of `emitted`'s reach is handed
+    over with everything it reaches, as if it had been added (a part of an equation
+    introduced alone gets its whole's centring, its other glyphs their guards), and an
+    owner above a handle only read is handed over itself, its other members not."""
     from palladion.mobject.membership import owner_of, reachable
 
+    def chains(hs) -> list:  # each handle's owners, outermost first; each owner once
+        out, seen = [], set()
+        for h in hs:
+            chain, o = [], owner_of(h) if getattr(h, "node", None) is not None else None
+            while o is not None and id(o) not in seen:
+                seen.add(id(o))
+                chain.append(o)
+                o = owner_of(o)
+            out.extend(reversed(chain))
+        return out
+
     reach = reachable(handles)
-    owners, seen = [], set()
-    for h in reach:
-        chain, o = [], owner_of(h) if getattr(h, "node", None) is not None else None
-        while o is not None and id(o) not in seen:
-            seen.add(id(o))
-            chain.append(o)
-            o = owner_of(o)
-        owners.extend(reversed(chain))  # outermost first, as each chain was walked up
-    return reachable(owners + reach) if owners else reach  # owners before their members, each once
+    owners = chains(reach)
+    if not owners:
+        return reach
+    whole = {id(o) for o in chains(reachable(emitted))}
+    out, seen = [], set()
+    for x in [y for o in owners for y in (reachable([o]) if id(o) in whole else [o])] + reach:
+        if id(x) not in seen:  # owners before their members, each once
+            seen.add(id(x))
+            out.append(x)
+    return out
