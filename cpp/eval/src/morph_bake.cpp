@@ -322,20 +322,52 @@ void each_part_root(const S::Composition& comp, F&& visit) {
 /// part, or through what that value reads, since a read carries the binding times of what it
 /// reads, by channel (reads.h). Nothing when the expression graph or a read is malformed:
 /// validate_expressions reports that.
-std::optional<std::vector<std::uint8_t>> parts_with_runtime_input(const S::ScenePackage& pkg,
-                                                                 const S::Composition& comp) {
-  const Graph graph = from_schema(comp.expr());
+struct RuntimeParts {
+  std::vector<std::uint8_t> parts;
+  Graph graph;
+  std::vector<NodeFacts> facts;  // through reads
+};
+std::optional<RuntimeParts> parts_with_runtime_input(const S::ScenePackage& pkg, const S::Composition& comp) {
+  RuntimeParts out;
+  out.graph = from_schema(comp.expr());
   std::string error;
   const std::vector<NodeFacts> own =
-      validate(graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
-  if (own.empty() && !graph.nodes.empty()) return std::nullopt;
+      validate(out.graph, pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0, error);
+  if (own.empty() && !out.graph.nodes.empty()) return std::nullopt;
   ir::Diagnostics unreported;
-  const auto facts = facts_through_reads(pkg, graph, own, unreported);
+  auto facts = facts_through_reads(pkg, out.graph, own, unreported);
   if (!facts) return std::nullopt;
-  std::vector<std::uint8_t> out(comp.nodes()->size(), 0);
+  out.facts = std::move(*facts);
+  out.parts.assign(comp.nodes()->size(), 0);
   each_part_root(comp, [&](std::uint32_t node, std::uint8_t part, std::uint32_t o) {
     // Not kNone, and in range (validate_expressions' to report otherwise).
-    if (o < facts->size() && (*facts)[o].has_runtime_input) out[node] |= part;
+    if (o < out.facts.size() && out.facts[o].has_runtime_input) out.parts[node] |= part;
+  });
+  return out;
+}
+
+/// The name of the first runtime input an expression of node `x`'s transform names itself
+/// (not through a read), if it has one.
+std::optional<std::string> transform_input(const S::ScenePackage& pkg, const S::Composition& comp, const Graph& g,
+                                           std::uint32_t x) {
+  std::optional<std::string> out;
+  each_part_root(comp, [&](std::uint32_t node, std::uint8_t part, std::uint32_t root) {
+    if (out || node != x || part != kPartTransform || root >= g.nodes.size()) return;
+    std::vector<std::uint32_t> stack{root};
+    std::vector<char> seen(g.nodes.size(), 0);
+    while (!stack.empty() && !out) {
+      const std::uint32_t e = stack.back();
+      stack.pop_back();
+      if (seen[e]) continue;
+      seen[e] = 1;
+      if (g.nodes[e].op == ExprOp::RuntimeInput) {
+        const std::uint32_t slot = g.nodes[e].index;
+        if (slot < pkg.runtime_inputs()->size() && pkg.runtime_inputs()->Get(slot)->name())
+          out = pkg.runtime_inputs()->Get(slot)->name()->str();
+        return;
+      }
+      for (std::uint32_t o : g.nodes[e].operands()) stack.push_back(o);
+    }
   });
   return out;
 }
@@ -594,8 +626,9 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
   if (!pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0 || morphs.empty()) return true;
   // A package whose expressions or reads do not validate is validate_expressions' to refuse,
   // after this stage: nothing is said of it here.
-  const std::optional<std::vector<std::uint8_t>> parts = parts_with_runtime_input(pkg, comp);
-  if (!parts) return true;
+  const std::optional<RuntimeParts> runtime = parts_with_runtime_input(pkg, comp);
+  if (!runtime) return true;
+  const std::vector<std::uint8_t>* parts = &runtime->parts;
   bool ok = true;
   // The camera's view group (C3 AD4): the bake takes what lies below it in the group's
   // coordinates (take_endpoint), so the walk of an ancestor chain stops at it, for the morph's
@@ -635,11 +668,39 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
       std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
       if (held_morph) held |= kPartProgress;
       const bool stop = roots[k] >= 0 && stops_at_group(roots[k], k);
+      bool past_group = false;  // at the view group or above it
       for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
-        if (stop && std::uint32_t(x) == group) break;  // the camera's transform is not baked
+        if (std::uint32_t(x) == group) {
+          if (stop) break;  // the camera's transform is not baked
+          past_group = true;
+        }
         const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
         held = kPartTransform;
         if (!hit) continue;
+        // Nothing below the camera reaches the endpoint, which is a ParametricCurve whose own
+        // function is constant: what the input reaches is its sampling, at the scale the camera
+        // gives it, and the same function sampled at build has points of its own.
+        if (past_group && k < 2) {
+          const S::Path2D* path = comp.nodes()->Get(std::uint32_t(roots[k]))->kind_as_Path2D();
+          const S::ParametricCurve* c = path ? path->source_as_ParametricCurve() : nullptr;
+          auto fixed = [&](std::uint32_t o) {
+            return o < runtime->facts.size() && !runtime->facts[o].has_time && !runtime->facts[o].has_runtime_input;
+          };
+          const std::optional<std::string> input =
+              c && c->z() == kNone && fixed(c->x()) && fixed(c->y())
+                  ? transform_input(pkg, comp, runtime->graph, std::uint32_t(x))
+                  : std::nullopt;
+          if (input) {
+            ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
+                        name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
+                            name_of(comp, std::uint32_t(roots[k])) + " is a ParametricCurve under the camera's group " +
+                            name_of(comp, group) + ", sampled at the scale the camera gives it, which runtime input '" +
+                            *input + "' drives. Morph the same function sampled at build (a SampledCurve) in its place: " +
+                            "its points do not follow the camera's scale.");
+            found = true;
+            continue;
+          }
+        }
         const char* what = hit & kPartPoints     ? "points"
                            : hit & kPartStyle    ? "style"
                            : hit & kPartProgress ? "progress (a held morph's points and style)"

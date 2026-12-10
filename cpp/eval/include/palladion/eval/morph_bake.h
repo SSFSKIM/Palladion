@@ -82,8 +82,9 @@ namespace palladion::eval {
 /// property of an endpoint, of the morph's parent or of a node above either below the view
 /// group (the walk stops at the group for the parent and for an endpoint whose points are its
 /// own: a path resource, sampled function, expression path, morph, text, equation or glyph; it
-/// passes it for any other, a curve's sampling following its world stretch); directly, or
-/// through what such a value reads
+/// passes it for any other, a curve's sampling following its world stretch: a curve of a
+/// constant 2D function reached only there is refused naming the input, the camera's group
+/// and a curve sampled at build in its place); directly, or through what such a value reads
 /// (reads.h: a read carries the binding times of what it reads, a captured one at every
 /// instant, since this runs before the solve). A runtime input in a value the bake does not
 /// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
