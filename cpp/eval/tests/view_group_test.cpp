@@ -1017,10 +1017,12 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
 /// below the group and the group's and its holders' inherited Visible and Opacity, never what places
 /// the group or a node that holds it (the stage composes below the group). So a camera driven by a
 /// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle (the
-/// stage samples a curve below the group, at a tolerance taken there, not through the camera: V8's
-/// range.cpp curve_chords with world(m, group), so the curve takes the same stop);
+/// stage samples a curve obstacle's footprint below the group, at a tolerance taken there, not through
+/// the camera: V8's range.cpp curve_chords with world(m, group); a curve avoider's own box is the stage's
+/// to take or refuse, and its binding times are what this check states);
 /// a slider below the group, on a curve's points, or on the group's presence is still refused, naming
-/// it; and without a view group the same group's transform is read, as it places the avoider.
+/// it; a chain that does not start below the group (an avoider beside it under its holder) still reads
+/// the holder's transform; and without a view group the same group's transform is read.
 TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
   struct Case {
     const char* name;
@@ -1049,9 +1051,11 @@ TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
          s.base(holder, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
        },
        ""},
-      {"the camera, with a curve obstacle", false, true,
+      {"the camera's translation and scale, with a curve obstacle", false, true,
        [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         const E k = pan + 1.0;
          s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+         s.base(mark, P::Scale, expr({k.id, k.id, s.b.constant(1.0).id}));
        },
        ""},
       {"the camera, with a curve avoider", true, false,
@@ -1116,6 +1120,24 @@ TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
     EXPECT_NE(all.find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << all;
     EXPECT_NE(all.find("Node.avoid chooses the node's place at build, but it reads "), std::string::npos) << all;
     EXPECT_NE(all.find(c.refusal), std::string::npos) << all;
+  }
+  {  // a holder of the group that also holds the avoider and its obstacle beside the group: neither chain
+     // starts below the group, so the holder's translation places them and is read.
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t holder = s.group();  // node 1
+    const std::uint32_t mark = s.group(holder);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    avoid(s, s.path(holder, unit_square()), {s.path(holder, unit_square())});
+    const E pan = s.slider("pan");
+    s.base(holder, P::Translation, expr({pan.id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
+    ir::Diagnostics d;
+    EXPECT_FALSE(validate_expressions(s.pack(), d));
+    EXPECT_NE(messages(d).find("it reads the translation of Group (node 1), an ancestor of the node, which depends on "
+                               "runtime input 'pan'"),
+              std::string::npos)
+        << messages(d);
   }
   {  // without a view group, the same group's translation is what places the avoider, and is read. (An
      // avoider beside the group whose chain holds it is refused by the side rule before this walk.)

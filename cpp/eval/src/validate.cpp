@@ -1315,13 +1315,9 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
   if (const std::uint32_t g = comp.view_group(); g < count) {
     for (std::int64_t a = g; a >= 0 && a < std::int64_t(count); a = nodes->Get(std::uint32_t(a))->parent())
       framing[std::size_t(a)] = 1;
-    for (std::uint32_t i = 0; i < count; ++i)
-      for (std::int64_t a = nodes->Get(i)->parent(); a >= 0 && a < std::int64_t(i);
-           a = nodes->Get(std::uint32_t(a))->parent())
-        if (std::uint32_t(a) == g) {
-          beneath[i] = 1;
-          break;
-        }
+    for (std::uint32_t i = 0; i < count; ++i)  // parents precede their children (facts_through_reads)
+      if (const std::int64_t p = nodes->Get(i)->parent(); p >= 0 && p < std::int64_t(i))
+        beneath[i] = std::uint32_t(p) == g || beneath[std::size_t(p)];
   }
   // What of ancestor `y` places a node of the chain from `start`: its transform, unless `start` is under the
   // group and `y` is the group or holds it.
