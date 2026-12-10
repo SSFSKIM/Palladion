@@ -98,8 +98,11 @@
 // Coverage (K6.h; tier1_card.slang) is the area of the glyph's path inside the pixel's footprint on the
 // card, the cubic segments converted to quadratics within 1/8192 of the path's extent; a fragment of
 // alpha 0 adds no layer. The footprint is first-order: the parallelogram the pixel's centre and its
-// derivatives span, both computed from the card's homography (internal.h, card_pixel_map), not the
-// rasteriser's interpolation, so the variants and the backends evaluate the same function. Coverage
+// derivatives span, both from the glyph's pixel map (internal.h, card_glyph_map: the inverse homography,
+// composed per step in double and evaluated in the fragment with exact products and compensated sums to
+// the path point as hi + lo, about 2^-44 of itself, tier1_card_map.slang), not the rasteriser's
+// interpolation, so the variants and the backends evaluate the same function and a glyph edge the scene
+// puts on the pixel grid stays on it at any distance from the card's origin. Coverage
 // is continuous in the card's pose (it never switches between two values as a feature crosses a pixel's
 // centre) and exact for an affine view. Under perspective it is within about 0.005 of the exact area of
 // the true footprint (the pixel's square through the homography) on text more than 10 degrees from

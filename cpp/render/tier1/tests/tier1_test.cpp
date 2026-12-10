@@ -495,85 +495,100 @@ TEST(Tier1CardDepth, RandomCardsAreWithinTheBound) {
   EXPECT_EQ(r.fused_differ, 0u);
 }
 
-// K6.h: a card's pixel map (internal.h, card_pixel_map) takes a pixel's centre back to the point of the
-// card that projects there, and gives that point's derivatives per pixel, evaluated in float as
-// tier1_card.slang's cardFootprint does: tilted cards under perspective at 640 x 360 and 4K, over a grid
-// of the card's points, each within 1e-3 of a pixel (its derivative within 1e-4 of itself, against
-// central differences of the projection in double). An edge-on card has no map (all zeros).
-TEST(Tier1CardPixelMap, TheMapTakesAPixelBackToTheCardPointThatProjectsThere) {
+// K6.h: a glyph's pixel map (internal.h, card_glyph_map) takes a pixel's centre to the path point that
+// projects there, as hi + lo, by the shader's arithmetic (card_glyph_point): tilted cards under
+// perspective and cards facing the camera, at 640 x 360 and 4K, glyph maps scaled, turned and placed far
+// from the card's origin, over pixels across the whole frame. The point is held within 1e-9 of a pixel
+// (against the projection in long double; before K6.h's precision arm a float32 point erred by up to
+// about 1e-3 pixels at 4K, growing with the distance from the anchor), the derivatives within 1e-6 of a
+// pixel's extent against the projection's Jacobian inverted (measured 1.6e-10 and 1.7e-7; without the
+// rows' renormalisation the derivative erred by 7e-4 near the horizon at 4K, where w's gathered error
+// was 7e-4 of its high part). An edge-on card has no map.
+TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
   struct Case {
     double ax, ay, tx, ty, tz;
+    bool ortho;
     uint32_t W, H;
+    std::array<float, 6> xf;
   };
-  const Case cases[] = {{0.3, 0.2, 0.1, -0.2, -4, 640, 360}, {1.2, -0.4, 0.5, 0.3, -6, 640, 360}, {1.45, 0.7, -1.5, 0.8, -9, 3840, 2160},
-                        {0.0, 0.0, 0.0, 0.0, -3, 3840, 2160}};
-  double worst_point = 0, worst_d = 0;
+  const Case cases[] = {{0.3, 0.2, 0.1, -0.2, -4, false, 640, 360, {0.05f, 0, 0, 0.05f, -0.9f, 0.3f}},
+                        {1.2, -0.4, 0.5, 0.3, -6, false, 640, 360, {0.031f, 0.012f, -0.012f, 0.031f, 0.7f, -0.2f}},
+                        {1.45, 0.7, -1.5, 0.8, -9, false, 3840, 2160, {0.02f, 0, 0, 0.02f, 1.3f, 0.4f}},
+                        {0.0, 0.0, 0.0, 0.0, -3, false, 3840, 2160, {0.01f, 0, 0, 0.01f, -1.6f, -0.9f}},
+                        {0.0, 0.0, -0.9, -0.5, -3, true, 3840, 2160, {1.0f / 1024, 0, 0, 1.0f / 1024, 1.75f, 0.875f}}};
+  long double worst_point = 0, worst_d = 0;
+  char where[256] = "";
   for (const Case& c : cases) {
-    const M pv = mul(perspective(0.8, double(c.W) / c.H, 0.1, 100), plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz));
+    const double aspect = double(c.W) / c.H;
+    M proj = perspective(0.8, aspect, 0.1, 100);
+    if (c.ortho) proj = {1.0 / aspect, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.01, 0, 0, 0, 0.5, 1};
+    const M pv = mul(proj, plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz));
     const std::array<float, 16> m = floats(pv);
-    const t1::CardPixelMap h = t1::card_pixel_map(m.data(), c.W, c.H);
-    const auto anchor = t1::card_anchor(m.data(), c.W, c.H);
-    auto project = [&](double x, double y, double& X, double& Y) {
-      const double cx = m[0] * x + m[4] * y + m[12], cy = m[1] * x + m[5] * y + m[13], cw = m[3] * x + m[7] * y + m[15];
-      X = (cx / cw * 0.5 + 0.5) * c.W;
-      Y = (0.5 - cy / cw * 0.5) * c.H;
+    const t1::CardGlyphMap g = t1::card_glyph_map(m.data(), c.xf.data(), c.W, c.H);
+    // The path point that projects to (X, Y), in long double from the float matrices.
+    auto pixel_of = [&](long double px, long double py, long double& X, long double& Y) {
+      const long double x = c.xf[0] * px + c.xf[2] * py + c.xf[4], y = c.xf[1] * px + c.xf[3] * py + c.xf[5];
+      const long double cx = (long double)m[0] * x + (long double)m[4] * y + m[12], cy = (long double)m[1] * x + (long double)m[5] * y + m[13];
+      const long double cw = (long double)m[3] * x + (long double)m[7] * y + m[15];
+      X = (cx / cw * 0.5L + 0.5L) * c.W;
+      Y = (0.5L - cy / cw * 0.5L) * c.H;
       return cw > 0;
     };
-    for (int i = 0; i <= 20; ++i)
-      for (int j = 0; j <= 12; ++j) {
-        const double x = -1 + 0.1 * i, y = -0.6 + 0.1 * j;
-        double X, Y;
-        ASSERT_TRUE(project(x, y, X, Y));
-        if (X < 0 || Y < 0 || X > c.W || Y > c.H) continue;
-        // The shader's arithmetic, in float, at the pixel's offset from the anchor pixel (here not a pixel
-        // centre: the offset of the point itself).
-        const float px = float(X - anchor[0] - 0.5), py = float(Y - anchor[1] - 0.5);
-        const float w = h[8] * px + h[9] * py + h[10];
-        ASSERT_GT(w, 0.0f);
-        const float iw = 1.0f / w;
-        const float fx = (h[0] * px + h[1] * py + h[2]) * iw, fy = (h[4] * px + h[5] * py + h[6]) * iw;
-        const float jx[2] = {(h[0] - fx * h[8]) * iw, (h[4] - fy * h[8]) * iw}, jy[2] = {(h[1] - fx * h[9]) * iw, (h[5] - fy * h[9]) * iw};
-        // A pixel on the card here, and the derivatives, by central differences of the inverse in double:
-        // the card points that project to (X +- e, Y) and (X, Y +- e), solved by Newton from (x, y).
-        auto back = [&](double tX, double tY, double& bx, double& by) {
-          bx = x, by = y;
-          for (int it = 0; it < 8; ++it) {
-            double X0, Y0, Xa, Ya, Xb, Yb;
-            const double e = 1e-6;
-            project(bx, by, X0, Y0);
-            project(bx + e, by, Xa, Ya);
-            project(bx, by + e, Xb, Yb);
-            const double a = (Xa - X0) / e, b = (Xb - X0) / e, cc = (Ya - Y0) / e, d = (Yb - Y0) / e, det = a * d - b * cc;
-            const double rx = tX - X0, ry = tY - Y0;
-            bx += (d * rx - b * ry) / det;
-            by += (-cc * rx + a * ry) / det;
+    for (uint32_t py = 0; py < c.H; py += c.H / 23)
+      for (uint32_t px = 0; px < c.W; px += c.W / 37) {
+        const t1::CardGlyphPoint q = t1::card_glyph_point(g, int(px), int(py));
+        if (!q.ok) continue;
+        long double P[2] = {(long double)q.hi[0] + q.lo[0], (long double)q.hi[1] + q.lo[1]};
+        // Newton from the shader's point to the exact one: the residual is its error.
+        long double X, Y;
+        ASSERT_TRUE(pixel_of(P[0], P[1], X, Y));
+        // The Jacobian of the pixel in the path point, analytically: X = (cx / cw / 2 + 1/2) W with cx and
+        // cw linear in the path point (a step in path units is far too nonlinear near the horizon).
+        auto jac = [&](long double& a, long double& b, long double& cc, long double& dd) {
+          const long double x = c.xf[0] * P[0] + c.xf[2] * P[1] + c.xf[4], y = c.xf[1] * P[0] + c.xf[3] * P[1] + c.xf[5];
+          const long double cx = (long double)m[0] * x + (long double)m[4] * y + m[12], cy = (long double)m[1] * x + (long double)m[5] * y + m[13];
+          const long double cw = (long double)m[3] * x + (long double)m[7] * y + m[15];
+          long double d[2][3];  // d(cx, cy, cw) / d(path x, path y)
+          for (int k = 0; k < 2; ++k) {
+            const long double dx = c.xf[size_t(2 * k)], dy = c.xf[size_t(2 * k + 1)];
+            d[k][0] = (long double)m[0] * dx + (long double)m[4] * dy;
+            d[k][1] = (long double)m[1] * dx + (long double)m[5] * dy;
+            d[k][2] = (long double)m[3] * dx + (long double)m[7] * dy;
           }
+          a = 0.5L * c.W * (d[0][0] * cw - cx * d[0][2]) / (cw * cw);
+          b = 0.5L * c.W * (d[1][0] * cw - cx * d[1][2]) / (cw * cw);
+          cc = -0.5L * c.H * (d[0][1] * cw - cy * d[0][2]) / (cw * cw);
+          dd = -0.5L * c.H * (d[1][1] * cw - cy * d[1][2]) / (cw * cw);
         };
-        const double e = 0.25;
-        double x1, y1, x2, y2, x3, y3, x4, y4, x0, y0;
-        const double PX = anchor[0] + 0.5 + double(px), PY = anchor[1] + 0.5 + double(py);
-        back(PX, PY, x0, y0);
-        back(PX + e, PY, x1, y1);
-        back(PX - e, PY, x2, y2);
-        back(PX, PY + e, x3, y3);
-        back(PX, PY - e, x4, y4);
-        const double dX[2] = {(x1 - x2) / (2 * e), (y1 - y2) / (2 * e)}, dY[2] = {(x3 - x4) / (2 * e), (y3 - y4) / (2 * e)};
-        const double pixel = std::max(std::hypot(dX[0], dX[1]), std::hypot(dY[0], dY[1]));
-        worst_point = std::max(worst_point, std::hypot(fx - x0, fy - y0) / pixel);
-        for (int a = 0; a < 2; ++a) {
-          worst_d = std::max(worst_d, std::abs(jx[a] - dX[a]) / pixel);
-          worst_d = std::max(worst_d, std::abs(jy[a] - dY[a]) / pixel);
+        long double a, b, cc, dd;
+        jac(a, b, cc, dd);
+        const long double det = a * dd - b * cc;
+        const long double rx = px + 0.5L - X, ry = py + 0.5L - Y;
+        // The residual in pixels, and the derivative (the inverse Jacobian) against the shader's.
+        worst_point = std::max(worst_point, std::hypot(rx, ry));
+        const long double inv[4] = {dd / det, -cc / det, -b / det, a / det};  // d(x, y)/dX, then d(x, y)/dY
+        const long double ext = std::max(std::abs(inv[0]) + std::abs(inv[2]), std::abs(inv[1]) + std::abs(inv[3]));
+        for (int k = 0; k < 4; ++k) {
+          const long double err = std::abs(inv[k] - q.d[size_t(k)]) / ext;
+          if (err > worst_d) {
+            worst_d = err;
+            std::snprintf(where, sizeof where, "case %d pixel (%u, %u) d%d: shader %.9g, exact %.9Lg (extent %.3Lg)", int(&c - cases), px, py, k,
+                          double(q.d[size_t(k)]), inv[k], ext);
+          }
         }
       }
   }
-  std::printf("[ card map ] largest point error %.3g pixels, largest derivative error %.3g of a pixel's extent\n", worst_point, worst_d);
-  EXPECT_LE(worst_point, 1e-3);
-  EXPECT_LE(worst_d, 1e-4);
+  std::printf("[ card map ] largest point error %.3Lg pixels, largest derivative error %.3Lg of a pixel's extent (%s)\n", worst_point, worst_d,
+              where);
+  EXPECT_LE(worst_point, 1e-9L);
+  EXPECT_LE(worst_d, 1e-6L);
   // Edge-on: the plane holds the eye (its y axis along the view's z, through (0, 0, -4)).
   const M edge_plane = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -4, 1};
   const std::array<float, 16> edge = floats(mul(perspective(0.8, 16.0 / 9, 0.1, 100), edge_plane));
-  const t1::CardPixelMap z = t1::card_pixel_map(edge.data(), 640, 360);
-  for (float v : z) EXPECT_EQ(v, 0.0f);
+  const float id[6] = {1, 0, 0, 1, 0, 0};
+  const t1::CardGlyphMap z = t1::card_glyph_map(edge.data(), id, 640, 360);
+  for (const auto& row : z)
+    for (int k = 0; k < 10; ++k) EXPECT_EQ(row[size_t(k)], 0.0f);
 }
 
 // K6.h: the card data of a path (slug.h): every curve monotone in y, the outline's area kept by the cut

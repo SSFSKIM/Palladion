@@ -33,6 +33,7 @@
 #include <stdexcept>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "closedform_render.h"
@@ -2041,23 +2042,26 @@ TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) 
 }
 
 // K6.h: a glyph claims no pixel it does not reach where its edges lie exactly on the pixel grid, as a
-// card facing the camera can put them (labels, fraction bars). A front-facing card (1 plane unit a pixel,
-// its origin at the frame's lower-left corner, its anchor there) carries 8 x 8 pixel squares, each edge
-// on a pixel boundary, at distances along x and along y from 0 to across the frame; around each, the one
-// pixel ring outside it must hold no layer (every sample's colour 0) and the background's entity, and
-// the square's own edge pixels its entity. The figure printed is the largest distance from the card's
-// anchor at which a ring holds nothing, and the rings that do not.
+// card facing the camera can put them (labels, fraction bars). A front-facing card (1 plane unit a pixel)
+// carries 8 x 8 pixel squares, each edge on a pixel boundary, at distances along x and along y from 0 to
+// across the frame; around each, the one pixel ring outside it must hold no layer (every sample's colour
+// 0) and the background's entity, and the square's own edge pixels its entity. The card's origin is at
+// the frame's lower-left corner (its anchor there), then off the frame below and left of it (its anchor
+// clamped to that corner, the squares' maps far from their card's origin). The figure printed is the
+// largest distance from the frame's lower-left corner at which a ring holds nothing, and the rings that
+// do not.
 TEST_P(FrameGpuTest, AGlyphOnThePixelGridClaimsNoPixelOutsideItAtAnyDistance) {
-  for (const auto& [W, H] : {std::pair<uint32_t, uint32_t>{640, 360}, std::pair<uint32_t, uint32_t>{3840, 2160}}) {
-    SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H));
+  for (const auto& [W, H, ox, oy] : {std::tuple<uint32_t, uint32_t, int, int>{640, 360, 0, 0}, {640, 360, -1500, -900},
+                                       {3840, 2160, 0, 0}, {3840, 2160, -2500, -1700}}) {
+    SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H) + ", the card's origin at (" + std::to_string(ox) + ", " + std::to_string(oy) + ")");
     std::vector<SquareGlyph> g;
     std::vector<std::array<int, 2>> at;  // each square's lower-left corner, pixels from the frame's lower-left
     const auto next = [](int d) { return d < 16 ? 16 : std::max(d * 3 / 2, d + 12); };  // squares and rings apart
     for (int d = 0; d + 12 < int(W); d = next(d)) at.push_back({4 + d, 4});
     for (int d = 16; d + 12 < int(H); d = next(d)) at.push_back({4, 4 + d});
     for (int d = 16; d + 12 < int(H); d = next(d)) at.push_back({4 + d * int(W) / int(H), 4 + d});
-    for (const auto& a : at) g.push_back({{8, 0, 0, 8, float(a[0]), float(a[1])}, {1, 1, 1}});
-    const cf::Built b = square_card(W, H, {{1.0, 0.0, 0.0}}, S::RadiometricDomain::DisplayReferred, g);
+    for (const auto& a : at) g.push_back({{8, 0, 0, 8, float(a[0] - ox), float(a[1] - oy)}, {1, 1, 1}});
+    const cf::Built b = square_card(W, H, {{1.0, double(ox), double(oy)}}, S::RadiometricDomain::DisplayReferred, g);
     uint32_t seen = dev_->errorCount();
     Y10Capture y10(*dev_);
     fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), options());
@@ -2095,8 +2099,8 @@ TEST_P(FrameGpuTest, AGlyphOnThePixelGridClaimsNoPixelOutsideItAtAnyDistance) {
       dirty_rings += !clean;
     }
     EXPECT_EQ(wrong_inside, 0u) << "edge pixels inside a square not holding its entity";
-    std::printf("[ card grid ] %s %ux%u: %zu squares, rings holding something %zu, clean out to %.0f pixels from the anchor\n",
-                rhi::backendName(backend()), W, H, at.size(), dirty_rings, clean_to);
+    std::printf("[ card grid ] %s %ux%u, origin (%d, %d): %zu squares, rings holding something %zu, clean out to %.0f pixels\n",
+                rhi::backendName(backend()), W, H, ox, oy, at.size(), dirty_rings, clean_to);
   }
 }
 

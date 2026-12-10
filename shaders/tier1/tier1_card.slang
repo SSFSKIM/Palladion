@@ -6,9 +6,8 @@
 //
 // Coverage (K6.h) is the exact area of the glyph's path inside the pixel's footprint on the card,
 // first-order: the parallelogram P = {at + s dX + t dY : |s|, |t| <= 1/2}, `at` the path-local point at
-// the pixel's centre and dX, dY its derivatives per pixel, all from the card's pixel map (internal.h,
-// card_pixel_map) and the glyph's inverse map, so neither the rasteriser's interpolation nor its
-// quad differences enter. Each curve, monotone in y (slug.cpp), adds the integral of F(x(t), y(t)) y'(t),
+// the pixel's centre and dX, dY its derivatives per pixel, all from the glyph's pixel map
+// (tier1_card_map.slang), so neither the rasteriser's interpolation nor its quad differences enter. Each curve, monotone in y (slug.cpp), adds the integral of F(x(t), y(t)) y'(t),
 // F(x, y) the length of P's slice at height y left of x: a curve right of P adds P's area between its
 // end heights (footArea), one left of it nothing, and one that crosses an edge of P the edge-wise form
 // F = -o sum_e sgn(dy_e) [y in e] ramp(x - x_e(y)) (footEdge). Each switch is between two values equal
@@ -33,16 +32,16 @@
 #pragma once
 #include "tier1_geometry.slang"
 #include "tier1_depth.slang"
+#include "tier1_card_map.slang"
 
 // One Draw2D of a card at the frame (tier1 internal.h CardGlyph).
 struct CardGlyph {
     float4 xf;     // a, b, c, d of the path-local -> card-plane affine map (x' = a x + c y + e, y' = b x + d y + f)
     float4 xfe;    // e, f; 0, 0
-    float4 inv;    // the inverse of xf's linear part: card plane (less e, f) -> path-local
     float4 box;    // the quad in path-local units: x0, y0, x1, y1 (the curves' bounds, padded)
     float4 band;   // horizontal bands: index = y scale + offset (scale, offset); band j from y0 + j h (y0, h)
     float4 color;  // rgb: display-linear (DisplayReferred) or the base colour (SceneReferred); a: paint alpha x opacity
-    uint4 loc;     // x: the first curve; y: the first band word; z: horizontal bands
+    uint4 loc;     // x: the first curve; y: the first band word; z: horizontal bands; w: its pixel map's record
     uint4 meta;    // x: the card's draw; y: the sub-element; z: 1 even-odd, 0 non-zero
 };
 
@@ -186,7 +185,7 @@ int footSide(float2 A, float2 B, float2 C, float y1, float2 V0, float2 V1, float
 // a curve that never enters P adds exactly what one wholly right or left of it adds, so a pixel that no
 // curve enters is 0 or 1 by construction, not by cancellation.
 [ForceInline]
-float cardCoverage(CardGlyph g, float2 at, float4 d) {
+float cardCoverage(CardGlyph g, float2 at, float2 atLo, float4 d) {
     float2 a0 = d.xy, b0 = d.zw;
     float sc = max(max(abs(a0.x), abs(a0.y)), max(abs(b0.x), abs(b0.y)));
     if (!(sc > 0.0)) return 0.0;
@@ -216,15 +215,20 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
     int j1 = clamp(int(yh * g.band.x + g.band.y), 0, nh - 1);
     uint words = g.loc.y;
     float Ks = 0.0, Ke = 0.0;  // K = Ks + Ke, compensated (cardTwoSum)
+    float Ylo = -0.5;
     for (int j = j0; j <= j1; ++j) {  // at most the glyph's bands (slug.cpp: 8)
-        float Ylo = j == j0 ? -0.5 : (g.band.z + float(j) * g.band.w - at.y) * ih.y;
-        float Yhi = j == j1 ? 0.5 : (g.band.z + float(j + 1) * g.band.w - at.y) * ih.y;
+        // A band's upper edge is the next band's lower edge: one evaluation, the same bits in both.
+        precise float edge = (g.band.z + float(j + 1) * g.band.w - at.y) - atLo.y;
+        float Yhi = j == j1 ? 0.5 : edge * ih.y;
         uint count = gCard.words[words + uint(j) * 2u];
         uint list = words + gCard.words[words + uint(j) * 2u + 1u];
         for (uint q = 0u; q < count; ++q) {
             uint c = (g.loc.x + gCard.words[list + q]) * 2u;
-            float4 p12 = gCard.curves[c] - float4(at, at);
-            float2 p3 = gCard.curves[c + 1u].xy - at;
+            // The curve less the path point, hi then lo (the point is hi + lo: internal.h, card_glyph_map).
+            precise float4 p12h = gCard.curves[c] - float4(at, at);
+            precise float4 p12 = p12h - float4(atLo, atLo);
+            precise float2 p3h = gCard.curves[c + 1u].xy - at;
+            precise float2 p3 = p3h - atLo;
             if (max(max(p12.x, p12.z), p3.x) < -hx) break;  // this and every later curve lies left of P
             float2 q1 = float2((p12.x - ks * p12.y) * ih.x, p12.y * ih.y);
             float2 q2 = float2((p12.z - ks * p12.w) * ih.x, p12.w * ih.y);
@@ -262,6 +266,7 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
             }
             cardTwoSum(Ks, Ke, -o * e);
         }
+        Ylo = Yhi;
     }
     precise float K = Ks + Ke;
     float coverage = abs(K) / adet;
@@ -269,43 +274,44 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
     return coverage < kCardCoverageSnap ? 0.0 : coverage > 1.0 - kCardCoverageSnap ? 1.0 : coverage;
 }
 
-// The path-local point of glyph g at the centre of pixel p and its derivatives per pixel in x and y,
-// from the card's pixel map's rows m0, m1, m2 (internal.h, card_pixel_map), which take the pixel's
-// offset from the card's anchor pixel (its bits as card_depth_plane's): small integers, exact, so the
-// map is evaluated about the card rather than about the frame's corner. False where the map puts the
-// pixel behind the camera or the card is edge-on (a map of zeros).
+// Glyph gi's pixel map, from its record (the vertex reads it once and passes it flat).
 [ForceInline]
-bool cardFootprint(CardGlyph g, float3 m0, float3 m1, float3 m2, uint anchor, int2 p, out float2 at, out float4 d) {
-    at = float2(0.0, 0.0);
-    d = float4(0.0, 0.0, 0.0, 0.0);
-    float2 o = float2(float(p.x - int(anchor & 0xFFFFu)), float(p.y - int(anchor >> 16)));
-    float w = m2.x * o.x + m2.y * o.y + m2.z;
-    if (!(w > 0.0)) return false;
-    float iw = 1.0 / w;
-    float cx = (m0.x * o.x + m0.y * o.y + m0.z) * iw, cy = (m1.x * o.x + m1.y * o.y + m1.z) * iw;
-    float4 j = float4(m0.x - cx * m2.x, m1.x - cy * m2.x, m0.y - cx * m2.y, m1.y - cy * m2.y) * iw;  // d(cx, cy)/dX, d(cx, cy)/dY
-    float2 c = float2(cx - g.xfe.x, cy - g.xfe.y);
-    at = float2(g.inv.x * c.x + g.inv.z * c.y, g.inv.y * c.x + g.inv.w * c.y);
-    d = float4(g.inv.x * j.x + g.inv.z * j.y, g.inv.y * j.x + g.inv.w * j.y, g.inv.x * j.z + g.inv.z * j.w, g.inv.y * j.z + g.inv.w * j.w);
-    return true;
-}
-
-// The pixel map of card draw `draw` and its anchor, from its plane record (the list variant reads them
-// per fragment; the tile variant's vertex passes them flat, tier1_tile.slang).
-[ForceInline]
-void cardPixelMap(uint draw, out float3 m0, out float3 m1, out float3 m2, out uint anchor) {
-    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];
-    m0 = q.model[0].xyz;
-    m1 = q.model[1].xyz;
-    m2 = q.model[2].xyz;
-    anchor = asuint(q.mvp[2].z);
+CardMap cardMapOf(uint gi) {
+    DrawRec q = gScene.draws[gCard.glyphs[gi].loc.w];
+    CardMap m;
+    m.xa = q.mvp[0];
+    m.xb = q.mvp[1];
+    m.ya = q.model[0];
+    m.yb = q.model[1];
+    m.wa = q.normal[0];
+    m.wb = q.normal[1];
+    m.cxy = float4(q.mvp[2].xy, q.model[2].xy);
+    m.cw = q.normal[2].xy;
+    return m;
 }
 
 struct CardVSOut {
     float4 pos : SV_Position;
     float3 world : WORLDPOS;
     nointerpolation uint glyph : GLYPHIDX;
+    nointerpolation uint anchor : CARDANCHOR;
+    nointerpolation float4 xa : CARDXA;
+    nointerpolation float4 xb : CARDXB;
+    nointerpolation float4 ya : CARDYA;
+    nointerpolation float4 yb : CARDYB;
+    nointerpolation float4 wa : CARDWA;
+    nointerpolation float4 wb : CARDWB;
+    nointerpolation float4 cxy : CARDCXY;
+    nointerpolation float2 cw : CARDCW;
 };
+
+// The map a card fragment's vertex passed.
+[ForceInline]
+CardMap cardMapIn(float4 xa, float4 xb, float4 ya, float4 yb, float4 wa, float4 wb, float4 cxy, float2 cw) {
+    CardMap m;
+    m.xa = xa; m.xb = xb; m.ya = ya; m.yb = yb; m.wa = wa; m.wb = wb; m.cxy = cxy; m.cw = cw;
+    return m;
+}
 
 // Six vertices a glyph (two triangles over its quad), vertex v of glyph v / 6: the vertex range of a
 // card's glyphs is the range of its records, times six. Both variants' card vertex (vsCard; tile's
@@ -323,6 +329,9 @@ CardVSOut cardVertex(uint vid) {
     o.pos = mulCols(d.mvp, q, 1.0);
     o.world = mulCols(d.model, q, 1.0).xyz;
     o.glyph = gi;
+    CardMap m = cardMapOf(gi);
+    o.anchor = asuint(gScene.draws[g.loc.w].mvp[2].z);
+    o.xa = m.xa; o.xb = m.xb; o.ya = m.ya; o.yb = m.yb; o.wa = m.wa; o.wb = m.wb; o.cxy = m.cxy; o.cw = m.cw;
     return o;
 }
 
@@ -331,15 +340,15 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) { return cardVertex(vid); }
 
 // A card fragment's premultiplied colour (display-linear, or pre-exposed radiance lit as a surface
 // of the paint's colour with the card's normal, roughness 1 and no metal), alpha = paint alpha x
-// coverage of pixel p; m0, m1, m2 and anchor the card's pixel map. A glyph whose
+// coverage of pixel p; m and anchor the glyph's pixel map. A glyph whose
 // path-to-card map mirrors (negative determinant) has its quad wound the other way, so the
 // rasteriser's facing is turned back to the card's before lighting.
 [ForceInline]
-float4 cardColour<let NL : int>(uint gi, int2 p, float3 m0, float3 m1, float3 m2, uint anchor, float3 world, bool front) {
+float4 cardColour<let NL : int>(uint gi, int2 p, CardMap m, uint anchor, float3 world, bool front) {
     CardGlyph g = gCard.glyphs[gi];
-    float2 at;
+    float2 at, atLo;
     float4 d;
-    float a = cardFootprint(g, m0, m1, m2, anchor, p, at, d) ? g.color.a * cardCoverage(g, at, d) : 0.0;
+    float a = cardFootprint(m, anchor, p, at, atLo, d) ? g.color.a * cardCoverage(g, at, atLo, d) : 0.0;
     DrawRec r = gScene.draws[g.meta.x];
     if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
     r.base = float4(g.color.rgb, 1.0);
