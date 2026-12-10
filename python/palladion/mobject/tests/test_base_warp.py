@@ -360,3 +360,18 @@ def test_a_flipped_equation_is_bent(boxes) -> None:
     scene = Scene(fps=30)
     scene.add(eq)
     scene.to_wire()
+
+
+@pytest.mark.parametrize("move", [lambda g: g.shift(2 * OUT), lambda g: g.rotate(0.5, axis=RIGHT)],
+                         ids=["a depth", "a tilt"])
+def test_a_glyph_off_the_equations_plane_is_refused(glyphs, move) -> None:
+    """The function reads one depth, the equation's: a glyph at another would be mapped
+    as if it stood at the equation's."""
+    eq = MathTex("a+b")
+    move(eq.declare_glyphs()[1])
+    with pytest.raises(NotImplementedError, match="bend before moving a glyph out of the plane"):
+        eq.apply_function(lambda p: np.array([p[0] + p[2], p[1], p[2]]))
+    assert "_base_warp" not in eq.__dict__
+    eq2 = MathTex("a+b")
+    eq2.declare_glyphs()[1].shift(0.5 * UP)  # in the plane: bent where it stands
+    eq2.apply_function(lambda p: np.array([p[0] + p[2], p[1], p[2]]))
