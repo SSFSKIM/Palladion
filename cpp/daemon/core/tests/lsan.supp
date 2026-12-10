@@ -6,6 +6,6 @@
 # is built once per process, on a rayon worker, the first time an equation holds an accent
 # such as \hat: 24 bytes that live until exit, which LeakSanitizer reports as a direct leak
 # when pld-measure exits normally. It cannot grow: a LazyLock initialises at most once. The
-# line matches only stacks through a frame naming typst's Accent type, which is that
-# initialisation.
-leak:typst_library::math::accent::Accent
+# line matches only stacks through that LazyLock's initialisation, spelt as the symbolizer
+# names its frame.
+leak:LazyLock<std::collections::hash::map::HashMap<typst_library::math::accent::Accent, typst_library::foundations::func::NativeFuncData>>
