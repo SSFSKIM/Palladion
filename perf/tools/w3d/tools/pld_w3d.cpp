@@ -3,6 +3,7 @@
 //
 //   pld-w3d [--size 1080p|4k|WxH] [--frames N] [--steps N] [--transparency abuf_px_cs|tile] [--sync derived|oracle]
 //           [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b,...]]
+//           [--passes all|NAME,NAME,...] [--no-profile]
 //   pld-w3d --fixture NAME [--frames N] [...]   the same timing of a closed-form fixture (K4.b's registry), its
 //                                               one frame rendered N times at its own size and preset
 //   pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]   one opaque quad over the whole
@@ -10,16 +11,19 @@
 //                                               display-referred (no view runs). A view's cost: the composite's
 //                                               time on `--flat scene` under it, less under test:reinhard-w4
 //
-// On Metal the GPU columns are not trustworthy, which gpu_ms_note says: the RHI's timestamps there do
-// not bracket work (K2's defect against Caps::timestamps).
-//
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
-// frame from the frame pipeline's own timestamps (median and 90th percentile) and of its composite
-// passes alone (FrameStats::composite_gpu_ns, median and minimum; null where it is unavailable, on
-// Metal), the CPU time of
-// submit (median), the A-buffer's peak demand and the load average. Before the timed pass every
-// frame is rendered once (pipelines, caches, pools at their size). Validation is off unless asked:
-// a timed run under validation measures the validator.
+// frame from the frame pipeline's own pair of timestamps around each recording (FrameOptions::profile:
+// median, 90th percentile, and how many frames had it Measured or Missing; --no-profile writes none,
+// the arm the timestamps' cost is read against), per pass with --passes (FrameOptions::passes: a pair
+// around every instance of each named pass, FrameStats::passes; per frame the sum over its brackets,
+// median and minimum over the frames, with the brackets read and missing), the expression pre-pass's
+// evaluations per frame by evaluator, the CPU time of submit (median), the A-buffer's peak demand and
+// the load average. Pass names are frame.h's pass_name: prepass, tier0, step3d, opaque, build,
+// resolve, tile, tile_depth, composite. Each timestamp costs GPU time and, on Metal, orders the queue
+// (frame.h, FrameOptions::passes), so a split is taken a few passes at a time and its figures are read
+// against the same run's fps without --passes. Before the timed pass every frame is rendered once
+// (pipelines, caches, pools at their size). Validation is off unless asked: a timed run under
+// validation measures the validator.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -58,7 +62,8 @@ struct Args {
   uint32_t width = 1920, height = 1080, frames = 120, slots = 3, steps = 8;
   std::string transparency = "abuf_px_cs", sync = "derived", backend, png, view = "AgX", fixture, flat;
   std::vector<uint32_t> png_frames = {0, 60};
-  bool entity = false, validation = false;
+  bool entity = false, validation = false, profile = true;
+  uint32_t passes = 0;  // FrameOptions::passes
 };
 
 [[noreturn]] void usage(const std::string& why) {
@@ -66,7 +71,8 @@ struct Args {
                "pld-w3d: %s\nusage: pld-w3d [--size 1080p|4k|WxH] [--frames N] [--steps N] [--transparency abuf_px_cs|tile] [--sync derived|oracle]\n"
                "               [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b]]\n"
                "       pld-w3d --fixture NAME [--frames N] [...]\n"
-               "       pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]\n",
+               "       pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]\n"
+               "       [--passes all|NAME,...] [--no-profile]\n",
                why.c_str());
   std::exit(2);
 }
@@ -102,7 +108,23 @@ Args parse(int argc, char** argv) {
         a.png_frames.push_back(uint32_t(std::stoul(v.substr(p, q - p))));
         p = q == std::string::npos ? v.size() : q + 1;
       }
-    } else if (k == "--entity") a.entity = true;
+    } else if (k == "--passes") {
+      const std::string v = value();
+      if (v == "all") {
+        a.passes = fr::kAllPasses;
+        continue;
+      }
+      for (size_t p = 0; p < v.size();) {
+        const size_t q = std::min(v.find(',', p), v.size());
+        const std::string name = v.substr(p, q - p);
+        bool found = false;
+        for (size_t i = 0; i < fr::kPassCount; ++i)
+          if (fr::pass_name(fr::Pass(i)) == name) a.passes |= fr::pass_bit(fr::Pass(i)), found = true;
+        if (!found) usage("unknown pass " + name);
+        p = q + 1;
+      }
+    } else if (k == "--no-profile") a.profile = false;
+    else if (k == "--entity") a.entity = true;
     else if (k == "--validation") a.validation = true;
     else usage("unknown argument " + k);
   }
@@ -200,7 +222,8 @@ int main(int argc, char** argv) try {
   if (a.validation && !dev->caps().validation) throw std::runtime_error("validation is not active");
 
   fr::FrameOptions fo;
-  fo.profile = true;  // FrameStats::gpu_ns
+  fo.profile = a.profile;  // FrameStats::gpu_ns
+  fo.passes = a.passes;    // FrameStats::passes
   fo.slots = a.slots;
   fr::FrameRenderer r(*dev, fr::testing::resolve(preset, dev->caps(), a.transparency), fo);
   auto input = [&](uint32_t f) {
@@ -248,13 +271,25 @@ int main(int argc, char** argv) try {
   const rhi::SyncCounters sync1 = dev->syncCounters();
   auto per_frame = [&](uint64_t a1, uint64_t a0) { return double(a1 - a0) / a.frames; };
 
-  std::vector<double> gpu, cpu, comp;
+  std::vector<double> gpu, cpu;
+  std::vector<std::vector<double>> pass_ms(fr::kPassCount);
+  std::vector<uint64_t> pass_measured(fr::kPassCount), pass_missing(fr::kPassCount);
+  uint64_t gpu_measured = 0, gpu_missing = 0, prepass_tape = 0, prepass_kernel = 0;
   uint64_t renders = 0, nodes = 0, unresolved = 0;
   uint32_t layers = 0, bands = 0;
   uint64_t tier1_bytes = 0;
   for (const fr::FrameStats& s : stats) {
-    if (s.gpu_ns) gpu.push_back(double(s.gpu_ns) * 1e-6);
-    if (s.composite_gpu_ns) comp.push_back(double(s.composite_gpu_ns) * 1e-6);
+    if (s.gpu_time == fr::GpuTime::Measured) gpu.push_back(double(s.gpu_ns) * 1e-6), ++gpu_measured;
+    if (s.gpu_time == fr::GpuTime::Missing) ++gpu_missing;
+    for (size_t i = 0; i < fr::kPassCount; ++i) {
+      const fr::PassTime& t = s.passes[i];
+      // A frame's figure for a pass is the sum over its brackets, kept only when none of them was missing.
+      if (t.measured && !t.missing) pass_ms[i].push_back(double(t.ns) * 1e-6);
+      pass_measured[i] += t.measured;
+      pass_missing[i] += t.missing;
+    }
+    prepass_tape += s.prepass_tape;
+    prepass_kernel += s.prepass_kernel;
     cpu.push_back(double(s.cpu_submit_ns) * 1e-6);
     renders += s.renders;
     nodes = std::max(nodes, s.nodes);
@@ -263,23 +298,34 @@ int main(int argc, char** argv) try {
     bands = std::max(bands, s.bands);
     tier1_bytes = std::max(tier1_bytes, s.tier1_bytes);
   }
+  std::string passes;
+  for (size_t i = 0; i < fr::kPassCount; ++i) {
+    if (!(a.passes & fr::pass_bit(fr::Pass(i)))) continue;
+    const std::vector<double>& v = pass_ms[i];
+    char b[256];
+    std::snprintf(b, sizeof b, "%s\"%s\": {\"ms_median\": %s, \"ms_min\": %s, \"frames\": %zu, \"measured\": %llu, \"missing\": %llu}",
+                  passes.empty() ? "" : ", ", std::string(fr::pass_name(fr::Pass(i))).c_str(), ms_or_null(v, median(v)).c_str(),
+                  ms_or_null(v, v.empty() ? 0.0 : *std::min_element(v.begin(), v.end())).c_str(), v.size(),
+                  (unsigned long long)pass_measured[i], (unsigned long long)pass_missing[i]);
+    passes += b;
+  }
   const w3d::Summary sm = work ? work->summary() : w3d::Summary{};
   const S::PresetSettings& ps = *flatbuffers::GetRoot<S::Preset>(preset.data())->settings();
   std::printf(
       "{\"workload\": \"%s\", \"backend\": \"%s\", \"view\": \"%s\", \"transparency\": \"%s\", \"sync\": \"%s\", \"slots\": %u, \"width\": %u, "
       "\"height\": %u, \"frames\": %u, \"steps\": %u, \"entity\": %s, \"validation\": %s, \"fps\": %.2f, \"ms_per_frame\": %.3f, "
-      "\"gpu_ms_median\": %.3f, \"gpu_ms_p90\": %.3f, \"gpu_ms_min\": %.3f, \"gpu_ms_max\": %.3f, \"gpu_ms_note\": %s, "
-      "\"composite_ms_median\": %s, \"composite_ms_min\": %s, "
+      "\"profile\": %s, \"gpu_ms_median\": %s, \"gpu_ms_p90\": %s, \"gpu_ms_min\": %s, \"gpu_ms_max\": %s, \"gpu_measured\": %llu, "
+      "\"gpu_missing\": %llu, \"passes\": {%s}, \"prepass_tape_per_frame\": %.2f, \"prepass_kernel_per_frame\": %.2f, "
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
       !a.flat.empty() ? (a.flat == "scene" ? "flat scene" : "flat display") : a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
-      a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames, median(gpu),
-      percentile(gpu, 0.9), gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end()),
-      gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end()),
-      backend == rhi::Backend::Metal ? "\"not trustworthy: Metal RHI timestamps do not bracket work (K2)\"" : "null", ms_or_null(comp, median(comp)).c_str(),
-      ms_or_null(comp, comp.empty() ? 0.0 : *std::min_element(comp.begin(), comp.end())).c_str(), per_frame(sync1.barriers, sync0.barriers),
+      a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames,
+      a.profile ? "true" : "false", ms_or_null(gpu, median(gpu)).c_str(), ms_or_null(gpu, percentile(gpu, 0.9)).c_str(),
+      ms_or_null(gpu, gpu.empty() ? 0.0 : *std::min_element(gpu.begin(), gpu.end())).c_str(),
+      ms_or_null(gpu, gpu.empty() ? 0.0 : *std::max_element(gpu.begin(), gpu.end())).c_str(), (unsigned long long)gpu_measured,
+      (unsigned long long)gpu_missing, passes.c_str(), double(prepass_tape) / a.frames, double(prepass_kernel) / a.frames, per_frame(sync1.barriers, sync0.barriers),
       per_frame(sync1.layoutTransitions, sync0.layoutTransitions), median(cpu), (unsigned long long)renders, (unsigned long long)nodes, (unsigned long long)unresolved, layers,
       bands, double(tier1_bytes) / (1024.0 * 1024.0), sm.draws, sm.cards, sm.glyphs, (unsigned long long)(sm.triangles_opaque + sm.triangles_translucent), build_s, warm_s,
       (unsigned long long)dev->errorCount(), load_average().c_str());

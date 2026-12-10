@@ -19,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -55,11 +56,6 @@ using palladion::ir::Hash;
 
 namespace {
 
-bool require_gpu() {
-  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
-  return v && std::string(v) == "1";
-}
-
 std::vector<rhi::Backend> backends() {
   const char* only = std::getenv("PLD_FRAME_GPU_BACKENDS");
   std::vector<rhi::Backend> out;
@@ -68,20 +64,38 @@ std::vector<rhi::Backend> backends() {
   return out;
 }
 
-bool required(rhi::Backend b) {
-#ifdef __APPLE__
-  return b == rhi::Backend::Metal && require_gpu();
-#else
-  return b == rhi::Backend::Vulkan && require_gpu();
-#endif
+bool require_gpu() {
+  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+  return v && std::string(v) == "1";
 }
 
+// What the last device() that returned none reported while it tried (the reason it has none).
+std::string g_creation_errors;
+
+// The backend's errors fail the running test, except those of a creation that returns no device:
+// they are why it has none, and the caller's skip or failure names them. Recorded as failures, they
+// would turn SetUp's skip into a run of the body on a null device (issue #2: a missing Vulkan driver).
 std::unique_ptr<rhi::Device> device(rhi::Backend b, rhi::SyncMode sync = rhi::SyncMode::Derived) {
+  auto live = std::make_shared<std::atomic<bool>>(false);
+  auto held = std::make_shared<std::vector<std::string>>();  // written only during createDevice, on this thread
   rhi::DeviceOptions o;
   o.validation = true;
   o.sync = sync;
-  o.onError = [](const char* m) { ADD_FAILURE() << "backend error: " << m; };
-  return rhi::createDevice(b, o);
+  o.onError = [live, held](const char* m) {
+    if (*live)
+      ADD_FAILURE() << "backend error: " << m;
+    else
+      held->emplace_back(m);
+  };
+  std::unique_ptr<rhi::Device> d = rhi::createDevice(b, o);
+  g_creation_errors.clear();
+  if (d) {
+    *live = true;
+    for (const std::string& m : *held) ADD_FAILURE() << "backend error: " << m;
+  } else {
+    for (const std::string& m : *held) g_creation_errors += (g_creation_errors.empty() ? "" : "; ") + m;
+  }
+  return d;
 }
 
 // One Vulkan device for the whole process, so the driver stays loaded between the tests' own
@@ -695,10 +709,15 @@ class FrameGpuTest : public ::testing::TestWithParam<Param> {
   rhi::Backend backend() const { return GetParam().backend; }
   void SetUp() override {
     g_transparency = GetParam().variant;
+    // No device: a skip naming the backend, or under PALLADION_REQUIRE_GPU=1 (the gate's GPU jobs) a
+    // failure, so a gate host cannot pass by skipping. Either way the body does not run (issue #2).
     dev_ = device(backend());
     if (!dev_) {
-      if (required(backend())) FAIL() << "no " << rhi::backendName(backend()) << " device";
-      GTEST_SKIP() << "no " << rhi::backendName(backend()) << " device";
+      const std::string why = std::string("no ") + rhi::backendName(backend()) + " device (rhi::createDevice: " +
+                              (g_creation_errors.empty() ? std::string("none returned") : g_creation_errors) +
+                              "; PLD_FRAME_GPU_BACKENDS names the backends to run)";
+      if (require_gpu()) FAIL() << why << ", and PALLADION_REQUIRE_GPU=1";
+      GTEST_SKIP() << why;
     }
     ASSERT_TRUE(dev_->caps().validation) << "validation is not active";
   }
@@ -1832,7 +1851,9 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
     b.preset = pack(pr);
     return b;
   };
-  auto frame = [&](bool as_kernel, S::ExprEvaluator ev) { return render(*dev_, built(as_kernel, ev)); };
+  auto frame = [&](bool as_kernel, S::ExprEvaluator ev, fr::FrameStats* st = nullptr) {
+    return render(*dev_, built(as_kernel, ev), options(), st);
+  };
   // The pre-pass writes buffers only, so a kernel draw changes no image's layout that the same
   // surface as a mesh does not (Vulkan counts each change as a full barrier on its queue, K2.d):
   // counted over a second frame of one renderer, past what the first frame creates.
@@ -1847,13 +1868,25 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
   EXPECT_EQ(layout_changes(built(true, S::ExprEvaluator::Kernel)), mesh_changes);
   std::printf("[ kernel geometry ] image layout changes in a frame of one step: %llu, as a mesh and as a kernel\n",
               (unsigned long long)mesh_changes);
-  const fr::CpuFrame want = frame(false, S::ExprEvaluator::Tape);
+  fr::FrameStats mesh_stats;
+  const fr::CpuFrame want = frame(false, S::ExprEvaluator::Tape, &mesh_stats);
+  EXPECT_EQ(mesh_stats.prepass_tape + mesh_stats.prepass_kernel, 0u) << "a mesh frame ran the pre-pass";
   size_t lit = 0;
   for (size_t i = 0; i < want.rgba8.size(); i += 4) lit += want.rgba8[i] != 0;
   ASSERT_GT(lit, size_t(W) * H / 3) << "the reference surface covers 120 x 100 pixels";
   for (S::ExprEvaluator ev : {S::ExprEvaluator::Tape, S::ExprEvaluator::Kernel}) {
     const std::string name = ev == S::ExprEvaluator::Kernel ? "kernel" : "tape";
-    const fr::CpuFrame got = frame(true, ev);
+    fr::FrameStats st;
+    const fr::CpuFrame got = frame(true, ev, &st);
+    // The two evaluators' frames agree, so the frame's count of evaluations is what tells them apart
+    // (FrameStats::prepass_tape, prepass_kernel: K9's fixture asserts the kernel ran by it).
+    if (ev == S::ExprEvaluator::Kernel) {
+      EXPECT_GT(st.prepass_kernel, 0u);
+      EXPECT_EQ(st.prepass_tape, 0u);
+    } else {
+      EXPECT_GT(st.prepass_tape, 0u);
+      EXPECT_EQ(st.prepass_kernel, 0u);
+    }
     ASSERT_EQ(got.rgba8.size(), want.rgba8.size());
     size_t within = 0, beyond8 = 0, drawn_left = 0;
     int most = 0;
@@ -2125,13 +2158,18 @@ cf::Built kernel_frame(const std::vector<std::pair<uint32_t, uint32_t>>& grids, 
 }
 
 // A device that forwards everything to a real one, except that it fails to create the buffers whose
-// label is `fail` (a device failure the renderer cannot check ahead).
+// label is `fail` (a device failure the renderer cannot check ahead), reports `caps` (the real
+// device's, unless a test changes them), reads timestamps through `read_timestamps` when it is set,
+// and records the serials waited on.
 class FailingDevice final : public rhi::Device {
  public:
-  explicit FailingDevice(rhi::Device& d) : d_(d) {}
+  explicit FailingDevice(rhi::Device& d) : caps_(d.caps()), d_(d) {}
   std::string fail;
+  rhi::Caps caps_;
+  std::function<bool(rhi::Device&, rhi::SubmitSerial, std::span<uint64_t>)> read_timestamps;
+  std::vector<rhi::SubmitSerial> waits;
 
-  const rhi::Caps& caps() const override { return d_.caps(); }
+  const rhi::Caps& caps() const override { return caps_; }
   rhi::Texture* createTexture(const rhi::TextureDesc& x) override { return d_.createTexture(x); }
   rhi::Texture* createTextureView(rhi::Texture* t, const rhi::TextureViewDesc& x) override { return d_.createTextureView(t, x); }
   rhi::Texture* importTexture(const rhi::TextureDesc& x, const rhi::ExternalImage& e) override { return d_.importTexture(x, e); }
@@ -2157,13 +2195,18 @@ class FailingDevice final : public rhi::Device {
   rhi::CommandEncoder* beginCommands(rhi::Queue q) override { return d_.beginCommands(q); }
   rhi::SubmitSerial submit(rhi::CommandEncoder* e) override { return d_.submit(e); }
   bool completed(rhi::SubmitSerial s) override { return d_.completed(s); }
-  void wait(rhi::SubmitSerial s) override { d_.wait(s); }
+  void wait(rhi::SubmitSerial s) override {
+    waits.push_back(s);
+    d_.wait(s);
+  }
   void settle(rhi::SubmitSerial s) override { d_.settle(s); }
   bool failedBetween(rhi::SubmitSerial a, rhi::SubmitSerial b) override { return d_.failedBetween(a, b); }
   rhi::SubmitSerial lastSubmitted() const override { return d_.lastSubmitted(); }
   void notifyCompleted(rhi::SubmitSerial s, std::function<void(rhi::SubmitOutcome)> fn) override { d_.notifyCompleted(s, std::move(fn)); }
   const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
-  bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override { return d_.readTimestamps(s, ns); }
+  bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override {
+    return read_timestamps ? read_timestamps(d_, s, ns) : d_.readTimestamps(s, ns);
+  }
   uint32_t errorCount() override { return d_.errorCount(); }
   rhi::SyncCounters syncCounters() const override { return d_.syncCounters(); }
   rhi::PipelineCacheStats pipelineCacheStats() const override { return d_.pipelineCacheStats(); }
@@ -2267,7 +2310,9 @@ TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
     const uint32_t errors = dev_->errorCount();
     const fr::FrameOutput out = r.finish(t);
     EXPECT_EQ(dev_->errorCount(), errors);
+    EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Off);
     EXPECT_EQ(out.stats.gpu_ns, 0u);
+    for (const fr::PassTime& p : out.stats.passes) EXPECT_EQ(p.measured + p.missing, 0u);
     EXPECT_GT(out.stats.cpu_submit_ns, 0u);
   }
   if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
@@ -2279,13 +2324,235 @@ TEST_P(FrameGpuTest, ProfilingIsOptInAndReadsTheRecordingsOwnTimestamps) {
     for (int i = 0; i < 3; ++i) e.writeTimestamp();
   };
   const fr::FrameOutput out = r.render(in);
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Measured);
   EXPECT_GT(out.stats.gpu_ns, 0u);
-  if (backend() == rhi::Backend::Metal) {
-    EXPECT_EQ(out.stats.composite_gpu_ns, 0u) << "unavailable on Metal";
-  } else {
-    EXPECT_GT(out.stats.composite_gpu_ns, 0u);
-    EXPECT_LE(out.stats.composite_gpu_ns, out.stats.gpu_ns);
+  for (const fr::PassTime& p : out.stats.passes) EXPECT_EQ(p.measured + p.missing, 0u) << "no pass was asked for";
+}
+
+// K6.d: FrameOptions::passes brackets every instance of each pass it names, on both backends (Metal's
+// timestamps bracket work since K2's timestamp branch), each read into FrameStats::passes; every
+// bracket lies inside the recording, so no pass, and no sum of passes that do not contain each other,
+// exceeds the frame's own GPU time.
+TEST_P(FrameGpuTest, EveryPassAskedForIsBracketedAndInsideTheFrame) {
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  for (const auto& [name, b] : {std::pair<std::string, cf::Built>{"two steps, split runs", two_steps(331, 197, true)},
+                                {"f12", fixture("f12").build()}}) {
+    SCOPED_TRACE(name);
+    fr::FrameOptions o = options();
+    o.profile = true;
+    o.passes = fr::kAllPasses;
+    uint32_t seen = dev_->errorCount();
+    fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+    // Frame 0 is not the one measured: a fresh renderer's pools start small (tier1::Limits: one
+    // A-buffer node a pixel), so its first frame of these fixtures overflows and is rendered again,
+    // and a re-rendered frame's times are its last recording's, which has no Tier 0 (frame.h,
+    // FrameStats::passes). The second frame starts at the grown sizes and is recorded once.
+    r.render(input(b));
+    const fr::FrameOutput out = r.render(input(b));
+    expect_no_new_errors(*dev_, seen, "render");
+    const fr::FrameStats& st = out.stats;
+    ASSERT_EQ(st.renders, 1u);
+    ASSERT_EQ(st.gpu_time, fr::GpuTime::Measured);
+    ASSERT_TRUE(st.tier1);
+    auto at = [&](fr::Pass p) { return st.passes[size_t(p)]; };
+    const bool tile = GetParam().variant == palladion::render::tier1::kTile;
+    const uint32_t bands = st.bands;
+    const struct {
+      fr::Pass pass;
+      uint32_t count;
+    } want[] = {{fr::Pass::Prepass, 1},
+                {fr::Pass::Tier0, 1},
+                {fr::Pass::Step3D, st.steps_3d},
+                {fr::Pass::Opaque, tile ? 0 : st.steps_3d},
+                {fr::Pass::Build, tile ? 0 : st.steps_3d * bands},
+                {fr::Pass::Resolve, tile ? 0 : st.steps_3d * bands},
+                {fr::Pass::Tile, tile ? st.steps_3d * bands : 0},
+                {fr::Pass::TileDepth, tile ? st.steps_3d * bands : 0},
+                {fr::Pass::Composite, st.steps}};
+    uint64_t inner = 0;
+    for (const auto& w : want) {
+      const fr::PassTime t = at(w.pass);
+      EXPECT_EQ(t.measured, w.count) << fr::pass_name(w.pass);
+      EXPECT_EQ(t.missing, 0u) << fr::pass_name(w.pass);
+      EXPECT_LE(t.ns, st.gpu_ns) << fr::pass_name(w.pass);
+      if (w.count && w.pass != fr::Pass::Prepass && w.pass != fr::Pass::Tier0) EXPECT_GT(t.ns, 0u) << fr::pass_name(w.pass);
+      if (w.pass != fr::Pass::Step3D) inner += t.ns;
+    }
+    // The passes besides Step3D, which contains the 3D ones, do not overlap.
+    EXPECT_LE(inner, st.gpu_ns);
+    EXPECT_LE(at(fr::Pass::Step3D).ns + at(fr::Pass::Composite).ns + at(fr::Pass::Tier0).ns + at(fr::Pass::Prepass).ns, st.gpu_ns);
+    // Bracketing changes no pixel.
+    expect_same(r.read(out), render(*dev_, b), "the frame with and without brackets");
   }
+}
+
+// The brackets a frame writes stay within its share of the device's timestamps (FrameOptions::passes):
+// past it a bracket is not written and counts missing, the frame's own pair is kept, and the device
+// reports nothing. On abuf_px_cs only: the tile pass reaches the Metal device behind the Device
+// interface, which the forwarding device does not have.
+TEST_P(FrameGpuTest, BracketsPastTheTimestampBudgetAreMissingNotErrors) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  const cf::Built b = two_steps(331, 197, true);
+  FailingDevice dev(*dev_);
+  dev.caps_.maxTimestampsPerSubmission = 7;  // the frame's pair and two brackets, with one to spare
+  fr::FrameOptions o = options();
+  o.profile = true;
+  o.passes = fr::pass_bit(fr::Pass::Composite);
+  const uint32_t seen = dev_->errorCount();
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
+  const fr::FrameOutput out = r.render(input(b));
+  EXPECT_EQ(dev_->errorCount(), seen);
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Measured);
+  const fr::PassTime c = out.stats.passes[size_t(fr::Pass::Composite)];
+  ASSERT_EQ(out.stats.steps, 2u);
+  EXPECT_EQ(c.measured + c.missing, 2u);
+  // 1 (the frame's first) + 2 + 2 + 1 (its last) = 6 <= 7: both composites fit.
+  EXPECT_EQ(c.missing, 0u);
+  dev.caps_.maxTimestampsPerSubmission = 5;  // one bracket and the frame's pair
+  fr::FrameRenderer r2(dev, resolve(b.preset, dev.caps()), o);
+  const fr::FrameOutput out2 = r2.render(input(b));
+  EXPECT_EQ(dev_->errorCount(), seen);
+  EXPECT_EQ(out2.stats.gpu_time, fr::GpuTime::Measured);
+  const fr::PassTime c2 = out2.stats.passes[size_t(fr::Pass::Composite)];
+  EXPECT_EQ(c2.measured, 1u);
+  EXPECT_EQ(c2.missing, 1u);
+  // Nested: a 3D step's own pass opens inside Step3D, so its bracket also leaves room for Step3D's
+  // close. With 5: the frame's first (1), step 0's Step3D (2), its Opaque would need 2 more, Step3D's
+  // close and the frame's last (6 > 5): missing; Step3D closes (3); step 1's Step3D would need
+  // 3 + 2 + the last = 6: missing, and its Opaque too; the frame's last (4).
+  o.passes = fr::pass_bit(fr::Pass::Step3D) | fr::pass_bit(fr::Pass::Opaque);
+  fr::FrameRenderer r3(dev, resolve(b.preset, dev.caps()), o);
+  r3.render(input(b));  // the pools grow on a first frame; the second is recorded once
+  const fr::FrameOutput out3 = r3.render(input(b));
+  EXPECT_EQ(dev_->errorCount(), seen);
+  ASSERT_EQ(out3.stats.renders, 1u);
+  EXPECT_EQ(out3.stats.gpu_time, fr::GpuTime::Measured);
+  const fr::PassTime step = out3.stats.passes[size_t(fr::Pass::Step3D)], opaque = out3.stats.passes[size_t(fr::Pass::Opaque)];
+  EXPECT_EQ(step.measured, 1u);
+  EXPECT_EQ(step.missing, 1u);
+  EXPECT_EQ(opaque.measured, 0u);
+  EXPECT_EQ(opaque.missing, 2u);
+}
+
+// K6.d review: a capture's timestamps count against the frame's share and never take the ones the
+// frame has reserved. With 5: the frame's first (1), step 0's composite bracket (3: 1 + 2 + the last
+// <= 5), step 0's capture one timestamp (4: 3 + 1 + the last <= 5), then none; step 1's composite
+// bracket would need 4 + 2 + 1 = 7: missing; the capture none; the frame's last (5). So the frame's
+// time is measured and the capture's later timestamps are refused (~0u), with no device error.
+TEST_P(FrameGpuTest, ACapturesTimestampsLeaveTheFramesReservedOnesFree) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  const cf::Built b = two_steps(331, 197, true);
+  FailingDevice dev(*dev_);
+  dev.caps_.maxTimestampsPerSubmission = 5;
+  fr::FrameOptions o = options();
+  o.profile = true;
+  o.passes = fr::pass_bit(fr::Pass::Composite);
+  const uint32_t seen = dev_->errorCount();
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
+  r.render(input(b));  // the pools grow on a first frame; the second is recorded once
+  uint32_t accepted = 0, refused = 0;
+  fr::FrameInput in = input(b);
+  in.capture = [&](rhi::CommandEncoder& e, const fr::StepCapture&) {
+    for (int k = 0; k < 8; ++k) (e.writeTimestamp() == ~0u ? refused : accepted)++;
+  };
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_EQ(dev_->errorCount(), seen);
+  ASSERT_EQ(out.stats.renders, 1u);
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Measured);
+  EXPECT_EQ(accepted, 1u);
+  EXPECT_EQ(refused, 15u);
+  const fr::PassTime c = out.stats.passes[size_t(fr::Pass::Composite)];
+  EXPECT_EQ(c.measured, 1u);
+  EXPECT_EQ(c.missing, 1u);
+}
+
+// K6.d review: a capture's timestamps alone ask for no read. With a share of 1 and no frame pair, the
+// composite brackets are never written; the capture's one timestamp fits, and finish reads nothing.
+TEST_P(FrameGpuTest, ACapturesTimestampsAloneAreNotRead) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  const cf::Built b = two_steps(331, 197, true);
+  FailingDevice dev(*dev_);
+  dev.caps_.maxTimestampsPerSubmission = 1;
+  int reads = 0;
+  dev.read_timestamps = [&](rhi::Device& d, rhi::SubmitSerial s, std::span<uint64_t> ns) {
+    ++reads;
+    return d.readTimestamps(s, ns);
+  };
+  fr::FrameOptions o = options();
+  o.passes = fr::pass_bit(fr::Pass::Composite);
+  const uint32_t seen = dev_->errorCount();
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
+  r.render(input(b));  // the pools grow on a first frame; the second is recorded once
+  reads = 0;
+  uint32_t accepted = 0;
+  fr::FrameInput in = input(b);
+  in.capture = [&](rhi::CommandEncoder& e, const fr::StepCapture&) { accepted += e.writeTimestamp() != ~0u; };
+  const fr::FrameOutput out = r.render(in);
+  EXPECT_EQ(dev_->errorCount(), seen);
+  ASSERT_EQ(out.stats.renders, 1u);
+  EXPECT_EQ(accepted, 1u);
+  EXPECT_EQ(reads, 0);
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Off);
+  const fr::PassTime c = out.stats.passes[size_t(fr::Pass::Composite)];
+  EXPECT_EQ(c.measured, 0u);
+  EXPECT_EQ(c.missing, out.stats.steps);
+}
+
+// K6.d, FrameStats::gpu_ns from more than one read: an entry the device has not checked yet
+// (rhi Device::kTimestampNotYet, which Metal reports for a recording past 2 s) is never taken for a
+// time; finish waits for the device's last submission, after which the device vouches for every
+// entry, and reads again. An entry refused for good (0) is Missing, never a time. The device's
+// answers are scripted (a forwarding device), since a real one gives them only past 2 s of GPU work.
+TEST_P(FrameGpuTest, ATimeNotYetCheckedIsReadAgainAndARefusedOneIsMissing) {
+  if (GetParam().variant != palladion::render::tier1::kAbufPxCs) GTEST_SKIP() << "the forwarding device has no native passes";
+  if (!dev_->caps().timestamps) GTEST_SKIP() << "the device's timestamps do not bracket work";
+  const cf::Built b = fixture("f12").build();
+  FailingDevice dev(*dev_);
+  fr::FrameOptions o = options(2);
+  o.profile = true;
+  o.passes = fr::pass_bit(fr::Pass::Composite);
+  fr::FrameRenderer r(dev, resolve(b.preset, dev.caps()), o);
+  // Not yet: the first read of the frame's timestamps reports every entry not yet checked, the second
+  // forwards. A later frame is in flight when the first is finished, so the wait is for it.
+  int reads = 0;
+  size_t waits_at_first_read = 0;
+  dev.read_timestamps = [&](rhi::Device& d, rhi::SubmitSerial s, std::span<uint64_t> ns) {
+    if (++reads == 1) {
+      waits_at_first_read = dev.waits.size();
+      std::fill(ns.begin(), ns.end(), rhi::Device::kTimestampNotYet);
+      return false;
+    }
+    return d.readTimestamps(s, ns);
+  };
+  const fr::Ticket first = r.submit(input(b));
+  const fr::Ticket second = r.submit(input(b));
+  const fr::FrameOutput out = r.finish(first);
+  EXPECT_EQ(reads, 2) << "the frame's timestamps were not read again";
+  ASSERT_GT(dev.waits.size(), waits_at_first_read);
+  EXPECT_EQ(dev.waits.back(), dev.lastSubmitted()) << "read again before the device's last submission completed";
+  EXPECT_EQ(out.stats.gpu_time, fr::GpuTime::Measured);
+  EXPECT_GT(out.stats.gpu_ns, 0u);
+  EXPECT_EQ(out.stats.passes[size_t(fr::Pass::Composite)].measured, 1u);
+  // Refused: every read of the next frame's timestamps reports the frame's last one refused (0) and the
+  // first not yet checked, the rest forwarded; the read again finds them the same.
+  reads = 0;
+  dev.read_timestamps = [&](rhi::Device& d, rhi::SubmitSerial s, std::span<uint64_t> ns) {
+    ++reads;
+    d.readTimestamps(s, ns);
+    ns.front() = rhi::Device::kTimestampNotYet;
+    ns.back() = 0;
+    return false;
+  };
+  const fr::FrameOutput out2 = r.finish(second);
+  EXPECT_EQ(reads, 2);
+  EXPECT_EQ(out2.stats.gpu_time, fr::GpuTime::Missing);
+  EXPECT_EQ(out2.stats.gpu_ns, 0u);
+  const fr::PassTime c = out2.stats.passes[size_t(fr::Pass::Composite)];
+  EXPECT_EQ(c.measured, 1u) << "a bracket of entries read whole is a time";
+  EXPECT_EQ(c.missing, 0u);
 }
 
 // FD15, variants of one pass on one device: every pixel within one code, bit identity reported; and

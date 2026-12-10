@@ -38,7 +38,7 @@ add_dependencies(pld_render_frame_test pld-ocio-views)
 # Every closed-form fixture and the standing checks (derived synchronisation against oracle mode,
 # frames in flight, pool overflow, the float64 recomputation, entity fields kept out of colour) on
 # every backend this host has, under its validation with zero errors (FD2); run by K0's gpu-smoke
-# (`ctest -L gpu`). Without a device it skips, unless PALLADION_REQUIRE_GPU=1.
+# (`ctest -L gpu`). Without a device it skips, naming the backend, unless PALLADION_REQUIRE_GPU=1.
 pld_test(pld_render_frame_gpu_test SOURCES tests/frame_gpu_test.cpp
   DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference_ocio pld_typeset LABELS gpu)
 target_compile_definitions(pld_render_frame_gpu_test PRIVATE PLD_FRAME_COLOUR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/colour")
@@ -50,6 +50,12 @@ if(APPLE)
 else()
   set_tests_properties(pld_render_frame_gpu_test PROPERTIES ENVIRONMENT "VK_ADD_LAYER_PATH=${PALLADION_ENV_VK_ADD_LAYER_PATH}")
 endif()
+
+# Without a Vulkan driver the GPU test skips, or fails under PALLADION_REQUIRE_GPU=1, naming the
+# device, and never crashes (K6.d, issue #2). No GPU needed, so not labelled gpu: it runs in `unit`.
+add_test(NAME pld_render_frame_gpu_test_no_device
+  COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:pld_render_frame_gpu_test> "-DFILTER=*FrameGpuTest.ProfilingIsOptIn*"
+          "-DEXPECT=no vulkan device (rhi::createDevice" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/no_device.cmake)
 
 # pld-frame-closedform: every closed-form fixture through the frame entry point on one backend,
 # judged in process, frames written for the gate's cross-host comparison (ci/jobs.d/k6.toml).
