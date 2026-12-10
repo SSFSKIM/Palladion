@@ -402,18 +402,16 @@ def head_and_dirty(root: Path) -> tuple[str, bool]:
     """The commit a run tests and whether the tree differs from it. A checkout tools/on made
     holds no git: there `.pld-sync-commit` says what the last sync carried, a commit's files
     (that commit, clean) or a worktree's ("worktree": unknown, and dirty)."""
-    try:
-        if not (root / ".git").exists():  # the checkout's own git, never a repository above it (a home kept in git)
-            raise FileNotFoundError(root / ".git")
-        head = git("rev-parse", "HEAD", cwd=root)
-        dirty = bool(git("status", "--porcelain", cwd=root))
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    if (root / ".git").exists():  # the checkout's own git, never a repository above it (a home kept in git)
         try:
-            synced = (root / ".pld-sync-commit").read_text().strip()
-        except OSError:
-            synced = ""
-        return (synced, False) if re.fullmatch(r"[0-9a-f]{40}", synced) else ("unknown", True)
-    return head, dirty
+            return git("rev-parse", "HEAD", cwd=root), bool(git("status", "--porcelain", cwd=root))
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return ("unknown", True)
+    try:
+        synced = (root / ".pld-sync-commit").read_text().strip()
+    except OSError:
+        synced = ""
+    return (synced, False) if re.fullmatch(r"[0-9a-f]{40}", synced) else ("unknown", True)
 
 
 # ------------------------------------------------------------------ executing one node here
@@ -529,9 +527,9 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             env["PALLADION_SCCACHE_NICE"] = str(min(os.nice(0), 19))
         else:
             env.pop("PALLADION_SCCACHE_NICE", None)
-        proc = subprocess.Popen(cmd, cwd=root,
-                                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        track(proc)  # a stopped run ends it (stop_in_flight) before its reaping looks for what it left
+        proc = launch(cmd, cwd=root, env=env)  # a stopped run ends it (stop_in_flight) before its reaping
+        if proc is None:
+            return "fail", "the run is stopping"
         expired = threading.Event()
 
         def expire(p=proc):
@@ -828,10 +826,10 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
     is never signalled; elsewhere a process is confirmed again before each signal."""
     ended: list[str] = []
     kept: dict[int, str] = {}
-    for _ in range(3):
+    for i in range(3):  # a second look always: a launcher ending as the first looked may have left one
         now = reap_pass(root, run_id, before, grace, kept)
         ended += now
-        if not now:
+        if i and not now:
             break
     shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
     gone = {int(x.split()[0]) for x in ended}
@@ -854,11 +852,15 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
                 kept[pid] = f"{pid} {label} (running before the run began: not the run's)"
             else:
                 found[pid] = label
+        base = str(root.resolve()).rstrip("/") + "/"
         rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
-        for f in rows:  # the run's own, by its environment or runtime directory, whatever else holds
-            if f[1].isdigit() and int(f[1]) > 1:  # never a group or init
+        for f in rows:  # the run's own, by its environment or runtime directory
+            if not (f[1].isdigit() and int(f[1]) > 1) or int(f[1]) in found or int(f[1]) in kept:
+                continue  # never a group or init; a daemon of this checkout is decided above
+            if f[2] == on.DAEMON and not exe_of(int(f[1])).startswith(base):
+                kept[int(f[1])] = f"{f[1]} {f[2]} (another checkout's executable)"
+            else:
                 found[int(f[1])] = f[2]
-                kept.pop(int(f[1]), None)
         return found
 
     first = owned()
@@ -1339,8 +1341,9 @@ class Machine:
         cmd = [*on_, "--no-sync", " ".join(shlex.quote(x) for x in cmd)]
         size = None  # the machine's measure of the node's artifacts, once it has printed it
         result = None  # the node's last word: its absence with ssh's 255 is a broken connection
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        track(proc)
+        proc = launch(cmd)
+        if proc is None:
+            return "fail", "the run is stopping"
         # Reaching the machine is bounded; the job's deadline runs from its start, so other
         # runs' slots do not count against it.
         never_arrived = threading.Event()
@@ -1714,13 +1717,15 @@ def stop_in_flight() -> None:
         killpg_quiet(pgid)
 
 
-def track(p: subprocess.Popen) -> None:
-    """A node's job here, or its ssh to another machine: stop_in_flight ends its group."""
+def launch(cmd: list[str], **kw) -> subprocess.Popen | None:
+    """A node's job here, or its ssh to another machine, in a group stop_in_flight ends; None,
+    and nothing started, once the run is stopping (checked and registered under one lock)."""
     with IN_FLIGHT_LOCK:
+        if STOPPING.is_set():
+            return None
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **kw)
         IN_FLIGHT.add(p.pid)
-        stopping = STOPPING.is_set()
-    if stopping:  # started as the run stopped
-        killpg_quiet(p.pid)
+    return p
 
 
 def untrack(p: subprocess.Popen) -> None:

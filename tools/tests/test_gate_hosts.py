@@ -698,6 +698,21 @@ def test_in_a_git_checkout_only_daemons_the_run_started_are_its_to_end(monkeypat
     assert [k.split(" (")[1] for k in kept] == ["not a synced checkout, and no record of what ran before the run)"] * 3
 
 
+def test_a_daemon_the_run_started_from_another_checkouts_build_is_left(monkeypatch, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    run_id = "20261210-000000-wt-abc-1"
+    fake_table(monkeypatch, gate_mod, {}, git=False)
+    monkeypatch.setattr(gate_mod, "procs_in_checkout", lambda root: [
+        f"proc\t201\tpalladiond\t{root}\t{run_id}\t", f"proc\t202\tbash\t{root}\t{run_id}\t"])
+    monkeypatch.setattr(gate_mod, "exe_of", lambda pid: "/elsewhere/build/release/bin/palladiond")
+    picked = {}
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: picked.setdefault(pid, None) or
+                        (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    _, kept = gate_mod.reap_here(tmp_path, run_id, None, grace=0)
+    assert sorted(picked) == [202] and kept == ["201 palladiond (another checkout's executable)"]
+
+
 def test_in_a_synced_checkout_every_daemon_of_its_build_is_the_runs_to_end(monkeypatch, tmp_path):
     sys.path.insert(0, str(REPO / "tools/lib"))
     import gate as gate_mod
