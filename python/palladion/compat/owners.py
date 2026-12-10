@@ -54,9 +54,6 @@ FAMILY_CHILD = {
     ("methods", "tex"): "V6",
     ("methods", "tables"): "V6",
     ("methods", "lines"): "V4",  # each receiver's child is its class's: Angle V4, Flash V5
-    # an object's own creation animation: `Table.create` and `BraceLabel.creation_anim` are V6's,
-    # `StreamLines.create` V7's (by its class); `ManimBanner.create` goes with its class
-    ("methods", "creation"): "V6",
     ("methods", "graphs"): "V9",
     ("methods", "group"): "V3",
     ("methods", "copy"): "V3",
