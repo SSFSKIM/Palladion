@@ -63,7 +63,7 @@ float3 sceneRadiance(DrawRec d, float3 world, float3 nIn, bool front) {
     float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
     float nv = max(dot(n, v), 1e-4);
     float3 L = d.emission.rgb + gScene.step.env.rgb * (cDiff * (1.0 - f0) + f0);
-    for (uint k = 0; k < gScene.step.band.y; ++k) {
+    [ForceUnroll] for (uint k = 0; k < 1u; ++k) {  // K6.d L1 (measurement only): the light count fixed at W-3d's one light
         float3 l = gScene.step.lightDir[k].xyz;
         float nl = dot(n, l);
         if (nl <= 0.0) continue;

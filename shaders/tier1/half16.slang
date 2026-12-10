@@ -9,6 +9,17 @@
 // Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
 [ForceInline]
 uint f2h(float f) {
+    {   // K6.d A3 (measurement only): the same rounding without branches (bit-identical over every non-NaN float)
+        uint ax = asuint(min(abs(f), 65504.0));
+        uint sgn = (asuint(f) >> 16) & 0x8000u;
+        uint ef = ax >> 23, mm = (ax & 0x7FFFFFu) | 0x800000u;
+        uint sh = uint(clamp(126 - int(ef), 1, 31));
+        uint hs = mm >> sh, rs = mm & ((1u << sh) - 1u), hw = 1u << (sh - 1u);
+        hs += uint(rs > hw) | (uint(rs == hw) & (hs & 1u));
+        uint hn = ((ef - 112u) << 10) | ((ax & 0x7FFFFFu) >> 13), rn = ax & 0x1FFFu;
+        hn += uint(rn > 0x1000u) | (uint(rn == 0x1000u) & (hn & 1u));
+        return sgn | (ef <= 112u ? hs : hn);
+    }
     uint x = asuint(min(abs(f), 65504.0)) | (asuint(f) & 0x80000000u);
     uint sign = (x >> 16) & 0x8000u;
     int e = int((x >> 23) & 0xFFu) - 112;
@@ -28,6 +39,7 @@ uint f2h(float f) {
 }
 
 float h2f(uint h) {
+    return f16tof32(h & 0xFFFFu);  // K6.d HW1 (measurement only): the hardware conversion, exact
     uint sign = (h & 0x8000u) << 16;
     uint e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
     if (e == 0u) { float v = float(m) * 5.9604644775390625e-8; return sign != 0u ? -v : v; }
