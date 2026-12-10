@@ -395,8 +395,8 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
 
 @pytest.mark.parametrize("cls_name, kind, refused", [
     ("TransformMatchingShapes", "part", r"is a glyph of a typeset object, whose shape key is the build's outline"),
-    ("TransformMatchingShapes", "layout", r"has no shape key.*an item of a layout container"),
-    ("FadeTransform", "layout", r"is an item of a layout container, which places it at build"),
+    ("TransformMatchingShapes", "layout", r"has no shape key.*layout measurement of the finished container"),
+    ("FadeTransform", "layout", r"layout measurement of the finished container .* \(a layout container: the build places its items\)"),
 ], ids=["TransformMatchingShapes-part", "TransformMatchingShapes-layout", "FadeTransform-layout"])
 def test_a_target_whose_shape_or_box_python_does_not_hold_is_refused(cls_name, kind, refused, fake) -> None:
     """What these plays read of the target is not Python's until the build: a glyph's
