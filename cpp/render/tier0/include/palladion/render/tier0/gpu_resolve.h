@@ -44,8 +44,9 @@
 //            sample position 0 (i = 0 above), 0 for none. Null when not requested, and then no pass
 //            declares it.
 //
-// Rounding. A float becomes a half by one rule, to_half below (half.slang's f2h on the GPU):
-// IEEE binary16 rounded to nearest, ties to even, with subnormals, by integer arithmetic only.
+// Rounding. A float becomes a half by one rule, to_half below: IEEE binary16 rounded to nearest,
+// ties to even, with subnormals. The GPU encodes by the device's cast (half.slang's f2h), which must
+// equal it (C1 FD10, Rounding); the comparisons below are the gate that it does.
 // The shader and the CPU mirror (resolve.h) compute b_s as 1 - prod(1 - a) with no sum of
 // products, so the GPU's b_s halves equal to_half of the mirror's floats exactly, and so do the
 // entity indices (FD15); colour is within one 8-bit code of the mirror, and in a complex 4 x 4
@@ -75,7 +76,7 @@ namespace palladion::render::tier0 {
 inline constexpr uint32_t kY5RecordBytes = 16;
 
 // IEEE binary16 of `f`, rounded to nearest, ties to even, subnormals kept: Y5's one rounding rule,
-// which the shader applies with the same integer code (half.slang's f2h).
+// which the shader's encode, the device's cast (half.slang's f2h), must equal.
 uint16_t to_half(float f);
 float from_half(uint16_t h);
 
