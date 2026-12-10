@@ -722,9 +722,10 @@ TEST(MorphCheck, OrientationAcrossTheExponentRange) {
 // pen as each curve's start and a close dropped; so the aligned source of every golden pair
 // comes back a curve per Cubic verb, and no closing curve is added where manim_points adds one.
 TEST(Morph, AlignedManimPointsIsTheResultsLayoutBack) {
-  const PathD square{{0, 3, 3, 4, 0, 3}, {0, 0, 1, 0, 2, 0, 2, 0, 2, 1, 2, 2, 5, 5, 6, 5, 7, 5, 8, 5}};
+  // A contour closed short of its start, then an open one.
+  const PathD square{{0, 3, 3, 4, 0, 3}, {0, 0, 1, 0, 2, 0, 3, 0, 3, 1, 3, 2, 0, 0.5, 5, 5, 6, 5, 7, 5, 8, 5}};
   EXPECT_EQ(aligned_manim_points(square),
-            (std::vector<double>{0, 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 1, 2, 2, 5, 5, 5, 5, 6, 5, 7, 5, 8, 5}));
+            (std::vector<double>{0, 0, 1, 0, 2, 0, 3, 0, 3, 0, 3, 1, 3, 2, 0, 0.5, 5, 5, 6, 5, 7, 5, 8, 5}));
   EXPECT_EQ(manim_points(square).size(), aligned_manim_points(square).size() + 8);  // the closing line
   const auto g = golden("v2_align.json");
   for (const auto& c : g["cases"].a) {
