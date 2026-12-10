@@ -62,6 +62,9 @@ set_tests_properties(pld_eval_sampled_package PROPERTIES
 add_test(NAME pld_eval_sampled COMMAND pld_eval_sampled_test "${_sampled}")
 set_tests_properties(pld_eval_sampled PROPERTIES FIXTURES_REQUIRED sampled_package ENVIRONMENT "PATH=")
 
+# C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
+pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
+
 # The Python side of the table: the tracer's ops, NumPy faithfulness, constant
 # evaluation and the build's binding-time diagnostics, through pld-ir.
 add_test(NAME pld_eval_python

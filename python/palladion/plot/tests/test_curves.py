@@ -1,7 +1,7 @@
 """Function graphs beyond Manim's numbers (C3 V7, M2): a traced function is the engine's
 curve and an untraceable one a sampled curve split at its discontinuities; reads are
 Manim's points and refuse where there are none; a point on a graph follows a tracker;
-regions are clipped to the clip's box as polygons; what waits for another child says so;
+constant regions are clipped to the clip's box as polygons; what waits for another child says so;
 every kind builds a package. Manim's numbers are the goldens (`test_curves_golden.py`)."""
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from palladion import expr as X
+from palladion.core import ExprPath
 from palladion.core import ParametricCurve as CoreCurve
 from palladion.core import SampledCurve, Tracker
 from palladion.geometry import DashedLine, Dot, Line
@@ -191,17 +192,16 @@ def test_what_waits_for_another_child_says_so() -> None:
     assert isinstance(ax.get_vertical_line(ax.i2gp(1.0, g), line_func=Line), Line)
     with pytest.raises(NotImplementedError, match="gradient"):
         ax.plot(np.sin, colorscale=[BLUE, "#FF0000"])
-    # A region whose bound or function varies: the engine piece it waits for, never a
-    # read of the graph's points first.
+    # A region whose bound or function varies is an expression path the engine evaluates
+    # (test_regions.py), built without a read of the graph's points.
     value = Tracker().read("value")
     varying = ax.plot(lambda x: value * x)
     for make in (lambda: ax.get_area(g, x_range=(0, value), color=BLUE),
                  lambda: ax.get_area(varying, x_range=(0, 2), color=BLUE),
                  lambda: ax.get_area(g, x_range=(0, 2), color=BLUE, bounded_graph=varying),
-                 lambda: ax.get_riemann_rectangles(varying, x_range=(0, 2)),
-                 lambda: ax.get_riemann_rectangles(g, x_range=(0, 2), bounded_graph=varying)):
-        with pytest.raises(NotImplementedError, match="ExprPath"):
-            make()
+                 lambda: ax.get_riemann_rectangles(varying, x_range=(0, 2))[0],
+                 lambda: ax.get_riemann_rectangles(g, x_range=(0, 2), bounded_graph=varying)[0]):
+        assert isinstance(make().node, ExprPath)
 
 
 def test_a_graph_label_with_a_dot_carries_it_at_the_point() -> None:
@@ -478,15 +478,14 @@ def test_a_constant_expression_is_a_constant() -> None:
         np.testing.assert_allclose(np.asarray(c.node.values).reshape(-1, 2)[-1], (1.0, 1.0))
 
 
-def test_riemann_rectangles_bounded_by_a_varying_graph_name_the_expression_path() -> None:
+def test_riemann_rectangles_over_a_graph_whose_range_varies_need_a_fixed_range() -> None:
     ax = Axes()
     end = Tracker().read("value")
     g = ax.plot(np.sin, x_range=(0, end))
     for make in (lambda: ax.get_riemann_rectangles(g, bounded_graph=ax.plot(np.cos)),
                  lambda: ax.get_riemann_rectangles(ax.plot(np.cos), bounded_graph=g)):
-        with pytest.raises(NotImplementedError, match="ExprPath"):
+        with pytest.raises(TypeError, match="fixed range"):  # the count of rectangles would move with it
             make()
-
 
 
 def test_constant_is_decided_by_binding_time_not_by_shape() -> None:
@@ -513,8 +512,7 @@ def test_whether_a_graph_varies_comes_from_what_it_reads() -> None:
     assert g._varies()
     d = ax.plot_derivative_graph(g)
     np.testing.assert_allclose(_traced(d, 0.5, 2.0), ax.c2p(0.5, 2.0)[:2], atol=1e-9)
-    with pytest.raises(NotImplementedError, match="ExprPath"):
-        ax.get_area(g, x_range=(0, 1))
+    assert isinstance(ax.get_area(g, x_range=(0, 1)).node, ExprPath)  # from the graph's reads alone
 
 
 def test_a_callbacks_own_not_implemented_falls_back_to_sampling() -> None:
