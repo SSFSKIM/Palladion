@@ -1705,4 +1705,80 @@ TEST(ViewGroupLayout, TheStageRefusesAcrossTheGroupWithoutValidation) {
   }
 }
 
+// The layout stage alone, on a build no validation stage has read (solved and resolved).
+bool layout_only(et::Package& p, ir::Diagnostics& d) {
+  const std::vector<std::uint8_t> wire = p.wire();
+  auto build = ir::PackageBuild::from_wire(wire, d);
+  if (!build || !ir::solve_stage(*build, d) || !ir::resolve_stage(*build, d)) {
+    ADD_FAILURE() << et::messages(d);
+    return false;
+  }
+  return jobs::layout_stage(*build, d);
+}
+
+// An in-flow item of a container that holds the camera's view group would be measured through the
+// camera (layout_items.cpp Items::measure), so its baked box would follow it: the stage refuses it
+// by name (validation refuses it first once V1's rule lands), whether the item is in the flow from
+// the start or a pose sets it there; each remedy as worded builds.
+TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
+  enum class Remedy { None, GroupOut, OutOfFlow };
+  const auto scene = [](et::Package& p, Remedy remedy, bool by_pose) {
+    const std::uint32_t before = p.frames(10), span = p.frames(10);
+    p.t().root = p.seq({before, span});
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
+    p.pkg->composition->nodes[row]->key = "row";
+    p.path(row, et::unit_square());
+    const std::uint32_t holder = p.group(row);
+    p.pkg->composition->nodes[holder]->key = "holder";
+    square(p, 0.5, {0, 0}, holder);
+    const std::uint32_t g = p.group(holder);
+    p.pkg->composition->nodes[g]->key = "view";
+    p.pkg->composition->view_group = g;
+    p.base(g, P::Scale, et::constant({3, 3, 1}));
+    sdk_stroke(p, g);
+    square(p, 0.5, {0, 0}, g);
+    if (remedy == Remedy::GroupOut) p.pkg->composition->nodes[g]->parent = 0;
+    if (remedy == Remedy::OutOfFlow || by_pose) {
+      auto item = std::make_unique<S::LayoutItemT>();
+      item->in_flow = false;
+      p.pkg->composition->nodes[holder]->layout_item = std::move(item);
+    }
+    if (by_pose) {
+      auto x = std::make_unique<S::LayoutPoseT>();
+      x->node = row;
+      x->interval = span;
+      x->rate = kLinear;
+      auto set = std::make_unique<S::LayoutSetT>();
+      set->node = holder;
+      S::LayoutItemT flow;
+      flow.in_flow = true;
+      set->state.Set(std::move(flow));
+      set->fields.push_back(palladion::daemon::jobs::layout_poses::field(S::LayoutItem::VT_IN_FLOW));
+      x->sets.push_back(std::move(set));
+      p.pkg->composition->layout_poses.push_back(std::move(x));
+    }
+  };
+  for (const bool by_pose : {false, true}) {
+    SCOPED_TRACE(by_pose ? "a pose sets it in the flow" : "in the flow from the start");
+    et::Package p;
+    scene(p, Remedy::None, by_pose);
+    ir::Diagnostics d;
+    EXPECT_FALSE(layout_only(p, d));
+    const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(said.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(said[0], "Group (node 3): it holds the camera's view group Group[view] (node 5)")) << said[0];
+    EXPECT_TRUE(has(said[0], "is an item of Flex[row] (node 1)")) << said[0];
+    EXPECT_TRUE(has(said[0], "take the view group out of the item, or take the item out of the flow (in_flow false, "
+                             "set by no pose)"))
+        << said[0];
+  }
+  for (const Remedy remedy : {Remedy::GroupOut, Remedy::OutOfFlow}) {
+    SCOPED_TRACE(remedy == Remedy::GroupOut ? "the view group out of the item" : "the item out of the flow");
+    et::Package p;
+    scene(p, remedy, false);
+    ir::Diagnostics d;
+    EXPECT_TRUE(layout_only(p, d)) << et::messages(d);
+  }
+}
+
 }  // namespace

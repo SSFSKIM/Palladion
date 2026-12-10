@@ -39,7 +39,8 @@ class Items {
   Items(ir::PackageBuild& build, std::function<const eval::Graph&()> graph);
 
   /// The box of item `node`, a child of a container that is not itself a container; nothing,
-  /// with LAYOUT_UNSUPPORTED added, for what is not an item.
+  /// with LAYOUT_UNSUPPORTED added, for what is not an item, and for an item that is or holds the
+  /// 2D camera's view group (Composition.view_group), whose measure would take in the camera.
   std::optional<Extent> measure(std::uint32_t node, ir::Diagnostics& d);
 
   /// The box of text item `node` set at `width` by `height` + `depth` (frame units, its first
@@ -67,6 +68,7 @@ class Items {
   const schema::ScenePackage& pkg_;
   std::function<const eval::Graph&()> graph_;
   std::vector<std::vector<std::uint32_t>> children_;
+  std::vector<char> holds_view_;  // the view group and its ancestors (Composition.view_group)
   std::vector<const schema::TypesetResult*> typeset_;
   std::optional<std::vector<eval::NodeFacts>> facts_;  // binding times, asked for once
   bool refused_ = false;  // a base value was refused during the current measure
