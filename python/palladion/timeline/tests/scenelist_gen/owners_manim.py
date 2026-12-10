@@ -1,0 +1,246 @@
+"""What Manim draws at the end of the scenes `test_owners.py` refuses, as written for Manim
+(C3 V3): the pinned Manim CE 0.20.1's dry run.
+
+    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/owners_manim.py
+
+writes `owners_manim.json` beside this file. Each scene is the unported form of a test's
+case; its entry is, per named object, whether it is on the scene at the end (in the
+family of `Scene.mobjects`), or, for a placed dot, its centre at the end. The tests apply
+each refusal's remedy as worded and compare what the remedied scene draws with this
+(they never import Manim).
+
+`cases` are more timelines of the scene-list record's vocabulary (`generate.py`'s
+generator, its transforms weighted to `ReplacementTransform`, so more of them write into
+a named group), kept where the SDK can write them: no `Transform` (refused there), no
+replacement with its flag set off, adds only before the first play. Each is played as
+`generate.py` plays one, with every named group's members after each play.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import random
+from pathlib import Path
+
+import manim as M
+
+OUT = Path(__file__).resolve().parent / "owners_manim.json"
+SEED = 20261211
+TRIES = 900
+
+M.config.dry_run = True
+M.config.pixel_width, M.config.pixel_height = 64, 36
+M.config.progress_bar = "none"
+M.config.verbosity = "ERROR"
+M.logger.setLevel("ERROR")
+
+
+class _Scene(M.Scene):
+    def construct(self):
+        pass
+
+
+def _on(scene, named: dict) -> dict:
+    family = {id(x) for m in scene.mobjects for x in m.get_family()}
+    return {k: id(v) in family for k, v in named.items()}
+
+
+def _centre(m) -> list:
+    return [round(float(x), 9) for x in m.get_center()]
+
+
+def plain(s):
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.FadeOut(g))
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def nested(s):
+    a, p, r, t = M.Dot(), M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    s.add(a, g)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.FadeOut(M.Group(a, g)))
+    return _on(s, {"a": a, "p": p, "r": r, "t": t})
+
+
+def chain(s):
+    q0, q1, q2 = M.Square(), M.Circle(), M.Dot()
+    q = M.VGroup(q0, q1, q2)
+    a3, a3b, a3c = M.Triangle(), M.Star(), M.Square()
+    s.add(q)
+    s.play(M.ReplacementTransform(q[2], a3))
+    s.play(M.ReplacementTransform(a3, a3b))
+    s.play(M.ReplacementTransform(a3b, a3c))
+    s.play(M.FadeOut(q))
+    return _on(s, {"q0": q0, "q1": q1, "q2": q2, "a3": a3, "a3b": a3b, "a3c": a3c})
+
+
+def equation(s):
+    eq, t = M.MathTex("a^2", "+", "b^2"), M.MathTex("c")
+    parts = {"eq0": eq[0], "eq1": eq[1], "eq2": eq[2], "t": t}
+    s.add(eq)
+    s.play(M.ReplacementTransform(eq[0], t))
+    s.play(M.FadeOut(eq))
+    return _on(s, parts)
+
+
+def taken_out(s):
+    p, r, t, x = M.Square(), M.Circle(), M.Triangle(), M.Star()
+    h, g = M.VGroup(t, x), M.VGroup(p, r)
+    s.add(h, g)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.FadeOut(h))
+    return _on(s, {"p": p, "r": r, "t": t, "x": x})
+
+
+def same_play(s):
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t), M.FadeOut(g))
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def succession(s):
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.Succession(M.ReplacementTransform(p, t), M.FadeOut(g)))
+    return _on(s, {"p": p, "r": r, "t": t})
+
+
+def row3(s):
+    p, r, t, u = M.Square(), M.Circle(), M.Triangle(), M.Square()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, M.VGroup(t, u)))
+    s.play(M.FadeOut(t))
+    s.play(M.FadeOut(g))
+    return _on(s, {"p": p, "r": r, "t": t, "u": u})
+
+
+def row9(s):
+    p, r, q, t = M.Square(), M.Circle(), M.Star(), M.Triangle()
+    g, h = M.VGroup(p, r), M.VGroup(p, q)
+    s.add(g, h)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.FadeOut(g))
+    return _on(s, {"p": p, "r": r, "q": q, "t": t})
+
+
+def row17(s):
+    p, r, t, u = M.Square(), M.Circle(), M.Triangle(), M.Star()
+    g = M.VGroup(p, r)
+    s.add(g)
+    s.play(M.ReplacementTransform(p, t), M.ReplacementTransform(r, u))
+    s.play(M.FadeOut(g))
+    return _on(s, {"p": p, "r": r, "t": t, "u": u})
+
+
+def _placed():
+    """The live cases' objects: `t` placed away from `p`, so following one or the other differs."""
+    p, r, t = M.Square(), M.Circle().shift(3 * M.RIGHT), M.Triangle().shift(2 * M.UP + 3 * M.LEFT)
+    return p, r, t, M.VGroup(p, r), M.Dot()
+
+
+def live_before(s):
+    p, r, t, g, d = _placed()
+    d.add_updater(lambda m: m.next_to(g, M.UP))
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(M.FadeIn(M.Dot().shift(3 * M.DOWN)))  # a play, so the updater runs after the clean-up
+    return _centre(d)
+
+
+def live_after(s):
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    d.add_updater(lambda m: m.next_to(g, M.UP))
+    s.play(M.FadeIn(M.Dot().shift(3 * M.DOWN)))
+    return _centre(d)
+
+
+def read_after(s):
+    """Row 4: a placement that reads the owner after the replacement."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(d.animate.next_to(g, M.UP))
+    return _centre(d)
+
+
+def live_in_a_later_item(s):
+    """A read of the owner in a play after the replacement (`.animate`'s target is built then)."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(d.animate.move_to(g.get_center()))
+    return _centre(d)
+
+
+def moved_after(s):
+    """Row 4b: the owner moved after the replacement."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(M.ReplacementTransform(p, t))
+    s.play(g.animate.shift(M.UP))
+    return {"t": _centre(t), "r": _centre(r), "p": _centre(p)}
+
+
+CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, live_before,
+         live_after, live_in_a_later_item, read_after, moved_after]
+
+
+def _writable(case) -> bool:
+    steps = case["steps"]
+    first = next((i for i, (s, _) in enumerate(steps) if s == "play"), len(steps))
+
+    def ok(a):
+        return a["a"] != "Transform" and a.get("replace") is not False and all(ok(x) for x in a.get("anims", ()))
+
+    return all(s == "play" for s, _ in steps[first:]) and all(ok(a) for _, arg in steps[first:] for a in arg)
+
+
+def generated() -> tuple[list, dict]:
+    spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    # The generator's transform weights are 2, 5, 2, 2, 1, 1 in this order.
+    gen.TRANSFORMS = ["ReplacementTransform", "ReplacementTransform", "TransformFromCopy", "FadeTransform",
+                      "ReplacementTransform", "TransformMatchingShapes"]
+    rng, cases, excluded = random.Random(SEED), [], {}
+    for n in range(TRIES):
+        case = gen.generate(rng, n)
+        case["name"] = f"own{n:04d}"
+        if not _writable(case):
+            excluded["unwritable"] = excluded.get("unwritable", 0) + 1
+            continue
+        try:
+            case["after"] = gen.play_case(case)
+        except gen.Excluded as e:
+            excluded[str(e)] = excluded.get(str(e), 0) + 1
+            continue
+        cases.append(case)
+    return cases, excluded
+
+
+def main() -> None:
+    out = {"manim": M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/owners_manim.py"}
+    for case in CASES:
+        s = _Scene()
+        s.setup()
+        out[case.__name__] = case(s)
+    out["seed"], out["tried"] = SEED, TRIES
+    out["cases"], out["excluded"] = generated()
+    OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
+    print(f"{len(out['cases'])} cases of {TRIES} (excluded {out['excluded']}) -> {OUT.name}")
+
+
+if __name__ == "__main__":
+    main()
