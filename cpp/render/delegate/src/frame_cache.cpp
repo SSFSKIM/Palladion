@@ -151,11 +151,13 @@ std::optional<std::vector<std::uint8_t>> FrameCache::decode(std::span<const std:
   // The body is exactly one zstd frame that states this content size (a stream that would
   // expand further is refused before any output is allocated beyond it) and carries a content
   // checksum: ZSTD_decompress verifies the checksum only when the frame has one, so a frame
-  // without it would decode unverified.
-  ZSTD_FrameHeader fh;
-  if (ZSTD_findFrameCompressedSize(body.data(), body.size()) != body.size() ||
-      ZSTD_getFrameHeader(&fh, body.data(), body.size()) != 0 || fh.frameType != ZSTD_frame || !fh.checksumFlag ||
-      fh.frameContentSize != raw)
+  // without it would decode unverified. Only zstd's stable API is used here: the frame's magic
+  // and the Content_Checksum_flag (bit 2 of the descriptor byte after it, RFC 8878 3.1.1.1.1)
+  // are read directly, because a host whose default include path carries an older zstd.h
+  // ahead of the locked one (the mini's /usr/local/include) would not see ZSTD_getFrameHeader.
+  if (body.size() < 5 || get32(body.data()) != ZSTD_MAGICNUMBER || (body[4] & 0x04u) == 0 ||
+      ZSTD_findFrameCompressedSize(body.data(), body.size()) != body.size() ||
+      ZSTD_getFrameContentSize(body.data(), body.size()) != raw)
     return std::nullopt;
   std::vector<std::uint8_t> out(raw);
   const std::size_t n = ZSTD_decompress(out.data(), out.size(), body.data(), body.size());
