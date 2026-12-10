@@ -16,11 +16,12 @@ def drawn_members(subject, *, inverted: bool = False) -> list:
     """The members of `subject` a reveal draws, one by one: its family members with
     points, in Manim's order (`family_members_with_points`), or, `inverted`, in the order
     Manim's `invert(recursive=True)` leaves the family (each member's members reversed,
-    itself before them). Every walk of drawn members of the reveals comes here, so what
-    a typeset subject must declare first is asked in one place (`declared`): an
-    equation's or a text's glyphs, which are its drawn members as Manim's glyph paths
-    are, the typeset node itself drawing nothing once they are declared."""
-    declared(subject)
+    itself before them). An equation's or a text's glyphs are its drawn members, as
+    Manim's glyph paths are, the typeset node itself drawing nothing once they are
+    declared: a reveal names its subject in `_members_needed`, and the hand-over declares
+    it before any item prepares (`Item._members_needed`), so this walk declares nothing.
+    Read outside a hand-over (`Write`'s count of its members at the author's line), the
+    caller declares first (`declared`)."""
     if not inverted:
         return subject.family_members_with_points()
     return [m for m in _inverted_family(subject) if m._has_own_points()]
@@ -62,8 +63,9 @@ def declared(subject) -> None:
     """Declares, before a walk of `subject`'s family, every member that declares its
     members on demand (the kernel's `_resolve_for_view`: an equation or a text its
     glyphs, a part or selection of one the glyphs it selects), down the family as each
-    declaration makes it. Declaring is not an edit of the picture; at the hand-over, where
-    the reveals ask, the tree has settled."""
+    declaration makes it. Declaring is not an edit of the picture. At the hand-over the
+    kernel declares what the reveals name (`_members_needed`); this is for a count read
+    before it."""
     from palladion.mobject.animate import _declares_on_demand
 
     seen, stack = set(), [subject]

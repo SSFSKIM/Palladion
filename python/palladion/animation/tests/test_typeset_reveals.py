@@ -27,7 +27,7 @@ from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _color
 from palladion.theme.colors import RED, WHITE
 from palladion.timeline import Scene, Sequential, Wait
-from palladion.timeline.animation import Change, Item
+from palladion.timeline.animation import Change
 from palladion.timeline.tests.wiremodel import Model
 from palladion.core.timing import FLICKS_PER_SECOND as FLICKS
 
@@ -195,23 +195,39 @@ def test_the_glyphs_trim_and_paint_equal_manims(case) -> None:
 
 
 # -- the walk ---------------------------------------------------------------------------------
-def test_the_walk_declares_and_the_typeset_node_is_never_a_member(fake) -> None:
-    """Fresh, an equation is one member with points (its ink box); the walk declares it
-    first, so its glyphs are the members, in the family's order, and inverted as Manim's
-    `invert(recursive=True)` leaves the family: the parts reversed, each part's glyphs
-    reversed. A part, and a group of parts of a fresh equation, declare it too."""
+def test_the_hand_over_declares_what_a_reveal_names_and_the_walk_declares_nothing(fake, monkeypatch) -> None:
+    """Fresh, an equation is one member with points (its ink box), and the walk leaves it
+    so: a reveal names its subject (`_members_needed`) and the hand-over declares it
+    before any item prepares. Declared, its glyphs are the members, in the family's
+    order, and inverted as Manim's `invert(recursive=True)` leaves the family: the parts
+    reversed, each part's glyphs reversed. A part, and a group of parts of a fresh
+    equation, declare it too."""
     from palladion import MathTex, VGroup
+    from palladion.animation import Create, Write
+
+    from ..reveal import declared
 
     eq = MathTex("xy", "+", "z")
-    assert eq.family_members_with_points() == [eq]
+    assert eq.family_members_with_points() == [eq] and drawn_members(eq) == [eq]
+    _stand_in(monkeypatch)
+    play = Create(eq)
+    assert play._members_needed() == [eq]
+    s = Scene(fps=30)
+    s.add(eq)
+    s.timeline = Sequential(play)
+    s.to_wire()
     names = [g.item.source for g in drawn_members(eq)]
+    assert eq not in drawn_members(eq) and len(names) == 4
     assert [g.item.source for g in drawn_members(eq, inverted=True)] == names[::-1]
-    assert eq not in drawn_members(eq)
     other = MathTex("xy", "+", "z")
     group = VGroup(other[0], other[2])
+    assert Write(group)._members_needed() == [group]
+    declared(group)
     walked = drawn_members(group, inverted=True)
     assert [g.index for g in walked] == [3, 1, 0]  # z, then y, x: the group's members reversed, each reversed
-    assert [g.index for g in drawn_members(MathTex("xy", "+", "z")[0])] == [0, 1]
+    part = MathTex("xy", "+", "z")[0]
+    declared(part)
+    assert [g.index for g in drawn_members(part)] == [0, 1]
 
 
 def test_writes_defaults_count_glyphs_and_letters(fake) -> None:
@@ -302,16 +318,12 @@ def test_a_lagged_create_of_an_equation_ends_each_glyph_whole(fake, monkeypatch)
 
 
 # -- when the glyphs are declared ------------------------------------------------------------
-# An equation's glyphs are declared at the hand-over by the first reveal whose `_prepare`
-# walks them, so in the first export an item prepared before it saw the equation lazy, and
-# in the second (the glyphs exist from the first) declared. What each item writes is
-# asked of the nodes once the clips are written (`_paint_nodes`), so the order costs
-# nothing, except where an earlier item counts the members at its own `_prepare`: a lag.
-# The kernel's settle of every item's needed members before any `_prepare` (the
-# `_members_needed` hook, V3), V6's parent-only paint kept apart from what undeclared
-# glyphs start from, and a count of drawn members that declares nothing (`_drawn_count`,
-# V6) close the three cases that remain (the strict expected failures below).
-WAITS_FOR_SETTLE = not hasattr(Item, "_members_needed")
+# An equation's glyphs are declared at the hand-over, before any item prepares, for every
+# item that names it (`_members_needed`: the reveals and the morphs), so every item of the
+# first export sees the equation as the second does. V6's parent-only paint kept apart
+# from what undeclared glyphs start from, and a count of drawn members that declares
+# nothing (`_drawn_count`, V6), close the cases that remain (the strict expected failures
+# below).
 WAITS_FOR_COUNT = not hasattr(GlyphTypeset, "_drawn_count")
 
 
@@ -399,10 +411,6 @@ def test_a_shift_before_write_is_inherited_by_the_glyphs(fake, monkeypatch) -> N
         assert len({_value(model, spans, g, P.Translation, k) for k in range(11)}) == 1
 
 
-@pytest.mark.xfail(WAITS_FOR_SETTLE, strict=True, raises=AssertionError,
-                   reason="the kernel's settle of every item's needed members before any _prepare (the "
-                          "`_members_needed` hook, V3): FadeIn counts its members at its own _prepare, before "
-                          "Write's declares the glyphs, in the first export only")
 def test_a_lagged_fade_in_before_write_is_the_same_in_both_exports(fake, monkeypatch) -> None:
     """Finding (a): `FadeIn(eq, lag_ratio=0.5)`, then `Write(eq)`. In the first export the
     fade staggers the lazy equation as one member, in the second each glyph."""
@@ -495,3 +503,45 @@ def test_a_count_reveal_hides_the_glyphs_a_later_item_declares_in_both_exports(c
             assert _value(model, spans, n, P.FillOpacity, 0) == (0.0,)
             assert _value(model, spans, n, P.StrokeOpacity, 0) == (0.0,)
     assert wires[0] == wires[1]
+
+
+@pytest.mark.parametrize("cls", ["ShowIncreasingSubsets", "ShowSubmobjectsOneByOne"])
+def test_a_count_reveal_then_a_morph_hides_and_shows_the_glyphs_the_morph_takes(cls, fake) -> None:
+    """`VGroup(eq, Square())` revealed by count, then `ReplacementTransform(eq, ...)`,
+    which names the equation's glyphs (`_members_needed`). In the one export an author's
+    run makes, the reveal hides the glyph nodes at the start (Manim sets the opacity of
+    the equation's glyphs) and shows them by its end, and those glyphs are the morph's
+    sources; a second export is the same bytes."""
+    import palladion
+    from palladion import MathTex, ReplacementTransform, Square, VGroup
+
+    eq = MathTex("x", "+", "y")
+    eq.node.key = "eq"
+    g = VGroup(eq, Square().shift([2.0, 0.0, 0.0]))
+    s = Scene(fps=10)
+    s.add(g)
+    s.timeline = Sequential(getattr(palladion, cls)(g, key="a"),
+                            ReplacementTransform(eq, MathTex("x", "-", "y"), key="b"))
+    wire = s.to_wire()
+    m = Model(wire)
+    spans = _spans(m, 10, {"a": (0, 10), "b": (10, 20)})
+    at = m.node("eq")
+    glyphs = [i for i, parent in enumerate(m.parents) if parent == at]
+    assert len(glyphs) == 3
+    shown = 9 if cls == "ShowIncreasingSubsets" else 4  # one by one shows the equation in the first half only
+    for n in glyphs:
+        assert _value(m, spans, n, P.FillOpacity, 0) == (0.0,)
+        assert _value(m, spans, n, P.FillOpacity, shown) == (1.0,)
+    sources = []
+    for i in range(m.comp.NodesLength()):
+        node = m.comp.Nodes(i)
+        if node.KindType() != fb.NodeKind.Path2D:
+            continue
+        path = fb.Path2D()
+        path.Init(node.Kind().Bytes, node.Kind().Pos)
+        if path.SourceType() == fb.PathSource.Morph:
+            morph = fb.Morph()
+            morph.Init(path.Source().Bytes, path.Source().Pos)
+            sources.append(morph.Source())
+    assert sorted(sources) == glyphs
+    assert s.to_wire() == wire

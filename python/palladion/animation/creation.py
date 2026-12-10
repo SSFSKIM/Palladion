@@ -32,7 +32,7 @@ from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ManimAnimation
 from ._direct import placed
-from .reveal import drawn_members, paint_nodes, refuse_typeset_items
+from .reveal import declared, drawn_members, paint_nodes, refuse_typeset_items
 
 
 class _Prepared(ManimAnimation):
@@ -79,9 +79,9 @@ class ShowPartial(_Prepared):
     `a`, which is the animation's under its rate function and lag (`alpha`), as the
     member answers for that part (`Mobject._reveal`: a path its trim).
 
-    The members are asked at the hand-over (`_prepare`), where an equation declares its
-    glyphs: a reveal of an equation is always per glyph, each with its own range under
-    the lag, as Manim's is.
+    The members are asked at the hand-over (`_prepare`), after it has declared the
+    glyphs of the subject this names (`_members_needed`): a reveal of an equation is
+    always per glyph, each with its own range under the lag, as Manim's is.
 
     Manim reveals the part of the member as it stands when the animation starts (a
     copy, `pointwise_become_partial` of it); here the part of the whole path. Where the
@@ -92,6 +92,10 @@ class ShowPartial(_Prepared):
     def _bounds(self, a) -> tuple:
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
         raise NotImplementedError
+
+    def _members_needed(self) -> list:
+        """The subject, drawn by its members: an equation's or a text's glyphs."""
+        return [self.mobjects[0]]
 
     def _set_up(self) -> list:
         members = drawn_members(self.mobjects[0])
@@ -232,6 +236,10 @@ class DrawBorderThenFill(_Prepared):
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
         self.stroke_width, self.stroke_color = stroke_width, stroke_color
 
+    def _members_needed(self) -> list:
+        """The subject, drawn by its members: an equation's or a text's glyphs."""
+        return [self.mobjects[0]]
+
     def _members(self) -> list:
         """The drawn members, in the order the lag takes them."""
         return drawn_members(self.mobjects[0])
@@ -339,6 +347,7 @@ class Write(DrawBorderThenFill):
         the first read and held."""
         held = self.__dict__.get("_defaults")
         if held is None:
+            declared(self.mobjects[0])  # read at the author's line too, before any hand-over
             length = len(drawn_members(self.mobjects[0]))
             held = self.__dict__["_defaults"] = ((1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2))
         return held
