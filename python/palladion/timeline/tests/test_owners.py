@@ -1032,12 +1032,13 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
     scene is built with `pld-ir` and its solved intervals read: every event falls in its
     window from its Parallel's start, every pair of events the model orders is in that
     order on the solved frames, and every pair it puts on one frame for certain is on
-    one frame."""
+    one frame. (An offset that overlaps two absolute clips of one node is a scene the
+    build refuses, and is passed over.)"""
     import subprocess
 
     from palladion.timeline import scenelist as SL
 
-    checked = pairs = 0
+    checked = pairs = conflicts = 0
     for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
         if not _writable(case):
             continue
@@ -1060,7 +1061,10 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
             finally:
                 O.table, O.refuse = owners_table, owners_refuse
             built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pkg)], capture_output=True, text=True)
-            assert built.returncode == 0, built.stderr
+            if built.returncode != 0:  # the offsets overlap two absolute clips of one node: the build refuses it
+                assert '"code":"PROPERTY_CONFLICT"' in built.stderr, built.stderr
+                conflicts += 1
+                continue
             dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(pkg)], capture_output=True, text=True,
                                              check=True).stdout)
             labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
@@ -1105,5 +1109,6 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
                         if wa[0] is wb[0] and wa[1] == wa[2] == wb[1] == wb[2]:
                             assert a == b, f"{path.name}: events {i} and {j} on one frame for certain, solved apart"
             checked += 1
-    print(f"\n{checked} built scenes, {pairs} ordered pairs checked against the solve")
+    print(f"\n{checked} built scenes, {pairs} ordered pairs checked against the solve; {conflicts} offset scenes "
+          "the build refuses (overlapping clips)")
     assert checked >= 200
