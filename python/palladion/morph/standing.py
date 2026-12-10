@@ -7,8 +7,9 @@ its end (`Result`). `a` as authored never changes (AD2), and `b` is never `a`'s.
 cut answers for two kinds of item that name the handle `a` itself (`stands_for`): a later
 `Transform` of it, whose source is the earlier transform's results (`results_tree`), pair
 by pair in that transform's aligned tree, so the build aligns the earlier morph's aligned
-points (V2's held endpoint); and a plain `FadeOut(a)`, which fades the results by their
-node opacity (`results`).
+points (V2's held endpoint); a plain `FadeOut(a)`, which fades the results by their node
+opacity (`results`); and an `Indicate(a)` of a result of one pair (`view`), whose paint
+shows on the result after its morph ends (V2's paint head, schema 21).
 
 **Closed by default.** Until the per-item lens (V3's table: `m -> its results` for each
 item), every route by which something after the transform reaches a member of `a`'s
@@ -131,6 +132,24 @@ class Result:
         site = getattr(t, "site", None)
         at = f" at {site[0]}:{site[1]}" if site is not None else ""
         return f"the result {self.index} of {type(t).__name__}{at} (of {t.mobject!r})"
+
+
+def view(t):
+    """A handle that draws `t`'s result where it is one pair whose target end is a
+    drawable of the target: a copy of that drawable (the result's terminal shape and
+    place, which a box read with an item in context answers, AD15) whose node is the
+    result's Morph node, so an animation recorded on it (`Indicate`) writes the result.
+    None otherwise."""
+    pairs = t._ready()
+    if len(pairs) != 1:
+        return None
+    end = pairs[0].target
+    h = end.handle
+    if end.faded or end.point or not hasattr(h, "copy") or h.submobjects:
+        return None
+    v = h.copy()
+    v.node = t._nodes[0]
+    return v
 
 
 def results(t) -> list:
@@ -331,8 +350,9 @@ def writers_of_results(t, compiler):
 def _allowed(item, t, compiler) -> bool:
     """Whether `item` is on the allow list for `t`'s results (the goldens cover it), and
     then names the source as that use only: a later `Transform` that takes the source as
-    its source, or a plain `FadeOut` that reads the results of `t` or of a later link of
-    the chain the tree orders after `t` (`stands_for`), played as it was written (no
+    its source, or a plain `FadeOut` or an `Indicate` (of one pair, `view`) that reads
+    the results of `t` or of a later link of the chain the tree orders after `t`
+    (`stands_for`), played as it was written (no
     wrapper's stand-in) and not a member of a lagged group."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
@@ -353,8 +373,9 @@ def _refuse(t, use: str, member) -> None:
     member = member if isinstance(member, str) else repr(member)
     raise NotImplementedError(
         f"{use} reaches {member}, of {a!r}, after Transform{_at(t)}: from then on {a!r} stands for that "
-        "Transform's results, and until the per-item lens (C3 AD15, V3's table) only a later Transform of it and a "
-        "plain FadeOut of it read them. Write ReplacementTransform(a, b) for the morph and name b afterwards")
+        "Transform's results, and until the per-item lens (C3 AD15, V3's table) only a later Transform of it, a "
+        "plain FadeOut of it and an Indicate of a result of one pair read them. Write ReplacementTransform(a, b) for "
+        "the morph and name b afterwards")
 
 
 def _family(t) -> dict:

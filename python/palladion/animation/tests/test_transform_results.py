@@ -104,12 +104,12 @@ def test_remover_is_refused_and_its_remedy_builds(built) -> None:
 
 def _later_items():
     """(name, the item on `x`, given the source or its target, and what to add beside it)."""
-    from palladion import RIGHT, Circle, FadeOut, Indicate, ReplacementTransform, Square, VGroup
+    from palladion import RIGHT, Circle, FadeOut, ReplacementTransform, Square, VGroup, Wiggle
     from palladion.morph import Transform
 
     c = Circle(radius=0.3).shift(2 * RIGHT)
     return [
-        ("Indicate", lambda x: Indicate(x), ()),
+        ("Wiggle", lambda x: Wiggle(x), ()),
         ("a FadeOut that moves it", lambda x: FadeOut(x, shift=RIGHT), ()),
         (".animate", lambda x: x.animate.shift(RIGHT), ()),
         ("a FadeOut of a group holding it", lambda x: FadeOut(VGroup(x, c)), (c,)),

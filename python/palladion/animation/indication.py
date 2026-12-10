@@ -159,9 +159,26 @@ class Indicate(Recorded):
         self.__dict__["_by_parts"] = by_parts
         target.set_color(self.color)
 
+    def _members_needed(self) -> list:
+        from palladion.morph import standing
+
+        standing.listed(self)
+        return super()._members_needed()
+
     def _set_up(self):
         from palladion.mobject.values import fold, is_expr
+        from palladion.morph import standing
 
+        # After `Transform(a, b)`, `Indicate(a)` indicates what `a` stands for (C3 AD15): the
+        # transform's result, where it is one pair and the indication has no lag (`standing.view`)
+        t = standing.stands_for(self, self.mobjects[0])
+        view = standing.view(t) if t is not None and not self.lag_ratio else None
+        self._standing = t if view is not None else None
+        if view is not None:
+            self.target = view.animate(lag_ratio=self._chain_lag())
+            self.target.site = self.site
+            self._record(self.target)
+            return None
         super()._set_up()
         if not self.__dict__["_by_parts"]:
             return None
@@ -184,6 +201,11 @@ class Indicate(Recorded):
         else:
             parts = A.parts(self, arrow, arrow._scaled_copy(self.scale_factor), self.scale_factor)
         return {"parts": parts, "shaft": sh}
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.__dict__.pop("_standing", None)  # asked again at the copy's own hand-over
+        return new
 
     def changes(self) -> list[Change]:
         out = super().changes()

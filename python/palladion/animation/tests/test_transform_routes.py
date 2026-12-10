@@ -2,9 +2,10 @@
 
 Until the per-item lens (V3's table) a member of the source's family, after the
 transform, stands for its results, and only uses the goldens cover read them: a later
-`Transform` that takes the source as its source, and a plain `FadeOut` of it
-(`test_transform_chain.py`). Every other route is refused by one text, naming the use and
-`ReplacementTransform(a, b)` with `b` named afterwards as the form to write, and that
+`Transform` that takes the source as its source, a plain `FadeOut` of it, and an
+`Indicate` of a result of one pair (`test_transform_chain.py`). Every other route is
+refused by one text, naming the use and `ReplacementTransform(a, b)` with `b` named
+afterwards as the form to write, and that
 remedy, applied as worded, builds.
 
 The classes swept are the vocabulary's (`palladion.vocabulary`), so a class added later is
@@ -21,14 +22,14 @@ import palladion.vocabulary as V
 from palladion.timeline import Scene, Sequential
 from palladion.timeline.animation import Item
 
-ALLOWED = {"FadeOut", "Transform"}
+ALLOWED = {"FadeOut", "Indicate", "Transform"}
 # Classes that copy their subject when they are constructed and never name it again: what
 # they draw is the subject as authored, the coverage row's named difference for each (a
 # change the timeline makes before them is not in the copies), so they reach no result.
 COPIES = {"Broadcast", "ShowPassingFlashWithThinningStrokeWidth"}
 REFUSED = (r"after Transform at .*: from then on .* stands for that Transform's results, and until the per-item lens "
-           r"\(C3 AD15, V3's table\) only a later Transform of it and a plain FadeOut of it read them\. Write "
-           r"ReplacementTransform\(a, b\) for the morph and name b afterwards")
+           r"\(C3 AD15, V3's table\) only a later Transform of it, a plain FadeOut of it and an Indicate of a result "
+           r"of one pair read them\. Write ReplacementTransform\(a, b\) for the morph and name b afterwards")
 
 
 def _scene(*items, adds=()) -> Scene:
@@ -63,17 +64,17 @@ def _sub():
 
 
 # The item each class builds on `x` as its subject, where the class does not take it alone.
-# None: the class names no mobject (nothing to sweep). A group or wrapper holds an
-# Indicate of `x`, or a FadeOut, which a plain FadeOut is not inside it.
+# None: the class names no mobject (nothing to sweep). A group or wrapper holds an item on
+# `x` that is not allowed (`ScaleInPlace`), or a FadeOut where it is no longer plain inside it.
 SUBJECT = {
     "Wait": None,
     "Hold": None,
-    "Sequential": lambda x: Sequential(V.Indicate(x)),
-    "Parallel": lambda x: V.Parallel(V.Indicate(x)),
+    "Sequential": lambda x: Sequential(V.ScaleInPlace(x, 2.0)),
+    "Parallel": lambda x: V.Parallel(V.ScaleInPlace(x, 2.0)),
     "AnimationGroup": lambda x: V.AnimationGroup(V.FadeOut(x)),
     "LaggedStart": lambda x: V.LaggedStart(V.FadeOut(x), V.Indicate(_sub())),
-    "LaggedStartMap": lambda x: V.LaggedStartMap(V.Indicate, V.VGroup(x)),
-    "Succession": lambda x: V.Succession(V.Indicate(x)),
+    "LaggedStartMap": lambda x: V.LaggedStartMap(V.Indicate, V.VGroup(x)),  # a lagged group's member
+    "Succession": lambda x: V.Succession(V.ScaleInPlace(x, 2.0)),
     "ChangeSpeed": lambda x: V.ChangeSpeed(V.FadeOut(x), {0.0: 1.0, 1.0: 2.0}),
     "SpringTo": lambda x: V.SpringTo(x, (1.0, 0.0, 0.0), stiffness=100.0, damping=10.0),
     "GrowFromPoint": lambda x: V.GrowFromPoint(x, (1.0, 0.0, 0.0)),
@@ -202,3 +203,17 @@ def test_each_class_naming_the_source_in_another_place_is_refused_by_the_one_tex
 def test_each_live_read_of_the_source_is_refused_by_the_one_text(name) -> None:
     got, remedy = _outcome(LIVE[name])
     _check(name, got, remedy, False)
+
+
+def test_an_indicate_of_a_result_of_several_pairs_or_with_a_lag_is_refused_and_its_remedy_builds() -> None:
+    """Indicate reads the result through a handle on its one Morph node (`standing.view`):
+    a result of several pairs, and a lagged indication of it, stay refused by the one text."""
+    from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
+    from palladion.morph import Transform
+
+    for target, kw in ((lambda: VGroup(Triangle(), Circle()), {}), (Triangle, {"lag_ratio": 0.5})):
+        a = Square()
+        with pytest.raises(NotImplementedError, match=REFUSED):
+            _scene(Transform(a, target()), V.Indicate(a, **kw), adds=[a]).to_wire()
+        a, b = Square(), target()
+        _scene(ReplacementTransform(a, b), V.Indicate(b, **kw), adds=[a]).to_wire()

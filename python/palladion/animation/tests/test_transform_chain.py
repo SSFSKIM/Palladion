@@ -158,24 +158,11 @@ def test_a_fade_out_of_the_source_after_a_transform_fades_its_results_as_manims_
     compare(case, pld_ir, tmp_path)
 
 
-def paint_after_a_morph() -> bool:
-    """Whether paint written on a morph's node after the morph ends shows (V2's paint cure:
-    schema version 21, `MORPH_PAINT_DURING`): read from the schema and diagnostics this
-    checkout builds."""
-    from palladion.ir import SCHEMA_VERSION
-
-    cpp = golden.PARITY.parents[1] / "cpp" / "ir"
-    texts = [f.read_text() for f in [*(cpp / "diagnostics").glob("*.toml"), *(cpp / "schema").glob("*.fbs")]]
-    return SCHEMA_VERSION >= 21 and any("MORPH_PAINT_DURING" in t for t in texts)
-
-
-@pytest.mark.xfail(not paint_after_a_morph(), strict=True,
-                   reason="V2's paint cure (schema 21, MORPH_PAINT_DURING) is not in this tree: Indicate's paint "
-                          "on a result would be dropped, so the SDK refuses an Indicate of the source")
 @pytest.mark.parametrize("case", INDICATED, ids=[c["name"] for c in INDICATED])
 def test_an_indicate_of_the_source_after_a_transform_shows_on_its_results(case, pld_ir, tmp_path) -> None:
     """AD15's gate, its second half: an `Indicate` of the source after the first play shows
-    its colour on the results, as Manim's on its transformed source."""
+    its colour on the results, as Manim's on its transformed source (V2's paint on a morph
+    after its end, schema 21)."""
     compare(case, pld_ir, tmp_path)
 
 
