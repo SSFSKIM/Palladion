@@ -37,7 +37,7 @@ def square(side=1.0, at=(0.0, 0.0), key=None) -> M.VMobject:
 class Pan(Animation):
     """The camera's content moved by `shift` and scaled about the origin by `zoom` over
     the animation (a stand-in for `V5`'s camera animations): the group's translation and
-    scale, linear in its progress."""
+    scale, linear in its progress, its scale one magnification for x and y."""
 
     def __init__(self, scene, carrier, shift=(1.0, 0.5, 0.0), zoom=2.0, **kw):
         super().__init__(carrier, rate_func=linear, **kw)
@@ -46,7 +46,7 @@ class Pan(Animation):
     def changes(self):
         s, z = self.shift, self.zoom
         return [Change(self.g, "translation", lambda p, cur: tuple(c + p * d for c, d in zip(cur, s, strict=True))),
-                Change(self.g, "scale", lambda p, cur: tuple(c * (1 + p * (z - 1)) for c in cur))]
+                Change(self.g, "scale", lambda p, cur: (k := cur[0] * (1 + p * (z - 1)), k, 1.0))]
 
 
 @pytest.fixture
@@ -180,7 +180,7 @@ def test_strokes_take_the_cameras_zoom_and_an_uneven_frame_is_refused(marked) ->
         assert not m.clips(view, PropertyId.StrokeScale)
     s, _ = follower_scene(camera="moved")
     V.view_group(s).scale = (2.0, 1.0, 1.0)
-    with pytest.raises(NotImplementedError, match="unevenly") as e:
+    with pytest.raises(NotImplementedError, match="x and y differ") as e:
         s.to_wire()
     assert "zoom the frame evenly" in str(e.value)
     V.view_group(s).scale = (2.0, 2.0, 1.0)  # the remedy as worded
@@ -189,13 +189,41 @@ def test_strokes_take_the_cameras_zoom_and_an_uneven_frame_is_refused(marked) ->
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), Pan(s, h["a"], zoom=2.0, run_time=1.0), TL.Wait(1 / FPS))
     s.to_wire()
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), Stretch(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
-    with pytest.raises(NotImplementedError, match="unevenly"):
+    with pytest.raises(NotImplementedError, match="x and y differ"):
+        s.to_wire()  # equal at every instant here, but two expressions: the form is one object for both
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Pan(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
+    s.to_wire()  # the remedy as worded
+
+
+@pytest.mark.parametrize("scale,why", [((0.0, 0.0, 1.0), "not positive"), ((-2.0, -2.0, 1.0), "not positive"),
+                                       ((2.0, 2.0, 2.0), "z is not 1")])
+def test_a_frame_of_no_height_or_mirrored_is_refused(marked, scale, why) -> None:
+    s, h = follower_scene(camera="moved")
+    V.view_group(s).scale = scale
+    with pytest.raises(NotImplementedError, match=why) as e:
         s.to_wire()
+    assert "by a positive factor" in str(e.value)
+    V.set_frame(s, center=(0.0, 0.0), height=4.0)  # the remedy as worded
+    s.to_wire()
+    with pytest.raises(ValueError, match="positive height"):
+        V.set_frame(s, height=0.0)
+    with pytest.raises(ValueError, match="positive height"):
+        V.frame_changes(s, height=-1.0)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Flip(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
+    with pytest.raises(NotImplementedError, match="not positive"):
+        s.to_wire()
+
+
+class Flip(Pan):
+    """A zoom through 0 to a mirror: the magnification 1 - 2p."""
+
+    def changes(self):
+        return [Change(self.g, "scale", lambda p, cur: (k := 1 - 2 * p, k, 1.0))]
 
 
 class Stretch(Pan):
     def changes(self):
-        return [Change(self.g, "scale", lambda p, cur: (cur[0] * (1 + p), cur[1], cur[2]))]
+        return [Change(self.g, "scale", lambda p, cur: (cur[0] * (1 + p), cur[1] * (1 + p), 1.0))]
 
 
 # -- against the engine ---------------------------------------------------------------------
@@ -298,3 +326,72 @@ def test_halfway_through_a_zoom_a_point_is_where_manim_shows_it(pld_ir, marked, 
     np.testing.assert_allclose(shown[:2], manim, atol=1e-12)
     end = _world(frames[-1], ids[V.VIEW_TYPE])
     np.testing.assert_allclose(end[0, 0], 2.0, atol=1e-12)
+
+
+# -- the engine's rule: every World or box read of camera content is framed at the group -----
+def spatial_reads(m: Model) -> list[tuple[int, int, int]]:
+    """(node, channel, frame) of every World or box read in the wire."""
+    return [(r.Node(), r.Channel(), r.Frame()) for r in m.reads if r.Channel() != 0]
+
+
+def test_a_read_framed_at_the_root_and_a_read_of_the_group_are_framed_at_the_group(marked) -> None:
+    s, h = follower_scene(camera="moved")
+    root, g = s.root, V.view_group(s)
+    h["b"].node.z_index = 0.0 * h["a"].node.read_world(12, frame=root) + 0.0 * g.read_world(12)
+    m = Model(s.to_wire())
+    view = m.types.index(V.VIEW_TYPE)
+    got = spatial_reads(m)
+    assert (view, 1, view) in got and all(f == view for _, _, f in got), got
+
+
+def test_every_read_of_a_scene_of_placements_braces_axes_and_trackers_is_framed_at_the_group(pld_ir, marked) -> None:
+    """Reads that other parts of the SDK write (a brace's, an axis label's, `always`, a
+    tracker set from a box) all answer in the group, and the package builds."""
+    from palladion import ValueTracker
+    from palladion.geometry import Brace, Rectangle
+    from palladion.plot import Axes
+
+    s = TL.Scene(fps=FPS)
+    a = square(at=(1.0, 0.5), key="a")
+    ax = Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
+    rect = Rectangle(width=2.0, height=1.0)
+    brace = Brace(rect, C.UP)
+    b = square(0.5, key="b")
+    b.always.next_to(a, C.UP)
+    t = ValueTracker(0.0)
+    t.set_value(a.live.get_center()[0])
+    s.add(ax, rect, brace, a, b)
+    c = square(0.25, key="c")
+    s.add(c)
+    c.always.move_to(rect)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), TL.Parallel(a.animate(run_time=1.0).shift(C.RIGHT),
+                                                             rect.animate(run_time=1.0).shift(C.DOWN),
+                                                             Pan(s, a, run_time=1.0)), TL.Wait(1 / FPS))
+    t.node.key = "t"
+    c.node.opacity = 1.0 + 0.0 * t.get_value() + 0.0 * t.node.read_world(12)  # the tracker on the scene, read
+    m = Model(s.to_wire())
+    view = m.types.index(V.VIEW_TYPE)
+    got = spatial_reads(m)
+    assert {m.keys[n] for n, _, _ in got} >= {"a", "t"} and all(f == view for _, _, f in got), got
+    assert m.parents[m.node("t")] == view  # the tracker, put on the scene by the compile, is under the group
+    _evaluate(pld_ir, s, "rich")
+
+
+def test_a_camera_that_follows_a_dot_reads_it_in_the_group(pld_ir, marked) -> None:
+    """A camera kept centred on a moving dot: the group's translation an expression of the
+    dot's centre, read in the group, so it never reads its own result; on screen the dot
+    stays at the centre of the frame."""
+    s = TL.Scene(fps=FPS)
+    dot = square(0.2, at=(1.0, 0.5), key="dot")
+    s.add(dot, square(key="other"))
+    V.set_frame(s, center=dot.live.get_center()[:2], height=4.0)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), dot.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT),
+                               TL.Wait(1 / FPS))
+    m = Model(s.to_wire())
+    view = m.types.index(V.VIEW_TYPE)
+    got = spatial_reads(m)
+    assert got and all(n == m.node("dot") and f == view for n, _, f in got), got
+    ids, frames = _evaluate(pld_ir, s, "follow")
+    for f in frames:
+        centre = _world(f, ids["dot"]) @ np.array([1.1, 0.6, 0.0, 1.0])  # the square's centre, on screen
+        np.testing.assert_allclose(centre[:2], (0.0, 0.0), atol=1e-12)

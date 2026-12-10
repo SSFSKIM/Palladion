@@ -19,10 +19,13 @@ emitted before the group existed.
   (`V7`'s, under the group).
 - **Which frame a read answers in.** No read site chooses. Every World or box read the SDK
   writes without a frame means the scene's coordinates, so where the group is put in,
-  each such read of a node under it answers in the group's coordinates (`Read.frame`), and
-  a moving camera changes no read of camera content. A read of a node outside the scene's
-  tree (a tracker's own), of the group or of the root, or one already given a frame, is
-  left as written.
+  each such read of the group or of a node under it (trackers included: the compile puts
+  them on the scene), unframed or framed at the root, answers in the group's coordinates
+  (`Read.frame`), wherever the value that holds it is written (the root's and the group's
+  own values included): the engine refuses any other World or box read of camera content.
+  A moving camera changes no read of camera content, and a camera that follows a read of
+  its content (its translation an expression of it) never reads its own result. A read of
+  the group itself answers the identity: the frame's own place is its properties.
 - **What the group may hold.** Only screen 2D content: a scene whose camera moves and that
   holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light` is
   refused before the wire, naming the node (`Composition.view_group`'s validation refuses
@@ -100,6 +103,9 @@ def emit(scene) -> None:
     if g.parent is not None or g.children:
         raise ValueError("the view group is placed by the compile alone: nothing else attaches it or puts nodes "
                          "under it")
+    if root.stated_properties() or root.clips():
+        raise ValueError("internal: the scene's root states nothing (it is the identity, with stroke scale 1), and "
+                         "the view group hangs directly from it")
     _screen_only(root, moved)
     _stroke_scale(g)
     if not _MARKED:
@@ -113,7 +119,7 @@ def emit(scene) -> None:
     g.children[:] = content
     g.parent = root
     root.children[:] = [g]
-    _choose_frames(g)
+    _choose_frames(root, g)
 
 
 def _screen_only(root: Node, moved: list[str]) -> None:
@@ -147,8 +153,9 @@ def _stroke_scale(g: Node) -> None:
     uneven = _uneven(g)
     if uneven:
         raise NotImplementedError(
-            f"the 2D camera's frame is stretched unevenly in x and y ({uneven}): a stroke has one width, which "
-            "cannot follow two zooms; zoom the frame evenly, by one factor for its width and its height")
+            f"the 2D camera's frame is not one positive zoom ({uneven}): a stroke has one width, which cannot "
+            "follow two zooms, and a frame's width and height are extents, never 0 or negative; zoom the frame "
+            "evenly and by a positive factor, one for its width and its height")
     if g.stored("stroke_scale") is not None or g.clips("stroke_scale"):
         raise ValueError("internal: the view group's stroke_scale is the compile's (the group's scale, read); "
                          "write the camera's zoom on its scale only")
@@ -167,16 +174,19 @@ def frame_height(scene) -> float:
 
 
 def set_frame(scene, center=None, height: float | None = None) -> None:
-    """Places the camera's frame (Manim's `camera.frame`): its centre `center` (x, y) and
-    height `height` in the scene's coordinates, either kept where not given. The group's
-    scale is the magnification `k = H / height` (H the scene's frame height), one value
-    for x and y, and its translation `-k · center`."""
+    """Places the camera's frame (Manim's `camera.frame`): its centre `center` (x, y;
+    numbers or expressions, so a camera can follow a read of its content) and height
+    `height` (a positive number) in the scene's coordinates, either kept where not given.
+    The group's scale is the magnification `k = H / height` (H the scene's frame height),
+    one value for x and y, and its translation `-k · center`."""
+    from palladion.mobject.values import fold
+
     g = view_group(scene)
-    c0, h0 = frame_of(scene)
-    c = c0 if center is None else (float(center[0]), float(center[1]))
+    c0, h0 = frame_of(scene) if center is None or height is None else (None, None)
+    c = c0 if center is None else (fold(center[0]), fold(center[1]))
     h = h0 if height is None else float(height)
     if not h > 0:
-        raise ValueError(f"the camera's frame has a positive height, not {h}")
+        raise ValueError(f"the camera's frame has a positive height, not {h}: zoom by a positive factor")
     k = frame_height(scene) / h
     g.scale = (k, k, 1.0)
     g.translation = (-k * c[0], -k * c[1], 0.0)
@@ -207,7 +217,7 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
     h1 = None if height is None else float(height)
     c1 = None if center is None else (float(center[0]), float(center[1]))
     if h1 is not None and not h1 > 0:
-        raise ValueError(f"the camera's frame has a positive height, not {h1}")
+        raise ValueError(f"the camera's frame has a positive height, not {h1}: zoom by a positive factor")
 
     def k_at(p, k0):
         if h1 is None:
@@ -217,7 +227,7 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
 
     def scale(p, cur):
         k = k_at(p, cur[0])
-        return (k, k, cur[2])
+        return (k, k, 1.0)  # one object for x and y
 
     def translation(p, cur):
         k0 = g.read("scale", 0, captured=True)
@@ -225,7 +235,7 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
         if c1 is not None:
             c = [c[i] + r(p) * (c1[i] - c[i]) for i in range(2)]
         k = k_at(p, k0)
-        return (-k * c[0], -k * c[1], cur[2])
+        return (-k * c[0], -k * c[1], 0.0)
 
     out = []
     if h1 is not None:
@@ -236,30 +246,50 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
 
 
 def _uneven(g: Node) -> str | None:
-    """Where the group's scale is, or may be, other in x than in y: its base, and each
-    clip of it (a progress clip tried at a few points from an even current value)."""
+    """Where the group's scale is not one magnification, by structure: x and y one object
+    (one number, or one interned expression) and z the constant 1, in its base and in
+    every clip that writes it; where x is not positive (a frame of height 0, or a mirror),
+    at its base, a tween's ends and a progress clip tried at a few points."""
     from palladion.mobject.values import fold
 
-    def differ(v) -> bool:
-        if v is None or not isinstance(v, tuple):
-            return False  # FROM_CURRENT: the value before, checked there
-        x, y = fold(v[0]), fold(v[1])
+    def form(v) -> str | None:
+        if not isinstance(v, tuple):
+            return None  # FROM_CURRENT: the value before, checked there
+        x, y, z = (fold(c) for c in v)
         if isinstance(x, X.Expr) or isinstance(y, X.Expr):
-            return x is not y
-        return x != y
+            if x is not y:
+                return "x and y differ"
+        elif x != y:
+            return "x and y differ"
+        if isinstance(z, X.Expr) or z != 1.0:
+            return "z is not 1"
+        if not isinstance(x, X.Expr) and not x > 0:
+            return "its scale is not positive"
+        return None
 
-    if differ(tuple(g.base("scale"))):
-        return f"its scale is {tuple(g.base('scale'))}"
+    def where(c) -> str:
+        return f"a change of its scale at {c.site[0]}:{c.site[1]}"
+
+    why = form(tuple(g.base("scale")))
+    if why:
+        return f"{why}: its scale is {tuple(g.base('scale'))}"
     for c in g.clips("scale"):
         if c.kind == "tween":
-            if differ(c.start) or differ(c.end):
-                return f"a tween of its scale at {c.site[0]}:{c.site[1]}"
+            for end in (c.start, c.end):
+                why = form(end)
+                if why:
+                    return f"{why}: {where(c)}"
             continue
-        for p in (0.0, 0.5, 1.0):
-            params = {0: p, 1: 1.5, 2: 1.5, 3: 1.0, 4: 0.5}
-            out = X.substitute(c.expr, params)
-            if differ(out):
-                return f"a change of its scale at {c.site[0]}:{c.site[1]}"
+        if c.kind not in ("progress", "expr") or len(c.expr) != 3:
+            return f"its scale is written by a {c.kind} clip: {where(c)}"
+        why = form(tuple(c.expr))
+        if why == "its scale is not positive" or why is None:
+            for p in (0.0, 0.5, 1.0):  # the current value one even, positive magnification
+                why = form(X.substitute(c.expr, {0: p, 1: 1.5, 2: 1.5, 3: 1.0, 4: 0.5}))
+                if why:
+                    break
+        if why:
+            return f"{why}: {where(c)}"
     return None
 
 
@@ -311,14 +341,16 @@ def _mapped(v, new: dict):
     return v
 
 
-def _choose_frames(g: Node) -> None:
-    """Every World or box read without a frame, of a node under `g`, in any value the
-    scene's nodes hold (their properties, geometry, layout members and clips), answers in
-    `g`'s coordinates."""
-    content = {id(n) for n in _subtree(g)} - {id(g)}
+def _choose_frames(root: Node, g: Node) -> None:
+    """Every World or box read of `g` or a node under it, unframed or framed at the root
+    (its one ancestor), in any value the scene's nodes hold (their properties, geometry,
+    layout members and clips; the root's and `g`'s own included), answers in `g`'s
+    coordinates. A read framed at `g` or below it is left as written."""
+    content = {id(n) for n in _subtree(g)}
 
     def leaf(e):
-        if e.op == ExprOp.Read and e.owner.channel in _SPATIAL and e.owner.frame is None and id(e.owner.node) in content:
+        if e.op == ExprOp.Read and e.owner.channel in _SPATIAL and id(e.owner.node) in content \
+                and (e.owner.frame is None or e.owner.frame is root):
             return X.read(replace(e.owner, frame=g))
         return None
 
@@ -331,9 +363,7 @@ def _choose_frames(g: Node) -> None:
                 new[id(e)] = r
         return _mapped(v, new)
 
-    for n in _subtree(g):
-        if n is g:
-            continue
+    for n in _subtree(root):
         props = n.stated_properties()
         framed = {name: chosen(v) for name, v in props.items()}
         if any(framed[k] is not props[k] for k in props):
