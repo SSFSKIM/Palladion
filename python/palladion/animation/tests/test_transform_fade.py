@@ -219,11 +219,6 @@ def _on_screen_target(cls_name: str, on_screen: bool):
     return scene
 
 
-@pytest.mark.xfail(not hasattr(__import__("palladion.timeline.animation", fromlist=["Animation"]).Animation,
-                               "places_at_end"), strict=True, raises=AssertionError,
-                   reason="V3's `Animation.places_at_end` (timeline/presence.py places it at the end), not on this "
-                          "base: patch v3-places-at-end.patch; until then a target already on screen keeps its "
-                          "place at the clean-up")
 @pytest.mark.parametrize("cls_name", ["FadeTransform", "TransformMatchingShapes"])
 def test_a_target_already_on_screen_comes_to_the_top_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
     """Manim's clean-up `scene.add(target)` re-adds a target already on screen at the top,

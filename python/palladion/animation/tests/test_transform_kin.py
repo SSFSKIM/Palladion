@@ -186,11 +186,6 @@ def test_the_source_of_a_transform_from_copy_keeps_following_and_a_replacements_
     assert a.node in play._suspends_nodes()
 
 
-@pytest.mark.xfail(not hasattr(__import__("palladion.timeline.animation", fromlist=["Animation"]).Animation,
-                               "_grouped_mobjects"), strict=True, raises=AssertionError,
-                   reason="V3's `Animation._grouped_mobjects` (the handles `AnimationGroup` gathers and suspends, "
-                          "timeline/composition.py `_unsequenced`), not on this base: patch "
-                          "v3-grouped-mobjects.patch; until then a group freezes a TransformFromCopy's source")
 def test_a_group_suspends_a_transform_from_copys_target_not_its_source() -> None:
     """Manim's group gathers each member's `mobject`, a `TransformFromCopy`'s target."""
     from palladion import AnimationGroup, Circle, Square, TransformFromCopy
