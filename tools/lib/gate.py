@@ -403,6 +403,8 @@ def head_and_dirty(root: Path) -> tuple[str, bool]:
     holds no git: there `.pld-sync-commit` says what the last sync carried, a commit's files
     (that commit, clean) or a worktree's ("worktree": unknown, and dirty)."""
     try:
+        if not (root / ".git").exists():  # the checkout's own git, never a repository above it (a home kept in git)
+            raise FileNotFoundError(root / ".git")
         head = git("rev-parse", "HEAD", cwd=root)
         dirty = bool(git("status", "--porcelain", cwd=root))
     except (subprocess.CalledProcessError, FileNotFoundError):
@@ -529,6 +531,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             env.pop("PALLADION_SCCACHE_NICE", None)
         proc = subprocess.Popen(cmd, cwd=root,
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        track(proc)  # a stopped run ends it (stop_in_flight) before its reaping looks for what it left
         expired = threading.Event()
 
         def expire(p=proc):
@@ -548,6 +551,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
             raise
         finally:
             killer.cancel()
+            untrack(proc)
         if expired.is_set():
             return "fail", f"timed out after {e.timeout:g} min ({e.source})"
         if rc != 0:
@@ -770,7 +774,7 @@ def daemons_from(root: Path) -> dict[int, str]:
         if not exe.startswith(base):
             continue
         name = exe.rsplit("/", 1)[-1]
-        if name != on.DAEMON and os.path.isdir("/proc/self"):  # an NFS rename (.nfsXXXX): its command line says
+        if name.startswith(".nfs") and os.path.isdir("/proc/self"):  # rebuilt under NFS: its command line says
             with contextlib.suppress(OSError):
                 name = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
                 name = name.rsplit("/", 1)[-1]
@@ -794,8 +798,7 @@ def started_at(pid: int) -> str:
 def synced_checkout(root: Path) -> bool:
     """A checkout tools/on made (no git; `.pld-sync-commit` says what it carries): only gate
     runs work there, one at a time (the live lock), so every daemon of its build is a run's."""
-    return (root / ".pld-sync-commit").is_file() and \
-        subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, capture_output=True).returncode != 0
+    return (root / ".pld-sync-commit").is_file() and not (root / ".git").exists()  # never a repository above it
 
 
 def daemons_before(root: Path) -> dict[int, str]:
@@ -808,7 +811,9 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
     """End the processes in this checkout that are the run's own, and the palladiond processes
     its build runs (daemons_from) that are the run's to end (SIGTERM, then SIGKILL after
     `grace` seconds), and remove the run's runtime directory. Returns (ended, kept): `<pid>
-    <name>` per process ended, and per daemon left running with why.
+    <name>` per process seen to end, and per daemon left running, with why. It scans again
+    after a pass that ended something: a node ended in it (a stopped run's) may have left a
+    daemon its job had just started.
 
     Which daemons: in a synced checkout (synced_checkout), every one, an earlier run's leak
     included. In a git checkout, where a person or a session may run a daemon that other
@@ -821,8 +826,22 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
     Nothing else is touched: on Linux each process is held by a pidfd taken before a second
     scan confirms it is still one of them, and signalled through it, so a pid reused meanwhile
     is never signalled; elsewhere a process is confirmed again before each signal."""
-    synced = synced_checkout(root)
+    ended: list[str] = []
     kept: dict[int, str] = {}
+    for _ in range(3):
+        now = reap_pass(root, run_id, before, grace, kept)
+        ended += now
+        if not now:
+            break
+    shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
+    gone = {int(x.split()[0]) for x in ended}
+    return ended, [kept[pid] for pid in sorted(kept) if pid not in gone]
+
+
+def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: float,
+              kept: dict[int, str]) -> list[str]:
+    """One scan and its signals (reap_here); what it leaves running goes in `kept`."""
+    synced = synced_checkout(root)
 
     def owned() -> dict[int, str]:
         found = {}
@@ -857,6 +876,7 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
             if held[pid] is not None:
                 os.close(held[pid])
             del held[pid]
+    sent: set[int] = set()
 
     def send(sig: int) -> None:
         confirmed = owned() if any(h is None for h in held.values()) else {}
@@ -864,8 +884,10 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
             with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
                 if h is not None:
                     signal.pidfd_send_signal(h, sig)
+                    sent.add(pid)
                 elif pid in confirmed:
                     os.kill(pid, sig)
+                    sent.add(pid)
 
     def running(pid: int) -> bool:
         h = held[pid]
@@ -882,12 +904,17 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
             time.sleep(0.2)
         if any(running(pid) for pid in held):
             send(signal.SIGKILL)
+            end = time.time() + 2
+            while time.time() < end and any(running(pid) for pid in held):
+                time.sleep(0.1)
+        survivors = {pid for pid in held if pid in sent and running(pid)}
     finally:
         for h in held.values():
             if h is not None:
                 os.close(h)
-    shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
-    return [f"{pid} {first[pid]}" for pid in held], [kept[pid] for pid in sorted(kept) if pid not in held]
+    for pid in survivors:
+        kept[pid] = f"{pid} {first[pid]} (signalled, and still running)"
+    return [f"{pid} {first[pid]}" for pid in held if pid in sent and pid not in survivors]
 
 
 def alive(pid: int) -> bool:
@@ -1145,8 +1172,8 @@ class Machine:
                 if r.returncode:
                     print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})",
                           flush=True)
-                    if STOPPING.is_set() and not stopping:
-                        return  # refused as the run stops: the stop's own reaping goes there
+                    if not stopping:
+                        return  # not done: a stopped run's own reaping tries again
             self.reaped = True
             self.ended += ended
             self.kept += kept
@@ -1313,6 +1340,7 @@ class Machine:
         size = None  # the machine's measure of the node's artifacts, once it has printed it
         result = None  # the node's last word: its absence with ssh's 255 is a broken connection
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        track(proc)
         # Reaching the machine is bounded; the job's deadline runs from its start, so other
         # runs' slots do not count against it.
         never_arrived = threading.Event()
@@ -1355,6 +1383,7 @@ class Machine:
         finally:
             startup.cancel()
             killer.cancel()
+            untrack(proc)
         if never_arrived.is_set():
             raise Lost(f"{self.name} did not start the node within {STARTUP_TIMEOUT} s")
         if rc == on.SSH_LOST and result is None:
@@ -1670,7 +1699,7 @@ class MachineHold:
             self.tell(f"not removed on {self.ssh} ({err}); it lapses within {gate_announce.WINDOW.seconds // 60} min")
 
 
-IN_FLIGHT: set[int] = set()  # process groups of this run's transfers and remote nodes
+IN_FLIGHT: set[int] = set()  # process groups of this run's transfers, remote nodes and jobs here
 IN_FLIGHT_LOCK = threading.Lock()
 STOPPING = threading.Event()  # set by stop_in_flight: nothing bounded starts after it
 
@@ -1683,6 +1712,20 @@ def stop_in_flight() -> None:
         pgids = list(IN_FLIGHT)
     for pgid in pgids:  # each group alone: one that cannot be signalled leaves the rest to kill
         killpg_quiet(pgid)
+
+
+def track(p: subprocess.Popen) -> None:
+    """A node's job here, or its ssh to another machine: stop_in_flight ends its group."""
+    with IN_FLIGHT_LOCK:
+        IN_FLIGHT.add(p.pid)
+        stopping = STOPPING.is_set()
+    if stopping:  # started as the run stopped
+        killpg_quiet(p.pid)
+
+
+def untrack(p: subprocess.Popen) -> None:
+    with IN_FLIGHT_LOCK:
+        IN_FLIGHT.discard(p.pid)
 
 
 def killpg_quiet(pgid: int) -> None:
@@ -1814,7 +1857,7 @@ def cmd_run(a) -> int:
         if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter or resume goes with it")
-        if dirty or subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True).returncode:
+        if dirty or not (ROOT / ".git").exists():
             raise GateError("--post needs a clean worktree (a git checkout, with no changes and no untracked files): "
                             "a status says what one exact commit did")
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
@@ -2143,10 +2186,10 @@ def cmd_run(a) -> int:
             t.join()
         finished = True
     finally:
-        if live is not None:
-            stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
-        if not finished:  # stopped (a signal, an error here): its workers' own reaping may never come
-            STOPPING.set()
+        if live is not None or not finished:
+            stop_in_flight()  # stopped by a signal: nothing of this run writes there or runs after this
+        if not finished:  # stopped (a signal, an error here): its workers' own reaping may never come;
+            # a remote node whose ssh went is ended by that reaping (its command names the run)
             stops = [threading.Thread(target=m.reap, args=(ROOT, run_id, True), daemon=True)
                      for m in machines.values()]
             for t in stops:

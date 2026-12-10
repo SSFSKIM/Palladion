@@ -615,6 +615,8 @@ def detached(exe: Path, cwd: Path) -> subprocess.Popen:
 # The job builds a daemon into the checkout's build and starts it as C6's engine fixture does:
 # detached, an environment of its own, working in a scratch directory outside the checkout.
 FIXTURE_SH = """set -e
+touch "$FAKE_MACHINES/job.started"
+sleep "${PRE:-0}"
 mkdir -p build/release/bin
 printf '%s' "$SLEEPER" > build/release/bin/s.c
 cc -o build/release/bin/palladiond build/release/bin/s.c
@@ -749,6 +751,30 @@ def test_a_stopped_run_still_ends_the_daemons_and_records_them(world, tmp_path):
         if pid:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, 9)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_a_run_stopped_before_its_job_starts_the_daemon_leaves_no_job_to_start_it(world, tmp_path):
+    checkout, machines, env = world
+    fixture_daemon_jobs(checkout)
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout,
+                         env={**env, "SLEEPER": SLEEPER, "PRE": "8"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        end = time.time() + 120
+        while time.time() < end and not (machines / "job.started").exists():
+            time.sleep(0.2)
+        p.send_signal(15)  # while the job is still on its way to starting the daemon
+        out, _ = p.communicate(timeout=120)
+        time.sleep(12)  # past when the job would have started it
+        assert not (machines / "daemon.pid").exists(), out  # the job was ended with the run
+    finally:
+        if (machines / "daemon.pid").exists():
+            with contextlib.suppress(ProcessLookupError, ValueError):
+                os.kill(int((machines / "daemon.pid").read_text()), 9)
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(p.pid, 9)
 
