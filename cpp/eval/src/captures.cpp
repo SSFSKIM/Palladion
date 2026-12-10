@@ -503,12 +503,16 @@ std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, co
 }
 
 /// Node i's transform into its embedding's coordinates: its world transform for
-/// Screen content; on an in-world card, the local transforms from just below the
-/// card's root down to i (frame_snapshot.cpp's in_card_frame), from their properties
-/// (local_of), which is all the capture waits for there (ReadGraph::warp_waits).
-Mat4 embedding_frame(const SceneEvaluator::Impl& e, const EvaluatedScene& sc, std::uint32_t i,
+/// Screen content, and under the view group (Composition.view_group) its transform in
+/// the group's coordinates, the scene's (relative, as its draws' scene map), so that no
+/// camera reaches the warped points; on an in-world card, the local transforms from just
+/// below the card's root down to i (frame_snapshot.cpp's in_card_frame), from their
+/// properties (local_of). Each from what the capture waits for (ReadGraph::warp_waits;
+/// reads.h warp_frames).
+Mat4 embedding_frame(const SceneEvaluator::Impl& e, EvaluatedScene& sc, std::uint32_t i,
                      const Activation& activation) {
   const NodePrep& p = e.nodes[i];
+  if (p.in_view) return e.relative(sc, i, e.view_group, activation);
   if (p.embedding != S::Embedding::PlanarInWorld || p.card < 0) return sc.nodes[i].world;
   Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   for (std::uint32_t j = i; j != std::uint32_t(p.card); j = std::uint32_t(e.nodes[j].parent))

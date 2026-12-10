@@ -29,11 +29,14 @@ pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp t
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
           tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp tests/glyph_choice_test.cpp
-          tests/glyph_choice_eval_test.cpp
+          tests/glyph_choice_eval_test.cpp tests/view_group_digest_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 # C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
 target_compile_definitions(pld_eval_paths_test PRIVATE
   PALLADION_PARITY_GOLDENS="${CMAKE_SOURCE_DIR}/tests/parity/goldens")
+
+# C3 V1's view group through the build job's layout stage (the avoidance pass, K9's and V8's).
+pld_test(pld_eval_view_group_build_test SOURCES tests/view_group_build_test.cpp DEPS pld_daemon_build pld_ir_build)
 
 # C3 V8's range evaluator: conservative enclosures over a time range, for the layout stage's avoidance.
 pld_test(pld_eval_range_test SOURCES tests/range_test.cpp DEPS pld_ir_build)

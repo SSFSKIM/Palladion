@@ -192,6 +192,13 @@ std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
       while (comp.nodes()->Get(m)->embedding() == S::Embedding::Inherit && comp.nodes()->Get(m)->parent() >= 0)
         m = std::uint32_t(comp.nodes()->Get(m)->parent());
       out[i] = comp.nodes()->Get(m)->embedding() == S::Embedding::PlanarInWorld ? m : kWorldFrame;
+      // Under the view group (Screen content only, check_view_group): the group's coordinates.
+      if (const std::uint32_t g = comp.view_group(); g != kWorldFrame && out[i] == kWorldFrame)
+        for (std::int32_t a = comp.nodes()->Get(i)->parent(); a >= 0; a = comp.nodes()->Get(std::uint32_t(a))->parent())
+          if (std::uint32_t(a) == g) {
+            out[i] = g;
+            break;
+          }
     }
   return out;
 }

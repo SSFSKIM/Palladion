@@ -702,6 +702,107 @@ bool check_layout(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// Composition.view_group (C3 V1): the 2D camera's view group, as package.fbs states what it
+/// may name. Parents need not precede children here (facts_through_reads refuses that later):
+/// every walk is bounded.
+bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
+  const schema::Composition* comp = pkg.composition();
+  const std::uint32_t g = comp ? comp->view_group() : kWorldFrame;
+  if (g == kWorldFrame) return true;
+  const auto* nodes = comp->nodes();
+  const std::uint32_t count = nodes ? nodes->size() : 0;
+  bool ok = true;
+  auto name = [&](std::uint32_t i) {
+    const schema::Node& n = *nodes->Get(i);
+    std::string s = n.type_name() ? n.type_name()->str() : "node";
+    if (n.key()) s += "[" + n.key()->str() + "]";
+    return s + " (node " + std::to_string(i) + ")";
+  };
+  auto fail = [&](std::int64_t node, const std::string& why) {
+    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "Composition.view_group: " + why);
+    if (node >= 0 && node < std::int64_t(count)) {
+      const schema::Node& n = *nodes->Get(std::uint32_t(node));
+      x.node_id = n.id();
+      if (const schema::Provenance* prov = n.provenance()) {
+        if (prov->file()) x.file = prov->file()->str();
+        x.line = prov->line();
+      }
+    }
+    ok = false;
+  };
+  if (g >= count) {
+    fail(-1, "node " + std::to_string(g) + " does not exist");
+    return false;
+  }
+  auto parent = [&](std::uint32_t i) -> std::int64_t {
+    const std::int32_t p = nodes->Get(i)->parent();
+    return p >= 0 && std::uint32_t(p) < i ? p : -1;
+  };
+  // Each node's embedding resolved through its parents, as the evaluator resolves it
+  // (scene.cpp Preparer::node), and whether it lies below the group.
+  std::vector<schema::Embedding> embedding(count, schema::Embedding::Screen);
+  std::vector<char> below(count, 0);
+  for (std::uint32_t i = 0; i < count; ++i) {
+    const std::int64_t p = parent(i);
+    const schema::Embedding own = nodes->Get(i)->embedding();
+    embedding[i] = own != schema::Embedding::Inherit ? own : p >= 0 ? embedding[std::size_t(p)] : schema::Embedding::Screen;
+    below[i] = p >= 0 && (std::uint32_t(p) == g || below[std::size_t(p)]);
+  }
+  const schema::Node& n = *nodes->Get(g);
+  const std::string group = name(g);
+  if (n.kind_type() != schema::NodeKind::Group)
+    fail(g, group + " is a " + schema::EnumNameNodeKind(n.kind_type()) + "; the view group is a Group");
+  for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a)))
+    if (embedding[std::size_t(a)] != schema::Embedding::Screen) {
+      fail(g, a == g ? group + " is " + schema::EnumNameEmbedding(embedding[g]) + " content; the view group is Screen content"
+                     : group + " lies under " + name(std::uint32_t(a)) + ", which is " +
+                           schema::EnumNameEmbedding(embedding[std::size_t(a)]) +
+                           " content; the view group is Screen content outside any in-world card");
+      break;
+    }
+  if (n.layout_item())
+    fail(g, group + " is an item of a layout container; the view group's transform is the camera's alone");
+  if (n.avoid()) fail(g, group + " is placed by avoidance; the view group's transform is the camera's alone");
+  if (const schema::Baked* baked = pkg.baked()) {
+    if (const auto* boxes = baked->layout())
+      for (const schema::LayoutBox* b : *boxes)
+        if (b->node() == g) {
+          fail(g, group + " has a layout box; the view group's transform is the camera's alone");
+          break;
+        }
+    if (const auto* travels = baked->layout_travel())
+      for (const schema::LayoutTravel* t : *travels)
+        if (t->node() == g) {
+          fail(g, group + " has a layout travel; the view group's transform is the camera's alone");
+          break;
+        }
+  }
+  // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
+  // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera
+  // moves nothing through the world.
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (!below[i]) continue;
+    const schema::NodeKind kind = nodes->Get(i)->kind_type();
+    switch (kind) {
+      case schema::NodeKind::Group:
+      case schema::NodeKind::Path2D:
+      case schema::NodeKind::Text:
+      case schema::NodeKind::Equation:
+      case schema::NodeKind::Glyph:
+      case schema::NodeKind::Tracker:
+        break;
+      default:
+        fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
+                    ", which holds groups, trackers and Screen 2D draws only");
+        continue;
+    }
+    if (embedding[i] != schema::Embedding::Screen)
+      fail(i, name(i) + " is " + schema::EnumNameEmbedding(embedding[i]) + " content under the view group " + group +
+                  ", which holds groups, trackers and Screen 2D draws only");
+  }
+  return ok;
+}
+
 }  // namespace
 
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message) {
@@ -1077,6 +1178,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   const bool layout = check_layout(pkg, diagnostics);
   const bool laid_out = refuse_layout_members(pkg, diagnostics);
   if (!layout) return false;
+  if (!check_view_group(pkg, diagnostics)) return false;
   const Graph graph = from_schema(comp->expr());
   const std::uint32_t inputs = pkg.runtime_inputs() ? pkg.runtime_inputs()->size() : 0;
   std::string error;

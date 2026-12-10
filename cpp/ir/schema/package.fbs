@@ -737,6 +737,15 @@ table Composition {
   reads:[Read] (id: 8);
   /// The declared layout poses and their spans (C3 Z6).
   layout_poses:[LayoutPose] (id: 9);
+  /// The 2D camera's view group (C3 V1): the node whose transform is the camera's. A
+  /// Screen draw under it reaches scene units through the nodes' local transforms below
+  /// it, composed as Read.frame's are, and the frame through the group's own transform
+  /// and what is above it (snapshot.fbs Draw2D.scene_map). 0xFFFFFFFF (the default) is
+  /// none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
+  /// a Group, when it or an ancestor is not Screen content, when it is a layout item, is
+  /// placed by avoidance or has a layout box or travel, and when anything under it is not
+  /// Screen 2D content (an in-world card, Curve3D content, a Surface, a Camera or a Light).
+  view_group:uint = 4294967295 (id: 10);
 }
 
 /// A run-time input (root I2): a slider the player sets; never baked.

@@ -150,7 +150,8 @@ inline constexpr std::uint32_t kOwnPoints = 0xFFFFFFFEu;
 
 /// Per node, the frame its warp's start captures its placement in (captures.cpp
 /// embedding_frame): for a warped node (a Geometry track with clips) the root of the card
-/// it lies on, or kWorldFrame on the screen; kOwnPoints for a node without a warp.
+/// it lies on, the view group it lies under (Composition.view_group), or kWorldFrame on the
+/// screen; kOwnPoints for a node without a warp.
 std::vector<std::uint32_t> warp_frames(const schema::Composition& comp);
 
 /// Per node, how far up its own points follow its placement (the header): kWorldFrame
