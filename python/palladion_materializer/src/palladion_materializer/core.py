@@ -101,9 +101,11 @@ class Outcome:
     tier: str | None = None
     attempt: str | None = None
     blob: str | None = None
+    called: bool | None = None  # True when this invocation made the provider call for it
 
     def as_json(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if v not in (None, "")}
+        # `called` is the run's own reading, not serialized: outcomes carry what they did before it
+        return {k: v for k, v in self.__dict__.items() if v not in (None, "") and k != "called"}
 
 
 @dataclass
@@ -894,6 +896,8 @@ class Materializer:
             return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
         outcome = self._drive(res.row.id, wait=True, submit=isinstance(res, L.New))
         row = self.ledger.get(res.row.id)
+        if isinstance(res, L.New) and row.submitted_at is not None and not row.not_created:
+            outcome.called = True  # this invocation sent it, whatever came of it (C6-D11's paid_this_run)
         if row.state == L.LOCKED and not isinstance(res, L.New):
             # Locked by the invocation we waited on: if its entry went to another checkout,
             # adopt it here, over the entry this run's decision was made on (r.lock_base) only.
