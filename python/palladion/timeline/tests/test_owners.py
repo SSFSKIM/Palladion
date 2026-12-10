@@ -394,7 +394,7 @@ def test_a_target_with_no_stable_name_is_asked_for_and_binding_one_builds():
     s, it = rebound()
     err = refused(s)
     assert err.rewritten is None
-    assert (f"write `VGroup(<the target of the ReplacementTransform at {at(it['rt'])}>, g[1])` in place of `g`, "
+    assert (f"write `FadeOut(VGroup(<the target of the ReplacementTransform at {at(it['rt'])}>, g[1]))`, "
             "binding each target named `<...>` to a name at its replacement and writing that name") in str(err)
     s, it = rebound(bound=True)
     err = refused(s)
