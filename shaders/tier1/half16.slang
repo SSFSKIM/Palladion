@@ -8,7 +8,8 @@
 // and the integer decode was most of the resolve's cost (K6.d: 37 ms of 85 on W-3d at 8 steps on the
 // mini). On SPIR-V it is GLSL.std.450 UnpackHalf2x16, which needs no 16-bit capability (Slang's own
 // f16tof32 there goes through a half type and declares Float16 and Int16); on Metal, as_type<half>.
-// pld_render_tier1_gpu_test (HalfDecode) checks both against the integer decode over all 65,536 halves.
+// FrameGpuTest.HalfDecodeIsTheExactValueOfEveryHalf (pld_render_frame_gpu_test, every GPU host) checks it
+// against the exact value of all 65,536 halves.
 #pragma once
 
 // [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
