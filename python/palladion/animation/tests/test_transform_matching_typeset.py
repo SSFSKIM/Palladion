@@ -455,3 +455,100 @@ def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, tmp_path) 
         scene.timeline = Sequential(palladion.ReplacementTransform(a, b), Wait(1 / 30))
         morphs = _run(scene, tmp_path)
     assert len(morphs) == 2
+
+
+# -- the third read's findings ----------------------------------------------------------
+@pytest.mark.parametrize("ends", [(0.0, 0.0008), (0.0008, 0.0)])
+def test_a_chain_of_near_keys_is_one_group_and_every_glyph_is_accounted_for(ends) -> None:
+    """Three x's turned by 0, 0.0004 and 0.0008 rad: the middle one's key is one with each
+    end's, the ends' are two. The source's x (the middle) and the target's two x's are one
+    group, whichever order the target holds them in: the source x goes into both, the
+    minus fades in, and no glyph is left out."""
+    from palladion import TransformMatchingShapes
+    from palladion.morph.matching import shape_key
+
+    with using_measure_provider(signed.signed()):
+        a, b = _keyed("math", "x", "s"), _keyed("math", "x - x", "t")
+        a.declare_glyphs()[0].rotate(0.0004)
+        gb = b.declare_glyphs()
+        gb[0].rotate(ends[0])
+        gb[2].rotate(ends[1])
+        ka, k0, k2 = shape_key(a.declare_glyphs()[0]), shape_key(gb[0]), shape_key(gb[2])
+        assert ka == k0 and ka == k2 and k0 != k2
+        scene = Scene(fps=30)
+        scene.add(a)
+        t = TransformMatchingShapes(a, b, key="m")
+        scene.timeline = Sequential(t, Wait(1 / 30))
+        m = Model(scene.to_wire())
+    _, inner = t._ready()
+    brought = sorted(int(g.node.key[1:]) for x in inner if getattr(x, "_target_copy", False) for g in x._originals)
+    assert _pairs(m) == [[0, False, 0, False], [0, True, 2, False]] and brought == [1]
+
+
+def test_long_bars_of_two_widths_are_two_keys_and_fade() -> None:
+    """Display bars 10 and 11 em long, 0.04 em thick: at unit height their lengths are 250
+    and 275, two keys in Manim's and here, so the play builds and both bars fade (no
+    collision of one box under two signatures)."""
+    m = _rule_play({"A": _rules("A", (10.0, 0.04, b"L1")), "B": _rules("B", (11.0, 0.04, b"L2"))}, "A", "B")
+    assert not _pairs(m) and _faded_out(m, 1) == [0]
+
+
+def test_rules_of_one_box_on_one_side_under_a_lag_are_refused_and_replacement_transform_builds() -> None:
+    """`[bar, x, proportional smaller bar]` into `y` under a lag: whether the two bars are
+    one key decides which slot of the lag each fades in, so the grouping changes the play:
+    refused, and `ReplacementTransform` builds. The control: the same with no lag (they
+    fade alike) builds."""
+    big, small = BARS
+    structures = {"A": _rules("A", big, small, letters="x"), "y": _rules("y", letters="y")}
+    with pytest.raises(NotImplementedError, match=SPLIT):
+        _rule_play(structures, "A", "y", lag_ratio=0.5)
+    assert _morph_nodes(_rule_play(structures, "A", "y", "ReplacementTransform"))
+    assert _faded_out(_rule_play(structures, "A", "y"), 3) == [0, 1, 2]
+
+
+def _scaled_glyph(scale, cls_name: str):
+    """`x^2 + y` into `y + x^2`, the source's first glyph scaled by `scale(scene)` in the
+    plane, played by `cls_name`."""
+    import palladion
+
+    scene = Scene(fps=30)
+    a, b = signed.make("math", "x^2 + y"), signed.make("math", "y + x^2")
+    a.declare_glyphs()[0].node.scale = (scale(scene), 1.0, 1.0)
+    scene.add(a)
+    if cls_name == "fade":
+        scene.timeline = Sequential(palladion.FadeOut(a), palladion.FadeIn(b), Wait(1 / 30))
+    else:
+        scene.timeline = Sequential(getattr(palladion, cls_name)(a, b), Wait(1 / 30))
+    return scene
+
+
+def test_a_plane_scale_from_a_runtime_input_is_refused_naming_what_builds(measuring, tmp_path) -> None:
+    """A glyph's scale in the plane that follows a runtime input: no morph bakes it either
+    (`ReplacementTransform` is refused at build, RUNTIME_INPUT_IN_BAKED_SINK), so the
+    message names what builds: the scale made independent of the input, or a fade. Both,
+    as worded, build through the daemon."""
+    def runtime(scene):
+        return scene.core.runtime_input("s", 1.0, min=0.5, max=2.0)
+
+    with using_measure_provider(measuring):
+        with pytest.raises(NotImplementedError, match=r"its node's scale is not a number Python holds .*: make it "
+                                                      r"independent of the runtime input .*, or fade the two objects "
+                                                      r"\(FadeOut of one, FadeIn of the other\)$"):
+            _scaled_glyph(runtime, "TransformMatchingShapes").to_wire()
+        # the input's default as a number: x keeps its key and the four pairs build
+        assert len(_run(_scaled_glyph(lambda scene: 1.0, "TransformMatchingShapes"), tmp_path / "number")) == 4
+        assert _run(_scaled_glyph(runtime, "fade"), tmp_path / "fade") == []
+
+
+def test_a_plane_scale_varying_in_time_is_refused_and_replacement_transform_builds(measuring, tmp_path) -> None:
+    """A glyph's scale in the plane that varies in time: refused, naming
+    `ReplacementTransform`, which the daemon's build builds (the package, not the wire
+    only): one morph per pair."""
+    from palladion import expr as X
+
+    with using_measure_provider(measuring):
+        with pytest.raises(NotImplementedError, match=r"its node's scale is not a number Python holds .*: give it a "
+                                                      r"number before the play, or morph the two objects with "
+                                                      r"ReplacementTransform$"):
+            _scaled_glyph(lambda scene: X.time() + 1, "TransformMatchingShapes").to_wire()
+        assert len(_run(_scaled_glyph(lambda scene: X.time() + 1, "ReplacementTransform"), tmp_path)) == 4

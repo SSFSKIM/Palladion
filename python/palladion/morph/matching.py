@@ -127,7 +127,7 @@ def shape_key(mobject):
         item = _glyph_item(mobject)
         if item is None or item.ink is None or item.shape is None:
             return None
-        return Signature(item.shape, _normal(_plane_linear(mobject)))
+        return Signature(item.shape, _rule_box(mobject))
     try:
         own = np.asarray(mobject.points, dtype=float).reshape(-1, 3)
         family = mobject.family_members_with_points()
@@ -169,8 +169,7 @@ class Signature:
         self.shape, self.plane = bytes(shape), np.asarray(plane, dtype=float)
 
     def __eq__(self, other) -> bool:
-        return (isinstance(other, Signature) and self.shape == other.shape
-                and bool(np.all(np.abs(self.plane - other.plane) <= _TOL)))
+        return isinstance(other, Signature) and self.shape == other.shape and _close(self.plane, other.plane)
 
     def __ne__(self, other) -> bool:
         return not self == other
@@ -203,10 +202,13 @@ def _plane_linear(glyph) -> np.ndarray:
         try:
             return f()
         except (TypeError, ValueError, DiagnosticError) as e:
+            remedy = ("give it a number before the play, or morph the two objects with ReplacementTransform"
+                      if getattr(e, "code", None) != "RUNTIME_INPUT_READ" else  # no morph bakes one either
+                      "make it independent of the runtime input (a number, as a morph's bake needs it too), or "
+                      "fade the two objects (FadeOut of one, FadeIn of the other)")
             raise NotImplementedError(
                 f"TransformMatchingShapes: the key of {glyph!r} is Manim's key of its outline as it is drawn, and "
-                f"{what} is not a number Python holds ({e}): give it a number before the play, or morph the two "
-                "objects with ReplacementTransform") from e
+                f"{what} is not a number Python holds ({e}): {remedy}") from e
 
     R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
     a = read("its node's angle", lambda: float(node.base("angle")))
@@ -218,10 +220,66 @@ def _plane_linear(glyph) -> np.ndarray:
 
 
 def _rule_box(glyph) -> np.ndarray:
-    """The rule's ink box (its outline's extent) as it is drawn, up to a positive even
-    scale: Manim's key of a rectangle is this, and of any rule it is a part."""
+    """The glyph's ink box (its outline's extent) as it is drawn, at unit height (Manim's
+    `set(height=1)`; up to a positive scale where it has no height): Manim's key of a
+    rectangle is this, and of any glyph it is a part, so a long bar keeps its length."""
     x0, y0, x1, y1 = glyph.item.ink
-    return _normal(_plane_linear(glyph) @ np.diag([x1 - x0, y1 - y0]))
+    edges = _plane_linear(glyph) @ np.diag([x1 - x0, y1 - y0])
+    height = float(np.abs(edges[1]).sum())
+    return edges / height if height > 0 else _normal(edges)
+
+
+def _close(a, b) -> bool:
+    """Within `_TOL`, and a share of the value for the precision of the measured bounds."""
+    return bool(np.all(np.abs(a - b) <= _TOL + 1e-4 * np.maximum(np.abs(a), np.abs(b))))
+
+
+def _joined(source: dict, target: dict):
+    """The two maps with the glyphs whose keys the tolerance joins, over both and
+    transitively (a chain of near keys is one set: each glyph's own key is compared,
+    not a map's first), under one exact key per set (`_Exact`): a key is in both maps
+    exactly where its set has members in both. And the function that gives a key (a
+    `key_map`'s) its set's exact key."""
+    raw = [(shape_key(p), p) for shapes in (source, target) for k, parts in shapes.items()
+           if isinstance(k, Signature) for p in parts]
+    first = list(range(len(raw)))
+
+    def root(i: int) -> int:
+        while first[i] != i:
+            i = first[i]
+        return i
+
+    for i in range(len(raw)):
+        for j in range(i):
+            if raw[i][0] == raw[j][0] and root(i) != root(j):
+                first[max(root(i), root(j))] = min(root(i), root(j))
+    group = {id(p): _Exact(raw[root(i)][0]) for i, (_, p) in enumerate(raw)}
+
+    def exact(k):
+        i = next((i for i, (r, _) in enumerate(raw) if r == k), None) if isinstance(k, Signature) else None
+        return k if i is None else _Exact(raw[root(i)][0])
+
+    out = ({}, {})
+    for m, shapes in zip(out, (source, target)):
+        for k, parts in shapes.items():
+            for p in parts:
+                m.setdefault(group.get(id(p), k), []).append(p)
+    return (*out, exact)
+
+
+class _Exact:
+    """A key compared by identity of its set's first key: no tolerance in a lookup."""
+
+    __slots__ = ("key",)
+
+    def __init__(self, key):
+        self.key = key
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, _Exact) and other.key is self.key
+
+    def __hash__(self) -> int:
+        return id(self.key)
 
 
 def _is_glyph(mobject) -> bool:
@@ -325,12 +383,14 @@ class TransformMatchingShapes(ManimAnimation):
         if not rules:
             return
         named = [self._map_key(k, shapes) for pair in self.key_map.items() for k, shapes in zip(pair, (source, target))]
-        grouped = self.transform_mismatches or self.fade_transform_mismatches
+        lag = self._member.get("lag_ratio", 0)  # a key's members take one slot of a lag
+        grouped = self.transform_mismatches or self.fade_transform_mismatches or not (
+            isinstance(lag, (int, float)) and lag == 0)
         boxes = [_rule_box(part) for _, _, part in rules]
         for i, (side, k, part) in enumerate(rules):
             for j in range(i):
                 side2, k2, part2 = rules[j]
-                if k2.shape == k.shape or not np.all(np.abs(boxes[i] - boxes[j]) <= _TOL):
+                if k2.shape == k.shape or not _close(boxes[i], boxes[j]):
                     continue
                 if side != side2 or grouped or any(x == k or x == k2 for x in named):
                     raise NotImplementedError(
@@ -359,9 +419,10 @@ class TransformMatchingShapes(ManimAnimation):
         what = type(self).__name__
         source, target = self._shape_map(self.mobject), self._shape_map(self.target_mobject)
         self._refuse_split_rules(source, target)
+        source, target, exact = _joined(source, target)
         km_source, km_target = [], []
         for k1, k2 in self.key_map.items():  # an explicit pairing first: it may name a member with no key
-            k1, k2 = self._map_key(k1, source), self._map_key(k2, target)
+            k1, k2 = exact(self._map_key(k1, source)), exact(self._map_key(k2, target))
             if k1 in source and k2 in target:
                 km_source.append(source.pop(k1))
                 km_target.append(target.pop(k2))
