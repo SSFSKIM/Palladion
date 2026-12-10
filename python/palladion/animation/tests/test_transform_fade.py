@@ -479,7 +479,7 @@ def test_an_equation_part_off_screen_stands_where_the_whole_equation_draws_it(cl
 
 
 @pytest.mark.parametrize("cls_name, kind, refused", [
-    ("TransformMatchingShapes", "part", r"is a glyph of a typeset object, whose shape key is the build's outline"),
+    ("TransformMatchingShapes", "part", r"has no shape key: .*reported none"),
     ("TransformMatchingShapes", "layout", r"has no shape key.*layout measurement of the finished container"),
     ("FadeTransform", "layout", r"layout measurement of the finished container .* \(a layout container: the build places its items\)"),
 ], ids=["TransformMatchingShapes-part", "TransformMatchingShapes-layout", "FadeTransform-layout"])

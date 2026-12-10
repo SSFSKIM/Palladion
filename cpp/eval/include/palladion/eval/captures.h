@@ -148,6 +148,11 @@ class ClipGraph {
     schema::PropertyId property = schema::PropertyId::Translation;
     std::vector<Clip> clips;
     std::vector<std::uint32_t> base_live;  // the live reads of the property's base value
+    /// A step the base value waits for besides its reads (a position in `steps().order`), or
+    /// -1: a Morph's fill and stroke are its bake's at its progress (C3 AD15), whose step it
+    /// is. A clip's start from the base runs it (plan); a walk that reaches the property
+    /// through a read runs it already (reads.cpp: a read of a morph's style waits for it).
+    std::int64_t base_step = -1;
     ClipIndex index;
   };
 
@@ -206,8 +211,9 @@ class ClipGraph {
                 std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
 
  private:
+  /// `step`, where not -1, is one more step to run (a position), with what it waits for.
   std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
-                                   const Memo& reader) const;
+                                   const Memo& reader, std::int64_t step = -1) const;
 
   ReadGraph steps_;
   std::vector<Track> tracks_;
