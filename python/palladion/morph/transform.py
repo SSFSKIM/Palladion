@@ -17,6 +17,9 @@ of `morphing.py`, one per pair of Manim's family alignment (`family.py`):
   A chain inside one `Succession` (`a` into `b`, then `b` into `c`) is refused by the
   kernel, naming the `Sequential` that plays it as Manim's two plays do: Manim cleans
   a group's members up at its end, so `b` would come back after the second morph.
+  Of a part drawn inside an owner, Manim's `Scene.replace` makes the target one of the
+  owner's members, so a later animation of the owner acts on it too: here one that does
+  not name the target with the owner (`Group(owner, target)`) is refused (`inner.py`).
 - **Change.** Each pair's `morph_progress` is Manim's alpha of that member (the rate
   function of progress, lagged over the aligned members by `lag_ratio`), so frame `k`
   of `n` draws Manim's `interpolate(k / n)`.
@@ -43,6 +46,8 @@ class ReplacementTransform(Morphing):
     that draws it (`morphing.py`). Opacity that changes during the morph (a fade of
     either end beside it) is not supported yet, nor two ends of different node opacity
     whose fill and stroke opacities keep no one ratio (`morphing.py`)."""
+
+    _cleanup_replaces = True
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0,
                  path_arc_axis=OUT, path_arc_centers=None, run_time=1.0, rate_func=smooth, lag_ratio: float = 0.0,

@@ -2,7 +2,8 @@
 V5 M3; the runner and the golden's fields are `_v5_morph.py`'s): `ReplacementTransform`,
 `TransformFromCopy`, `FadeTransform` and `FadeTransformPieces` whose source is a member
 of a group on screen (`g`, of a square, the part and a triangle, apart). The owner and
-its other members stay drawn; `after` is what the clean-up leaves in the part's place.
+its other members stay drawn; `after` is what the clean-up leaves in the part's place,
+and `cast` everything the scene draws at each frame.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/v5_transform_part.py
 """
@@ -46,7 +47,7 @@ THREE = [x for i, x0 in enumerate((-1.0, 0.0, 1.0)) for x in
 
 
 def case(name, cls, part, target, after, kwargs=None, frames=15):
-    return dict(name=name, frames=frames, play="f", add=["g"], after=after,
+    return dict(name=name, frames=frames, play="f", add=["g"], after=after, cast=True,
                 steps=owner(part) + target + [["new", "f", cls, "$p", "$t",
                                                {"run_time": frames / 30, **(kwargs or {})}]])
 

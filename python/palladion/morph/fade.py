@@ -32,11 +32,13 @@ view cannot stagger (a node that carries its members); for the pieces, a member 
 points of its own and members too, and two families whose shapes do not zip (Manim
 raises `ValueError` there). Differences from Manim: the copy is made of the target as
 authored, where Manim copies it as it stands when the animation is built, so a target
-moved by an animation before this one is refused; a source drawn inside an owner (a
-part, `eq[0]`, a member of a group) moves and fades in its owner's place in the paint
-order, where Manim's play draws it on top (bringing it to the front would lift the whole
-owner, its other members too, for good). Refused, where the source or the target is
-drawn on an in-world card or as 3D content (`inner.py`).
+moved by an animation before this one is refused; what of the source is drawn inside an
+owner (a part, `eq[0]`, a member of a group) moves and fades in its owner's place in the
+paint order, where Manim's play draws it on top (bringing it to the front would lift the
+whole owner, its other members too, for good), while the rest of the source comes to the
+front as Manim's does. Refused, where a leaf of the source or the target is drawn on an
+in-world card or as 3D content by an owner outside it (`inner.py`); a node that sets its
+own embedding keeps it.
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ from palladion.animation.fading import unwrapped
 from palladion.expr import Expr
 from palladion.timeline.animation import Change, _handles_only
 
-from .inner import _inside, refuse_on_card
+from .inner import front_of, refuse_on_card
 from .morphing import child_key
 
 
@@ -116,8 +118,8 @@ class FadeTransform(ManimAnimation):
         return sum(len(g.handle.family_members_with_points()) for g in ghosts)
 
     def _set_up(self):
-        refuse_on_card(self, self.mobject, "source")
-        refuse_on_card(self, self.target_mobject, "target")
+        refuse_on_card(self, self.mobject, "source", own=True)
+        refuse_on_card(self, self.target_mobject, "target", own=True)
         ghosts = self._ghosts()
         count = self._count(ghosts)
         for g in ghosts:
@@ -158,10 +160,10 @@ class FadeTransform(ManimAnimation):
 
     def places(self):
         # Manim's play adds the group of the two at the top: the source above what it was
-        # below, the copy above the source. A source drawn inside an owner stays in its
-        # owner's place (named difference): placing it would lift the whole owner, its
-        # other members too, above what Manim keeps above them, and for good.
-        source = () if _inside(self.mobject, type(self).__name__) else ((self.mobject, "front"),)
+        # below, the copy above the source. What of the source is drawn inside an owner
+        # stays in its owner's place (named difference): placing it would lift the whole
+        # owner, its other members too, above what Manim keeps above them, and for good.
+        source = [(h, "front") for h in front_of(self.mobject, type(self).__name__)]
         return (*source, *((c, "front") for c in self._copies()))
 
     def introduces_at_end(self):
@@ -341,8 +343,8 @@ class FadeTransformPieces(FadeTransform):
         return self._pieces_count
 
     def _set_up(self):
-        refuse_on_card(self, self.mobject, "source")
-        refuse_on_card(self, self.target_mobject, "target")
+        refuse_on_card(self, self.mobject, "source", own=True)
+        refuse_on_card(self, self.target_mobject, "target", own=True)
         ghosts = self._ghosts()
         for g in ghosts:
             g.chain = g.handle.animate()

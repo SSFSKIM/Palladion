@@ -10,7 +10,8 @@ M3; the Manim side is `tests/parity/generators/_v5_morph.py`).
   is one pair, else `play.morph.<i>` under the group node `play.morph`; the drawn node
   on screen then, and off before and after;
 - after it, the members of the case's `after` names with their own nodes, on screen;
-- the run time, rate function and lag ratio, which are Manim's as executed.
+- the run time, rate function and lag ratio, which are Manim's as executed;
+- where the golden has a `cast` (`compare_cast`), everything drawn at each frame.
 """
 
 from __future__ import annotations
@@ -113,3 +114,33 @@ def compare(case: dict, pld_ir: str, tmp, *, objs: dict | None = None, timeline=
         for m in golden.resolve(objs, name).family_members_with_points():
             assert all(ev.visible(m.node.key, first + k) for k in range(-1, frames + 1)), f"{name}: off screen"
     return ev, objs
+
+
+def compare_cast(case: dict, ev, first: int = 1) -> None:
+    """Everything the scene draws, frame by frame, against Manim's (`cast`: before the
+    play, each frame of it, after its clean-up): as many paths whose paint shows, and each
+    of Manim's matched by one of them with its points and paint within `golden.TOL`. The
+    order is not compared (where it differs, a test names the difference)."""
+    for j, want in enumerate(case["cast"]):
+        frame = first - 1 + j
+        at = f"{case['name']}: frame {frame}"
+        got = ev.shown(frame)
+        styles = golden.decode(want["style"])
+        assert len(got) == len(want["points"]), f"{at}: {len(got)} paths drawn, Manim's {len(want['points'])}"
+        left = list(got)
+        for i, p in enumerate(want["points"]):
+            pts = golden.decode(p)
+
+            def same(nid, pts=pts, st=styles[i]) -> bool:
+                q = ev.points(nid, frame, by_id=True)
+                if q.shape != pts.shape or not np.allclose(q, pts, rtol=0, atol=golden.TOL):
+                    return False
+                try:
+                    compare_paint(ev.style(nid, frame, by_id=True), st, at)
+                except AssertionError:
+                    return False
+                return True
+
+            match = next((nid for nid in left if same(nid)), None)
+            assert match is not None, f"{at}: Manim's path {i} ({len(pts)} points) is drawn by none here"
+            left.remove(match)

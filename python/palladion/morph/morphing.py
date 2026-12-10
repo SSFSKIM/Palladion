@@ -43,8 +43,10 @@ and which the evaluator interpolates by `morph_progress`.
   (`Scene.replace`), in the part's place among the owner's members, so where the morph
   or the target overlaps a later member of the owner, Manim draws that member above it
   and here it is below. What the drawn node cannot carry from an owner is refused
-  (`inner.py`): a card or 3D embedding, and an owner's opacity other than 1 when the
-  morph starts.
+  (`inner.py`): a drawn leaf of an aligned end on a card or in 3D, and an owner's opacity
+  other than 1 when the morph starts; so is an animation of the owner after a
+  `ReplacementTransform` of its part that does not name the target with it, since
+  Manim's clean-up makes the target one of the owner's members.
 - **Opacity.** The bake interpolates fill and stroke paint, not a node's own `opacity`.
   Manim's drawn alpha is one interpolation of each end's alpha (paint times what a fade
   left; 0 at a faded copy). Where an end's node opacity is not the constant 1, the
@@ -157,6 +159,8 @@ class Morphing(ManimAnimation):
         """The aligned pairs (source end, target end), in Manim's order."""
         return align(tree(self.mobject), tree(self.target_mobject), type(self).__name__)
 
+    _cleanup_replaces = False  # whether Manim's clean-up puts the target in the source's place (`Scene.replace`)
+
     def _replaced(self):
         """The handle the drawn node replaces at the start (off screen there; the drawn
         node in its paint slot and `z_index` band, or, for a handle drawn inside an owner,
@@ -199,8 +203,10 @@ class Morphing(ManimAnimation):
         pointed = any(e.point for pair in ends for e in pair)
         from .inner import refuse_on_card  # what an owner gives an end that the morph cannot carry
 
-        refuse_on_card(self, getattr(self, "mobject", None), "source")
-        refuse_on_card(self, getattr(self, "target_mobject", None), "target")
+        for s, t in ends:  # the aligned ends only: a part a matching fades is not morphed
+            for role, end in (("source", s), ("target", t)):
+                if end.handle is not None:
+                    refuse_on_card(self, end.handle, role, leaf=end.handle)
         grouped = len(ends) > 1 or self._group is not None or pointed
         if grouped and self._group is None:
             self.morph  # noqa: B018 (made, read only)
@@ -515,9 +521,13 @@ class Morphing(ManimAnimation):
     def _check_as(self, compiler, item) -> None:
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
-        from .inner import refuse_translucent_owner
+        from .inner import refuse_owner_after, refuse_translucent_owner
 
-        refuse_translucent_owner(self, self._replaced(), compiler, item)
+        replaced = self._replaced()
+        role = "target" if replaced is getattr(self, "target_mobject", None) else "source"
+        if self._cleanup_replaces:  # first: a fade of the owner beside the morph is named as such
+            refuse_owner_after(self, compiler, item)
+        refuse_translucent_owner(self, replaced, compiler, item, role)
         self._check_adjacent(compiler, item)
         writers, before = compiler.writers, compiler.before
         what, site = type(item).__name__, item.site

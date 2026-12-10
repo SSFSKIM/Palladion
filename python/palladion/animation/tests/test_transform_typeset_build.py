@@ -146,3 +146,58 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> N
         red = _red()
         for _, _, source, target in morphs:
             assert source[:3] == pytest.approx(red) and target[:3] == pytest.approx((1.0, 1.0, 1.0))
+
+
+def _runs(scene, tmp_path, name: str) -> None:
+    from palladion import runner
+
+    out = tmp_path / name
+    status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / f"{name}.py")
+    assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
+
+
+def test_an_equation_after_a_replacement_of_its_part_is_refused_and_naming_the_target_builds(release, tmp_path) -> None:
+    """Manim's clean-up puts the target among the equation's members, so a later `FadeOut`
+    of the equation takes it too; here it would stay: refused, and the remedy as worded,
+    `Group(owner, target)` after the morph, builds."""
+    from palladion import FadeOut, Group, MathTex, ReplacementTransform
+
+    def scene_of(named: bool):
+        eq, c = MathTex("a^2", "+", "b^2"), MathTex("c").shift([0.0, 1.5, 0.0])
+        scene = Scene(fps=30)
+        scene.add(eq)
+        scene.timeline = Sequential(ReplacementTransform(eq[0], c), FadeOut(Group(eq, c) if named else eq))
+        return scene
+
+    with pytest.raises(NotImplementedError, match=r"FadeOut at .* acts on <MathTex>, inside which ReplacementTransform "
+                                                  r"at .* Name it with the owner, Group\(owner, target\) in place of "
+                                                  r"the owner, in an animation played after ReplacementTransform in a "
+                                                  r"Sequential"):
+        scene_of(False).to_wire()
+    _runs(scene_of(True), tmp_path, "named")
+
+
+def test_a_part_of_a_translucent_equation_is_refused_and_each_remedy_named_builds(release, tmp_path) -> None:
+    """An equation whose node is at opacity 0.5: a replacement of its part is refused,
+    naming the rewrites, each of which builds: the equation at opacity 1, the equation
+    morphed itself, and a copy of the part morphed."""
+    from palladion import MathTex, ReplacementTransform, TransformFromCopy
+
+    def scene_of(form: str, opacity: float = 0.5):
+        eq, c = MathTex("a^2", "+", "b^2"), MathTex("c").shift([0.0, 1.5, 0.0])
+        eq.node.opacity = opacity
+        scene = Scene(fps=30)
+        scene.add(eq)
+        play = {"part": ReplacementTransform(eq[0], c), "itself": ReplacementTransform(eq, c),
+                "copy": TransformFromCopy(eq[0], c)}[form]
+        scene.timeline = Sequential(play, Wait(1 / 30))
+        return scene
+
+    with pytest.raises(NotImplementedError, match=r"replaces .*, drawn inside MathTex, whose opacity when it starts is "
+                                                  r"0.5: .*Bring MathTex to opacity 1 before ReplacementTransform "
+                                                  r"starts .*, morph MathTex itself, or keep the part and morph a copy "
+                                                  r"of it: TransformFromCopy\(part, target\)$"):
+        scene_of("part").to_wire()
+    _runs(scene_of("part", opacity=1.0), tmp_path, "opaque")
+    _runs(scene_of("itself"), tmp_path, "itself")
+    _runs(scene_of("copy"), tmp_path, "copy")

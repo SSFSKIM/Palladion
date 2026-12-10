@@ -197,6 +197,28 @@ class Evaluated:
     def node(self, key: str, frame: int) -> dict:
         return self.frames[frame][self.ids[key]]
 
+    def shown(self, frame: int) -> list[str]:
+        """The nodes drawn at `frame`, by id: each a path on screen (it and every node above
+        it visible) whose paint shows (a fill or a stroke of opacity above 0)."""
+        at = self.frames[frame]
+
+        def on(i: int) -> bool:
+            while i >= 0:
+                if not at[str(self.nodes[i]["id"])]["visible"]:
+                    return False
+                i = self.nodes[i]["parent"]
+            return True
+
+        out = []
+        for i, n in enumerate(self.nodes):
+            nid = str(n["id"])
+            if at[nid]["geometry"].get("kind") not in ("Path", "PathResource") or not on(i):
+                continue
+            st = self.style(nid, frame, by_id=True)
+            if st[3] > 0 or (st[7] > 0 and st[8] > 0):
+                out.append(nid)
+        return out
+
     def visible(self, key: str, frame: int) -> bool:
         return bool(self.node(key, frame)["visible"])
 
@@ -208,9 +230,9 @@ class Evaluated:
         top.sort(key=lambda n: float.fromhex(at[str(n["id"])]["properties"]["z_index"][0]))
         return [n.get("key") for n in top]
 
-    def points(self, key: str, frame: int) -> np.ndarray:
+    def points(self, key: str, frame: int, by_id: bool = False) -> np.ndarray:
         """The node's control points in the scene at `frame`, in Manim's layout, n x 3."""
-        n = self.node(key, frame)
+        n = self.frames[frame][key] if by_id else self.node(key, frame)
         g = n["geometry"]
         if g["kind"] == "PathResource":
             data = fb.PathData.GetRootAs(self.resources[g["resource"]], 0)
@@ -225,9 +247,9 @@ class Evaluated:
         """A property's components as evaluated, by its schema name."""
         return [float.fromhex(v) for v in self.node(key, frame)["properties"][name]]
 
-    def style(self, key: str, frame: int) -> np.ndarray:
+    def style(self, key: str, frame: int, by_id: bool = False) -> np.ndarray:
         """Fill RGBA, stroke RGBA and the stroke's width in Manim's units, as drawn."""
-        n = self.node(key, frame)
+        n = self.frames[frame][key] if by_id else self.node(key, frame)
         p = {k: _hex(v) for k, v in n["properties"].items()}
         opacity = float.fromhex(n["opacity"])
         return np.array([*p["fill_color"], p["fill_opacity"][0] * opacity, *p["stroke_color"],
