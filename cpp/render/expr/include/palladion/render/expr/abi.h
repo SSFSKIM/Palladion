@@ -63,13 +63,15 @@
 // with rows. The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone
 // closes, (gridU - 1, 0)'s when v alone does, and (0, 0)'s when both do. Normals,
 // derivatives, flags and the index stream stay each side's own, so a crease where a
-// range closes shades as it would without the weld. The bound:
-//   |a - b|max <= 2^-14 (n - 1) c + 2^-18 max(|a|max, |b|max),
-// n the samples along the range and c the longest grid edge along it at either end in
+// range closes shades as it would without the weld. The bound, for each coordinate k:
+//   |a_k - b_k| <= 2^-14 (n - 1) c + 2^-18 max(|a_k|, |b_k|),
+// n the samples along the range and c the longest grid edge (its largest coordinate
+// difference) along it at either end in
 // the pair's row and the rows beside it (a pole row takes its ring's). The first term
 // allows for the f32 rounding of the end parameter as the expression carries it (half an
 // ulp of f32(2 pi) is 2^-25 of the closing curve's length), the second for f32 rounding
-// of coordinates of the pair's magnitude; measured at K8.s, closed seams sit between
+// of a coordinate of that magnitude (a coordinate's own: a large one excuses no gap in
+// another); measured at K8.s, closed seams sit between
 // 2^-11 and 2^-9 of the bound at unit scale and at 1/4 of it for a range that starts at
 // 1000 rad. Left as without the weld: a range that closes with a flip (a Moebius band) or
 // with a shift along the other parameter; a range closed along only part of its edge;
@@ -79,7 +81,8 @@
 // at 1000 rad) from about 4096 rad, so an angle range that begins beyond a few thousand
 // radians may not close. Welded although perhaps meant open: a slit narrower than the
 // bound, at most 1/16384 of the closing curve's length under a uniform parameterisation
-// (0.74 px for a circle across a 3840-px frame).
+// (0.74 px for a circle across a 3840-px frame), plus 2^-18 of the slit's coordinates
+// where they are far from the origin.
 //
 // Nothing written is NaN or infinite. Where a value is not finite, it is replaced and
 // flagged: a position by 0 (kFlagPosition; the index stream drops its triangles), a

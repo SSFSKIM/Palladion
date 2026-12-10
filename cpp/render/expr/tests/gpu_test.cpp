@@ -1011,6 +1011,13 @@ TEST_P(Streams, ClosedRangesAreWatertight) {
                            },
                            true),
                    true, true});
+  // Ends apart by exactly 2^-20 on every backend (x = u (1 - u) + 2^-20 u at u = 0 and 1), far inside the bound: the
+  // weld must change the last column's bits wherever it runs, including where the evaluator's seams are equal already.
+  cases.push_back({fixture("ends 2^-20 apart", {48, 6, 0, 1, -1, 1}, steps,
+                           [](auto u, auto z, auto t, auto) {
+                             return std::array{u * (1.0 - u) + u / 1048576.0 + 0.0 * t, 0.3 * pe::sin(kPi * u), z};
+                           }),
+                   true, false});
   // A grid smaller than one workgroup, with 3 samples along each range (the fewest that can close); grids whose outer
   // columns and rows span many workgroups; a torus whose rows with cos w < 0 are outside the domain on both sides of
   // the u seam (a pair both flagged counts as coinciding).
@@ -1135,6 +1142,9 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
                 return std::array{(2.0 + r * pe::cos(w)) * pe::cos(u), (2.0 + r * pe::cos(w)) * pe::sin(u), r * pe::sin(w)};
               }),
   };
+  // A plane far along z: z's rounding allowance (2 here) must not excuse the unit gaps in x and y.
+  open.push_back(fixture("plane at z = 2^19", {21, 21, 0, 1, 0, 1}, steps,
+                         [](auto x, auto y, auto t, auto) { return std::array{x, y, 524288.0 + 0.0 * t}; }));
   open.push_back(fixture("one end outside the domain", {32, 6, 0, float(kTau), -1, 1}, steps,
                          [](auto u, auto z, auto t, auto) {
                            return std::array{pe::cos(u) + 0.0 * pe::sqrt(4.0 - u), pe::sin(u) + 0.0 * t, z};  // u > 4: NaN
@@ -1194,7 +1204,7 @@ TEST_P(Streams, SeamOwnedFlagWordsAreWritten) {
   for (const Grid& g : {Grid{2, 2, 0, 1, 0, 1}, Grid{3, 3, 0, 1, 0, 1}, Grid{5, 70, 0, 1, 0, 1}, Grid{70, 5, 0, 1, 0, 1},
                         Grid{96, 96, 0, 1, 0, 1}, Grid{2048, 4, 0, 1, 0, 1}}) {
     const Fixture f = fixture("nowhere", g, {0.0f, 1.0f}, [](auto u, auto v, auto t, auto) {
-      return std::array{u, v, pe::sqrt(-1.0 - u * u - t * t)};
+      return std::array{u, v, pe::sqrt(-1.0 - u - t * t)};  // dz/du is NaN everywhere: every normal falls back
     });
     const Recorded r = record(dev(), *pp, f);
     ASSERT_TRUE(r.o.buffer);

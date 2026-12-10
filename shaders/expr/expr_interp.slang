@@ -355,7 +355,7 @@ void exprFixup(uint3 gid : SV_DispatchThreadID) {
 }
 
 // The seam (abi.h, "A range that closes on itself"): a pair of end samples coincides when
-// |a - b|max <= kSeamCell (n - 1) c + kSeamMag max(|a|max, |b|max). Derivation: the end of a closed range is its start
+// |a_k - b_k| <= kSeamCell (n - 1) c + kSeamMag max(|a_k|, |b_k|) for each coordinate k. Derivation: the end of a closed range is its start
 // plus a period only up to the f32 rounding of the end parameter as the expression carries it, half an ulp of f32(2 pi)
 // at unit scale, which is 2^-25 of the closing curve's length, about (n - 1) c; and up to f32 rounding of coordinates of
 // the pair's magnitude, a few ulp. Measured at K8.s on Vulkan (L4), both evaluators: closed seams at about 2^-11 of the
@@ -391,8 +391,10 @@ uint seamPair(uint a, uint f, uint gu, uint gv, bool alongU, uint k) {
     bool p0 = posFlag(f, j0), pl = posFlag(f, jl);
     if (p0 || pl) return (p0 && pl) ? bits : bits | openBit;
     float3 A = positionAt(a, j0), B = positionAt(a, jl);
-    float bound = kSeamCell * float(n - 1u) * cell + kSeamMag * max(maxAbs3(A), maxAbs3(B));
-    return maxAbs3(B - A) <= bound ? bits : bits | openBit;
+    // Per coordinate: a large coordinate's rounding allowance excuses a gap in that coordinate only.
+    float3 bound = kSeamCell * float(n - 1u) * cell + kSeamMag * max(abs(A), abs(B));
+    bool3 near = abs(B - A) <= bound;
+    return (near.x && near.y && near.z) ? bits : bits | openBit;
 }
 
 uint flagsOf(uint a, uint f, uint i) {
