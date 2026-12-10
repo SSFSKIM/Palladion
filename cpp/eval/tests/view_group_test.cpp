@@ -817,7 +817,9 @@ struct Ranged {
 };
 std::unique_ptr<Ranged> ranged(const Camera& camera) {
   auto out = std::make_unique<Ranged>();
-  out->b = camera_scene(camera, &out->c);
+  // No morph: a morph under a camera a runtime input drives is V2's expected failure
+  // (MorphBindingTimesWalkPastTheGroup), and the range evaluator refuses a morph's points anyway.
+  out->b = camera_scene(camera, &out->c, nullptr, false);
   if (!out->b) return nullptr;
   ir::Diagnostics d;
   out->r = RangeEvaluator::create(*out->b->container, d);
@@ -875,7 +877,8 @@ TEST(ViewGroup, RangeAnswersUnderTheGroupAreCameraFree) {
   ASSERT_TRUE(base);
   const std::vector<std::string> want = answers(*base);
   // What the identity answers: the moving path's box and footprint, the curve's footprint and the
-  // dot placed by a framed read are enclosed; only the dashed path's box over its moving trim is not.
+  // dot placed by a framed read are enclosed; a function curve has no box (at 6 ranges), and the
+  // dashed path's box is not enclosed while its trim moves (at 4).
   const std::int64_t f = kFlicksPerSecond / 60;
   ir::Diagnostics d;
   ASSERT_TRUE(base->r->box(base->c.path, 0, 4 * f, d)) << messages(d);
@@ -884,7 +887,7 @@ TEST(ViewGroup, RangeAnswersUnderTheGroupAreCameraFree) {
   ASSERT_TRUE(base->r->footprint(base->c.path, 0, 40 * f, d)) << messages(d);
   std::size_t refused = 0;
   for (const std::string& a : want) refused += a.rfind("refused", 0) == 0;
-  EXPECT_LE(refused, 6u);
+  EXPECT_EQ(refused, 10u);
   for (const Variant& v : range_cameras()) {
     SCOPED_TRACE(v.name);
     auto moved = ranged(v.camera);

@@ -3590,8 +3590,10 @@ TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
     ASSERT_EQ(v.feet->size(), 4u);  // unfilled: a hull per segment
     double least = 0;
     for (const FootprintBox& f : *v.feet) least = std::min(least, f.min[0]);
-    EXPECT_LE(least, -0.5 - 0.02);  // half the StrokeWidth, in the group's units, at every zoom
-    EXPECT_GT(least, -0.5 - 0.02 - 1e-9);
+    // Half the StrokeWidth in the group's units at every zoom, widened by (1 + 2^-22) for f32's
+    // narrowing and products taken in another order.
+    EXPECT_LE(least, -0.5 - 0.02 * (1 + 0x1p-22));
+    EXPECT_GT(least, -0.5 - 0.02 - 1e-8);
   }
 }
 
