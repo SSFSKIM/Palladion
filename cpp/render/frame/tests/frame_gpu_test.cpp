@@ -1984,6 +1984,54 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
               (unsigned long long)quad_changes);
 }
 
+// K6.h: a card's glyph coverage is a function of where the glyph lies in the pixel, so it moves as the
+// glyph moves and never jumps. A card of typeset text whose edges, bars' free ends, corners and bowls
+// cross the pixels is turned in its plane by a tenth of a degree a step (an edge moves at most about a
+// tenth of a pixel); at every step each pixel's coverage, read from Y10 as the test above reads it, is
+// within kMost of the exact area of the outlines in that pixel, so between steps it can change only as
+// the area does, within twice that. The two-ray coverage this replaced (K6.b's) missed the area by up to
+// a quarter of a pixel at the ends of bars and at curves' extrema, and switched between those values as
+// a pixel's centre crossed a feature's end: a pop of every such pixel at once, the same on both backends,
+// which a comparison across backends cannot see. kMost: the outlines' cubics as Slug's quadratics (within
+// 1/8192 of a path's extent), the halves Y10 holds, and the oracle's flattening (0.001 px).
+TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) {
+  constexpr double kMost = 0.02;
+  const std::string text = "Ee = -7 + 3o x 4";
+  for (const double size : {7.0, 14.0}) {
+    double worst = 0;
+    size_t n = 0;
+    for (int k = 0; k < 12; ++k) {
+      const double degrees = 2.0 + 0.1 * k;
+      SCOPED_TRACE(std::to_string(size) + " px/em, turned " + std::to_string(degrees) + " degrees");
+      const SlugCard c = slug_card(text, size, degrees);
+      uint32_t seen = dev_->errorCount();
+      Y10Capture y10(*dev_);
+      fr::FrameRenderer r(*dev_, resolve(c.built.preset, dev_->caps()), options());
+      fr::FrameInput in = input(c.built);
+      in.capture = y10.fn();
+      const fr::FrameOutput out = r.render(in);
+      r.read(out);
+      expect_no_new_errors(*dev_, seen, "render");
+      ASSERT_EQ(y10.steps(), 1u);
+      const auto& O = c.oracle;
+      double most = 0;
+      size_t at = 0;
+      for (size_t i = 0; i < O.coverage.size(); ++i) {
+        const Y10Capture::Pixel p = y10.at(0, i);
+        const double gpu = (p.O[0][0] + p.O[1][0] + p.O[2][0] + p.O[3][0]) / 4;
+        const double e = std::abs(gpu - O.coverage[i]);
+        if (e > most) most = e, at = i;
+        n += gpu > 0 || O.coverage[i] > 0;
+      }
+      EXPECT_LE(most, kMost) << "pixel " << at % size_t(O.width) << ", " << at / size_t(O.width) << " (rows down): exact "
+                             << O.coverage[at];
+      worst = std::max(worst, most);
+    }
+    std::printf("[ slug ] %s: %.0f px/em over 12 steps of a tenth of a degree: largest |coverage - exact area| %.4f over %zu pixels\n",
+                rhi::backendName(backend()), size, worst, n);
+  }
+}
+
 // Card glyphs of alpha about and below a half's least: 2^-22 to 2^-24, kept, then 2^-26 to 2^-30,
 // whose stored alpha rounds to 0 whatever the coverage (2^-25, the tie, is left out: an interior
 // pixel's coverage is 1 or a rounding below it), lit hard over a lit wall, so that their premultiplied
