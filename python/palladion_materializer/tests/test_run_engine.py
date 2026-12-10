@@ -98,7 +98,7 @@ def fake():
 
 
 @pytest.fixture
-def world(tmp_path, fake):
+def world(tmp_path, fake, engine_runtime_dir):
     """A host: a materializer home (ledger, blobs, a directory remote), the ElevenLabs stand-in,
     and a project directory ``proj`` (project ``demo``)."""
     secrets = tmp_path / "secrets"
@@ -106,7 +106,8 @@ def world(tmp_path, fake):
     (secrets / "key").write_text(KEY + "\n")
     env = Env(tmp_path, extra_env={"PALLADION_ELEVENLABS_API": fake.url,
                                    "PALLADION_ELEVENLABS_KEY_FILE": str(secrets / "key"),
-                                   "PALLADION_CLI": str(CLI), "PALLADION_PYTHON": script_python()})
+                                   "PALLADION_CLI": str(CLI), "PALLADION_PYTHON": script_python(),
+                                   "PALLADION_RUNTIME_DIR": engine_runtime_dir})
     env.home.mkdir(parents=True)
     (env.home / "config.json").write_text(json.dumps({"accounts": {"elevenlabs": "test"}}))
     env.proj = _project(tmp_path / "proj")
@@ -351,6 +352,17 @@ def test_steps_7_and_8_through_the_real_ports(world, tmp_path):
     assert (st, fs.renders) == ("STALE_CONDITIONING", 1)
     with materializer() as m:
         assert len(m.adapters[("mock", "recoverable/video")].calls()) == mock_calls  # no call after the first
+
+
+def test_the_daemon_these_tests_start_is_in_their_own_runtime_directory(world):
+    """Not the user's shared one, and not left to idle: ``engine_runtime_dir`` stops it at the session's end."""
+    script = _script(world.proj, 'scene = Scene(fps=30)\nc = Circle(radius=1, color=BLUE, key="c")\n'
+                                 'scene.timeline = Sequential(FadeIn(c, run_time=1.0))\n')
+    ScriptBuilder(script, world.proj / "scene.out", script_python(), world.env()).build()
+    own = world.env()["PALLADION_RUNTIME_DIR"]
+    status = subprocess.run([str(CLI), "daemon", "status"], env=world.env(), capture_output=True, text=True, timeout=120).stdout
+    assert status.startswith("running") and f" at {own}/palladiond-" in status, status
+    assert Path(own).name.startswith("pld-c6-") and list(Path(own).glob("palladiond-*.sock"))
 
 
 def test_a_rendered_frame_is_the_pixels_of_its_render_key(world, tmp_path):

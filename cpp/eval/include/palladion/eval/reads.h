@@ -18,10 +18,28 @@
 //   parent's paint;
 // - a geometry step waits for the node's transform, for the properties that change
 //   its points (trim, dash offset, morph progress, geometry), and for
-//   what the reads of its geometry's expressions read;
+//   what the reads of its geometry's expressions read; a node under a box read in a
+//   frame whose points do not follow its current placement (ReadGraph::unplaced) does
+//   not wait for its transform (a warp's placement is its start capture's:
+//   ReadGraph::warp_waits);
 // - a read of a property waits for that property's step (and, for a morph's style,
 //   its MorphProgress step); of a world element, for the node's transform step; of a
-//   box, for the geometry steps of the node and of every descendant.
+//   box, for the geometry steps of the node and of every descendant (and the
+//   transform steps of those unplaced).
+//
+// A World or box read in a frame (Read.frame) answers in the coordinates of an
+// ancestor-or-self of its node: through R(m), the product of the local transforms of
+// the nodes below the frame down to m, composed as the world transform is
+// (SceneEvaluator::Impl::relative). It waits for the transform properties of the nodes
+// that product holds instead of a transform step, so it reaches nothing at or above
+// the frame: a world element, those of the node and its ancestors below the frame; a
+// box, those and the subtree's geometry steps (a box of the frame itself, none of the
+// frame's own). Two kinds of points follow placement further (point_frames): a
+// curve's follow the stretch of its world transform (scene.cpp samples it at the
+// frame tolerance through it), so its geometry step still waits for its transform and
+// its box in a frame reaches the whole chain; a warp's were mapped through the
+// transform into its embedding that the warp captured at its start (captures.h), so
+// its box reaches up to its card's root, or the whole chain on the screen.
 //
 // The order is the steps' topological order, ties broken by node order then step
 // kind, so it does not depend on how the graph was found. A cycle is the build error
@@ -37,8 +55,11 @@
 // where an ancestor lays out its children, a re-choice pose names it or an ancestor
 // that states avoid, or a travel places it or an ancestor: Baked.layout_travel); a box
 // read, that of the world and of
-// the point-changing properties and geometry expressions of the node's subtree.
-// They are computed to a fixpoint over the graph.
+// the point-changing properties and geometry expressions of the node's subtree. In a
+// frame, only the node and its ancestors below the frame count for the transform; a
+// curve's box adds the rotation, angle and scale of the frame and every node above it,
+// which set its sampling's stretch, and a warped node's box the transform its warp
+// captures. They are computed to a fixpoint over the graph.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -50,12 +71,14 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/eval/scene.h"
 #include "palladion/ir/diagnostics.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::eval {
 
-struct EvaluatedScene;
+/// Read.frame's default: the world (no frame).
+inline constexpr std::uint32_t kWorldFrame = 0xFFFFFFFFu;
 
 /// How many components a read channel has: a property's own count, 16 for a world
 /// transform, 6 for a box (min x, y, z, max x, y, z).
@@ -64,7 +87,8 @@ std::uint32_t read_components(schema::ReadChannel channel, schema::PropertyId pr
 /// Graph facts with every Read leaf carrying the binding times of what it reads,
 /// transitively (the header); `facts` are validate()'s for `graph`. Nothing, with a
 /// PACKAGE_INVALID diagnostic, when a read entry or a Read leaf is malformed (a node,
-/// channel, property or component out of range) or a parent does not precede its child.
+/// channel, property or component out of range; a frame on a Property read, or a frame
+/// that is neither the node nor an ancestor of it) or a parent does not precede its child.
 std::optional<std::vector<NodeFacts>> facts_through_reads(const schema::ScenePackage& package, const Graph& graph,
                                                           std::span<const NodeFacts> facts,
                                                           ir::Diagnostics& diagnostics);
@@ -124,7 +148,52 @@ struct ReadGraph {
   std::vector<std::vector<std::uint32_t>> waits;
   std::vector<std::vector<std::uint32_t>> read_steps;
   std::vector<std::uint32_t> position;
+  /// Per node, whether its geometry step does not wait for its transform step: a node
+  /// in the subtree of a box read in a frame whose points do not follow its world
+  /// transform (not a curve, not warped), so that read reaches nothing at or above its
+  /// frame. Empty when no node is.
+  std::vector<char> unplaced;
+  /// Per node, for an unplaced warped node, what its warp's start capture waits for
+  /// besides its geometry step's waits, as positions in `order`: its placement in its
+  /// embedding (captures.cpp embedding_frame), the transform step on the screen, the
+  /// transform properties below its card's root on a card. Empty when no node needs it.
+  std::vector<std::vector<std::uint32_t>> warp_waits;
 };
+
+/// A node a read reaches, and the frame its ancestors stop at: those strictly below
+/// `frame` come with it (none when it is the frame; kWorldFrame: all of them).
+struct ReadTarget {
+  std::uint32_t node = 0, frame = kWorldFrame;
+  auto operator<=>(const ReadTarget&) const = default;
+};
+
+/// point_frames' value for a node whose points are its own, whatever its placement.
+inline constexpr std::uint32_t kOwnPoints = 0xFFFFFFFEu;
+
+/// Per node, the frame its warp's start captures its placement in (captures.cpp
+/// embedding_frame): for a warped node (a Geometry track with clips) the root of the card
+/// it lies on, or kWorldFrame on the screen; kOwnPoints for a node without a warp.
+std::vector<std::uint32_t> warp_frames(const schema::Composition& comp);
+
+/// Per node, how far up its own points follow its placement (the header): kWorldFrame
+/// for a curve (its sampling's stretch); with `warps`, the higher of that and its warp
+/// frame for a warped node (at any instant, so that one of its warps may hold); kOwnPoints
+/// for any other. Without `warps`, for a reader that follows a warp's capture at its start.
+std::vector<std::uint32_t> point_frames(const schema::Composition& comp, bool warps = true);
+
+/// Whether `p` places a node in its parent (its transform's own factors): a node in its
+/// own frame (a box read whose frame is its node) follows none of them.
+bool places(schema::PropertyId p);
+
+/// Appends what `read` targets: its node, and for a box read every node under it, each
+/// with the read's frame, or a higher one where the node's points follow placement
+/// further (`frames`: point_frames). A World read in its own node's frame targets
+/// nothing (it is the identity). A target that is its own frame brings what makes its
+/// points, nothing of what places it (places). NodeReach and morph_bake.cpp's
+/// SampleReach follow it.
+void read_targets(const schema::Composition& comp, const schema::Read& read,
+                  std::span<const std::vector<std::uint32_t>> children, std::span<const std::uint32_t> frames,
+                  std::vector<ReadTarget>& out);
 
 /// A step's index in node-major order: per node, its properties by id, then its
 /// transform, paint and geometry (`property` counts for Kind::Property only).
@@ -139,7 +208,9 @@ std::optional<ReadGraph> read_graph(const schema::ScenePackage& package, const G
 /// prepared once per package. From a node: its ancestors, and every node a read in
 /// its own or its ancestors' values targets (base values, every clip on its tracks,
 /// its geometry's expressions; captured reads included), a box read reaching its
-/// target's whole subtree; and so on from each node reached, transitively.
+/// target's whole subtree; and so on from each node reached, transitively. A node a
+/// read in a frame reaches brings its ancestors only up to below the frame (a curve
+/// in a box read's subtree, all of them: reads.h's header).
 class NodeReach {
  public:
   /// The package's reach, its expressions and reads checked as the build's
@@ -155,7 +226,9 @@ class NodeReach {
   /// for a node past the package's node count.
   std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
 
-  /// What a set of nodes reaches, found in one traversal, with a shortest chain to each.
+  /// What a set of nodes reaches, found in one traversal, with a shortest chain to each:
+  /// what `reached` follows, but a read's target with all its ancestors whatever its
+  /// frame (the evaluator's mask is per node: reads.cpp).
   class Chains {
    public:
     /// From one of the nodes to `target`, `target` last: each node reaches the next
@@ -170,13 +243,15 @@ class NodeReach {
   /// The chains from `from` (every node in range).
   Chains chains(std::span<const std::uint32_t> from) const;
 
-  /// Per node, whether it reaches one of `targets` or is one (every node in range):
-  /// what `reached` follows, walked backwards once from all of them.
+  /// Per node, whether it reaches one of `targets` or is one (every node in range), as
+  /// `chains` follows it, walked backwards once from all of them.
   std::vector<char> reaching(std::span<const std::uint32_t> targets) const;
 
  private:
   std::vector<std::int32_t> parent_;
-  std::vector<std::vector<std::uint32_t>> targets_;  // per node: what its values' reads target; empty without reads
+  std::vector<std::uint32_t> depth_;               // per node: its ancestors' count
+  std::vector<std::vector<ReadTarget>> targets_;  // per node: what its values' reads target; empty without reads
+  std::vector<std::vector<ReadTarget>> place_;    // per node: those of its placing values' only (places)
 };
 
 /// A node's path geometry in local units, for box reads: verbs and x, y per point.
@@ -187,11 +262,14 @@ struct LocalPath {
 
 /// The box of node `node`'s subtree in `scene` (the header): over every control
 /// point, or only the anchors (the on-curve points), each carried through its node's
-/// world transform; min x, y, z then max x, y, z, and zeros when the subtree has no
-/// point. `children` lists each node's children; `path(i)` gives node i's path, or
-/// nothing for a node without one, whose bounds' corners stand in (a surface).
+/// world transform, or through `in_frame(m)` when it is given (R(m) of a read in a
+/// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
+/// `children` lists each node's children; `path(i)` gives node i's path, or nothing
+/// for a node without one, whose bounds' corners stand in (a surface): its world
+/// bounds, or its local bounds through `in_frame(m)`.
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
                                   std::span<const std::vector<std::uint32_t>> children,
-                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path);
+                                  const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
+                                  const std::function<const Mat4&(std::uint32_t)>& in_frame = {});
 
 }  // namespace palladion::eval

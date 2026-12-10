@@ -140,27 +140,32 @@ class Tracked:
 class ReadTarget:
     """What a Read leaf reads (C3 AD6; package.fbs Read): `node` by identity, a
     channel ("property", "world", "anchor_box", "points_box"), the property id for
-    the property channel, a component, and whether it is captured at the start of
-    the clip whose expression holds it."""
+    the property channel, a component, whether it is captured at the start of
+    the clip whose expression holds it, and the node whose coordinates a world or box
+    read answers in (Read.frame: `node` or an ancestor, by identity; None, the world)."""
 
     node: object
     channel: str
     property: int
     component: int
     captured: bool
+    frame: object = None
 
     def _key(self) -> tuple:
-        return (id(self.node), self.channel, self.property, self.component, self.captured)
+        return (id(self.node), self.channel, self.property, self.component, self.captured,
+                None if self.frame is None else id(self.frame))
 
     def __eq__(self, other) -> bool:
-        return isinstance(other, ReadTarget) and other.node is self.node and other._key() == self._key()
+        return (isinstance(other, ReadTarget) and other.node is self.node and other.frame is self.frame
+                and other._key() == self._key())
 
     def __hash__(self) -> int:
         return hash(self._key())
 
     def __repr__(self) -> str:
         what = self.channel if self.channel != "property" else f"property {self.property}"
-        return (f"{type(self.node).__name__}.{what}[{self.component}]" + (" captured" if self.captured else ""))
+        return (f"{type(self.node).__name__}.{what}[{self.component}]" + (" captured" if self.captured else "")
+                + ("" if self.frame is None else f" in {type(self.frame).__name__}"))
 
 
 READ_CHANNELS = {"property": fb.ReadChannel.Property, "world": fb.ReadChannel.World,
@@ -476,19 +481,21 @@ class Node:
             raise ValueError(f"{prop} has {p.components} component(s)")
         return read(ReadTarget(self, "property", p.pid, int(component), bool(captured)))
 
-    def read_world(self, element: int, *, captured: bool = False) -> Expr:
-        """Element `element` (0-15, column-major) of the node's world transform."""
+    def read_world(self, element: int, *, captured: bool = False, frame: Node | None = None) -> Expr:
+        """Element `element` (0-15, column-major) of the node's world transform; with
+        `frame` (this node or an ancestor), of its transform in that node's coordinates:
+        the local transforms below `frame` down to this node (package.fbs Read.frame)."""
         if not 0 <= element < 16:
             raise ValueError("a world transform has 16 elements")
-        return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured)))
+        return read(ReadTarget(self, "world", P.Translation, int(element), bool(captured), frame))
 
-    def read_box(self, which: str, component: int, *, captured: bool = False) -> Expr:
+    def read_box(self, which: str, component: int, *, captured: bool = False, frame: Node | None = None) -> Expr:
         """Component (0-2 min x, y, z; 3-5 max) of the box over the anchors
         (`which="anchor"`) or every control point (`"points"`) of the node and its
-        descendants, in world coordinates."""
+        descendants, in world coordinates, or in `frame`'s (this node or an ancestor)."""
         if which not in ("anchor", "points") or not 0 <= component < 6:
             raise ValueError('read_box("anchor" | "points", component 0-5)')
-        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured)))
+        return read(ReadTarget(self, f"{which}_box", P.Translation, int(component), bool(captured), frame))
 
     # -- clips of progress and of the state at the start (C3 AD7) ---------------
     def progress(self, prop: str, fn: Callable, *, during, release: bool = False, site=None) -> Clip:

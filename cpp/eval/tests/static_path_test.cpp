@@ -1,8 +1,8 @@
 // The static path (K1.e): a frame's snapshot is the same bytes whether its static
 // steps are evaluated once or at every shutter step, and whether the overlay's steps
 // are compared by value or by canonical encoding (the reference path, set_static_path).
-// A generated set: static steps under moving ancestors, live and captured reads,
-// constant expressions, runtime inputs with two input sets, ProgressClips reading
+// A generated set: static steps under moving ancestors, live and captured reads (in
+// the world and in a moving frame), constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
 // poses and travels; every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
@@ -467,6 +467,162 @@ TEST(StaticPath, LayoutPosesChangeAtFrames) {
   });
   ASSERT_TRUE(built);
   same_as_reference("layout", *built);
+}
+
+/// A read of `node` in the coordinates of its ancestor-or-self `frame` (Read.frame).
+E framed(Package& s, std::uint32_t node, C channel, std::uint32_t component, std::uint32_t frame,
+         bool captured = false) {
+  const E leaf = read(s, node, channel, component, P::Translation, captured);
+  s.pkg->composition->reads.back()->frame = frame;
+  return leaf;
+}
+
+TEST(StaticPath, ReadsInAMovingFrame) {
+  // A camera's content group pans, zooms and turns. A path placed in it by reads in its
+  // coordinates, one placed in the world by such a read, and the box of a plot under a
+  // panning group all hold while it moves, and move while what they read turns under it;
+  // a capture in its coordinates, and the box of a plot under a zooming group (its
+  // sampling follows the zoom), are there too.
+  using PV = S::PathVerb;
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.tween(view, P::Translation, span(5, 20), constant({0, 0, 0}), constant({3, -1, 0}));
+  s.tween(view, P::Scale, span(5, 20), constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  s.tween(view, P::Angle, span(8, 10), constant({0}), constant({0.6}));
+  const auto g = s.group(view);
+  s.base(g, P::Translation, constant({1, 0.5, 0}));
+  s.tween(g, P::Angle, span(14, 8), constant({0}), constant({0.5}));  // reads in the view move here
+  const auto sq = s.path(g, unit_square());
+  const auto label = s.path(view, unit_square());
+  s.base(label, P::Translation,
+         expr({(framed(s, sq, C::World, 12, view) + 0.5).id, framed(s, g, C::AnchorBox, 4, view).id,
+               s.b.constant(0).id}));
+  const auto hud = s.path(0, unit_square());
+  s.base(hud, P::Translation, expr({framed(s, g, C::PointsBox, 3, g).id, s.b.constant(-2).id, s.b.constant(0).id}));
+  const auto pan = s.group();
+  s.tween(pan, P::Translation, span(10, 15), constant({0, 0, 0}), constant({2, 1, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(pan, t, sin(t * 3.0), 0, 2);
+  s.expr_path(0, path_verbs({PV::MoveTo, PV::LineTo}),
+              {framed(s, plot, C::PointsBox, 0, pan), framed(s, plot, C::PointsBox, 1, pan),
+               framed(s, plot, C::PointsBox, 3, pan), framed(s, plot, C::PointsBox, 4, pan)});
+  const auto zoom = s.group();
+  s.tween(zoom, P::Scale, span(12, 10), constant({1, 1, 1}), constant({3, 3, 1}));
+  const auto plot2 = s.curve(zoom, t, sin(t * 3.0), 0, 2);
+  const auto sized = s.path(0, unit_square());
+  s.base(sized, P::Scale, expr({framed(s, plot2, C::PointsBox, 3, zoom).id, s.b.constant(1).id, s.b.constant(1).id}));
+  const auto caught = s.path(0, unit_square());
+  progress(s, caught, P::Translation, span(9, 12),
+           {framed(s, sq, C::World, 12, view, true), s.b.param(2), s.b.param(3)});
+  span.finish(40);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("reads-in-a-moving-frame", *built);
+}
+
+/// A slot Glyph under the equation of three hand items (three_items): its alternates are items 1
+/// and 2, and its Choice is `choice`.
+std::uint32_t choice_slot(Package& s, HandEquation& h, E choice) {
+  S::GlyphT g;
+  g.source_start = 0;
+  g.source_end = 1;
+  for (std::uint32_t k = 1; k < 3; ++k) g.alternates.emplace_back(k, k + 1, 0, 0xFFFFFFFFu);
+  S::NodeKindUnion u;
+  u.Set(std::move(g));
+  const auto slot = s.add(std::move(u), h.node, "Glyph");
+  s.pkg->composition->nodes[slot]->key = "slot";
+  s.base(slot, P::FillColor, constant({0.9, 0.8, 0.2}));
+  s.base(slot, P::FillOpacity, constant({1}));
+  s.base(slot, P::Choice, expr({choice.id}));
+  h.glyphs = {slot};
+  return slot;
+}
+
+/// 0 over the first half of each frame (60 a second), 1 over the second.
+E half_frame(Package& s) { return floor(s.b.time() * 120.0) - floor(s.b.time() * 60.0) * 2.0; }
+
+/// Each of frame f's 8 shutter steps as the static path evaluates it, and in full.
+void steps_of(const SceneEvaluator& e, std::int64_t f, std::vector<EvaluatedScene>& fast,
+              std::vector<EvaluatedScene>& full) {
+  const SceneEvaluator::Impl& impl = impl_of(e);
+  const auto times = e.step_times(f, 8);
+  impl.evaluate_steps(times, fast);
+  full.clear();
+  for (std::int64_t t : times) full.push_back(impl.evaluate(t));
+}
+
+TEST(StaticPath, AChoiceSwitchingWithinAFrameRedrawsAGlyphPlacedByItsOwnBox) {
+  // A slot whose Choice switches items halfway through each frame, placed by its own points box
+  // in its own coordinates: its geometry step runs before its transform (it does not wait for
+  // it), yet at every shutter step its outline is the chosen item's, as a full evaluation gives.
+  Package s;
+  s.t().root = s.frames(4);
+  HandEquation h = three_items(s, false);
+  const auto slot = choice_slot(s, h, half_frame(s));
+  s.base(slot, P::Translation, expr({framed(s, slot, C::PointsBox, 3, slot).id, s.b.constant(0).id, s.b.constant(0).id}));
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 1; f < 3; ++f) {
+    SCOPED_TRACE(f);
+    std::vector<EvaluatedScene> fast, full;
+    steps_of(*e, f, fast, full);
+    ASSERT_NE(full.front().nodes[slot][P::Choice][0], full.back().nodes[slot][P::Choice][0]);
+    ASSERT_NE(full.front().nodes[slot].geometry.resource, full.back().nodes[slot].geometry.resource);
+    for (std::size_t k = 0; k < full.size(); ++k) {
+      const EvaluatedNode& got = (fast.size() == 1 ? fast[0] : fast[k]).nodes[slot];
+      const EvaluatedNode& want = full[k].nodes[slot];
+      EXPECT_EQ(got.geometry.resource, want.geometry.resource) << "step " << k;
+      EXPECT_EQ(got.local_bounds.min, want.local_bounds.min) << "step " << k;
+      EXPECT_EQ(got.local_bounds.max, want.local_bounds.max) << "step " << k;
+      EXPECT_EQ(got.world, want.world) << "step " << k;
+    }
+  }
+  same_as_reference("choice-in-a-frame-own-box", *built);
+}
+
+TEST(StaticPath, AGlyphAtTheEmptyChoiceLaterInAFrameHasAnEmptyBoxInAFrame) {
+  // A slot that chooses item 1 over the first half of each frame and the empty choice (1.5)
+  // over the second, read through its points box in its equation's coordinates: at the later
+  // steps the box is an empty subtree's (Manim's: zeros), as a full evaluation gives, not the
+  // extent of the item an earlier step chose.
+  Package s;
+  s.t().root = s.frames(4);
+  HandEquation h = three_items(s, false);
+  const auto slot = choice_slot(s, h, half_frame(s) * 0.5 + 1.0);
+  std::vector<std::uint32_t> box;
+  std::vector<E> leaves;
+  for (std::uint32_t c = 0; c < 6; ++c) {
+    leaves.push_back(framed(s, slot, C::PointsBox, c, h.node));
+    box.push_back(std::uint32_t(s.pkg->composition->reads.size() - 1));
+  }
+  const auto follower = s.path(0, unit_square());
+  E sum = s.b.constant(0);
+  for (const E& l : leaves) sum = sum + l;
+  s.base(follower, P::Translation, expr({sum.id, s.b.constant(0).id, s.b.constant(0).id}));
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 1; f < 3; ++f) {
+    SCOPED_TRACE(f);
+    std::vector<EvaluatedScene> fast, full;
+    steps_of(*e, f, fast, full);
+    ASSERT_EQ(full.front().nodes[slot][P::Choice][0], 1.0);
+    ASSERT_EQ(full.back().nodes[slot][P::Choice][0], 1.5);
+    EXPECT_NE(full.front().reads[box[3]], 0.0);  // item 1's extent
+    for (std::size_t k = 0; k < full.size(); ++k) {
+      const EvaluatedScene& got = fast.size() == 1 ? fast[0] : fast[k];
+      const bool empty = full[k].nodes[slot][P::Choice][0] != 1.0;
+      for (std::uint32_t c = 0; c < 6; ++c) {
+        EXPECT_EQ(got.reads[box[c]], full[k].reads[box[c]]) << "step " << k << " component " << c;
+        if (empty) EXPECT_EQ(got.reads[box[c]], 0.0) << "step " << k << " component " << c;
+      }
+    }
+  }
+  same_as_reference("empty-choice-box-in-a-frame", *built);
 }
 
 TEST(StaticPath, TravelsMoveTheirNodesOverTheirFrames) {

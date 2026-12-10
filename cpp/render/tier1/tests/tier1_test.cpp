@@ -4,7 +4,16 @@
 // more, Vulkan's maxStorageBufferRange does not. K6.e.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <numbers>
+#include <optional>
+#include <random>
+#include <cstdlib>
+#include <bit>
+#include <cstdio>
 #include <string>
 
 #include "../src/internal.h"
@@ -62,4 +71,425 @@ TEST(Tier1NodePool, ABindingBelowOneNodeHoldsNone) {
   EXPECT_EQ(t1::most_nodes(t1::kNodeBytes, t1::kNodeBytes, false), 1u);
   EXPECT_EQ(t1::most_nodes(t1::kTileStripes * t1::kTileNodeBytes - 1, t1::kTileNodeBytes, true), 0u);
   EXPECT_EQ(t1::most_nodes(t1::kTileStripes * t1::kTileNodeBytes, t1::kTileNodeBytes, true), t1::kTileStripes);
+}
+
+// K6.g: a card's depth (internal.h, card_depth_plane and card_centre_depth, the shader's arithmetic).
+namespace {
+using M = std::array<double, 16>;  // columns
+M mul(const M& a, const M& b) {
+  M r{};
+  for (int c = 0; c < 4; ++c)
+    for (int i = 0; i < 4; ++i)
+      for (int k = 0; k < 4; ++k) r[c * 4 + i] += a[k * 4 + i] * b[c * 4 + k];
+  return r;
+}
+// Plane-local -> view: turned ax about X, then ay about Y, then moved.
+M plane_matrix(double ax, double ay, double tx, double ty, double tz) {
+  const double cx = std::cos(ax), sx = std::sin(ax), cy = std::cos(ay), sy = std::sin(ay);
+  return {cy, 0, -sy, 0, sy * sx, cx, cy * sx, 0, sy * cx, -sx, cy * cx, 0, tx, ty, tz, 1};
+}
+// Reversed-Z projections (depth 1 at near, 0 at far), as tier1.cpp makes them.
+M perspective(double fov, double aspect, double n, double f) {
+  const double t = 1 / std::tan(fov / 2);
+  return {t / aspect, 0, 0, 0, 0, t, 0, 0, 0, 0, n / (f - n), -1, 0, 0, f * n / (f - n), 0};
+}
+std::array<float, 16> floats(const M& m) {
+  std::array<float, 16> r;
+  for (int i = 0; i < 16; ++i) r[i] = float(m[i]);
+  return r;
+}
+// The exact depth of the plane of float matrix m at framebuffer (X, Y): the card point that projects
+// there, solved in long double, and its z / w. Null when that point is behind the camera or outside
+// the card's quad, |x| <= 1, |y| <= 0.6.
+std::optional<long double> exact_depth(const std::array<float, 16>& m, double X, double Y, double W, double H) {
+  const long double xn = 2 * X / W - 1, yn = 1 - 2 * Y / H;
+  long double r[2][3];  // rows: (cx - xn cw), (cy - yn cw) as a x + b y + c
+  for (int row = 0; row < 2; ++row) {
+    const long double t = row == 0 ? xn : yn;
+    for (int col = 0; col < 3; ++col) {
+      const int base = col == 2 ? 12 : col * 4;
+      r[row][col] = (long double)m[base + row] - t * (long double)m[base + 3];
+    }
+  }
+  const long double det = r[0][0] * r[1][1] - r[0][1] * r[1][0];
+  const long double x = (-r[0][2] * r[1][1] + r[0][1] * r[1][2]) / det, y = (-r[0][0] * r[1][2] + r[0][2] * r[1][0]) / det;
+  const long double w = m[3] * x + m[7] * y + m[15], z = m[2] * x + m[6] * y + m[14];
+  if (w <= 0 || std::abs(x) > 1 || std::abs(y) > 0.6L) return std::nullopt;
+  return z / w;
+}
+// Ulps of float v between it and x.
+double ulps(float v, long double x) { return double(std::abs((long double)v - x) / (long double)(std::nextafter(v, INFINITY) - v)); }
+}  // namespace
+
+// The depth the shader computes at a pixel of the card is the plane's there, to within a few ulps:
+// tilted cards under perspective at 640 x 360 and at 4K, steep ones far in a corner of the 4K frame
+// included, at every pixel the card covers (its quad of 2 x 1.2 m); and a steep card of an orthographic
+// 4096 x 4096 frame whose x and y slopes nearly cancel (about 4.05 and -4 a pixel), at every pixel of
+// its band in [0, 1] up to 3000 pixels from the anchor (the review's case: slopes held to 22 bits
+// missed it by 1.6e-3). The figures are printed: the largest error in ulps of the depth and absolute.
+TEST(Tier1CardDepth, TheCardDepthIsThePlanesAtEveryPixelOfTheCard) {
+  struct Case {
+    const char* name;
+    uint32_t W, H;
+    double ax, ay, tx, ty, tz;
+  };
+  const Case cases[] = {{"640x360, the example's tilt", 640, 360, -1.4, 0.6, 0.4, 0.3, -6},
+                        {"4K, facing", 3840, 2160, 0, 0, 0, 0, -5},
+                        {"4K, steep, far corner", 3840, 2160, -1.45, 0.3, 3.6, 2.0, -6},
+                        {"4K, steep the other way, far corner", 3840, 2160, 1.35, -1.2, -3.5, -1.9, -5.5}};
+  auto report = [](const char* name, size_t pixels, double worst, double worst_abs) {
+    std::printf("[ card depth ] %s: %zu pixels, worst %.2f ulps, %.3g absolute\n", name, pixels, worst, worst_abs);
+    EXPECT_GT(pixels, 100u) << name;
+    EXPECT_LE(worst, 4.0) << name;
+  };
+  for (const Case& c : cases) {
+    const M proj = perspective(0.9, double(c.W) / c.H, 0.1, 100);
+    const std::array<float, 16> m = floats(mul(proj, plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz)));
+    const t1::CardPlane q = t1::card_depth_plane(m.data(), c.W, c.H);
+    double worst = 0, worst_abs = 0;
+    size_t pixels = 0;
+    for (uint32_t py = 0; py < c.H; ++py)
+      for (uint32_t px = 0; px < c.W; ++px) {
+        const std::optional<long double> z = exact_depth(m, px + 0.5, py + 0.5, c.W, c.H);
+        if (!z) continue;
+        ++pixels;
+        const float got = t1::card_centre_depth(q, int(px), int(py));
+        worst = std::max(worst, ulps(got, *z));
+        worst_abs = std::max(worst_abs, double(std::abs((long double)got - *z)));
+      }
+    report(c.name, pixels, worst, worst_abs);
+  }
+  // Orthographic planes z = alpha xn + beta yn + c over a 4096 x 4096 frame, at every pixel within
+  // 3000 pixels of the anchor where z is in [0, 1].
+  auto ortho = [&](const char* name, float alpha, float beta, float c) {
+    const uint32_t W = 4096, H = 4096;
+    const std::array<float, 16> m = {1, 0, alpha, 0, 0, 1, beta, 0, 0, 0, 0, 0, 0, 0, c, 1};
+    const t1::CardPlane q = t1::card_depth_plane(m.data(), W, H);
+    const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
+    double worst = 0, worst_abs = 0;
+    size_t pixels = 0;
+    for (uint32_t py = 0; py < H; ++py)
+      for (uint32_t px = 0; px < W; ++px) {
+        const long double xn = 2 * (px + 0.5L) / W - 1, yn = 1 - 2 * (py + 0.5L) / H;
+        const long double z = (long double)alpha * xn + (long double)beta * yn + (long double)c;
+        if (z < 0 || z > 1 || std::abs(int(px) - int(xy & 0xFFFFu)) > 3000 || std::abs(int(py) - int(xy >> 16)) > 3000) continue;
+        ++pixels;
+        const float got = t1::card_centre_depth(q, int(px), int(py));
+        worst = std::max(worst, ulps(got, z));
+        worst_abs = std::max(worst_abs, double(std::abs((long double)got - z)));
+      }
+    report(name, pixels, worst, worst_abs);
+  };
+  // The first review's case: slopes of about 4.049 and -4 a pixel (dz/dX = 2 alpha / W, dz/dY = -2 beta
+  // / H), x against y; slopes held to 22 bits missed it by 1.6e-3.
+  ortho("4096x4096 orthographic, x and y cancelling", float(4.04900217 * 4096 / 2), float(4.0 * 4096 / 2), 0.5f);
+  // The second's: slopes -2^-11 and 2^-27 a pixel, the slope against the anchor's 0.5 (a sum of the
+  // products before the anchor rounded 2^-27 to 0).
+  ortho("4096x4096 orthographic, slope cancelling the anchor", -1.0f, -std::ldexp(1.0f, -16), 0.5f);
+  {  // the last review's: a 10 x 10 orthographic frame whose plane is exactly 0 at the anchor pixel (9, 5),
+     // xn = 9 / 10 not a binary fraction (rounding it before the terms cancelled left 2^-115)
+    const std::array<float, 16> m = {1, 0, 5.0f / 1024, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1.0f / 2048, 1};
+    const t1::CardPlane q = t1::card_depth_plane(m.data(), 10, 10);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(q[10]), 9u | (5u << 16));
+    EXPECT_EQ(t1::card_centre_depth(q, 9, 5), 0.0f);
+  }
+  {  // that case's pixel exactly: the anchor (0, 0) at depth 0.5, 1024 pixels across and 1 down
+    t1::CardPlane q{};
+    q[0] = -std::ldexp(1.0f, -11), q[4] = std::ldexp(1.0f, -27), q[8] = 0.5f;
+    q[10] = std::bit_cast<float>(0u);
+    EXPECT_EQ(t1::card_centre_depth(q, 1024, 1), std::ldexp(1.0f, -27));
+  }
+}
+// The arithmetic does not depend on contraction: each product is exact, so evaluating every
+// product-and-sum as one fused multiply-add gives the same bits, at every pixel of a 4K frame.
+TEST(Tier1CardDepth, FusedAndUnfusedEvaluationsAgreeBitForBit) {
+  const uint32_t W = 3840, H = 2160;
+  const std::array<float, 16> m = floats(mul(perspective(0.9, double(W) / H, 0.1, 100), plane_matrix(-1.2, 0.5, 1.0, 0.5, -6)));
+  const t1::CardPlane q = t1::card_depth_plane(m.data(), W, H);
+  const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
+  const std::array<float, 2> sl = t1::card_sample_slopes(q);
+  size_t differ = 0;
+  for (uint32_t py = 0; py < H; py += 3)
+    for (uint32_t px = 0; px < W; px += 3) {
+      const float dx = float(int(px) - int(xy & 0xFFFFu)), dy = float(int(py) - int(xy >> 16));
+      // The products fused into the sums they feed: n = fma(piece, d, s).
+      float s = q[8], e = q[9];
+      for (int k = 0; k < 8; ++k) {
+        const float piece = q[size_t(k / 2 + (k % 2) * 4)], d = k % 2 ? dy : dx;
+        const float n = std::fma(piece, d, s), bv = n - s, err = (s - (n - bv)) + (std::fma(piece, d, -bv));
+        s = n;
+        e = e + err;
+      }
+      const float fused = s + e;
+      differ += fused != t1::card_centre_depth(q, int(px), int(py));
+      // A sample's offsets: the slopes by odd eighths.
+      for (const float o : {-0.375f, -0.125f, 0.125f, 0.375f})
+        for (const float v : sl) {
+          const float z = t1::card_centre_depth(q, int(px), int(py));
+          differ += std::fma(v, o, z) != z + v * o;
+        }
+    }
+  EXPECT_EQ(differ, 0u);
+  // A slope of 1 + 2^-23 a pixel (the review's: pieces of it summed would need 24 bits, and by 3/8 a
+  // product that rounds): the sample slopes are contiguous 22-bit truncations, so the products stay exact.
+  const std::array<float, 16> m2 = {1, 0, float(2048 * (1 + std::ldexp(1.0, -23))), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5f, 1};
+  const t1::CardPlane q2 = t1::card_depth_plane(m2.data(), 4096, 4096);
+  for (const float v : t1::card_sample_slopes(q2))
+    for (const float o : {-0.375f, -0.125f, 0.125f, 0.375f})
+      for (const float z : {0.5f, 0.1f, 0.9999999f, 1e-6f}) EXPECT_EQ(std::fma(v, o, z), z + v * o) << v << " " << o << " " << z;
+}
+
+// An exactly edge-on card has finite planes, zero slopes; a card turning through edge-on keeps
+// finite depths at every pixel on the frames either side of it.
+TEST(Tier1CardDepth, ACardThroughEdgeOnKeepsFiniteDepths) {
+  const uint32_t W = 640, H = 360;
+  const M proj = perspective(0.9, double(W) / H, 0.1, 100);
+  for (double turn : {-1e-3, -1e-6, 0.0, 1e-6, 1e-3}) {
+    const double ay = std::numbers::pi / 2 + turn;
+    std::array<float, 16> m = floats(mul(proj, plane_matrix(0, ay, 0, 0, -6)));
+    if (turn == 0.0) {  // exactly edge-on: the plane's x axis along the view, in floats too
+      m[0] = 0, m[1] = 0;
+    }
+    const t1::CardPlane q = t1::card_depth_plane(m.data(), W, H);
+    for (float v : q) EXPECT_TRUE(std::isfinite(v)) << turn;
+    for (uint32_t py = 0; py < H; py += 7)
+      for (uint32_t px = 0; px < W; px += 7) EXPECT_TRUE(std::isfinite(t1::card_centre_depth(q, int(px), int(py)))) << turn;
+  }
+}
+
+// Random cards (K6.g, after two reviews each found a case outside the chosen ones): planes drawn from
+// what a card can be -- perspective and orthographic cameras, near planes from 1 mm to 10 m and far
+// planes up to 10^7 times further, cards of any tilt (a fifth of them within 10^-9..10^-1 of edge-on:
+// their plane passes that close to the eye, relative to its distance), origins on and off the frame
+// (the anchor clamps), scales from 1 mm to 1 km, frames from 1 to 16384 pixels a side -- and pixels
+// at random where the plane is in front of the camera with a depth in [0, 1]. Each centre depth and
+// each of the four sample depths is held against the plane evaluated in double-double arithmetic
+// from the card's float matrix, within
+//   ulp(z) / 2 + 2^(2 - 4k) (|A dx| + |B dy| + |z0|)        (a sample's: + 2^-21 (|A| + |B|) 3/8 + ulp)
+// -- correct rounding, but for the slopes' 4 k bits (k = card_piece_bits; 44 bits to 8191 pixels a
+// side) against the terms the depth is summed from; and a fused evaluation must give the same bits.
+// Planes with a slope past the 2^64 clamp are counted, not held (their depths saturate). The seeded
+// sweep is the test; PLD_CARD_DEPTH_SWEEP=N (pairs) with PLD_CARD_DEPTH_SEED=S runs a larger one and
+// prints the worst case's inputs.
+namespace {
+struct DD {  // double-double: hi + lo, about 106 bits
+  double hi = 0, lo = 0;
+};
+DD two_sum(double a, double b) {
+  const double s = a + b, bv = s - a;
+  return {s, (a - (s - bv)) + (b - bv)};
+}
+DD dd(double a) { return {a, 0}; }
+DD add(DD a, DD b) {
+  DD s = two_sum(a.hi, b.hi);
+  s.lo += a.lo + b.lo;
+  return two_sum(s.hi, s.lo);
+}
+DD neg(DD a) { return {-a.hi, -a.lo}; }
+DD mul(DD a, DD b) {
+  const double p = a.hi * b.hi, e = std::fma(a.hi, b.hi, -p) + (a.hi * b.lo + a.lo * b.hi);
+  return two_sum(p, e);
+}
+DD div(DD a, DD b) {
+  const double q1 = a.hi / b.hi;
+  const DD r = add(a, neg(mul(b, dd(q1))));
+  const double q2 = r.hi / b.hi;
+  const DD r2 = add(r, neg(mul(b, dd(q2))));
+  return add(two_sum(q1, q2), dd(r2.hi / b.hi));
+}
+double ulp_of(double z) {  // of the float nearest z
+  const float f = float(std::abs(z));
+  return double(std::nextafter(f, INFINITY) - f);
+}
+struct CardCase {
+  std::array<float, 16> m;
+  uint32_t W, H;
+};
+// The plane's normal from the float matrix, exactly enough: n_i = (-1)^(i+3) det of the 3 x 3 minor
+// of columns c0, c1, c3 without row i, every product of three floats split by fma.
+std::array<DD, 4> normal_dd(const std::array<float, 16>& m) {
+  double c[3][4];
+  for (int i = 0; i < 4; ++i) c[0][i] = m[i], c[1][i] = m[4 + i], c[2][i] = m[12 + i];
+  std::array<DD, 4> n;
+  for (int i = 0; i < 4; ++i) {
+    int r[3], k = 0;
+    for (int j = 0; j < 4; ++j)
+      if (j != i) r[k++] = j;
+    auto p3 = [&](double a, double b, double d) { return mul(dd(a * b), dd(d)); };  // a b exact (48 bits)
+    DD det = add(add(p3(c[0][r[0]], c[1][r[1]], c[2][r[2]]), neg(p3(c[0][r[0]], c[1][r[2]], c[2][r[1]]))),
+                 add(add(neg(p3(c[1][r[0]], c[0][r[1]], c[2][r[2]])), p3(c[1][r[0]], c[0][r[2]], c[2][r[1]])),
+                     add(p3(c[2][r[0]], c[0][r[1]], c[1][r[2]]), neg(p3(c[2][r[0]], c[0][r[2]], c[1][r[1]])))));
+    n[size_t(i)] = i % 2 == 0 ? neg(det) : det;
+  }
+  return n;
+}
+// The plane's depth at framebuffer (X, Y), and whether the point there is in front of the camera.
+struct Exact {
+  DD z;
+  bool front;
+};
+Exact exact_dd(const std::array<float, 16>& m, const std::array<DD, 4>& n, double X, double Y, uint32_t W, uint32_t H) {
+  // X, Y are pixel centres or sample positions: multiples of 1/8, so 8 X and 8 Y are integers and the
+  // plane is summed over the common denominator 8 W H before one division.
+  const double xi = 16 * X - 8.0 * W, yi = 8.0 * H - 16 * Y;  // 8 W xn, 8 H yn
+  const DD z = neg(div(add(add(mul(n[0], dd(xi * H)), mul(n[1], dd(yi * W))), mul(n[3], dd(8.0 * W * H))), mul(n[2], dd(8.0 * W * H))));
+  const DD xn = div(dd(xi), dd(8.0 * W)), yn = div(dd(yi), dd(8.0 * H));
+  // w at that point: w is affine on the plane too; its sign from the float solve is enough here.
+  const double xnd = xn.hi, ynd = yn.hi;
+  double r[2][3];
+  for (int row = 0; row < 2; ++row)
+    for (int col = 0; col < 3; ++col) {
+      const int base = col == 2 ? 12 : col * 4;
+      r[row][col] = double(m[size_t(base + row)]) - (row == 0 ? xnd : ynd) * double(m[size_t(base + 3)]);
+    }
+  const double det = r[0][0] * r[1][1] - r[0][1] * r[1][0];
+  const double x = (-r[0][2] * r[1][1] + r[0][1] * r[1][2]) / det, y = (-r[0][0] * r[1][2] + r[0][2] * r[1][0]) / det;
+  const double w = double(m[3]) * x + double(m[7]) * y + double(m[15]);
+  return {z, w > 0};
+}
+CardCase random_card(std::mt19937_64& rng) {
+  std::uniform_real_distribution<double> u(0, 1);
+  auto logu = [&](double lo, double hi) { return lo * std::pow(hi / lo, u(rng)); };
+  CardCase c;
+  c.W = uint32_t(std::clamp(logu(1, 16385), 1.0, 16384.0)), c.H = uint32_t(std::clamp(logu(1, 16385), 1.0, 16384.0));
+  const double aspect = double(c.W) / c.H, nearp = logu(1e-3, 10), farp = nearp * logu(10, 1e7);
+  M proj;
+  const bool persp = u(rng) < 0.8;
+  if (persp) {
+    proj = perspective(0.05 + 2.95 * u(rng), aspect, nearp, farp);
+  } else {
+    const double h = logu(1e-2, 1e4);
+    proj = {2 / (h * aspect), 0, 0, 0, 0, 2 / h, 0, 0, 0, 0, 1 / (farp - nearp), 0, 0, 0, farp / (farp - nearp), 1};
+  }
+  // A frame (e0, e1, e2) at random; the origin at a random distance in front, anywhere across the view
+  // and beyond it; a fifth of the cards moved along e2 to pass within a small fraction of the
+  // distance of the eye (near edge-on under perspective; under orthographic, e2 turned near the
+  // image plane instead).
+  auto unit = [&]() {
+    std::normal_distribution<double> g;
+    double v[3] = {g(rng), g(rng), g(rng)}, l = std::hypot(v[0], v[1], v[2]);
+    return std::array<double, 3>{v[0] / l, v[1] / l, v[2] / l};
+  };
+  auto cross = [](std::array<double, 3> a, std::array<double, 3> b) {
+    return std::array<double, 3>{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+  };
+  auto norm = [](std::array<double, 3> a) {
+    const double l = std::hypot(a[0], a[1], a[2]);
+    return std::array<double, 3>{a[0] / l, a[1] / l, a[2] / l};
+  };
+  const double dist = logu(nearp, farp);
+  const double spread = logu(1e-3, 4);  // across the view: tan of the angle off axis
+  std::array<double, 3> o = {spread * (2 * u(rng) - 1) * dist, spread * (2 * u(rng) - 1) * dist, -dist};
+  std::array<double, 3> e2 = unit();
+  const bool edge = u(rng) < 0.2;
+  if (edge) {
+    const double eps = logu(1e-9, 1e-1);
+    if (persp) {  // the plane through o with normal e2 passes eps |o| from the eye
+      const double d = e2[0] * o[0] + e2[1] * o[1] + e2[2] * o[2], l = std::hypot(o[0], o[1], o[2]);
+      for (int i = 0; i < 3; ++i) o[size_t(i)] -= (d - eps * l) * e2[size_t(i)];
+    } else {  // e2 within eps of the image plane
+      e2 = norm({e2[0], e2[1], eps * (u(rng) < 0.5 ? -1 : 1) * std::hypot(e2[0], e2[1])});
+    }
+  }
+  const std::array<double, 3> e0 = norm(cross(e2, unit())), e1 = cross(e2, e0);
+  const double sc = logu(1e-3, 1e3);
+  const M plane = {sc * e0[0], sc * e0[1], sc * e0[2], 0, sc * e1[0], sc * e1[1], sc * e1[2], 0, e2[0], e2[1], e2[2], 0, o[0], o[1], o[2], 1};
+  c.m = floats(mul(proj, plane));
+  return c;
+}
+struct Sweep {
+  uint64_t pairs = 0, planes = 0, clamped = 0, beyond = 0, fused_differ = 0;
+  double worst_c = 0, worst_s = 0;  // the largest error over its bound
+  double worst_ulps = 0;            // the largest centre error in ulps of the depth
+  std::string worst_inputs, worst_ulps_inputs;
+};
+Sweep sweep(uint64_t seed, uint64_t want_pairs) {
+  std::mt19937_64 rng(seed);
+  std::uniform_real_distribution<double> u(0, 1);
+  Sweep r;
+  while (r.pairs < want_pairs) {
+    const CardCase c = random_card(rng);
+    const t1::CardPlane q = t1::card_depth_plane(c.m.data(), c.W, c.H);
+    ++r.planes;
+    // The plane's slopes as computed, before truncation: from the pieces is close enough for the bound.
+    const double A = double(q[0]) + q[1] + q[2] + q[3], B = double(q[4]) + q[5] + q[6] + q[7];
+    if (std::abs(A) >= 0x1p63 || std::abs(B) >= 0x1p63 || std::abs(q[8]) >= 0x1p63f) {
+      ++r.clamped;
+      continue;
+    }
+    const std::array<DD, 4> n = normal_dd(c.m);
+    if (n[2].hi == 0) continue;
+    const int k = int(t1::card_piece_bits(c.W, c.H));
+    const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
+    const std::array<float, 2> sl = t1::card_sample_slopes(q);
+    for (int tries = 0, got_px = 0; tries < 256 && got_px < 16; ++tries) {
+      const int px = int(u(rng) * c.W), py = int(u(rng) * c.H);
+      const Exact e = exact_dd(c.m, n, px + 0.5, py + 0.5, c.W, c.H);
+      if (!e.front || e.z.hi < 0 || e.z.hi > 1) continue;
+      ++got_px, ++r.pairs;
+      const double dx = px - int(xy & 0xFFFFu), dy = py - int(xy >> 16);
+      const double terms = std::abs(A * dx) + std::abs(B * dy) + std::abs(double(q[8]));
+      const double slack = std::ldexp(terms, 2 - 4 * k);
+      const float z = t1::card_centre_depth(q, px, py);
+      const double err = std::abs(add(dd(z), neg(e.z)).hi);
+      const double bound_c = 0.5 * ulp_of(e.z.hi) * (1 + 1e-6) + slack;
+      if (err / ulp_of(e.z.hi) > r.worst_ulps) {
+        r.worst_ulps = err / ulp_of(e.z.hi);
+        char b[320];
+        std::snprintf(b, sizeof b, "most ulps: plane %llu, %ux%u (k %d), pixel (%d, %d) from the anchor by (%g, %g), z %.9g exact %.17g, A %.9g B %.9g, "
+                      "terms / z %.3g", (unsigned long long)r.planes, c.W, c.H, k, px, py, dx, dy, double(z), e.z.hi, A, B, terms / e.z.hi);
+        r.worst_ulps_inputs = b;
+      }
+      auto record = [&](double ratio, double& worst, const char* what) {
+        if (ratio > 1) ++r.beyond;
+        if (ratio > worst) {
+          worst = ratio;
+          char b[512];
+          std::snprintf(b, sizeof b, "%s: seed %llu plane %llu, %ux%u, pixel (%d, %d), z %.9g exact %.17g, A %.9g B %.9g, err/bound %.3g; m =",
+                        what, (unsigned long long)seed, (unsigned long long)r.planes, c.W, c.H, px, py, double(z), e.z.hi, A, B, ratio);
+          r.worst_inputs = b;
+          for (float v : c.m) r.worst_inputs += " " + std::to_string(double(v));
+        }
+      };
+      record(err / bound_c, r.worst_c, "centre");
+      // fused: every product into the sum it feeds
+      {
+        const float fdx = float(dx), fdy = float(dy);
+        float s = q[8], ee = q[9];
+        for (int j = 0; j < 8; ++j) {
+          const float piece = q[size_t(j / 2 + (j % 2) * 4)], d = j % 2 ? fdy : fdx;
+          const float nn = std::fma(piece, d, s), bv = nn - s, er = (s - (nn - bv)) + std::fma(piece, d, -bv);
+          s = nn;
+          ee = ee + er;
+        }
+        r.fused_differ += (s + ee) != z;
+      }
+      for (int si = 0; si < 4; ++si) {
+        static constexpr float kOx[4] = {-0.125f, 0.375f, -0.375f, 0.125f}, kOy[4] = {-0.375f, -0.125f, 0.125f, 0.375f};
+        const float sz = std::clamp((z + sl[0] * kOx[si]) + sl[1] * kOy[si], 0.0f, 1.0f);
+        const float fz = std::clamp(std::fma(sl[1], kOy[si], std::fma(sl[0], kOx[si], z)), 0.0f, 1.0f);
+        r.fused_differ += sz != fz;
+        const Exact es = exact_dd(c.m, n, px + 0.5 + kOx[si], py + 0.5 + kOy[si], c.W, c.H);
+        const double ez = std::clamp(es.z.hi + es.z.lo, 0.0, 1.0);
+        const double errs = std::abs(double(sz) - ez);
+        const double bound_s = bound_c + std::ldexp((std::abs(A) + std::abs(B)) * 0.375, -21) + 2 * ulp_of(ez);
+        record(errs / bound_s, r.worst_s, "sample");
+      }
+    }
+  }
+  return r;
+}
+}  // namespace
+
+TEST(Tier1CardDepth, RandomCardsAreWithinTheBound) {
+  uint64_t pairs = 1000000, seed = 20261210;
+  if (const char* v = std::getenv("PLD_CARD_DEPTH_SWEEP")) pairs = std::strtoull(v, nullptr, 10);
+  if (const char* v = std::getenv("PLD_CARD_DEPTH_SEED")) seed = std::strtoull(v, nullptr, 10);
+  const Sweep r = sweep(seed, pairs);
+  std::printf("[ card depth ] random: seed %llu, %llu pairs on %llu planes (%llu past the slope clamp, not held); worst centre %.3g of its "
+              "bound (%.3g ulps of the depth at worst), worst sample %.3g of its bound; beyond the bound %llu; fused differs %llu\n[ card depth ] %s\n[ card depth ] %s\n",
+              (unsigned long long)seed, (unsigned long long)r.pairs, (unsigned long long)r.planes, (unsigned long long)r.clamped, r.worst_c,
+              r.worst_ulps, r.worst_s, (unsigned long long)r.beyond, (unsigned long long)r.fused_differ, r.worst_inputs.c_str(), r.worst_ulps_inputs.c_str());
+  EXPECT_EQ(r.beyond, 0u);
+  EXPECT_EQ(r.fused_differ, 0u);
 }
