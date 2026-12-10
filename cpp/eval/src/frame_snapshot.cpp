@@ -21,6 +21,10 @@
 //   or a resource trimmed or dashed) inline, its verbs kept. A resource under path operations
 //   goes out by its hash only when they are the identity at every shutter step of the frame
 //   (path_ops.h draws_as_source), else inline at every step, cut or not.
+// - An overlay draw of a node under the view group (Composition.view_group) carries its
+//   scene map at every step, whatever its value: the locals below the group composed as a
+//   framed read composes them (Impl::relative), in double, narrowed once. Its `transform`
+//   stays the world's. No other draw carries one, a card's included.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
@@ -87,7 +91,8 @@ static_assert(S::Paint2D::MAX == S::Paint2D::SolidPaint, "same_draw: a new Paint
 /// non_semantic entity, each scalar by its bits.
 bool same_draw(const S::Draw2DT& a, const S::Draw2DT& b) {
   if (a.geometry.type != b.geometry.type || a.paint.type != b.paint.type || a.fill_rule != b.fill_rule ||
-      !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) || !a.stroke != !b.stroke)
+      !same_bits(a.opacity, b.opacity) || !same_bits(a.transform, b.transform) ||
+      !same_bits(a.scene_map, b.scene_map) || !a.stroke != !b.stroke)
     return false;
   if (const auto* x = a.geometry.AsPathGeometry()) {
     const auto* y = b.geometry.AsPathGeometry();
@@ -224,9 +229,10 @@ class Realizer {
   }
 
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
-  /// identity for the screen).
+  /// identity for the screen). `scene`, for an overlay draw: the state whose relative()
+  /// gives a node under the view group its scene map (Draw2D.scene_map).
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
-             std::vector<std::unique_ptr<S::Draw2DT>>& out) const {
+             std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene* scene = nullptr) const {
     if (!opacity_shows(n.opacity)) return;
     const float opacity = f32(clamp01(n.opacity));
     const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
@@ -244,11 +250,21 @@ class Realizer {
     const std::array<double, 6> a = affine2(transform);
     float m[6];
     for (int k = 0; k < 6; ++k) m[k] = f32(a[k]);
+    // Under the view group, by structure: the locals below it composed in double as the world
+    // transform composes them (relative), narrowed once; the identity included.
+    std::optional<S::Affine2f> to_scene;
+    if (scene && prep(i).in_view) {
+      const std::array<double, 6> s = affine2(e_.relative(*scene, i, e_.view_group, Activation{}));
+      float v[6];
+      for (int k = 0; k < 6; ++k) v[k] = f32(s[k]);
+      to_scene.emplace(flatbuffers::span<const float, 6>(v));
+    }
     auto make = [&](S::PropertyId color, float alpha) {
       auto d = std::make_unique<S::Draw2DT>();
       d->entity = prep(i).entity;
       d->geometry = *geom;
       d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
+      if (to_scene) d->scene_map = std::make_unique<S::Affine2f>(*to_scene);
       S::SolidPaintT paint;
       const auto& c = n[color];
       paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), alpha);
@@ -281,11 +297,11 @@ class Realizer {
     auto o = std::make_unique<S::OverlaySectionT>();
     std::vector<std::vector<std::uint8_t>> encodings;
     const std::size_t first = unresolved_.size();
-    for (const EvaluatedScene& sc : scenes_) {
+    for (EvaluatedScene& sc : scenes_) {
       auto step = std::make_unique<S::OverlayStepT>();
       paint(sc, e_.roots, [&](std::uint32_t i) {
         if (prep(i).draws_2d() && prep(i).embedding == S::Embedding::Screen)
-          draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, step->draws);
+          draws(sc.nodes[i], i, sc.time, sc.nodes[i].world, step->draws, &sc);
       });
       if (reference_ && steps() > 1) {
         flatbuffers::FlatBufferBuilder fbb;
@@ -486,7 +502,9 @@ class Realizer {
   const SceneEvaluator::Impl& e_;
   const bool reference_;
   const std::span<const std::int64_t> times_;
-  std::vector<EvaluatedScene> scenes_;
+  // Mutable for relative()'s products (EvaluatedScene::in_frame), which draws() keeps in the
+  // step's own scene: one Realizer per realize() call, on one thread, as cuts_.
+  mutable std::vector<EvaluatedScene> scenes_;
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending

@@ -45,7 +45,9 @@ struct Field;
 
 namespace palladion::eval {
 
-/// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
+/// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics, and MORPH_ENDPOINT for a
+/// Morph on the other side of the view group from its source or its target
+/// (Composition.view_group); true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
 /// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
