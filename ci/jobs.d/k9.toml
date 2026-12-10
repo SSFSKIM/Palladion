@@ -11,9 +11,10 @@
 # validation, writing a private frame cache; rendered again from its .pldn by the native
 # `palladion` binary with no Python on its path and no cache (raw frames bit-identical, every
 # frame rendered); and once more with the cache on, rendering nothing (cached against
-# --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. It
-# leaves four frames a scene for `examples-xbackend`. Metal on the mini, Vulkan on the L4. The
-# fixture binds its narration, so the job carries its blob.
+# --no-cache bit-identical). No typesetting call while rendering (FD3), zero backend errors. On
+# the mini, its package and four frames a scene are what `examples-xbackend` renders again on
+# the L4. Metal on the mini, Vulkan on the L4. The fixture binds its narration at build, so the
+# job carries its blob.
 name = "replay"
 hosts = ["mac", "l4"]
 needs = ["build"]
@@ -23,18 +24,18 @@ groups = ["premerge"]
 timeout = 40
 
 [[job]]
-# K9's member of xbackend (FD15): the frames `replay` left for each scene, Metal (the mini)
-# against Vulkan (the L4), every pixel within one code for a 2D-only frame and `xbackend-3d` for
-# a frame with Tier-1 content (examples/tools/examples_xbackend.py).
-# In `xbackend` only, not `premerge`: its first complete run (with the entity buffers, run
-# 20261210-001035-c1-k9c-0b60e09-5384) passed every 2D frame and expr_surface's Tier-1 frames, and
-# failed foundation_seams' frame 1695 on all three xbackend-3d checks (6.8e-4 of pixels beyond one
-# code, largest difference 143 codes, 2.6e-4 of entity ids differing). Until that difference is
-# explained and fixed it is reported, not gated (issue #2).
+# K9's member of xbackend (FD15): the frames `replay` left on the mini (Metal) against the same
+# frames of the same package rendered here on the L4 (Vulkan), every pixel within one code for a
+# 2D-only frame and `xbackend-3d` for a frame with Tier-1 content
+# (examples/tools/examples_xbackend.py). One package on both sides (root I3: the package crosses
+# hosts), so the verdict is about the backends and not the builders' maths libraries. Rendering
+# reads no blob, so the job carries none.
+# In `xbackend` only, not `premerge`: foundation_seams' frame 1695 fails all three xbackend-3d
+# checks (issue #2). K6.g puts the job back in `premerge` when that frame agrees (issue #2).
 name = "examples-xbackend"
 hosts = ["cross"]
-consumes = [{ job = "replay", hosts = ["mac", "l4"] }]
-run = 'cmake --preset release > /dev/null && cmake --build --preset release --target pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/replay/mac/replay" "$PALLADION_GATE_INPUTS/replay/l4/replay" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
+consumes = [{ job = "replay", hosts = ["mac"] }]
+run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/replay/mac/replay" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
 groups = ["xbackend"]
 
 [[job]]
