@@ -1638,4 +1638,26 @@ TEST(ViewGroupLayout, AContainerAndAvoidanceBakeTheSameRowsUnderEveryCamera) {
   EXPECT_EQ(refused, cameras);
 }
 
+// The stage's own copy of the cross-group refusal (validation's check_view_group refuses the same
+// first): the avoidance pass called on a build no validation stage has read.
+TEST(ViewGroupLayout, TheStageRefusesAcrossTheGroupWithoutValidation) {
+  et::Package p;
+  const std::uint32_t g = p.group();
+  p.pkg->composition->view_group = g;
+  p.t().root = p.frames(10);
+  const std::uint32_t inside = square(p, 0.3, {0, 0}, g);
+  const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
+  avoid(p, label, {{3, 0}}, {inside});
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = p.wire();
+  auto build = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(build) << et::messages(d);
+  ASSERT_TRUE(ir::solve_stage(*build, d) && ir::resolve_stage(*build, d)) << et::messages(d);
+  EXPECT_FALSE(jl::layout_avoid(*build, d, true));
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(said[0], "lies under the camera's view group")) << said[0];
+  EXPECT_TRUE(has(said[0], "put both under the group, or both outside it")) << said[0];
+}
+
 }  // namespace
