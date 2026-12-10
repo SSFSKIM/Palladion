@@ -422,11 +422,19 @@ struct Instant {
 /// named exception), and a source not listed may too. (A curve is what reads.h point_frames
 /// places at kWorldFrame; the list is that classification's complement, closed against a source
 /// appended to PathSource.)
+/// A root or a parent the package does not hold: kWorldFrame, for the caller's own check to report.
 std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::size_t k) {
   const std::uint32_t g = comp.view_group();
-  if (g == kWorldFrame) return kWorldFrame;
+  const std::uint32_t count = comp.nodes() ? comp.nodes()->size() : 0;
+  if (g == kWorldFrame || root >= count) return kWorldFrame;
   bool under = false;
-  for (std::int64_t x = root; x >= 0 && !under; x = comp.nodes()->Get(std::uint32_t(x))->parent()) under = std::uint32_t(x) == g;
+  // Bounded: parents precede their children (a parent not lower than its child ends the walk;
+  // facts_through_reads refuses it).
+  for (std::int64_t x = root; x >= 0 && x < std::int64_t(count) && !under;) {
+    under = std::uint32_t(x) == g;
+    const std::int32_t p = comp.nodes()->Get(std::uint32_t(x))->parent();
+    x = p < x ? p : -1;
+  }
   if (!under) return kWorldFrame;
   if (k >= 2) return g;
   const S::Node& n = *comp.nodes()->Get(root);
@@ -478,6 +486,8 @@ class SampleReach {
     const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
     // Without reads a node depends on its ancestors at every instant; not solved (a wire
     // form), no clip has an instant.
+    if (comp != nullptr && comp->nodes() != nullptr)
+      for (const S::Node* n : *comp->nodes()) out.parents_.push_back(n->parent());
     if (reads == nullptr || reads->size() == 0 || solved == nullptr || comp->nodes() == nullptr) return out;
 
     const auto* nodes = comp->nodes();
@@ -488,7 +498,12 @@ class SampleReach {
     // its whole chain, as it did before frames (a frameless package's reach is unchanged).
     const bool framed = std::any_of(reads->begin(), reads->end(), [](const S::Read* r) { return r->frame() != kWorldFrame; });
     const std::vector<std::uint32_t> placed = point_frames(*comp, false);
-    const std::vector<std::uint32_t> warped = framed ? point_frames(*comp) : std::vector<std::uint32_t>(count, kWorldFrame);
+    // Under the view group a warp captures below it (warp_frames) whether or not a read names a
+    // frame: the evaluator takes it there (captures.cpp embedding_frame).
+    std::vector<std::uint32_t> warped = point_frames(*comp);
+    if (!framed)
+      for (std::uint32_t& f : warped)
+        if (f != comp->view_group() || f == kWorldFrame) f = kWorldFrame;
     out.nodes_.resize(count);
     std::vector<std::uint32_t> stamp(graph.nodes.size(), 0), stack;
     std::uint32_t mark = 0;
@@ -585,6 +600,19 @@ class SampleReach {
   /// Asked about every instant (an unsolved package), the whole of NodeReach's, whatever `stop`.
   const std::vector<std::uint32_t>* of(std::uint32_t node, Instant at, ir::Diagnostics& d,
                                        std::uint32_t stop = kWorldFrame) {
+    if (nodes_.empty() && !at.every() && stop != kWorldFrame && node < parents_.size()) {
+      // A solved package without reads: a node depends on its ancestors alone, here those
+      // strictly below `stop` (none where it is `stop`).
+      const State from{node, at.frame, at.steps, stop};
+      if (auto it = cache_.find(from); it != cache_.end()) return &it->second;
+      std::vector<std::uint32_t> out;
+      for (std::int64_t p = node == stop ? -1 : parents_[node]; p >= 0 && std::uint32_t(p) != stop &&
+                                                                 p < std::int64_t(parents_.size());
+           p = parents_[std::size_t(p)])
+        out.push_back(std::uint32_t(p));
+      std::sort(out.begin(), out.end());
+      return &cache_.emplace(from, std::move(out)).first->second;
+    }
     if (nodes_.empty() || at.every() || node >= nodes_.size()) {
       auto it = every_.find(node);
       if (it == every_.end()) it = every_.emplace(node, all_.reached(node, d)).first;
@@ -658,7 +686,8 @@ class SampleReach {
   using State = std::tuple<std::uint32_t, std::int64_t, bool, std::uint32_t>;  // node, frame, steps applied, stop
 
   NodeReach all_;
-  std::vector<Node> nodes_;  // empty: every query is about every instant
+  std::vector<std::int32_t> parents_;  // each node's, for a package without reads
+  std::vector<Node> nodes_;  // empty: every query is about every instant, or the package has no reads
   std::map<std::uint32_t, std::optional<std::vector<std::uint32_t>>> every_;
   std::map<State, std::vector<std::uint32_t>> cache_;
 };
@@ -956,6 +985,8 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
         {roots[0], start, 0}, {roots[1], end, 1}, {roots[2], start, 2}, {roots[2], end, 2}};
     for (const auto& [root, at, which] : asks) {
       if (root < 0) continue;  // a root node has no parent
+      // A parent that is the view group: the bake takes it as the identity, nothing of it.
+      if (which == 2 && bake_stop(*comp, std::uint32_t(root), 2) == std::uint32_t(root)) continue;
       const auto* reached = reach->of(std::uint32_t(root), at, d, bake_stop(*comp, std::uint32_t(root), which));
       if (!reached) return std::nullopt;  // an endpoint the package does not hold
       if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
@@ -1327,15 +1358,18 @@ std::optional<std::vector<MorphBaked>> bake_morphs(const ir::Container& package,
       // in this state; and the morph's own node.
       const ir::Diagnostic* tie = nullptr;
       if (!ties.empty()) {
+        // A parent that is the view group is taken as the identity: nothing of it is sampled.
+        const bool takes_parent =
+            parent >= 0 && bake_stop(comp, std::uint32_t(parent), 2) != std::uint32_t(parent);
         const auto* from_end = reach->of(s.node, s.at, d, bake_stop(comp, s.node, s.end));
         const auto* from_parent =
-            parent >= 0 ? reach->of(std::uint32_t(parent), s.at, d, bake_stop(comp, std::uint32_t(parent), 2)) : nullptr;
-        if (!from_end || (parent >= 0 && !from_parent)) return std::nullopt;
+            takes_parent ? reach->of(std::uint32_t(parent), s.at, d, bake_stop(comp, std::uint32_t(parent), 2)) : nullptr;
+        if (!from_end || (takes_parent && !from_parent)) return std::nullopt;
         auto in = [](const std::vector<std::uint32_t>* reached, std::uint32_t x) {
           return reached && std::binary_search(reached->begin(), reached->end(), x);
         };
         for (const auto& [x, diagnostic] : ties)
-          if (x == node || x == s.node || in(from_end, x) || (parent >= 0 && x == std::uint32_t(parent)) ||
+          if (x == node || x == s.node || in(from_end, x) || (takes_parent && x == std::uint32_t(parent)) ||
               in(from_parent, x)) {
             tie = diagnostic;
             break;
