@@ -71,8 +71,13 @@ RING_FIX = ("Break the ring: each request on it drops every first=, last=, refer
 
 def test_the_rings_message_names_the_agreed_remedy_and_no_alternative(m, tmp_path):
     """The words the registry's fix line and the SDK's ring end with: one remedy whoever raises it."""
-    import tomllib
+    import sys
     from pathlib import Path
+
+    if sys.version_info >= (3, 11):
+        import tomllib
+    else:  # the materializer's Python 3.10 hosts
+        import tomli as tomllib
 
     with pytest.raises(MaterializerError) as e:
         m.materialize(manifest(clip("gen/a", within=["gen/b"]), clip("gen/b", within=["gen/a"])),
