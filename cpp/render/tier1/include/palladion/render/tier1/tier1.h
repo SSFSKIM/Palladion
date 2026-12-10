@@ -93,7 +93,8 @@
 // Per-card data reaches a card fragment by variant: abuf_px_cs's build reads the card's records in the
 // fragment (tier1_card.slang's cardDepth: the plane record the card's meta.w names); tile takes the
 // plane flat from vsTileCard, which reads that record once a vertex (tier1_tile.slang). Both evaluate
-// cardPlaneDepth on the same record's bits, so the variants' card depths agree bit for bit.
+// cardPlaneDepth on the same record's bits, so the variants agree bit for bit on a card's centre depth
+// and slopes; a sample's depth from them is sampleDepthAt's, whose grouping is per compiled site.
 // Coverage is Slug's
 // (tier1_card.slang) from the path's curves, cubic segments converted to quadratics within 1/8192 of
 // the path's extent; a fragment of alpha 0 adds no layer. A DisplayReferred card shows its paint as
