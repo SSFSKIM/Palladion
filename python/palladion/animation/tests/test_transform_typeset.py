@@ -175,3 +175,85 @@ def fake():
 
     with using_measure_provider(FakeStructures()) as p:
         yield p
+
+
+# Pinned Manim 0.20.1's opacity of each of five members under `FadeIn(..., lag_ratio=0.5)`
+# (`get_sub_alpha` under `smooth`) at p = 0.1, 0.25, 0.5, 0.75, 0.9, 1; FadeOut's is 1 minus it.
+_LAGGED_FADE_IN = [
+    [0.114036530089456, 0.0, 0.0, 0.0, 0.0],
+    [0.929896283454892, 0.070103716545108, 0.0, 0.0, 0.0],
+    [1.0, 1.0, 0.5, 0.0, 0.0],
+    [1.0, 1.0, 1.0, 0.929896283454892, 0.070103716545108],
+    [1.0, 1.0, 1.0, 1.0, 0.885963469910545],
+    [1.0, 1.0, 1.0, 1.0, 1.0],
+]
+
+
+@pytest.mark.parametrize("cls", ["FadeIn", "FadeOut"])
+def test_a_lagged_fade_of_an_equation_alone_staggers_its_glyphs_as_manim(cls, fake) -> None:
+    """`FadeIn(MathTex("a^2", "+", "b^2"), lag_ratio=0.5)` with nothing else on the
+    timeline: the fade names its subject (`_members_needed`), so the hand-over declares
+    the glyphs and the five fade one after another, each at Manim's alpha; the equation's
+    own node fades nothing. FadeOut the same, reversed, until its end, where the subject
+    is taken off screen with its opacity as it was (Manim's clean-up, `interpolate(0)`)."""
+    import palladion
+    from palladion import MathTex
+
+    eq = MathTex("a^2", "+", "b^2")
+    eq.node.key = "eq"
+    scene = Scene(fps=30)
+    if cls == "FadeOut":
+        scene.add(eq)
+    scene.timeline = Sequential(getattr(palladion, cls)(eq, lag_ratio=0.5))
+    m = Model(scene.to_wire())
+    e = m.node("eq")
+    glyphs = [i for i, p in enumerate(m.parents) if p == e]
+    assert len(glyphs) == 5 and not m.clips(e, fb.PropertyId.Opacity)
+    clips = [m.clips(g, fb.PropertyId.Opacity) for g in glyphs]
+    assert all(len(c) == 1 for c in clips)
+    for p, want in zip((0.1, 0.25, 0.5, 0.75, 0.9, 1.0), _LAGGED_FADE_IN, strict=True):
+        if cls == "FadeOut" and p == 1.0:
+            continue
+        got = [m.clip_value(c[0], p, (1.0,))[0] for c in clips]
+        expect = want if cls == "FadeIn" else [1.0 - w for w in want]
+        assert got == pytest.approx(expect, abs=1e-12), p
+
+
+@pytest.mark.parametrize("cls", ["FadeIn", "FadeOut"])
+def test_a_fade_of_an_equation_with_no_lag_stays_one_node(cls, fake) -> None:
+    """With no lag the fade names nothing: the equation fades on its own node, its
+    glyphs undeclared, as before."""
+    import palladion
+    from palladion import MathTex
+
+    eq = MathTex("a^2", "+", "b^2")
+    eq.node.key = "eq"
+    scene = Scene(fps=30)
+    if cls == "FadeOut":
+        scene.add(eq)
+    play = getattr(palladion, cls)(eq)
+    assert play._members_needed() == []
+    scene.timeline = Sequential(play)
+    m = Model(scene.to_wire())
+    e = m.node("eq")
+    assert len(m.clips(e, fb.PropertyId.Opacity)) == 1
+    assert not [i for i, p in enumerate(m.parents) if p == e] and eq._glyphs is None
+
+
+def test_a_lagged_wiggle_of_an_equation_is_refused_and_one_with_no_lag_builds(fake) -> None:
+    """Under a lag Manim wiggles each glyph of an equation in turn. The lag names the
+    equation, so its glyphs are its drawn members, and the equation's node carries them,
+    which one transform cannot stagger: refused, where it wiggled the equation as one
+    member. With no lag it wiggles whole, as Manim's does."""
+    from palladion import MathTex, Wiggle
+
+    for lag, refused in ((0.5, True), (0.0, False)):
+        eq = MathTex("a^2", "+", "b^2")
+        scene = Scene(fps=30)
+        scene.add(eq)
+        scene.timeline = Sequential(Wiggle(eq, lag_ratio=lag))
+        if refused:
+            with pytest.raises(NotImplementedError, match=r"Wiggle\(lag_ratio=\.\.\.\) staggers the drawn members"):
+                scene.to_wire()
+        else:
+            scene.to_wire()
