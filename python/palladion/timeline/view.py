@@ -113,7 +113,7 @@ def emit(scene) -> None:
     g.children[:] = content
     g.parent = root
     root.children[:] = [g]
-    _choose_frames(scene, g)
+    _choose_frames(g)
 
 
 def _screen_only(root: Node, moved: list[str]) -> None:
@@ -138,20 +138,101 @@ def _screen_only(root: Node, moved: list[str]) -> None:
 
 def _stroke_scale(g: Node) -> None:
     """Strokes thicken with the zoom, as the pinned Manim's do (its line width is in scene
-    units): the group's `stroke_scale` is its scale's, unless something stated one. The
-    stroker has one width, so a frame stretched unevenly in x and y is refused."""
+    units). The group's `stroke_scale` is always one form, `abs(Read(group, Scale, 0))`,
+    live, as its base, and nothing else: so it follows every way the camera moves (a
+    tween, an expression, a runtime input), and a later stage that drops the group's own
+    stroke scale (`V7`'s plane lines, `V8`'s footprints) can see from the package that it
+    equals the magnification. The stroker has one width, so a frame stretched unevenly in
+    x and y is refused."""
     uneven = _uneven(g)
     if uneven:
         raise NotImplementedError(
             f"the 2D camera's frame is stretched unevenly in x and y ({uneven}): a stroke has one width, which "
             "cannot follow two zooms; zoom the frame evenly, by one factor for its width and its height")
     if g.stored("stroke_scale") is not None or g.clips("stroke_scale"):
-        return
-    if g.clips("scale"):
-        g.stroke_scale = abs(g.read("scale", 0))
-        return
-    x = g.base("scale")[0]
-    g.stroke_scale = abs(x) if isinstance(x, X.Expr) else abs(float(x))
+        raise ValueError("internal: the view group's stroke_scale is the compile's (the group's scale, read); "
+                         "write the camera's zoom on its scale only")
+    g.stroke_scale = stroke_scale_of(g)
+
+
+def stroke_scale_of(g: Node) -> X.Expr:
+    """The one form of the view group's stroke scale: the absolute value of its scale's x
+    component, read live."""
+    return abs(g.read("scale", 0))
+
+
+# -- the camera's frame, for the camera's surface (`V7`) and animations (`V5`) -------------
+def frame_height(scene) -> float:
+    return float(scene.core.frame_size[1])
+
+
+def set_frame(scene, center=None, height: float | None = None) -> None:
+    """Places the camera's frame (Manim's `camera.frame`): its centre `center` (x, y) and
+    height `height` in the scene's coordinates, either kept where not given. The group's
+    scale is the magnification `k = H / height` (H the scene's frame height), one value
+    for x and y, and its translation `-k · center`."""
+    g = view_group(scene)
+    c0, h0 = frame_of(scene)
+    c = c0 if center is None else (float(center[0]), float(center[1]))
+    h = h0 if height is None else float(height)
+    if not h > 0:
+        raise ValueError(f"the camera's frame has a positive height, not {h}")
+    k = frame_height(scene) / h
+    g.scale = (k, k, 1.0)
+    g.translation = (-k * c[0], -k * c[1], 0.0)
+
+
+def frame_of(scene) -> tuple[tuple[float, float], float]:
+    """The frame's centre and height as the group's bases place it (numbers only)."""
+    g = scene.__dict__.get("_view")
+    if g is None:
+        return (0.0, 0.0), frame_height(scene)
+    k = float(g.base("scale")[0])
+    t = g.base("translation")
+    return (-float(t[0]) / k, -float(t[1]) / k), frame_height(scene) / k
+
+
+def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
+    """The changes that take the camera's frame from where it is when they start to
+    centre `center` and height `height` (either kept where not given), as Manim's
+    `camera.frame.animate.move_to(c).set(height=h)` does: Manim interpolates the frame's
+    points, so the centre and the height are linear in the (rated) progress, and the
+    magnification `k = H / h` is not. `rate(p)` is that progress (linear when None).
+    The group's scale is `(k, k, 1)` and its translation `-k · c`, the start read from
+    the group's current values (its scale captured at the start)."""
+    from .animation import Change
+
+    g, H = view_group(scene), frame_height(scene)
+    r = (lambda p: p) if rate is None else rate
+    h1 = None if height is None else float(height)
+    c1 = None if center is None else (float(center[0]), float(center[1]))
+    if h1 is not None and not h1 > 0:
+        raise ValueError(f"the camera's frame has a positive height, not {h1}")
+
+    def k_at(p, k0):
+        if h1 is None:
+            return k0
+        h0 = H / k0
+        return H / (h0 + r(p) * (h1 - h0))
+
+    def scale(p, cur):
+        k = k_at(p, cur[0])
+        return (k, k, cur[2])
+
+    def translation(p, cur):
+        k0 = g.read("scale", 0, captured=True)
+        c = [-cur[0] / k0, -cur[1] / k0]
+        if c1 is not None:
+            c = [c[i] + r(p) * (c1[i] - c[i]) for i in range(2)]
+        k = k_at(p, k0)
+        return (-k * c[0], -k * c[1], cur[2])
+
+    out = []
+    if h1 is not None:
+        out.append(Change(g, "scale", scale))
+    if h1 is not None or c1 is not None:
+        out.append(Change(g, "translation", translation))
+    return out
 
 
 def _uneven(g: Node) -> str | None:
@@ -230,9 +311,10 @@ def _mapped(v, new: dict):
     return v
 
 
-def _choose_frames(scene, g: Node) -> None:
+def _choose_frames(g: Node) -> None:
     """Every World or box read without a frame, of a node under `g`, in any value the
-    scene's nodes and layout poses hold, answers in `g`'s coordinates."""
+    scene's nodes hold (their properties, geometry, layout members and clips), answers in
+    `g`'s coordinates."""
     content = {id(n) for n in _subtree(g)} - {id(g)}
 
     def leaf(e):
@@ -252,27 +334,23 @@ def _choose_frames(scene, g: Node) -> None:
     for n in _subtree(g):
         if n is g:
             continue
-        props = n.__dict__.get("_props")
-        for pid, v in list((props or {}).items()):
-            nv = chosen(v)
-            if nv is not v:
-                props[pid] = nv
-        for attr, v in list(vars(n).items()):
-            if attr in ("_props", "_clips", "parent", "children"):
+        props = n.stated_properties()
+        framed = {name: chosen(v) for name, v in props.items()}
+        if any(framed[k] is not props[k] for k in props):
+            n.replace_stated_properties(framed)
+        for attr, v in list(vars(n).items()):  # its geometry and layout members (`points`, `layout_item`, ...)
+            if attr.startswith("_") or attr in ("parent", "children"):
                 continue
             nv = chosen(v)
             if nv is not v:
                 setattr(n, attr, nv)
-        for c in n._clips:
+        for c in n.clips():
             fields = (c.start, c.end, c.rate, c.expr, c.spring)
             nv = chosen(fields)
             if nv is not fields:
                 c.start, c.end, c.rate, c.expr, c.spring = nv
-    poses = scene.core._layout_poses
-    for i, p in enumerate(poses):
-        rate, sets = chosen(p.rate), chosen(p.sets)
-        if rate is not p.rate or sets is not p.sets:
-            poses[i] = replace(p, rate=rate, sets=sets)
+    # A layout pose's values are not reached: the core has no public read of a scene's poses,
+    # and nothing the SDK writes into one reads a place (a rate, lengths).
 
 
 def _name(n: Node) -> str:
@@ -281,4 +359,5 @@ def _name(n: Node) -> str:
     return _label(n)
 
 
-__all__ = ["view_group", "emit", "VIEW_TYPE"]
+__all__ = ["view_group", "emit", "set_frame", "frame_of", "frame_changes", "stroke_scale_of", "frame_height",
+           "VIEW_TYPE"]

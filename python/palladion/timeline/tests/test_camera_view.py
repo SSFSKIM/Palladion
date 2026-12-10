@@ -165,14 +165,19 @@ def test_a_moving_camera_over_3d_or_in_world_content_is_refused_naming_it(kind, 
 
 # -- strokes under zoom --------------------------------------------------------------------
 def test_strokes_take_the_cameras_zoom_and_an_uneven_frame_is_refused(marked) -> None:
-    from palladion.ir.schema_fb import PropertyId
+    from palladion.ir.schema_fb import ExprOp, PropertyId, ReadChannel
 
-    s, _ = follower_scene(camera="moved")
-    m = Model(s.to_wire())
-    assert m.base[(m.types.index(V.VIEW_TYPE), PropertyId.StrokeScale)] == (2.0,)
-    s, _ = follower_scene(camera="pan")
-    m = Model(s.to_wire())
-    assert m.base[(m.types.index(V.VIEW_TYPE), PropertyId.StrokeScale)][0][0] == "expr"  # the scale, read
+    for camera in ("moved", "pan"):  # one form, constant camera or not: abs of a live read of its own scale x
+        s, _ = follower_scene(camera=camera)
+        m = Model(s.to_wire())
+        view = m.types.index(V.VIEW_TYPE)
+        ((kind, out),) = m.base[(view, PropertyId.StrokeScale)]
+        e = m.expr[out]
+        assert kind == "expr" and e.Op() == ExprOp.Abs, camera
+        r = m.reads[m.expr[e.Args(0)].Index()]
+        assert (r.Node(), r.Channel(), r.Property(), r.Component(), r.Captured()) == \
+            (view, ReadChannel.Property, PropertyId.Scale, 0, False)
+        assert not m.clips(view, PropertyId.StrokeScale)
     s, _ = follower_scene(camera="moved")
     V.view_group(s).scale = (2.0, 1.0, 1.0)
     with pytest.raises(NotImplementedError, match="unevenly") as e:
@@ -251,3 +256,45 @@ def test_a_stroke_thickens_with_the_zoom_as_manims_does(pld_ir, marked) -> None:
         zoom = np.linalg.norm(_world(f, ids[V.VIEW_TYPE])[:3, 0])
         np.testing.assert_allclose(_widths(pld_ir, "pan", k), [w0[0] * zoom] * len(w0), rtol=1e-6)
     assert np.isclose(np.linalg.norm(_world(frames[-1], ids[V.VIEW_TYPE])[:3, 0]), 2.0)
+
+
+# -- the frame, as Manim moves it ----------------------------------------------------------
+class Frame(Animation):
+    """The camera's frame animated as `camera.frame.animate...` does (`frame_changes`)."""
+
+    def __init__(self, scene, carrier, **to):
+        super().__init__(carrier, rate_func=linear, **{k: to.pop(k) for k in ("run_time",) if k in to})
+        self.scene, self.to = scene, to
+
+    def changes(self):
+        return V.frame_changes(self.scene, **self.to)
+
+
+def test_set_frame_places_the_group_as_the_inverse_of_the_frame(marked) -> None:
+    s, _ = follower_scene()
+    V.set_frame(s, center=(1.0, 0.5), height=4.0)
+    g = V.view_group(s)
+    assert g.base("scale") == (2.0, 2.0, 1.0) and g.base("translation") == (-2.0, -1.0, 0.0)
+    assert V.frame_of(s) == ((1.0, 0.5), 4.0)
+    V.set_frame(s, height=8.0)  # the centre kept
+    assert V.frame_of(s) == ((1.0, 0.5), 8.0)
+
+
+@pytest.mark.parametrize("to,manim", [
+    ({"height": 4.0}, (2.0, 1.3333333333333333)),
+    ({"height": 4.0, "center": (2.0, 1.0)}, (0.6666666666666666, 0.6666666666666666)),
+])
+def test_halfway_through_a_zoom_a_point_is_where_manim_shows_it(pld_ir, marked, to, manim) -> None:
+    """Manim CE 0.20.1, `MovingCamera`, `frame.animate(rate_func=linear).scale(0.5)` (and
+    `.move_to([2, 1, 0])`) interpolated to 0.5: the frame is 6 high (not the 1.5x zoom a
+    tween of the magnification gives) about (0, 0) (and (1, 0.5)), and the point (1.5, 1)
+    shows at `manim` in frame units (8 high), from its pixel coordinates as from the
+    frame's centre and height."""
+    s, h = follower_scene()
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, **to), TL.Wait(1 / FPS))
+    ids, frames = _evaluate(pld_ir, s, "zoom")
+    mid = frames[1 + FPS // 2]  # the frame at progress 0.5
+    shown = _world(mid, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
+    np.testing.assert_allclose(shown[:2], manim, atol=1e-12)
+    end = _world(frames[-1], ids[V.VIEW_TYPE])
+    np.testing.assert_allclose(end[0, 0], 2.0, atol=1e-12)
