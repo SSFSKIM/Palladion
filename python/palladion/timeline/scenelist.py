@@ -360,7 +360,9 @@ class SceneList:
         replaced = replace_in_list(self.mobjects, None, "mobjects") or \
             replace_in_list(self.foreground_mobjects, None, "foreground_mobjects")
         if not replaced:
-            raise ManimRaises(f"Could not find {old_mobject!r} in scene")
+            e = ManimRaises(f"Could not find {old_mobject!r} in scene")
+            e.attempt = Write(None, "mobjects", -1, old_mobject, new_mobject, (), by)  # the replace that found nothing
+            raise e
 
     def restructure_mobjects(self, to_remove, mobject_list_name: str = "mobjects",
                              extract_families: bool = True) -> SceneList:
@@ -938,13 +940,10 @@ class _Order:
         timed: dict[int, list] = {}
 
         def flat(node, t):
-            """A timed Par's events, sorted by the earliest frame each can fall on (ties
-            in authored order): an order every edge `relate` gives agrees with."""
+            """A timed Par's events with their windows (`_windows`), in authored order."""
             got = timed.get(id(node))
             if got is None:
-                w, first = _windows(node, t, node.timed), {id(e) for e in sources(node, t)}
-                got = timed[id(node)] = [x for _, x in sorted(
-                    enumerate(w), key=lambda kx: (kx[1][1], id(kx[1][0]) not in first, kx[0]))]
+                got = timed[id(node)] = _windows(node, t, node.timed)
                 for ev, lo, hi in got:
                     self.windows.setdefault(id(ev), (node, lo, hi))  # the first timed Par to order it, from its start
             return got
@@ -975,10 +974,9 @@ class _Order:
             return [e for c, tc in zip(node.children, t, strict=True) for e in sinks(c, tc)]
 
         def linear(node, t):
+            """The authored order: the priority among events no edge orders."""
             if isinstance(node, Play):
                 return list(t)
-            if is_timed(node, t):
-                return [ev for ev, _, _ in flat(node, t)]
             if isinstance(node, Seq):
                 return [e for c, tc in zip(node.children, t, strict=True) for e in linear(c, tc)]
             src = sources(node, t)
@@ -1008,10 +1006,21 @@ class _Order:
                         if id(e) not in ids:
                             edge(src[-1], e)
                 evs = flat(node, t)
-                for k, (b, lo_b, hi_b) in enumerate(evs):
-                    for a, lo_a, hi_a in evs[:k]:
-                        if hi_a < lo_b or lo_a == hi_a == lo_b == hi_b:  # apart, or on one frame for certain
+                for a, _, hi_a in evs:  # apart for certain: the earlier window first
+                    for b, lo_b, _ in evs:
+                        if hi_a < lo_b:
                             edge(a, b)
+                # On one frame for certain: in authored order, as far as the tree's edges allow
+                # (a play's begin before its end, a group's first set-ups first).
+                ranked = {id(e): k for k, e in enumerate(_topological([e for e, _, _ in evs], preds))}
+                frames: dict[int, list] = {}
+                for e, lo, hi in evs:
+                    if lo == hi:
+                        frames.setdefault(lo, []).append(e)
+                for same in frames.values():
+                    same.sort(key=lambda e: ranked[id(e)])
+                    for a, b in zip(same, same[1:]):
+                        edge(a, b)
                 if sum(1 for c, tc in zip(node.children, t, strict=True) if linear(c, tc)) > 1:
                     self.concurrent = True
                 return
@@ -1041,7 +1050,7 @@ class _Order:
                     self.concurrent = True
 
         relate(root, tree)
-        self.events = linear(root, tree)
+        self.events = _topological(linear(root, tree), preds)
         for i, e in enumerate(self.events):
             e.index = i
         for e in self.events:
@@ -1065,6 +1074,35 @@ class _Order:
             if id(e.play) not in seen:
                 seen.add(id(e.play))
                 self.plays.append(e.play)
+
+
+def _topological(events: list, preds: dict) -> list:
+    """`events` in an order every edge among them agrees with (`preds`: id -> the events
+    before it), ties by their order in `events` (Kahn's, by least position)."""
+    import heapq
+
+    pos = {id(e): k for k, e in enumerate(events)}
+    succ: dict[int, list] = {}
+    need = [0] * len(events)
+    for e in events:
+        for p in preds.get(id(e), ()):
+            k = pos.get(id(p))
+            if k is not None:
+                succ.setdefault(k, []).append(pos[id(e)])
+                need[pos[id(e)]] += 1
+    ready = [k for k in range(len(events)) if not need[k]]
+    heapq.heapify(ready)
+    out = []
+    while ready:
+        k = heapq.heappop(ready)
+        out.append(events[k])
+        for j in succ.get(k, ()):
+            need[j] -= 1
+            if not need[j]:
+                heapq.heappush(ready, j)
+    if len(out) != len(events):
+        raise AssertionError("the timeline's order of events has a cycle (an internal error of the scene-list model)")
+    return out
 
 
 def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
@@ -1134,6 +1172,13 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
         scene.applied = order
     try:
         results, per_event, present = _run(scene, order, fps, check)
+    except (ManimRaises, Unmodelled) as e:
+        # The order applied stops here; a pair the solve may order otherwise is judged on what
+        # was played (and the replace that found nothing) before the stop is reported.
+        if check and getattr(e, "partial", None) is not None:
+            scene._marks = None
+            _check_order(order, scene, *e.partial[:1], entries, foreground, name, e.partial[1])
+        raise
     finally:
         scene._marks = None
     if check:
@@ -1154,10 +1199,16 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             present[ev.index] = scene.get_mobject_family_members()
         try:
             _apply(ev, scene, plans, fps)
-        except ManimRaises as e:
-            raise ManimRaises(f"{_label(ev.play)}: in Manim this play raises: {e}") from None
-        except Unmodelled as e:
-            raise Unmodelled(f"{_label(ev.play)}: {e}") from None
+        except (ManimRaises, Unmodelled) as e:
+            attempt = getattr(e, "attempt", None)
+            per_event.append(tuple(scene.writes[n:]) + ((attempt,) if attempt is not None else ()))
+            per_event += [()] * (len(order.events) - len(per_event))
+            if isinstance(e, ManimRaises):
+                out = ManimRaises(f"{_label(ev.play)}: in Manim this play raises: {e}")
+            else:
+                out = Unmodelled(f"{_label(ev.play)}: {e}")
+            out.partial = (per_event, present)
+            raise out from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
         per_event.append(tuple(scene.writes[n:]))
         if ev.kind == "end":
@@ -1208,6 +1259,10 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
       scene, with no unordered edit removing it or a group holding it, is not enough: an
       unordered removal of a member splits the group off the list, and the play adds it
       back.)
+
+    Where the order applied stops (Manim raises, or a play reaches what the model does
+    not port), the pairs are judged on what was played before the stop, the replace that
+    found nothing among its writes: another order the solve may give does not stop there.
 
     Not judged: whether the two orders differ. A refused scene whose answers do not
     depend on the order is an over-refusal: the edits share a part but happen to commute
