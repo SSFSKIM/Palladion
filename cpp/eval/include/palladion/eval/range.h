@@ -33,6 +33,16 @@
 //   an unbounded or default answer. Every schema enum it reads is switched over in
 //   full, and a value it does not know is refused.
 //
+// Coordinates (binding): a box or footprint of a node strictly below the 2D camera's view
+// group (package.fbs Composition.view_group) is answered in the group's coordinates, the
+// local transforms below the group composed as scene.cpp's relative() composes them, so that
+// no answer for camera content depends on the camera's value (constant, animated or driven by
+// a runtime input); of any other node, in world coordinates. A read keeps what playback
+// answers: an unframed World or box read is in world coordinates (the camera included), one
+// framed on the view group (Read.frame) in the group's, and one framed on any other node is
+// refused (LAYOUT_UNSUPPORTED). Avoid.clearance is a length in the frame its answers share:
+// the group's units under the group, frame units elsewhere.
+//
 // Limits of the enclosure (accepted at the edge of f64 and f32): a function curve whose
 // expression loses precision near 2^53 is sampled here coarser than playback may draw it,
 // so what only finer chords show is missed; a trim on a segment with coordinates from
@@ -61,7 +71,7 @@
 namespace palladion::eval {
 
 /// A box read's six components over a range (reads.h subtree_box: min x, y, z, then
-/// max x, y, z, in world coordinates), each the interval of the values that component
+/// max x, y, z, in the answer's coordinates: the header's), each the interval of the values that component
 /// takes. `empty` when the subtree has no point at any instant: a read gives zeros.
 struct SweptBox {
   std::array<Interval, 6> components{};
@@ -72,10 +82,12 @@ struct SweptBox {
   std::array<double, 2> max() const { return {components[3].hi, components[4].hi}; }
 };
 
-/// A box of what a drawn node may cover over a range, in world x and y: its whole
-/// outer box where a fill may show, otherwise one per segment of its path (the hull of
-/// the segment's control points) or per run of a sampled curve's chords; inflated by
-/// half its stroke's width where a stroke may draw. `may_jump` when a value it is made
+/// A box of what a drawn node may cover over a range, in x and y of the answer's
+/// coordinates (the header's): its whole outer box where a fill may show, otherwise one
+/// per segment of its path (the hull of the segment's control points) or per run of a
+/// sampled curve's chords; inflated by half the width its stroke is drawn at (its
+/// StrokeWidth times the StrokeScale inherited down the tree, scene.h stroke_width; below
+/// the view group, from below the group, footprint()) where a stroke may draw. `may_jump` when a value it is made
 /// of, or one that decides whether it exists (an opacity, a fill or stroke test's
 /// input), may be discontinuous over the range.
 struct FootprintBox {
@@ -151,7 +163,8 @@ class RangeEvaluator {
                                    std::int64_t t0, std::int64_t t1, ir::Diagnostics& diagnostics) const;
 
   /// The PointsBox of `node`'s subtree over [t0, t1): what a box read of it takes (a
-  /// trimmed path's trimmed points). With `origin`, the node's layout origin is that
+  /// trimmed path's trimmed points), in the header's coordinates (the view group's for a
+  /// node below it, what a box read framed on the group takes). With `origin`, the node's layout origin is that
   /// interval per axis in place of its own (a trial candidate, or a travel's enclosure),
   /// for every value the answer reaches: a read of the node's world or box, in its
   /// subtree or anywhere the subtree reads, sees the trial too; a value a clip takes
@@ -164,15 +177,33 @@ class RangeEvaluator {
   /// FootprintBoxes. A path counts by its untrimmed points (a trimmed or dashed piece
   /// lies in the hull of the segment it is cut from); the snapshot's draw tests
   /// (scene.h opacity_shows, fill_shows, stroke_shows), applied to upper bounds, decide
-  /// whether a node, its fill and its stroke may draw. A function curve of its parameter
-  /// alone counts by chords sampled here, inflated by both sampling tolerances. A box is
-  /// inflated by half the stroke's width (in frame units), the proxy for what a stroke
-  /// covers. Named limits, which the caller's clearance margin stands in front of,
-  /// sized from the path's style (Path2D join, cap, miter_limit): a Miter join's tip
-  /// reaches up to miter_limit half widths from its corner (the authored limit, which
-  /// the snapshot copies: 4 by default, 10 in Manim's theme); a Square cap's corner up
-  /// to sqrt(2) half widths along an axis (at 45 degrees); Round and Bevel joins and
-  /// Butt and Round caps stay within the half width.
+  /// whether a node, its fill and its stroke may draw, the stroke test asked of the width
+  /// the stroke is drawn at (scene.h stroke_width: StrokeWidth times the inherited
+  /// StrokeScale). A function curve of its parameter alone counts by chords sampled here,
+  /// inflated by both sampling tolerances. A box is inflated by half that drawn width (in
+  /// the answer's units), the proxy for what a stroke covers. Never smaller than what is
+  /// drawn, within the frame tolerance on screen for a function curve.
+  ///
+  /// Below the view group, in the group's units: the stroke is StrokeWidth times the
+  /// StrokeScale strictly below the group, which is what is drawn where the group's own
+  /// StrokeScale is its magnification by the package's structure (its own Scale's x read
+  /// live, or the abs of it, with x and y one expression; its ancestors adding nothing);
+  /// where that structure is not there and a stroke may draw, LAYOUT_UNSUPPORTED names the
+  /// group, what failed and the remedy. A stroke counts as drawn wherever that width may be
+  /// other than 0 (the group's factor may carry it past f32's rounding to 0).
+  ///
+  /// Named limits, which the caller's clearance margin stands in front of:
+  /// - sized from the path's style (Path2D join, cap, miter_limit): a Miter join's tip
+  ///   reaches up to miter_limit half widths from its corner (the authored limit, which
+  ///   the snapshot copies: 4 by default, 10 in Manim's theme); a Square cap's corner up
+  ///   to sqrt(2) half widths along an axis (at 45 degrees); Round and Bevel joins and
+  ///   Butt and Round caps stay within the half width;
+  /// - a function curve below the view group: its chords and their slack are those the
+  ///   camera at the identity would draw, so they enclose the curve as authored; playback
+  ///   samples it to the frame tolerance on screen (2^-16 of the frame's height, per octave
+  ///   of its drawn stretch), so what is drawn under another camera may depart from the true
+  ///   curve by up to that on screen (1.5 tolerances, divided by the zoom in the group's
+  ///   units). There is no floor on the camera's zoom.
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t t0, std::int64_t t1,
                                                      ir::Diagnostics& diagnostics) const;
 

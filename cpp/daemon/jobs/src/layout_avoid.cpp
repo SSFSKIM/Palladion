@@ -634,6 +634,11 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       if (std::uint32_t(i) == a) return true;
     return false;
   };
+  // The 2D camera's view group: the range evaluator answers a node below it in the group's
+  // coordinates (range.h), so the node and its obstacles are measured in one frame only where
+  // all lie below it or none does, and no obstacle holds the group.
+  const std::uint32_t view = pkg.composition()->view_group();
+  const auto in_view = [&](std::uint32_t i) { return view < count && i != view && ancestor_of(view, i); };
 
   // The members, and what the node is.
   for (Avoider& a : avoiders) {
@@ -657,8 +662,20 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       else if (ancestor_of(o, i) || ancestor_of(i, o))
         invalid("names " + named(pkg, o) + " as an obstacle, which is the node, its ancestor or its descendant: a node "
                 "cannot be clear of what holds it or what it holds");
-      else
+      else if (in_view(o) != in_view(i) || (view < count && ancestor_of(o, view))) {
+        at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), i,
+           me + ": its obstacle " + named(pkg, o) +
+               (ancestor_of(o, view) ? " holds the camera's view group " + named(pkg, view)
+                                     : in_view(i) ? " lies outside the camera's view group " + named(pkg, view) +
+                                                        ", which holds the node"
+                                                  : " lies under the camera's view group " + named(pkg, view) +
+                                                        ", which does not hold the node") +
+               ": avoidance measures a node and its obstacles in one frame, the group's below it and the world's "
+               "elsewhere; put both under the group, or both outside it");
+        ok = false;
+      } else {
         a.obstacles.push_back(o);
+      }
     }
     a.clearance = av.clearance();
     if (!(std::isfinite(a.clearance) && a.clearance > 0)) invalid("clearance " + exact(a.clearance) + " is not a finite positive length");
