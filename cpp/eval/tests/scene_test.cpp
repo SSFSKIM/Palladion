@@ -20,6 +20,7 @@
 #include "palladion/eval/bake.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/properties.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -2495,6 +2496,24 @@ TEST(SceneEvaluation, UnsupportedContentIsNamed) {
     ir::Diagnostics d;
     EXPECT_FALSE(e->snapshot(0, 0, d));
     EXPECT_TRUE(d.contains("SNAPSHOT_INVALID"));
+  }
+}
+
+TEST(Turn, IsTheSineAndCosineOfTwoSeparateCalls) {
+  // A node's turn (properties.h turn_of) is std::sin's and std::cos's of its Angle, each its
+  // own call, never a fused sincos, so that scene evaluation, the range evaluator and an
+  // expression's sin and cos agree bit for bit. Called through volatile pointers, the
+  // references below cannot be fused. 0.247 rad is where Apple's fused sine is one ulp above.
+  double (*volatile sine)(double) = [](double x) { return std::sin(x); };
+  double (*volatile cosine)(double) = [](double x) { return std::cos(x); };
+  std::vector<double> angles = {0.0, -0.0, 0.247, -0.247, std::numbers::pi / 3, 1e-300, 1e6, -12.5};
+  std::mt19937_64 rng(20261209);
+  std::uniform_real_distribution<double> u(-8 * std::numbers::pi, 8 * std::numbers::pi);
+  for (int k = 0; k < 200000; ++k) angles.push_back(u(rng));
+  for (const double a : angles) {
+    const Turn t = turn_of(a);
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(t.sin), std::bit_cast<std::uint64_t>(sine(a))) << "sin at " << a;
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(t.cos), std::bit_cast<std::uint64_t>(cosine(a))) << "cos at " << a;
   }
 }
 

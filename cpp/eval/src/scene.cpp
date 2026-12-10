@@ -101,7 +101,8 @@ Mat4 local_transform(const EvaluatedNode& n) {
       {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
       {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
   };
-  const double c = std::cos(angle), sn = std::sin(angle);
+  const Turn turn = turn_of(angle);  // one compiled function with the range evaluator (properties.h)
+  const double c = turn.cos, sn = turn.sin;
   const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
   Mat4 m = kIdentity;
   for (int row = 0; row < 3; ++row)
