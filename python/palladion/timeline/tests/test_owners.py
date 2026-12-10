@@ -113,6 +113,16 @@ def _no_source(msg: str, *texts) -> None:
             assert not re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", bare), (t, msg)
 
 
+def _order_property(e, first, then) -> None:
+    """An order refusal states the property for the pair it names (`first`, `then`, the
+    two SDK items), by class and line, and nothing of a Sequential or an anchor."""
+    x, y = (f"the {type(i).__name__} at {at(i)}" for i in (first, then))
+    assert e.remedy == f"{x} ends before {y} begins", e.remedy
+    assert f"To build it, {e.remedy}, or {y} ends before {x} begins" in str(e)
+    for word in ("Sequential", ".at", ".until", "anchor", "pin"):
+        assert word not in str(e), (word, str(e))
+
+
 def _by_hand(call: str, err: O.OwnerRefused, ns: dict) -> str:
     """`call` with an ordered owner refusal's property satisfied by hand, as an author
     writes it: the structure the message lists in place of the owner, through the handle
@@ -657,8 +667,8 @@ def test_a_part_added_on_its_own_dissolves_manims_equation():
 
 def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_replacement():
     """The solve places the replacement and the indication of `g` (each after an elastic
-    hold): the model refuses the pair, naming both and the Sequential that orders them.
-    Ordered as worded, the indication reads Manim's `g` between the two replacements, and
+    hold): the model refuses the pair, naming both and the property that orders them.
+    Satisfied by hand, the indication reads Manim's `g` between the two replacements, and
     the owner's property, satisfied by hand, builds."""
     from palladion.timeline.scenelist import OrderRefused
 
@@ -675,7 +685,8 @@ def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_r
         s.to_wire()
     msg = str(e.value)
     assert f"ReplacementTransform at {at(rt)} and Indicate at {at(ind)}" in msg
-    assert f"Order them with a Sequential: Sequential(Sequential at {at(first)}, Sequential at {at(second)})" in msg
+    _order_property(e.value, rt, ind)
+    _no_source(msg, "first", "second", "ind", "rt")
     s, (_, _, _, _, t, r, ns) = make(True)
     err = refused(s)
     assert _by_hand("Indicate(g)", err, ns) == "Indicate(VGroup(t, r))" and list(err.members) == [t, r]
@@ -712,7 +723,7 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
 
     for how in ("placed", "timed_add"):  # the solve's placing; a kind the windows are not allowed
         s, _ = three_branches(how)
-        with pytest.raises(OrderRefused, match="Order them with a Sequential"):
+        with pytest.raises(OrderRefused, match="ends before the .* begins"):
             s.to_wire()
     timed, ordered = three_branches("timed"), three_branches("ordered")
     assert _tree(refused(timed[0]).structure, timed[1]) == _tree(refused(ordered[0]).structure, ordered[1])
@@ -759,9 +770,8 @@ def test_edits_the_solve_orders_are_refused_naming_the_chain_that_joins_them_and
     assert f"FadeOut at {at(first.items[1])} through {h['c']} and {h['b']} in {h['m']}, {h['b']} and {h['s']} in " \
            f"{h['E']}" in msg
     assert f"FadeIn at {at(second.items[1])} through {h['b']} in {h['m']}, {h['b']} and {h['s']} in {h['E']}" in msg
-    _no_source(msg.split(". Order them")[0], *shared.handles, "VGroup(s, b)")
-    assert e.value.remedy == f"Sequential(Sequential at {at(first)}, Sequential at {at(second)})"
-    assert f"Order them with a Sequential: {e.value.remedy}" in msg
+    _no_source(msg, *shared.handles, "VGroup(s, b)", "first", "second")
+    _order_property(e.value, first.items[1], second.items[1])
 
 
 def test_the_order_remedy_as_worded_builds_a_package(pld_ir):
@@ -903,18 +913,19 @@ def _pinned(ordered: bool, unpin: bool = False):
     return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
 
 
-def test_c13_the_order_remedy_names_the_pins_a_sequential_cannot_keep(pld_ir):
-    """Both branches pinned at 2 s: a Sequential of them cannot start the second at 2 s
-    too. The refusal names every pin either branch holds to take off (P2.9), and the
-    remedy so applied builds a package."""
+def test_c13_the_order_refusal_of_pinned_branches_states_the_property_and_no_pin(pld_ir):
+    """Both branches pinned at 2 s: the property is that one fade ends before the other
+    begins, and nothing of the pins is named (pins that keep it from holding are the
+    timeline's to refuse: kept, the build refuses). Satisfied by hand, the fade out first
+    and the pins taken off, it builds a package."""
     from palladion.timeline.scenelist import OrderRefused
 
     s, (out, back) = _pinned(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    assert [x is out for x in e.value.unpinned] == [True, False]
-    assert [x is back for x in e.value.unpinned] == [False, True]
-    assert f"taking off the `.at` of the Sequential at {at(back)}" in str(e.value)
+    assert not hasattr(e.value, "unpinned")
+    _order_property(e.value, *(i for x in (out, back) for i in x.items if not isinstance(i, Hold)))
+    _no_source(str(e.value), "out", "back")
     assert pld_ir.build(_pinned(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
     _package(pld_ir, _pinned(True, unpin=True)[0])
 
@@ -1723,14 +1734,16 @@ def _crossed(ordered: bool, unpin: bool = False):
     return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
 
 
-def test_p2_9_the_order_remedy_names_an_anchor_that_crosses_the_branches(pld_ir):
+def test_p2_9_an_anchor_that_crosses_the_branches_is_not_named_by_the_order_refusal(pld_ir):
+    """The first branch is anchored to the second's start: the refusal states the property
+    for the two fades and names no anchor; satisfied by hand (in order, the anchor taken
+    off), it builds a package."""
     from palladion.timeline.scenelist import OrderRefused
 
     s, (out, back) = _crossed(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    assert [x is out for x in e.value.unpinned] == [True]
-    assert f"taking off the `.at` of the Sequential at {at(out)}" in str(e.value)
+    _order_property(e.value, *(i for x in (out, back) for i in x.items if not isinstance(i, Hold)))
     assert pld_ir.build(_crossed(True)[0]).returncode != 0
     _package(pld_ir, _crossed(True, unpin=True)[0])
 
@@ -1847,9 +1860,10 @@ def test_a_raise_in_every_order_with_writes_before_it_that_depend_on_the_order_i
         s.to_wire()
 
 
-def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_remedy_builds(pld_ir):
+def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_property_builds(pld_ir):
     """Both leaves pinned at 2 s: nothing proves which begins or ends first, so the pair is
-    refused; the remedy, both pins taken off (P2.9), builds a package."""
+    refused with the property that one ends before the other begins; satisfied by hand
+    (in order, both pins taken off), it builds a package."""
     from palladion.timeline.scenelist import OrderRefused
 
     def make(ordered, unpin=False):
@@ -1857,13 +1871,38 @@ def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_remedy_builds(pld_ir
         E, m = VGroup(s_, b), VGroup(b, c)
         out, back = (FadeOut(c), FadeIn(m)) if unpin else (FadeOut(c).at(2), FadeIn(m).at(2))
         both = Sequential(out, back) if ordered else Parallel(out, back)
-        return scene(m, E, timeline=Sequential(both, ReplacementTransform(s_, t))), back
+        return scene(m, E, timeline=Sequential(both, ReplacementTransform(s_, t))), (out, back)
 
-    s, back = make(False)
+    s, (out, back) = make(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    assert [x is back for x in e.value.unpinned] == [False, True]
+    _order_property(e.value, out, back)
+    _no_source(str(e.value), "out", "back")
+    assert pld_ir.build(make(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
     _package(pld_ir, make(True, unpin=True)[0])
+
+
+def test_an_order_refusal_of_a_use_pinned_to_the_replacements_start_states_the_property(pld_ir):
+    """`FadeOut(g).at(rt.start)` beside `ReplacementTransform(p, t)`: the two edit the
+    lists in an order the solve decides. The property names the pair by class and line and
+    says nothing of the anchor or of a Sequential; satisfied by hand (the replacement
+    ends before the fade begins, the anchor taken off, and the fade then naming Manim's
+    members of `g`), it builds a package."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    def make(fix: bool):
+        p, r, t = Square(), Circle(), Triangle()
+        g = VGroup(p, r)
+        rt = ReplacementTransform(p, t)
+        out = FadeOut(VGroup(t, r)) if fix else FadeOut(g)
+        return scene(g, timeline=Sequential(rt, out) if fix else Parallel(rt, out.at(rt.start))), (rt, out)
+
+    s, (rt, out) = make(False)
+    with pytest.raises(OrderRefused) as e:
+        s.to_wire()
+    _order_property(e.value, rt, out)
+    _no_source(str(e.value), "rt.start", "out", "rt", *_texts("FadeOut(g)"))
+    _package(pld_ir, make(True)[0])
 
 
 # -- the table ------------------------------------------------------------------------------
@@ -2154,7 +2193,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             return ns, met, None
         except O.OwnerRefused as e:
             err = e
-        except SL.OrderRefused as e:  # the model's order refusal: its Sequential, as the generated plays write it
+        except SL.OrderRefused as e:  # the model's order refusal: one of the pair ends before the other begins
+            _no_source(str(e), *(k for k, v in ns.items() if not isinstance(v, type) and hasattr(v, "_submobjects")))
             label = next(at_line[it.site[1]] for it in e.items if it is not None and it.site[0] == str(path))
             assert label not in script.ordered, f"{name}: refused twice: {e}"
             script.ordered.add(label)
