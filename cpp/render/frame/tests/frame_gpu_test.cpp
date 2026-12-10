@@ -19,6 +19,7 @@
 #include <bit>
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <atomic>
 #include <cstdlib>
@@ -2107,6 +2108,90 @@ TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
     for (size_t i = 0; i < f.rgba8.size(); ++i) most = std::max(most, std::abs(int(f.rgba8[i]) - int(base.rgba8[i])));
     EXPECT_LE(most, 1) << "path units x " << k;
   }
+}
+
+// A tilted card under a perspective camera (K6.g): a red backing (Draw2D 0, opacity 0.85) and a
+// white square on it (Draw2D 1, opacity 1), display-referred over black, the card tilted `turn`
+// degrees more about X. `backing` false: the backing at opacity 0, which adds no layer. `corners`:
+// the square's projected corners in pixels, when given.
+cf::Built tilted_card(double turn, bool backing, std::array<std::array<double, 2>, 4>* corners = nullptr) {
+  const uint32_t W = 160, H = 96;
+  const double fov = 0.6;
+  const auto edit = [&](kit::Scene& sc) {
+    S::CameraStepT& cam = *sc.snapshot().view->steps[0];
+    cam.projection = S::Projection::Perspective;
+    cam.vertical_fov = float(fov);
+    cam.near = 0.5f;
+    cam.far = 100.0f;
+    // The plane: plane units are metres, turned 50 + turn degrees about X and 25 about Y, 8 m away.
+    const double ax = -(50.0 + turn) * std::numbers::pi / 180, ay = 25.0 * std::numbers::pi / 180;
+    const double cx = std::cos(ax), sx = std::sin(ax), cy = std::cos(ay), sy = std::sin(ay);
+    // R = Ry Rx; columns: R e_x, R e_y, R e_z.
+    const double r[3][3] = {{cy, sy * sx, sy * cx}, {0, cx, -sx}, {-sy, cy * sx, cy * cx}};  // r[col][row]
+    const float m[16] = {float(r[0][0]), float(r[0][1]), float(r[0][2]), 0, float(r[1][0]), float(r[1][1]), float(r[1][2]), 0,
+                         float(r[2][0]), float(r[2][1]), float(r[2][2]), 0, 0.2f, 0.1f, -8.0f, 1};
+    auto& card = *sc.snapshot().tier1->cards[0];
+    card.plane.clear();
+    card.plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
+    if (corners) {
+      const double f = 1.0 / std::tan(fov / 2), aspect = double(W) / H;
+      const double sq[4][2] = {{-1.5, -0.8}, {1.5, -0.8}, {1.5, 0.8}, {-1.5, 0.8}};
+      for (int k = 0; k < 4; ++k) {
+        double v[3];
+        for (int j = 0; j < 3; ++j) v[j] = m[j] * sq[k][0] + m[4 + j] * sq[k][1] + m[12 + j];
+        const double ndx = f / aspect * v[0] / -v[2], ndy = f * v[1] / -v[2];
+        (*corners)[k] = {(ndx * 0.5 + 0.5) * W, (0.5 - ndy * 0.5) * H};
+      }
+    }
+  };
+  return square_card(W, H, {{1, 0, 0}}, S::RadiometricDomain::DisplayReferred,
+                     {{{5, 0, 0, 3, -2.5, -1.5}, {1, 0, 0}, backing ? 0.85f : 0.0f}, {{3, 0, 0, 1.6f, -1.5, -0.8f}, {1, 1, 1}, 1.0f}}, 0,
+                     false, edit);
+}
+
+// The layers of one card lie in its plane, so they tie in depth and their order on the card decides
+// which is in front, at every sample, on every backend (K6.g; tier1.h, ties at equal depth): a tilted
+// card under a perspective camera, at 21 angles a quarter of a degree apart. Inside the white square
+// (every pixel at least 2.5 pixels inside its projected edges) the frame is white and the square's
+// entity: a sample where the backing sorted in front of it would tint the pixel red. Wherever the
+// square is the front layer at sample 0 without the backing, it is with the backing too.
+TEST_P(FrameGpuTest, TheLayersOfATiltedCardTieByTheirOrderOnTheCard) {
+  const uint32_t W = 160;
+  size_t inside = 0, tinted = 0, behind = 0, shown = 0;
+  for (int k = 0; k <= 20; ++k) {
+    const double turn = 0.25 * k;
+    std::array<std::array<double, 2>, 4> q{};
+    const fr::CpuFrame f = render(*dev_, tilted_card(turn, true, &q));
+    const fr::CpuFrame alone = render(*dev_, tilted_card(turn, false));
+    ASSERT_EQ(f.entity.size(), f.rgba8.size() / 4);
+    ASSERT_EQ(alone.entity.size(), f.entity.size());
+    // Signed distance to each edge of the (convex) projected square, positive inside.
+    double orient = 0;
+    for (int e = 0; e < 4; ++e) orient += q[e][0] * q[(e + 1) % 4][1] - q[(e + 1) % 4][0] * q[e][1];
+    for (size_t i = 0; i < f.entity.size(); ++i) {
+      const double px = double(i % W) + 0.5, py = double(i / W) + 0.5;
+      double inset = 1e9;
+      for (int e = 0; e < 4; ++e) {
+        const double ex = q[(e + 1) % 4][0] - q[e][0], ey = q[(e + 1) % 4][1] - q[e][1];
+        const double d = ((px - q[e][0]) * ey - (py - q[e][1]) * ex) / std::hypot(ex, ey) * (orient > 0 ? -1 : 1);
+        inset = std::min(inset, d);
+      }
+      const uint8_t* c = &f.rgba8[i * 4];
+      if (inset >= 2.5) {
+        ++inside;
+        if (c[0] != c[1] || c[0] != c[2] || f.entity[i] != 101u) {
+          ++tinted;
+          if (shown++ < 6)
+            ADD_FAILURE() << "turn " << turn << ", pixel " << i % W << "," << i / W << ": rgb " << int(c[0]) << "," << int(c[1]) << ","
+                          << int(c[2]) << ", entity " << f.entity[i];
+        }
+      }
+      behind += alone.entity[i] == 101u && f.entity[i] != 101u;
+    }
+  }
+  EXPECT_GT(inside, 21u * 400u) << "the square's inside is too small to test";
+  EXPECT_EQ(tinted, 0u) << "pixels inside the square where the backing is in front at some sample";
+  EXPECT_EQ(behind, 0u) << "pixels where the square is in front at sample 0 alone and behind the backing with it";
 }
 
 // A card whose path is a resource, in a frame given no resource callback: refused with its code.

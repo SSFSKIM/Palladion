@@ -154,7 +154,6 @@ float slugCoverage(CardGlyph g, float2 rc, float2 unitsPerPixel) {
 
 struct CardVSOut {
     float4 pos : SV_Position;
-    float4 clip : CLIPPOS;  // the depth plane's source (msaa.slang)
     float3 world : WORLDPOS;
     float2 local : PATHPOS;  // path-local position: Slug's sample point, at the pixel centre
     nointerpolation uint glyph : GLYPHIDX;
@@ -173,7 +172,6 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
     DrawRec d = gScene.draws[g.meta.x];
     CardVSOut o;
     o.pos = mulCols(d.mvp, q, 1.0);
-    o.clip = o.pos;
     o.world = mulCols(d.model, q, 1.0).xyz;
     o.local = l;
     o.glyph = gi;
@@ -216,6 +214,31 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
     r.base = float4(g.color.rgb, 1.0);
     bool mirrored = g.xf.x * g.xf.w - g.xf.z * g.xf.y < 0.0;
     return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
+}
+
+// The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B).
+// Every layer of a card lies in the card's plane, so each takes its depth from the plane, never from
+// its own primitive (whose interpolated depth and screen derivatives round differently from another
+// layer's, so that an ulp, not the card's order, would decide which is in front). The arithmetic is
+// internal.h's card_depth_plane: every product exact and every sum one rounded addition in a fixed
+// order, so the bits do not depend on the stage that computes them or on how it was compiled
+// (contraction included), and a sample's depth from these slopes (tier1_list.slang's sampleDepthAt)
+// is exact likewise. The CPU's card_centre_depth is the same arithmetic (its tests).
+[ForceInline]
+float3 cardDepth(uint draw, int2 p) {
+    float4 q = gScene.draws[draw].plane;
+    uint xy = asuint(q.w);
+    uint m = max(gScene.step.size.x, gScene.step.size.y);
+    uint k = min(11u, 24u - ((asuint(float(m)) >> 23) - 126u));  // internal.h's card_piece_bits: m's bit length from its exponent (m < 2^24, exact)
+    uint mask = 0xFFFFFFFFu << (24u - k);
+    float dx = float(p.x - int(xy & 0xFFFFu)), dy = float(p.y - int(xy >> 16));
+    float a1 = asfloat(asuint(q.y) & mask), b1 = asfloat(asuint(q.z) & mask);
+    float a2 = q.y - a1, b2 = q.z - b1;
+    float z = q.x + a1 * dx;
+    z = z + a2 * dx;
+    z = z + b1 * dy;
+    z = z + b2 * dy;
+    return float3(z, q.y, q.z);
 }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores

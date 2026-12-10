@@ -238,6 +238,77 @@ void draw_list(RenderPass& pass, const Prepared& p, uint32_t step, std::span<con
   }
 }
 
+namespace {
+// x rounded to `bits` significant bits (nearest, ties to even), in double; 0 stays 0.
+double round_bits(double x, int bits) {
+  if (x == 0) return 0;
+  int e = 0;
+  const double m = std::frexp(x, &e);
+  return std::ldexp(std::nearbyint(std::ldexp(m, bits)), e - bits);
+}
+// The top `bits` significant bits of a float, the rest zeroed (the shader's mask, cardDepth).
+float top_bits(float x, std::uint32_t bits) { return std::bit_cast<float>(std::bit_cast<std::uint32_t>(x) & (0xFFFFFFFFu << (24 - bits))); }
+}  // namespace
+
+std::array<float, 4> card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height) {
+  // A point of the card is clip = c0 x + c1 y + c3; the clip-space normal n of the span of c0, c1, c3
+  // (n . v = det[c0 c1 c3 v]) holds n . (ndc, 1) = 0 for every point, so z_ndc is affine in x_ndc,
+  // y_ndc: z = -(n0 xn + n1 yn + n3) / n2, xn = 2 X / W - 1, yn = 1 - 2 Y / H at framebuffer X, Y.
+  double c[3][4];
+  for (int i = 0; i < 4; ++i) {
+    c[0][i] = mvp[i];
+    c[1][i] = mvp[4 + i];
+    c[2][i] = mvp[12 + i];
+  }
+  double n[4];
+  for (int i = 0; i < 4; ++i) {
+    int r[3], k = 0;
+    for (int j = 0; j < 4; ++j)
+      if (j != i) r[k++] = j;
+    const double det = c[0][r[0]] * (c[1][r[1]] * c[2][r[2]] - c[1][r[2]] * c[2][r[1]]) -
+                       c[1][r[0]] * (c[0][r[1]] * c[2][r[2]] - c[0][r[2]] * c[2][r[1]]) +
+                       c[2][r[0]] * (c[0][r[1]] * c[1][r[2]] - c[0][r[2]] * c[1][r[1]]);
+    n[i] = (i % 2 == 0 ? -det : det);  // (-1)^(i + 3) times the minor without row i
+  }
+  const double W = width, H = height;
+  // The anchor: the card's origin (c3) projected, clamped to the frame; the frame's centre when the
+  // origin is not in front of the camera.
+  uint32_t x0 = width / 2, y0 = height / 2;
+  if (c[2][3] > 0) {
+    const double X = (c[2][0] / c[2][3] * 0.5 + 0.5) * W, Y = (0.5 - c[2][1] / c[2][3] * 0.5) * H;
+    x0 = uint32_t(std::clamp(std::floor(X), 0.0, W - 1));
+    y0 = uint32_t(std::clamp(std::floor(Y), 0.0, H - 1));
+  }
+  const uint32_t k = card_piece_bits(width, height);
+  const double big = std::ldexp(1.0, 64), tiny = std::ldexp(1.0, -100);
+  const auto slope = [&](double v) {
+    v = round_bits(v, int(2 * k));
+    if (std::abs(v) < tiny) return 0.0;
+    return std::clamp(v, -big, big);
+  };
+  double z0 = 0, a = 0, b = 0;
+  if (n[2] != 0) {
+    a = slope(-2 * n[0] / (W * n[2]));
+    b = slope(2 * n[1] / (H * n[2]));
+    const double xn = 2 * (x0 + 0.5) / W - 1, yn = 1 - 2 * (y0 + 0.5) / H;
+    z0 = -(n[0] * xn + n[1] * yn + n[3]) / n[2];
+  } else if (c[2][3] != 0) {
+    z0 = c[2][2] / c[2][3];  // edge-on: the origin's depth, the same at every pixel
+  }
+  z0 = std::clamp(z0, -big, big);
+  return {float(z0), float(a), float(b), std::bit_cast<float>(x0 | (y0 << 16))};
+}
+
+float card_centre_depth(const std::array<float, 4>& q, int px, int py, std::uint32_t width, std::uint32_t height) {
+  const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[3]), k = card_piece_bits(width, height);
+  const float dx = float(px - int(xy & 0xFFFFu)), dy = float(py - int(xy >> 16));
+  const float a1 = top_bits(q[1], k), a2 = q[1] - a1, b1 = top_bits(q[2], k), b2 = q[2] - b1;
+  float z = q[0] + a1 * dx;
+  z = z + a2 * dx;
+  z = z + b1 * dy;
+  return z + b2 * dy;
+}
+
 uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {
   const uint64_t n = std::min<uint64_t>(limit, kMostNodeWords * 4) / node_bytes;
   return tile ? n / kTileStripes * kTileStripes : n;
@@ -1012,6 +1083,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.meta[0] = kFlagTranslucent | (display ? kFlagDisplay : 0u);
       r.meta[1] = det3(mul(V, P)) < 0 ? 1u : 0u;
       r.meta[2] = card_slots[c];
+      const std::array<float, 4> plane = detail::card_depth_plane(r.mvp, I.width, I.height);
+      std::memcpy(r.plane, plane.data(), sizeof r.plane);
       p->cull[size_t(k) * nall + i] = CullMode::None;
     }
   }

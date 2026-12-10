@@ -43,7 +43,8 @@ def main() -> int:
     scratch = Path(tempfile.mkdtemp(prefix="cardtie-", dir=out.parent))
     env = dict(os.environ)
     env["PALLADION_RUNTIME_DIR"] = str(scratch / "rt")
-    (scratch / "rt").mkdir()
+    (scratch / "rt").mkdir(mode=0o700)
+    os.chmod(scratch / "rt", 0o700)
     try:
         q = subprocess.run([str(BIN), "render", str(Path(a.package).resolve()), "--preset", a.preset, "--size", a.size,
                             "--frames", a.frames, "--entity", "--no-cache", "--no-reuse", "--out", str(scratch / "r")],

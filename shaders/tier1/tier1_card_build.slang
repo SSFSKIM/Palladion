@@ -4,9 +4,15 @@
 #include "tier1_abuf.slang"
 
 // A fragment that stores nothing (cardLayerKept) adds no node: it would composite to nothing and is no entity (FD5).
-void buildCard(CardVSOut i, bool front, uint coverage, DepthPlane dp, float4 d) {
+// Its depth is the card's plane's (tier1_card.slang's cardDepth), as a depth plane at the pixel's
+// centre, which buildMask and buildWrite evaluate there exactly (an offset of 0).
+void buildCard(CardVSOut i, bool front, uint coverage, float4 d) {
     int2 p = int2(i.pos.xy);
     uint draw = gCard.glyphs[i.glyph].meta.x;
+    float3 z = cardDepth(draw, p);
+    DepthPlane dp;
+    dp.at = float3(float2(p) + 0.5, z.x);
+    dp.slope = z.yz;
     uint m = buildMask(p, draw, coverage, dp);
     if (m == 0) return;
     float4 c = cardColour<kLightsDynamic>(i.glyph, i.local, d, i.world, front);  // cards are few pixels: one entry point
@@ -17,16 +23,14 @@ void buildCard(CardVSOut i, bool front, uint coverage, DepthPlane dp, float4 d) 
 // Vulkan: pixel-rate, once per fragment.
 [shader("fragment")]
 void fsCardBuild(CardVSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage) {
-    DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     float4 d = float4(ddx(i.local), ddy(i.local));
-    buildCard(i, front, coverage, dp, d);
+    buildCard(i, front, coverage, d);
 }
 
 // Metal: the node is written by the first covered sample only (tier1_build.slang's fsBuildGated).
 [shader("fragment")]
 void fsCardBuildGated(CardVSOut i, bool front : SV_IsFrontFace, uint coverage : SV_Coverage, uint sid : SV_SampleIndex) {
-    DepthPlane dp = depthPlane(i.clip, float2(gScene.step.size.xy));
     float4 d = float4(ddx(i.local), ddy(i.local));
     if (sid != firstCoveredSample(coverage)) return;
-    buildCard(i, front, coverage, dp, d);
+    buildCard(i, front, coverage, d);
 }
