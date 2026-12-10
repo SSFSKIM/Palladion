@@ -2,12 +2,10 @@
 `Unwrite` and `DrawBorderThenFill` of an equation, a part, a group of parts, a text and a
 letter walk the glyphs (`reveal.declared`), as Manim's walk its glyph paths.
 
-A glyph's own reveal is V6's (`TypesetGlyph._reveal`) and its trim properties V1's (the
-Python `Glyph` node has none yet), and pld-ir does not evaluate a glyph-drawn equation
-until K9.b. So the frames are checked on the wire (`wiremodel`): with a stand-in reveal
-of the VMobject form and the two properties added to `Glyph` for the test, each glyph's
-trim and paint at every frame against Manim's (`v5_typeset_reveals`); and with neither,
-the same, an expected failure until both land. Presence is compared for every glyph of
+A glyph's own reveal is V6's (`TypesetGlyph._reveal`) and its trim properties V1's; the
+frames are compared as compiled wire values (`wiremodel`), not rendered pixels: with a
+stand-in reveal of the VMobject form, and with V6's own, each glyph's trim and paint at
+every frame against Manim's (`v5_typeset_reveals`). Presence is compared for every glyph of
 the whole equation or text, before, at each frame and after the play's clean-up, as the
 wire's visibility steps (each node's and its ancestors') leave it.
 """
@@ -23,7 +21,6 @@ from palladion.glyphs.parts import TypesetGlyph
 from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
-from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _color
 from palladion.theme.colors import RED, WHITE
 from palladion.timeline import Scene, Sequential, Wait
@@ -36,7 +33,6 @@ from ..reveal import drawn_members
 
 P = fb.PropertyId
 CASES = golden.load("v5_typeset_reveals")
-WAITS_FOR_V6 = TypesetGlyph._reveal is Mobject._reveal or not hasattr(Glyph, "trim_start")
 
 
 @pytest.fixture
@@ -187,8 +183,6 @@ def test_the_glyphs_trim_and_paint_equal_manims_with_a_stand_in_reveal(case, mon
     _compare(case)
 
 
-@pytest.mark.xfail(WAITS_FOR_V6, strict=True, raises=(NotImplementedError, AttributeError),
-                   reason="waits for V6's TypesetGlyph._reveal and V1's trim properties on the Glyph node")
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_glyphs_trim_and_paint_equal_manims(case) -> None:
     _compare(case)
