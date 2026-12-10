@@ -5,7 +5,7 @@ which leaf morphs into which. The classes are the vocabulary's through
 from .fade import FadeTransform, FadeTransformPieces
 from .matching import TransformMatchingShapes
 from .kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
-from .transform import ReplacementTransform
+from .transform import ReplacementTransform, Transform
 
-__all__ = ["ReplacementTransform", "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform",
+__all__ = ["ReplacementTransform", "Transform", "TransformFromCopy", "ClockwiseTransform", "CounterclockwiseTransform",
            "FadeTransform", "FadeTransformPieces", "TransformMatchingShapes"]

@@ -14,6 +14,10 @@ from .speedmodifier import ChangeSpeed
 from .spring import SpringTo
 from .transform import CyclicReplace, FadeToColor, ScaleInPlace, ShrinkToCenter, Swap
 from palladion.morph import ReplacementTransform
+# `Transform` (AD15) is importable here and stays out of `__all__` until the coverage row
+# turns from the idiom to the class (V3's): `from palladion import *` gives the idiom's
+# stand-in until then, and two exports of one name are an ImportError (`vocabulary.py`).
+from palladion.morph import Transform  # noqa: F401
 from .movement_warp import Homotopy
 from .homotopies import ApplyWave, ComplexHomotopy, SmoothedVectorizedHomotopy
 from .phaseflow import PhaseFlow

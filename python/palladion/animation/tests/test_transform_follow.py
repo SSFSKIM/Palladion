@@ -184,6 +184,9 @@ def _build(pld_ir, scene, tmp_path):
 
 
 def test_the_morph_handle_as_a_morphs_endpoint_is_refused() -> None:
+    """`rt.morph` of a ReplacementTransform is off screen after the play and stands for
+    nothing (its target does, AD15): a morph's end may be a morph's node only as a
+    `Transform`'s result, held at its end, reached through that transform's source."""
     from palladion import Circle, ReplacementTransform, Square, Triangle
     from palladion.timeline import Sequential
 

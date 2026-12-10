@@ -142,6 +142,7 @@ class Morphing(ManimAnimation):
         self._between: list = []  # objects of the members' band between them in the scene's order (`_one_band`)
         self._read: dict[int, float] = {}  # end node -> the opacity number `changes` read for it (`_check_as`)
         self._compiler, self._held_at = None, None  # the compile asking, and the item that plays this (`_plan_as`)
+        self._marked: list[Mobject] = []  # a read-only handle on each pair's node, which keeps its node's mark
 
     # -- what a subclass says --------------------------------------------------------
     def _families(self) -> list[tuple[End, End]]:
@@ -176,8 +177,17 @@ class Morphing(ManimAnimation):
         """The handle that draws the morph (the module's docstring): read only."""
         if self._group is None:
             self._group = Mobject(CoreGroup(type_name="Morphs"))
-            read_only(self._group, owner=self, why=_WHY)
+            read_only(self._group, owner=self._owner(), why=self._why())
         return self._group
+
+    def _why(self) -> str:
+        """Why the morph's nodes are read only (READ_ONLY_HANDLE's message)."""
+        return _WHY
+
+    def _owner(self):
+        """The item whose clips write the morph's nodes: this animation, or the one that
+        plays it as a part of itself."""
+        return self
 
     def _stand(self) -> Mobject:
         return self._group if self._group is not None else self._single
@@ -224,6 +234,7 @@ class Morphing(ManimAnimation):
                 node.parent.children.remove(node)
                 node.parent = None
         del self._nodes[len(ends):]
+        self._mark_read_only()
         if grouped:
             g = self._group.node
             g.key = child_key(self.key, "morph")
@@ -234,6 +245,18 @@ class Morphing(ManimAnimation):
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
         return pairs
+
+    def _mark_read_only(self) -> None:
+        """Marks each pair's node read only, as the drawn group's is (`morph`): a clip that
+        reaches a pair's node by the node itself, not through the group, is refused too
+        (`handle.read_only` marks a handle's own node; the pairs' nodes have none)."""
+        from palladion.mobject.handle import read_only_node
+
+        for node in self._nodes:
+            if read_only_node(node) is None:
+                h = Mobject(node)
+                read_only(h, owner=self._owner(), why=self._why())
+                self._marked.append(h)
 
     def _one_band(self, replaced: list) -> None:
         """Refuses a replaced family drawn by scene objects (the root's children, or nodes
@@ -287,12 +310,18 @@ class Morphing(ManimAnimation):
                 "next to each other")
 
     def _end_node(self, end: End):
-        """The node the bake reads for `end`: the leaf's own, or the point's."""
+        """The node the bake reads for `end`: the leaf's own, or the point's. A morph's
+        node is an end only as a `Transform`'s result (`standing.Result`), held at its end
+        (the build's held endpoint, V2's; the order is proved by `standing.check`)."""
+        from .standing import Result
+
         node = None if end.handle is None else end.handle.node
-        if node is not None and (isinstance(node, Morph) or node.type_name == "Morphs"):
+        held = isinstance(end.handle, Result)
+        if node is not None and not held and (isinstance(node, Morph) or node.type_name == "Morphs"):
             raise NotImplementedError(f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws "
                                       "a morph, and a morph's end cannot be one (the build's MORPH_ENDPOINT): morph "
-                                      "from that morph's target, which stands where it ends")
+                                      "from that morph's target, which stands where it ends; after a Transform, "
+                                      "morph its source, which stands for its results (Transform(a, c))")
         if not end.point and isinstance(node, CoreGroup):
             raise NotImplementedError(
                 f"{type(self).__name__} at {self.site[0]}:{self.site[1]}: {end.handle!r} draws its members' "
@@ -317,13 +346,20 @@ class Morphing(ManimAnimation):
                     k = _COMPONENTS.get(prop, 1)
                     reads = tuple(node.read(prop, c) for c in range(k))
                     setattr(ghost, prop, reads if k > 1 else reads[0])
+        hidden = self._hidden()
+        if ghost.parent is None:
+            hidden.node.add(ghost)
+        return ghost
+
+    def _hidden(self) -> Mobject:
+        """The hidden group of the nodes the bake reads that nothing else puts on the
+        scene (the points' nodes), made where needed; on screen with the morph, never
+        drawn."""
         if self._points is None:
             self._points = Mobject(CoreGroup(type_name="MorphPoints"))
             self._points.node.visible = 0.0  # never drawn: the bake reads its nodes
         self._points.node.key = child_key(self.key, "points")
-        if ghost.parent is None:
-            self._points.node.add(ghost)
-        return ghost
+        return self._points
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
@@ -622,22 +658,29 @@ def _band(end: End):
     return end.handle.node.base("z_index")
 
 
+def _paint_of(end: End, prop: str):
+    """An end's paint `prop` as the bake reads it: a point of an empty group's, its style;
+    a `Transform`'s result's, what its morph holds at its end (`standing.Result.paint`);
+    else its node's authored value (a number, or an expression)."""
+    from .standing import Result
+
+    if isinstance(end.handle, Result):
+        return end.handle.paint(prop)
+    if end.point and _empty(end.handle):
+        return _style_of_group(end.handle)[prop]
+    return end.handle.node.base(prop)
+
+
 def _alphas(end: End):
     """(fill, stroke) paint opacity of an end as authored numbers, None where either
     follows an expression."""
-    if end.point and _empty(end.handle):
-        style = _style_of_group(end.handle)
-        return (float(style["fill_opacity"]), float(style["stroke_opacity"]))
-    node = end.handle.node
-    v = (node.base("fill_opacity"), node.base("stroke_opacity"))
+    v = (_paint_of(end, "fill_opacity"), _paint_of(end, "stroke_opacity"))
     return tuple(float(x) for x in v) if all(isinstance(x, (int, float)) for x in v) else None
 
 
 def _unstroked(end: End) -> bool:
     """Whether an end's stroke width is the authored number 0."""
-    if end.point and _empty(end.handle):
-        return float(_style_of_group(end.handle)["stroke_width"]) == 0
-    w = end.handle.node.base("stroke_width")
+    w = _paint_of(end, "stroke_width")
     return isinstance(w, (int, float)) and w == 0
 
 

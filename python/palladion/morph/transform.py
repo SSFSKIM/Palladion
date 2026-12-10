@@ -30,6 +30,10 @@ from __future__ import annotations
 from palladion.rate import smooth
 from palladion.theme.constants import OUT
 
+from palladion.mobject.handle import family_nodes
+
+from . import standing
+from .family import align, tree
 from .morphing import Morphing, arc_about_out, child_key
 
 
@@ -58,4 +62,125 @@ class ReplacementTransform(Morphing):
                          introducer=introducer, key=key)
 
 
-__all__ = ["ReplacementTransform", "arc_about_out", "child_key"]
+class Transform(Morphing):
+    """Morphs `mobject` into `target_mobject`; `mobject` then stands for the result (C3
+    AD15): Manim's in-place update of a display that persists.
+
+    Manim changes the source in place. Here nothing changes in place (AD2): the morph's own
+    nodes are the results, one per aligned pair (`morphing.py`). At the start the drawn
+    node replaces what the source stands for there (the source, or an earlier
+    `Transform`'s results), in its paint slot; at the end nothing arrives and nothing
+    leaves: the results stay on screen in the source's place, holding the aligned terminal
+    geometry and paint (the rate function's final value; a padding copy on the target's
+    side ends transparent). The target is never shown by it and never becomes the
+    source's. A later `Transform` of the same source, ordered after this one by the tree
+    (a later leaf of a `Sequential`, a later member of a `Succession`), morphs from the
+    results, pair by pair in the aligned tree, as Manim's second play aligns what the first
+    left (`standing.py`).
+
+    This first cut builds that chain and refuses the rest by name, each naming the form to
+    write (`standing.check`): any other item naming the source or a member of its family
+    after it (an `Indicate`, a `FadeOut`, an `.animate`), or beside it; and a write on a
+    result's node (READ_ONLY_HANDLE: paint written after a morph waits for the engine to
+    keep it). `remover=True` and `replace_mobject_with_target_in_scene=True` are refused,
+    naming what to write. The script's own reads of the source (`a.get_center()`) are the
+    source as authored (AD15)."""
+
+    def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
+                 path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
+                 rate_func=smooth, lag_ratio: float = 0.0, reverse_rate_function: bool = False,
+                 name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
+                 introducer: bool = False, key: str | None = None):
+        what = type(self).__name__
+        if replace_mobject_with_target_in_scene:
+            raise NotImplementedError(f"{what}(replace_mobject_with_target_in_scene=True) is Manim's "
+                                      "ReplacementTransform: write ReplacementTransform(mobject, target_mobject)")
+        if remover:
+            raise NotImplementedError(f"{what}(remover=True), whose results go off at its end and which its source "
+                                      "still stands for, is not built yet: write it without remover, then FadeOut "
+                                      "the target of a ReplacementTransform (ReplacementTransform(a, b), FadeOut(b))")
+        super().__init__(mobject, target_mobject, path_func=path_func, path_arc=path_arc,
+                         path_arc_axis=path_arc_axis, path_arc_centers=path_arc_centers, run_time=run_time,
+                         rate_func=rate_func, lag_ratio=lag_ratio, reverse_rate_function=reverse_rate_function,
+                         name=name, remover=remover, suspend_mobject_updating=suspend_mobject_updating,
+                         introducer=introducer, key=key)
+
+    def _fresh(self) -> None:
+        super()._fresh()
+        self._earlier = None  # the Transform whose results the source stands for at the start (`standing`)
+        self._aligned = None  # the source's tree as the alignment left it, the results' shape
+
+    def _why(self) -> str:
+        return (f"it draws the results of {type(self).__name__}, which stand in its source's place; a later item "
+                "reaches them through the source, and paint written on a result waits for the engine to keep paint "
+                "written after a morph. Write ReplacementTransform(a, b) and paint b, its target")
+
+    # -- the hand-over ---------------------------------------------------------------
+    def _members_needed(self) -> list:
+        standing.listed(self)
+        return super()._members_needed()
+
+    def _set_up(self):
+        self._earlier = standing.earlier(self)
+        pairs = super()._set_up()
+        if any(_top(n).parent is None for n in family_nodes([self.target_mobject], type(self).__name__)):
+            self._hidden()  # where `_keep_target` may keep the target, made before the compile's snapshot
+        standing.prepared(self)
+        return pairs
+
+    def _families(self):
+        what = type(self).__name__
+        prior = self.__dict__.get("_earlier")
+        source = standing.results_tree(prior) if prior is not None else tree(self.mobject, what)
+        pairs = align(source, tree(self.target_mobject, what), what)
+        self._aligned = source
+        return pairs
+
+    def _replaced(self):
+        prior = self.__dict__.get("_earlier")
+        return self.mobject if prior is None else prior._stand()
+
+    # -- presence (AD5): the results stay ---------------------------------------------
+    def introduces_at_end(self):
+        return []
+
+    def removes(self):
+        return self._point_group()
+
+    def _check(self, compiler) -> None:
+        super()._check(compiler)
+        standing.check(self, compiler)
+        self._keep_target(compiler)
+
+    def _keep_target(self, compiler) -> None:
+        """The bake reads the target at the morph's end, and this morph never shows it:
+        where it is on no scene and no other item puts it on screen, its top nodes are kept
+        in the morph's hidden group, so the package holds them, never drawn."""
+        from palladion.mobject.handle import Mobject
+        from palladion.timeline.animation import Animation
+
+        what = type(self).__name__
+        nodes = family_nodes([self.target_mobject], what)
+        tops = list({id(t): t for t in map(_top, nodes) if t.parent is None and t.type_name != "Scene"}.values())
+        if not tops:
+            return
+        ids = {id(n) for n in nodes}
+        for it in compiler.items:
+            if it is self or not isinstance(it, Animation) or getattr(it, "animations", None):
+                continue
+            on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()), *(h for h, _ in it.replaces())]
+            on = [h for h in on if isinstance(h, Mobject)]
+            if any(id(n) in ids for n in family_nodes(on, type(it).__name__)):
+                return  # put on screen by that item: presence adds it to the scene
+        hidden = self._hidden()
+        for top in tops:
+            hidden.node.add(top)
+
+
+def _top(node):
+    while node.parent is not None:
+        node = node.parent
+    return node
+
+
+__all__ = ["ReplacementTransform", "Transform", "arc_about_out", "child_key"]
