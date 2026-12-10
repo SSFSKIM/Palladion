@@ -42,7 +42,7 @@ from palladion import expr as X
 from palladion.rate import smooth
 
 from ._base import ManimAnimation
-from ._warp import Z, check_depth, keeps_z, member_smooths, point_map, reads
+from ._warp import Z, check_depth, keeps_z, member_smooths, point_map, reads, warped
 
 _APPLY_FUNCTION_KWARGS = ("about_point", "about_edge")
 
@@ -103,7 +103,7 @@ class Homotopy(ManimAnimation):
         # its handles are smoothed after the map.
         what = type(self).__name__
         return [(m, self._smooth_handles or member_smooths(m, what))
-                for m in self.mobject.family_members_with_points()]
+                for m in warped(self, self.mobject.family_members_with_points())]
 
     def _write_clips(self, compiler, interval) -> None:
         members = self._ready()

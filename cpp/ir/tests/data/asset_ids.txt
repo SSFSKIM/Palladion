@@ -1,0 +1,88 @@
+# C6's asset id grammar, as shared test vectors. The source of truth is the materializer's
+# `Checker.asset_id` (python/palladion_materializer/src/palladion_materializer/formats/_check.py):
+# `ID_RE` applied with `fullmatch` (so a trailing newline is refused, though `ID_RE.match` would
+# take it: `$` matches before a final "\n"), at most `ID_MAX` (200) characters, no segment ending in
+# ".json" (`JSON_SEGMENT_RE`). Two readers hold copies of the rule to it:
+#   cpp/ir/tests/generated_clip_test.cpp (GeneratedClip.TheIdGrammarHoldsToTheSharedVectors):
+#     eval::is_asset_id, the engine's copy;
+#   python/palladion_materializer/tests/test_asset_id_vectors.py: `Checker.asset_id` itself.
+#
+# One vector per line, fields separated by one tab:  accept<TAB>id   or   refuse<TAB>id<TAB>reason
+# In `id`, "\\" is a backslash and "\xHH" one byte (two hex digits); every other byte stands for
+# itself. The id is those bytes, decoded as UTF-8 by the Python reader. The file stays ASCII:
+# whitespace, control and non-ASCII bytes are always written as \xHH. An empty id is an empty
+# field. Lines that are empty or start with "#" are not vectors.
+
+# accepted
+accept	a
+accept	0
+accept	9z
+accept	a/b
+accept	a/b/c
+accept	shots/intro-2.mp4_v
+accept	a.b
+accept	a-b
+accept	a_b
+accept	a..b
+accept	a--b
+accept	a__b
+accept	a.
+accept	a-
+accept	a_
+accept	a/b.
+accept	x.jsonl
+accept	a.json5
+accept	a/b.jso
+accept	json
+accept	a/json
+accept	jsonx/y
+accept	a.json.x
+accept	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+accept	a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/aa
+
+# refused
+refuse		empty
+refuse	.a	leading . in the first segment
+refuse	-a	leading - in the first segment
+refuse	_a	leading _ in the first segment
+refuse	a/.b	leading . in a later segment
+refuse	a/-b	leading - in a later segment
+refuse	a/_b	leading _ in a later segment
+refuse	.	a lone .
+refuse	..	a segment of dots only
+refuse	a/.	a lone . as a later segment
+refuse	./a	a lone . as the first segment
+refuse	a//b	an empty segment
+refuse	/a	an empty first segment (a leading /)
+refuse	a/	an empty last segment (a trailing /)
+refuse	/	only empty segments
+refuse	A	uppercase
+refuse	aB	uppercase
+refuse	a/B	uppercase in a later segment
+refuse	\x20a	whitespace (leading space)
+refuse	a\x20b	whitespace (inner space)
+refuse	a\x20	whitespace (trailing space)
+refuse	a\x09	whitespace (tab)
+refuse	a\x0a	a trailing newline (ID_RE.match takes it; fullmatch does not)
+refuse	\x0aa	a leading newline
+refuse	a\x0d	whitespace (carriage return)
+refuse	a\xc2\xa0b	whitespace (no-break space, non-ASCII)
+refuse	\xc3\xa9	non-ASCII letter
+refuse	a\xc3\xa9	non-ASCII letter
+refuse	a/\xc3\xbc	non-ASCII letter in a later segment
+refuse	\xef\xbc\x91	non-ASCII digit (fullwidth one)
+refuse	\xc4\xb1	non-ASCII letter (dotless i)
+refuse	a\xcc\x80	combining mark
+refuse	a\x00b	a NUL byte
+refuse	a:b	punctuation outside [._-]
+refuse	a\\b	a backslash
+refuse	a+b	punctuation outside [._-]
+refuse	a@b	punctuation outside [._-]
+refuse	~a	punctuation outside [._-]
+refuse	a*	punctuation outside [._-]
+refuse	a.json	a segment ending in .json
+refuse	a/b.json	the last segment ends in .json
+refuse	a.json/b	a segment ending in .json
+refuse	x/.json	a lone .json segment
+refuse	aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa	longer than 200 characters
+refuse	a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a	longer than 200 characters (201 with slashes)

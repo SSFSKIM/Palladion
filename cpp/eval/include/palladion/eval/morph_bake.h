@@ -44,7 +44,9 @@
 //
 // Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
 // endpoints' points, styles and transforms are computed from, and in what places the morph's
-// parent.
+// parent, up to the camera's view group when they lie under it (C3 AD4): below the group the
+// bake is in the group's coordinates, so a camera driven by a runtime input reaches no baked
+// value, except the points of a curve endpoint, whose sampling follows its drawn stretch.
 // A spring is baked before any morph, so its track may not read one
 // (check_springs_before_morphs). Morphs bake in the order of what their endpoints reach
 // (plan_morphs), each level on an
@@ -80,8 +82,13 @@ namespace palladion::eval {
 /// source or target round a cycle, or one that names itself. RUNTIME_INPUT_IN_BAKED_SINK: a
 /// runtime input that
 /// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
-/// dash offset, warps), its fill and stroke, a held morph endpoint's progress, or a transform property of an endpoint, of the
-/// morph's parent or of a node above either; directly, or through what such a value reads
+/// dash offset, warps), its fill and stroke, a held morph endpoint's progress, or a transform
+/// property of an endpoint, of the morph's parent or of a node above either below the view
+/// group (the walk stops at the group for the parent and for an endpoint whose points are its
+/// own: a path resource, sampled function, expression path, morph, text, equation or glyph; it
+/// passes it for any other, a curve's sampling following its world stretch: a curve of a
+/// constant 2D function reached only there is refused naming the input, the camera's group
+/// and a curve sampled at build in its place); directly, or through what such a value reads
 /// (reads.h: a read carries the binding times of what it reads, a captured one at every
 /// instant, since this runs before the solve). A runtime input in a value the bake does not
 /// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
