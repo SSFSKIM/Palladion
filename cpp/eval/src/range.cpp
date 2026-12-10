@@ -311,6 +311,7 @@ struct NodeInfo {
   double t_min = 0, t_max = 0;
   bool ops = false;  // a trim or dash is declared: a box read takes what apply_path_ops leaves
   bool morph = false;  // a Morph path: its fill and stroke are its bake's at its progress (morph_style)
+  std::uint32_t choices = 1;  // a Glyph's: its own item and its alternates (Choice k < choices draws one)
 };
 
 struct ReadInfo {
@@ -961,6 +962,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
     if (p.parent >= 0) children[std::size_t(p.parent)].push_back(i);
     p.kind = n.kind_type();
     p.morph = n.kind_as_Path2D() && n.kind_as_Path2D()->source_type() == S::PathSource::Morph;
+    if (const S::Glyph* g = n.kind_as_Glyph()) p.choices = 1 + (g->alternates() ? g->alternates()->size() : 0);
     p.track.fill(-1);
     p.embedding = n.embedding() != S::Embedding::Inherit ? n.embedding()
                   : p.parent >= 0                         ? nodes[std::size_t(p.parent)].embedding
@@ -1522,7 +1524,8 @@ bool RangeEvaluator::Impl::instant_property(std::uint32_t node, S::PropertyId id
     case S::PropertyId::TrimStart:
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
-    case S::PropertyId::MorphProgress: {
+    case S::PropertyId::MorphProgress:
+    case S::PropertyId::Choice: {
       known = true;
       if (k < 0) {
         ok = instant_source(base, node, what, at, d);
@@ -1814,6 +1817,7 @@ std::optional<Vec4i> RangeEvaluator::Impl::property(std::uint32_t node, S::Prope
     case S::PropertyId::TrimEnd:
     case S::PropertyId::DashOffset:
     case S::PropertyId::MorphProgress:
+    case S::PropertyId::Choice:  // a scalar like any other; what it selects is visible()'s (a Glyph's)
       // Componentwise: a tween's linear mix, additive clips summed (tween_value).
       known = true;
       out = generic(node, id, a, b, d);
@@ -2480,7 +2484,9 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
   // The paint step: visible where the parent is and its own Visible is not 0 (NaN is
   // not 0, so it shows). The chain's values are taken together on the pieces between
   // the steps of their tracks, so that a parent hiding where its child shows is never
-  // read as both shown.
+  // read as both shown. A Glyph draws nothing at the empty choice (a Choice that is not an
+  // integer k with 0 <= k < its choices), so it is always visible over a piece only where
+  // its Choice is one such integer over all of it (cut at its track's steps too).
   std::vector<std::uint32_t> path;
   std::vector<std::int64_t> cuts = {a, b};
   for (std::int64_t i = node; i >= 0; i = nodes[std::size_t(i)].parent) {
@@ -2488,6 +2494,10 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
     if (const std::int32_t k = nodes[std::size_t(i)].track[std::size_t(S::PropertyId::Visible)]; k >= 0)
       cut_between(tracks[std::size_t(k)], a, b, cuts);
   }
+  const bool glyph = nodes[node].kind == S::NodeKind::Glyph;
+  if (glyph)
+    if (const std::int32_t k = nodes[node].track[std::size_t(S::PropertyId::Choice)]; k >= 0)
+      cut_between(tracks[std::size_t(k)], a, b, cuts);
   std::sort(cuts.begin(), cuts.end());
   cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
   Presence out{false, true, false, false};
@@ -2501,6 +2511,14 @@ std::optional<Presence> RangeEvaluator::Impl::visible(std::uint32_t node, std::i
       always = always && (x.empty() ? x.may_be_nan : !(x.lo <= 0 && 0 <= x.hi));
       out.may_jump = out.may_jump || x.may_jump;
       out.may_be_nan = out.may_be_nan || x.may_be_nan;
+    }
+    if (glyph && always) {
+      // `may` does not read the Choice; where it is refused here, `always` is not claimed.
+      ir::Diagnostics why;
+      const auto c = property(node, S::PropertyId::Choice, cuts[p], cuts[p + 1], why);
+      const Interval* x = c ? &(*c)[0] : nullptr;
+      always = x && !x->empty() && !x->may_be_nan && x->is_point() && glyph_choice(x->lo, nodes[node].choices);
+      out.may_jump = out.may_jump || !x || x->may_jump;
     }
     out.may = out.may || may;
     out.always = out.always && always;

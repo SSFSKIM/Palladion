@@ -24,6 +24,7 @@
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/resources.h"
+#include "hand_glyphs.h"
 #include "scene_build.h"
 
 namespace palladion::eval {
@@ -3002,6 +3003,121 @@ TEST(RangeEvaluator, PresenceCarriesAVisibleThatMayBeNaN) {
   EXPECT_FALSE(late->may_be_nan);
   Tally tally;
   t.check("a Visible that may be NaN", tally, {0, a});
+}
+
+/// An equation of `items` squares (hand_glyphs.h, item k the source byte [k, k + 1)) whose Glyph
+/// children are declared here: glyphs[g] = {its own item, its alternates' items}, every item
+/// named once over them.
+HandEquation choosing_glyphs(Package& s, std::uint32_t items, const std::vector<std::vector<std::uint32_t>>& glyphs) {
+  std::vector<std::vector<std::uint8_t>> outlines(items, unit_square());
+  std::vector<std::array<double, 6>> placements;
+  for (std::uint32_t k = 0; k < items; ++k) placements.push_back({0.5, 0, 0, 0.5, 2.0 * k, 0});
+  HandEquation eq = hand_equation(s, std::move(outlines), std::move(placements), false);
+  for (const auto& g : glyphs) {
+    S::GlyphT glyph;
+    glyph.source_start = g[0];
+    glyph.source_end = g[0] + 1;
+    for (std::size_t a = 1; a < g.size(); ++a) glyph.alternates.emplace_back(g[a], g[a] + 1, 0, 0xFFFFFFFFu);
+    S::NodeKindUnion u;
+    u.Set(std::move(glyph));
+    const auto n = s.add(std::move(u), eq.node, "Glyph");
+    s.pkg->composition->nodes[n]->key = "g" + std::to_string(g[0]);
+    eq.glyphs.push_back(n);
+  }
+  return eq;
+}
+
+/// Validation refuses a Choice by name until the evaluator draws it (C3 V1, AD9), so these
+/// write it after validation, as the package of that later landing holds it: a constant base
+/// (Choice has the largest id, so it is appended in order) or a tween over `interval`.
+void choice_base(ir::PackageBuild& pb, std::uint32_t node, double v) {
+  auto p = std::make_unique<S::PropertyT>();
+  p->id = P::Choice;
+  p->value = constant({v});
+  pb.object().composition->nodes[node]->properties.push_back(std::move(p));
+}
+void choice_tween(ir::PackageBuild& pb, std::uint32_t node, std::uint32_t interval, double from, double to) {
+  auto tr = std::make_unique<S::TrackT>();
+  tr->node = node;
+  tr->property = P::Choice;
+  auto c = std::make_unique<S::ClipT>();
+  c->interval = interval;
+  c->mode = S::ClipMode::Absolute;
+  S::TweenT tw;
+  tw.from = constant({from});
+  tw.to = constant({to});
+  tw.rate = 0xFFFFFFFFu;
+  c->content.Set(std::move(tw));
+  tr->clips.push_back(std::move(c));
+  pb.object().composition->tracks.push_back(std::move(tr));
+}
+
+TEST(RangeEvaluator, AGlyphsChoiceIsAScalarAndItsPresenceNeedsAValidChoice) {
+  // Choice (C3 AD9) is read as any scalar: a tween from 0 to 1 over the first ten frames, then
+  // held. A Glyph draws nothing at the empty choice (a value that is not an integer in [0, its
+  // alternates]), so presence claims `always` only where its Choice is one such integer over
+  // the whole range: not while the tween passes non-integers; held at 1 it is. A constant 1 on
+  // a glyph with an alternate, and a glyph with no Choice (its base 0), are always present;
+  // `may` stays as their Visible says. A Glyph's footprint is refused, as before (its points
+  // are its typeset item's, not enclosed yet).
+  Package s;
+  const auto iv = s.frames(10), held = s.frames(10);
+  s.t().root = s.seq({iv, held});
+  HandEquation eq = choosing_glyphs(s, 5, {{0, 1}, {2, 3}, {4}});
+  const std::uint32_t moving = eq.glyphs[0], fixed = eq.glyphs[1], plain = eq.glyphs[2];
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) {
+    eq.typeset(pb);
+    choice_tween(pb, moving, iv, 0, 1);
+    choice_base(pb, fixed, 1);
+  });
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  auto r = RangeEvaluator::create(*built->container, d);
+  ASSERT_TRUE(r) << messages(d);
+  const std::int64_t f = s.frame;
+  // The scalar.
+  const auto during = r->property(moving, P::Choice, 0, 2 * f, 3 * f, d);
+  const auto after = r->property(moving, P::Choice, 0, 12 * f, 13 * f, d);
+  ASSERT_TRUE(during && after) << messages(d);
+  EXPECT_FALSE(during->is_point());
+  EXPECT_TRUE(during->lo >= 0 && during->hi <= 1);
+  EXPECT_TRUE(after->is_point());
+  EXPECT_EQ(after->lo, 1);
+  // Presence.
+  const auto mid = r->visible(moving, 2 * f, 3 * f, d), end = r->visible(moving, 12 * f, 13 * f, d);
+  const auto one = r->visible(fixed, 0, 20 * f, d), zero = r->visible(plain, 0, 20 * f, d);
+  ASSERT_TRUE(mid && end && one && zero) << messages(d);
+  EXPECT_TRUE(mid->may);
+  EXPECT_FALSE(mid->always) << "a Choice passing non-integers may be the empty choice";
+  EXPECT_TRUE(mid->may_jump);
+  EXPECT_TRUE(end->may && end->always);
+  EXPECT_TRUE(one->may && one->always);
+  EXPECT_TRUE(zero->may && zero->always) << "no Choice: its base 0, its own item";
+  EXPECT_FALSE(r->footprint(moving, 0, f, d));
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Glyph"})) << messages(d);
+}
+
+TEST(RangeEvaluator, AGlyphWhoseChoiceSelectsNoItemIsNeverAlwaysPresent) {
+  // A Choice held at 2 on a glyph with one alternate (choices 0 and 1), and one held at 0.5:
+  // neither selects an item, so neither is `always` present; `may` follows its Visible.
+  for (const double v : {2.0, 0.5}) {
+    Package s;
+    const auto all = s.frames(10);
+    s.t().root = all;
+    HandEquation eq = choosing_glyphs(s, 3, {{0, 1}, {2}});
+    auto built = build_typeset(s, [&](ir::PackageBuild& pb) {
+      eq.typeset(pb);
+      choice_tween(pb, eq.glyphs[0], all, v, v);
+    });
+    ASSERT_TRUE(built) << v;
+    ir::Diagnostics d;
+    auto r = RangeEvaluator::create(*built->container, d);
+    ASSERT_TRUE(r) << messages(d);
+    const auto p = r->visible(eq.glyphs[0], 0, s.frame, d);
+    ASSERT_TRUE(p) << messages(d);
+    EXPECT_TRUE(p->may) << v;
+    EXPECT_FALSE(p->always) << v;
+  }
 }
 
 TEST(RangeEvaluator, AParentHidingWhereItsChildShowsIsNeverPresent) {

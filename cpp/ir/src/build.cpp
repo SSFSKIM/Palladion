@@ -132,10 +132,15 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
     if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
       for (std::uint32_t i = 0; i < nodes->size(); ++i)
-        if (const auto* g = nodes->Get(i)->kind_as_Glyph(); g && g->item() != 0xFFFFFFFFu) {
-          invalid(diagnostics, "node " + std::to_string(i) + ": the wire binds a glyph's item, which only the build "
-                                                             "writes (FD4)");
-          return std::nullopt;
+        if (const auto* g = nodes->Get(i)->kind_as_Glyph()) {
+          bool bound = g->item() != 0xFFFFFFFFu;
+          if (g->alternates())  // and its alternates' (a struct has no default: the wire writes the sentinel)
+            for (const schema::GlyphAlt* a : *g->alternates()) bound = bound || a->item() != 0xFFFFFFFFu;
+          if (bound) {
+            invalid(diagnostics, "node " + std::to_string(i) + ": the wire binds a glyph's item, which only the "
+                                                               "build writes (FD4)");
+            return std::nullopt;
+          }
         }
   }
   std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
@@ -273,7 +278,10 @@ schema::BakedT& baked(PackageBuild& build) {
 }  // namespace
 
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
-  const bool expressions = eval::validate_expressions(build.view(), diagnostics);
+  // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
+  const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
+                                     std::uint32_t(build.resource_count())};
+  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },

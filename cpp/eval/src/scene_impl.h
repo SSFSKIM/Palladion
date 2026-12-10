@@ -223,7 +223,7 @@ struct NodePrep {
   bool morph = false;
   MorphPrep morph_prep;
   bool glyph = false;
-  GlyphPrep glyph_prep;
+  std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
