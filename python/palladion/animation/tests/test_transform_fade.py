@@ -460,14 +460,11 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
     assert placed[0].end[0] > m.base[(m.node("o"), z)][0]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="V6's cure (c3/v6-part-place): an equation never on screen whose part alone is brought on is "
-                          "not centred on its ink, so the part stands off where the equation drawn whole puts it")
 @pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
 def test_an_equation_part_off_screen_stands_where_the_whole_equation_draws_it(cls_name, kind, fake) -> None:
     """The clean-up brings on the part of an equation never on screen; Manim's equation is
     centred at construction, on screen or not, so the part stands where the equation on
-    screen draws it. What places the glyph is the equation's translation and its own,
+    screen draws it (the kernel's owner hand-over, V3's #186). What places the glyph is the equation's translation and its own,
     compared on the wire with the same play onto the equation on screen."""
     from palladion.ir import schema_fb as fb
 

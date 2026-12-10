@@ -53,7 +53,8 @@ def _world(ev, key: str, frame: int) -> np.ndarray:
 
 # -- an equation's part or glyph -----------------------------------------------------------
 # The equation is on screen from the start. Its part alone, from an equation never on
-# screen, is placed by V6's cure (`c3/v6-part-place`), and is not built here.
+# screen, is placed by the kernel's owner hand-over (V3's #186); its place is compared on
+# the wire with the equation's on screen in `test_transform_fade.py`.
 @pytest.mark.parametrize("kind", ["part", "glyph"])
 def test_an_equation_part_on_screen_keeps_its_glyphs_and_places_at_the_clean_up(kind, release, pld_ir,
                                                                                  tmp_path) -> None:
