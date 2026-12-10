@@ -623,6 +623,19 @@ class _Shape:
         return None
 
 
+def warn_unplaced(compiler) -> None:
+    """Warns, at its declaring line, of each video declared in the scene and placed on no
+    timeline (main's ruling): its declaration still orders it, so the materializer would buy a
+    draft that no frame shows. A copy placed instead of its video places it."""
+    placed = compiler.__dict__.get("generated_placed", {})
+    for g in compiler.s.generated:
+        if isinstance(g, GeneratedVideo) and g.asset_id not in placed:
+            file, line = g.declared_at
+            g._warn("GENERATED_VIDEO_UNPLACED", "is on no timeline: its declaration still orders it, so the "
+                    "materializer buys it (a draft by default) for no frame; place it (scene.timeline, a "
+                    "Sequential or Parallel), or remove the declaration", file, line)
+
+
 def write_records(compiler) -> None:
     """Every placed video's record, in `scene.video()` declaration order (Composition.generated's
     order), each on the interval its placement was given; a video declared and not placed

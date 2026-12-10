@@ -13,7 +13,7 @@ from palladion_materializer.formats import read_lock
 from palladion_materializer.orchestrate import run
 
 from fakes import FakeBuilder, FakeFrameSource
-from helpers import image, speech
+from helpers import image, speech, video
 
 MOCK = ("mock", "unrecoverable/speech")
 
@@ -131,6 +131,30 @@ def test_a_scene_made_and_not_run_is_reported_with_its_cost_not_refused(tmp_path
         assert log.unused[0]["cost"]["unit"] and log.unused[0]["attempt"].startswith("pldn-")
         assert any("narr/other" in line and "did not run" in line for line in log.lines())
         assert len(_calls(m)) == 2
+
+
+def test_a_video_the_package_does_not_play_is_reported_with_its_cost_not_refused(tmp_path):
+    """A video the complete build declares and its package plays in no GeneratedClip (the
+    runner's report `generated`) was bought for no frame: materialized and not used."""
+    lock = tmp_path / "riemann.lock"
+    played, forgotten = video("gen/played"), video("gen/forgotten")
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([played, forgotten], True), lock, generated=["gen/played"]), m, lock)
+        assert log.ok
+        assert [(u["id"], u["request_kind"], u["paid_this_run"]) for u in log.unused] == [
+            ("gen/forgotten", "video", True)]
+        assert log.unused[0]["attempt"].startswith("pldn-") and log.unused[0]["cost"]["unit"]
+        said = "gen/forgotten was materialized and not used: no clip of the built package plays it; it cost"
+        assert any(said in line for line in log.lines())
+        assert log.as_json()["unused"] == log.unused
+        assert len(_calls(m)) == 2  # declaring it still ordered it
+
+
+def test_a_report_without_generated_counts_every_video_used(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock), m, lock)
+        assert log.ok and log.unused == []
 
 
 def test_a_build_that_still_reports_what_this_run_bound_stops_and_a_rerun_makes_no_call(tmp_path):

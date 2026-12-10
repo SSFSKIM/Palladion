@@ -59,8 +59,9 @@ class FakeBuilder:
     ``diagnostic``) when it stopped before ``run``.
     """
 
-    def __init__(self, script, lock_dir, project="demo", scene="riemann"):
+    def __init__(self, script, lock_dir, project="demo", scene="riemann", generated=None):
         self.script, self.lock_dir, self.project, self.scene = script, Path(lock_dir), project, scene
+        self.generated = generated  # the GeneratedClip keys a package plays (report "generated"); None: not reported
         self.builds = 0
 
     def build(self):
@@ -76,6 +77,8 @@ class FakeBuilder:
         if not reached:
             report["diagnostic"] = {"code": "UNMATERIALIZED_SPEECH_DURATION"}
         status = 0 if reached and not unbound else 4
+        if status == 0 and self.generated is not None:
+            report["generated"] = list(self.generated)
         package = Path(f"pkg{self.builds}") if status == 0 else None  # a name per build: what a frame source reads
         doc = {"format": "palladion.requests/1", "project": self.project, "scene": self.scene,
                "requests": copy.deepcopy(requests)}
