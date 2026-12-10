@@ -112,7 +112,8 @@ def _bind(roots, params: dict) -> tuple:
             stack.extend((a, False) for a in e.args if isinstance(a, X.Expr) and id(a) not in done)
         else:
             args = tuple(done[id(a)] if isinstance(a, X.Expr) else a for a in e.args)
-            done[id(e)] = e if args == e.args else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
+            same = all(a is b for a, b in zip(args, e.args, strict=True))  # `==` of an expression is a condition
+            done[id(e)] = e if same else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
     return tuple(done[id(r)] for r in roots)
 
 
