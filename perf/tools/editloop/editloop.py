@@ -89,6 +89,17 @@ def import_seconds(env: dict[str, str]) -> float:
 
 
 def main() -> int:
+    """The probe, with the process's SIGTERM disposition as it found it on every way out (it is
+    called in process by tests, and its handler must not outlive it)."""
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        return probe()
+    finally:
+        if previous is not None:  # None: a handler not installed from Python, which cannot be put back
+            signal.signal(signal.SIGTERM, previous)
+
+
+def probe() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", required=True)
     ap.add_argument("--runs", type=int, default=7)
@@ -139,7 +150,10 @@ def main() -> int:
         private = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pldedit-", dir="/tmp")))  # short: socket
         runtime = private / "rt"
         runtime.mkdir(mode=0o700)
-        env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(private / "cache")}
+        # The daemon lives until the probe stops it (0: no idle exit), whatever the machine sets:
+        # one that idled out between runs would make the next run a cold start.
+        env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(private / "cache"),
+               "PALLADION_DAEMON_IDLE_EXIT": "0"}
         def stop() -> None:
             """Stops this probe's daemon only: the runtime directory is its own. A stop that fails
             is raised; the daemon then also exits on its own when its socket's directory goes."""

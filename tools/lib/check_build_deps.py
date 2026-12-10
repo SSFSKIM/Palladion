@@ -1,14 +1,25 @@
-"""Fail a build whose recorded dependencies name a file in another checkout (C1 FD1),
-or whose cache names a program from outside the dependency install.
+"""Fail a build whose recorded dependencies name a file outside the places a build may
+read (C1 FD1), or whose cache names a program from outside the dependency install.
 
   tools/lib/py tools/lib/check_build_deps.py <build dir>
 
 Ninja decides what to recompile from the dependencies each compile recorded
 (`ninja -t deps`); Cargo from rustc's dep-info files (`*.d` under the build's
-Cargo target directory). A dependency outside this checkout means a change here
-would not rebuild what includes it. Allowed: this checkout (not a checkout nested
-inside it, such as .claude/worktrees/*), the build directory, the dependency
-install ($PALLADION_DEPS), and the toolchain and system locations.
+Cargo target directory). A build may read:
+- this checkout (not a checkout nested inside it, such as .claude/worktrees/*) and its
+  build directory: anything else of ours would be another checkout, which a change here
+  would not rebuild;
+- the dependency install ($PALLADION_DEPS), and Cargo's registry and rustup's toolchains;
+- the toolchain: the compiler's own installation (macOS: the active developer
+  directory's toolchain; Linux: the compiler's prefix and the C++ standard library it
+  names);
+- the platform SDK: macOS's SDK; on Linux, the files of the C library's and the kernel's
+  header packages (PLATFORM_PACKAGES), never /usr/include as a whole, which holds
+  whatever a machine installed there;
+- a file listed in OUTSIDE, by path, for the objects named there, with why.
+Anything else (a header from /usr/local, Homebrew or another system prefix) is named with
+the object that read it: a header the install provides read from elsewhere compiles
+against one version and links against the lock's.
 
 A program the build runs is cached in CMakeCache.txt by the path it resolved to.
 One that the install provides (by name, a version suffix aside: python3.14 is a
@@ -19,6 +30,7 @@ install does not carry (Homebrew's ninja on macOS, cargo, clang) are not judged.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -26,16 +38,88 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# Toolchain and SDK locations; anything else outside the checkout is foreign.
-SYSTEM = ("/usr/", "/System/", "/Library/Developer/", "/Applications/Xcode", "/opt/homebrew/")
+
+# The Linux platform SDK: the C library's and the kernel's headers, and the C++ standard
+# library and compiler runtime packages, by Debian package name (the gate's Linux hosts
+# and the hosted runner are Ubuntu).
+PLATFORM_PACKAGES = re.compile(r"(libc6-dev|linux-libc-dev|libstdc\+\+-[0-9]+-dev|libgcc-[0-9]+-dev"
+                               r"|libclang-common-[0-9]+-dev|libclang-rt-[0-9]+-dev)")
+
+# Files outside every place above that named objects legitimately read, by path: the
+# objects (relative to the build directory) and why. Any other object reading one fails.
+_ZLIB_READERS = ("perf/tools/pdl/CMakeFiles/pld-tier0-gpu.dir/tools/pld_tier0_gpu.cpp.o",
+                 "tests/reference/CMakeFiles/pld_reference.dir/src/image.cpp.o",
+                 "tests/reference/CMakeFiles/pld_reference_test.dir/tests/compare_test.cpp.o")
+_ZLIB_WHY = ("Linux: zlib from the system (zlib1g-dev), whose libz these PNG writers and readers link; "
+             "the lock carries no zlib (on macOS it is the SDK's)")
+OUTSIDE: dict[str, tuple[tuple[str, ...], str]] = {
+    "/usr/include/zlib.h": (_ZLIB_READERS, _ZLIB_WHY),
+    "/usr/include/zconf.h": (_ZLIB_READERS, "zlib.h's configuration header: " + _ZLIB_WHY),
+}
 
 
-def allowed_roots() -> list[str]:
-    deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
+def allowed_roots(build: Path) -> list[str]:
+    """The dependency install the build was configured against (its packages, by its
+    manifest; never the whole store, which holds other locks' packages), and Cargo's and
+    rustup's."""
     cargo = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
     rustup = os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")
-    return [os.path.realpath(deps) + "/", os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/",
-            os.path.realpath(rustup) + "/", *SYSTEM]
+    roots = [os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/", os.path.realpath(rustup) + "/"]
+    install = cache_value(build, "PALLADION_CONFIGURED_INSTALL")
+    if not install:  # a build directory configured before the install was recorded: the store
+        deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
+        return [os.path.realpath(deps) + "/", *roots]
+    roots.append(os.path.realpath(install) + "/")
+    try:
+        manifest = json.loads((Path(install) / "manifest.json").read_text())
+    except (OSError, ValueError):
+        raise SystemExit(f"check_build_deps: no manifest in {install}, the install {build} was configured against")
+    for pkg in manifest.get("packages", []):
+        roots.append(os.path.realpath(pkg["dir"]) + "/")
+        # a package's sources and build tree, where its own headers may be read from (googletest's)
+        roots.append(os.path.realpath(os.path.join(os.path.dirname(pkg["dir"]), ".build",
+                                                   os.path.basename(pkg["dir"]))) + "/")
+    return roots
+
+
+def cache_value(build: Path, name: str) -> str:
+    cache = build / "CMakeCache.txt"
+    if cache.is_file():
+        for line in cache.read_text(errors="replace").splitlines():
+            if line.startswith(name + ":"):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+def run(*cmd: str) -> str:
+    try:
+        return subprocess.run(list(cmd), capture_output=True, text=True).stdout.strip()
+    except OSError:
+        return ""
+
+
+def platform_places(build: Path) -> tuple[list[str], set[str]]:
+    """(directories, files) of the toolchain and the platform SDK the build was configured
+    with: directories by real path; files as the platform lists them, never through a link."""
+    dirs: list[str] = []
+    files: set[str] = set()
+    compiler = cache_value(build, "PALLADION_COMPILER") or cache_value(build, "CMAKE_CXX_COMPILER")
+    if compiler:  # the compiler's own headers (its resource directory)
+        res = run(compiler, "-print-resource-dir")
+        if res:
+            dirs.append(os.path.realpath(res) + "/")
+    if sys.platform == "darwin":
+        sdk = cache_value(build, "CMAKE_OSX_SYSROOT") or run("xcrun", "--show-sdk-path")
+        if sdk:
+            dirs.append(os.path.realpath(sdk) + "/")
+        if compiler:  # .../<toolchain>/usr/bin/clang: the toolchain's usr (its libc++ and headers)
+            dirs.append(os.path.dirname(os.path.dirname(os.path.realpath(compiler))) + "/")
+        return dirs, files
+    pkgs = [p for p in run("dpkg-query", "-W", "-f", "${Package}\n").splitlines()
+            if PLATFORM_PACKAGES.fullmatch(p.split(":")[0])]
+    if pkgs:
+        files = {f for f in run("dpkg", "-L", *pkgs).splitlines() if f.startswith("/") and not os.path.islink(f)}
+    return dirs, files
 
 
 def ninja_deps(build: Path) -> dict[str, list[str]]:
@@ -118,8 +202,11 @@ class Tree:
 
 
 def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
+    """(object, file) per recorded dependency outside every place a build may read."""
     root, build = root.resolve(), build.resolve()
-    ok = allowed_roots()
+    platform_dirs, platform_files = platform_places(build)
+    ok = allowed_roots(build) + platform_dirs
+    outside = {p: set(objects) for p, (objects, _) in OUTSIDE.items()}  # the file itself, never through a link
     tree = Tree(root)
     crate_dirs = sorted({p.parent for p in root.rglob("Cargo.toml") if build not in p.parents
                          and "target" not in p.parts and "vendor" not in p.relative_to(root).parts})
@@ -127,7 +214,8 @@ def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
     for target, paths in {**ninja_deps(build), **dep_info(build, crate_dirs)}.items():
         for p in paths:
             q = os.path.realpath(p)  # through any link, to the file itself
-            if tree.where(os.path.dirname(q)) == "in" or any(q.startswith(a) for a in ok):
+            if tree.where(os.path.dirname(q)) == "in" or any(q.startswith(a) for a in ok) \
+                    or q in platform_files or target in outside.get(q, ()):
                 continue
             bad.append((target, q))
     return bad
@@ -212,15 +300,21 @@ def main(argv: list[str]) -> int:
     bad = foreign(ROOT, build)
     if bad:
         targets = sorted({t for t, _ in bad})
-        print(f"check_build_deps: {len(bad)} recorded dependencies of {len(targets)} targets in {build} are outside "
-              f"this checkout, so a change here would not rebuild them:", file=sys.stderr)
-        for t, p in bad[:20]:
+        print(f"check_build_deps: {len(bad)} recorded dependencies of {len(targets)} objects in {build} are outside "
+              f"this checkout, the dependency install, the toolchain and the platform SDK:", file=sys.stderr)
+        for t, p in bad[:40]:
             print(f"  {t}: {p}", file=sys.stderr)
-        print("Remove the build directory and build again.", file=sys.stderr)
+        if len(bad) > 40:
+            print(f"  ... and {len(bad) - 40} more", file=sys.stderr)
+        print("A file in another checkout: remove the build directory and build again. A header from a system "
+              "prefix (/usr/local, Homebrew): the compile read it ahead of, or instead of, the install's; the "
+              "include search order is wrong (cmake/toolchain.cmake). A file a build must read from there: list "
+              "it in tools/lib/check_build_deps.py OUTSIDE with the objects that read it, and why.", file=sys.stderr)
         return 1
     if rc:
         return rc
-    print(f"check_build_deps: every recorded dependency in {build} is in this checkout or the toolchain, "
+    print(f"check_build_deps: every recorded dependency in {build} is in this checkout, the install, the "
+          f"toolchain or the platform SDK, "
           f"and every program the install provides is the install's")
     return 0
 

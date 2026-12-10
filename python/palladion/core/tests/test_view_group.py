@@ -16,7 +16,8 @@ from palladion.ir import schema_fb as fb
 
 ROOT = File(__file__).resolve().parents[4]
 NONE = 0xFFFFFFFF
-VIEW_GROUP_SLOT = 4 + 2 * 10  # field id 10's vtable offset
+VIEW_GROUP_ID = 11  # Composition.view_group (package.fbs), after generated (id: 10)
+VIEW_GROUP_SLOT = 4 + 2 * VIEW_GROUP_ID  # its vtable offset
 
 
 def scene(mark: bool) -> tuple[Scene, Group]:
@@ -45,7 +46,7 @@ def test_without_a_view_group_the_wire_holds_no_field(monkeypatch) -> None:
     plain = s.to_wire()
     comp, vtable_size = composition(plain)
     assert comp.ViewGroup() == NONE and comp._tab.Offset(VIEW_GROUP_SLOT) == 0
-    assert vtable_size <= 4 + 2 * 10  # ids 0-9 at most
+    assert vtable_size <= 4 + 2 * VIEW_GROUP_ID  # ids below the view group's at most
 
     # A writer that cannot write the field at all gives the same bytes.
     def unknown(*_):
@@ -63,7 +64,7 @@ def test_a_view_group_is_written_as_its_nodes_index() -> None:
     comp, vtable_size = composition(s.to_wire())
     at = {comp.Nodes(i).Key().decode(): i for i in range(comp.NodesLength()) if comp.Nodes(i).Key()}
     assert comp.ViewGroup() == at["view"] and comp._tab.Offset(VIEW_GROUP_SLOT) != 0
-    assert vtable_size == 4 + 2 * 11
+    assert vtable_size == 4 + 2 * (VIEW_GROUP_ID + 1)
     s.view_group = None  # cleared: no field again
     assert composition(s.to_wire())[0]._tab.Offset(VIEW_GROUP_SLOT) == 0
 

@@ -1,10 +1,6 @@
 // The layout stage's avoidance pass (src/layout_avoid.h): at frame 0 and at each re-choice pose, the
 // first candidate proven clear of every obstacle over the time the choice determines.
 //
-// The validator refuses Composition.layout_poses, Baked.layout_travel and a pose on a node that is no
-// container until V1's checks land, so these tests run the build's stages through layout themselves,
-// letting those refusals and nothing else through (as layout_travel_test.cpp does).
-//
 // Shapes: a "square" of half-size h is the unit square scaled by h, so its control points are its
 // box; its stroke (0.04 by default, so a reach of 0.02) inflates its footprint. Labels are squares of
 // half-size 0.2; the clearance is 0.1 unless a test says otherwise.
@@ -47,25 +43,6 @@ using XY = std::array<double, 2>;
 
 // ------------------------------------------------------------------ the driver
 
-bool allowed(const ir::Diagnostic& x) {
-  const auto has = [&](const char* s) { return x.message.find(s) != std::string::npos; };
-  return (x.code->code == "SCHEMA_MEMBER_UNIMPLEMENTED" &&
-          (has("Composition.layout_poses is not laid out yet") || has("Baked.layout_travel is not laid out yet"))) ||
-         (x.code->code == "PACKAGE_INVALID" && has("is not a flex or grid container"));
-}
-
-// Copies `from` into `to` but for the validator's refusals of what it does not read yet; whether
-// nothing else is an error.
-bool all_but_allowed(const ir::Diagnostics& from, ir::Diagnostics& to) {
-  bool ok = true;
-  for (const ir::Diagnostic& x : from.items()) {
-    if (allowed(x)) continue;
-    to.add(*x.code, x.message);
-    ok = ok && x.severity() != ir::Severity::Error;
-  }
-  return ok;
-}
-
 struct Staged {
   std::vector<std::uint8_t> wire;
   std::optional<ir::PackageBuild> build;
@@ -86,22 +63,19 @@ struct Staged {
   }
 };
 
-// The build's stages through layout, as build_package runs them, with the validator's refusals of
-// what it does not read yet skipped here (and only here); then the validator again on the result.
+// The build's stages through layout, as build_package runs them; then the validator again on the
+// result.
 std::unique_ptr<Staged> run(et::Package& p, ir::Diagnostics& d) {
   auto x = std::make_unique<Staged>();
   x->wire = p.wire();
   x->build = ir::PackageBuild::from_wire(x->wire, d);
   if (!x->build) return nullptr;
-  ir::Diagnostics v;
-  ir::validate_stage(*x->build, v);
-  if (!all_but_allowed(v, d)) return nullptr;
+  if (!ir::validate_stage(*x->build, d)) return nullptr;
   if (!jobs::typeset_stage(*x->build, d) || !jobs::glyph_stage(*x->build, d) || !ir::solve_stage(*x->build, d) ||
       !ir::resolve_stage(*x->build, d) || !jobs::layout_stage(*x->build, d))
     return nullptr;
   ir::Diagnostics after;
-  ir::validate_stage(*x->build, after);
-  EXPECT_TRUE(all_but_allowed(after, d)) << et::messages(after);
+  EXPECT_TRUE(ir::validate_stage(*x->build, after)) << et::messages(after);
   return x;
 }
 
@@ -115,9 +89,6 @@ struct Seen {
 
   explicit Seen(Staged& x) {
     ir::Diagnostics d;
-    // The poses are the build's input, which evaluation does not read (it reads the rows), and
-    // which the evaluator's validation refuses until V1's checks land.
-    x.build->object().composition->layout_poses.clear();
     file = x.build->closed_so_far(d);
     EXPECT_TRUE(file) << et::messages(d);
     if (!file) return;

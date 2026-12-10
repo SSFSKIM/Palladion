@@ -61,7 +61,7 @@ from palladion.rate import linear
 from palladion.timeline.compile import Clock
 
 from ._base import ManimAnimation
-from ._warp import Z, bind, captured, check_depth, depth, keeps_z, live_reads, reads, receiver_smooths
+from ._warp import Z, bind, captured, check_depth, depth, keeps_z, live_reads, reads, receiver_smooths, warped
 
 _X, _Y = X.param(0), X.param(1)
 
@@ -130,7 +130,7 @@ class PhaseFlow(ManimAnimation):
 
     def _set_up(self):
         smooth = receiver_smooths(self.mobject, type(self).__name__)
-        return [(m, smooth) for m in self.mobject.family_members_with_points()]
+        return [(m, smooth) for m in warped(self, self.mobject.family_members_with_points())]
 
     def _check(self, compiler) -> None:
         check_depth(self, compiler, type(self).__name__, "its velocity", reads_z=reads(self._velocity, 3),
