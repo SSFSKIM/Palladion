@@ -95,52 +95,132 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
     return layers;
 }
 
-// A 32-lane group is one subgroup holding 8 pixels x 4 samples (lane = 4 x pixel + sample): the 4
-// lanes of a pixel walk its list together and combine their samples by shuffles (S3 F3). Needs
-// 32-wide subgroups with lanes in invocation order (Tier1Pass checks Caps::subgroupSize).
-[shader("compute")]
-[numthreads(32, 1, 1)]
-void csResolve(uint3 gid : SV_GroupID) {
-    uint lane = WaveGetLaneIndex();
-    uint s = lane & 3u, b = lane & ~3u;
-    int2 p = int2(gid.x * 8 + (lane >> 2), gid.y + gScene.step.band.x);
-    if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
-
-    Acc acc = emptyAcc();
-    bool cut;
-    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
-    if (cut) gRes.counters[2].max(1u);
-    uint od = loadMS(gRes.opaqueDraw, p, int(s));
-    float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
-    uint4 w = endStack(acc, od, oc.rgb, oc.a > 0.5, gScene.step.background.rgb);
-
-    float4 ow;
-    float3 sm;
-    bool differ;
-    combineSamples(WaveReadLaneAt(w, b), WaveReadLaneAt(w, b + 1), WaveReadLaneAt(w, b + 2), WaveReadLaneAt(w, b + 3), ow, sm, differ);
-    uint front0 = WaveReadLaneAt(acc.front, b);
-
+// K6.d S3R (measurement only): S3's csAResolvePixel (abuffer_cs.slang, abuffer_sort.slang at 516e22b)
+// verbatim, in production's bindings. Changes to bind: gARes/gCs -> gRes; the display flag read from
+// meta.x (kFlagDisplay) instead of meta.y; the opaque colour from opaqueColor.rgb (S3's opaque target);
+// the entity through production's entity table (entities[entitySlot(key)]) instead of draws[].meta.z;
+// the store capacity from size.w instead of limits.y; production's readNode (the same arithmetic as
+// S3's per-pixel branch). Output arithmetic is S3's, so Y10 differs from production's.
+struct S3AOut { float4 scene; float4 display; uint frontKey; };
+static const int kS3Local = 16;
+void s3Under(inout S3AOut o, Frag f) {
+    float4 c = float4(f16tof32(f.rg & 0xFFFFu), f16tof32(f.rg >> 16), f16tof32(f.ba & 0xFFFFu), f16tof32(f.ba >> 16));
+    uint draw = f.id >> 16;
+    if ((gScene.draws[draw].meta.x & kFlagDisplay) != 0) o.display += (1.0 - o.display.a) * c;
+    else o.scene += (1.0 - o.scene.a) * c;
+    if (o.frontKey == kNoDraw) o.frontKey = f.id;
+}
+S3AOut s3ResolveListCounted(int2 p, uint s, out uint layers) {
+    S3AOut o;
+    o.scene = float4(0);
+    o.display = float4(0);
+    o.frontKey = kNoDraw;
+    layers = 0;
+    uint cell = uint(p.y) * gScene.step.size.x + uint(p.x);
+    uint head = gRes.heads[cell];
+    if (head == 0) return o;
+    Frag local[kS3Local];
+    int n = 0;
+    bool overflow = false;
+    uint cur = head;
+    for (int guard = 0; guard < kMaxWalk && cur != 0; ++guard) {
+        Frag f;
+        uint next;
+        bool mine = readNode(cur, s, f, next);
+        cur = next;
+        if (!mine) continue;
+        if (n == kS3Local) { overflow = true; break; }
+        int j = n;
+        while (j > 0 && inFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
+        local[j] = f;
+        ++n;
+    }
+    if (!overflow) {
+        for (int k = 0; k < n; ++k) {
+            if (k > 0 && sameKey(local[k], local[k - 1])) continue;
+            s3Under(o, local[k]);
+            ++layers;
+        }
+        return o;
+    }
+    Frag last;
+    last.z = 2.0; last.id = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
+    for (int layer = 0; layer < kMaxWalk; ++layer) {
+        Frag best;
+        bool found = false;
+        cur = head;
+        for (int guard = 0; guard < kMaxWalk && cur != 0; ++guard) {
+            Frag f;
+            uint next;
+            bool mine = readNode(cur, s, f, next);
+            cur = next;
+            if (!mine) continue;
+            if (!inFront(last, f) || (layer > 0 && sameKey(f, last))) continue;
+            if (!found || inFront(f, best)) { best = f; found = true; }
+        }
+        if (!found) break;
+        s3Under(o, best);
+        ++layers;
+        last = best;
+    }
+    return o;
+}
+float s3RoundHalf1(float x) {
+    float a = abs(x);
+    float r = a < 6.103515625e-5 ? trunc(a * 16777216.0) * 5.9604644775390625e-8 : asfloat(asuint(min(a, 65504.0)) & 0xFFFFE000u);
+    return asfloat(asuint(r) | (asuint(x) & 0x80000000u));
+}
+float4 s3RoundHalf(float4 v) { return float4(s3RoundHalf1(v.x), s3RoundHalf1(v.y), s3RoundHalf1(v.z), s3RoundHalf1(v.w)); }
+uint s3PackHalf2(float a, float b) { return f32tof16(a) | (f32tof16(b) << 16); }
+void s3WriteResolve(int2 p, uint lane, S3AOut a, uint layers) {
+    const uint s = lane & 3u, b = lane & ~3u;
+    float4 d = s3RoundHalf(a.display), sc = s3RoundHalf(a.scene);
+    float3 op = loadMS(gRes.opaqueColor, p, int(s)).rgb;
+    float3 L = sc.rgb + (1.0 - sc.a) * op;
+    float4 d0 = WaveReadLaneAt(d, b);
+    float3 L0 = WaveReadLaneAt(L, b);
+    float4 sumO = float4(0);
+    float3 sumS = float3(0);
+    bool differ = false;
+    for (uint j = 0; j < 4; ++j) {
+        float4 dj = WaveReadLaneAt(d, b + j);
+        float3 Lj = WaveReadLaneAt(L, b + j);
+        sumO += float4(dj.rgb, 1.0 - dj.a);
+        sumS += (1.0 - dj.a) * Lj;
+        if (j > 0 && (any(dj != d0) || any(Lj != L0))) differ = true;
+    }
+    uint fk = WaveReadLaneAt(a.frontKey, b);
     uint edge = 0;
     if (differ) {
         uint idx = 0;
         if (s == 0) idx = gRes.counters[0].add(1);
         idx = WaveReadLaneAt(idx, b);
         if (idx < gScene.step.size.w) {
-            uint e = (idx * 4 + s) * 4;
-            gRes.store[e + 0] = w.x;
-            gRes.store[e + 1] = w.y;
-            gRes.store[e + 2] = w.z;
-            gRes.store[e + 3] = w.w;
+            uint e = idx * 16 + s * 4;
+            gRes.store[e + 0] = s3PackHalf2(d.r, d.g);
+            gRes.store[e + 1] = s3PackHalf2(d.b, d.a);
+            gRes.store[e + 2] = s3PackHalf2(L.r, L.g);
+            gRes.store[e + 3] = s3PackHalf2(L.b, 0.0);
             edge = idx + 1;
         }
     }
-    uint most = WaveActiveMax(layers);
-    if (WaveIsFirstLane() && most > 0) gRes.counters[1].max(most);
+    uint maxLayers = WaveActiveMax(layers);
+    if (WaveIsFirstLane() && maxLayers > 0) gRes.counters[1].max(maxLayers);
     if (s == 0) {
-        gRes.outOW[p] = ow;
-        gRes.outS[p] = float4(sm, 0.0);
+        gRes.outOW[p] = sumO * 0.25;
+        gRes.outS[p] = float4(sumS * 0.25, 1.0);
         gRes.outEdge[p] = edge;
-        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u;
+        gRes.outEntity[p] = fk != kNoDraw ? gRes.entities[entitySlot(fk)] : 0u;
         gRes.outDepth[p] = loadMS(gRes.opaqueDepth, p, 0);
     }
+}
+[shader("compute")]
+[numthreads(32, 1, 1)]
+void csResolve(uint3 gid : SV_GroupID) {
+    uint lane = WaveGetLaneIndex();
+    int2 p = int2(gid.x * 8 + (lane >> 2), gid.y + gScene.step.band.x);
+    if (p.x >= int(gScene.step.size.x)) return;
+    uint layers;
+    S3AOut a = s3ResolveListCounted(p, lane & 3u, layers);
+    s3WriteResolve(p, lane, a, layers);
 }
