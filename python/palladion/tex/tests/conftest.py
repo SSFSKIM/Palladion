@@ -3,7 +3,7 @@
 `fake`: a structure composed here for a source (one item per character or command,
 laid out left to right; a script's items raised and smaller), so the mechanism is
 tested on structures whose every value is known. `tool`: the typesetting library's own
-tool (`pld-typeset-corpus`: PALLADION_TYPESET_TOOL, else this checkout's release
+tool (`pld-measure`: PALLADION_TYPESET_TOOL, else this checkout's release
 build); tests that need it skip without it, unless PALLADION_REQUIRE_TYPESET_TOOL=1
 (C3's `c3-tex` job). `pld_ir` likewise, with PALLADION_REQUIRE_PLD_IR."""
 
@@ -128,9 +128,9 @@ def tool():
     exe = typeset_tool()
     if exe is None:
         if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL") == "1":
-            pytest.fail("PALLADION_REQUIRE_TYPESET_TOOL=1 and no pld-typeset-corpus: build it or set "
+            pytest.fail("PALLADION_REQUIRE_TYPESET_TOOL=1 and no pld-measure: build it or set "
                         "PALLADION_TYPESET_TOOL")
-        pytest.skip("no pld-typeset-corpus (build the release preset, or set PALLADION_TYPESET_TOOL)")
+        pytest.skip("no pld-measure (build the release preset, or set PALLADION_TYPESET_TOOL)")
     with using_measure_provider(TypesetToolProvider(exe)) as p:
         yield p
 
