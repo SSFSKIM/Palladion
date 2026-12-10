@@ -840,15 +840,23 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (ends[0] >= count || ends[1] >= count) continue;  // check_morphs'
       auto wrong = [&](std::uint32_t e) { return holds[e] || bool(below[e]) != bool(below[i]); };
       if (!wrong(ends[0]) && !wrong(ends[1])) continue;
-      auto lies = [&](std::uint32_t e) {
-        return std::string(holds[e] ? "holds it" : below[e] ? "lies under it" : "lies outside it");
+      // Where each of the three is: under the group, outside it, or holding it (a Morph that holds it
+      // is on the outside: none of the three under it).
+      auto lies = [&](std::uint32_t x) {
+        return std::string(holds[x] ? "holds" : below[x] ? "lies under" : "lies outside");
       };
+      // An endpoint on the other side, or only one that holds the group: the bake reads an
+      // endpoint's own path, so the second is the rule, not a camera in its points.
+      const bool across = (!holds[ends[0]] && bool(below[ends[0]]) != bool(below[i])) ||
+                          (!holds[ends[1]] && bool(below[ends[1]]) != bool(below[i]));
       fail(i,
-           name(i) + " lies " + (below[i] ? "under" : "outside") + " the view group " + group + ", its source " +
-               name(ends[0]) + " " + lies(ends[0]) + ", and its target " + name(ends[1]) + " " + lies(ends[1]) +
-               ": a morph reaches its endpoints through the transforms between them, which would hold the camera on "
-               "one side and not the other. Put the morph and both endpoints on one side of the view group (all "
-               "under it, or none of them under it nor holding it)",
+           name(i) + " " + lies(i) + " the view group " + group + ", its source " + name(ends[0]) + " " +
+               lies(ends[0]) + " it, and its target " + name(ends[1]) + " " + lies(ends[1]) + " it" +
+               (across ? ": a morph reaches its endpoints through the transforms between them, which would hold the "
+                         "camera on one side and not the other."
+                       : ": a morph's endpoint does not hold the view group.") +
+               " Put the morph and both endpoints on one side of the view group: all three under it, or none of "
+               "them under it and neither endpoint holding it",
            ir::code("MORPH_ENDPOINT"));
     }
   }

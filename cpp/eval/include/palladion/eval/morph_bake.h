@@ -70,9 +70,9 @@ namespace palladion::eval {
 /// a package that carries solved intervals: an endpoint that is a Morph not held at its end
 /// (its interval ends after the start of the morph that names it; plan_morphs decides it at
 /// build).
-/// The camera case of MORPH_ENDPOINT (a Morph node and its source and target not all under
-/// the view group, or not all outside it) is the validator's (validate.cpp), refused before
-/// the bake runs; nothing here checks it.
+/// The camera case of MORPH_ENDPOINT (a Morph node and its source and target neither all under
+/// the view group nor all outside it, or a source or target that holds the view group) is the
+/// validator's (validate.cpp), refused before the bake runs; nothing here checks it.
 /// MORPH_PAINT_DURING, on a package that carries solved intervals: a clip on a Morph
 /// node's fill or stroke (the five of morph_style) that starts before its interval's solved
 /// end (plan_morphs decides it at build). BAKE_INPUT_UNAVAILABLE: a Spring on a Morph's fill or

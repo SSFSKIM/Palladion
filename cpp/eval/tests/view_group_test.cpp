@@ -534,27 +534,40 @@ TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
   const std::vector<Case> cases = {
       {"all three under the group",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
-         morph(s, mark, sq(s, mark), sq(s, s.group(mark)), second);
+         const std::uint32_t source = sq(s, mark);
+         const std::uint32_t target = sq(s, s.group(mark));
+         morph(s, mark, source, target, second);
        },
        ""},
       {"none of them under the group",
-       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) { morph(s, 0, sq(s, 0), sq(s, 0), second); },
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t source = sq(s, 0);
+         const std::uint32_t target = sq(s, 0);
+         morph(s, 0, source, target, second);
+       },
        ""},
       {"the endpoints on opposite sides",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
-         morph(s, 0, sq(s, mark), sq(s, 0), second);  // source 2, target 3, morph 4
+         const std::uint32_t source = sq(s, mark);  // 2
+         const std::uint32_t target = sq(s, 0);     // 3
+         morph(s, 0, source, target, second);       // 4
        },
        "Morph (node 4) lies outside the view group Group (node 1), its source Path (node 2) lies under it, and its target "
        "Path (node 3) lies outside it"},
       {"a morph under the group, an endpoint outside it",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
-         morph(s, mark, sq(s, mark), sq(s, 0), second);
+         const std::uint32_t source = sq(s, mark);
+         const std::uint32_t target = sq(s, 0);
+         morph(s, mark, source, target, second);
        },
        "Morph (node 4) lies under the view group Group (node 1), its source Path (node 2) lies under it, and its target "
-       "Path (node 3) lies outside it"},
+       "Path (node 3) lies outside it: a morph reaches its endpoints through the transforms between them, which would "
+       "hold the camera on one side and not the other."},
       {"a morph outside the group, both endpoints under it",
        [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
-         morph(s, 0, sq(s, mark), sq(s, mark), second);
+         const std::uint32_t source = sq(s, mark);
+         const std::uint32_t target = sq(s, mark);
+         morph(s, 0, source, target, second);
        },
        "Morph (node 4) lies outside the view group Group (node 1), its source Path (node 2) lies under it, and its target "
        "Path (node 3) lies under it"},
@@ -562,14 +575,18 @@ TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
        [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) {
          const std::uint32_t holder = sq(s, 0);                         // 2
          s.pkg->composition->view_group = s.group(holder);              // 3
-         morph(s, 0, holder, sq(s, 0), second);                         // target 4, morph 5
+         const std::uint32_t target = sq(s, 0);                         // 4
+         morph(s, 0, holder, target, second);                           // 5
        },
        "Morph (node 5) lies outside the view group Group (node 3), its source Path (node 2) holds it, and its target "
-       "Path (node 4) lies outside it"},
+       "Path (node 4) lies outside it: a morph's endpoint does not hold the view group."},
       {"a chain whose held morph is on the other side",
        [&](Package& s, std::uint32_t mark, std::uint32_t first, std::uint32_t second) {
-         const std::uint32_t held = morph(s, 0, sq(s, 0), sq(s, 0), first);  // 4, all outside: accepted
-         morph(s, mark, held, sq(s, mark), second);                           // 6
+         const std::uint32_t source = sq(s, 0);                         // 2
+         const std::uint32_t target = sq(s, 0);                         // 3
+         const std::uint32_t held = morph(s, 0, source, target, first);  // 4, all outside: accepted
+         const std::uint32_t next = sq(s, mark);                        // 5
+         morph(s, mark, held, next, second);                            // 6
        },
        "Morph (node 6) lies under the view group Group (node 1), its source Morph (node 4) lies outside it, and its "
        "target Path (node 5) lies under it"},
@@ -594,8 +611,46 @@ TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
       EXPECT_FALSE(ok);
       EXPECT_NE(all.find(std::string("MORPH_ENDPOINT: Composition.view_group: ") + c.message), std::string::npos)
           << all;
-      EXPECT_NE(all.find("Put the morph and both endpoints on one side of the view group"), std::string::npos) << all;
+      EXPECT_NE(all.find("Put the morph and both endpoints on one side of the view group: all three under it, or none "
+                         "of them under it and neither endpoint holding it"),
+                std::string::npos)
+          << all;
     }
+}
+
+// A Morph node may hold the group: with both endpoints outside it, it is on their side (none of the
+// three under the group, neither endpoint holding it) and validates; with an endpoint under the
+// group it is refused, its own place stated as holding the group.
+TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
+  for (const bool under : {false, true}) {
+    SCOPED_TRACE(under ? "an endpoint under the group" : "both endpoints outside");
+    Package s;
+    const std::uint32_t span = s.frames(5);
+    s.t().root = span;
+    const std::uint32_t source = s.path(0, unit_square());  // 1
+    const std::uint32_t target = s.path(0, unit_square());  // 2
+    const std::uint32_t m = morph(s, 0, source, target, span);  // 3
+    const std::uint32_t mark = s.group(m);                      // 4
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());  // 5
+    if (under) {
+      const std::uint32_t inside = s.path(mark, unit_square());  // 6
+      s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = inside;
+    }
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!under) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("MORPH_ENDPOINT: Composition.view_group: Morph (node 3) holds the view group Group (node 4), its "
+                       "source Path (node 1) lies outside it, and its target Path (node 6) lies under it: a morph "
+                       "reaches its endpoints through the transforms between them"),
+              std::string::npos)
+        << all;
+  }
 }
 
 // The remedy as the refusal and MORPH_ENDPOINT's fix word it, applied to a morph under the group
