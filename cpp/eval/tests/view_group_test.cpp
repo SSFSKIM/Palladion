@@ -1016,7 +1016,9 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
 /// An avoidance choice under the view group reads what the layout stage reads for it: the transforms
 /// below the group and the group's and its holders' inherited Visible and Opacity, never what places
 /// the group or a node that holds it (the stage composes below the group). So a camera driven by a
-/// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle;
+/// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle (the
+/// stage samples a curve below the group, at a tolerance taken there, not through the camera: V8's
+/// range.cpp curve_chords with world(m, group), so the curve takes the same stop);
 /// a slider below the group, on a curve's points, or on the group's presence is still refused, naming
 /// it; and without a view group the same group's transform is read, as it places the avoider.
 TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
