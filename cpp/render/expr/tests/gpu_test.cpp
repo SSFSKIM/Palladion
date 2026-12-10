@@ -950,6 +950,19 @@ void expect_regular_indices(const Recorded& r, const Grid& g, const std::string&
     }
 }
 
+/// Every flag word as the flags pass's rule gives it: kFlagNormalUndetermined exactly where a fallback normal is zero.
+/// Workgroup 0 writes the outer columns' and rows' words and every other thread leaves them, so a word written by
+/// neither, or by the wrong rule, shows here.
+void expect_flags_by_rule(const Recorded& r, const std::string& what) {
+  for (std::uint32_t st = 0; st < r.o.steps; ++st)
+    for (std::uint32_t i = 0; i < r.o.count; ++i) {
+      const std::uint32_t fl = r.flags(st, i), *p = r.p(st, i);
+      const bool zero = (p[3] | p[4] | p[5]) == 0;
+      ASSERT_EQ((fl & kabi::kFlagNormalUndetermined) != 0, (fl & kabi::kFlagNormalFallback) != 0 && zero)
+          << what << " step " << st << " sample " << i;
+    }
+}
+
 }  // namespace seam
 
 /// The gate's proof (K8.s): where a range closes, the two sides of its seam hold the same position bits, at every
@@ -998,10 +1011,35 @@ TEST_P(Streams, ClosedRangesAreWatertight) {
                            },
                            true),
                    true, true});
+  // A grid smaller than one workgroup, with 3 samples along each range (the fewest that can close); grids whose outer
+  // columns and rows span many workgroups; a torus whose rows with cos w < 0 are outside the domain on both sides of
+  // the u seam (a pair both flagged counts as coinciding).
+  cases.push_back({fixture("torus 3 x 3", {3, 3, 0, 1, 0, 1}, steps, [](auto u, auto v, auto t, auto) { return torus(u, v, t); }),
+                   true, true});
+  cases.push_back({fixture("torus 96 x 96", {96, 96, 0, 1, 0, 1}, steps, [](auto u, auto v, auto t, auto) { return torus(u, v, t); }),
+                   true, true});
+  cases.push_back({fixture("torus 2048 x 16", {2048, 16, 0, 1, 0, 1}, steps, [](auto u, auto v, auto t, auto) { return torus(u, v, t); }),
+                   true, true});
+  cases.push_back({fixture("torus with rows outside the domain", {48, 24, 0, 1, 0, 1}, steps,
+                           [](auto u, auto v, auto t, auto) {
+                             auto q = torus(u, v, t);
+                             return std::array{q[0], q[1], q[2] + 0.0 * pe::sqrt(pe::cos(v * kTau))};
+                           }),
+                   true, true});
   for (const Case& c : cases) {
     const Recorded r = record(dev(), *pp, c.f);
     ASSERT_TRUE(r.o.buffer) << c.f.name;
     ASSERT_EQ(r.o.steps, 4u) << c.f.name;
+    expect_flags_by_rule(r, c.f.name);
+    {
+      // The corner's one writer gives it (0, gridV - 1)'s bits when u alone closes, (gridU - 1, 0)'s when v alone
+      // does, (0, 0)'s when both do.
+      const Grid& g = c.f.grid;
+      const std::uint32_t corner = g.u * g.v - 1, src = c.u && c.v ? 0 : c.u ? (g.v - 1) * g.u : g.u - 1;
+      for (std::uint32_t st = 0; st < r.o.steps; ++st)
+        if (!((r.flags(st, corner) | r.flags(st, src)) & kabi::kFlagPosition))
+          EXPECT_EQ(std::memcmp(r.p(st, corner), r.p(st, src), 12), 0) << c.f.name << " step " << st << ": the corner";
+    }
     for (std::uint32_t st = 0; st < r.o.steps; ++st)
       for (bool alongU : {true, false}) {
         if (!(alongU ? c.u : c.v)) continue;
@@ -1028,6 +1066,7 @@ TEST_P(Streams, ClosedRangesAreWatertight) {
     else EXPECT_TRUE(p.welded()) << "step " << st << ": closed, so welded";
   }
   expect_regular_indices(r, opening.grid, opening.name);
+  expect_flags_by_rule(r, opening.name);
 }
 
 /// A crease where a range closes (an airfoil-like section, x = cos v + 0.6 sin(v/2), y = sin v, whose ends meet at a
@@ -1096,13 +1135,18 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
                 return std::array{(2.0 + r * pe::cos(w)) * pe::cos(u), (2.0 + r * pe::cos(w)) * pe::sin(u), r * pe::sin(w)};
               }),
   };
+  open.push_back(fixture("one end outside the domain", {32, 6, 0, float(kTau), -1, 1}, steps,
+                         [](auto u, auto z, auto t, auto) {
+                           return std::array{pe::cos(u) + 0.0 * pe::sqrt(4.0 - u), pe::sin(u) + 0.0 * t, z};  // u > 4: NaN
+                         }));
   for (const Fixture& f : open) {
     const Recorded r = record(dev(), *pp, f);
     ASSERT_TRUE(r.o.buffer) << f.name;
+    expect_flags_by_rule(r, f.name);
     for (std::uint32_t st = 0; st < r.o.steps; ++st) {
       // u is open in every one; a pair of a welded range would hold equal bits, so at least one pair differs.
       const Pairs p = pairs(r, f.grid, st, true);
-      EXPECT_LT(p.equal, p.unflagged) << f.name << " step " << st << ": u welded";
+      EXPECT_TRUE(p.unflagged == 0 || p.equal < p.unflagged) << f.name << " step " << st << ": u welded";
     }
     expect_regular_indices(r, f.grid, f.name);
   }
@@ -1136,6 +1180,28 @@ TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
   for (std::uint32_t st = 1; st < 4; ++st) {
     EXPECT_TRUE(pairs(rt, torus0.grid, st, true).welded()) << "step " << st;
     EXPECT_TRUE(pairs(rt, torus0.grid, st, false).welded()) << "step " << st;
+  }
+}
+
+/// The flag words workgroup 0 owns are written, by it alone, at every size: a surface outside its domain everywhere
+/// has every sample position-flagged, with a fallback normal that is undetermined, so every flag word carries
+/// kFlagNormalUndetermined (which only the flags pass sets).
+TEST_P(Streams, SeamOwnedFlagWordsAreWritten) {
+  using namespace seam;
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  for (const Grid& g : {Grid{2, 2, 0, 1, 0, 1}, Grid{3, 3, 0, 1, 0, 1}, Grid{5, 70, 0, 1, 0, 1}, Grid{70, 5, 0, 1, 0, 1},
+                        Grid{96, 96, 0, 1, 0, 1}, Grid{2048, 4, 0, 1, 0, 1}}) {
+    const Fixture f = fixture("nowhere", g, {0.0f, 1.0f}, [](auto u, auto v, auto t, auto) {
+      return std::array{u, v, pe::sqrt(-1.0 - u * u - t * t)};
+    });
+    const Recorded r = record(dev(), *pp, f);
+    ASSERT_TRUE(r.o.buffer);
+    for (std::uint32_t st = 0; st < r.o.steps; ++st)
+      for (std::uint32_t i = 0; i < r.o.count; ++i)
+        ASSERT_TRUE(r.flags(st, i) & kabi::kFlagNormalUndetermined) << g.u << " x " << g.v << " step " << st << " sample " << i;
+    expect_flags_by_rule(r, "nowhere");
   }
 }
 

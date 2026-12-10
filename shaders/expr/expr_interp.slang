@@ -430,11 +430,19 @@ void exprFlags(uint3 gid : SV_DispatchThreadID, uint3 grp : SV_GroupID, uint3 lt
         uint bits = k < mu ? seamPair(a, f, gu, gv, true, k) : seamPair(a, f, gu, gv, false, k - mu);
         if (bits != 0u) InterlockedOr(gSeam, bits);
     }
+    // No thread of this pass reads a word of `out` another thread wrote earlier in it: the decision above read the
+    // outer columns' and rows' positions and flag words, which nothing in the pass has written yet; below, the copy
+    // reads only first-column (row) positions, which nothing in the pass writes, and owned flag words, which are written
+    // only after the next barrier; the owned flag words' writers read their own word and their own normal. So the
+    // barriers order buffer reads before buffer writes (write after read) by execution alone: the memory side of a
+    // barrier is needed only for gSeam.
     AllMemoryBarrierWithGroupSync();  // every read of the decision's positions and flags before any write below
     uint sb = gSeam;
     bool cu = mu != 0u && (sb & kSeamOpenU) == 0u && (sb & kSeamExtentU) != 0u;
     bool cv = mv != 0u && (sb & kSeamOpenV) == 0u && (sb & kSeamExtentV) != 0u;
     uint nu = cu ? gv : 0u, nv = cv ? (cu ? gu - 1u : gu) : 0u;
+    // One writer per target: the last column (every row, the corner included) when u closes, then the last row (but
+    // the corner when u closes); the source is never a target.
     for (uint k = t; k < nu + nv; k += 64u) {
         uint x = k < nu ? gu - 1u : k - nu, y = k < nu ? k : gv - 1u;
         uint sx = (cu && x == gu - 1u) ? 0u : x, sy = (cv && y == gv - 1u) ? 0u : y;

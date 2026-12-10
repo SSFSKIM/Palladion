@@ -53,27 +53,33 @@
 // given draws nothing of it.
 //
 // A range that closes on itself is welded in the draw stream, at each step from that
-// step's own positions, after the fallback normals. The u range closes when gridU >= 3,
-// every pair of end samples (0, y), (gridU - 1, y) coincides within the seam bound (a
-// pair both position-flagged counts as coinciding, one flagged as not), and some grid
-// edge along u at either end, beside a pair, has non-zero length (so a range collapsed
-// to a point, as a surface scaled to zero, does not close). Where it closes, sample
-// (gridU - 1, y)'s position is written with (0, y)'s bits unless either is
-// position-flagged; v likewise with rows, and the corner takes (0, 0)'s when both close.
-// Normals, derivatives, flags and the index stream stay each side's own, so a crease
-// where a range closes shades as it would without the weld. The bound:
+// step's own positions, after the fallback normals; only a surface's (kJobSurface 1,
+// gridV >= 2): a curve is left as it is. The u range closes when gridU >= 3, every pair of
+// end samples (0, y), (gridU - 1, y) coincides within the seam bound (a pair both
+// position-flagged counts as coinciding, one flagged as not), and some grid edge along u
+// at either end, beside a pair, has non-zero length (so a range collapsed to a point, as
+// a surface scaled to zero, does not close). Where it closes, sample (gridU - 1, y)'s
+// position is written with (0, y)'s bits unless either is position-flagged; v likewise
+// with rows. The corner (gridU - 1, gridV - 1) takes (0, gridV - 1)'s bits when u alone
+// closes, (gridU - 1, 0)'s when v alone does, and (0, 0)'s when both do. Normals,
+// derivatives, flags and the index stream stay each side's own, so a crease where a
+// range closes shades as it would without the weld. The bound:
 //   |a - b|max <= 2^-14 (n - 1) c + 2^-18 max(|a|max, |b|max),
 // n the samples along the range and c the longest grid edge along it at either end in
 // the pair's row and the rows beside it (a pole row takes its ring's). The first term
 // allows for the f32 rounding of the end parameter as the expression carries it (half an
 // ulp of f32(2 pi) is 2^-25 of the closing curve's length), the second for f32 rounding
-// of coordinates of the pair's magnitude; measured at K8.s, closed seams sit at 2^-11 of
-// the bound at unit scale and at 1/4 of it for a range that starts at 1000 rad. Left as
-// without the weld: a range that closes with a flip (a Moebius band) or with a shift
-// along the other parameter, and a range closed along only part of its edge. Welded
-// although perhaps meant open: a slit narrower than the bound, at most 1/16384 of the
-// closing curve's length under a uniform parameterisation (0.74 px for a circle across
-// a 3840-px frame).
+// of coordinates of the pair's magnitude; measured at K8.s, closed seams sit between
+// 2^-11 and 2^-9 of the bound at unit scale and at 1/4 of it for a range that starts at
+// 1000 rad. Left as without the weld: a range that closes with a flip (a Moebius band) or
+// with a shift along the other parameter; a range closed along only part of its edge;
+// and a range whose end parameter is so large that its rounding passes the bound: half an
+// ulp of the angle the expression carries passes 2^-14 of a 2 pi range from 8192 rad
+// (ulp 2^-10), and with the expression's own rounding of the argument (1.5 ulp measured
+// at 1000 rad) from about 4096 rad, so an angle range that begins beyond a few thousand
+// radians may not close. Welded although perhaps meant open: a slit narrower than the
+// bound, at most 1/16384 of the closing curve's length under a uniform parameterisation
+// (0.74 px for a circle across a 3840-px frame).
 //
 // Nothing written is NaN or infinite. Where a value is not finite, it is replaced and
 // flagged: a position by 0 (kFlagPosition; the index stream drops its triangles), a
@@ -86,10 +92,10 @@
 // the fallback is the direction from its previous to its next sample (either end standing
 // in for a missing neighbour), negated when u1 < u0. Three passes write the streams: the
 // evaluation pass (A, B, F), the fix-up pass (fallback normals, the index stream) and the
-// flags pass (kFlagNormalUndetermined, and the seam's positions above); no pass reads a
-// word another thread of it writes, except that the flags pass's workgroup 0 of each
-// step, which alone reads and writes the flag words of the two outer columns and rows at
-// each end of the grid and the positions of its last column and row, orders its reads
+// flags pass (kFlagNormalUndetermined, and a closed range's positions, above). No pass
+// reads a word another thread of it writes, except in the flags pass's workgroup 0 of
+// each step: it alone touches the flag words of the two outer columns and rows at each
+// end of the grid and the positions of the last column and row, and it orders its reads
 // before its writes with workgroup barriers.
 // Where the fallback is undetermined too (no usable
 // neighbours, a zero or non-finite sum, or explicit points) the normal is 0 and
