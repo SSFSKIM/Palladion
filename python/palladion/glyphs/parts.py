@@ -149,6 +149,16 @@ class TypesetGlyph(VectorFamily, Mobject):
     def get_num_points(self) -> int:
         return 4 if self.item.ink is not None else 0
 
+    def _reveal(self, start, end) -> list:
+        """A glyph shows a part of itself by its node's visible range (`Mobject._reveal`):
+        the trim of its outline, Manim's proportion of curves (`pointwise_become_partial`
+        of the glyph's path), for the ends given. A glyph with no ink is no drawn member
+        (`_has_own_points`), as Manim's has no points, so a reveal never asks it."""
+        from palladion.timeline.animation import Change
+
+        ends = (("trim_start", start), ("trim_end", end))
+        return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
+
     def _shift_own(self, v) -> None:
         frame_of(self).edit(np.identity(3), None, v)
 
