@@ -22,8 +22,12 @@ float2 cardRow(float4 a, float4 b, float2 c, float2 o) {
     precise float u2 = b.z * o.y; cardTwoSum(s, e, u2);
     precise float t3 = a.w * o.x; cardTwoSum(s, e, t3);
     precise float u3 = b.w * o.y; cardTwoSum(s, e, u3);
-    // Renormalised (|e| <= |s| here): where the row cancels, near the horizon, the gathered error can be
-    // 1e-3 of s, and cardDiv and the derivatives take lo as below hi's last bit.
+    // Renormalised by Fast2Sum, so that cardDiv and the derivatives take lo as below hi's last bit: near
+    // the horizon w's gathered error reached 7e-4 of s. Fast2Sum is exact when |s| >= |e|. Where a row
+    // cancels below its gathered error (|s| < |e|, only within about 2^-24 of the row's terms of its zero
+    // line) the pair may miss s + e by up to an ulp of the sum, about 2^-47 of the terms: the path point
+    // there is near the glyph's origin and moves by that in path units, far below a pixel, and the CPU's
+    // mirror computes the same bits, so neither CardMapGpu's gap nor the point's accuracy changes.
     precise float n = s + e;
     precise float l = e - (n - s);
     return float2(n, l);

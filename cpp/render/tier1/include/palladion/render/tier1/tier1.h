@@ -105,13 +105,15 @@
 // puts on the pixel grid stays on it at any distance from the card's origin. The glyph map and the
 // card's quad and depth plane are two roundings of one matrix: the map is composed from the card's
 // plane-to-clip matrix in double, the quad and the depth plane read its float copy (so K6.g's ties and
-// the tile depth keep their bits); the two place a point up to about 2^-24 of its distance in pixels
-// from the card's origin apart (1e-4 of a pixel 1600 pixels out at 4K). Composing the map from the float
-// copy instead puts that sliver beside every grid-aligned edge, so they stay separate. On Metal the map's
-// point and derivatives are the CPU mirror's bits (as measured on the M2 Pro); on Vulkan the division is
-// within 2.5 ULP, so the point is within 2^-41.8 of itself of the CPU's, a bound CardMapGpu
-// (tests/card_depth_gpu_test.cpp) holds, and which a device whose fma rounds its product (the
-// specification allows it) exceeds by five orders, so that test detects one. Coverage
+// the tile depth keep their bits). The two place a point apart by an amount of the order of 2^-24 of its
+// distance in pixels from the card's origin (an estimate, not a bound; for example 1e-4 of a pixel 1600
+// pixels out at 4K), and a map composed from the float copy left that sliver beside grid-aligned edges,
+// so they stay separate. On Metal the map's point and derivatives are the CPU mirror's bits (as measured
+// on the M2 Pro). On Vulkan, under its stated precision (division within 2.5 ULP) and assuming round to
+// nearest, a fused fma and no subnormal intermediate (|P| |w| >= 2^-78), the point is within 36 x 2^-47
+// of itself of the CPU's, the bound CardMapGpu (tests/card_depth_gpu_test.cpp) derives and holds; a
+// device whose fma rounds its product (the specification allows it) exceeds it by five orders, so that
+// test detects one. Coverage
 // is continuous in the card's pose (it never switches between two values as a feature crosses a pixel's
 // centre) and exact for an affine view. Under perspective it is within about 0.005 of the exact area of
 // the true footprint (the pixel's square through the homography) on text more than 10 degrees from
@@ -129,7 +131,9 @@
 // contours of opposite winding meet, is mis-covered, and under even-odd a footprint inside hundreds of
 // nested contours can keep its parity's rounding (a coverage of about 2^-14); a glyph whose path units
 // make a pixel's derivative along y below 2^-63 of the other is not drawn (issue #2: none is a scene's
-// input); and two glyphs of a card sharing a pixel composite
+// input); the coverage's arithmetic contracts as each compilation chooses on Metal (Slang emits nothing
+// for precise there), so two pipelines may differ in a coverage's last bits (issue #2; none is compared
+// bit for bit); and two glyphs of a card sharing a pixel composite
 // as layers, a + b - ab where the area they cover is a + b, about 7 codes short at 7 pixels an em
 // (issue #2), which Tier 0 does not do (it resolves such pixels per sample, strips.h).
 // A DisplayReferred card shows its paint as

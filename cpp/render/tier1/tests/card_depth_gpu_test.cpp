@@ -175,24 +175,34 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
 // Vulkan: the specification's precision table (Vulkan Environment for SPIR-V, "Precision of Core SPIR-V
 // Instructions") states OpFAdd, OpFSub and OpFMul "Correctly rounded." and OpFDiv(x, y) "2.5 ULP for
 // |y| = 0 or |y| in the range [2^-126, 2^126]"; GLSL.std.450 fma is "Inherited from OpFMul followed by
-// OpFAdd." (so an implementation may round its product). So the point is compared as a value, its gap
-// (hi_g - hi_c) + (lo_g - lo_c) against a bound derived from those rules with the fma fused, and not
-// word by word: a quotient q1 2.5 ULP off may legally move a near-tie hi by one ulp with lo compensating.
-// The derivation, with u = 2^-24, ulp(x) <= 2u|x|, |P| the point, cardDiv's steps (x = xh + xl and
-// w = wh + wl renormalised, |xl| <= u|xh|, |wl| <= u|wh|), every term in units of 2^-47 |P|:
+// OpFAdd." (so an implementation may round its product). The bounds below assume, beyond that table,
+// round to nearest, a fused fma, and no subnormal intermediate: the remainders and q2 are about 2^-47
+// |P| |wh|, so they stay normal where |P| |wh| >= 2^-78 (a device may flush a subnormal one, which can
+// exceed the bound by orders); pixels below that are counted apart and not held. So the point is compared
+// as a value, its gap (hi_g - hi_c) + (lo_g - lo_c) against the bound, not word by word: a quotient q1
+// 2.5 ULP off may legally move a near-tie hi by one ulp with lo compensating. Each returned pair is first
+// held finite and normalised (|lo| <= ulp(hi) / 2), so a malformed pair cannot cancel in the gap.
+// The point's derivation, with u = 2^-24, ulp(x) <= 2u|x|, |P| the point, cardDiv's steps (x = xh + xl
+// and w = wh + wl renormalised, |xl| <= u|xh|, |wl| <= u|wh|), every term in units of 2^-47 |P|:
 //   device: |q1 - xh/wh| <= 2.5 ulp, so |r1|/wh <= 5u|P| (rounded at most once: 2.5); |r2|/wh <= 6u|P|
 //   (its rounding 3); |r3|/wh <= 7u|P| (3.5); q2 = r3/wh off by 2.5 ulp(q2) <= 2.5 * 2u * 7u|P| (17.5);
 //   wl left out of q2's divisor, 7u|P| u (3.5); total 30.
 //   CPU (q1 correctly rounded): r1 exact, |r2|/wh <= 2u|P| (1), |r3|/wh <= 3u|P| (1.5), q2's 0.5 ulp (1.5),
 //   wl left out (1.5); total 5.5.
-//   The gap is within 35.5 x 2^-47 |P|; the bound is 36 x 2^-47 |P| (about 2^-41.8 of |P|). An unfused fma
-//   leaves r1 with the product's rounding, about 2^-24 |P| in lo, some five orders above it, so this
-//   assertion fails on any device whose fma rounds its product.
-// The derivatives: cardSlope's four roundings on each side, each within u of T = |a| + |P| |aw| (a and aw
-// the axis's coefficients of the row and of w, the four pieces summed), the reciprocal 1/wh (2.5 ULP on
-// the device, 0.5 on the CPU: 6u relative), the product's rounding on each side (2u), and the point's gap
-// through aw (negligible beside them): |d_g - d_c| <= 17u T / |wh|. Every comparison is written so that
-// a NaN fails it.
+//   The gap is within 35.5 x 2^-47 |P| (35.501 with the higher-order terms); the bound is 36 x 2^-47 |P|,
+//   about 2^-41.8 of |P|. An unfused fma leaves r1 with the product's rounding, about 2^-24 |P| in lo,
+//   some five orders above it, so this assertion fails on any device whose fma rounds its product.
+// The derivatives, d = cardSlope(a, P, aw) * (1 / wh), T = |a| + |P| |aw| (a and aw the axis's
+// coefficients of the row and of w, the four pieces summed): the tail sums a.z + a.w and aw.z + aw.w and
+// w's leading pair sum take the same inputs on both sides and give the same bits. The operations whose
+// inputs differ (hi and lo differ): f0 = fma(-hi, aw.x, a.x), within T, rounded once (u T); f1 and f2,
+// within 2^-10 T, and the low-word multiply lw = lo (aw.x + aw.y), within 2^-23 T, and (f1 + f2) - lw,
+// within 2^-9 T, their roundings within 2^-9 u T together; f0 + r, within T (1.01 u T); so 2.02 u T a side
+// and 4.04 u T for both. The reciprocal 1 / wh, 2.5 ULP on the device and 0.5 on the CPU, 6u relative;
+// the product's rounding on each side, 2u; the point's gap through aw, 36 x 2^-47 T. So |d_g - d_c| <=
+// (4.04 + 6 + 2 + 2^-18) u T / |wh| < 13 u T / |wh|, the bound. Every comparison is written so that a NaN
+// fails it, and the rows are held finite at every pixel of the block, whether in front of the camera or
+// not.
 TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
 #if defined(__APPLE__)
   const rhi::Backend backend = rhi::Backend::Metal;
@@ -208,7 +218,7 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
     GTEST_SKIP() << "no " << rhi::backendName(backend) << " device";
   }
   constexpr uint32_t kWords = 15;  // tier1_card_map_check.slang
-  const double kPointBound = 36 * std::ldexp(1.0, -47), kSlopeBound = 17 * std::ldexp(1.0, -24);  // derived above
+  const double kPointBound = 36 * std::ldexp(1.0, -47), kSlopeBound = 13 * std::ldexp(1.0, -24);  // derived above
   rhi::Device& d = *dev;
   rhi::ShaderModule* m = rhi::createShaderModule(d, t1s::tier1_card_map_check());
   rhi::BindGroupLayout* layout = rhi::createBindGroupLayout(d, t1s::tier1_card_map_check(), 0);
@@ -279,12 +289,18 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
     const uint32_t* got = static_cast<const uint32_t*>(d.mapRead(rb));
     ASSERT_TRUE(got);
     size_t rows_differ = 0, point_differ = 0, d_differ = 0, ok_count = 0, shown = 0, ok_differ = 0, point_beyond = 0, d_beyond = 0;
+    size_t rows_nonfinite = 0, pair_malformed = 0, below_normal = 0;
     double worst_point = 0, worst_d = 0;  // the largest gap over its bound
     for (uint32_t y = 0; y < bh; ++y)
       for (uint32_t x = 0; x < bw; ++x) {
         const int px = int(x0 + x), py = int(y0 + y);
         const uint32_t* w = got + (size_t(y) * kBlock + x) * kWords;
         const t1::CardGlyphRows r = t1::card_glyph_rows(g, px, py);
+        for (int k = 0; k < 6; ++k) {
+          float v;
+          std::memcpy(&v, w + k, 4);
+          rows_nonfinite += !std::isfinite(v);
+        }
         for (int k = 0; k < 6; ++k)
           if (w[k] != std::bit_cast<uint32_t>(r[size_t(k / 2)][size_t(k % 2)])) {
             ++rows_differ;
@@ -307,7 +323,19 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
         d_differ += dd_;
         float f[8];
         std::memcpy(f, w + 6, sizeof f);
+        bool malformed = false;
+        for (int k = 0; k < 8; ++k) malformed |= !std::isfinite(f[k]);
+        for (int a = 0; a < 2; ++a) malformed |= !(std::abs(double(f[2 + a])) <= std::ldexp(std::abs(double(f[a])), -24));
+        if (malformed) {
+          ++pair_malformed;
+          continue;
+        }
         const double iw = 1.0 / std::abs(double(r[2][0]));
+        if (std::abs(double(q.hi[0]) + q.lo[0]) * std::abs(double(r[2][0])) < std::ldexp(1.0, -78) ||
+            std::abs(double(q.hi[1]) + q.lo[1]) * std::abs(double(r[2][0])) < std::ldexp(1.0, -78)) {
+          ++below_normal;
+          continue;
+        }
         for (int a = 0; a < 2; ++a) {
           const double gap = std::abs((double(f[a]) - double(q.hi[size_t(a)])) + (double(f[2 + a]) - double(q.lo[size_t(a)])));
           const double P = std::abs(double(q.hi[size_t(a)]) + double(q.lo[size_t(a)]));
@@ -329,7 +357,11 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
                 "words differ at %zu, beyond the bound at %zu (largest gap %.3g of the bound); derivatives' words at %zu, beyond at %zu "
                 "(largest %.3g of the bound)\n",
                 c.name, x0, y0, ok_count, rows_differ, ok_differ, point_differ, point_beyond, worst_point, d_differ, d_beyond, worst_d);
+    std::printf("[ card map gpu ]   rows not finite %zu, returned pairs not finite or not normalised %zu, pixels below the bound's normal range %zu\n",
+                rows_nonfinite, pair_malformed, below_normal);
     EXPECT_GE(ok_count, size_t(bw) * bh / 2);
+    EXPECT_EQ(rows_nonfinite, 0u);
+    EXPECT_EQ(pair_malformed, 0u);
     EXPECT_EQ(rows_differ, 0u);
     EXPECT_EQ(ok_differ, 0u);
     if (backend == rhi::Backend::Metal) {

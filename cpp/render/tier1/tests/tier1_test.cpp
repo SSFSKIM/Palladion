@@ -516,20 +516,25 @@ TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
                         {1.45, 0.7, -1.5, 0.8, -9, false, 3840, 2160, {0.02f, 0, 0, 0.02f, 1.3f, 0.4f}},
                         {0.0, 0.0, 0.0, 0.0, -3, false, 3840, 2160, {0.01f, 0, 0, 0.01f, -1.6f, -0.9f}},
                         {0.0, 0.0, -0.9, -0.5, -3, true, 3840, 2160, {1.0f / 1024, 0, 0, 1.0f / 1024, 1.75f, 0.875f}},
-                        // The x row's zero line on a column of pixel centres (path x = 0 at X = 323.5, a column
-                        // sampled below): where cardRow's sum cancels and its renormalisation meets |s| < |e|.
+                        // The x row's zero line on a column of pixel centres (path x = 0 near X = 323.5, a
+                        // column sampled below), where cardRow's sum cancels. (Its sum does not fall below its
+                        // gathered error there, |s| < |e|: the float nearest each of 4096 translations about this
+                        // one gave none at the sampled centres; issue #2 has why that case is harmless.)
                         {0.0, 0.0, 0.0, 0.0, -3, false, 640, 360,
                          {1.0f / 64, 0, 0, 1.0f / 64, float(3.5 / 320 * 3 * (640.0 / 360) * std::tan(0.4)), 0.2f}}};
+  auto make_map = [](const Case& c, std::array<float, 16>& m) {
+    const double aspect = double(c.W) / c.H;
+    M proj = perspective(0.8, aspect, 0.1, 100);
+    if (c.ortho) proj = {1.0 / aspect, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.01, 0, 0, 0, 0.5, 1};
+    m = floats(mul(proj, plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz)));
+    return t1::card_glyph_map(m.data(), c.xf.data(), c.W, c.H);
+  };
   long double worst_point = 0, worst_d = 0;
   char where[256] = "";
   for (const Case& c : cases) {
     size_t compared = 0, on_zero_line = 0;
-    const double aspect = double(c.W) / c.H;
-    M proj = perspective(0.8, aspect, 0.1, 100);
-    if (c.ortho) proj = {1.0 / aspect, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.01, 0, 0, 0, 0.5, 1};
-    const M pv = mul(proj, plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz));
-    const std::array<float, 16> m = floats(pv);
-    const t1::CardGlyphMap g = t1::card_glyph_map(m.data(), c.xf.data(), c.W, c.H);
+    std::array<float, 16> m;
+    const t1::CardGlyphMap g = make_map(c, m);
     // The path point that projects to (X, Y), in long double from the float matrices.
     auto pixel_of = [&](long double px, long double py, long double& X, long double& Y) {
       const long double x = c.xf[0] * px + c.xf[2] * py + c.xf[4], y = c.xf[1] * px + c.xf[3] * py + c.xf[5];
