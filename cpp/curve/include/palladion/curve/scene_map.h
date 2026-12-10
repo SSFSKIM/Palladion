@@ -8,12 +8,13 @@
 
 namespace palladion::curve {
 
-// Must return the map from the draw's path-local units to scene units, with any camera or view
-// transform divided out: the units the pinned Manim tests a subpath's ends in, since its 2D camera
-// changes only Cairo's matrix. Today that is Draw2D.transform itself (path-local to frame units),
-// because no 2D camera is built. The interface ledger's row on `Draw2D.transform` as the map to
-// scene units (docs/doperpowers/plans/phase1-interface-ledger.md, C1 K5.c) binds the head that
-// puts a camera into that transform to divide it out here. Requires d.transform().
+// The points the stroke's coincidence test reads are in scene units, whichever of the transform
+// and the points carries the placement: the pinned Manim tests a subpath's ends before its camera,
+// whose 2D form changes only Cairo's matrix. This returns the map from the draw's stored points to
+// scene units with any camera or view transform divided out. Today that is Draw2D.transform itself
+// (stored points to frame units), because no 2D camera is built; it is the one place a later head
+// changes when either carrier gains a camera, as the interface ledger's row on `Draw2D.transform`
+// (docs/doperpowers/plans/phase1-interface-ledger.md, C1 K5.c) binds. Requires d.transform().
 inline Affine scene_map(const schema::Draw2D& d) {
   const auto& m = *d.transform()->m();
   return {m.Get(0), m.Get(1), m.Get(2), m.Get(3), m.Get(4), m.Get(5)};
