@@ -724,7 +724,7 @@ def _remedy_scene(case, remedy):
     if remedy == "the value passed":
         shape = M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
         eq.set_fill(RED, opacity=1, family=False)
-        matched = shape.animate.set_color(RED)
+        matched = shape.animate.set_color(BLUE)  # the colour the equation has when the match would start
         return [eq, shape], TL.Sequential(eq.animate.set_fill(BLUE), matched), {}
     if remedy.startswith("opacit"):
         def own():  # the remedy as written: set before the fade that reads
@@ -828,3 +828,15 @@ def test_the_own_paint_refusal_remedies_build_through_the_daemon(tmp_path, built
             got = runner.run(_scene(handles, timeline), ["--build", "--out", str(tmp_path / f"out{i}")],
                              script=tmp_path / f"remedy{i}.py")
         assert got == runner.EXIT_OK, (case, remedy)
+
+
+def test_a_real_number_of_any_kind_is_an_own_paint() -> None:
+    """The record holds real numbers, a `Fraction` among them, as the direct call does."""
+    from fractions import Fraction
+
+    eq = _typeset("MathTex")
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    s.timeline = TL.Sequential(eq.animate.set_stroke(width=Fraction(3, 2), family=False))
+    s.to_wire()
+    assert eq._glyphs is None

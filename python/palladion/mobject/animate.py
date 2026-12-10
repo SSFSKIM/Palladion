@@ -41,9 +41,9 @@ edits refused) and `a.always.next_to(b, UP)`, which is `a.next_to(b.live, UP)`.
 
 from __future__ import annotations
 
-
 import copy
 import itertools
+import numbers
 
 import numpy as np
 
@@ -1500,7 +1500,7 @@ def _constant(value) -> bool:
     """Whether a paint value (normalised: a colour, or one value) is what a node's base holds
     as a typeset's own paint: real numbers once folded, nothing else (no read, captured or
     live, no parameter, no time, no sentinel such as `FROM_CURRENT`)."""
-    return all(isinstance(c, (int, float, np.integer, np.floating)) and not isinstance(c, bool)
+    return all(isinstance(c, numbers.Real) and not isinstance(c, (bool, np.bool_))
                for c in (fold(x) for x in (tuple(value) if isinstance(value, (tuple, list, np.ndarray))
                                            else (value,))))
 
