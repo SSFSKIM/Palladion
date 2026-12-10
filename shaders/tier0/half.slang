@@ -3,6 +3,16 @@
 // a 16-bit-float or 16-bit-int capability (slangc lowers f32tof16 to OpFConvert via half on SPIR-V,
 // which requires shaderFloat16 + shaderInt16).
 uint f2h(float f) {
+    {   // K6.f arm t0d (measurement only): the device's conversion
+        float c = f;
+        __target_switch {
+        case spirv:
+            float2 v = float2(c, 0.0);
+            return spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
+        default:
+            return f32tof16(c);
+        }
+    }
   uint x = asuint(f);
   uint sign = (x >> 16) & 0x8000u;
   int e = int((x >> 23) & 0xFFu) - 112;
