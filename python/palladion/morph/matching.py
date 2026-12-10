@@ -34,8 +34,74 @@ so a member moved, turned or warped by a clip before the transform keys as it wa
 authored, where Manim keys the points as they then are. A member whose points Python
 does not hold as numbers (an expression path) has no key: it pairs only by `key_map`,
 which names it by its handle (a handle there names a keyed member's key too), and is
-refused unpaired. A glyph of a typeset object is keyed by the build's outline signature,
-which the daemon's `measure` does not return yet (K3.g, K9): it is refused, naming that.
+refused unpaired.
+
+**A glyph** of a typeset object (an equation's, a text's) has no points in Python. Its key
+(`Signature`) is its outline signature, which the daemon's `measure` reports as
+`Item.shape` (a hash of the outline as the build writes it: a glyph's in its own em, a
+rule's and a glyph assembly's at their size in em of the request, all free of where
+they stand), with the linear map its frame and its owners' draw it with, brought to unit
+height and rounded to a thousandth (`_grid`), so a stretch, a turn or a flip of the glyph
+or of its equation is another key and a move or an even scale is not (but at a tie of
+the grid: the named differences below), as Manim's key
+(centred, at unit height, its aspect kept) has it. A key is a value of one glyph:
+members are grouped by it in a dict, and no two are compared otherwise. Over one face, the key is one where Manim's is: one
+glyph of the face at two sizes or in two places is one key; two letters, two; a math
+letter in a script position takes the face's script-style alternate, another outline,
+as Manim's script font gives another shape; a rule is keyed by its outline whatever
+spells it (`\\frac`, `\\dfrac`, `{a\\over b}`, a macro: one bar, one signature) and
+wherever it stands.
+
+A provider that reports no signature (the library's tool, `TypesetToolProvider`; a
+stand-in) leaves a glyph with no key: refused, naming the cause; a glyph keeps the
+structure its object was measured with, so the remedy is the objects made again with no
+provider set (`palladion.run` then measures them through the daemon) or
+`ReplacementTransform`. A frame or owner transform that varies in time, on the plane, is
+refused with its own message (a scale in depth is not read: the outline has none); one
+that follows a runtime input names making it independent of the input, or a fade.
+A `key_map` entry resolves each key on its own side, and one that names no key of its
+side is refused by name (a named difference, below).
+Refused because the keys may differ: rules of one box as drawn (up to its size) under
+two keys, which is one rule at two sizes (one key in Manim's: a rule's signature keeps
+its size), two shapes of one box (two keys in both), or one outline stretched past what
+this key distinguishes (one signature, two rounded maps, which Manim's rounding of the
+points may key as one), where the grouping changes
+the play, any lag included (a key's members take one slot of it, so whether Manim keys
+them as one shows in the lag wherever they stand; this over-refuses two adjacent rules
+Manim keys as two) (`_refuse_split_rules`): the outlines would tell, and Python has
+none, so the remedy is `ReplacementTransform`, which keeps the lag. The library knows
+which rules are rectangles; a flag of it in `measure`'s reply (C1's) would let a
+rectangle be keyed by its box alone, as Manim's key of a rectangle is, and lift this
+refusal for bars.
+
+Named differences of the glyph key, which Python cannot see without the outlines: the
+font. Manim's MathTex sets text in a script position (`\\text{k}^{\\text{k}}`) in
+another optical design of its font (another shape, another key), where this face's text
+glyph is one outline at every size (one signature: the raised k goes into a k instead of
+fading out; the golden's case, asserted as this side's). Generally, which glyphs are one
+key follows the face, which is the typesetter's and not Manim's Computer Modern. Two
+distinct outlines that are one shape up to a shift or an even scale in their em are two
+keys here and one in Manim's (identical outlines under two glyph ids share a
+signature). A stretched delimiter, radical or arrow drawn as one glyph assembly is
+keyed by its whole outline at its size, where Manim's font draws it from pieces or a
+size variant, each keyed on its own. Manim's own rounding can key two copies of one
+glyph apart when a normalized coordinate sits on a three-decimal boundary (the
+signature keys them one). The grid here is of the glyph's map, not of its outline's
+points, and the map is brought to the height its em square's image spans, which stands
+in for Manim's unit height of the glyph's own outline (Python does not hold the
+outline): two maps a stretch apart split at its boundaries, which are not Manim's (C3's
+ruling, 2026-12-10), so near a boundary two glyphs Manim keys as one are two here, or
+the other way. A move or an even scale leaves a key unchanged, for a nonzero image
+height, except where a rounded
+entry lies on a tie of the grid after float arithmetic: there the cell can change, as
+Manim's own rounding of points can. The refusal of rules of one box under two keys
+reads the box from positioned bounds, whose noise (about 4e-6) against a cell of 1e-3
+puts roughly one rule in a few hundred where a move can enable or disable that refusal;
+where a tie disables it, the play goes on as two fades. A `key_map` entry that names no key of its side is
+refused here, where Manim skips it silently (C3's ruling). The typesetter
+places a glyph by a move and an even scale (no stretch): its map here is its frame's and
+its owners'. A glyph and a path of the
+scene's own never share a key. The glyphs are the typesetter's (V6's decomposition).
 
 Named differences: Manim takes the keys in the iteration order of a set of hashes, which
 changes with `PYTHONHASHSEED`; here they are taken in the order their first member
@@ -51,6 +117,8 @@ straight).
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -74,7 +142,15 @@ def shape_key(mobject):
     Python (its base state): its own points after its family is centred (the middle of
     its anchors' box) and scaled to unit height about that centre (the height over every
     point), rounded to three decimals. The bytes of the rounded points (Manim hashes
-    them). None where Python does not hold its points as numbers."""
+    them). None where Python does not hold its points as numbers. A glyph of a typeset
+    object (its outline is the build's, never Python's) is keyed by its outline signature
+    as the measure provider reported it and the rounded map its frame and its owners'
+    draw it with (`Signature`), None where the provider reported none."""
+    if _is_glyph(mobject):
+        item = _glyph_item(mobject)
+        if item is None or item.ink is None or item.shape is None:
+            return None
+        return Signature(item.shape, _grid(_plane_linear(mobject)))
     try:
         own = np.asarray(mobject.points, dtype=float).reshape(-1, 3)
         family = mobject.family_members_with_points()
@@ -92,6 +168,83 @@ def shape_key(mobject):
         own = (1 / height) * own
         own = own + about
     return (np.round(own, 3) + 0.0).tobytes()
+
+
+@dataclass(frozen=True)
+class Signature:
+    """A glyph's shape key, a value: its outline signature (the daemon's `measure`,
+    `Item.shape`: a hash of the outline in the glyph's own em, a rule's in em of the
+    request, free of where it stands) and `grid`, the map its frame and its owners' draw
+    it with, at unit scale and rounded (`_grid`). Never equal to a path's key (bytes)."""
+
+    shape: bytes
+    grid: tuple
+
+
+def _grid(L: np.ndarray) -> tuple:
+    """`L` (the 3 x 2 map of a glyph's plane into the scene) divided by the height its
+    image of the unit em square spans, `|L[1,0]| + |L[1,1]|` (Manim's `set(height=1)`, which
+    a positive even scale leaves unchanged; a map of no height is kept as it is, as
+    `set(height=1)` leaves a flat shape), each entry rounded to a thousandth with numpy's
+    round, half to even (Manim's grid), a negative zero taken as zero. A move or an even
+    scale leaves it unchanged, for a nonzero image height, except where an entry lies on a
+    tie of the grid after float
+    arithmetic, where the cell can change, as Manim's own rounding of points can."""
+    height = abs(float(L[1, 0])) + abs(float(L[1, 1]))
+    unit = L / height if height > 0 else L
+    return tuple(float(v) + 0.0 for v in np.round(unit, 3).ravel())
+
+
+def _plane_linear(glyph) -> np.ndarray:
+    """The map (3 x 2) of the glyph's plane into the scene: the linear part of its frame
+    and its owners', read only where it acts on the plane, the glyph's points having no
+    depth (a scale in depth that varies in time is not read). A part of it that varies in
+    time is refused: Manim keys the points as they stand."""
+    from palladion.mobject.frame import quaternion_matrix
+    from palladion.mobject.membership import scene_linear
+
+    node = glyph.node
+
+    def read(what, f):
+        try:
+            return f()
+        except (TypeError, ValueError, DiagnosticError) as e:
+            remedy = ("give it a number before the play, or morph the two objects with ReplacementTransform"
+                      if getattr(e, "code", None) != "RUNTIME_INPUT_READ" else  # no morph bakes one either
+                      "make it independent of the runtime input (a number, as a morph's bake needs it too), or "
+                      "fade the two objects (FadeOut of one, FadeIn of the other)")
+            raise NotImplementedError(
+                f"TransformMatchingShapes: the key of {glyph!r} is Manim's key of its outline as it is drawn, and "
+                f"{what} is not a number Python holds ({e}): {remedy}") from e
+
+    R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
+    a = read("its node's angle", lambda: float(node.base("angle")))
+    sx, sy = read("its node's scale", lambda: [float(k) for k in list(node.base("scale"))[:2]])
+    c, s = np.cos(a), np.sin(a)
+    M = (np.asarray(R, dtype=float) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))[:, :2] * [sx, sy]
+    A = read("the transform of an owner that draws it", lambda: scene_linear(glyph))
+    return M if A is None else np.asarray(A, dtype=float) @ M
+
+
+def _cell(glyph) -> tuple:
+    """A rule's box as drawn, on the key's grid (`_grid` of its edges): two rules of one
+    box up to its size share a cell. Used only to refuse rules of one cell under two
+    keys (`_refuse_split_rules`), never to key: a rule is keyed as any glyph is. The box
+    is read from positioned bounds, so near a cell's boundary a move can enable or
+    disable the refusal (the module's named difference)."""
+    x0, y0, x1, y1 = glyph.item.ink
+    return _grid(_plane_linear(glyph) @ np.diag([x1 - x0, y1 - y0]))
+
+
+def _is_glyph(mobject) -> bool:
+    from palladion.core import Glyph
+
+    return isinstance(getattr(mobject, "node", None), Glyph)
+
+
+def _glyph_item(mobject):
+    """The typeset item a glyph handle draws, None for any other handle."""
+    return getattr(mobject, "item", None) if _is_glyph(mobject) else None
 
 
 class _Matched(Morphing):
@@ -154,19 +307,62 @@ class TransformMatchingShapes(ManimAnimation):
     def _shape_map(self, mobject) -> dict:
         """Manim's `get_shape_map`: each member with points under its shape key, or, for a
         member whose points Python does not hold, under itself (`_Unkeyed`), which only a
-        `key_map` entry naming it pairs. A glyph is refused here."""
-        from palladion.core import Glyph
-
+        `key_map` entry naming it pairs. A glyph whose provider reported no signature is
+        refused here."""
         out: dict = {}
         for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
-            if isinstance(part.node, Glyph):
-                raise NotImplementedError(
-                    f"{type(self).__name__}: {part!r} is a glyph of a typeset object, whose shape key is the build's "
-                    "outline signature, which the daemon's `measure` does not return yet (K3.g, K9): pair the "
-                    "equation's parts with TransformMatchingTex, or with ReplacementTransform")
             k = shape_key(part)  # Manim's get_mobject_key
+            if k is None and _is_glyph(part) and getattr(_glyph_item(part), "ink", None) is not None:
+                raise NotImplementedError(
+                    f"{type(self).__name__}: {part!r} has no shape key: its outline is the build's, keyed by the "
+                    "outline signature the daemon's measure reports, and the provider its object was measured "
+                    "with reported none (the library's tool and a stand-in report none; a glyph keeps the "
+                    "structure its object was measured with). Make the two objects again with no measure "
+                    "provider set, so that palladion.run(scene) measures them through the daemon, or morph them "
+                    "with ReplacementTransform")
             out.setdefault(_Unkeyed(part) if k is None else k, []).append(part)
         return out
+
+    def _refuse_split_rules(self, source: dict, target: dict) -> None:
+        """Refuses rules that Manim's key may put under one key where their signatures do
+        not: rules of one box as drawn (one cell, `_cell`) under two keys, which is one
+        rule at two sizes (a rule's signature keeps its size; Manim's key is one), two
+        shapes of one box (two keys in both), or one outline stretched past what this key
+        distinguishes (one signature; Manim's rounding of the points may key them one);
+        the outlines, which Python does not hold, would tell. Only where the grouping changes the play: such rules on both
+        sides; or on one side under `transform_mismatches`, `fade_transform_mismatches` or
+        a `key_map` naming one of their keys (each groups a key's members), or under a lag
+        (a key's members take one slot of it; wherever they stand)."""
+        cells: dict = {}
+        for side, shapes in enumerate((source, target)):
+            for k, parts in shapes.items():
+                if isinstance(k, Signature):
+                    for part in parts:
+                        if _glyph_item(part).rule:
+                            cells.setdefault(_cell(part), {}).setdefault(k, set()).add(side)
+        named = {self._map_key(k, shapes) for pair in self.key_map.items() for k, shapes in zip(pair, (source, target))}
+        lag = self._member.get("lag_ratio", 0)
+        lagged = not (isinstance(lag, (int, float)) and lag == 0)
+        for by_key in cells.values():
+            if len(by_key) < 2:
+                continue
+            sides = set().union(*by_key.values())
+            if len(sides) == 2 or self.transform_mismatches or self.fade_transform_mismatches or lagged \
+                    or named & set(by_key):
+                k1 = next(iter(by_key))
+                two = any(k.shape != k1.shape for k in by_key)
+                k2 = next(k for k in by_key if k != k1 and (k.shape != k1.shape or not two))
+                part, part2 = (next(p for p in source.get(k, target.get(k, ())) if _glyph_item(p).rule)
+                               for k in (k1, k2))
+                why = ("are rules of one box as drawn (up to its size) under two outline signatures: Manim's key, "
+                       "of the outline centred and at unit height, is one for both if one is the other at another "
+                       "size and two otherwise, which the outlines (the build's, not Python's) would tell"
+                       if two else
+                       "are one outline stretched past what this key distinguishes: this key rounds each one's "
+                       "drawn map apart, where Manim's, of the outline's points centred and at unit height, may "
+                       "round them to one, which the outlines (the build's, not Python's) would tell")
+                raise NotImplementedError(f"{type(self).__name__}: {part!r} and {part2!r} {why}, and the grouping "
+                                          "changes the play here. Morph the two objects with ReplacementTransform")
 
     def _map_key(self, k, shapes: dict):
         """A `key_map` key as the shape maps hold it: a shape key, or a member named by its
@@ -180,18 +376,24 @@ class TransformMatchingShapes(ManimAnimation):
 
     def _members_needed(self) -> list:
         """Both objects, drawn by their members: an equation's glyphs are its parts, as
-        Manim's glyph paths are (and refused, `_shape_map`, until a glyph has a key)."""
+        Manim's glyph paths are."""
         return [self.mobject, self.target_mobject]
 
     def _set_up(self):
         what = type(self).__name__
         source, target = self._shape_map(self.mobject), self._shape_map(self.target_mobject)
+        self._refuse_split_rules(source, target)
         km_source, km_target = [], []
         for k1, k2 in self.key_map.items():  # an explicit pairing first: it may name a member with no key
-            k1, k2 = self._map_key(k1, source), self._map_key(k2, target)
-            if k1 in source and k2 in target:
-                km_source.append(source.pop(k1))
-                km_target.append(target.pop(k2))
+            r1, r2 = self._map_key(k1, source), self._map_key(k2, target)  # each on its own side
+            for r, shapes, side in ((r1, source, "source"), (r2, target, "target")):
+                if r not in shapes:
+                    raise NotImplementedError(
+                        f"{what}: key_map pairs {k1!r} with {k2!r}, and the {side} has no member of that key (Manim "
+                        "skips such an entry). Name a member, or a shape key, of the source on the left and of the "
+                        "target on the right, or drop the entry")
+            km_source.append(source.pop(r1))
+            km_target.append(target.pop(r2))
         for shapes in (source, target):
             lone = next((k.handle for k in shapes if isinstance(k, _Unkeyed)), None)
             if lone is not None:
@@ -256,7 +458,8 @@ class TransformMatchingShapes(ManimAnimation):
                 inner.append(FadeOut(_collection(*out_parts), target_position=toward, **self._for(None)))
             if in_parts:  # Manim fades in a copy (`fade_target.copy()`); the clean-up adds the target
                 tops = _outermost(in_parts)  # a part's family is copied with it, once
-                fade_in = FadeIn(_collection(*[p.copy() for p in tops]), **self._for(None))
+                # one copy of the group (Manim's `fade_target.copy()`): glyphs of one typeset copy it once
+                fade_in = FadeIn(_collection(*tops).copy(), **self._for(None))
                 fade_in._target_copy, fade_in._originals = True, tops
                 inner.append(fade_in)
         for j, a in enumerate(inner):
@@ -391,4 +594,4 @@ class _Unkeyed:
 # idiom (compat/); a `key_map` here is written with `shape_key`.
 idioms.install(TransformMatchingShapes, "class:TransformMatchingShapes")
 
-__all__ = ["TransformMatchingShapes", "shape_key"]
+__all__ = ["Signature", "TransformMatchingShapes", "shape_key"]
