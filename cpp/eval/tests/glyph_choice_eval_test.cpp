@@ -527,25 +527,30 @@ std::unique_ptr<Built> plain_glyphs() {
 }
 
 TEST(GlyphChoiceEval, WithoutAlternatesOrAChoiceTheSnapshotsAndKeysAreUnchanged) {
-  // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, digested; the digest
-  // is cff4a786's (stage 1, before the pick), recorded on the CPU build machine. The package's
-  // bytes hold the schema version, which moves at the slot: printed, compared by hand.
+  // Every frame's snapshot bytes and frame key, at 1, 2 and 8 shutter steps, digested; the snapshots'
+  // digest is trunk 7ec39866's, recorded on the CPU build machine (the bytes and keys together were
+  // cff4a786's, stage 1, before the pick, until the keys moved). The package's bytes hold the
+  // schema version, which moves at the slot: printed, compared by hand.
   auto b = plain_glyphs();
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  std::vector<std::uint8_t> all;
+  // The keys digested apart: each hashes its snapshot's canonical encoding, which holds a presence
+  // byte for every member of a snapshot table, an absent one's included, so the keys move once with
+  // each member a table gains (Draw2D.scene_map, C3 V1's view group) while the snapshots keep their bytes.
+  std::vector<std::uint8_t> snapshots, keys;
   for (std::uint32_t steps : {1u, 2u, 8u})
     for (std::int64_t f = 0; f < e->duration() + 2; ++f) {
       const auto snap = snapshot_of(*e, f, steps);
       const ir::Hash k = ir::frame_key(root(snap));
-      all.insert(all.end(), snap.begin(), snap.end());
-      all.insert(all.end(), k.bytes.begin(), k.bytes.end());
+      snapshots.insert(snapshots.end(), snap.begin(), snap.end());
+      keys.insert(keys.end(), k.bytes.begin(), k.bytes.end());
     }
-  const std::string digest = ir::blake3(all).hex();
-  std::printf("no-alternates digest: %s (package %s, schema version %u)\n", digest.c_str(),
-              ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
-  EXPECT_EQ(digest, "c440a474369c6fdb7eb28a83eb470a93ce2301958025789acb960ae1de88698d");
+  const std::string digest = ir::blake3(snapshots).hex(), key_digest = ir::blake3(keys).hex();
+  std::printf("no-alternates digests: snapshots %s, keys %s (package %s, schema version %u)\n", digest.c_str(),
+              key_digest.c_str(), ir::blake3(b->file).hex().c_str(), b->container->package()->schema_version());
+  EXPECT_EQ(digest, "5dd0f4f4d85a6cfc88fa51dbadb3d53979d61c8ddd9289416e41560810aa34cf");
+  EXPECT_EQ(key_digest, "db2583f87fa8bc91ca750f9086b6c4533c2d7d6a6dcd438bf048b1e2ed684b7c");
 }
 
 }  // namespace
