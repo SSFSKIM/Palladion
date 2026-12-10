@@ -69,7 +69,8 @@ def test_the_compiler_cache_is_trimmed_after_the_gate_and_before_its_save():
     save = next(i for i, s in enumerate(st) if s["uses"].startswith("actions/cache/save") and "sccache" in "\n".join(s["lines"]))
     stop = next(i for i, s in enumerate(st) if "--stop-server" in s["run"])
     assert restore < mark < order.index("bootstrap") < gate < stop < trim < save
-    assert st[trim]["if"] == st[save]["if"]
+    assert st[trim]["if"].endswith("steps.gate.outcome == 'success'")  # a failed gate may have built nothing
+    assert st[save]["if"] == st[trim]["if"] + " && steps.trim.outcome == 'success'"
 
 
 def test_the_trim_keeps_what_the_run_read_or_wrote_and_drops_the_rest(tmp_path):

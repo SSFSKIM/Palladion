@@ -73,12 +73,13 @@ jobs:
             ~/.local/share/palladion-deps/linux-x86_64/pkgs
             ~/.local/share/palladion-deps/linux-x86_64/tools
           key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}
-      - if: github.ref == 'refs/heads/main' && !cancelled() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success'
+        id: trim
         run: |
           find ~/.local/share/palladion-deps/linux-x86_64/cache/sccache -type f ! -newer "$RUNNER_TEMP/sccache-restored" -delete
           find ~/.local/share/palladion-deps/linux-x86_64/cache/sccache -mindepth 1 -type d -empty -delete
           du -sh ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
-      - if: github.ref == 'refs/heads/main' && !cancelled() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')
+      - if: github.ref == 'refs/heads/main' && !cancelled() && steps.gate.outcome == 'success' && steps.trim.outcome == 'success'
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache

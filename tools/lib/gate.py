@@ -2206,6 +2206,7 @@ WORKFLOW = ".github/workflows/gate.yml"
 # - sccache: a new key per main run (a key is immutable once saved). Before the save, every
 #   entry the run neither read nor wrote is dropped (sccache stamps an entry's mtime when it
 #   reads it), so a saved cache is one commit's two builds and does not grow with history.
+#   Saved only after a gate that passed.
 DEPS_DIR = "~/.local/share/palladion-deps/linux-x86_64"
 SCCACHE_DIR = f"{DEPS_DIR}/cache/sccache"
 SCCACHE_MARK = "$RUNNER_TEMP/sccache-restored"
@@ -2300,7 +2301,9 @@ def cache_steps() -> list[str]:
 
 def cache_save_steps() -> list[str]:
     deps = f"{SAVES} && steps.bootstrap.outcome == 'success' && steps.deps.outputs.cache-hit != 'true'"
-    sccache = f"{SAVES} && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure')"
+    # only after a gate that passed: one that failed may have built neither preset, and the trim
+    # would then leave less than was restored, which the next pull request would restore
+    sccache = f"{SAVES} && steps.gate.outcome == 'success'"
     return [
         f"      - if: {deps}",
         "        run: tools/bootstrap --gc",
@@ -2312,11 +2315,12 @@ def cache_save_steps() -> list[str]:
         f"            {DEPS_DIR}/tools",
         "          key: deps-linux-x86_64-${{ hashFiles('deps.lock', 'deps.d/*.lock') }}",
         f"      - if: {sccache}",
+        "        id: trim",
         "        run: |",
         f"          find {SCCACHE_DIR} -type f ! -newer \"{SCCACHE_MARK}\" -delete",
         f"          find {SCCACHE_DIR} -mindepth 1 -type d -empty -delete",
         f"          du -sh {SCCACHE_DIR}",
-        f"      - if: {sccache}",
+        f"      - if: {sccache} && steps.trim.outcome == 'success'",
         "        uses: actions/cache/save@v6",
         "        with:",
         f"          path: {SCCACHE_DIR}",
