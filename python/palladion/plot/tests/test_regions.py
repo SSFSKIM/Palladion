@@ -337,6 +337,48 @@ def test_a_bounded_area_whose_end_python_cannot_evaluate_is_built() -> None:
         assert isinstance(area.node, ExprPath)
 
 
+def _signed_area(v) -> float:
+    v = np.asarray(v, dtype=float)[:, :2]
+    return 0.5 * float(np.sum(v[:, 0] * np.roll(v[:, 1], -1) - np.roll(v[:, 0], -1) * v[:, 1]))
+
+
+def test_the_last_reads_inputs_on_a_graph_moved_relative_to_its_axes() -> None:
+    from palladion.mobject import ValueTracker
+    from palladion.plot.scale import LogBase
+
+    def both(ax, g, end):
+        return ax.get_area(g, x_range=(0, ValueTracker(end).get_value())), ax.get_area(g, x_range=(0, end))
+
+    # Shifted clear of the interval: no drawn point in it, so the edge joins the two
+    # function endpoints, as the constant path's (a sample beyond the graph's range is not a
+    # point of the edge).
+    ax = Axes()
+    g = ax.plot(lambda x: 1 + x, x_range=(0, 1))
+    g.shift(2 * RIGHT)
+    moving, constant = both(ax, g, 1)
+    assert constant.width == pytest.approx(0.857143, abs=1e-6)
+    assert moving.width == pytest.approx(constant.width, abs=1e-12)
+    assert moving.height == pytest.approx(constant.height, abs=1e-12)
+    # Unmoved graphs on axes whose points (0, 0) are undefined or move by a value: no refusal.
+    ax = Axes(y_range=(0, 2, 1), y_axis_config={"scaling": LogBase(custom_labels=False)})
+    moving, constant = both(ax, ax.plot(lambda x: 10, x_range=(0, 1)), 1)
+    assert moving.height == pytest.approx(constant.height, abs=1e-12) == pytest.approx(3.0)
+    ax = Axes()
+    ax.shift((0.0, ValueTracker(0.5).get_value(), 0.0))
+    moving = ax.get_area(ax.plot(lambda x: 1), x_range=(0, ValueTracker(2).get_value()))
+    assert moving.height == pytest.approx(0.75, abs=1e-12)
+    # Reflected: the edge in the order of the graph's parameter, as the constant path's.
+    ax = Axes()
+    g = ax.plot(lambda x: x + 1, x_range=(-2, 2))
+    g.stretch(-1, 0, about_point=np.zeros(3))
+    moving, constant = both(ax, g, 1)
+    assert moving._base_vertices()[2][0] == pytest.approx(0.857143, abs=1e-6)  # the first drawn vertex
+    assert _signed_area(constant.get_vertices()) == pytest.approx(-0.942857, abs=1e-6)
+    # The constant path's drawn points end one grid step short of x = 0 (Manim's filter of its
+    # step samples), which the moving one samples: within that step's sliver, 0.0214.
+    assert _signed_area(moving._base_vertices()) == pytest.approx(-0.942857, abs=0.025)
+
+
 # -- through the engine -------------------------------------------------------------------
 def _fills(snap, step: int = 0) -> list:
     """The fill draws of inline paths, in draw order: (points, verbs, draw)."""

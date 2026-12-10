@@ -1,6 +1,6 @@
 """A moving region against the constant one built from the same numbers (C3 V7, the M2
 follow-up): the constant path is Manim's `get_area` and `get_riemann_rectangles`, held to
-Manim's goldens, so it is the oracle. Every cell of {shift, rotate, scale} x {the region,
+Manim's goldens, so it is the oracle. Every cell of {shift, rotate, scale, reflect} x {the region,
 the graph, the axes, a Group of axes and graph} x {before the region is made, after} x
 {area, area with bounded_graph, Riemann rectangles} builds both with every tracker at its
 base value, and compares, through Python:
@@ -10,12 +10,14 @@ base value, and compares, through Python:
   vertices dropped: the graphs are lines, so the two are one polygon with different
   subdivisions);
 - the box: get_center, width, height and the four extremes;
-- a plain `Dot().next_to(region, RIGHT)`.
+- a plain `Dot().next_to(region, RIGHT)`;
+- the signed area, which a reversed traversal flips.
 
 Exact (1e-9) where the graph lies on its axes as plotted. Where the graph has moved
 relative to its axes, Manim's polygon takes the drawn graph's step samples that fall in
 the interval, and the moving one samples the interval itself, so the two agree within one
-sample step of the graph (`_STEP`), and only the box and the placement are compared. The
+sample step of the graph (`_STEP`, and `_SLIVER` for the signed area), and the polygon's
+corners are not compared. The
 region cannot be transformed before it is made: those cells are not in the matrix. A cell
 the moving form refuses by design is listed in `REFUSED` and asserted to refuse."""
 
@@ -39,6 +41,7 @@ TRANSFORMS = {
     "shift": lambda m: m.shift((0.6, -0.4, 0.0)),
     "rotate": lambda m: m.rotate(0.3),
     "scale": lambda m: m.scale(1.5),
+    "reflect": lambda m: m.stretch(-1, 0, about_point=np.zeros(3)),  # the drawn x falls as the input rises
 }
 TARGETS = ("region", "graph", "axes", "group")
 TIMINGS = ("before", "after")
@@ -55,6 +58,7 @@ REFUSED = {
     **{("riemann", t, target, timing): (TypeError, r"axes\.i2gp") for t in ("rotate", "scale")
        for target in ("graph", "group") for timing in TIMINGS},
 }
+_SLIVER = 0.05  # square units: the area between Manim's last step sample and the interval's end
 _STEP = 0.2  # scene units: one sample step of the graph (0.1 axis units) scaled by 1.5, with its slope
 
 
@@ -104,6 +108,10 @@ def _corners(pts: np.ndarray) -> np.ndarray:
     return np.roll(pts, -start, axis=0)
 
 
+def _signed_area(v: np.ndarray) -> float:
+    return 0.5 * float(np.sum(v[:, 0] * np.roll(v[:, 1], -1) - np.roll(v[:, 0], -1) * v[:, 1]))
+
+
 def _box(region) -> np.ndarray:
     return np.array([*region.get_center()[:2], region.width, region.height, region.get_left()[0],
                      region.get_right()[0], region.get_top()[1], region.get_bottom()[1]], dtype=float)
@@ -125,6 +133,9 @@ def test_a_moving_region_is_its_constant_form(cell) -> None:
     c_shapes = list(constant) if kind == "riemann" else [constant]
     assert len(m_shapes) == len(c_shapes)
     assert all(isinstance(m, MovingRegion) for m in m_shapes)
+    for m, c in zip(m_shapes, c_shapes, strict=True):  # the traversal: the signed area (a reversed edge flips it)
+        assert _signed_area(_scene_vertices(m)) == pytest.approx(_signed_area(_scene_vertices(c)),
+                                                                 abs=_SLIVER if relative else 1e-9)
     if not relative:
         for m, c in zip(m_shapes, c_shapes, strict=True):
             mc, cc = _corners(_scene_vertices(m)), _corners(_scene_vertices(c))
@@ -138,4 +149,4 @@ def test_a_moving_region_is_its_constant_form(cell) -> None:
 
 
 def test_the_matrix_is_what_it_says() -> None:
-    assert len(CELLS) == 63 and len(REFUSED) == 12 and set(REFUSED) <= set(CELLS)
+    assert len(CELLS) == 84 and len(REFUSED) == 12 and set(REFUSED) <= set(CELLS)
