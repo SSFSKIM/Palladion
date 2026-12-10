@@ -537,3 +537,41 @@ def test_a_first_targets_paint_the_compile_cannot_prove_is_refused_and_a_plain_a
                                                   r"the Transform"):
         _painted_chain(lambda b: b.animate.set_fill(opacity=tracker.live.get_value())).to_wire()
     _painted_chain(lambda b: b.animate.set_fill(opacity=1.0)).to_wire()
+
+
+@pytest.mark.parametrize("where", ["between", "after"])
+def test_a_third_item_writing_a_result_beside_its_fade_in_one_sequential_is_refused(where) -> None:
+    """With a plain FadeOut of the source in the Sequential, the results' read-only owner
+    for the compile is that Sequential (so the fade writes them); a third item in it that
+    writes a result's node by the node itself is still refused, by name."""
+    from palladion import RIGHT, Circle, FadeOut, Square
+    from palladion.mobject import Mobject
+    from palladion.morph import Transform
+
+    a = Square()
+    t = Transform(a, Circle())
+    scene = _scene(t, adds=[a])
+    scene.to_wire()
+    third = Mobject(t._nodes[0]).animate.shift(RIGHT)
+    items = [t, third, FadeOut(a)] if where == "between" else [t, FadeOut(a), third]
+    scene.timeline = Sequential(*items)
+    with pytest.raises(NotImplementedError, match=r"AnimationBuilder at .*, writing translation on a result, .*"
+                                                  + REFUSED):
+        scene.to_wire()
+
+
+def test_a_padded_target_member_whose_geometry_an_animation_changed_is_refused_and_as_many_members_build(
+        built) -> None:
+    """The faded copy of a repeated target member is the member's authored outline under
+    its evaluated placement; a warp or a reveal of the member before the play changes its
+    geometry, which the copy would not carry, so that padding is refused."""
+    from palladion import ApplyPointwiseFunction, Circle, Create, Square, Triangle, VGroup
+    from palladion.morph import Transform
+
+    for before in (lambda b: ApplyPointwiseFunction(lambda p: 1.5 * p, b), lambda b: Create(b)):
+        a, b = VGroup(Square(), Circle(), Triangle()), Square()
+        with pytest.raises(NotImplementedError, match=r"faded copy .*changes its geometry .*give the target as many "
+                                                      r"members as the source"):
+            _scene(before(b), Transform(a, b), adds=[a]).to_wire()
+        a, b = VGroup(Square(), Circle(), Triangle()), VGroup(Square(), Square(0.5), Square(0.3))
+        built(before(b), Transform(a, b), adds=[a])

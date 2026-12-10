@@ -83,8 +83,9 @@ class Transform(Morphing):
     `ReplacementTransform` (`standing.py`); also a target that changes while the play runs,
     and a source drawn inside an owner with a node of its own or following something.
     `remover=True` is refused, naming what to write;
-    `replace_mobject_with_target_in_scene=True` makes the `ReplacementTransform` it is. The script's own reads of the source (`a.get_center()`) are the
-    source as authored (AD15)."""
+    `replace_mobject_with_target_in_scene=True` makes the `ReplacementTransform` it is.
+    The script's own reads of the source (`a.get_center()`) are the source as authored
+    (AD15)."""
 
     def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
         if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
@@ -180,6 +181,7 @@ class Transform(Morphing):
 
     def _check(self, compiler) -> None:
         standing.hold_still(self, compiler)  # first: a writer of the target beside the play, whatever it writes
+        self._refuse_reshaped_padding()
         read = self.__dict__.get("_sampled_paint")
         if read is not None and read != self._paint_read():
             raise NotImplementedError(
@@ -190,6 +192,23 @@ class Transform(Morphing):
         super()._check(compiler)
         standing.reads(self, compiler)
         self._keep_target(compiler)
+
+    def _refuse_reshaped_padding(self) -> None:
+        """A faded copy carries its member's authored outline under the member's evaluated
+        placement and paint (`_FadedCopy`): a clip that changes the member's geometry (a
+        warp, a reveal's trim, a dash's offset) would not reach it, so it is refused."""
+        for pr in self._ready():
+            copy = pr.target.handle
+            if not isinstance(copy, _FadedCopy):
+                continue
+            node = copy.handle.node
+            reshaped = [c for c in node.clips() if c.kind == "warp" or c.prop in _GEOMETRY]
+            if reshaped:
+                raise NotImplementedError(
+                    f"{type(self).__name__}{standing._at(self)}: its target has fewer members than its source, so "
+                    f"{copy.handle!r} is repeated as a faded copy of its outline, and an animation changes its "
+                    "geometry (a warp, a reveal, a dash), which the copy would not carry: give the target as many "
+                    "members as the source")
 
     def _keep_target(self, compiler) -> None:
         """The bake reads the target at the morph's end, and this morph never shows it:
@@ -275,6 +294,15 @@ def _faded_node(handle, owner):
     for attr in ("fill_rule", "join", "cap", "miter_limit"):
         setattr(copy, attr, getattr(n, attr))
     return copy
+
+
+def _geometry_props() -> tuple:
+    from palladion.core.nodes import _Path2D
+
+    return tuple(getattr(_Path2D, name) for name in ("trim_start", "trim_end", "dash_offset"))
+
+
+_GEOMETRY = _geometry_props()
 
 
 def _top(node):

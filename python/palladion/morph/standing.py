@@ -450,5 +450,5 @@ def _at(item) -> str:
     return f" at {site[0]}:{site[1]}" if site is not None and site[1] > 0 else ""
 
 
-__all__ = ["Result", "hold_still", "writers_of_results", "listed", "prepared", "reads", "refuse_followers", "refuse_inner", "results",
-           "results_tree", "routes", "stands_for"]
+__all__ = ["Result", "hold_still", "listed", "prepared", "reads", "refuse_followers", "refuse_inner", "results",
+           "results_tree", "routes", "stands_for", "writers_of_results"]
