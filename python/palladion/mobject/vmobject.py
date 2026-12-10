@@ -511,7 +511,7 @@ class VMobject(VectorFamily, Mobject):
         pairs = {(i - 1, i) for i in range(4, n, 4)}
         pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
         pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)}
-        pairs.add((0, len(P) - 1))
+        pairs |= {(0, n - 1), (0, len(P) - 1)}  # the last curve's end (an append reads it) and the last point
 
         def undecided(a: int, b: int, dims: int) -> set:
             out = set()
@@ -780,13 +780,23 @@ class VMobject(VectorFamily, Mobject):
             P = self._points
             return self.consider_points_equals(P[0], P[-1])
         P = self._pts
-        ends = np.array([P[0], P[-1]], dtype=object)
-        if any(isinstance(fold(c), Expr) for c in ends.reshape(-1)):
-            return self.consider_points_equals(P[0], P[-1])
-        placed = self._placed(np.array([[float(fold(c)) for c in p] for p in ends]))
-        if np.asarray(placed).dtype == object:  # a transform that is itself an expression
-            return self.consider_points_equals(P[0], P[-1])
-        return self.consider_points_equals(placed[0], placed[1])
+        return self._read_as_one(P, self._placeable(), 0, len(P) - 1)
+
+    def _placeable(self) -> bool:
+        """Whether the node's transform is constant (its rotation, angle and scale numbers),
+        so numeric points can be read where it places them."""
+        node = self.node
+        return not any(is_expr(v) for v in (*node.base("rotation"), node.base("angle"), *node.base("scale")))
+
+    def _read_as_one(self, P: np.ndarray, placeable: bool, i: int, j: int) -> bool:
+        """Whether an expression path's own points `i` and `j` are one as they read: where
+        both are numbers and the transform constant, placed by it (as Manim and the engine's
+        stroke read them); else on the own points, the values its aliases name."""
+        a, b = P[i], P[j]
+        if placeable and not any(isinstance(fold(c), Expr) for c in (*a, *b)):
+            placed = self._placed(np.array([[float(fold(c)) for c in a], [float(fold(c)) for c in b]]))
+            return self.consider_points_equals(placed[0], placed[1])
+        return self.consider_points_equals(a, b)
 
     def close_path(self) -> None:
         """Manim's, with the subpath's start taken in the path's own frame (not through the
@@ -947,9 +957,20 @@ class VMobject(VectorFamily, Mobject):
         bounds = [0, *split, len(P)]
         return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
 
+    def _read_spans(self) -> list:
+        """Manim's subpaths as the path reads them (`get_subpaths`, and the start `close_path`
+        draws back to): split, as `is_closed` decides, where numeric points apart where the
+        node places them do not join."""
+        if not self._expression_path:
+            return self._subpath_spans()
+        P, placeable = self._pts, self._placeable()
+        split = [n for n in range(4, len(P), 4) if not self._read_as_one(P, placeable, n - 1, n)]
+        bounds = [0, *split, len(P)]
+        return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
+
     def _subpaths_local(self) -> list:
         P = self._points
-        return [P[i1:i2] for i1, i2 in self._subpath_spans()]
+        return [P[i1:i2] for i1, i2 in self._read_spans()]
 
     def get_subpaths(self) -> list:
         return [self._world(s) for s in self._subpaths_local()]
