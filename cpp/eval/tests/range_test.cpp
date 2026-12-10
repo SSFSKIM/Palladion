@@ -3772,43 +3772,64 @@ TEST(RangeViewGroup, ATinyStrokeUnderTheGroupIsCounted) {
   EXPECT_TRUE(none.feet) << messages(none.d);
 }
 
-// The product below the group is taken apart from its powers of two: a width 2^51 under
-// StrokeScales 2^-537, 2^-538 and 2^1023 is 0.5 in the group's units, though its partial product
-// 2^-1075 rounds to 0 in f64. Playback's product starts with the camera's factor, which may lift it
-// (a zoom of 2^100 draws it at 2^99 frame units), so the stroke is counted under every camera, its
-// reach half of 0.5, and an unfilled square's footprint holds it.
-TEST(RangeViewGroup, AStrokeProductThatUnderflowsPartwayIsCounted) {
-  ASSERT_EQ(0x1p-537 * 0x1p-538, 0.0);
-  for (const double zoom : {1.0, 0x1p100}) {
-    SCOPED_TRACE(zoom);
-    Package s;
-    s.t().root = s.frames(10);
-    const std::uint32_t g = s.group();
-    s.pkg->composition->nodes[g]->key = "view";
-    s.pkg->composition->view_group = g;
-    s.base(g, P::Scale, constant({zoom, zoom, 1}));
-    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
-    std::uint32_t parent = g;
-    for (const double k : {0x1p-537, 0x1p-538, 0x1p1023}) {
-      parent = s.group(parent);
-      s.base(parent, P::StrokeScale, constant({k}));
-    }
-    const std::uint32_t shape = s.path(parent, unit_square());
-    s.base(shape, P::Scale, constant({0.5, 0.5, 1}));
-    s.base(shape, P::StrokeWidth, constant({0x1p51}));
-    auto b = build_unbaked(s, {}, true);
-    ASSERT_TRUE(b);
-    auto r = ranges(*b);
-    ASSERT_TRUE(r);
-    ir::Diagnostics d;
-    const auto feet = r->footprint(shape, 0, s.frame, d);
-    ASSERT_TRUE(feet) << messages(d);
-    ASSERT_EQ(feet->size(), 4u);  // unfilled: a hull per segment, each widened by the reach
-    double least = 0;
-    for (const FootprintBox& f : *feet) least = std::min(least, f.min[0]);
-    EXPECT_LE(least, -0.5 - 0.25);
-    EXPECT_GT(least, -0.5 - 0.25 * (1 + 0x1p-21));  // the reach's (1 + 2^-22) and its roundings
-  }
+// The stroke product's differential against an earlier engine (C3's cut: the product as playback
+// takes it): every footprint of a grid of stroked scenes without a camera read, hashed bytewise
+// (FNV-1a over node, min, max, may_jump, or the refusal's code). Run with
+// --gtest_also_run_disabled_tests at two commits; the same printed hash is the evidence.
+TEST(RangeViewGroup, DISABLED_StrokeFootprintBytes) {
+  std::uint64_t h = 0xcbf29ce484222325ull;
+  const auto put = [&](const void* p, std::size_t n) {
+    for (std::size_t k = 0; k < n; ++k) h = (h ^ static_cast<const unsigned char*>(p)[k]) * 0x100000001b3ull;
+  };
+  std::uint64_t feet = 0, refused = 0;
+  struct Cam {
+    bool view;
+    double zoom;
+  };
+  for (const Cam cam : {Cam{false, 1}, Cam{true, 1}, Cam{true, 2}, Cam{true, 1e-3}, Cam{true, -3}, Cam{true, 7.25}})
+    for (const std::vector<double>& chain :
+         {std::vector<double>{}, {2}, {0.5, 3}, {1e-3, 7}, {-2, 0.25, 1.5}})
+      for (const double width : {0.04, 1e-3, 2.5, 0.0})
+        for (const bool filled : {false, true}) {
+          Package s;
+          s.t().root = s.frames(10);
+          const std::uint32_t g = s.group();
+          if (cam.view) {
+            s.pkg->composition->view_group = g;
+            s.base(g, P::Scale, constant({cam.zoom, cam.zoom, 1}));
+            s.base(g, P::StrokeScale, constant({std::abs(cam.zoom)}));
+          }
+          std::uint32_t parent = g;
+          for (const double k : chain) {
+            parent = s.group(parent);
+            s.base(parent, P::StrokeScale, constant({k}));
+          }
+          const std::uint32_t shape = s.path(parent, unit_square());
+          s.base(shape, P::Scale, constant({0.5, 0.75, 1}));
+          s.base(shape, P::Translation, constant({0.3, -0.2, 0}));
+          s.base(shape, P::StrokeWidth, constant({width}));
+          if (filled) s.base(shape, P::FillOpacity, constant({1}));
+          auto b = build_unbaked(s, {}, true);
+          ASSERT_TRUE(b);
+          auto r = ranges(*b);
+          ASSERT_TRUE(r);
+          ir::Diagnostics d;
+          const auto f = r->footprint(shape, 0, s.frame, d);
+          if (!f) {
+            ++refused;
+            for (const ir::Diagnostic& x : d.items()) put(x.code->code.data(), x.code->code.size());
+            continue;
+          }
+          for (const FootprintBox& x : *f) {
+            ++feet;
+            put(&x.node, sizeof x.node);
+            put(x.min.data(), sizeof x.min);
+            put(x.max.data(), sizeof x.max);
+            put(&x.may_jump, sizeof x.may_jump);
+          }
+        }
+  std::printf("FIGURE stroke footprint bytes: %016llx over %llu boxes, %llu refused\n", (unsigned long long)h,
+              (unsigned long long)feet, (unsigned long long)refused);
 }
 
 // The differential test (contain) over view_group_scene.h's content under cameras: every answer for

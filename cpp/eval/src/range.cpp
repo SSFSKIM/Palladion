@@ -134,36 +134,6 @@ Interval neg(const Interval& a) { return rule(ExprOp::Neg, a); }
 double below(double v) { return std::isfinite(v) ? std::nextafter(v, -kInf) : v; }
 double above(double v) { return std::isfinite(v) ? std::nextafter(v, kInf) : v; }
 
-// v times 2^k, both ends: exact where an end stays in the normal range; outward where it leaves it
-// (an end that ldexp takes below the normal range may have lost bits, or one past the largest
-// finite double went to an infinity on the inward side).
-Interval scaled(Interval v, int k) {
-  if (v.empty() || k == 0) return v;
-  const auto end = [&](double x, bool low) {
-    if (x == 0 || !std::isfinite(x)) return x;
-    const double r = std::ldexp(x, k);
-    if (std::isnormal(r)) return r;
-    if (std::isinf(r)) return (low ? x > 0 : x < 0) ? std::copysign(std::numeric_limits<double>::max(), x) : r;
-    return low ? below(r) : above(r);  // 0 or below the normal range
-  };
-  v.lo = end(v.lo, true);
-  v.hi = end(v.hi, false);
-  return v;
-}
-
-// v as a value whose larger end's magnitude is in [0.5, 1), its power of two added to `exponent`:
-// v == apart(v) * 2^(exponent's increase), outward where scaled() is. Unchanged where there is no
-// such power (empty, NaN, not finite, or 0 at both ends).
-Interval apart(const Interval& v, int& exponent) {
-  if (v.empty() || v.may_be_nan || !std::isfinite(v.lo) || !std::isfinite(v.hi)) return v;
-  const double m = std::max(std::abs(v.lo), std::abs(v.hi));
-  if (m == 0) return v;
-  int k = 0;
-  std::frexp(m, &k);
-  exponent += k;
-  return scaled(v, -k);
-}
-
 /// std::cos or std::sin of the angle as local_transform takes them: the table's rule
 /// over an interval; at a point, the value playback computes, from the one function
 /// local_transform calls (turn_of, properties.h: separate calls here could round
@@ -2429,26 +2399,6 @@ std::optional<Interval> RangeEvaluator::Impl::drawn_stroke_width(std::uint32_t n
   // (rounding to nearest is monotone, so the narrowed ends bound the narrowed values).
   const auto own = property(node, S::PropertyId::StrokeWidth, a, b, d);
   if (!own) return std::nullopt;
-  if (stop != kWorldFrame) {
-    // Below the view group: StrokeWidth times the StrokeScales below the group, each factor and
-    // the running product carried as a value in [0.5, 1) and a power of two apart (a scaling by a
-    // power of two is exact in the normal range, and outward where an end leaves it), the power
-    // applied once at the end. Playback takes its product from the root, the camera's factor
-    // first, so where this one's partial products would under- or overflow, playback's need not
-    // (a zoom that lifts what this would round to 0): a width that draws never rounds to 0 here,
-    // nor a finite one to infinity. A factor that is 0 is a 0.
-    std::vector<std::uint32_t> path;
-    for (std::int64_t i = node; i >= 0 && std::uint32_t(i) != stop; i = nodes[std::size_t(i)].parent)
-      path.push_back(std::uint32_t(i));
-    int exponent = 0;
-    Interval w = apart((*own)[0], exponent);
-    for (auto i = path.rbegin(); i != path.rend(); ++i) {
-      const auto f = property(*i, S::PropertyId::StrokeScale, a, b, d);
-      if (!f) return std::nullopt;
-      w = apart(mul(w, apart((*f)[0], exponent)), exponent);
-    }
-    return scaled(w, exponent);
-  }
   const auto scale = inherited(node, S::PropertyId::StrokeScale, a, b, stop, scales, d);
   if (!scale) return std::nullopt;
   Interval w = mul((*own)[0], *scale);

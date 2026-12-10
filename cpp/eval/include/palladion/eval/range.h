@@ -191,8 +191,13 @@ class RangeEvaluator {
   /// it nor an ancestor a Glyph, whose transform takes in its typeset item's); where that
   /// structure is not there and a stroke may draw, LAYOUT_UNSUPPORTED names the group, what
   /// failed and the remedy. A stroke counts as drawn wherever that width may be other than 0
-  /// (the group's factor may carry it past f32's rounding to 0, or past a partial product's
-  /// rounding to 0, which this product, taken apart from its powers of two, never meets).
+  /// (the group's factor may carry it past f32's rounding to 0).
+  ///
+  /// A named limit of the width below the view group: StrokeWidth times the StrokeScales below
+  /// the group is taken in playback's order without the camera's factor, so a partial product
+  /// that underflows to 0 or overflows there (factors near 2^-537 apart, say), where playback's,
+  /// which starts with the camera's factor, stays finite and other than 0, is taken as no stroke
+  /// (a footprint without its reach) or refused as not finite.
   ///
   /// Named limits, which the caller's clearance margin stands in front of:
   /// - sized from the path's style (Path2D join, cap, miter_limit): a Miter join's tip
