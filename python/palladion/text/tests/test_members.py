@@ -153,3 +153,24 @@ def test_letters_an_animation_uses_are_declared_at_the_hand_over(composed) -> No
     assert not t.glyphs_declared and composed.asked == []
     s.to_wire()
     assert t.glyphs_declared and composed.asked == ["office"] and len(glyph_nodes(t)) == 4
+
+
+def test_a_gradient_through_a_group_reaches_the_letters(composed) -> None:
+    sq = Square()
+    t = Text("abc")
+    VGroup(sq, t).set_color_by_gradient("#FC6255", "#58C4DD")  # Manim grades the square and each letter
+    colours = [Color(m.node.fill_color).hex for m in (sq, *t)]
+    assert colours[0] == "#FC6255" and colours[-1] == "#58C4DD" and len(set(colours)) == 4
+
+
+@pytest.mark.parametrize("member", [lambda t: t[0], lambda t: t.chars, lambda t: VGroup(t[0])],
+                         ids=["a letter", "chars", "a group holding a letter"])
+def test_a_copy_of_a_member_sits_where_the_member_is(composed, member) -> None:
+    from palladion.mobject import InWorld
+    from palladion.theme import RIGHT
+
+    t = Text("abc")
+    InWorld(t).shift(2 * RIGHT)  # an owner above the text moves it too
+    t.shift(RIGHT)
+    m = member(t)
+    assert m.copy().get_center() == pytest.approx(m.get_center())

@@ -395,14 +395,17 @@ def test_a_part_or_selection_holds_only_its_equations_glyphs(fake) -> None:
     assert together.get_right()[0] == pytest.approx(6)
 
 
-def test_match_style_of_an_equation_with_one_paint_declares_nothing() -> None:
+def test_match_style_of_an_equation_with_one_paint_declares_nothing(fake) -> None:
+    """Matched at the declared match's levels (parts, then glyphs): whether a source part
+    holds glyphs is asked of the structure, and neither equation declares."""
+    source, target = MathTex("a", "b", color=RED), MathTex("x", "y")
+    target.match_style(source)
+    assert not source.glyphs_declared and not target.glyphs_declared
+    assert target.node.fill_color == pytest.approx(Color(RED))
     previous = set_measure_provider(None)
     try:
-        source, target = MathTex("a", "b", color=RED), MathTex("x", "y")
-        target.match_style(source)  # no provider: nothing asks for structure
-        assert not target.glyphs_declared and target.node.fill_color == pytest.approx(Color(RED))
         part_source = MathTex("c", "d", color=BLUE)
-        target.match_style(part_source[0], family=False)  # reads the part's own style only
+        target.match_style(part_source[0], family=False)  # reads the part's own style only: no provider asked
         assert not part_source.glyphs_declared and not target.glyphs_declared
     finally:
         set_measure_provider(previous)
@@ -850,3 +853,23 @@ def test_edits_that_read_no_extent_still_work_after_a_turn(fake) -> None:
         s.to_wire()
     # a default pivot is the centre, an extent read: refused, naming the rewrite
     assert "about_point" in _refusal(lambda: eq[0].rotate(0.3))
+
+
+def test_a_gradient_through_a_group_reaches_an_equations_glyphs(fake) -> None:
+    from palladion.geometry import Square
+
+    sq = Square()
+    eq = MathTex("abc")
+    VGroup(sq, eq).set_color_by_gradient("#FC6255", "#58C4DD")
+    colours = [Color(m.node.fill_color).hex for m in (sq, *eq.declare_glyphs())]
+    assert colours[0] == "#FC6255" and colours[-1] == "#58C4DD" and len(set(colours)) == 4
+
+
+@pytest.mark.parametrize("member", [lambda eq: eq[0][0], lambda eq: eq[0], lambda eq: VGroup(eq[0][0])],
+                         ids=["a glyph", "a part", "a group holding a glyph"])
+def test_a_copy_of_a_part_or_glyph_sits_where_it_is(fake, member) -> None:
+    eq = MathTex("abc")
+    InWorld(eq).shift(2 * RIGHT)
+    eq.shift(RIGHT)
+    m = member(eq)
+    assert m.copy().get_center() == pytest.approx(m.get_center())

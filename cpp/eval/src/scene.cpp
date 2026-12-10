@@ -101,7 +101,8 @@ Mat4 local_transform(const EvaluatedNode& n) {
       {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)},
       {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)},
   };
-  const double c = std::cos(angle), sn = std::sin(angle);
+  const Turn turn = turn_of(angle);  // one compiled function with the range evaluator (properties.h)
+  const double c = turn.cos, sn = turn.sin;
   const double rz[3][3] = {{c, -sn, 0}, {sn, c, 0}, {0, 0, 1}};
   Mat4 m = kIdentity;
   for (int row = 0; row < 3; ++row)
@@ -150,6 +151,23 @@ Bounds path_bounds(const EvaluatedPath& p) {
   Bounds b;
   for (std::size_t i = 0; i + 1 < p.points.size(); i += 2) extend(b, p.points[i], p.points[i + 1], 0);
   return b;
+}
+
+/// Whether a plotted curve's polyline is drawn cut to the box about the view (curve_clip.h;
+/// by the snapshot alone, frame_snapshot.cpp drawn_path), fixed at preparation: Screen
+/// content that can never show a fill. The snapshot draws a fill only where FillOpacity
+/// is above 0 (frame_snapshot.cpp, `draws`, fill_shows), closing the outline to fill it,
+/// so an outline cut into runs would change the fill.
+/// Clipped is only a FillOpacity whose base is a constant not above 0 and that has no
+/// track: every clip kind (a tween, a step, a spring, a progress, expression or
+/// released clip) lives in the property's track, so "no track" is no writer of any
+/// kind. Nor a curve with a trim or a dash (prepared before this is narrowed): they
+/// are measured along the whole curve, and on a clipped remainder they would slide as
+/// the view moves.
+bool clips_curve(const NodePrep& p) {
+  const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
+  return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
+         !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.any;
 }
 
 // ------------------------------------------------------------------ curves
@@ -345,6 +363,7 @@ class Preparer {
   std::set<std::uint32_t> path_ops_tracked_;  // nodes with a TrimStart or TrimEnd track holding a clip
   std::set<std::uint32_t> warped_;            // nodes with a Geometry track (WarpClips)
   std::set<std::int32_t> glyph_parents_;      // nodes with a Glyph child
+  std::set<std::uint32_t> choice_tracked_;    // nodes whose Choice a track with clips writes
   std::optional<TypesetIndex> typeset_;       // the typeset results by node
 };
 
@@ -391,7 +410,7 @@ bool Preparer::run(std::span<const double> inputs) {
   const PackageResources resources{[&](std::uint32_t r) { return e_.container->resource(r); },
                                    std::uint32_t(e_.container->resources.size())};
   std::vector<NodeFacts> through;  // facts through reads, as validation computed them
-  if (!validate_expressions(pkg, d_, through) || !check_tracks(pkg, d_) ||
+  if (!validate_expressions(pkg, d_, through, &resources) || !check_tracks(pkg, d_) ||
       !check_sampled_expressions(pkg, resources.count, resources.bytes, d_))
     return false;
   e_.graph = package_graph(pkg, resources);  // from_schema's nodes, indexed as `through` is
@@ -450,6 +469,8 @@ bool Preparer::run(std::span<const double> inputs) {
                                                // a track with no clip states nothing (validate.cpp)
       else if (tr->property() == S::PropertyId::Geometry && tr->clips() && tr->clips()->size())
         warped_.insert(tr->node());
+      else if (tr->property() == S::PropertyId::Choice && tr->clips() && tr->clips()->size())
+        choice_tracked_.insert(tr->node());
     }
   }
   typeset_.emplace(pkg);
@@ -520,6 +541,7 @@ bool Preparer::run(std::span<const double> inputs) {
     }
   }
   if (!tracks()) return false;
+  for (NodePrep& p : e_.nodes) p.clipped_curve = p.clipped_curve && clips_curve(p);
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -706,24 +728,38 @@ bool Preparer::geometry(std::uint32_t i) {
       return true;
     }
     case S::NodeKind::Glyph: {
-      // Its item's outline, in the outline's own units (C3 AD9; glyph_nodes.h).
+      // Its item's outline, in the outline's own units (C3 AD9; glyph_nodes.h): choice 0's in
+      // `geometry`, and, for a glyph that chooses, every choice's in `choice_items`.
       p.glyph = true;
       if (!prepare_glyph(*e_.container, *typeset_, i, p.glyph_prep, name, d_)) return false;
-      const S::ResourceRef ref(p.glyph_prep.outline);
-      ir::Hash hash;
-      const auto* data = resource<S::PathData>(&ref, "outline", i, &hash);
-      if (!data) return false;
-      p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
-      p.local_bounds = path_data_bounds(*data);
-      p.path_data = data;
+      bool chooses = p.glyph_choices() > 1 || choice_tracked_.count(i) != 0;
       // Its trim, by proportion of curves, as a Path2D resource's (C3 AD8); a glyph has no dash.
       const bool tracked = path_ops_tracked_.count(i) != 0;
       bool declared = tracked;
       if (const auto* props = n.properties())
-        for (const S::Property* prop : *props)
+        for (const S::Property* prop : *props) {
           declared = declared || prop->id() == S::PropertyId::TrimStart || prop->id() == S::PropertyId::TrimEnd;
+          chooses = chooses || prop->id() == S::PropertyId::Choice;
+        }
       if (declared && !prepare_path_ops(PathOpsSpec{}, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
-      if (p.ops.any) ops_on_resource(i);
+      for (std::uint32_t k = 0; k < (chooses ? p.glyph_choices() : 1); ++k) {
+        const S::ResourceRef ref(p.glyph_item(k).outline);
+        ir::Hash hash;
+        const auto* data = resource<S::PathData>(&ref, "outline", i, &hash);
+        if (!data) return false;
+        if (k == 0) {
+          p.geometry = {NodeGeometry::Kind::PathResource, hash, nullptr};
+          p.local_bounds = path_data_bounds(*data);
+          p.path_data = data;
+          if (p.ops.any) ops_on_resource(i);
+        }
+        if (chooses) {
+          NodePrep::GlyphItem item{hash, k == 0 ? p.local_bounds : path_data_bounds(*data), data, nullptr};
+          if (p.ops.any) item.ops_source = k == 0 ? p.ops_source : std::make_shared<EvaluatedPath>(evaluated_path(*data));
+          p.choice_items.push_back(std::move(item));
+        }
+      }
+      p.chooses = chooses;
       return true;
     }
     case S::NodeKind::Text:
@@ -814,6 +850,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         p.last = std::make_shared<NodePrep::LastSampling>();
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::SampledCurve: {
@@ -836,6 +873,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       p.local_bounds = path_bounds(*out);
       p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::Morph:
@@ -1327,8 +1365,9 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
             [&](std::uint32_t m) -> std::optional<LocalPath> {
               const NodeGeometry& g = scene.nodes[m].geometry;
               if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
-              if (g.kind == NodeGeometry::Kind::PathResource && nodes[m].path_data) {
-                const S::PathData& d = *nodes[m].path_data;
+              if (const S::PathData* data = nodes[m].path_data_at(scene.nodes[m]);
+                  g.kind == NodeGeometry::Kind::PathResource && data) {
+                const S::PathData& d = *data;
                 return LocalPath{d.verbs() ? std::span<const std::uint8_t>(d.verbs()->data(), d.verbs()->size())
                                            : std::span<const std::uint8_t>{},
                                  d.points() ? std::span<const double>(d.points()->data(), d.points()->size())
@@ -1399,7 +1438,8 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
       if (p.glyph) {
         // T(origin) * local * L(linear): the item's placement plays the part a layout
         // origin does, and its linear part applies to the outline first (glyph_nodes.h).
-        const GlyphPrep& g = p.glyph_prep;
+        // The chosen item's; at the empty choice, choice 0's (C3 AD9).
+        const GlyphPrep& g = p.glyph_item(p.chosen(n).value_or(0));
         Mat4 linear = kIdentity;
         linear[0] = g.linear[0];
         linear[1] = g.linear[1];
@@ -1461,6 +1501,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);
+    n.local_bounds = n.bounds;
   }
 }
 
@@ -1473,6 +1514,17 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   n.domain = p.domain;
   n.geometry = p.geometry;
   Bounds local_bounds = p.local_bounds;
+  if (p.chooses) {  // C3 AD9: the chosen item's outline; at the empty choice no geometry at all
+    const auto k = p.chosen(n);
+    if (!k) {
+      n.geometry = {};
+      n.bounds = Bounds{};
+      return;
+    }
+    const NodePrep::GlyphItem& item = p.choice_items[*k];
+    n.geometry.resource = item.hash;
+    local_bounds = item.local_bounds;
+  }
   if (p.curve) {
     // The frame tolerance in local units, through the largest stretch (singular
     // value) of the map the content is drawn through, rounded down to a power of
@@ -1552,6 +1604,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     n.geometry.path = unbaked;
     n.bounds.min.fill(std::numeric_limits<double>::quiet_NaN());
     n.bounds.max.fill(std::numeric_limits<double>::quiet_NaN());
+    n.local_bounds = n.bounds;
     return;
   }
   if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
@@ -1577,7 +1630,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       // A resource (a Path2D's, a Glyph's outline): itself, by its hash, where the operations
       // are the identity; else its points cut, inline.
       if (!draws_as_source(p.ops, n)) {
-        n.geometry = {NodeGeometry::Kind::Path, {}, apply_path_ops(p.ops, p.ops_source, n)};
+        n.geometry = {NodeGeometry::Kind::Path, {}, apply_path_ops(p.ops, p.ops_source_at(n), n)};
         local_bounds = path_bounds(*n.geometry.path);
       }
     } else if (n.geometry.path) {
@@ -1585,6 +1638,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
+  n.local_bounds = local_bounds;  // the clip's fast return reads them (drawn_path)
   n.bounds = world_bounds(local_bounds, n.world);
 }
 

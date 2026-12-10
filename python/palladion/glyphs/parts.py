@@ -69,6 +69,8 @@ def copy_ran(handle) -> bool:
 
 # What a glyph takes from its typeset when declared: the paint and the z-index.
 _PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity, P.StrokeWidth, P.ZIndex)
+# The same properties by name, as a node's stated properties give them.
+_PAINT_NAMES = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "z_index")
 
 
 class TypesetGlyph(VectorFamily, Mobject):
@@ -84,12 +86,13 @@ class TypesetGlyph(VectorFamily, Mobject):
         self.index = index
         self.item = item
         node = equation.node
-        for pid in _PAINT:
-            if pid in node._props:
-                self.node._props[pid] = node._props[pid]
+        stated = node.stated_properties()
+        own = self.node.stated_properties()
+        own.update({name: stated[name] for name in _PAINT_NAMES if name in stated})
+        self.node.replace_stated_properties(own)
         self._z_index = equation._z_index
         self.sheen_direction = np.array(equation.sheen_direction)
-        self._background = dict(equation._background)
+        self._background = equation._glyph_background()
         # The source it was typeset from (a number's set_value replaces it): one string,
         # shared by every glyph of the declaration, cut only when the glyph is named.
         self._typeset_from = node.source
@@ -111,6 +114,10 @@ class TypesetGlyph(VectorFamily, Mobject):
     def _copied(self) -> None:
         super()._copied()
         self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
+
+    def _copy_companions(self) -> list:
+        """Its typeset, which a copy of it copies with it: placed where it is drawn."""
+        return [self._equation]
 
     def _em(self) -> float:
         return self._equation.node.style.font_size
@@ -145,6 +152,10 @@ class TypesetGlyph(VectorFamily, Mobject):
 
     def _has_own_points(self) -> bool:
         return self.item.ink is not None
+
+    def _drawn_keys(self, memo: dict | None = None) -> list:
+        """`glyphs.typeset.drawn_keys` of it: its typeset's key for its item, when it has ink."""
+        return [self._equation._glyph_key(self.index)] if self.item.ink is not None else []
 
     def get_num_points(self) -> int:
         return 4 if self.item.ink is not None else 0
@@ -246,6 +257,10 @@ class GlyphSelection(VGroup):
         super()._copied()
         self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
 
+    def _copy_companions(self) -> list:
+        """Its typeset, which a copy of it copies with it: placed where it is drawn."""
+        return [self._equation]
+
     def _taken_with(self) -> list:
         """Resolved, its members. Unresolved, its query is evaluated here only when the
         timeline took it on its own and its equation's glyphs exist (no provider is
@@ -264,6 +279,32 @@ class GlyphSelection(VGroup):
         """A view of a selection copies its members: they are resolved first, on the
         real selection, so the view never resolves against the real equation."""
         self._submobjects
+
+    def _drawn_count(self) -> int:
+        """How many members with points a walk of it has once resolved (its glyphs with
+        ink), declaring nothing."""
+        return len(self._drawn_keys())
+
+    def _drawn_keys(self, memo: dict | None = None) -> list:
+        """`glyphs.typeset.drawn_keys` of it: an unresolved selection of an undeclared
+        typeset gives the items with ink its query takes in the provider's structure
+        (asked once in one count's `memo`)."""
+        from .typeset import drawn_keys
+
+        memo = {} if memo is None else memo
+        eq = self._equation
+        eq._check_source()
+        lazy = self.__dict__.get("_lazy") or self.__dict__.get("_revision", eq._revision) != eq._revision
+        if not lazy or eq._glyphs is not None:
+            return drawn_keys(self._submobjects, memo)
+        find = self._find
+        if self.__dict__.get("_revision", eq._revision) != eq._revision:
+            if self._requery is None:
+                self._submobjects  # refused, naming the change of value
+            find = self._requery(eq)
+        items = eq._found(find, memo)
+        structure = eq._counted_structure(memo)
+        return [eq._glyph_key(i) for i in items if structure.items[i].ink is not None]
 
     @property
     def submobjects(self) -> list:

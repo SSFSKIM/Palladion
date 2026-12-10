@@ -10,7 +10,10 @@
 // cannot use XPC or libdispatch on macOS, and Metal's shader compiler is an XPC service);
 // --ready-fd names a descriptor that gets "ready <pid>\n" once the socket listens;
 // --lock-fd names the starter's locked descriptor of the start lock, held until then;
-// --idle-exit (default 3600, 0 for never) ends a daemon nobody has used for that long;
+// --idle-exit (0 for never) ends a daemon nobody has used for that long; without it the
+// limit is $PALLADION_DAEMON_IDLE_EXIT (whole seconds, 0 for never; a machine sets it in its
+// environment file, which tools/env reads), and without either 3600. A variable that is not
+// a whole number of seconds is refused at start. The ready line names the limit and its source;
 // --test-jobs adds the test-only jobs, and --test-delay-listen waits that many seconds
 // before binding (a slow start, for the start lock's tests), saying so on stderr with its
 // pid first. --print-build-id prints the
@@ -148,6 +151,34 @@ bool parse_int(const char* s, long& out) {
   return end && *end == '\0' && end != s && out >= 0;
 }
 
+constexpr const char* kIdleExitVar = "PALLADION_DAEMON_IDLE_EXIT";
+
+// The idle limit from the environment when --idle-exit is not given: false, saying why, for a
+// value that is not a whole number of seconds (digits only, at most a year's worth); an unset
+// or empty variable leaves the default.
+bool idle_exit_from_env(palladion::daemon::ServerOptions& options) {
+  const char* v = std::getenv(kIdleExitVar);
+  if (v == nullptr || *v == '\0') return true;
+  const std::string_view text = v;
+  constexpr long kMax = 366L * 24 * 3600;
+  long n = 0;
+  bool ok = text.size() <= 9;
+  for (char c : text) ok = ok && c >= '0' && c <= '9';
+  if (ok) n = std::strtol(v, nullptr, 10);
+  if (!ok || n > kMax) {
+    // The value bounded: a client shows the log's tail, which must still name the variable.
+    const bool cut = text.size() > 40;
+    std::fprintf(stderr,
+                 "palladiond: %s=%.40s%s is not a whole number of seconds from 0 (never) to %ld; correct or unset "
+                 "%s (a machine sets it in ~/.config/palladion/machine.env); the daemon was not started\n",
+                 kIdleExitVar, v, cut ? "..." : "", kMax, kIdleExitVar);
+    return false;
+  }
+  options.idle_exit = std::chrono::seconds(n);
+  options.idle_exit_source = kIdleExitVar;
+  return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -180,6 +211,7 @@ int main(int argc, char** argv) {
       ++i;
     } else if (a == "--idle-exit" && has_value && parse_int(argv[i + 1], n)) {
       options.idle_exit = std::chrono::seconds(n);
+      options.idle_exit_source = "--idle-exit";
       ++i;
     } else {
       return usage(("unknown or incomplete argument " + std::string(a)).c_str());
@@ -187,6 +219,8 @@ int main(int argc, char** argv) {
   }
 
   if (!print_build_id && options.socket.empty()) return usage("--socket is required");
+  // Read before --detach, so the starter's own status refuses a bad value.
+  if (!print_build_id && options.idle_exit_source != "--idle-exit" && !idle_exit_from_env(options)) return 2;
   // The starter waits for this process to exit and reads the ready line the new one writes.
   if (detach && !print_build_id) return start_detached(argc, argv, options.ready_fd, options.lock_fd);
 

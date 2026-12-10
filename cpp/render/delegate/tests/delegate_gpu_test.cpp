@@ -46,7 +46,7 @@ Rendered render(rhi::Device& dev, const std::vector<std::uint8_t>& package, std:
     for (std::int64_t f = 0; f < pkg->frame_count(); ++f) order.push_back(f);
   Rendered run;
   run.stats = dl::render_frames(delegate, *pkg, order, [&](const dl::FrameResult& r) {
-    run.frames[r.frame] = r.pixels->rgba8;
+    run.frames[r.frame] = r.pixels().rgba8;
   }, entity, reuse);
   return run;
 }
@@ -131,7 +131,7 @@ TEST(DelegateGpu, EntityOutputIsNotReusedAcrossEntities) {
       std::map<std::int64_t, std::pair<ir::Hash, std::vector<std::uint32_t>>> out;
       const std::int64_t frames[] = {0, 1, 2, 3};
       const dl::RenderStats s = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& r) {
-        out[r.frame] = {r.frame_key, r.pixels->entity};
+        out[r.frame] = {r.frame_key, r.pixels().entity};
       }, true, reuse);
       return std::make_pair(out, s);
     };

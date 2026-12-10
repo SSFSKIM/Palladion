@@ -15,7 +15,15 @@ node's latest placement at or before the frame. A placement is what `scene.add` 
 screen (in its order), an introduction of a node off screen at that instant (never added,
 or removed before it), a bring to front or back (`Item.places`); a morph's target, and a
 replacement's handle (`replaces`, at the start), take their source's rank, whether or not
-the handle is on screen (Manim's `Scene.replace`). A replacement is a removal of the source
+the handle is on screen (Manim's `Scene.replace`); of a source that names several nodes, its
+first node's. A source drawn inside an owner (a part of an equation, `eq[0]`) leaves alone,
+the owner and its other members staying drawn, and its handle takes the outermost owner's
+slot and band (its `z_index`, and a foreground mobject's band if it is one), painted
+directly above it, as does what takes the handle's slot at the end; what the handle cannot
+carry from the owners is refused (an in-world card's plane, an opacity other than 1), and
+an owner never on screen is kept in the package, off, for what reads the source. Named
+difference: Manim's clean-up `scene.add` draws the target again on top of everything, while
+here a target drawn inside an owner keeps its owner's place in the paint order. A replacement is a removal of the source
 and an introduction of the handle at the item's start, in authored order, so later
 introductions weigh them as any other; a Succession whose member replaces what an earlier
 member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
@@ -106,6 +114,10 @@ class PresenceMixin:
             end_iv = cleanup or iv
             for a in item.animations:
                 self._walk_presence(a, end_iv)
+            extra = _own_presence(item, Succession)  # its own, at its start and its cleanup edge
+            if extra:
+                self._presence_of(item, iv, end_iv)
+                self.presence_methods[id(item)] = extra
             return
         if isinstance(item, AnimationGroup):
             self._group_walk(item, iv, cleanup or iv)
@@ -113,14 +125,24 @@ class PresenceMixin:
         self._presence_of(item, iv, cleanup or iv)
 
     def _group_walk(self, g: AnimationGroup, iv, end_iv) -> None:
-        """A group's members, each with its own cleanup in member order (as Manim's
-        `clean_up_from_scene`), then what the group adds of its own (an override of
-        `introduces`, `introduces_at_end`, `removes` or `places`), layered on top."""
+        """A group's members (nested groups' and Successions' too) and what the group adds
+        of its own (an override of `introduces`, `introduces_at_end`, `removes`, `places`
+        or `places_at_end`, after its members), walked in member order, as Manim's group
+        begins every member and then runs `clean_up_from_scene` on each in member order:
+        the orders the walk gave are then dealt again, every start before every cleanup,
+        each in the walk's order (a Succession's members' cleanups, at the group's end,
+        where the Succession stands among the members)."""
+        first = len(self.presence_items)
         self._group_presence(g, iv, end_iv)
         extra = _own_presence(g)
         if extra:
             self._presence_of(g, iv, end_iv)
             self.presence_methods[id(g)] = extra
+        walked = self.presence_items[first:]
+        numbers = sorted(o for e in walked for o in (e[3], e[4]))
+        n = len(walked)
+        self.presence_items[first:] = [(a, s_iv, e_iv, numbers[k], numbers[n + k])
+                                       for k, (a, s_iv, e_iv, _, _) in enumerate(walked)]
 
     def _group_presence(self, g: AnimationGroup, iv, end_iv) -> None:
         """A lagged group's members begin with it (nested groups' too); a Succession among
@@ -167,6 +189,8 @@ class PresenceMixin:
         after: dict[int, Node] = {}  # a morph's target -> the source whose slot it takes
         frame_only: dict[int, None] = {}
         removed: set[int] = set()
+        band_of: dict[int, tuple] = {}  # a node in an owner's slot -> (it, the owner whose paint band it takes)
+        inner_sources: set[int] = set()  # replacements' sources drawn inside an owner (a morph's bake reads them)
 
         def add(n: Node, ev: _Event) -> None:
             nodes[id(n)] = n
@@ -212,12 +236,42 @@ class PresenceMixin:
         def place(n: Node, how, item: Item, iv, which: str, order: int) -> None:
             placements.append((order, n, how, _Event(0.0, iv, which, item, order)))
 
+        def place_again(n: Node, how: str, item: Item, iv, which: str, order: int) -> None:
+            """A bring to front or back: where the same edge of the same item already
+            places `n` (its introduction, at the top or in a source's slot), one placement,
+            the one asked for, at the later place among that edge's (as a second would
+            rank), and no source's slot."""
+            for k in range(len(placements) - 1, -1, -1):
+                o, m, h, ev = placements[k]
+                if m is n and ev is not None and ev.item is item and ev.which == which and o == order:
+                    del placements[k]
+                    after.pop(id(n), None)
+                    break
+            place(n, how, item, iv, which, order)
+
+        def slot_of(source, item: Item) -> tuple:
+            """`(node, owner)`: the node whose slot a target of `source` takes, its first
+            node's, and the owner whose paint band (`z_index`, foreground or not) it takes
+            with it, or None. For a node drawn inside an owner, both are the outermost
+            owner's, so the target paints directly above that owner (the node's own
+            `z_index` orders it among the owner's members only); a target of a node that
+            took an owner's slot takes the same. Named difference: Manim's clean-up
+            `scene.add` draws the target again on top of everything, while here a target
+            drawn inside an owner keeps its owner's place in the paint order."""
+            src = family_nodes([source], type(item).__name__) if source is not None else []
+            if not src:
+                return None, None
+            n = src[0]
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            return n, n if n is not src[0] else band_of.get(id(n), (None, None))[1]
+
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
+            slot, band = slot_of(source, item)
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
-                    src = family_nodes([source], type(item).__name__) if source is not None else []
-                    if src:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
-                        place(top, src[0], item, iv, which, order)
+                    if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
+                        place(top, slot, item, iv, which, order)
                     elif not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
                         place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
@@ -232,10 +286,10 @@ class PresenceMixin:
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
                 slots.setdefault(id(top), (order, len(slots)))
-                if source is not None:
-                    src = family_nodes([source], type(item).__name__)
-                    if src:
-                        after[id(top)] = src[0]
+                if slot is not None:
+                    after[id(top)] = slot
+                    if band is not None and (top.parent is None or top.parent is self.core.root):
+                        band_of[id(top)] = (top, band)
                 a = top.parent
                 while a is not None and a is not self.core.root:  # an item's owner: a frame only
                     add(a, _Event(1.0, iv, which, item, order, span=which == "start"))
@@ -246,6 +300,18 @@ class PresenceMixin:
                         if id(top_a) not in slots and id(top_a) not in self.present:  # its first placement only
                             place(top_a, "top", item, iv, which, order)
                         slots.setdefault(id(top_a), (order, len(slots)))
+
+        def brings_on(top: Node, n: Node, item: Item) -> bool:
+            """Whether `item`'s introduction of `top` brings `n`, a node under it, on: as
+            `introduce` walks it, a member a pose not yet played holds, or one released
+            before `item`, stays off with what it holds."""
+            while n is not top:
+                if id(n) in posed_by and not any(self._before(pose, item) for pose in posed_by[id(n)]):
+                    return False
+                if released_before(id(n), item):
+                    return False
+                n = n.parent
+            return True
 
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             for top in family_nodes([h], type(item).__name__):
@@ -261,6 +327,7 @@ class PresenceMixin:
         # is not introduced), in authored order, to tell whether an introduction finds it on
         # screen (`_on_screen`): (kind, the item whose interval it is at, its edge, order).
         changes_of: dict[int, list] = {}
+        frames_of: dict[int, list] = {}  # top node id -> its members' introductions (for `on_screen_at` alone)
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             swaps = of(item, "replaces")  # at the start, the source off and the handle on in its slot
             for kind, edge, iv, order, hs in (
@@ -273,12 +340,27 @@ class PresenceMixin:
                     for n in family_nodes([h], type(item).__name__):
                         if n.parent is None or n.parent is self.core.root:
                             changes_of.setdefault(id(n), []).append((kind, self.item_of[id(iv)], edge, order))
+                        elif kind == "in":  # a member brought on brings its top owner on as a frame
+                            top = n
+                            while top.parent is not None and top.parent is not self.core.root:
+                                top = top.parent
+                            frames_of.setdefault(id(top), []).append((kind, self.item_of[id(iv)], edge, order))
         verdicts: dict[int, dict] = {}
 
         def on_screen(top: Node, key: tuple) -> bool:
             if id(top) not in verdicts:
                 verdicts[id(top)] = self._on_screen(id(top) in self.present, changes_of.get(id(top), []))
             return verdicts[id(top)][key]
+
+        def on_screen_at(top: Node, end_iv, order: int) -> bool:
+            """Whether `top` is on screen at the end edge `end_iv` (the item whose interval it
+            is, as the recorded changes name it, `order` among what happens there), before
+            what happens there at `order`: the one question, against the node's own changes
+            and its members' introductions (which bring it on as a frame), none of which it
+            adds to."""
+            probe = ("in", self.item_of[id(end_iv)], "end", order)
+            return self._verdict_at(id(top) in self.present,
+                                    changes_of.get(id(top), []) + frames_of.get(id(top), []), probe)
 
         def inside(item: Item, group) -> bool:
             while item is not None:
@@ -290,25 +372,28 @@ class PresenceMixin:
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
+                # a source drawn inside an owner leaves alone; the handle takes the owner's slot
                 src = family_nodes([source], type(item).__name__)
                 ids = {id(n) for n in src}
-                inner = next((n for n in src if n.parent is not None and n.parent is not self.core.root
-                              and id(n.parent) not in ids), None)
-                if inner is not None:
-                    raise NotImplementedError(
-                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(inner)}, which is "
-                        f"drawn inside {_name(inner.parent)}: the handle would take a slot among the scene's own "
-                        "objects, not its place inside that one. Replace the object that draws it, or bring the "
-                        "handle on with an introduction")
                 for n in src:
-                    for earlier, group in deferred.get(id(n), ()):
-                        if inside(item, group):  # it would come back at the group's end, after this took it off
-                            raise NotImplementedError(
-                                f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, which "
-                                f"{type(earlier).__name__} puts on screen only when the {type(group).__name__} that "
-                                "holds both ends (Manim cleans a group's members up at its end): write the two "
-                                f"in a Sequential, Sequential({type(earlier).__name__}(...), "
-                                f"{type(item).__name__}(...)), which plays as two plays do")
+                    if n.parent is not None and n.parent is not self.core.root and id(n.parent) not in ids:
+                        self._refuse_inner_source(item, n)
+                        inner_sources.add(id(n))
+                    x = n  # brought back with it: by its own introduction, or by an owner's that brings it on
+                    while x is not None and x is not self.core.root:
+                        for earlier, group in deferred.get(id(x), ()):
+                            if x is not n and not brings_on(x, n, earlier):
+                                continue  # a member no longer when the owner comes back: it stays off
+                            if inside(item, group):  # it would come back at the group's end, after this took it off
+                                with_owner = "" if x is n else f" with {_name(x)}"
+                                raise NotImplementedError(
+                                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, "
+                                    f"which {type(earlier).__name__} puts on screen{with_owner} only when the "
+                                    f"{type(group).__name__} that holds both ends (Manim cleans a group's members up "
+                                    "at its end): write the two in a Sequential, "
+                                    f"Sequential({type(earlier).__name__}(...), {type(item).__name__}(...)), which "
+                                    "plays as two plays do")
+                        x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in of(item, "introduces"):
@@ -325,7 +410,19 @@ class PresenceMixin:
                 for n in family_nodes([h], type(item).__name__):
                     while n.parent is not None and n.parent is not self.core.root:
                         n = n.parent
-                    place(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+                    place_again(n, "top" if how == "front" else "back", item, start_iv, "start", start_order)
+            at_end = None
+            for h, how in of(item, "places_at_end"):  # a clean-up's `scene.add` of a node on screen
+                if at_end is None:  # what the item brings on at its end
+                    at_end = {id(n) for h2, _ in of(item, "introduces_at_end")
+                              for n in family_nodes([h2], type(item).__name__)}
+                for n in family_nodes([h], type(item).__name__):
+                    if n.parent is not None and n.parent is not self.core.root:
+                        continue  # drawn inside an owner: it keeps the owner's place (a named difference)
+                    if id(n) not in at_end and not on_screen_at(n, end_iv, end_order):
+                        continue  # off screen there: nothing to place again
+                    # one the item brings on there folds into its introduction (`place_again`)
+                    place_again(n, "top" if how == "front" else "back", item, end_iv, "end", end_order)
 
         # Which nodes keep their own visibility: an introduced top node, a removed node,
         # and every member of an owner brought on as a frame only (each waits for its own
@@ -346,6 +443,14 @@ class PresenceMixin:
             n = nodes[nid]
             if n.parent is None:
                 self.core.root.add(n)  # attached in its slot below
+            elif nid in inner_sources:  # a source in an owner never on screen: kept, off, for the bake to read
+                top = n
+                while top.parent is not None and top.parent is not self.core.root:
+                    top = top.parent
+                if top.parent is None and top is not self.core.root and top.type_name != "Scene" \
+                        and id(top) not in own:
+                    self.core.root.add(top)
+                    top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
@@ -354,9 +459,54 @@ class PresenceMixin:
                     c.visible = 0.0
         for nid in own:
             self.write_presence(targets[nid], events[nid].events, nid in removed)
+        self._band(band_of)
         self.paint_order(slots, after)
         self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _band(self, band_of: dict) -> None:
+        """A node in an owner's slot (`slot_of`) paints in that owner's band: its
+        `z_index` written as the owner's, and a foreground mobject's band if the owner is
+        one (`foreground`)."""
+        fg = self.foreground()
+        banded = set()
+        for nid, (n, owner) in band_of.items():
+            seen = {nid}
+            while id(owner) in band_of and id(owner) not in seen:  # an owner that took another's slot
+                seen.add(id(owner))
+                owner = band_of[id(owner)][1]
+            n.z_index = owner.base("z_index")
+            if id(owner) in fg:
+                banded.add(nid)
+        self._banded_fg = banded
+
+    def _refuse_inner_source(self, item: Item, n: Node) -> None:
+        """A replacement's source `n` drawn inside an owner: its handle is drawn among the
+        scene's own objects, so what its owners give it as it is drawn and the handle
+        cannot carry is refused, naming the rewrite: an owner that places it on an
+        in-world card (or in 3D), and an owner's opacity other than 1 at the start."""
+        where = f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}"
+        a = n  # the nearest embedding set, the node's own or an owner's, is where it is drawn (the evaluator's)
+        while a is not None and a is not self.core.root and a.embedding == Node.EMBEDDINGS["inherit"]:
+            a = a.parent
+        if a is not None and a is not self.core.root and a.embedding in (Node.EMBEDDINGS["planar_in_world"],
+                                                                         Node.EMBEDDINGS["curve_3d"]):
+            card = "the in-world card" if a.embedding == Node.EMBEDDINGS["planar_in_world"] else "3D content"
+            raise NotImplementedError(
+                f"{where}, which is drawn on {card} {_name(a)}: the handle is drawn on the screen, among the "
+                "scene's own objects, and a camera places the card, so the two have no fixed relation. Replace "
+                f"{_name(a)} itself, or replace shapes drawn on the screen")
+        a = n.parent
+        while a is not None and a is not self.core.root:
+            held = self.held(a, "opacity", at=item)
+            if held != (1.0,):
+                value = "not a number known at compile" if held is None else f"{held[0]:g}"
+                raise NotImplementedError(
+                    f"{where}, which is drawn inside {_name(a)}, whose opacity at the start is {value}: the handle "
+                    "is drawn among the scene's own objects, without its owners' opacity, so it would jump to full "
+                    f"opacity. Bring {_name(a)} to opacity 1 before the replacement (fade its members instead), or "
+                    f"replace {_name(a)} itself")
+            a = a.parent
 
     def _instant_order(self, e: tuple, f: tuple) -> int:
         """-1 when change `e` is at or before change `f`'s instant and taken before it, 1
@@ -441,11 +591,27 @@ class PresenceMixin:
                 out[key] = verdict(c, [], range(len(changes)))
         return out
 
+    def _verdict_at(self, present: bool, changes: list, c: tuple) -> bool:
+        """`_on_screen`'s verdict for one introduction `c` that is not among `changes`,
+        weighed against every change once: whether the latest changes the tree proves
+        before it are introductions (with none, `present`) and no removal is left
+        unordered against it."""
+        order = self._instant_order
+        latest: list = []
+        for e in changes:
+            r = order(e, c)
+            if r == 0 and e[0] == "out":
+                return False
+            if r < 0 and not any(order(e, m) < 0 for m in latest):
+                latest = [m for m in latest if order(m, e) >= 0] + [e]
+        return all(e[0] == "in" for e in latest) if latest else present
+
     def placement_ranks(self, placements: list) -> None:
         """Paint order at every frame (AD5): `z_index` first, then the tree order of each
         node's latest placement at or before the frame (an introduction of what is off
         screen, again after a removal, a bring to front or back). Where no
-        node is placed twice, the order of the root's children says it (`paint_order`).
+        node is placed twice and none to the back, the order of the root's children says
+        it (`paint_order`).
         Else each placement takes a rank in the tree's order (to the back below every rank
         before it; a morph's target its source's), and a node's `z_index` is written as
         `index · (placements + 1) + rank` with `index` its authored `z_index` among the
@@ -493,7 +659,7 @@ class PresenceMixin:
         for nid, writes in ranks.items():  # a target whose source has one rank takes it
             ranks[nid] = [(fixed(src), ev, None) if src is not None and fixed(src) is not None else (r, ev, src)
                           for r, ev, src in writes]
-        if all(len(v) == 1 for v in ranks.values()):
+        if all(len(v) == 1 for v in ranks.values()) and backs == 0:  # a placement at the back is no slot's
             return
         z = {}
         for nid, n in nodes.items():
@@ -720,7 +886,8 @@ class PresenceMixin:
 
     def foreground(self) -> set[int]:
         """Ids of the top nodes of the scene's foreground mobjects (Manim's: painted above
-        the rest of their z_index, whatever is added or introduced later)."""
+        the rest of their z_index, whatever is added or introduced later), and of the
+        nodes that took the slot of one's part (`_band`)."""
         from palladion.mobject.handle import family_nodes
 
         out = set()
@@ -728,7 +895,7 @@ class PresenceMixin:
             while n.parent is not None and n.parent is not self.core.root:
                 n = n.parent
             out.add(id(n))
-        return out
+        return out | self.__dict__.get("_banded_fg", set())
 
     def never_on_screen(self) -> None:
         from palladion.core import Tracker
@@ -768,10 +935,11 @@ class PresenceMixin:
                 stack.extend(r.node for r in _reads_in_scene(top, ()))
 
 
-def _own_presence(g: AnimationGroup) -> frozenset:
-    """The presence methods a group overrides: what it adds beyond its members'."""
-    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places")
-                     if getattr(type(g), k) is not getattr(AnimationGroup, k))
+def _own_presence(g: AnimationGroup, base=AnimationGroup) -> frozenset:
+    """The presence methods a group (of class `base`) overrides: what it adds beyond its members'."""
+    return frozenset(k for k in ("introduces", "introduces_at_end", "removes", "replaces", "places",
+                                 "places_at_end")
+                     if getattr(type(g), k) is not getattr(base, k))
 
 
 def _authored_visible(node: Node):

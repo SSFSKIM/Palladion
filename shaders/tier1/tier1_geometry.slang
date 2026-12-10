@@ -50,9 +50,33 @@ float smithV(float nv, float nl, float a) {
     return 0.5 / max(gv + gl, 1e-7);
 }
 
-// A SceneReferred surface's radiance, pre-exposed, straight (not times alpha).
+// The light count a shading entry point is compiled for: NL lights straight-line, or kLightsDynamic
+// for the loop over the step's count (band.y). Tier1Pass picks the entry point of the snapshot's
+// count, 0 to kLightsSpecialised, and the dynamic one above that (K6.f: the loop cost the build about
+// 9 ms of 81 at 8 steps on W-3d, one light). The two forms do the same operations in the same order,
+// a skipped light included (!(nl <= 0) is the loop's `continue` test, NaN and all), and a GPU test
+// holds them bit-identical for every specialised count.
+static const int kLightsDynamic = -1;
+static const int kLightsSpecialised = 2;
+
+// One directional light's term added to L.
 [ForceInline]
-float3 sceneRadiance(DrawRec d, float3 world, float3 nIn, bool front) {
+void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 cDiff) {
+    float3 l = gScene.step.lightDir[k].xyz;
+    float nl = dot(n, l);
+    if (!(nl <= 0.0)) {
+        float3 h = normalize(v + l);
+        float nh = saturate(dot(n, h));
+        float vh = saturate(dot(v, h));
+        float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+        float3 brdf = (1.0 - F) * cDiff / kPi + F * (ggxD(nh, a) * smithV(nv, nl, a));
+        L += brdf * gScene.step.lightE[k].rgb * nl;
+    }
+}
+
+// A SceneReferred surface's radiance, pre-exposed, straight (not times alpha), under NL lights.
+[ForceInline]
+float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool front) {
     float3 n = normalize(nIn);
     if (front == (d.meta.y != 0u)) n = -n;  // seen from behind (a mirroring model winds its front faces clockwise)
     float3 v = gScene.step.camPos.w > 0.5 ? normalize(gScene.step.camPos.xyz - world) : gScene.step.camBack.xyz;
@@ -63,26 +87,20 @@ float3 sceneRadiance(DrawRec d, float3 world, float3 nIn, bool front) {
     float3 f0 = lerp(float3(0.04), d.base.rgb, metal);
     float nv = max(dot(n, v), 1e-4);
     float3 L = d.emission.rgb + gScene.step.env.rgb * (cDiff * (1.0 - f0) + f0);
-    for (uint k = 0; k < gScene.step.band.y; ++k) {
-        float3 l = gScene.step.lightDir[k].xyz;
-        float nl = dot(n, l);
-        if (nl <= 0.0) continue;
-        float3 h = normalize(v + l);
-        float nh = saturate(dot(n, h));
-        float vh = saturate(dot(v, h));
-        float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float3 brdf = (1.0 - F) * cDiff / kPi + F * (ggxD(nh, a) * smithV(nv, nl, a));
-        L += brdf * gScene.step.lightE[k].rgb * nl;
+    if (NL == kLightsDynamic) {
+        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff);
+    } else {
+        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, cDiff);
     }
     return L;
 }
 
 // A fragment's premultiplied colour: display-linear for DisplayReferred, else pre-exposed radiance.
 [ForceInline]
-float4 shade(VSOut i, bool front) {
+float4 shade<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     float alpha = d.base.a;
     if ((d.meta.x & kFlagDisplay) != 0) return float4(d.base.rgb * alpha, alpha);
-    return float4(sceneRadiance(d, i.world, i.nrm, front) * alpha, alpha);
+    return float4(sceneRadiance<NL>(d, i.world, i.nrm, front) * alpha, alpha);
 }
 

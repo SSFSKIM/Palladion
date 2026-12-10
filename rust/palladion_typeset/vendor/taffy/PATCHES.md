@@ -157,3 +157,54 @@ Each change is marked `Palladion:` in the source.
   row whose text item was set narrower under the min-content height). Example: a block with
   no width holding a single-line column that holds an auto-height wrapping column of two 3 ×
   4 items: CSS gives all three 3 wide; taffy with the column patch gave 6.
+- **`src/compute/flexbox.rs`, `determine_container_main_size`, `intrinsic_main_size`,
+  `compute_preliminary` and `collect_flex_lines`: a row with no width that nothing stretches
+  took its items' flex bases as its width.** Such a row (an item of a column aligned other
+  than `stretch`, a grid item justified other than `stretch`, an absolute box) is laid out
+  under a definite available width, and its width is fit-content (css-sizing-3 §2.1): its
+  max-content width if that fits the available width, else its min-content width floored by
+  the available width. taffy summed its items' flex bases (floored by their min widths), and
+  with several lines took the larger of that and the inner available width. Five changes:
+  1. The row measures both widths with taffy's own intrinsic algorithm (css-flexbox-1
+     §9.9.1, factored out as `intrinsic_main_size`): each item's max-content contribution,
+     then its flex base size plus its own flex fraction times its flex factor, without
+     §9.9.1.1's shared line fraction (as Chromium does), all items on one line. In this path
+     the contributions are clamped as Chromium clamps them, which is Chromium compatibility
+     rather than a reading of the specification (§9.9.3 defines a contribution by the item's
+     min and max sizes, and §9.9.1.3 applies the flex-base clamps to a wrapping container's
+     min-content size too). When an item's flex base size is definite and the item cannot
+     flex toward its contribution, Chromium substitutes its hypothetical main size: an item
+     that cannot grow contributes at most its base, one that cannot shrink at least its base
+     (`flex-basis: content`, or a percentage of the row's indefinite width, does not clamp).
+     And Chromium takes a wrapping row's min-content width as its largest item's contribution
+     unclamped by its base, and its max-content width is at least that. taffy's intrinsic
+     arm, which other paths keep, clamps a row's item by the larger of its base and its
+     preferred width, and its measured contribution by its min and max widths only.
+  2. A wrapping row whose width was just determined (this way, or under a max-content or
+     min-content constraint) collected its lines against the available width, with its items
+     measured before it had a width. It is now laid out again at that width, as if its parent
+     had handed it down (as a single-line column already is, above), so its lines are
+     collected against its own inner width (css-flexbox-1 §9.3), its items' percentages
+     resolve against it, and the height it reports is the one its parent's layout of it
+     produces. The restart is skipped when it would change nothing: no item's style resolves
+     a percentage, a calc or a sizing keyword (`stretch`, `fit-content`, the content
+     keywords) against the row's width, and its lines collected at that width break as the
+     lines it has.
+  3. A row exactly as wide as one of its lines keeps it on one line. Its width was computed
+     as the line plus its content-box inset; laid out at that border-box width, taffy took the
+     inner width as the width minus the inset, which rounding can leave short of the line (a
+     line of 0.1 and 0.2 behind 1 em of padding wrapped). `collect_flex_lines` now compares a
+     row's line plus its inset with its known border-box width, the same sum, and a wrapping
+     row's intrinsic sizes add up a line item by item as `collect_flex_lines` does.
+  4. `collect_flex_lines` clamped a row's definite inner width by its min width, a border-box
+     size, when it had a max width; a definite main size is already clamped, and is not again.
+  5. Columns are unchanged: a column's automatic height is its max-content height.
+
+  Examples, each as Chromium lays it out, in a column with `align-items: center`: in a 3-em
+  column, a row holding an empty item with `flex-basis: 4em` is 0 wide, not 4; a row holding
+  a fixed 0.5-em item, a basis-0 grower 1.5 em wide and a basis-4 item 1 em wide has
+  contributions 0.5, 1.5 and 1, so it is 3 wide, not 4.5, and its items then flex to 0.5, 0
+  and 2.5; a row holding a `width: 3em; flex-basis: 1em` item and a 0.5-em item is 1.5 wide.
+  In a 6-em column, a wrapping row of two empty basis-4 items is 0 wide, not 6 (two lines
+  either way); a wrapping row with `min-width: 4em; max-width: 8em; padding: 0 1em` puts two
+  1.5-em-basis items on two lines, where taffy kept one line of 1-em items.

@@ -5,7 +5,7 @@ providers and the order of an equation's glyphs (`Structure.order`); they live i
 
 from palladion.glyphs.structure import (_ATTACH, _OVERLAP, _ROOT, CELL_SEPARATORS, TOOL_ENV, UNKNOWN,  # noqa: F401
                                         Item, RecordedStructure, Structure, SyntaxNode, TypesetToolProvider,
-                                        _stacked, _tex_order, ask_structure, typeset_tool)
+                                        _stacked, _tex_order, ask_structure, from_measure, typeset_tool)
 
 __all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",
-           "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]
+           "from_measure", "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]
