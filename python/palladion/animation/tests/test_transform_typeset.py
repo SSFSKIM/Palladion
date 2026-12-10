@@ -130,6 +130,31 @@ def test_what_an_earlier_play_did_to_the_equation_reaches_the_glyphs_the_morph_t
         assert not any(m.clips(g, fb.PropertyId.Opacity) for g in glyphs)
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="a play before the morph prepares before the morph declares the equation's glyphs, so the "
+                          "author's one export fades the equation in as one node, and only a second export staggers "
+                          "the glyphs; V3's kernel hook `_members_needed`, declaring what every play's families need "
+                          "before any play prepares, fixes it (`morph.family.declare` marks where it plugs in)")
+def test_a_lagged_fade_in_before_a_morph_staggers_the_glyphs_in_the_one_export(fake) -> None:
+    """`FadeIn(eq, lag_ratio=0.5)` and then a morph of `eq`: Manim fades the three glyphs
+    in one after another (each over half the play, a quarter apart); the one export an
+    author's run makes holds that stagger."""
+    from palladion import FadeIn, MathTex, ReplacementTransform
+
+    eq = MathTex("x", "+", "y")
+    eq.node.key = "eq"
+    scene = Scene(fps=10)
+    scene.add(eq)
+    scene.timeline = Sequential(FadeIn(eq, lag_ratio=0.5), ReplacementTransform(eq, MathTex("x", "-", "y")))
+    m = Model(scene.to_wire())
+    e = m.node("eq")
+    glyphs = [i for i, p in enumerate(m.parents) if p == e]
+    clips = [m.clips(g, fb.PropertyId.Opacity) for g in glyphs]
+    assert len(glyphs) == 3 and all(len(c) == 1 for c in clips), "the equation fades in as one node"
+    at = [[round(m.clip_value(c[0], p, (1.0,))[0], 12) for c in clips] for p in (0.25, 0.5, 0.75)]
+    assert at == [[0.5, 0.0, 0.0], [1.0, 0.5, 0.0], [1.0, 1.0, 0.5]]
+
+
 def _morph_nodes(m: Model) -> list[int]:
     return [i for i in range(m.comp.NodesLength()) if _end(m, i) is not None]
 

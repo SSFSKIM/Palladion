@@ -2,8 +2,9 @@
 `--build`, its measurements from the typesetting library's tool): one export, handed to
 the daemon, whose package check refuses a morph that ends at an equation or a text drawn
 by its glyphs. The wire-level tests (`test_transform_typeset`) never reach that check.
-Needs the release build's palladiond and pld-typeset-corpus: skips without them, unless
-PALLADION_REQUIRE_PLD_IR=1."""
+What is asserted is read from the package the run wrote, which holds what the author's
+one export built. Needs the release build's palladiond and pld-typeset-corpus: skips
+without them, unless PALLADION_REQUIRE_PLD_IR=1."""
 
 from __future__ import annotations
 
@@ -67,13 +68,65 @@ def _cell(case: str):
     if case == "number":
         a = DecimalNumber(3.14)
         return a, ReplacementTransform(a, DecimalNumber(42.5))
+    if case == "equation mapped whole":
+        from palladion import TransformMatchingShapes
+
+        a, b = MathTex("x"), MathTex("y")
+        return a, TransformMatchingShapes(a, b, key_map={a: b})
     a = MathTex("x", "+", "y")  # reddened, then morphed
     return a, Sequential(FadeToColor(a, RED), ReplacementTransform(a, MathTex("x", "-", "y")))
 
 
+def _built(package: Path) -> list[tuple[int, int, tuple, tuple]]:
+    """Each morph of the built package (what an author's one export built): its source's
+    and its target's node kind, and the paint its bake holds for each end (fill rgb,
+    fill opacity, stroke rgb, stroke opacity, stroke width, at the morph's start and
+    end)."""
+    from palladion.ir import container
+
+    c = container.read(package.read_bytes())
+    pkg = fb.ScenePackage.GetRootAs(c.ir, 0)
+    nodes = pkg.Composition()
+    baked = pkg.Baked()
+    bakes = {}
+    for k in range(baked.MorphsLength()):
+        b = baked.Morphs(k)
+        data = fb.MorphData.GetRootAs(c.resources[b.Data().Index()][1], 0)
+        bakes[b.Node()] = (tuple(data.SourceStyleAsNumpy().tolist()), tuple(data.TargetStyleAsNumpy().tolist()))
+    out = []
+    for i in range(nodes.NodesLength()):
+        n = nodes.Nodes(i)
+        if n.KindType() != fb.NodeKind.Path2D:
+            continue
+        path = fb.Path2D()
+        path.Init(n.Kind().Bytes, n.Kind().Pos)
+        if path.SourceType() == fb.PathSource.Morph:
+            morph = fb.Morph()
+            morph.Init(path.Source().Bytes, path.Source().Pos)
+            out.append((nodes.Nodes(morph.Source()).KindType(), nodes.Nodes(morph.Target()).KindType(), *bakes[i]))
+    return out
+
+
+def _red() -> tuple:
+    """The fill a square's `FadeToColor(RED)` comes to, on the wire."""
+    from palladion import RED, FadeToColor, Square
+
+    square = Square()
+    square.node.key = "sq"
+    scene = Scene(fps=30)
+    scene.add(square)
+    scene.timeline = Sequential(FadeToColor(square, RED))
+    m = Model(scene.to_wire())
+    [clip] = m.clips(m.node("sq"), fb.PropertyId.FillColor)
+    return m.clip_value(clip, 1.0, (1.0, 1.0, 1.0))
+
+
 @pytest.mark.parametrize("case", ["equation into fewer glyphs", "copy of an equation into more glyphs", "text",
-                                  "number", "reddened equation"])
+                                  "number", "reddened equation", "equation mapped whole"])
 def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> None:
+    """The package the run built morphs glyphs into glyphs, each end's paint baked; a
+    reddened equation's glyphs start the morph red. Mapped whole by `key_map`, the
+    equations fade into each other, with no morph."""
     from palladion import runner
 
     subject, play = _cell(case)
@@ -83,16 +136,12 @@ def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> N
     out = tmp_path / "out"
     status = runner.run(scene, ["--build", "--out", str(out)], script=tmp_path / "cell.py")
     assert status == runner.EXIT_OK, json.loads((out / "report.json").read_text())
-    m = Model(scene.to_wire())
-    kinds = set()
-    for i in range(m.comp.NodesLength()):
-        n = m.comp.Nodes(i)
-        if n.KindType() != fb.NodeKind.Path2D:
-            continue
-        path = fb.Path2D()
-        path.Init(n.Kind().Bytes, n.Kind().Pos)
-        if path.SourceType() == fb.PathSource.Morph:
-            morph = fb.Morph()
-            morph.Init(path.Source().Bytes, path.Source().Pos)
-            kinds |= {m.comp.Nodes(morph.Source()).KindType(), m.comp.Nodes(morph.Target()).KindType()}
-    assert kinds == {fb.NodeKind.Glyph}, kinds
+    morphs = _built(out / "cell.pldn")
+    if case == "equation mapped whole":
+        assert morphs == []
+        return
+    assert morphs and {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
+    if case == "reddened equation":
+        red = _red()
+        for _, _, source, target in morphs:
+            assert source[:3] == pytest.approx(red) and target[:3] == pytest.approx((1.0, 1.0, 1.0))
