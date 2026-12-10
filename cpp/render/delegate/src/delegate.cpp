@@ -215,7 +215,9 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   // The frame the next Reused one repeats: on the GPU until read, or from the cache.
   struct Last {
     std::optional<frame::FrameOutput> output;
-    frame::CpuFrame cpu;
+    // Shared with the cache's writers (an entry holds these pixels until it is written), so a new
+    // frame's pixels take a new buffer rather than overwriting one a writer may still read.
+    std::shared_ptr<frame::CpuFrame> cpu;
     bool have_cpu = false;
   };
   RenderStats stats;
@@ -232,17 +234,17 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
   // it, frame.h's device-failure gate included) and published in frame order while `may_store`
   // holds (EntryWriter).
   std::optional<EntryWriter> writer;
-  if (use_cache && o.cache_write) writer.emplace(*o.cache, width, height, o.may_store);
+  if (use_cache && o.cache_write) writer.emplace(*o.cache, width, height, o.may_store, o.cache_writers);
   // At most this many entries' pixels wait in `pending` behind a frame in flight.
   constexpr std::size_t kHeld = 4;
 
   const std::function<const frame::CpuFrame&()> fetch = [&]() -> const frame::CpuFrame& {
     if (!last.have_cpu) {
-      last.cpu = delegate.read(*last.output);
+      last.cpu = std::make_shared<frame::CpuFrame>(delegate.read(*last.output));
       last.have_cpu = true;
-      stats.readback_bytes += last.cpu.rgba8.size();
+      stats.readback_bytes += last.cpu->rgba8.size();
     }
-    return last.cpu;
+    return *last.cpu;
   };
   const std::function<const frame::CpuFrame&()> no_pixels = []() -> const frame::CpuFrame& {
     throw std::logic_error("a repeated frame has no pixels of its own: they are its first frame's");
@@ -268,7 +270,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       case FrameSource::Cached:
         --held;
         last.output.reset();
-        last.cpu = frame::CpuFrame{width, height, std::move(p.cached), {}};
+        last.cpu = std::make_shared<frame::CpuFrame>(frame::CpuFrame{width, height, std::move(p.cached), {}});
         last.have_cpu = true;
         r.digest = p.digest;
         ++stats.cached;
@@ -289,7 +291,11 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
       if (o.may_store && !o.may_store(p.frame))
         writer->end_before(p.frame);  // nothing from this frame on is published
       else
-        writer->push(p.frame, p.render_key, fetch().rgba8);
+      {
+        fetch();
+        // The writer shares the pixels (no copy of the frame on this thread).
+        writer->push(p.frame, p.render_key, std::shared_ptr<const std::vector<std::uint8_t>>(last.cpu, &last.cpu->rgba8));
+      }
     }
     if (writer) writer->publish_ready();
   };
@@ -362,6 +368,7 @@ RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package
     stats.stored = c.published;
     stats.store_errors = c.errors;
     stats.store_error = c.first_error;
+    stats.cache_writes = c;
   }
   return stats;
 }

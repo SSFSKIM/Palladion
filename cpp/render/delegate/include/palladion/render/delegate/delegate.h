@@ -175,6 +175,7 @@ struct RenderStats {
   std::uint64_t store_errors = 0;
   std::string store_error;     // the first store's failure
   std::uint64_t readback_bytes = 0;  // frame bytes read back off the GPU (FrameResult::pixels, entries)
+  EntryWriter::Counts cache_writes;  // where the cache's writes spent their time (the cost table)
 };
 
 struct RenderOptions {
@@ -188,6 +189,7 @@ struct RenderOptions {
   const FrameCache* cache = nullptr;
   bool cache_read = true;   // serve a frame whose entry verifies
   bool cache_write = true;  // write an entry for each frame rendered (which reads it back)
+  unsigned cache_writers = 0;  // the writers' threads; 0: EntryWriter's default
   /// Whether `frame`'s entry may be published, asked on this call's thread before the entry is
   /// queued and again when its turn to be published comes (EntryWriter): false at a frame ends the
   /// cache's writes for the rest of the call, and no entry from that frame on is published (the

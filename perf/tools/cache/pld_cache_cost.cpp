@@ -11,12 +11,21 @@
 // job does (writing the raw frame file). Also the entries' mean size and an entry's encode alone.
 // Reuse of equal frame keys stays off, so every frame is work. One JSON object on stdout.
 //
-//   pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--level L] --scratch DIR
+//   pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--levels L,...] [--writers N,...]
+//                  --scratch DIR
+//
+// The cold pass runs once per (level, writer count): `--levels` are zstd levels (negative ones
+// are its fast levels; default 3), `--writers` the writer threads (0: the default; default 0).
+// Each cold row also says where the writes spent their time: the recording thread's waits in
+// push (writers behind, or the bound on outstanding entries), its publication, its wait for the
+// last writes, and per entry the writers' BLAKE3, zstd and file write. The warm pass and a
+// hit's parts use the first level.
 //
 // Everything it writes is in a fresh directory of its own under DIR, removed at the end; nothing
 // else under DIR is touched.
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -25,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "palladion/render/delegate/delegate.h"
@@ -51,7 +61,19 @@ int main(int argc, char** argv) {
   std::string package, preset = "preview", scratch;
   std::uint32_t w = 1920, h = 1080;
   std::int64_t limit = 0;
-  int level = 1;
+  std::vector<int> levels{3};
+  std::vector<unsigned> writers{0};
+  auto ints = [](const std::string& v) {
+    std::vector<int> out;
+    std::size_t at = 0;
+    while (at <= v.size()) {
+      const std::size_t comma = v.find(',', at);
+      out.push_back(std::stoi(v.substr(at, comma == std::string::npos ? std::string::npos : comma - at)));
+      if (comma == std::string::npos) break;
+      at = comma + 1;
+    }
+    return out;
+  };
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -60,13 +82,17 @@ int main(int argc, char** argv) {
       const std::string v = next();
       std::sscanf(v.c_str(), "%ux%u", &w, &h);
     } else if (a == "--frames") limit = std::stoll(next());
-    else if (a == "--level") level = std::stoi(next());
+    else if (a == "--levels" || a == "--level") levels = ints(next());
+    else if (a == "--writers") {
+      writers.clear();
+      for (int n : ints(next())) writers.push_back(unsigned(std::max(0, n)));
+    }
     else if (a == "--scratch") scratch = next();
     else package = a;
   }
   if (package.empty() || scratch.empty()) {
-    std::fprintf(stderr, "usage: pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--level L] "
-                         "--scratch DIR\n");
+    std::fprintf(stderr, "usage: pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--levels L,...] "
+                         "[--writers N,...] --scratch DIR\n");
     return 2;
   }
   ir::Diagnostics d;
@@ -103,10 +129,11 @@ int main(int argc, char** argv) {
   }
   const fs::path run = run_template;
   const fs::path root = run / "cache";
-  const dl::FrameCache cache(root / "frames", epoch, level);
+  const dl::FrameCache cache(root / "frames", epoch, levels.front());
 
-  auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true) {
+  auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true, unsigned threads = 0) {
     dl::RenderOptions o;
+    o.cache_writers = threads;
     o.reuse = false;
     o.epoch = epoch;
     o.cache = c;
@@ -123,17 +150,39 @@ int main(int argc, char** argv) {
   pass(nullptr, false);  // warms the pipelines and the device
   const auto [gpu_only, s0] = pass(nullptr, false);
   const auto [no_cache, s1] = pass(nullptr, true);
-  const auto [cold, s2] = pass(&cache, true, false);
+  // One cold pass per (level, writers), each into an empty cache of its own.
+  std::string cold_rows;
+  for (int level : levels)
+    for (unsigned threads : writers) {
+      const fs::path croot = run / ("cold-" + std::to_string(level) + "-" + std::to_string(threads));
+      const dl::FrameCache c(croot / "frames", epoch, level);
+      const auto [per_frame, s] = pass(&c, true, false, threads);
+      if (s.rendered != frames.size() || s.cached != 0) {
+        std::fprintf(stderr, "pld-cache-cost: a cold pass rendered %llu of %zu frames (%llu cached): not every frame's work\n",
+                     (unsigned long long)s.rendered, frames.size(), (unsigned long long)s.cached);
+        fs::remove_all(run);
+        return 1;
+      }
+      const auto& wc = s.cache_writes;
+      const double st = s.stored ? double(s.stored) : 1.0;
+      char row[640];
+      std::snprintf(row, sizeof row,
+                    "%s  {\"level\": %d, \"writers\": %u, \"ms_per_frame\": %.3f, \"stored\": %llu, "
+                    "\"recording_thread_ms_per_frame\": {\"push_wait\": %.3f, \"publish\": %.3f, \"finish_wait\": %.3f}, "
+                    "\"writer_ms_per_entry\": {\"blake3\": %.3f, \"zstd\": %.3f, \"file\": %.3f}}",
+                    cold_rows.empty() ? "" : ",\n", level, wc.threads, per_frame, (unsigned long long)s.stored,
+                    wc.push_wait_ms / n, wc.publish_ms / n, wc.finish_wait_ms / n, wc.writers.hash_ms / st,
+                    wc.writers.zstd_ms / st, wc.writers.write_ms / st);
+      cold_rows += row;
+      fs::remove_all(croot);
+    }
+  const int level = levels.front();
+  const auto [cold, s2] = pass(&cache, true, false, writers.front());
   const auto [warm, s3] = pass(&cache, true);
-  if (s2.rendered != frames.size() || s2.cached != 0) {
-    std::fprintf(stderr, "pld-cache-cost: the cold pass rendered %llu of %zu frames (%llu cached): not every frame's work\n",
-                 (unsigned long long)s2.rendered, frames.size(), (unsigned long long)s2.cached);
-    fs::remove_all(run);
-    return 1;
-  }
 
   // A hit's parts, entry by entry, and an entry's encode alone.
   double read = 0, decode = 0, hash = 0, deliver = 0, encode = 0, bytes = 0;
+  dl::FrameCache::WriteCost entry_cost;
   std::size_t entries = 0;
   const fs::path raw = run / "frame.rgba";
   for (std::int64_t f : frames) {
@@ -157,7 +206,7 @@ int main(int argc, char** argv) {
     ir::write_file_atomic(raw, *px, werr);
     deliver += ms(Clock::now() - t);
     t = Clock::now();
-    const auto again = cache.encode(key, w, h, *px);
+    const auto again = cache.encode(key, w, h, *px, &entry_cost);
     encode += ms(Clock::now() - t);
     bytes += double(entry.size());
     ++entries;
@@ -167,11 +216,14 @@ int main(int argc, char** argv) {
               " \"ms_per_frame\": {\"gpu_only\": %.3f, \"no_cache\": %.3f, \"cold_writing\": %.3f, \"warm_hits\": %.3f},\n"
               " \"cold\": {\"rendered\": %llu, \"stored\": %llu}, \"warm\": {\"rendered\": %llu, \"cached\": %llu},\n"
               " \"hit_ms\": {\"read\": %.3f, \"decode\": %.3f, \"hash\": %.3f, \"deliver_raw_file\": %.3f},\n"
-              " \"entry_encode_ms\": %.3f, \"entry_bytes\": %.0f, \"raw_bytes\": %u}\n",
+              " \"entry_encode_ms\": %.3f, \"entry_encode_split_ms\": {\"blake3\": %.3f, \"zstd\": %.3f},"
+              " \"entry_bytes\": %.0f, \"raw_bytes\": %u,\n"
+              " \"hardware_threads\": %u, \"cold_rows\": [\n%s]}\n",
               rhi::backendName(dev->caps().backend), dev->caps().adapter.c_str(), w, h, preset.c_str(), frames.size(),
               level, gpu_only, no_cache, cold, warm, (unsigned long long)s2.rendered, (unsigned long long)s2.stored,
               (unsigned long long)s3.rendered, (unsigned long long)s3.cached, read / e, decode / e, hash / e,
-              deliver / e, encode / e, bytes / e, w * h * 4);
+              deliver / e, encode / e, entry_cost.hash_ms / e, entry_cost.zstd_ms / e, bytes / e, w * h * 4,
+              std::thread::hardware_concurrency(), cold_rows.c_str());
   fs::remove_all(run);
   return 0;
 }

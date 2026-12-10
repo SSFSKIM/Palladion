@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -86,18 +87,26 @@ std::filesystem::path FrameCache::path_of(const ir::Hash& key) const {
 }
 
 std::vector<std::uint8_t> FrameCache::encode(const ir::Hash& key, std::uint32_t width, std::uint32_t height,
-                                             std::span<const std::uint8_t> rgba8) const {
+                                             std::span<const std::uint8_t> rgba8, WriteCost* cost) const {
+  using Clock = std::chrono::steady_clock;
+  const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
   const std::size_t bound = ZSTD_compressBound(rgba8.size());
-  std::vector<std::uint8_t> out(kHeaderBytes + bound, 0);
+  // Compressed into this thread's scratch (not a fresh zero-filled buffer of the bound's size
+  // per entry); the entry is then the header and the n bytes written.
+  thread_local std::vector<std::uint8_t> scratch;
+  if (scratch.size() < bound) scratch.resize(bound);
+  const auto t0 = Clock::now();
   thread_local std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> cctx(ZSTD_createCCtx(), &ZSTD_freeCCtx);
   if (!cctx) throw std::runtime_error("zstd: no compression context");
   ZSTD_CCtx_reset(cctx.get(), ZSTD_reset_session_and_parameters);
   ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_compressionLevel, level_);
   ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_checksumFlag, 1);
   ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_contentSizeFlag, 1);
-  const std::size_t n = ZSTD_compress2(cctx.get(), out.data() + kHeaderBytes, bound, rgba8.data(), rgba8.size());
+  const std::size_t n = ZSTD_compress2(cctx.get(), scratch.data(), bound, rgba8.data(), rgba8.size());
   if (ZSTD_isError(n)) throw std::runtime_error(std::string("zstd: ") + ZSTD_getErrorName(n));
-  out.resize(kHeaderBytes + n);
+  const auto t1 = Clock::now();
+  std::vector<std::uint8_t> out(kHeaderBytes + n, 0);
+  std::memcpy(out.data() + kHeaderBytes, scratch.data(), n);
   std::uint8_t* h = out.data();
   std::memcpy(h, kMagic, 8);
   put32(h + 8, kVersion);
@@ -106,7 +115,12 @@ std::vector<std::uint8_t> FrameCache::encode(const ir::Hash& key, std::uint32_t 
   put32(h + 20, height);
   put32(h + 24, kCodecZstd);
   std::memcpy(h + 32, key.bytes.data(), 32);
+  const auto t2 = Clock::now();
   std::memcpy(h + 64, ir::blake3(rgba8).bytes.data(), 32);
+  if (cost) {
+    cost->zstd_ms += ms(t1 - t0);
+    cost->hash_ms += ms(Clock::now() - t2);
+  }
   put64(h + 96, rgba8.size());
   put64(h + 104, n);
   header_check(h, h + kCheckAt);
@@ -164,7 +178,8 @@ bool FrameCache::store(const ir::Hash& key, std::uint32_t width, std::uint32_t h
 }
 
 std::optional<std::filesystem::path> FrameCache::stage(const ir::Hash& key, std::uint32_t width, std::uint32_t height,
-                                                       std::span<const std::uint8_t> rgba8, std::string* error) const {
+                                                       std::span<const std::uint8_t> rgba8, std::string* error,
+                                                       WriteCost* cost) const {
   auto fail = [&](std::string why) -> std::optional<std::filesystem::path> {
     if (error) *error = std::move(why);
     return std::nullopt;
@@ -172,10 +187,19 @@ std::optional<std::filesystem::path> FrameCache::stage(const ir::Hash& key, std:
   if (rgba8.size() != std::size_t(width) * height * 4) return fail("the frame's bytes do not match its size");
   std::vector<std::uint8_t> bytes;
   try {
-    bytes = encode(key, width, height, rgba8);
+    bytes = encode(key, width, height, rgba8, cost);
   } catch (const std::exception& e) {
     return fail(e.what());
   }
+  const auto written_from = std::chrono::steady_clock::now();
+  struct Timed {  // the temporary's create and write, into `cost`, however stage() returns
+    FrameCache::WriteCost* cost;
+    std::chrono::steady_clock::time_point t0;
+    ~Timed() {
+      if (cost)
+        cost->write_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    }
+  } timed{cost, written_from};
   const std::filesystem::path final_path = path_of(key);
   std::error_code ec;
   std::filesystem::create_directories(final_path.parent_path(), ec);
@@ -227,12 +251,23 @@ EntryWriter::EntryWriter(const FrameCache& cache, std::uint32_t width, std::uint
   if (threads == 0) threads = std::max(1u, std::min(4u, std::max(1u, std::thread::hardware_concurrency()) / 2));
   depth_ = 2 * threads;
   cap_ = 2 * depth_;
+  counts_.threads = threads;
   for (unsigned i = 0; i < threads; ++i) threads_.emplace_back([this] { work(); });
 }
 
 EntryWriter::~EntryWriter() { finish(false); }
 
-void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::vector<std::uint8_t> rgba8) {
+void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::shared_ptr<const std::vector<std::uint8_t>> rgba8) {
+  const auto t0 = std::chrono::steady_clock::now();
+  struct Waited {
+    EntryWriter* w;
+    std::chrono::steady_clock::time_point t0;
+    ~Waited() {
+      const double d = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      std::lock_guard<std::mutex> l(w->m_);
+      w->counts_.push_wait_ms += d;
+    }
+  } waited{this, t0};
   // Staged entries are bounded as well as queued ones (a stalled oldest entry would otherwise let
   // the other writers stage without limit): at the cap, the oldest is waited for and published or
   // dropped here, on the thread that asks good_.
@@ -280,8 +315,13 @@ void EntryWriter::work() {
       room_.notify_one();
     }
     std::string error;
-    std::optional<std::filesystem::path> tmp = cache_.stage(item.key, width_, height_, item.rgba8, &error);
+    FrameCache::WriteCost cost;
+    std::optional<std::filesystem::path> tmp = cache_.stage(item.key, width_, height_, *item.rgba8, &error, &cost);
+    item.rgba8.reset();
     std::lock_guard<std::mutex> l(m_);
+    counts_.writers.hash_ms += cost.hash_ms;
+    counts_.writers.zstd_ms += cost.zstd_ms;
+    counts_.writers.write_ms += cost.write_ms;
     if (stopped_) {  // its slot is gone: nothing of it is published
       if (tmp) ::unlink(tmp->c_str());
       continue;
@@ -316,6 +356,15 @@ void EntryWriter::stop() {
 }
 
 void EntryWriter::publish_ready() {
+  struct Timed {
+    EntryWriter* w;
+    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    ~Timed() {
+      const double d = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+      std::lock_guard<std::mutex> l(w->m_);
+      w->counts_.publish_ms += d;
+    }
+  } timed{this};
   for (;;) {
     Slot slot;
     {
@@ -352,8 +401,13 @@ void EntryWriter::finish(bool publish) {
   }
   ready_.notify_all();
   room_.notify_all();
+  const auto t0 = std::chrono::steady_clock::now();
   for (std::thread& t : threads_) t.join();
   threads_.clear();
+  {
+    std::lock_guard<std::mutex> l(m_);
+    counts_.finish_wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  }
   if (publish) publish_ready();
   stop();  // nothing of it is left staged
 }

@@ -41,6 +41,7 @@
 #pragma once
 #include <cstdint>
 #include <condition_variable>
+#include <memory>
 #include <deque>
 #include <filesystem>
 #include <functional>
@@ -58,7 +59,15 @@ namespace palladion::render::delegate {
 class FrameCache {
  public:
   /// The entries of `epoch` under `frames`, which is <cache root>/frames.
-  FrameCache(const std::filesystem::path& frames, const ir::Hash& epoch, int level = 1);
+  /// zstd level 3 by default (C1's ruling on the cost table: as fast as 1 on both hosts, smaller).
+  FrameCache(const std::filesystem::path& frames, const ir::Hash& epoch, int level = 3);
+
+  /// Where an entry's write spends its time (for the cost table).
+  struct WriteCost {
+    double hash_ms = 0;   // the raw pixels' BLAKE3, for the header
+    double zstd_ms = 0;   // compression
+    double write_ms = 0;  // the temporary's create and write
+  };
 
   /// <cache root>/frames/<epoch>.
   const std::filesystem::path& dir() const { return dir_; }
@@ -80,7 +89,8 @@ class FrameCache {
   /// Writes the entry under a fresh temporary name in its directory, which no load reads, and
   /// returns that name; nothing, with the reason in `error` and no temporary left, when it cannot.
   std::optional<std::filesystem::path> stage(const ir::Hash& render_key, std::uint32_t width, std::uint32_t height,
-                                             std::span<const std::uint8_t> rgba8, std::string* error = nullptr) const;
+                                             std::span<const std::uint8_t> rgba8, std::string* error = nullptr,
+                                             WriteCost* cost = nullptr) const;
   /// Renames a staged entry to `render_key`'s entry (replacing any). False, with the reason in
   /// `error` and the temporary removed, when it cannot.
   bool publish(const ir::Hash& render_key, const std::filesystem::path& staged, std::string* error = nullptr) const;
@@ -88,7 +98,7 @@ class FrameCache {
   /// The entry's bytes (header and compressed frame), and their inverse (nothing when they do
   /// not verify against `render_key`, `width` and `height`), for tests.
   std::vector<std::uint8_t> encode(const ir::Hash& render_key, std::uint32_t width, std::uint32_t height,
-                                   std::span<const std::uint8_t> rgba8) const;
+                                   std::span<const std::uint8_t> rgba8, WriteCost* cost = nullptr) const;
   static std::optional<std::vector<std::uint8_t>> decode(std::span<const std::uint8_t> entry, const ir::Hash& render_key,
                                                          std::uint32_t width, std::uint32_t height,
                                                          bool verify_digest = false);
@@ -128,7 +138,11 @@ class EntryWriter {
   EntryWriter& operator=(const EntryWriter&) = delete;
 
   /// Queues `frame`'s entry (blocks while the writers are behind). Nothing once not accepting().
-  void push(std::int64_t frame, const ir::Hash& render_key, std::vector<std::uint8_t> rgba8);
+  /// The pixels are shared, not copied: the caller must not change them afterwards.
+  void push(std::int64_t frame, const ir::Hash& render_key, std::shared_ptr<const std::vector<std::uint8_t>> rgba8);
+  void push(std::int64_t frame, const ir::Hash& render_key, std::vector<std::uint8_t> rgba8) {
+    push(frame, render_key, std::make_shared<const std::vector<std::uint8_t>>(std::move(rgba8)));
+  }
   /// `frame` is not known good: publication stops when it reaches this point, and nothing more is
   /// queued.
   void end_before(std::int64_t frame);
@@ -146,6 +160,12 @@ class EntryWriter {
     std::uint64_t published = 0;
     std::uint64_t errors = 0;  // entries that could not be written or published (each a later miss)
     std::string first_error;
+    unsigned threads = 0;
+    double push_wait_ms = 0;  // the caller's time in push(), blocked on the writers or the cap (with
+                              // the publication it does at the cap, also in publish_ms)
+    double publish_ms = 0;    // the caller's time in publish_ready() and finish()'s publication
+    double finish_wait_ms = 0;  // the caller's time in finish() waiting for the last writes
+    FrameCache::WriteCost writers;  // summed over every writer thread
   };
   Counts counts() const;
 
@@ -153,7 +173,7 @@ class EntryWriter {
   struct Item {
     std::uint64_t seq;
     ir::Hash key;
-    std::vector<std::uint8_t> rgba8;
+    std::shared_ptr<const std::vector<std::uint8_t>> rgba8;
   };
   enum class State : std::uint8_t { Writing, Staged, Failed, End };
   struct Slot {
