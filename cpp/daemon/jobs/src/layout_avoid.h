@@ -115,6 +115,9 @@ class SinkReach {
     std::vector<std::uint32_t> order;  // as first reached
     std::uint32_t unresolved = kNone;  // a node with a read or expression this cannot resolve
     bool under = false;                // the sink lies strictly under the view group
+    // The first read that reached the group or a node that holds it, kept when it is made, apart
+    // from `nodes` (where an earlier visit as an ancestor keeps no read): the node, from, the read.
+    std::uint32_t held = kNone, held_by = kNone, held_read = kNone;
     /// From a start to `x`, `x` last, as first reached; empty when it was not.
     std::vector<std::uint32_t> chain(std::uint32_t x) const;
   };

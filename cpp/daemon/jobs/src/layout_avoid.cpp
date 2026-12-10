@@ -812,6 +812,11 @@ SinkReach::Closure SinkReach::walk(std::span<const std::pair<std::uint32_t, std:
   out.under = under_any;
   std::vector<std::uint32_t> queue;
   const auto visit = [&](std::uint32_t x, std::uint32_t from, std::uint32_t read) {
+    if (read != kNone && holds_[x] && out.held == kNone) {
+      out.held = x;
+      out.held_by = from;
+      out.held_read = read;
+    }
     if (!out.nodes.try_emplace(x, Visit{from, read}).second) return;
     out.order.push_back(x);
     queue.push_back(x);
@@ -900,18 +905,27 @@ std::optional<SinkReach::CameraRead> SinkReach::camera_read(const Closure& c) co
     return CameraRead{"a read or expression of " + named(c.unresolved) +
                           " this stage cannot follow, which it takes as leaving the camera's view group " + named(view_),
                       false};
-  // Under the group: the first node reached that is not strictly under it. Outside: the first node
-  // a read reaches that is the group or holds it.
+  // Under the group: the first node reached that is not strictly under it. Outside: the first read
+  // that reached the group or a node that holds it.
   std::uint32_t x = kNone;
-  for (const std::uint32_t y : c.order) {
-    const Visit& v = c.nodes.at(y);
-    if (c.under ? !under_[y] : (holds_[y] && v.read != kNone)) {
-      x = y;
-      break;
-    }
+  Visit v;
+  std::vector<std::uint32_t> chain;
+  if (c.under) {
+    for (const std::uint32_t y : c.order)
+      if (!under_[y]) {
+        x = y;
+        break;
+      }
+    if (x == kNone) return std::nullopt;
+    v = c.nodes.at(x);
+    chain = c.chain(x);
+  } else {
+    if (c.held == kNone) return std::nullopt;
+    x = c.held;
+    v = Visit{c.held_by, c.held_read};
+    if (c.held_by != kNone) chain = c.chain(c.held_by);
+    chain.push_back(x);
   }
-  if (x == kNone) return std::nullopt;
-  const Visit& v = c.nodes.at(x);
   CameraRead out;
   std::string what;
   if (v.read != kNone) {
@@ -932,7 +946,7 @@ std::optional<SinkReach::CameraRead> SinkReach::camera_read(const Closure& c) co
   what += x == view_   ? ", the camera's view group"
           : holds_[x] ? ", which holds the camera's view group " + named(view_)
                       : ", which lies outside the camera's view group " + named(view_);
-  if (const std::vector<std::uint32_t> chain = c.chain(x); chain.size() > 1) {
+  if (chain.size() > 1) {
     what += ", through ";
     for (std::size_t k = 0; k < chain.size(); ++k) what += (k ? " -> " : "") + named(chain[k]);
   }
