@@ -1771,13 +1771,11 @@ TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
     EXPECT_FALSE(layout_only(p, d));
     const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
     ASSERT_EQ(said.size(), 1u) << et::messages(d);
-    EXPECT_TRUE(has(said[0], "Group (node 3): it holds the camera's view group Group[view] (node " +
-                                 std::to_string(g) + ")"))
-        << said[0];
-    EXPECT_TRUE(has(said[0], "is an item of Flex[row] (node 1)")) << said[0];
-    EXPECT_TRUE(has(said[0], "take the view group out of the item, or take the item out of the flow (in_flow false, "
-                             "set by no pose)"))
-        << said[0];
+    // V1's validator's sentence, without its "Composition.view_group: " prefix.
+    EXPECT_EQ(said[0], "Group[holder] (node 3), which holds the view group Group[view] (node " + std::to_string(g) +
+                           "), is an in-flow item of Flex[row] (node 1): the item's box would be measured through the "
+                           "camera. Take the view group out of the item, or take the item out of the flow "
+                           "(LayoutItem.in_flow false, set by no layout pose)");
   }
   for (const bool deep : {false, true})
     for (const Remedy remedy : {Remedy::GroupOut, Remedy::OutOfFlow}) {

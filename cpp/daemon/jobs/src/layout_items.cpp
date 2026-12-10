@@ -271,11 +271,22 @@ std::optional<Extent> Items::measure(std::uint32_t node, ir::Diagnostics& d) {
              " (node " + std::to_string(i) + ")";
     };
     const std::int32_t parent = n.parent();
-    at_node(d, pkg_, node,
-            std::string(node == g ? "it is the camera's view group " : "it holds the camera's view group ") + named(g) +
-                (node == g ? "" : ",") + " and is an item of " + (parent >= 0 ? named(std::uint32_t(parent)) : "no container") +
-                " in its flow, whose box would follow the camera: take the view group out of the item, or take the "
-                "item out of the flow (in_flow false, set by no pose)");
+    const std::string container = parent >= 0 ? named(std::uint32_t(parent)) : "no container";
+    // V1's validator's sentence (validate.cpp check_view_group), with no "Composition.view_group: "
+    // prefix, so the author meets one wording; for the group itself, the same sentence's form.
+    ir::Diagnostic& x = d.add(
+        ir::code("LAYOUT_UNSUPPORTED"),
+        node == g ? named(g) + ", the view group, is an in-flow item of " + container +
+                        ": the item's box would be measured through the camera. Take the item out of the flow "
+                        "(LayoutItem.in_flow false, set by no layout pose)"
+                  : named(node) + ", which holds the view group " + named(g) + ", is an in-flow item of " + container +
+                        ": the item's box would be measured through the camera. Take the view group out of the item, "
+                        "or take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
+    x.node_id = n.id();
+    if (const S::Provenance* pr = n.provenance()) {
+      if (pr->file()) x.file = pr->file()->str();
+      x.line = pr->line();
+    }
     return std::nullopt;
   }
   const Affine m = transform(node, false, d);  // the measured linear part
