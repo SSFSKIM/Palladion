@@ -614,11 +614,13 @@ class AnimationGroup(Animation):
 
     def _setup_scene(self, scene) -> None:
         for anim in self.animations:
+            _acting(scene, anim)
             anim._setup_scene(scene)
 
     def begin(self, scene, plan) -> None:
         scene._mark(self, "start")
         for anim in self.animations:
+            _acting(scene, anim)
             anim.begin(scene, plan)
 
     def finish(self, scene, plan) -> None:
@@ -666,10 +668,20 @@ class Succession(AnimationGroup):
                 _activate(self, k, scene, plan)
 
 
+def _acting(scene, anim, phase: str | None = None) -> None:
+    """The member of an animation group now set up or begun is what a stop names as the
+    step's cause (`scene._doing`), not the group holding it: a sibling's step is the
+    sibling's."""
+    doing = getattr(scene, "_doing", None)
+    if doing is not None:
+        scene._doing = (anim, phase or doing[1])
+
+
 def _activate(succession: Succession, k: int, scene, plan) -> None:
     """Manim's `Succession.update_active_animation(k)`: the member's set-up, then its begin."""
     plan.active[id(succession)] = k
     member = succession.animations[k]
+    _acting(scene, member, None if k == 0 else "set-up")
     member._setup_scene(scene)
     member.begin(scene, plan)
 
@@ -1124,7 +1136,7 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
             a.begin(scene, plan)
     elif ev.kind == "frame":
         _, _, succession, k = ev.data
-        scene._doing = (succession, "set-up of a member")
+        scene._doing = (succession, "set-up")
         # Manim's `next_animation`: the active member finishes, the next is set up.
         succession.animations[plan.active.get(id(succession), 0)].finish(scene, plan)
         _activate(succession, k, scene, plan)
@@ -1184,7 +1196,7 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
         # was played (and the replace that found nothing) before the stop is reported.
         if check and getattr(e, "partial", None) is not None:
             scene._marks = None
-            _check_order(order, scene, *e.partial[:1], entries, foreground, name, e.partial[1])
+            _check_order(order, scene, e.partial[0], entries, foreground, name, e.partial[1], e.partial[2])
         raise
     finally:
         scene._marks = None
@@ -1223,7 +1235,7 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
                 continue
             per_event += [()] * (len(order.events) - len(per_event))
             out = Unmodelled(f"{_label(ev.play)}: {e}")
-            out.partial = (per_event, present)
+            out.partial = (per_event, present, after)
             out.construct, out.event = getattr(e, "construct", None), ev
             out.cause = getattr(scene, "_doing", (None, ""))
             source = getattr(out.construct, "source", None)
@@ -1232,8 +1244,9 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             out.meet = meet  # the ids the step took out of what holds the groups (None: a replace's)
             out.foreground = [] if source is None or meet is None else \
                 [m for m in scene.get_family(source) if id(m) in fg and id(m) in meet]
+            src = set() if source is None else scene._families([source])
             out.entries = [] if meet is None else \
-                [f for f in scene.foreground_mobjects if scene.family(f) & meet]
+                [f for f in scene.foreground_mobjects if scene.family(f) & (src or meet)]
             out.fg_ids = fg
             raise out from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
@@ -1243,13 +1256,13 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
                                       tuple(play_writes[id(ev.play)]),
                                       {k: tuple(v) for k, v in scene.edited.items()}, scene))
     if raised is not None:
-        raised.partial = (per_event, present)
+        raised.partial = (per_event, present, after)
         raise raised
     return results, per_event, present
 
 
 def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list, foreground: list,
-                 name=None, present=None) -> None:
+                 name=None, present=None, skipped: int = 0) -> None:
     """The order rule: two events the tree leaves unordered (in different plays, each
     able to change a list: `_inert`) are refused when the list edits of **both** involve
     one relevant replacement. Exactly:
@@ -1316,7 +1329,7 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
         if all(r is None or r.isdisjoint(fam) or order.anc[k] >> x & 1 or order.desc[k] >> x & 1
                or events[x].play is events[k].play for x, r in enumerate(inv["reach"])):
             involves[k] = 0
-    _check_open_groups(order, inv)
+    _check_open_groups(order, inv, skipped)
     cand = [k for k in range(len(events)) if involves[k]]
     for a_i, i in enumerate(cand):
         for j in cand[a_i + 1:]:
@@ -1329,15 +1342,17 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
                 raise _order_refused(order, events[i], events[j], w, chains, inv["members"], name)
 
 
-def _check_open_groups(order: _Order, inv: dict) -> None:
+def _check_open_groups(order: _Order, inv: dict, skipped: int = 0) -> None:
     """A TransformMatchingShapes' internal groups (which the model does not port) are on
     Manim's list while its play runs; an event the tree leaves unordered against that
     span whose reach meets its source's family may take them apart in an order the solve
-    gives, where the order applied did not: `Unmodelled` (`possible`), naming the first."""
+    gives, where the order applied did not: `Unmodelled` (`possible`), naming the first.
+    An event the tree proves after a Manim raise (`skipped`) is in no order Manim plays:
+    neither as the play nor as the step is it judged."""
     events, reach = order.events, inv["reach"]
     ends = {id(ev.play): ev.index for ev in events if ev.kind == "end"}
     for b in events:
-        if b.kind != "begin":
+        if b.kind != "begin" or skipped >> b.index & 1:
             continue
         for a in _all_animations(b.play.animations):
             if not (isinstance(a, TransformMatchingShapes) and a._key is None):
@@ -1345,7 +1360,8 @@ def _check_open_groups(order: _Order, inv: dict) -> None:
             fam = inv["family"](a.source)
             e = ends.get(id(b.play), b.index)
             for x, r in enumerate(reach):
-                if r is None or events[x].play is b.play or order.anc[b.index] >> x & 1 or order.desc[e] >> x & 1:
+                if r is None or events[x].play is b.play or order.anc[b.index] >> x & 1 or order.desc[e] >> x & 1 \
+                        or skipped >> x & 1:
                     continue
                 if r.isdisjoint(fam):
                     continue
@@ -1636,7 +1652,8 @@ def _pin_of(it) -> list:
 
 def _items_under(node) -> list:
     """The SDK items under `node` (a description node, or an SDK item), itself included,
-    in authored order."""
+    in authored order: a group's items, and an animation group's members (an anchor may
+    name one: `Wait(1).at(f.start)` with `f` in a Succession)."""
     if hasattr(node, "_at"):
         roots = [node]
     else:
@@ -1646,7 +1663,7 @@ def _items_under(node) -> list:
     while stack:
         it = stack.pop()
         out.append(it)
-        stack.extend(reversed(list(getattr(it, "items", ()))))
+        stack.extend(reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
     return out
 
 
