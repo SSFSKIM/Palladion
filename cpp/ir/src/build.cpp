@@ -258,38 +258,27 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
-  // A node whose placement the layout stage computes (C3 V8) is placed by the rows it writes
-  // (Baked.layout), and an evaluator places a node without one by its own transform alone, so a
-  // package closed without them would draw it in the wrong place and say nothing: a node that
-  // states avoid, and an item in the flow of a container a declared pose (one with sets) lays out.
-  // Presence only: what the rows hold is the stage's.
-  {
-    std::vector<bool> has_row(nodes.size(), false);
-    if (package_->baked)
-      for (const auto& b : package_->baked->layout)
-        if (b && b->node < nodes.size()) has_row[b->node] = true;
-    std::vector<bool> posed(nodes.size(), false);  // a container a declared pose lays out
-    for (const auto& p : package_->composition->layout_poses)
-      if (p && !p->sets.empty() && p->node < nodes.size()) posed[p->node] = true;
+  // What the layout stage places (C3 V8): a node that states avoid, and a container a declared
+  // pose with sets lays out. The evaluator places a node without the stage's rows by its own
+  // transform alone, so a package closed without the stage would draw them in the wrong place and
+  // say nothing. Whether the stage ran is all this checks; what it wrote is the stage's.
+  if (!laid_out) {
     std::vector<const char*> why(nodes.size(), nullptr);
-    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
-      const std::int32_t parent = nodes[i]->parent;
-      if (nodes[i]->avoid)
-        why[i] = "it states avoid";
-      else if (parent >= 0 && std::uint32_t(parent) < nodes.size() && posed[std::uint32_t(parent)] &&
-               (!nodes[i]->layout_item || nodes[i]->layout_item->in_flow))
-        why[i] = "a declared pose of its container lays it out";
-    }
-    std::uint32_t at = 0, unplaced = 0;
+    for (const auto& p : package_->composition->layout_poses)
+      if (p && !p->sets.empty() && p->node < nodes.size()) why[p->node] = "a declared pose with sets lays it out";
     for (std::uint32_t i = 0; i < nodes.size(); ++i)
-      if (why[i] && !has_row[i] && unplaced++ == 0) at = i;
-    if (unplaced) {
+      if (nodes[i]->avoid) why[i] = "it states avoid";
+    std::uint32_t at = 0, owed = 0;
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (why[i] && owed++ == 0) at = i;
+    if (owed) {
       const schema::NodeT& n = *nodes[at];
       Diagnostic& diag = diagnostics.add(
           code("PACKAGE_INVALID"),
-          "node " + std::to_string(at) + " is placed by the layout stage (" + why[at] + ") and has no layout row" +
-              (unplaced > 1 ? ", as are " + std::to_string(unplaced - 1) + " more" : "") +
-              ": no stage of this build wrote one, and the layout stage (jobs::layout_stage) places every one");
+          "node " + std::to_string(at) + " is placed by the layout stage (" + why[at] + ")" +
+              (owed > 1 ? ", as are " + std::to_string(owed - 1) + " more" : "") +
+              ": no stage of this build laid the scene out, and the layout stage (jobs::layout_stage) places "
+              "every such node");
       diag.node_id = n.id;
       if (n.provenance) {
         diag.file = n.provenance->file;

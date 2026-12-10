@@ -578,6 +578,7 @@ TEST(StaticPath, ANodeThatAvoidsIsKeyedOnItsOwnRowsWithNoContainerAbove) {
       pose->rate = kNone;
       s.pkg->composition->layout_poses.push_back(std::move(pose));
       return build(s, [&](ir::PackageBuild& pb) {
+        pb.laid_out = true;  // the rows below are the layout stage's
         auto& baked = *pb.object().baked;
         for (const auto& [f, x] : {std::pair<std::int64_t, double>{0, 0.0}, {9, to}}) {
           auto box = std::make_unique<S::LayoutBoxT>();
