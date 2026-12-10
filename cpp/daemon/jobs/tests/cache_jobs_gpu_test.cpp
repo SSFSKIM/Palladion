@@ -203,8 +203,10 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
     if (pass == 3) {
       EXPECT_EQ(e->cache_readback_bytes(), std::uint64_t(e->rendered()) * e->width() * e->height() * 4);
       EXPECT_GT(e->cache_readback_bytes(), 0u);
+      EXPECT_EQ(e->readbacks(), e->rendered());
     } else {
       EXPECT_EQ(e->cache_readback_bytes(), 0u);
+      EXPECT_EQ(e->readbacks(), 0u);
     }
     ASSERT_TRUE(fs::exists(out));
     ASSERT_TRUE(fs::exists(out.string() + ".json"));

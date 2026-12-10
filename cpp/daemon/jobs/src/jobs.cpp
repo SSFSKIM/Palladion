@@ -765,7 +765,7 @@ JobReply encode_job(const JobRequest& q) {
       const rhi::SubmitSerial serial = g.device->submit(enc);
       if (!ok) throw JobError("encode: frame " + std::to_string(f.frame) + ": " + sink->error());
       sink->submitted(serial);
-      if (f.source == dl::FrameSource::Rendered && opts.cache) ++readbacks;  // read for its entry
+      if (f.source == dl::FrameSource::Rendered && opts.cache && opts.cache_write) ++readbacks;  // read for its entry
       if (!listing.empty()) listing += ",\n";
       listing += "    {\"frame\": " + std::to_string(f.frame) + ", \"render_key\": \"" + f.render_key.hex() +
                  "\", \"source\": \"" + source_name(f) + "\"}";

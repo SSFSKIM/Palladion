@@ -31,10 +31,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "palladion/render/delegate/delegate.h"
@@ -129,6 +131,14 @@ int main(int argc, char** argv) {
   }
   const fs::path run = run_template;
   const fs::path root = run / "cache";
+  // The run's scratch (the kept cold cache can be large) goes on every return from here.
+  struct RemoveRun {
+    fs::path dir;
+    ~RemoveRun() {
+      std::error_code ec;
+      fs::remove_all(dir, ec);
+    }
+  } remove_run{run};
 
   auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true, unsigned threads = 0) {
     dl::RenderOptions o;
@@ -160,13 +170,20 @@ int main(int argc, char** argv) {
     for (unsigned threads : writers) {
       const fs::path croot = run / ("cold-" + std::to_string(level) + "-" + std::to_string(threads));
       const dl::FrameCache c(croot / "frames", epoch, level);
-      const auto [per_frame, s] = pass(first ? &cache : &c, true, false, threads);
+      double per_frame = 0;
+      dl::RenderStats s;
+      try {
+        std::tie(per_frame, s) = pass(first ? &cache : &c, true, false, threads);
+      } catch (const std::exception& e) {  // returned, not let out of main, so remove_run runs
+        std::fprintf(stderr, "pld-cache-cost: a cold pass (level %d, %u writers) failed: %s\n", level, threads,
+                     e.what());
+        return 1;
+      }
       if (s.rendered != frames.size() || s.cached != 0 || s.stored != frames.size()) {
         std::fprintf(stderr, "pld-cache-cost: a cold pass (level %d, %u writers) rendered %llu of %zu frames (%llu "
                      "cached) and stored %llu: not every frame's work%s%s\n", level, threads,
                      (unsigned long long)s.rendered, frames.size(), (unsigned long long)s.cached,
                      (unsigned long long)s.stored, s.store_error.empty() ? "" : "; ", s.store_error.c_str());
-        fs::remove_all(run);
         return 1;
       }
       if (first) {
@@ -234,6 +251,5 @@ int main(int argc, char** argv) {
               (unsigned long long)s3.rendered, (unsigned long long)s3.cached, read / e, decode / e, hash / e,
               deliver / e, encode / e, entry_cost.hash_ms / e, entry_cost.zstd_ms / e, bytes / e, w * h * 4,
               std::thread::hardware_concurrency(), cold_rows.c_str());
-  fs::remove_all(run);
   return 0;
 }
