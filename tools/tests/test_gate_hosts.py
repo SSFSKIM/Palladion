@@ -713,3 +713,34 @@ def test_post_takes_machine_and_still_refuses_what_it_refused(world):
     assert "--post runs exactly" not in r.stderr and r.returncode != 0, r.stderr  # refused later: not pushed / dirty
     r = gate(world, "run", "premerge", "--post", "--machine", "g=pref", "--host", "g")
     assert r.returncode != 0 and "--post runs exactly" in r.stderr, r.stderr
+
+
+def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(world, tmp_path):
+    # as the landing with the L4 down: `premerge --post --machine l4=l40s` posts the mac context,
+    # nothing for l4 or cross, and says where they ran; the whole run, not post_statuses alone
+    checkout, machines, env = world
+    write(checkout, "ci/hosts.toml", HOSTS
+          .replace('status = "premerge (g)"', 'status = "premerge (g)"\nothers = ["cpu"]')
+          .replace('status = "premerge (x)"', 'status = "premerge (x)"\nothers = ["cpu"]')
+          .replace('machine = "cpu"\ngpu = false', 'machine = "cpu"\ngpu = false\nstatus = "premerge (lin)"'))
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace('run = \'echo "$PALLADION_GATE_MACHINE"',
+                                                      'groups = ["premerge"]\nrun = \'echo "$PALLADION_GATE_MACHINE"')
+          .replace('needs = ["build"]', 'needs = ["build"]\ngroups = ["premerge"]')
+          .replace('consumes = [{ job = "build", hosts = ["g"] }]',
+                   'consumes = [{ job = "build", hosts = ["g"] }]\ngroups = ["premerge"]'))
+    commit_all(checkout, env)
+    (machines / "main.down").touch()
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "gh").write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$GH_LOG"\n')
+    (bindir / "gh").chmod(0o755)
+    gh_log = tmp_path / "gh.log"
+    r = run_group([str(checkout / "tools/gate"), "run", "premerge", "--post", "--machine", "g=cpu"], cwd=checkout,
+                  env={**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}, timeout=300)
+    calls = gh_log.read_text().splitlines()
+    posts = [c for c in calls if "/statuses/" in c]
+    assert any("context=premerge (lin)" in c and "state=success" in c for c in posts), r.stdout + r.stderr + str(calls)
+    assert not any("context=premerge (g)" in c or "context=premerge (x)" in c for c in posts), posts
+    for ctx in ("premerge (g)", "premerge (x)"):
+        assert f"not posting '{ctx}': " in r.stdout and "ran on cpu, which counts as evidence, not a status" in r.stdout
+    assert ssh_calls(machines, "main") == []
