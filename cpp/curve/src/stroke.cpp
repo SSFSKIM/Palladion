@@ -648,9 +648,11 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
   // Cairo stores device points in 24.8 fixed point: two ends on one 1/256 step are one point to
   // it and its close draws no segment, so here the last point becomes the first; ends farther
   // apart keep their places and the close draws the line between them, as Cairo's does.
+  // Rounded to nearest, ties to even, as Cairo's _cairo_fixed_from_double rounds (the default
+  // rounding mode, which nothing in the engine changes).
   auto one_step = [](Point a, Point b) {
-    return std::round(double(a.x) * 256) == std::round(double(b.x) * 256) &&
-           std::round(double(a.y) * 256) == std::round(double(b.y) * 256);
+    return std::nearbyint(double(a.x) * 256) == std::nearbyint(double(b.x) * 256) &&
+           std::nearbyint(double(a.y) * 256) == std::nearbyint(double(b.y) * 256);
   };
   std::vector<Closing> closings;
   size_t first = 0, last = 0, pt = 0;

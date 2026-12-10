@@ -604,6 +604,25 @@ TEST(StrokeDraw, EndsApartOnCairosGridKeepThePlacesAndTheCloseDrawsTheLineBetwee
   EXPECT_TRUE(same(stroke_draw(far_dev, Affine::scale(1e-5f), far_dev, st, 1e-3f), plain(far_closed, st)));
 }
 
+TEST(StrokeDraw, CairosGridRoundsHalfwayToEven) {
+  // Ends half a step apart: 160 and 160 + 1/512 pixels are 40960 and 40960.5 steps, which Cairo
+  // rounds to the same even step, so they meet; 160 + 1/256 + 1/512 rounds up, a step apart.
+  const StrokeStyle st = style(2, Cap::Round, Join::Miter);
+  auto line_to = [](float x) {
+    Path p;
+    p.move_to({160, 5}).line_to({x, 5});
+    return p;
+  };
+  Path dot;
+  dot.move_to({160, 5}).line_to({160, 5}).close();
+  const float half = 160 + 1.0f / 512, step_and_half = 160 + 3.0f / 512;
+  EXPECT_TRUE(same(stroke_draw(line_to(half), Affine::scale(1e-8f), line_to(half), st, 1e-3f), plain(dot, st)));
+  Path apart = line_to(step_and_half);
+  apart.close();
+  EXPECT_TRUE(same(stroke_draw(line_to(step_and_half), Affine::scale(1e-8f), line_to(step_and_half), st, 1e-3f),
+                   plain(apart, st)));
+}
+
 TEST(StrokeDraw, EverySubpathIsDecidedOnItsOwnEnds) {
   // Three subpaths: one whose ends coincide, one open, and one drawn after a close (which starts
   // at the closed subpath's start) whose ends coincide too.
