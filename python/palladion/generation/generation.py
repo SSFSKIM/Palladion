@@ -153,8 +153,9 @@ class _Generated:
 
     def _declare(self, scene, asset_id: str, kind: str, spec: dict, *, tier, conditioning, renditions,
                  attempt_cap) -> None:
-        """The request, checked by C6's validator, and its binding read. The constructor checks
-        the id's uniqueness first and registers the asset last (`_register`)."""
+        """The request, checked by C6's validator (the last check of a declaration), and its
+        binding read. The constructor checks the id's uniqueness first, makes every other check
+        before this, and registers the asset last (`_register`)."""
         self.scene, self.asset_id = scene, asset_id
         request = {"id": asset_id, "kind": kind, "tier": tier, "spec": spec}
         if conditioning:
@@ -273,15 +274,19 @@ class GeneratedVideo(_Generated, Animation):
         if seed is not None:
             spec["seed"] = seed
         _extend(spec, extra)
-        self._declare(scene, asset_id, "video", spec, tier=tier,
-                      conditioning=_conditioning(scene, references, reference_video),
-                      renditions={"final": {"resolution": resolution}} if resolution is not None else None,
-                      attempt_cap=attempt_cap)
+        conditioning = _conditioning(scene, references, reference_video)
         frame = scene.core.frame  # flicks per frame
-        frames = math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
+        # a duration C6 refuses is refused by the declaration below; until then any number counts no frames
+        frames = (math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
+                  if isinstance(duration_s, int) and not isinstance(duration_s, bool) else 0)
+        # Everything that can refuse runs before the binding is read (it reads the scene's lock
+        # directory, after which the author cannot set it) and before the asset is registered.
         Animation.__init__(self, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
                            key=asset_id)
         self._declared_length = self.length
+        self._declare(scene, asset_id, "video", spec, tier=tier, conditioning=conditioning,
+                      renditions={"final": {"resolution": resolution}} if resolution is not None else None,
+                      attempt_cap=attempt_cap)
         self._register()
 
     def _plan(self, compiler) -> None:

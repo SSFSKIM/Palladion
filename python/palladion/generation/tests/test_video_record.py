@@ -6,13 +6,14 @@ clip index, are met first at the author's line."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 from flatbuffers import number_types as N
 
 from palladion.core.timing import FLICKS_PER_SECOND
-from palladion.generation.tests.test_generation import IMAGE_MODEL, _bind, _request, here
+from palladion.generation.tests.test_generation import BLOB, IMAGE_MODEL, _bind, _request, here
 from palladion.ir import schema_fb as fb
 from palladion.ir.container import read
 from palladion.ir.diagnostics import DiagnosticError
@@ -348,3 +349,84 @@ def test_a_copy_placed_instead_of_its_original_writes_the_one_record(tmp_path) -
     s.timeline = Sequential(Wait(1, key="before"), vid.copy())
     _, comp, [clip] = package(s)
     assert clip.Key() == b"gen/clip" and comp.Timing().Intervals(clip.Interval()).Min() == 2 * FLICKS_PER_SECOND
+
+
+def _state(s: Scene) -> dict:
+    """Everything a declaration may write to its scene (every attribute, a list by its members'
+    identity) and its blob store's files."""
+    out = {k: tuple(map(id, v)) if isinstance(v, list) else v for k, v in vars(s).items()}
+    root = Path(s.blob_store.root)
+    out["store files"] = sorted(p for p in root.rglob("*")) if root.exists() else []
+    out["requests"] = json.dumps(s.requests, sort_keys=True)
+    return out
+
+
+def _refusals():
+    """(name, how) of every refusal a declaration can raise, for videos and images, each
+    `how(scene, other)` raising; `other` is a second scene for the foreign cases."""
+    from palladion.generation import GeneratedVideo
+
+    class PerFrame(GeneratedVideo):
+        def interpolate_mobject(self, alpha):
+            pass
+
+    v = dict(duration_s=2)
+    i = dict(model=IMAGE_MODEL)
+    return [
+        ("video: duplicate id, good references", lambda s, o: s.video("gen/taken", "p", references=(BLOB,), **v)),
+        ("video: duplicate id, bad references", lambda s, o: s.video("gen/taken", "p", references=(42,), **v)),
+        ("image: duplicate id, good references", lambda s, o: s.image("gen/taken", "p", references=(BLOB,), **i)),
+        ("image: duplicate id, bad references", lambda s, o: s.image("gen/taken", "p", references=(42,), **i)),
+        ("video: a reference of no kind", lambda s, o: s.video("gen/v", "p", references=(42,), **v)),
+        ("video: a reference video of no kind", lambda s, o: s.video("gen/v", "p", reference_video=42, **v)),
+        ("image: a reference of no kind", lambda s, o: s.image("gen/i", "p", references=(42,), **i)),
+        ("video: a reference of another scene", lambda s, o: s.video("gen/v", "p", references=(o.image(
+            "gen/o", "p", **i),), **v)),
+        ("image: a reference of another scene", lambda s, o: s.image("gen/i", "p", references=(o.image(
+            "gen/o2", "p", **i),), **i)),
+        ("video: a spec field given twice", lambda s, o: s.video("gen/v", "p", provider="x", **v)),
+        ("image: a spec field given twice", lambda s, o: s.image("gen/i", "p", prompt="x", **i)),
+        ("video: a duration C6 refuses", lambda s, o: s.video("gen/v", "p", duration_s=31)),
+        ("video: a duration of no number", lambda s, o: s.video("gen/v", "p", duration_s="5")),
+        ("video: a tier C6 refuses", lambda s, o: s.video("gen/v", "p", tier="preview", **v)),
+        ("image: a quality C6 refuses", lambda s, o: s.image("gen/i", "p", quality="ultra", **i)),
+        ("video: an image as reference video", lambda s, o: s.video("gen/v", "p", reference_video=s.generated[0],
+                                                                     **v)),
+        ("video: a malformed id", lambda s, o: s.video("Gen/V", "p", **v)),
+        ("image: a malformed id", lambda s, o: s.image("Gen/I", "p", **i)),
+        ("video: a subclass Animation refuses", lambda s, o: PerFrame(s, "gen/v", "p", **v)),
+    ]
+
+
+@pytest.mark.parametrize("name, how", _refusals(), ids=[r[0] for r in _refusals()])
+def test_a_refused_declaration_leaves_its_scene_as_it_was(tmp_path, name, how) -> None:
+    s = scene(tmp_path)
+    s.image("gen/taken", "a still", model=IMAGE_MODEL)
+    other = scene(tmp_path / "other")
+    before = _state(s)
+    with pytest.raises(Exception):
+        how(s, other)
+    assert _state(s) == before, name
+
+
+@pytest.mark.parametrize("name, how", [r for r in _refusals() if "duplicate" not in r[0]],
+                         ids=[r[0] for r in _refusals() if "duplicate" not in r[0]])
+def test_a_refused_first_declaration_reads_no_lock_directory(tmp_path, name, how) -> None:
+    """Refused before its binding is read: the scene's lock directory is still the author's to set."""
+    s = scene(tmp_path)
+    if "image as reference video" in name:
+        pytest.skip("needs a declared image, which reads the lock directory")
+    other = scene(tmp_path / "other")
+    with pytest.raises(Exception):
+        how(s, other)
+    assert not s._lock_read and s.generated == [] and s.requests == []
+
+
+def test_a_refused_placement_leaves_its_scene_as_it_was(tmp_path) -> None:
+    s = scene(tmp_path)
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    s.timeline = Sequential(vid, vid)
+    before = _state(s)
+    with pytest.raises(DiagnosticError):
+        s.to_wire()
+    assert _state(s) == before
