@@ -100,7 +100,7 @@ def test_write_draws_the_first_glyphs_border_to_manims_proportion_and_nothing_of
             g.node.key = f"glyph{i}"
         out = tmp_path / "out"
         assert runner.run(s, ["--build", "--out", str(out)], script=tmp_path / "glyph_reveal.py") == runner.EXIT_OK
-    assert len(glyphs) == CASE["members"] == 2
+    assert len(glyphs) == len(CASE["units"]) == 2
     package = out / "glyph_reveal.pldn"
     dump = json.loads(subprocess.run([pld_ir, "dump", str(package)], capture_output=True, text=True,
                                      check=True).stdout)

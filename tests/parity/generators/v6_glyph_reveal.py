@@ -12,12 +12,14 @@ Run it from a scratch directory: Manim writes `media/` into its working director
 script points it at a temporary one, but LaTeX still runs where it is told). Needs LaTeX
 and dvisvgm (`MathTex`) and Pango (`Text`), as the pinned release uses them.
 
-The recorder and the fields are V5's (`v5_typeset_reveals.py`, `record`), so the test
-compares them with V5's comparison; a case whose members are not all glyphs also records
-`classes`, each member's class, `centre_y`, its centre's y, and `extent`, its width and
-height, before the play (with V5's `centre_x`, where it stands and which way a line
-runs: the test checks that its walk is Manim's family order). Every case's glyph count is one both typesetters
-agree on (a letter, a digit, `+`, a script: one glyph each; no ligature in the text).
+The recorder and the fields are V5's (`v5_typeset_reveals.py`, `record`: the owner is
+the program's first name, as it stands at the end), so the test compares them with V5's
+comparison. A case whose members are not all glyphs also records `classes`, each drawn
+member's class, `centre_y`, its centre's y, and `extent`, its width and height, before
+the play (with V5's `owner_x`, where it stands and which way a line runs: the test
+checks that its walk is Manim's family order). Every case's glyph count is one both
+typesetters agree on (a letter, a digit, `+`, a script: one glyph each; no ligature in
+the text).
 """
 
 from __future__ import annotations
@@ -52,7 +54,9 @@ CASES = [
 ]
 NUMBER = [["new", "n", "DecimalNumber", 3.14]]
 TABLE = [["new", "tb", "Table", {"list": [{"list": ["1", "2"]}, {"list": ["3", "4"]}]}, {}]]
-BRACE = [["new", "sq", "Square"], ["new", "bl", "BraceLabel", "$sq", "x"]]
+# The owner V5's recorder reads is the first step's name: here the brace label, named
+# first by an empty group it then replaces.
+BRACE = [["new", "bl", "VGroup"], ["new", "sq", "Square"], ["new", "bl", "BraceLabel", "$sq", "x"]]
 MIXED = [
     case("Write a DecimalNumber", 30, NUMBER, "Write", "n"),
     case("Create a DecimalNumber", 30, NUMBER, "Create", "n"),
@@ -70,11 +74,12 @@ def placed(c: dict) -> dict:
     return {"classes": [type(u).__name__ for u in units], "centre_y": [float(u.get_center()[1]) for u in units],
             "extent": [[float(u.width), float(u.height)] for u in units]}
 
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as media:
         manim.config.media_dir = media
         cases = [record(**c) for c in CASES] + [{**record(**c), **placed(c)} for c in MIXED]
         out = write("v6_glyph_reveal", cases, __file__)
     for c in cases:
-        print(f"{c['name']}: {c['members']} members, {c['run_time']} s, lag {c['lag_ratio']:.4g}")
+        print(f"{c['name']}: {len(c['units'])} drawn, {c['run_time']} s, lag {c['lag_ratio']:.4g}")
     print(f"{out.name}: {len(cases)} cases, {out.stat().st_size} bytes")

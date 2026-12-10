@@ -7,10 +7,10 @@ The layer: the compiled wire's clips, evaluated per glyph and per frame with
 `timeline/tests/wiremodel.py` (the engine's clip rules, modelled), against the pinned
 Manim's decisions: V5's golden `v5_typeset_reveals` (its test,
 `animation/tests/test_typeset_reveals.py`) and this one, `v6_glyph_reveal`, of the cases
-V5's leaves out, compared by V5's comparison. These compare compiled wire values;
+V5's leaves out, compared by V5's comparison: compiled wire values, each glyph's
+presence before, during and after the play and its range and paint at every frame.
 `test_reveal_built.py` checks one frame's geometry and paint as `pld-ir evaluate` gives
-them for a package palladiond builds. Neither compares rendered pixels, and neither
-compares presence before and after the play (V5's recorder does not record it).
+them for a package palladiond builds. Neither compares rendered pixels.
 
 The trim properties of the Python `Glyph` node are V1's; until they land, the tests that
 compile a reveal skip."""
@@ -37,6 +37,7 @@ from palladion.text.tests.conftest import Letters, letters
 from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline.animation import Change
 from palladion.timeline.tests.test_animate import Played
+from palladion.timeline.tests.wiremodel import Model
 
 P = fb.PropertyId
 ALL = golden.load("v6_glyph_reveal")
@@ -116,7 +117,7 @@ def _order(ours: list, case: dict) -> None:
     them, Manim's decimal point low); a path runs the same way (wider than high, or not)."""
     assert [MANIM_CLASS[type(m).__name__] for m in ours] == case["classes"], [type(m).__name__ for m in ours]
     centres = [m.get_center() for m in ours]
-    theirs = list(zip(case["centre_x"], case["centre_y"], strict=True))
+    theirs = list(zip(case["owner_x"], case["centre_y"], strict=True))
     for i in range(len(ours)):
         for j in range(i + 1, len(ours)):
             if case["classes"][i] != case["classes"][j]:
@@ -130,46 +131,78 @@ def _order(ours: list, case: dict) -> None:
             assert (float(m.width) > float(m.height)) == (w > h), m
 
 
+def _declare(m) -> None:
+    """Declares the glyphs of every typeset in `m`'s family."""
+    m._resolve_for_view()
+    for s in m.submobjects:
+        _declare(s)
+
+
 def _compare_mixed(case) -> None:
-    """V5's comparison (`test_typeset_reveals._compare`), member for member in the walk's
-    order once `_order` holds, for members that are glyphs or paths."""
+    """V5's comparison (`test_typeset_reveals._compare`: the play between one-frame waits,
+    presence and every frame's range and paint), for a subject that is its own owner and
+    whose drawn members are glyphs and paths, member for member in the walk's order once
+    `_order` holds."""
     with using_measure_provider(Composed()):
         objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
         anim, subject = objs["w"], objs[case["subject"]]
+        assert objs[case["steps"][0][1]] is subject and not case["add_owner"]  # its own owner (the generator's)
         anim.key = "w"
-        scene = Scene(fps=case["fps"])
-        scene.add(subject)
-        scene.timeline = Sequential(anim)
-        pl = Played(scene, "w")
-        assert pl.spans[pl.model.labels.index("w")] == (0, case["frames"])
+        fps, frames = case["fps"], case["frames"]
+        _declare(subject)  # here, so the members' nodes can be keyed before the wire is written
+        ours = drawn_members(subject)
+        for i, m in enumerate(ours):
+            m.node.key = f"member{i}"
+        scene = Scene(fps=fps)
+        if case["add"]:
+            scene.add(subject)
+        scene.timeline = Sequential(Wait(1 / fps, key="before"), anim, Wait(1 / fps, key="after"))
+        model = Model(scene.to_wire())
+        spans = v5._spans(model, fps, {"before": (0, 1), "w": (1, 1 + frames), "after": (1 + frames, 2 + frames)})
         assert (anim.run_time, anim.rate_func.__name__) == (case["run_time"], case["rate_func"])
         assert anim.lag_ratio == pytest.approx(case["lag_ratio"], abs=1e-15)
-        ours = drawn_members(subject)
-        assert len(ours) == case["members"], f"{len(ours)} drawn members, Manim's {case['members']}"
+        assert all(a is b for a, b in zip(drawn_members(subject), ours, strict=True))
+        assert len(ours) == len(case["owner_x"]), f"{len(ours)} drawn members, Manim's {len(case['owner_x'])}"
+        assert case["units"] == list(range(len(ours)))
         _order(ours, case)
-        index = [next(i for i, n in enumerate(pl.order) if n is m.node) for m in ours]
+        index = [model.node(f"member{i}") for i in range(len(ours))]
 
         def prop(i, pid, k):
-            return pl.model.value(index[i], pid, k, pl.spans, unset=UNSET[pid])
+            return model.value(index[i], pid, k, spans, unset=UNSET[pid])
 
+        def shown(i, k) -> bool:
+            n, on = index[i], True
+            while n >= 0:
+                on = on and model.value(n, P.Visible, k, spans, unset=UNSET[P.Visible])[0] > 0
+                n = model.parents[n]
+            return on
+
+        present = case["present"]
+        for i in range(len(ours)):
+            assert shown(i, 0) == present["before"][i], f"{case['name']}: member {i} on screen before the play"
+            for k in range(frames):
+                assert shown(i, 1 + k) == present["during"][k][i], f"{case['name']}: member {i} on screen, frame {k}"
+            assert shown(i, 1 + frames) == present["after"][i], f"{case['name']}: member {i} on screen after it"
         bounds, style = golden.decode(case["bounds"]), golden.decode(case["style"])
-        for k in range(case["frames"]):
+        for k in range(frames + 1):
             for i in range(len(ours)):
+                if k == frames and not present["after"][i]:
+                    continue  # taken off: nothing of it is drawn
                 m, at = style[k, i], f"{case['name']}: member {i}, frame {k}"
-                got = (prop(i, P.TrimStart, k)[0], prop(i, P.TrimEnd, k)[0])
+                got = (prop(i, P.TrimStart, 1 + k)[0], prop(i, P.TrimEnd, 1 + k)[0])
                 np.testing.assert_allclose(got, bounds[k, i], rtol=0, atol=golden.TOL, err_msg=f"{at}: range")
-                np.testing.assert_allclose(prop(i, P.FillOpacity, k)[0], m[3], rtol=0, atol=golden.TOL,
+                np.testing.assert_allclose(prop(i, P.FillOpacity, 1 + k)[0], m[3], rtol=0, atol=golden.TOL,
                                            err_msg=f"{at}: fill opacity")
-                np.testing.assert_allclose(prop(i, P.StrokeOpacity, k)[0], m[7], rtol=0, atol=golden.TOL,
+                np.testing.assert_allclose(prop(i, P.StrokeOpacity, 1 + k)[0], m[7], rtol=0, atol=golden.TOL,
                                            err_msg=f"{at}: stroke opacity")
                 if m[7] > 0:
-                    np.testing.assert_allclose(prop(i, P.StrokeWidth, k)[0] / STROKE_WIDTH_UNIT, m[8], rtol=0,
+                    np.testing.assert_allclose(prop(i, P.StrokeWidth, 1 + k)[0] / STROKE_WIDTH_UNIT, m[8], rtol=0,
                                                atol=golden.TOL, err_msg=f"{at}: stroke width")
                 if m[3] > 0:
-                    np.testing.assert_allclose(prop(i, P.FillColor, k)[:3], m[:3], rtol=0, atol=golden.TOL,
+                    np.testing.assert_allclose(prop(i, P.FillColor, 1 + k)[:3], m[:3], rtol=0, atol=golden.TOL,
                                                err_msg=f"{at}: fill colour")
                 if m[7] > 0 and m[8] > 0:
-                    np.testing.assert_allclose(prop(i, P.StrokeColor, k)[:3], m[4:7], rtol=0, atol=golden.TOL,
+                    np.testing.assert_allclose(prop(i, P.StrokeColor, 1 + k)[:3], m[4:7], rtol=0, atol=golden.TOL,
                                                err_msg=f"{at}: stroke colour")
 
 
