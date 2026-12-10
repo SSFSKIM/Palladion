@@ -170,13 +170,15 @@ Later typeset(std::uint32_t node, std::vector<std::uint8_t> outline) {
 
 /// Builds without the bake stage: the package at layout, a Spring unbaked. With
 /// `so_far`, closed as the build hands it to layout (PackageBuild::closed_so_far), which
-/// does not ask finish()'s question of whether every Morph has its bake.
-std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}, bool so_far = false) {
+/// does not ask finish()'s question of whether every Morph has its bake. Without
+/// `validated`, the validation stage is skipped: for a stage copy of a refusal validation
+/// makes first.
+std::unique_ptr<Built> build_unbaked(Package& p, const Later& later = {}, bool so_far = false, bool validated = true) {
   ir::Diagnostics d;
   auto out = std::make_unique<Built>();
   const std::vector<std::uint8_t> wire = p.wire();
   auto pb = ir::PackageBuild::from_wire(wire, d);
-  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
+  if (!pb || (validated && !ir::validate_stage(*pb, d)) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
       !ir::entity_stage(*pb, d)) {
     ADD_FAILURE() << messages(d);
     return nullptr;
@@ -3479,7 +3481,8 @@ struct ViewStroke {
   std::optional<SweptBox> box;
 };
 using GroupSetup = std::function<void(Package&, std::uint32_t g, std::uint32_t span)>;
-ViewStroke view_stroke(const GroupSetup& camera, double width = 0.04, bool view = true, std::uint32_t* depth = nullptr) {
+ViewStroke view_stroke(const GroupSetup& camera, double width = 0.04, bool view = true, std::uint32_t* depth = nullptr,
+                       bool validated = true) {
   Package s;
   const std::uint32_t span = s.frames(10);
   s.t().root = span;
@@ -3494,7 +3497,7 @@ ViewStroke view_stroke(const GroupSetup& camera, double width = 0.04, bool view 
   s.base(shape, P::Scale, constant({0.5, 0.5, 1}));
   s.base(shape, P::StrokeWidth, constant({width}));
   ViewStroke out;
-  auto b = build_unbaked(s, {}, true);
+  auto b = build_unbaked(s, {}, true, validated);
   if (!b) return out;
   auto r = ranges(*b);
   if (!r) return out;
@@ -3518,6 +3521,10 @@ TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
     const char* name;
     GroupSetup camera;
     const char* refused;  // a part of the refusal; null: accepted
+    // Validation refuses the group's Rotation other than the identity first (check_view_group:
+    // the camera turns by Angle); the stage's about-z test is its own copy, and laxer (it admits
+    // a turn about z written as a Rotation), asked here of a build no validation has read.
+    bool unvalidated = false;
   };
   const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
   const std::vector<Case> cases = {
@@ -3540,14 +3547,26 @@ TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
          s.base(g, P::StrokeScale, constant({-2}));
        },
        nullptr},
-      {"abs of a live read, a tween of uniform constants, a turn about z tweened",
+      {"abs of a live read, a tween of uniform constants, a turn by Angle tweened",
        [=](Package& s, std::uint32_t g, std::uint32_t span) {
          s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({5, 5, 2}));
-         s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 0.6, 0.8}));
          s.tween(g, P::Angle, span, constant({0}), constant({3}));
          sdk(s, g);
        },
        nullptr},
+      {"a Rotation about z, constant and tweened (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.base(g, P::Rotation, constant({0, 0, 0.6, 0.8}));
+         s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 0.6, 0.8}));
+         sdk(s, g);
+       },
+       nullptr, true},
+      {"a Spring on the Rotation (unvalidated)",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.spring(g, P::Rotation, span, constant({0, 0, 0.6, 0.8}), 100, 10);
+         sdk(s, g);
+       },
+       "rotation is not a turn about z alone", true},
       {"a plain live read, a slider fanned to x and y",
        [](Package& s, std::uint32_t g, std::uint32_t) {
          const E z = s.slider("zoom") + 0.5;
@@ -3607,22 +3626,22 @@ TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
          s.tween(g, P::StrokeScale, span, constant({1}), constant({2}));
        },
        "stroke_scale is written by a track"},
-      {"a tilt out of the plane",
+      {"a tilt out of the plane (unvalidated)",
        [=](Package& s, std::uint32_t g, std::uint32_t) {
          s.base(g, P::Rotation, constant({0.3, 0, 0, 0.95}));
          sdk(s, g);
        },
-       "rotation is not a turn about z alone"},
-      {"a tween into a tilt",
+       "rotation is not a turn about z alone", true},
+      {"a tween into a tilt (unvalidated)",
        [=](Package& s, std::uint32_t g, std::uint32_t span) {
          s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0.3, 0, 0.95}));
          sdk(s, g);
        },
-       "rotation is not a turn about z alone"},
+       "rotation is not a turn about z alone", true},
   };
   for (const Case& c : cases) {
     SCOPED_TRACE(c.name);
-    const ViewStroke v = view_stroke(c.camera);
+    const ViewStroke v = view_stroke(c.camera, 0.04, true, nullptr, !c.unvalidated);
     ASSERT_TRUE(v.box);  // a box reaches no stroke: never refused for the camera's sake
     if (c.refused) {
       EXPECT_FALSE(v.feet);
@@ -3662,6 +3681,20 @@ TEST(RangeViewGroup, TheGroupsAncestorsAddNothing) {
       0.04, true, &one);
   EXPECT_FALSE(stroked.feet);
   EXPECT_TRUE(says(stroked.d, "LAYOUT_UNSUPPORTED", {"lies under", "stroke_scale is not a constant 1"})) << messages(stroked.d);
+  // An ancestor's Rotation: validation refuses any but the identity first; the stage's copy admits
+  // a turn about z and refuses a tilt.
+  const auto rotated = [](double x, double z, double w) {
+    return [=](Package& s, std::uint32_t g, std::uint32_t) {
+      s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+      s.base(std::uint32_t(s.pkg->composition->nodes[g]->parent), P::Rotation, constant({x, 0, z, w}));
+    };
+  };
+  const ViewStroke flat = view_stroke(rotated(0, 0.6, 0.8), 0.04, true, &one, false);
+  EXPECT_TRUE(flat.feet) << messages(flat.d);
+  const ViewStroke tilted = view_stroke(rotated(0.3, 0, 0.95), 0.04, true, &one, false);
+  EXPECT_FALSE(tilted.feet);
+  EXPECT_TRUE(says(tilted.d, "LAYOUT_UNSUPPORTED", {"lies under", "scale or rotation is not a constant of magnification 1"}))
+      << messages(tilted.d);
 }
 
 // "May a stroke show" below the group is asked of StrokeWidth times the StrokeScale below it with
