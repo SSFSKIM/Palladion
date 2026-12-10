@@ -9,7 +9,7 @@
 void buildCard(CardVSOut i, bool front, uint coverage, float4 d) {
     int2 p = int2(i.pos.xy);
     uint draw = gCard.glyphs[i.glyph].meta.x;
-    float3 z = cardDepth(draw, p);
+    float3 z = cardDepth(i.planeA, i.planeB, i.planeC, i.anchor, p);
     DepthPlane dp;
     dp.at = float3(float2(p) + 0.5, z.x);
     dp.slope = z.yz;
