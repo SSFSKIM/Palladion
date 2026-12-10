@@ -691,14 +691,23 @@ def read_only_by(handle):
 
 
 def read_only_node(node):
-    """The read-only handle whose family holds `node` or one of its ancestors (`read_only`),
-    else None: what a read-only handle's node holds is drawn by it, however the nodes came
-    there (a morph's pair nodes, which its transform puts under the morph's group node at
-    the hand-over, after `read_only` marked the group)."""
+    """The read-only handle whose family holds `node` (`read_only`), else None."""
+    ref = _READ_ONLY_NODES.get(node)
+    h = ref() if ref is not None else None
+    return h if h is not None and "_read_only" in h.__dict__ else None
+
+
+def _read_only_held(node):
+    """The read-only handle whose family holds `node` or one of its ancestors, else None:
+    what a read-only handle's node holds is drawn by it, however the nodes came there (a
+    morph's pair nodes, which its transform puts under the morph's group node at the
+    hand-over, after `read_only` marked the group), so an author's edit of one through a
+    handle is refused. Only the author's edits ask this: the compile's clips ask
+    `read_only_node`, since an item may write nodes another item holds under its own (a
+    matching transform's parts under its pairing's morph)."""
     while node is not None:
-        ref = _READ_ONLY_NODES.get(node)
-        h = ref() if ref is not None else None
-        if h is not None and "_read_only" in h.__dict__:
+        h = read_only_node(node)
+        if h is not None:
             return h
         node = node.parent
     return None
@@ -728,7 +737,7 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     not change members."""
     if _QUIET[0]:
         return
-    marked = _marked(handle, "_read_only", read_only_node)
+    marked = _marked(handle, "_read_only", _read_only_held)
     if marked is not None:
         refuse_read_only(marked, f"{_authored_method()}(...)")
     marked = _marked(handle, "_taken_by", _taken_node)

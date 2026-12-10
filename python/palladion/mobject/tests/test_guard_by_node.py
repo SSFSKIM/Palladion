@@ -45,7 +45,8 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
 
 def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
     """The pair nodes the transform puts under its morph's group node at the hand-over
-    (`m.morph.0`), after the group was marked: what the read-only handle draws."""
+    (`m.morph.0`), after the group was marked: what the read-only handle draws. An author's edit is refused; the compile's
+    clips ask the node itself (another item may write nodes held under the morph's)."""
     a = Square()
     rt = ReplacementTransform(a, Circle(), key="m")
     morph = rt.morph
@@ -57,6 +58,8 @@ def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
         Mobject(pair).shift(RIGHT)
     assert "ReplacementTransform 'm'" in str(e.value) and e.value.file == __file__
     assert tuple(pair.translation) == before
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
+        Mobject(pair).animate.shift(UP)
 
 
 def test_a_second_handle_on_a_taken_node_is_refused_after_the_timeline_names_it() -> None:
