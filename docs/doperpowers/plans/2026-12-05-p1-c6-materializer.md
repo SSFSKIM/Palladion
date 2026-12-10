@@ -475,5 +475,5 @@ One command runs everything that needs no network: `cd python/palladion_material
 
 **Left open.**
 - The CLI's `materialize --regenerate` and `accept` have no frame source for `render` inputs (tech-debt issue #2). Nothing meets this until `C3` emits image and video nodes.
-- `run` pushing a lock's `tex` blobs waits for `c6/tex-entry` on trunk.
-- The verify-once memo in `blob_stage` is `C1`'s code and is not built.
+- Logged on tech-debt issue #2, each with its reason: a run's `--out` directory is not private to the run; a scene cannot be moved inside its project, because the ledger remembers where a `(project, scene)` lives; `lock push` takes the remote's presence for a blob this checkout never fetched, without hashing it; an explicit `approve` by hash does not go through binding status.
+- Built since this was first written, on trunk at `e3bc502b`: `run` ends by pushing the lock's blobs, `tex` SVGs included, and the daemon's verify-once memo of blob digests (`C6-D8`) is in `blob_stage`.
