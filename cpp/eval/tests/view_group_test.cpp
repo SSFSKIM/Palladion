@@ -396,7 +396,9 @@ TEST(ViewGroup, ANodeThatHoldsTheGroupIsNoLayoutItem) {
        },
        "Group (node 2), which holds the view group Group (node 3), is set by a layout pose "
        "(Composition.layout_poses[0]) as an item of Flex (node 1): the item's box would be measured through the "
-       "camera"},
+       "camera. Remove the pose\n"},
+      // Its remedy as worded: the pose removed, the item stays out of the flow and validates.
+      {"out of the flow, the pose removed", 0, 0, none, ""},
       {"out of the flow, a layout box",
        0, 0, [](Package& s, std::uint32_t, std::uint32_t item, std::uint32_t) { box(s, item); },
        "Group (node 2), which holds the view group Group (node 3), has a layout box"},
@@ -546,9 +548,9 @@ TEST(ViewGroup, NoPoseIsOnANodeThatHoldsTheGroup) {
       continue;
     }
     EXPECT_FALSE(ok);
-    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: Composition.layout_poses[0] sets Flex (node 2), "
-                       "which holds the view group Group (node 4): a pose would change the layout of a node that "
-                       "holds the camera. Remove the pose"),
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: Composition.layout_poses[0] is on Flex (node 2), "
+                       "which holds the view group Group (node 4): a layout pose cannot be on the view group or a "
+                       "node that holds it. Remove the pose\n"),
               std::string::npos)
         << all;
     std::size_t reported = 0;  // the pose once

@@ -890,10 +890,11 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                     "); the view group's transform is the camera's alone");
       else if (of_item)
         fail(of_item->node(), name(of_item->node()) + ", which holds the view group " + group +
-                                  ", is set by a layout pose (" + at + ") as an item of " + name(on) + remedy);
+                                  ", is set by a layout pose (" + at + ") as an item of " + name(on) +
+                                  ": the item's box would be measured through the camera. Remove the pose");
       else
-        fail(on, at + " sets " + name(on) + (on == g ? ", the view group" : ", which holds the view group " + group) +
-                     ": a pose would change the layout of a node that holds the camera. Remove the pose");
+        fail(on, at + " is on " + name(on) + (on == g ? ", the view group" : ", which holds the view group " + group) +
+                     ": a layout pose cannot be on the view group or a node that holds it. Remove the pose");
     }
   // A layout row names no node under the group, nor the group, nor a node that holds it: the build
   // writes one only for a container's in-flow item or an avoider, none of which is there, so a row
