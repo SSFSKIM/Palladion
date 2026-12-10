@@ -12,14 +12,14 @@ When `V2` is on trunk, the path operations Manim's animations stand on exist in 
   - [x] (2026-12-07) The curve half: `spline`, `trim`, `dash`, `shape_key`, with goldens of Manim 0.20.1. #39, landed.
   - [x] (2026-12-08) The evaluator half (`path_ops`): #61, landed with the eighth landing.
   - [x] (2026-12-10) `Dash.dash_length`, Manim's DashedLine recount (schema version 17): #141, landed in the eleventh landing.
-  - [ ] (2026-12-10) A general pattern's seam closure decided in the engine by the SDK's local test, so that removing the SDK's `Close` leaves dashes as they are (schema version 22): #224, in the sixteenth landing.
+  - [x] (2026-12-10) A general pattern's seam closure decided in the engine by the SDK's local test, so that removing the SDK's `Close` leaves dashes as they are (schema version 22): #224, landed in the sixteenth landing.
 - [x] (2026-12-08) M2 — glyph nodes. #42, landed with `V1`'s #40.
 - [x] M3 — warp and morph.
   - [x] (2026-12-08) The curve half: Manim's `align_points`, the topology-aware rule on the registered fixture set, the warp with carried handles. #50, landed.
   - [x] (2026-12-09) The evaluator half (morph stage, `WarpClip`, their refusals): #72, landed (trunk 33d77ccf).
 - [x] (2026-12-10) The glyph-choice member's binding half (`AD9`, schema version 18): #151, landed in the twelfth landing; the mini's `glyph_tiling` rows, #200.
 - [x] (2026-12-10) Morph chains (`AD15`, below the SDK): a morph's endpoint may be an earlier morph held at its end (#211, no schema version), and paint on a morph after its end shows (#214, schema version 21). Both landed in the fifteenth landing.
-- [ ] The morph bake under the camera's view group: `drawn_affine` and the binding-time walk stop at the group, flipping `V1`'s two expected failures. Waits on `V1`'s view-group head.
+- [ ] (2026-12-10) The morph bake under the camera's view group: `drawn_affine` and the bake's reach stop at the group, and `V1`'s two expected failures become properties. #232, in the seventeenth landing (frozen), behind the view group's #236.
 
 ## Plan of Work
 
@@ -62,4 +62,21 @@ When `V2` is on trunk, the path operations Manim's animations stand on exist in 
 
 ## Outcomes & Retrospective
 
-Pending.
+(2026-12-10.) Every milestone has landed or is in the frozen seventeenth landing:
+- **M1:** the trim and dash curve operations, the evaluator's path operations, Manim's `DashedLine` recount, and dash closure decided in the engine.
+- **M2:** glyph nodes.
+- **M3:** Manim's `align_points`, the topology-aware rule (no self-intersection on the registered set), warp and the morph stage.
+- **Beyond the plan, at the composite's rulings:**
+  - the glyph-choice binding (`AD9`);
+  - morph chains and paint after a morph (`AD15`);
+  - the bake under the camera's view group (`AD4`).
+
+Where the plan's mechanisms were replaced, the report says why, with evidence: `docs/doperpowers/ledgers/2026-12-05-p1-c3-v2-report.md`.
+
+Every named limit and residue is on issue #2. Each is a loud refusal or an error inside Manim's own tolerance, never a wrong frame. The main ones:
+- property-level bake waits;
+- distinct curve starts in `MorphData`;
+- local-unit `DashedLine` counts;
+- a curve endpoint under a runtime camera.
+
+The lesson worth carrying: settle which layer owns a refusal before building it, and when a stop is introduced on a shared query, carry it to every query that shares it in the same change.

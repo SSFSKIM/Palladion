@@ -1403,6 +1403,379 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
 // runtime input in that progress (its base value, a clip, or a node it reads) would be baked into
 // the morph that names it: refused. The same morph with no morph naming it is accepted, as a
 // morph's own progress may follow a slider.
+// C3 AD4: a morph and its endpoints outside the camera's view group are baked through their world
+// transforms, as in a package without a view group: the same bytes, whatever the camera does.
+/// The MorphData resource of Morph `node`, its bytes as the package holds them.
+std::vector<std::uint8_t> morph_bytes(const Built& b, std::uint32_t node) {
+  for (const S::MorphBake* m : *b.container->package()->baked()->morphs())
+    if (m->node() == node) {
+      const auto bytes = b.container->resource(m->data()->index());
+      return {bytes.begin(), bytes.end()};
+    }
+  return {};
+}
+
+TEST(Morph, AMorphOutsideTheViewGroupBakesAsWithoutOne) {
+  auto build_one = [](bool camera, std::uint32_t* m) {
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t outside = s.group();
+    s.base(outside, P::Translation, constant({0.75, -0.5, 0}));
+    s.base(outside, P::Scale, constant({1.25, 0.8, 1}));
+    s.base(outside, P::Angle, constant({0.3}));
+    const auto a = s.path(outside, data_of(kSquare)), z = s.path(0, data_of(kRing));
+    s.base(z, P::Translation, constant({-0.4, 0.2, 0}));
+    *m = morph(s, outside, a, z, iv);
+    if (camera) {
+      // The group the camera moves, with content of its own; the morph is not under it.
+      const std::uint32_t view = s.group();
+      s.pkg->composition->view_group = view;
+      s.base(view, P::Scale, constant({1e-3, 1e-3, 1}));
+      s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
+      s.path(view, data_of(kTriangle));
+    }
+    return build(s);
+  };
+  std::uint32_t m0 = 0, m1 = 0;
+  const auto without = build_one(false, &m0), with = build_one(true, &m1);
+  ASSERT_TRUE(without && with);
+  ASSERT_EQ(m0, m1);  // the camera's nodes come after the morph
+  const auto b0 = morph_bytes(*without, m0), b1 = morph_bytes(*with, m1);
+  ASSERT_FALSE(b0.empty());
+  EXPECT_EQ(b0, b1);
+}
+
+// C3 AD4: a camera, the view group's transform. Under it the bake takes the endpoints and the
+// morph's parent in the group's coordinates (morph_bake.cpp drawn_affine), so the camera's
+// transform reaches no step of it.
+struct ViewCamera {
+  const char* name;
+  std::array<double, 2> scale;
+  double angle;
+  std::array<double, 2> translation;
+};
+void set_camera(Package& s, std::uint32_t view, const ViewCamera& c) {
+  s.base(view, P::Scale, constant({c.scale[0], c.scale[1], 1}));
+  s.base(view, P::Angle, constant({c.angle}));
+  s.base(view, P::Translation, constant({c.translation[0], c.translation[1], 0}));
+}
+
+// An endpoint whose points are its own (a path resource here) bakes the same bytes under any
+// invertible camera: two that differ in scale by more than an octave, in angle and in
+// translation; and a camera on a runtime input refuses nothing.
+TEST(Morph, UnderTheViewGroupAPathEndpointBakesTheSameUnderAnyCamera) {
+  const ViewCamera cameras[] = {{"zoomed in, turned, panned", {3.7, 3.7}, 0.6, {5, -2}},
+                                {"zoomed out, stretched, turned back", {0.3, 0.45}, -1.1, {-3, 4}}};
+  auto build_one = [](const ViewCamera* c, bool slider, std::uint32_t* m) {
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    if (c) set_camera(s, view, *c);
+    if (slider) s.base(view, P::Scale, expr({(s.slider("zoom") + 0.5).id, s.b.constant(2).id, s.b.constant(1).id}));
+    const std::uint32_t inner = s.group(view);
+    s.base(inner, P::Scale, constant({1.5, 0.75, 1}));
+    s.base(inner, P::Angle, constant({0.25}));
+    const auto a = s.path(inner, data_of(kSquare)), z = s.path(view, data_of(kRing));
+    s.base(z, P::Translation, constant({-0.4, 0.2, 0}));
+    *m = morph(s, view, a, z, iv);
+    return build(s);
+  };
+  std::uint32_t m0 = 0, m1 = 0, m2 = 0;
+  const auto one = build_one(&cameras[0], false, &m0), two = build_one(&cameras[1], false, &m1);
+  ASSERT_TRUE(one && two);
+  ASSERT_EQ(m0, m1);
+  const auto bytes = morph_bytes(*one, m0);
+  ASSERT_FALSE(bytes.empty());
+  EXPECT_EQ(bytes, morph_bytes(*two, m1));
+  const auto driven = build_one(nullptr, true, &m2);
+  ASSERT_TRUE(driven) << "a camera on a runtime input refuses no path endpoint under it";
+  EXPECT_EQ(bytes, morph_bytes(*driven, m2));
+}
+
+// A curve endpoint is the view group's named exception: its points are sampled at the frame
+// tolerance through the stretch it is drawn with, the camera's zoom included (scene.cpp
+// run_geometry), so its bake samples at the camera's octave at the morph's instant, as the
+// renderer draws it then. The affine the bake takes it through is still the camera's-free one,
+// so under two cameras an octave apart its points differ by no more than the sampling: each
+// lies within the frame tolerance of the curve, in the group's coordinates. It builds under a
+// camera that moves with time, and is refused under one on a runtime input, as on trunk.
+TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
+  enum class Drive { Static, Time, Runtime };
+  auto fill = [](Package& s, double zoom, Drive drive, std::uint32_t* m, double angle = 0.7) {
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Angle, constant({angle}));
+    s.base(view, P::Translation, constant({1.5 * angle, -0.5, 0}));
+    if (drive == Drive::Runtime)
+      s.base(view, P::Scale, expr({s.slider("zoom").id, s.b.constant(1).id, s.b.constant(1).id}));
+    else if (drive == Drive::Time)
+      s.tween(view, P::Scale, iv, constant({zoom, zoom, 1}), constant({2 * zoom, 2 * zoom, 1}));
+    else
+      s.base(view, P::Scale, constant({zoom, zoom, 1}));
+    const E t = s.b.param(0);
+    const auto a = s.curve(view, t, t * t, -1, 1);  // y = x^2 in the group's coordinates
+    const auto z = s.path(view, data_of(kTriangle));
+    *m = morph(s, view, a, z, iv);
+  };
+  constexpr double kFrameTolerance = 8.0 * 0x1p-16;  // scene.cpp curve_tolerance, the fixture's frame
+  std::size_t sizes[2] = {};
+  for (const double zoom : {1.0, 2.0}) {
+    SCOPED_TRACE("zoom " + std::to_string(zoom));
+    std::uint32_t m = 0;
+    Package s;
+    fill(s, zoom, Drive::Static, &m);
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto bake = bake_of(*built, m);
+    ASSERT_TRUE(bake);
+    sizes[zoom == 1.0 ? 0 : 1] = bake->source.size();
+    // Every control point is on a chord of the curve in the group's coordinates (a line written
+    // as a cubic has its handles on the chord): no camera transform in it. The chord's distance
+    // from the parabola is within the tolerance; its vertical distance within it times the
+    // slope's secant, at most sqrt(5) on [-1, 1].
+    double worst = 0;
+    for (std::size_t k = 0; k + 1 < bake->source.size(); k += 2) {
+      const double x = bake->source[k], y = bake->source[k + 1];
+      ASSERT_LE(std::abs(x), 1 + 1e-12);
+      worst = std::max(worst, std::abs(y - x * x));
+    }
+    EXPECT_LE(worst, std::sqrt(5.0) * kFrameTolerance);
+  }
+  EXPECT_NE(sizes[0], sizes[1]) << "an octave of zoom changes the sampling: the named exception";
+  {
+    // Within one octave (a zoom in (1, 2) samples at one tolerance) the bytes are the same,
+    // whatever the camera's zoom, angle and translation there.
+    SCOPED_TRACE("two cameras within an octave");
+    std::uint32_t m0 = 0, m1 = 0;
+    Package s0, s1;
+    fill(s0, 1.25, Drive::Static, &m0, 0.7);
+    fill(s1, 1.75, Drive::Static, &m1, -2.1);
+    const auto b0 = build(s0), b1 = build(s1);
+    ASSERT_TRUE(b0 && b1);
+    const auto bytes = morph_bytes(*b0, m0);
+    ASSERT_FALSE(bytes.empty());
+    EXPECT_EQ(bytes, morph_bytes(*b1, m1));
+  }
+  {
+    SCOPED_TRACE("a camera that moves with time");
+    std::uint32_t m = 0;
+    Package s;
+    fill(s, 1.0, Drive::Time, &m);
+    EXPECT_TRUE(build(s));
+  }
+  {
+    SCOPED_TRACE("a camera on a runtime input");
+    std::uint32_t m = 0;
+    Package s;
+    fill(s, 1.0, Drive::Runtime, &m);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    // A constant curve: the message names the input and the remedy
+    // (AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy).
+    EXPECT_NE(messages(d).find("runtime input 'zoom'"), std::string::npos) << messages(d);
+  }
+}
+
+// A constant ParametricCurve endpoint under a camera on a runtime input is refused with what
+// causes it and the one remedy that holds there: the same function as a curve sampled at build
+// (a SampledCurve), whose points are its own, builds under that camera and bakes the bytes a
+// static camera bakes. A curve whose function varies in time keeps the general message: a
+// sampled curve cannot stand for it.
+TEST(Morph, AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy) {
+  enum class Source { Constant, Varying, Sampled };
+  auto fill = [](Package& s, Source source, bool slider, std::uint32_t* m, std::uint32_t* view_out, bool pan = false) {
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    *view_out = view;
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Angle, constant({0.4}));
+    if (slider && !pan)
+      s.base(view, P::Scale, expr({(s.slider("zoom") + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
+    else
+      s.base(view, P::Scale, constant({1.5, 1, 1}));
+    if (pan) s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
+    const std::uint32_t inner = s.group(view);
+    s.base(inner, P::Scale, constant({2, 2, 1}));
+    std::uint32_t a = 0;
+    const E t = s.b.param(0);
+    if (source == Source::Constant) {
+      a = s.curve(inner, t, t * t, -1, 1);
+    } else if (source == Source::Varying) {
+      a = s.curve(inner, t, t * t * s.b.time(), -1, 1);
+    } else {
+      std::vector<double> xy;
+      for (int k = 0; k <= 64; ++k) {
+        const double x = -1 + k / 32.0;
+        xy.insert(xy.end(), {x, x * x});
+      }
+      a = s.sampled(inner, 0, 64, 2, xy);
+    }
+    const auto z = s.path(view, data_of(kTriangle));
+    *m = morph(s, view, a, z, iv);
+  };
+  {
+    SCOPED_TRACE("a constant curve");
+    Package s;
+    std::uint32_t m = 0, view = 0;
+    fill(s, Source::Constant, true, &m, &view);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    const std::string text = messages(d);
+    EXPECT_NE(text.find("runtime input 'zoom'"), std::string::npos) << text;
+    EXPECT_NE(text.find("Group (node " + std::to_string(view) + ")"), std::string::npos) << text;
+    EXPECT_NE(text.find("SampledCurve"), std::string::npos) << text;
+    EXPECT_EQ(text.find(" or "), std::string::npos) << "one remedy: " << text;
+    EXPECT_EQ(text.find("independent of the runtime input"), std::string::npos) << text;
+  }
+  {
+    SCOPED_TRACE("the remedy: the function sampled at build");
+    std::vector<std::uint8_t> bytes[2];
+    for (const bool slider : {false, true}) {
+      Package s;
+      std::uint32_t m = 0, view = 0;
+      fill(s, Source::Sampled, slider, &m, &view);
+      const auto built = build(s);
+      ASSERT_TRUE(built);
+      bytes[slider] = morph_bytes(*built, m);
+    }
+    ASSERT_FALSE(bytes[0].empty());
+    EXPECT_EQ(bytes[0], bytes[1]);
+  }
+  {
+    // A camera that only pans on the input leaves the curve's stretch unchanged: still refused
+    // (closed, as on trunk), with the general message, which claims no scale.
+    SCOPED_TRACE("a constant curve under a camera that pans on the input");
+    Package s;
+    std::uint32_t m = 0, view = 0;
+    fill(s, Source::Constant, true, &m, &view, true);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
+    EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
+  }
+  {
+    SCOPED_TRACE("a curve that varies in time");
+    Package s;
+    std::uint32_t m = 0, view = 0;
+    fill(s, Source::Varying, true, &m, &view);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
+    EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
+  }
+}
+
+// A constant curve whose x and y come through a read of another node is not one the SDK can
+// sample at construction: the general message, not the sampled-curve remedy.
+TEST(Morph, ACurveConstantThroughAReadUnderACameraOnARuntimeInputKeepsTheGeneralMessage) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::Scale, expr({(s.slider("zoom") + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
+  const std::uint32_t anchor = s.path(0, data_of(kSquare));  // static, outside the camera
+  const E t = s.b.param(0);
+  const auto a = s.curve(view, t, t * t * read(s, anchor, C::PointsBox, 3), -1, 1);
+  const auto z = s.path(view, data_of(kTriangle));
+  morph(s, view, a, z, iv);
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+  ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+  EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
+  EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
+}
+
+// The bake does not read the camera's transform, so a camera that follows a morph's box in
+// its own coordinates (Read.frame the view group) is no cycle for a morph under it: the
+// endpoints' and the parent's reach stops at the group. A curve endpoint's sampling reads the
+// camera's stretch, so with one the morph still waits for itself.
+TEST(Morph, ACameraFollowingAMorphUnderItIsNoCycleUnlessAnEndpointIsACurve) {
+  for (const bool curve : {false, true}) {
+    SCOPED_TRACE(curve ? "a curve endpoint" : "a path endpoint");
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    const E t = s.b.param(0);
+    const auto a = curve ? s.curve(view, t, t * t, -1, 1) : s.path(view, data_of(kSquare));
+    const auto z = s.path(view, data_of(kTriangle));
+    s.base(z, P::Translation, constant({0.5, 0.25, 0}));
+    const auto m = morph(s, view, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.base(view, P::Translation,
+           expr({(read(s, m, C::PointsBox, 3) * -1.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.pkg->composition->reads.back()->frame = view;
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    EXPECT_EQ(built.has_value(), !curve) << messages(d);
+    EXPECT_EQ(d.contains("EXPR_READ_CYCLE"), curve) << messages(d);
+    if (!curve && built) {  // and bakes
+      ir::Diagnostics d2;
+      const auto container = ir::parse_container(built->file, ir::Verify::Full, d2);
+      ASSERT_TRUE(container) << messages(d2);
+      const auto* baked = container->package()->baked();
+      EXPECT_TRUE(baked && baked->morphs() && baked->morphs()->size() == 1);
+    }
+  }
+}
+
+// A planar camera (scale and in-plane angle) over content that stands off its plane: the source
+// flipped about Y and placed at z = 1. The screen draws content through the x and y rows of its
+// world transform, and a planar camera's z column is 0 there, so the bake, taken in the camera's
+// coordinates, is drawn where the source is: at progress 0 the morph's drawn points are the
+// source's, and its MorphData bytes are those under the identity camera.
+TEST(Morph, UnderAPlanarCameraAnEndpointOffItsPlaneBakesWhereItIsDrawn) {
+  std::vector<std::uint8_t> bytes[2];
+  for (const bool camera : {false, true}) {
+    SCOPED_TRACE(camera ? "scale (2, 0.5), angle 0.7" : "the identity camera");
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    if (camera) {
+      s.base(view, P::Scale, constant({2, 0.5, 1}));
+      s.base(view, P::Angle, constant({0.7}));
+    }
+    const auto a = s.path(view, data_of(kTriangle));
+    s.base(a, P::Rotation, constant({0, 1, 0, 0}));  // half a turn about Y: x mirrored, z reversed
+    s.base(a, P::Translation, constant({0.25, 0.5, 1}));
+    const auto z = s.path(view, data_of(kSquare));
+    const auto m = morph(s, view, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    const auto built = build(s);
+    ASSERT_TRUE(built);
+    bytes[camera] = morph_bytes(*built, m);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const EvaluatedScene scene = e->evaluate(0);
+    const std::vector<double> drawn = through(scene.nodes[m].world, geometry(scene, m).points);
+    const std::vector<double> source = through(scene.nodes[a].world, kTriangle.points);
+    // Each of the source's drawn corners is a drawn point of the morph (alignment adds points
+    // on its edges, and keeps the corners).
+    for (std::size_t k = 0; k + 1 < source.size(); k += 2) {
+      double nearest = INFINITY;
+      for (std::size_t j = 0; j + 1 < drawn.size(); j += 2)
+        nearest = std::min(nearest, std::hypot(drawn[j] - source[k], drawn[j + 1] - source[k + 1]));
+      EXPECT_LE(nearest, 1e-12) << "corner " << k / 2;
+    }
+  }
+  ASSERT_FALSE(bytes[0].empty());
+  EXPECT_EQ(bytes[0], bytes[1]);
+}
+
 TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
   for (const char* how : {"base", "clip", "read"})
     for (const bool named : {true, false}) {
@@ -2100,6 +2473,90 @@ TEST(Morph, ACycleAmongMorphsIsRefused) {
     EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
     EXPECT_NE(messages(d).find("the morph itself"), std::string::npos) << messages(d);
   }
+}
+
+// The view-bake review's second round (C3 AD4, V2): where the bake takes nothing at or above
+// the view group, nothing there orders it or ties it.
+
+// A direct plan over a package whose morph names an endpoint it does not hold is refused as
+// PACKAGE_INVALID, a view group or none: nothing is read of the missing node.
+TEST(Morph, AnEndpointOutOfRangeUnderAViewGroupIsPackageInvalid) {
+  Package s;
+  s.t().root = s.frames(10);
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto a = s.path(view, data_of(kSquare)), z = s.path(view, data_of(kTriangle));
+  const auto m = morph(s, view, a, z, 0);
+  s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->source = 999;
+  ir::Diagnostics d;
+  EXPECT_FALSE(plan_morphs(s.pack(), d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << messages(d);
+}
+
+// A tie on the camera's translation at the source's instant, in a package with no reads: the
+// morph, its endpoints and its parent all below the camera, takes nothing of the camera's
+// place, so the tie is no concern of it. (A morph whose parent is the group itself is the
+// next test's.)
+TEST(Morph, ATieOnTheCameraIsNoConcernOfAMorphBelowIt) {
+  for (const bool parent_is_group : {false, true}) {
+    SCOPED_TRACE(parent_is_group ? "the morph's parent is the view group" : "the morph's parent is below it");
+    Package s;
+    const auto z1 = s.elastic(0), z2 = s.elastic(0), iv = s.frames(10);
+    s.t().root = s.seq({s.frames(10), s.par({z1, z2, iv}), s.frames(5)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    s.tween(view, P::Translation, z1, constant({2, 0, 0}), constant({2, 0, 0}));
+    s.tween(view, P::Translation, z2, constant({6, 0, 0}), constant({6, 0, 0}));
+    // Then a pan over the morph: the tie is in the state before activation alone, which no
+    // frame shows (as ATieInWhatASampleReachesIsRefused's).
+    s.tween(view, P::Translation, iv, constant({1, 0, 0}), constant({0, 0, 0}));
+    const std::uint32_t inner = parent_is_group ? view : s.group(view);
+    const auto a = s.path(inner, data_of(kSquare)), z = s.path(inner, data_of(kTriangle));
+    morph(s, inner, a, z, iv);
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
+    EXPECT_FALSE(d.contains("AMBIGUOUS_PREDECESSOR")) << messages(d);
+  }
+}
+
+// The morph's parent is the view group, whose opacity follows the morph's box in the group's
+// own coordinates: the bake takes nothing of the group (the identity, in its coordinates), so
+// the morph does not wait for itself.
+TEST(Morph, AViewGroupThatIsTheMorphsParentAndReadsItIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto a = s.path(view, data_of(kSquare)), z = s.path(view, data_of(kTriangle));
+  const auto m = morph(s, view, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Opacity, expr({(read(s, m, C::PointsBox, 3) * 0.0 + 1.0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// A warp held on the source captured its points below the view group (V1's warp_frames), in a
+// package whose reads name no frame: the camera's translation reads the morph's stroke width.
+// The warp's capture reaches the source's chain up to the group, not the camera, so the morph
+// does not wait for itself.
+TEST(Morph, AWarpedSourceUnderTheViewGroupReachesNoCameraThatReadsTheMorph) {
+  Package s;
+  const auto w = s.frames(4), iv = s.frames(10);
+  s.t().root = s.seq({w, iv, s.frames(2)});
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto a = s.path(view, data_of(kSquare)), z = s.path(view, data_of(kTriangle));
+  warp(s, a, w);
+  const auto m = morph(s, view, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Translation,
+         expr({(read(s, m, C::Property, 0, P::StrokeWidth) * 0.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
 }
 
 // A state before activation may hold a value through two steps at one instant that nothing

@@ -70,7 +70,17 @@ struct Scene {
     return daemon.call<W::FrameReply>("frame", b);
   }
   const W::KeysReply* keys(std::vector<std::int64_t> frames) {
+    return keys_of([&](flatbuffers::FlatBufferBuilder& b) {
+      std::vector<flatbuffers::Offset<W::FrameDescriptor>> d;
+      for (std::int64_t f : frames) d.push_back(at_index(b, f));
+      return d;
+    });
+  }
+  // `make` gives the request's descriptors, made in the request's builder.
+  template <class F>
+  const W::KeysReply* keys_of(F make) {
     flatbuffers::FlatBufferBuilder b;
+    const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames = make(b);
     b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
                                         &frames, hash.c_str()));
     return daemon.call<W::KeysReply>("keys", b);
@@ -167,7 +177,43 @@ TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
   const auto* none = s.frame(3, s.daemon.dir / "c.png", false);
   EXPECT_EQ(none->source()->str(), "rendered");
   EXPECT_EQ(bytes_of(s.daemon.dir / "a.png"), bytes_of(s.daemon.dir / "c.png"));
-  expect_refused([&] { s.frame(8, s.daemon.dir / "d.png"); }, "is not a frame of the package");
+  const auto* off = s.frame(8, s.daemon.dir / "d.png");
+  EXPECT_TRUE(has_code(off->outcome(), "FRAME_UNRESOLVED")) << diagnostics(off->outcome());
+  EXPECT_FALSE(fs::exists(s.daemon.dir / "d.png"));
+}
+
+// Each keys row carries the index its descriptor resolved to and the generated clips whose solved
+// span holds it, for a frame before, at each edge of, inside and after the clip [10, 20); an
+// anchor and the index it reaches have one render key, which the frame job reports too.
+TEST(CacheJobsGpu, KeysRowsCarryTheIndexAndTheClipsTheFrameIsWithin) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(square_with_clip());
+  using E = W::FrameEdge;
+  const auto* k = s.keys_of([](flatbuffers::FlatBufferBuilder& b) {
+    return std::vector{at_anchor(b, "shots/mid", E::Start, -1), at_anchor(b, "shots/mid", E::Start, 0),
+                       at_anchor(b, "shots/mid", E::End, -1), at_anchor(b, "shots/mid", E::End, 0),
+                       at_index(b, 15), at_index(b, 10)};
+  });
+  ASSERT_TRUE(k->outcome()->ok()) << diagnostics(k->outcome());
+  const std::vector<std::int64_t> index(k->frames()->begin(), k->frames()->end());
+  EXPECT_EQ(index, (std::vector<std::int64_t>{9, 10, 19, 20, 15, 10}));
+  ASSERT_EQ(k->within()->size(), 6u);
+  const std::vector<bool> inside = {false, true, true, false, true, true};
+  for (std::uint32_t i = 0; i < 6; ++i) {
+    const auto* keys = k->within()->Get(i)->keys();
+    if (inside[i]) {
+      ASSERT_TRUE(keys && keys->size() == 1) << i;
+      EXPECT_EQ(keys->Get(0)->str(), "shots/mid") << i;
+    } else {
+      EXPECT_TRUE(!keys || keys->size() == 0) << i;
+    }
+  }
+  EXPECT_EQ(k->render_keys()->Get(1)->str(), k->render_keys()->Get(5)->str());  // (start, 0) is frame 10
+  EXPECT_NE(k->render_keys()->Get(0)->str(), k->render_keys()->Get(1)->str());
+  const std::string at10 = k->render_keys()->Get(1)->str();
+  const auto* f = s.frame(10, s.daemon.dir / "f.png");
+  ASSERT_TRUE(f->outcome()->ok()) << diagnostics(f->outcome());
+  EXPECT_EQ(f->render_key()->str(), at10);
 }
 
 // The readback stream decodes to the raw frames bit for bit, from rendered and cached frames alike.
