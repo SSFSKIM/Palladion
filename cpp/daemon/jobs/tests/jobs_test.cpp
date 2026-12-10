@@ -70,6 +70,12 @@ TEST(Jobs, AFramelessPackageIsRefusedByEveryFrameJob) {
   EXPECT_FALSE(fs::exists(out));
 }
 
+// Whether the outcome's diagnostics (JSON lines) carry `text` in a message.
+bool says(const std::string& diagnostics, std::string text) {
+  for (std::size_t i = 0; (i = text.find('"', i)) != std::string::npos; i += 2) text.insert(i, 1, '\\');
+  return diagnostics.find(text) != std::string::npos;
+}
+
 // An unknown anchor or an index off the grid fails keys with FRAME_UNRESOLVED before the
 // device is opened (this test has none), each refused descriptor named, nothing clamped.
 TEST(Jobs, KeysRefusesADescriptorThatNamesNoFrame) {
@@ -88,9 +94,8 @@ TEST(Jobs, KeysRefusesADescriptorThatNamesNoFrame) {
   });
   EXPECT_FALSE(unknown->outcome()->ok());
   EXPECT_TRUE(has_code(unknown->outcome(), "FRAME_UNRESOLVED"));
-  EXPECT_NE(diagnostics(unknown->outcome()).find("anchor \"shots/other\" (start, offset 0): no generated clip of the "
-                                                 "scene has this key; the scene has 30 frames"),
-            std::string::npos)
+  EXPECT_TRUE(says(diagnostics(unknown->outcome()), "anchor \"shots/other\" (start, offset 0): no generated clip of "
+                                                    "the scene has this key; the scene has 30 frames"))
       << diagnostics(unknown->outcome());
   EXPECT_FALSE(unknown->frames());
 
@@ -102,11 +107,10 @@ TEST(Jobs, KeysRefusesADescriptorThatNamesNoFrame) {
   });
   const std::string m = diagnostics(off->outcome());
   EXPECT_FALSE(off->outcome()->ok());
-  EXPECT_NE(m.find("anchor \"shots/mid\" (start, offset -11) reaches frame -1, outside the scene's 30 frames (0 to 29)"),
-            std::string::npos) << m;
-  EXPECT_NE(m.find("anchor \"shots/mid\" (end, offset 10) reaches frame 30, outside the scene's 30 frames"),
-            std::string::npos) << m;
-  EXPECT_NE(m.find("frame 30 is outside the scene's 30 frames"), std::string::npos) << m;
+  EXPECT_TRUE(says(m, "anchor \"shots/mid\" (start, offset -11) reaches frame -1, outside the scene's 30 frames (0 to 29)"))
+      << m;
+  EXPECT_TRUE(says(m, "anchor \"shots/mid\" (end, offset 10) reaches frame 30, outside the scene's 30 frames")) << m;
+  EXPECT_TRUE(says(m, "frame 30 is outside the scene's 30 frames")) << m;
 }
 
 // The frame job checks its index with the same resolver, before the device.
