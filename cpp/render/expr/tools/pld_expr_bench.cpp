@@ -8,7 +8,10 @@
 //    in every kernel) to its first dispatch completed and read back on the CPU, warm (the
 //    device open and the toolchain used once), median over --edits edits per expression.
 //
-//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit]
+//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit] [--no-seam]
+//
+// --no-seam records with PrepassOptions::bench.no_seam (abi.h kJobNoSeam): closed ranges left as evaluated, the
+// attribution arm of K8.s's timed block.
 //
 // Timing is valid only on a device with real timestamps (not KosmicKrisp), run under the
 // machine's measurement lock (tools/run_bench.sh), with validation off.
@@ -146,6 +149,7 @@ int main(int argc, char** argv) {
   rhi::Backend backend = rhi::Backend::Vulkan;
   std::string out_path, only;
   int reps = 30, edits = 5;
+  bool no_seam = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     auto next = [&] { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -154,8 +158,9 @@ int main(int argc, char** argv) {
     else if (a == "--reps") reps = std::atoi(next().c_str());
     else if (a == "--edits") edits = std::atoi(next().c_str());
     else if (a == "--only") only = next();
+    else if (a == "--no-seam") no_seam = true;
     else {
-      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit]\n");
+      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit] [--no-seam]\n");
       return 2;
     }
   }
@@ -176,7 +181,7 @@ int main(int argc, char** argv) {
   }
   std::ofstream out(out_path, std::ios::app);
   out << "{\"event\":\"meta\",\"backend\":\"" << rhi::backendName(backend) << "\",\"adapter\":\"" << dev->caps().adapter
-      << "\",\"driver\":\"" << dev->caps().driverVersion << "\",\"load_start\":" << loadavg() << "}\n";
+      << "\",\"driver\":\"" << dev->caps().driverVersion << "\",\"no_seam\":" << (no_seam ? "true" : "false") << ",\"load_start\":" << loadavg() << "}\n";
   Bench b{*dev, out, reps, edits};
   auto exprs = pe::testing::reference_expressions();
   exprs.push_back(pe::testing::epicycles(200));
@@ -186,6 +191,7 @@ int main(int argc, char** argv) {
     for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
       PrepassOptions po = options(ev);
       po.bench.timestamps = true;
+      po.bench.no_seam = no_seam;
       std::string err;
       auto pp = Prepass::create(*dev, po, err);
       for (const auto& e : exprs)
