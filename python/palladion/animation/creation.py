@@ -32,7 +32,7 @@ from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ManimAnimation
 from ._direct import placed
-from .reveal import drawn_members, refuse_typeset_items
+from .reveal import drawn_members, paint_nodes, refuse_typeset_items
 
 
 class _Prepared(ManimAnimation):
@@ -107,6 +107,12 @@ class ShowPartial(_Prepared):
         _check_whole(self, compiler)
 
 
+# How far short of its side a range end may fall and still cover the path: the roundoff of
+# Manim's member progress, which at its end is `p · full - index · lag` (0.9999999999999999
+# for the last of three members at lag 0.2), kept as Manim computes it.
+_ROUNDOFF = 1e-12
+
+
 def _check_whole(anim, compiler) -> None:
     """Refuses a reveal of a path whose visible range an earlier animation left short of
     all of it, or that another animation changes beside it: Manim reveals the part of
@@ -115,13 +121,14 @@ def _check_whole(anim, compiler) -> None:
     What the author set is not refused: a forward reveal moves the end of the range and
     leaves a start the author set where it is. So an end is checked only where something
     before the reveal wrote it, and it covers the path where its value is known to reach
-    past its side (`trim_start <= 0`, `trim_end >= 1`: Manim's `pointwise_become_partial`
-    and the engine's trim both give the whole path there, as a lagged reveal whose rate
-    function overshoots leaves it)."""
+    past its side (`trim_start <= 0`, `trim_end >= 1`, each to within `_ROUNDOFF`:
+    Manim's `pointwise_become_partial` and the engine's trim both give the whole path
+    there, as a lagged reveal whose rate function overshoots leaves it)."""
     what = type(anim).__name__
-    trim = (("trim_start", 0, "trim_start", lambda v: v <= 0.0), ("trim_end", 0, "trim_end", lambda v: v >= 1.0))
+    start, end = (lambda v: v <= _ROUNDOFF), (lambda v: v >= 1.0 - _ROUNDOFF)
+    trim = (("trim_start", 0, "trim_start", start), ("trim_end", 0, "trim_end", end))
     # A plot's reveal (V7) moves a tracker of its own whose two components are its range's ends.
-    ranged = (("value", 0, "range's start", lambda v: v <= 0.0), ("value", 1, "range's end", lambda v: v >= 1.0))
+    ranged = (("value", 0, "range's start", start), ("value", 1, "range's end", end))
     seen = set()
     for _, made in anim._ready():
         for c in made:
@@ -442,7 +449,7 @@ class SpiralIn(_Prepared):
             return value
 
         return [Change(node, prop, faded(o))
-                for m in drawn_members(shape) for node in m._paint_nodes()
+                for node in paint_nodes(shape)
                 for prop, o in (("fill_opacity", fill), ("stroke_opacity", stroke))]
 
 
@@ -457,7 +464,7 @@ def _center_of_mass(shape):
     its family's control points, each member's own points under its world transform
     then (captured reads, AD7)."""
     total, count = [0.0, 0.0, 0.0], 0
-    for m in drawn_members(shape):
+    for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
         if pts is None or pts.dtype == object:
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
@@ -513,13 +520,20 @@ class ShowIncreasingSubsets(_Prepared):
         return X.where(i < self._count(p, n), 1.0, 0.0)
 
     def _set_up(self) -> list:
+        """The submobjects, counted here; the nodes that draw each one's paint are asked
+        when the clips are written (`changes`), as `_paint_nodes` is meant to be asked:
+        an equation among them that a later item declares at its own `_prepare` is then
+        drawn by its glyph nodes in every export, not by its own node in the first."""
         refuse_typeset_items(self.mobjects[0], type(self).__name__)
         subs = self._submobjects()
         n = len(subs)
-        return [(lambda anim, p, i=i: anim._opacity(p, i, n),
-                 [Change(node, prop, _shown) for m in drawn_members(s) for node in m._paint_nodes()
-                  for prop in ("fill_opacity", "stroke_opacity")])
-                for i, s in enumerate(subs)]
+        return [(lambda anim, p, i=i: anim._opacity(p, i, n), s) for i, s in enumerate(subs)]
+
+    def changes(self) -> list[Change]:
+        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
+                for f, s in self._ready()
+                for c in [Change(node, prop, _shown) for node in paint_nodes(s)
+                          for prop in ("fill_opacity", "stroke_opacity")]]
 
 
 def _shown(opacity, cur):
