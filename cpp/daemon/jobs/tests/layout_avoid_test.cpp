@@ -26,6 +26,7 @@
 
 #include "layout_avoid.h"
 #include "layout_fixtures.h"
+#include "layout_poses.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
@@ -1518,6 +1519,78 @@ TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
   const auto held = messages_of(e, "LAYOUT_UNSUPPORTED");
   ASSERT_EQ(held.size(), 1u) << et::messages(e);
   EXPECT_TRUE(has(held[0], "holds the camera's view group")) << held[0];
+}
+
+// A flex row under the camera's view group: three squares (half-size 1) in a row 10 wide with a
+// gap of 0.5, the gap growing to 1 over a span (frames [10, 30)), so the second and third travel;
+// a label avoids the third, which travels, taking (1, 1.4) above it (it would meet it at (1, 0)).
+// The stage works in the container's coordinates (layout.cpp, layout_items.cpp: an item's subtree
+// down from it, never its ancestors), and avoidance below the group: every row is the camera's
+// identity's.
+struct ViewRow {
+  et::Package p;
+  std::uint32_t group = 0, row = 0, label = 0;
+  std::vector<std::uint32_t> items;
+  explicit ViewRow(const ViewCamera& camera) {
+    group = p.group();
+    p.pkg->composition->nodes[group]->key = "view";
+    if (camera.view) p.pkg->composition->view_group = group;
+    const std::uint32_t before = p.frames(10), span = p.frames(20), after = p.frames(10);
+    p.t().root = p.seq({before, span, after});
+    camera.set(p, group, before, span);
+    row = jt::flex(p, group, et::constant({0.5}));
+    p.pkg->composition->nodes[row]->kind.AsFlexContainer()->width = et::constant({10});
+    for (int k = 0; k < 3; ++k) items.push_back(p.path(row, et::unit_square()));
+    auto x = std::make_unique<S::LayoutPoseT>();
+    x->node = row;
+    x->interval = span;
+    x->rate = kLinear;
+    x->provenance = et::at_line(60);
+    auto set = std::make_unique<S::LayoutSetT>();
+    set->node = row;
+    S::FlexContainerT g;
+    g.gap = et::constant({1});
+    set->state.Set(std::move(g));
+    set->fields.push_back(palladion::daemon::jobs::layout_poses::field(S::FlexContainer::VT_GAP));
+    x->sets.push_back(std::move(set));
+    p.pkg->composition->layout_poses.push_back(std::move(x));
+    label = square(p, 0.2, {0, 0}, group);
+    avoid(p, label, {{1, 0}, {1, 1.4}}, {items[2]});
+  }
+};
+
+// Whether validation's allow-list under the view group (validate.cpp check_view_group, V1's) admits
+// a flex or grid container. Until V1's commit opens it, a container under the group is refused
+// there, and this test holds that refusal (a strict expected failure); the commit that merges V1's
+// opening sets this true, and the test holds the property.
+constexpr bool kContainersUnderTheGroup = false;
+
+TEST(ViewGroupLayout, AContainerAndAvoidanceBakeTheSameRowsUnderEveryCamera) {
+  std::optional<std::string> want;
+  std::size_t refused = 0, cameras = 0;
+  for (const ViewCamera& c : view_cameras()) {
+    SCOPED_TRACE(c.name);
+    ViewRow s(c);
+    ir::Diagnostics d;
+    auto x = run(s.p, d);
+    if (c.view && !kContainersUnderTheGroup) {
+      ++cameras;
+      EXPECT_FALSE(x) << "a container under the view group is laid out: V1 opened check_view_group's allow-list; "
+                         "set kContainersUnderTheGroup";
+      refused += !x && has(et::messages(d), "is a FlexContainer under the view group");
+      continue;
+    }
+    ASSERT_TRUE(x) << et::messages(d);
+    EXPECT_TRUE(d.items().empty()) << et::messages(d);
+    expect_origins(*x, s.label, {{0, {1, 1.4}}});
+    ASSERT_EQ(x->travels(s.items[1]).size(), 1u);
+    ASSERT_EQ(x->travels(s.items[2]).size(), 1u);
+    EXPECT_EQ(x->travels(s.items[2])[0]->to()->x(), 2);
+    const std::string got = rows_of(*x);
+    if (!want) want = got;
+    EXPECT_EQ(got, *want) << "the baked rows differ from the first camera's";
+  }
+  EXPECT_EQ(refused, cameras);
 }
 
 }  // namespace
