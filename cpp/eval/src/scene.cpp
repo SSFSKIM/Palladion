@@ -153,6 +153,23 @@ Bounds path_bounds(const EvaluatedPath& p) {
   return b;
 }
 
+/// Whether a plotted curve's polyline is drawn cut to the box about the view (curve_clip.h;
+/// by the snapshot alone, frame_snapshot.cpp drawn_path), fixed at preparation: Screen
+/// content that can never show a fill. The snapshot draws a fill only where FillOpacity
+/// is above 0 (frame_snapshot.cpp, `draws`, fill_shows), closing the outline to fill it,
+/// so an outline cut into runs would change the fill.
+/// Clipped is only a FillOpacity whose base is a constant not above 0 and that has no
+/// track: every clip kind (a tween, a step, a spring, a progress, expression or
+/// released clip) lives in the property's track, so "no track" is no writer of any
+/// kind. Nor a curve with a trim or a dash (prepared before this is narrowed): they
+/// are measured along the whole curve, and on a clipped remainder they would slide as
+/// the view moves.
+bool clips_curve(const NodePrep& p) {
+  const ValueSource& fill = p.base[std::size_t(S::PropertyId::FillOpacity)];
+  return p.embedding == S::Embedding::Screen && p.track[std::size_t(S::PropertyId::FillOpacity)] < 0 &&
+         !fill.program && !fill.reads && !(fill.values[0] > 0) && !p.ops.any;
+}
+
 // ------------------------------------------------------------------ curves
 
 /// An enclosure of a parametric surface over its whole domain, by the interval evaluator.
@@ -521,6 +538,7 @@ bool Preparer::run(std::span<const double> inputs) {
     }
   }
   if (!tracks()) return false;
+  for (NodePrep& p : e_.nodes) p.clipped_curve = p.clipped_curve && clips_curve(p);
   if (e_.defer_missing_bakes)  // a Morph without its bake is deferred as a Spring is (EvaluatorOptions)
     for (std::uint32_t i = 0; i < count; ++i)
       if (e_.nodes[i].morph && !e_.nodes[i].morph_prep.data) e_.unbaked.push_back({.node = i, .morph = true});
@@ -815,6 +833,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
         p.last = std::make_shared<NodePrep::LastSampling>();
       }
       p.geometry.kind = NodeGeometry::Kind::Path;
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::SampledCurve: {
@@ -837,6 +856,7 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       }
       p.local_bounds = path_bounds(*out);
       p.geometry = {NodeGeometry::Kind::Path, {}, std::move(out)};
+      p.clipped_curve = true;  // narrowed once the tracks are known (clips_curve)
       return true;
     }
     case S::PathSource::Morph:
@@ -1462,6 +1482,7 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     n.stroke_scale = nan;
     n.bounds.min.fill(nan);
     n.bounds.max.fill(nan);
+    n.local_bounds = n.bounds;
   }
 }
 
@@ -1553,6 +1574,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     n.geometry.path = unbaked;
     n.bounds.min.fill(std::numeric_limits<double>::quiet_NaN());
     n.bounds.max.fill(std::numeric_limits<double>::quiet_NaN());
+    n.local_bounds = n.bounds;
     return;
   }
   if (p.morph) {  // C3 V2: the morph at its progress (its style is its property steps')
@@ -1586,6 +1608,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }
+  n.local_bounds = local_bounds;  // the clip's fast return reads them (drawn_path)
   n.bounds = world_bounds(local_bounds, n.world);
 }
 

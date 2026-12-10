@@ -33,6 +33,29 @@ def contains_expr(v) -> bool:
     return False
 
 
+def constant(v):
+    """`v` as a number where it is a constant (a number, or an expression a concrete read
+    evaluates: C3 AD3's binding time), else None: the one test of whether a range end,
+    a z or a derived graph's input varies."""
+    if isinstance(v, Expr):
+        try:
+            return float(v)
+        except Exception:  # noqa: BLE001 -- a read that needs a varying value: not a constant
+            return None
+    return v
+
+
+def varies(v) -> bool:
+    """Whether `v` (a value, or a nested sequence or array) holds a value that is not constant."""
+    if isinstance(v, Expr):
+        return constant(v) is None
+    if isinstance(v, np.ndarray):
+        return v.dtype == object and any(varies(x) for x in v.flat)
+    if isinstance(v, (list, tuple)):
+        return any(varies(x) for x in v)
+    return False
+
+
 def expr_batch(rows) -> np.ndarray:
     """A batch (an array of points or numbers) holding an expression, with every element
     an `Expr`: numpy's ufuncs act on an object array element by element, so a constant
