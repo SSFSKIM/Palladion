@@ -14,6 +14,11 @@ pld_library(pld_render_tier1 SOURCES ${_tier1_sources} DEPS pld_tier1_shaders PU
 # Tier 1's CPU arithmetic, no device: the node pool's cap at 2^32 words (src/internal.h, most_nodes).
 pld_test(pld_render_tier1_test SOURCES tests/tier1_test.cpp DEPS pld_render_tier1)
 
+# HalfEncode: the production half encodes of Tier 1 and Tier 0 over every finite float and both
+# infinities against the CPU's integer encodes (C1 FD10, Rounding), reported and not gated. Labelled
+# gpu, so the gate's gpu-smoke runs it on the mini and the L4; it skips outside a gate job.
+pld_test(pld_render_tier1_half_encode SOURCES tests/half_encode_test.cpp DEPS pld_render_tier1 pld_render_tier0_gpu pld_tier1_shaders LABELS gpu)
+
 # The tile variant's pixel-rate shading: nothing its per-sample fragments compute is left a call
 # (shaders/tier1/tier1_tile.slang, "Inlining"). The AIR step runs where the Metal toolchain is installed;
 # labelled gpu so that it runs in the gate's mac GPU job, whose PALLADION_REQUIRE_METAL_TOOLCHAIN=1

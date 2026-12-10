@@ -4,8 +4,8 @@
   tools/on <host> --no-sync <command...>
   tools/on <host> --commit <sha> <command...>
 
-<host> is a gate host from ci/hosts.toml (mac, mini, linux, l4, cross) or an ssh
-alias. The worktree's files (tracked, plus untracked files that are not
+<host> is a machine of ci/hosts.toml, a gate host there (mac, mini, linux, l4, cross:
+each reaches its `machine`), or an ssh alias; `=<alias>` takes the alias as it is. The worktree's files (tracked, plus untracked files that are not
 ignored) are synced to ~/c1/<worktree name>/ on that machine, then the command
 runs there from that directory inside tools/env, so the machine's dependency
 install for this lock is on its paths. With --commit, the files of that commit
@@ -28,6 +28,7 @@ remaining jobs there. A machine the run does not use syncs as before, and
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import os
 import shlex
 import subprocess
@@ -39,15 +40,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SSH = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
 MANIFEST = ".pld-sync-manifest"
+SSH_LOST = 255  # ssh's own exit status: the machine did not answer or the connection broke
+#   (a sync that meets it exits with it too, so the gate can tell a lost machine from a failure)
+
+
+def machine_spec(host: str) -> tuple[str, dict]:
+    """(ssh target, its [machine.*] keys) for a machine, a role or an ssh alias, in that
+    order. A role reaches its `machine` (never a pick: `tools/on l4` is the L4)."""
+    table = tomllib.loads((ROOT / "ci/hosts.toml").read_text())
+    hosts, machines = table.get("host", {}), table.get("machine", {})
+    if host in machines:  # before roles: the gate names the machine it picked
+        return machines[host].get("ssh", host), machines[host]
+    if host in hosts:
+        name = hosts[host].get("machine") or hosts[host].get("ssh")
+        if not name:
+            raise SystemExit(f"tools/on: host {host!r} has no ssh machine")
+        spec = machines.get(name, {})
+        return spec.get("ssh", name), spec
+    return host, next((m for m in machines.values() if m.get("ssh") == host), {})
 
 
 def ssh_target(host: str) -> str:
-    hosts = tomllib.loads((ROOT / "ci/hosts.toml").read_text()).get("host", {})
-    if host in hosts:
-        if not hosts[host].get("ssh"):
-            raise SystemExit(f"tools/on: host {host!r} has no ssh machine")
-        return hosts[host]["ssh"]
-    return host
+    return machine_spec(host)[0]
 
 
 def remote_dir() -> str:
@@ -56,20 +70,105 @@ def remote_dir() -> str:
 
 LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 
+# A bash function for the machine's side: `procs_under DIR` prints `proc<TAB>pid<TAB>
+# name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
+# user whose working directory is DIR or inside it (DIR resolved: pwd -P). Linux reads
+# /proc, macOS lsof; it ends with `scan-ok` only when the scan completed (else
+# `scan-failed`), so a caller that deletes reads only a completed scan as idle.
+# - name: on Linux the command line's first word (palladiond re-executes itself through
+#   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
+#   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
+# - run id: the process's PALLADION_GATE_RUN_ID (Linux only: macOS shows no environment);
+# - run tag (macOS only, where no environment can be read; empty on Linux, where the run id
+#   decides alone): the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a
+#   daemon a gate job started carries (tools/lib/gate.py runtime_dir).
+PROCS_SH = " ".join(line.strip() for line in r"""
+procs_under() { local root=$1 p c n r t;
+  if [ -d /proc/self ]; then
+    for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue;
+      case "$c/" in "$root"/*)
+        n=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n 1); n=${n##*/};
+        [ -n "$n" ] || { n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/}; };
+        [ -n "$n" ] || n=$(cat "$p/comm" 2>/dev/null); n=${n//[$'\t\r']/ };
+        r=$(tr '\0' '\n' < "$p/environ" 2>/dev/null | sed -n 's/^PALLADION_GATE_RUN_ID=//p' | head -n 1);
+        printf 'proc\t%s\t%s\t%s\t%s\t\n' "${p#/proc/}" "$n" "$c" "${r//[$'\t\r']/ }";;
+      esac;
+    done;
+  else
+    _o=$(lsof -a -d cwd -u "$(id -u)" -Fpcn 2>/dev/null) || { echo scan-failed; return 1; };
+    _l=$(printf '%s\n' "$_o" | awk -v root="$root/" '/^p/ { pid = substr($0, 2) } /^c/ { cmd = substr($0, 2) }
+      /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "%s\t%s\t%s\n", pid, cmd, n }')
+      || { echo scan-failed; return 1; };
+    while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue; n=${n//[$'\r']/ };
+      t=$(ps -ww -o command= -p "$p" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
+      t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t\t%s\n' "$p" "$n" "$c" "${t%/}";
+    done <<< "$_l";
+  fi; echo scan-ok; }
+""".strip().splitlines()) + "\n"
+DAEMON = "palladiond"
 
-def live_lock() -> Path:
+
+def run_tag(run_id: str) -> str:
+    """A short stand-in for a gate run id, in the runtime directory the run's daemons use
+    (/tmp/pld-run-<tag>: a socket path has to stay short), so its daemons can be told apart
+    by their command line, the only thing macOS shows of another process."""
+    return hashlib.sha256(run_id.encode()).hexdigest()[:12]
+
+
+def own(line: str, run_id: str | None) -> bool:
+    """A `proc` line (procs_under) of a process gate run `run_id` started (any node of it, or
+    of an earlier attempt that --resume continues): its environment carries the run id
+    (Linux, where it decides alone), or, with no run id to read (macOS), a palladiond whose
+    socket is in the run's runtime directory."""
+    f = (line.split("\t") + [""] * 6)[:6]
+    if not run_id:
+        return False
+    if f[4]:  # the environment says which run it is (Linux): that alone decides
+        return f[4] == run_id
+    # else only a daemon whose socket is in the run's runtime directory (macOS shows no environment)
+    return f[2] == DAEMON and f[5] != "" and f[5] == run_tag(run_id)
+
+
+def not_own_filter(run_id: str | None) -> str:
+    """A shell pipeline stage keeping the `procs_under` lines that are not gate run `run_id`'s
+    own (`own`, in awk: strings compared as strings), and every line that is not a process."""
+    return (f"awk -F'\\t' -v id={shlex.quote(run_id or '')} -v tag={shlex.quote(run_tag(run_id) if run_id else '')} "
+            f"-v d={DAEMON} " + shlex.quote(
+                '$1 != "proc" || id == "" || ($5 != "" ? "x" $5 != "x" id : ($3 != d || $6 == "" || "x" $6 != "x" tag))'))
+
+
+def describe_procs(lines: list[str]) -> str:
+    """The processes `procs_under` printed, for a refusal: pids and names; one a gate run
+    left with that run, and what to do about it; a daemon named as one, with how to stop it."""
+    procs = [x.split("\t") for x in lines if x.startswith("proc\t") and len(x.split("\t")) >= 3]
+    parts = []
+    for _, pid, cmd, *rest in procs:
+        run, tag = (rest + ["", "", ""])[1:3]
+        notes = []
+        if run or tag:
+            notes.append(f"left by gate run {run}" if run else f"left by the gate run whose daemons live in /tmp/pld-run-{tag}")
+            notes.append(f"if no `tools/gate run` {'with that id ' if run else ''}is running on the machine that "
+                         f"started it, that run is dead: end it with `kill {pid}`; else wait for it")
+        if cmd == DAEMON:
+            notes.append(f"a Palladion daemon, safe to stop: `palladion daemon stop` from that checkout, or `kill {pid}`")
+        parts.append(f"{pid} {cmd}" + (f" ({'; '.join(notes)})" if notes else ""))
+    return ", ".join(parts)
+
+
+def live_lock(name: str | None = None) -> Path:
     """Held by a gate run that reaches other machines, for the whole run, and by a sync
     while it writes; the holder writes `run <id> <machine>...` or `sync <pid> <machine>`.
-    Named like the remote directory, which is the thing shared."""
+    Named like the remote directory, which is the thing shared (`name`: another
+    checkout's, for `tools/gate sweep`)."""
     d = Path.home() / ".local/share/palladion-gate/live"
     d.mkdir(parents=True, exist_ok=True)
-    return d / f"{ROOT.name}.lock"
+    return d / f"{name or ROOT.name}.lock"
 
 
-def take_live(holder: str, wait: bool) -> int | None:
+def take_live(holder: str, wait: bool, name: str | None = None) -> int | None:
     """The lock's descriptor, now held with `holder` written in it; None when it is busy
     and not `wait`."""
-    fd = os.open(live_lock(), os.O_RDWR | os.O_CREAT, 0o644)  # never truncated by a contender
+    fd = os.open(live_lock(name), os.O_RDWR | os.O_CREAT, 0o644)  # never truncated by a contender
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:
@@ -95,6 +194,7 @@ def worktree_files() -> list[str]:
 
 def sync(target: str, commit: str | None) -> None:
     rdir = remote_dir()
+    live = os.environ.get(LIVE_ENV) or ""
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -112,17 +212,38 @@ def sync(target: str, commit: str | None) -> None:
             raise SystemExit("tools/on: a path contains a newline")
         lst = Path(tmp) / "files"
         lst.write_text("\n".join(files) + "\n")
-        # Invalidate the record first: a gate job checking it sees any sync that has begun.
-        subprocess.run([*SSH, target, f"mkdir -p {shlex.quote(rdir)} && echo syncing > {shlex.quote(rdir)}/.pld-sync-commit"],
-                       check=True)
+        # Refuse a checkout something still works in (an earlier run's node, a test's daemon):
+        # the sync would change its files under it. Then invalidate the record: a gate job
+        # checking it sees any sync that has begun.
+        r = subprocess.run([*SSH, target, "bash -s"], input=PROCS_SH + (
+            f"mkdir -p {shlex.quote(rdir)} && root=$(cd {shlex.quote(rdir)} && pwd -P) || exit 1\n"
+            # a gate run's own sync passes over the run's own processes (a resume's leftovers)
+            f'out=$(procs_under "$root" | {not_own_filter(live)}); '
+            'if printf \'%s\\n\' "$out" | grep -q \'^proc\'; then '
+            'printf \'%s\\n\' "$out"; exit 3; fi\n'
+            'printf \'%s\\n\' "$out" | grep -qx scan-ok || exit 4\n'
+            f"echo syncing > {shlex.quote(rdir)}/.pld-sync-commit\n"), capture_output=True, text=True)
+        if r.returncode == 4:
+            raise SystemExit(f"tools/on: could not list the processes in ~/{rdir} on {target}, so nothing was synced "
+                             "(a sync could replace files under one); run beside them with --no-sync")
+        if r.returncode == 3:
+            raise SystemExit(f"tools/on: ~/{rdir} on {target} has processes working in it, so nothing was synced: "
+                             f"{describe_procs(r.stdout.splitlines())}. End them, or run beside them with --no-sync")
+        if r.returncode:
+            sys.stderr.write(r.stderr)
+            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
         # -r -l -p without -t: content decides what is written (-c), unchanged files keep their mtimes.
-        subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"], check=True)
+        r = subprocess.run(["rsync", "-rlpc", f"--files-from={lst}", f"{src}/", f"{target}:{rdir}/"])
+        if r.returncode:
+            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else r.returncode)
         prune = (f"cd {shlex.quote(rdir)} && cat > {MANIFEST}.new && "
                  f"if [ -f {MANIFEST} ]; then sort {MANIFEST} > {MANIFEST}.old.s; sort {MANIFEST}.new > {MANIFEST}.new.s; "
                  f"comm -23 {MANIFEST}.old.s {MANIFEST}.new.s | while IFS= read -r f; do rm -f -- \"$f\"; done; "
                  f"rm -f {MANIFEST}.old.s {MANIFEST}.new.s; fi; mv {MANIFEST}.new {MANIFEST} && "
                  f"printf '%s\\n' {shlex.quote(commit or 'worktree')} > .pld-sync-commit")
-        subprocess.run([*SSH, target, prune], input=lst.read_bytes(), check=True)
+        r = subprocess.run([*SSH, target, prune], input=lst.read_bytes())
+        if r.returncode:
+            raise SystemExit(SSH_LOST if r.returncode == SSH_LOST else 1)
 
 
 def main(argv: list[str]) -> int:
@@ -140,7 +261,8 @@ def main(argv: list[str]) -> int:
             break
     if not rest:
         raise SystemExit("tools/on: no command")
-    target = ssh_target(host)
+    # `=<ssh target>`: the gate's own calls, already resolved, so no name is looked up again
+    target, spec = (host[1:], {}) if host.startswith("=") else machine_spec(host)
     if do_sync:
         own = os.environ.get(LIVE_ENV)
         fd = None
@@ -157,7 +279,10 @@ def main(argv: list[str]) -> int:
             if fd is not None:
                 os.close(fd)
     line = " ".join(rest)
-    remote = f"cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
+    # a machine whose builds share it with other lanes' takes ninja's load limit by hand too:
+    # `cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l "$PALLADION_BUILD_LOAD"}`
+    load = f"export PALLADION_BUILD_LOAD={int(spec['build_load'])}; " if spec.get("build_load") else ""
+    remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
     return subprocess.run([*SSH, target, remote]).returncode
 
 

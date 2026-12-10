@@ -50,7 +50,7 @@ struct CompositeParams {
     StructuredBuffer<float> viewTables;    // the OpenColorIO views' tables (view_transforms.slang)
 #endif
 #if COMPOSITE_STEP != COMPOSITE_RUN
-    RWTexture2D<float4> target;            // rgba8unorm, sRGB-encoded
+    WTexture2D<float4> target;             // rgba8unorm, sRGB-encoded; write-only, so Metal gets no texture fence
 #endif
 #if COMPOSITE_STEP == COMPOSITE_RUN
     RWStructuredBuffer<float4> runOW;      // the open run: sum O', sum W'
@@ -135,7 +135,7 @@ float3 closeRun(float4 ow, float4 s, OverlayRec ov) {
 void writeFinal(int2 p, float3 lin) {
     float3 e = srgbEncode(saturate(lin));
     float3 code = floor(e * 255.0 + 0.5);
-    gC.target[p] = float4(code / 255.0, 1.0);
+    gC.target.Store(p, float4(code / 255.0, 1.0));
 }
 #endif
 
@@ -147,14 +147,13 @@ void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
     uint k = gC.u.size.z, n = gC.u.size.w;
     float4 runOW = ow, runS = float4(s, 1.0);
     float3 acc = float3(0);
+    bool split = false;
     if (k > 0u) {
         float4 prevOW = gC.runOW[pix], prevS = gC.runS[pix];
-        acc = gC.frameOut[pix].xyz;
-        bool split = false;
         if ((gC.u.overlay.w & kFlagRuns) != 0u) {
             OverlayRec prev = overlayAt(gC.u.overlay.z, pix);
             split = any(prev.raw != ov.raw);
-            if (split) acc += (prevS.w / float(n)) * closeRun(prevOW, prevS, prev);
+            if (split) acc = gC.frameOut[pix].xyz + (prevS.w / float(n)) * closeRun(prevOW, prevS, prev);
         }
         if (!split) {
             runOW = prevOW + ow;
@@ -162,12 +161,15 @@ void accumulate(int2 p, uint pix, float4 ow, float3 s, OverlayRec ov) {
         }
     }
 #if COMPOSITE_STEP == COMPOSITE_LAST
+    if (k > 0u && !split) acc = gC.frameOut[pix].xyz;
     acc += (runS.w / float(n)) * closeRun(runOW, runS, ov);
     writeFinal(p, acc);
 #else
     gC.runOW[pix] = runOW;
     gC.runS[pix] = runS;
-    gC.frameOut[pix] = float4(acc, 0.0);
+    // The closed runs' shares change only where a run closes; elsewhere frameOut keeps its value
+    // (K6.f: reading and rewriting it at every step was 32 of the 132 bytes a step moves per pixel).
+    if (k == 0u || split) gC.frameOut[pix] = float4(acc, 0.0);
 #endif
 #endif
 }

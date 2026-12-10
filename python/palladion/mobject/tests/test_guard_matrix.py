@@ -422,3 +422,13 @@ def test_a_registering_module_is_known_by_its_file_and_canonical_name(script):
     root = str(Path(__file__).resolve().parents[4])
     run = subprocess.run([sys.executable, "-c", script], cwd=root, capture_output=True, text=True)
     assert run.returncode == 0 and run.stdout.strip() == "ok", run.stderr + run.stdout
+
+
+def test_bool_of_an_equality_names_where_and_the_identity_forms():
+    # `in` over a list truth-tests each `==`, which is a condition: the refusal says so, and
+    # gives `is` and the identity form of membership
+    x, y = X.time(), X.time() * 2.0
+    with pytest.raises(DiagnosticError) as info:
+        x in [y]  # noqa: B015 (the read under test)
+    m = str(info.value)
+    assert "pass it to `where`" in m and "use `is`" in m and "any(x is item for item in seq)" in m, m

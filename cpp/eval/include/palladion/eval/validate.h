@@ -16,6 +16,9 @@
 //   value, or the node a field naming ExprGraph nodes directly holds (a
 //   ParametricCurve coordinate). The walk is driven by the attribute through the
 //   binary schema, so a sink added to the schema needs no code here.
+// - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
+//   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
+//   no item (not an integer from 0 to the number of the glyph's alternates).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -24,6 +27,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 
 namespace reflection {
@@ -35,11 +39,16 @@ namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// The same with the package's resources, which bind its Sampled tables where a value is
+/// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
+/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices.
+bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
 /// package has no composition or fails before they are computed.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through);
+                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
@@ -51,6 +60,28 @@ bool check_narrations(const schema::ScenePackage& package, ir::Diagnostics& diag
 /// frames) overlap: mixing is not defined yet. NARRATION_OVERLAP names both and the frames.
 bool check_narration_overlap(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                              ir::Diagnostics& diagnostics);
+
+/// A Glyph's Choice (C3 AD9), given the graph's binding times through reads (`through`,
+/// facts_through_reads', indexed as `graph`): PACKAGE_INVALID naming the node when it varies
+/// with time on a glyph whose Geometry track holds a WarpClip (the clip's geometry holds after
+/// it, and belongs to one item), and when it is constant and not an integer from 0 to the number
+/// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
+/// or an expression of constants and of Property reads of constants, transitively, its Sampled
+/// tables bound from `resources` when given. One that reads a world or a box is not (those need
+/// the layout and the typeset outlines, which come after validation): its glyph is appended to
+/// `deferred`, for check_deferred_choices. validate_expressions calls it; true when it adds
+/// nothing.
+bool check_choices(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> through,
+                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr,
+                   std::vector<std::uint32_t>* deferred = nullptr);
+
+/// The deferred constant choices of `glyphs` (validate_expressions' `deferred`), on `package` laid out and
+/// typeset: each evaluated, and refused as check_choices refuses one at validation where it
+/// selects no item. A glyph the typeset stage has not bound is skipped (the entity stage refuses
+/// it) and, with `unchecked`, listed there: still owed a check. The build's bake stage calls it;
+/// true when it adds nothing.
+bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
+                            ir::Diagnostics& diagnostics, std::vector<std::uint32_t>* unchecked = nullptr);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the

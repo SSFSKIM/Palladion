@@ -100,8 +100,10 @@ struct Bounds {
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when a curve's sampling ran out of its limits (plot.h sample_curve):
-  /// the points are then not the curve, and no snapshot draws them (PLOT_UNRESOLVED).
+  /// False when a curve's sampling ran out of its limits (plot.h sample_curve: a
+  /// budget of segment visits per piece, a depth of bisection, and no parameter left
+  /// between a segment's ends): the points are then not the curve, and no snapshot
+  /// draws them (PLOT_UNRESOLVED).
   bool complete = true;
 };
 
@@ -112,7 +114,10 @@ struct NodeGeometry {
     PathResource,  // a PathData resource of the package: a Path2D's, a Glyph's outline, or a Text's or
                    // Equation's outlines; under a trim, where it is the whole range (path_ops.h draws_as_source)
     Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
-                   // a warp, or a path trimmed or dashed
+                   // a warp, or a path trimmed or dashed. A Screen curve that cannot show a fill and has
+                   // no trim or dash has its drawn points cut to a box about the view through its world
+                   // transform (curve_clip.h): by the snapshot alone, never here, so every reader of the
+                   // scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
   };
@@ -140,6 +145,8 @@ struct EvaluatedNode {
   NodeGeometry geometry;
   /// The geometry's bounds in world coordinates (control points; strokes not included).
   Bounds bounds;
+  /// The same in local units, before the world transform (`geometry.path`'s, when it is a Path).
+  Bounds local_bounds;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
 };

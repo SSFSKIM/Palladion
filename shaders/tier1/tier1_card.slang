@@ -208,14 +208,14 @@ float slugPixelCoverage(CardGlyph g, float2 local, float4 d) {
 // glyph whose path-to-card map mirrors (negative determinant) has its quad wound the other way, so
 // the rasteriser's facing is turned back to the card's before lighting.
 [ForceInline]
-float4 cardColour(uint gi, float2 local, float4 d, float3 world, bool front) {
+float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, bool front) {
     CardGlyph g = gCard.glyphs[gi];
     float a = g.color.a * slugPixelCoverage(g, local, d);
     DrawRec r = gScene.draws[g.meta.x];
     if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
     r.base = float4(g.color.rgb, 1.0);
     bool mirrored = g.xf.x * g.xf.w - g.xf.z * g.xf.y < 0.0;
-    return float4(sceneRadiance(r, world, r.normal[2].xyz, front != mirrored) * a, a);
+    return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
 }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores

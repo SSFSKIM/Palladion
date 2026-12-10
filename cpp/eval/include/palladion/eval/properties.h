@@ -33,6 +33,16 @@ std::span<const PropertyInfo> properties();
 void tween_value(schema::PropertyId id, std::span<const double> from, std::span<const double> to, double r,
                  std::span<double> out);
 
+/// The cosine and sine of a node's Angle, as its local transform takes them: one compiled
+/// function (properties.cpp), so that every caller, scene evaluation and the range evaluator
+/// (range.cpp) alike, gets the same two doubles for a turn. They are std::cos's and std::sin's
+/// as two separate calls, never fused into one sincos (whose last bit differs on Apple's libm),
+/// so a turn also agrees with an expression's sin and cos of the same angle (expr_ops.cpp).
+struct Turn {
+  double cos = 1, sin = 0;
+};
+Turn turn_of(double angle);
+
 /// `q` (x, y, z, w) at unit length; the identity when it has no length or is not finite.
 std::array<double, 4> unit_quaternion(std::array<double, 4> q);
 

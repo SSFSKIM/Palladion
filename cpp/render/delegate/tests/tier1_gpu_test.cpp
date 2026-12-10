@@ -79,8 +79,8 @@ Frame render(rhi::Device& dev, const std::vector<std::uint8_t>& package, rhi::Re
   const dl::RenderStats stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& r) {
     if (r.frame != 0) return;
     f.key = r.frame_key;
-    f.rgba = r.pixels->rgba8;
-    f.entity = r.pixels->entity;
+    f.rgba = r.pixels().rgba8;
+    f.entity = r.pixels().entity;
   }, true, true);
   EXPECT_EQ(stats.rendered, 1u) << "the hold renders once";
   EXPECT_EQ(f.entity.size(), std::size_t(kW) * kH);
@@ -102,7 +102,7 @@ std::vector<Frame> render_all(rhi::Device& dev, const std::vector<std::uint8_t>&
   for (std::int64_t f = 0; f < pkg->frame_count(); ++f) frames.push_back(f);
   std::vector<Frame> out(frames.size());
   const dl::RenderStats stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& r) {
-    out[std::size_t(r.frame)] = {r.frame_key, r.pixels->rgba8, r.pixels->entity};
+    out[std::size_t(r.frame)] = {r.frame_key, r.pixels().rgba8, r.pixels().entity};
   }, true, false);
   EXPECT_EQ(stats.rendered, frames.size()) << "reuse is off";
   return out;

@@ -886,3 +886,17 @@ def test_stop_kills_a_daemon_hung_in_a_job_and_its_native_owner_kills_nothing(rt
                for e in r["events"]), r
     o = owner.result()
     assert o["kind"] == "DaemonDied" and not k3.kills(o["events"]), o
+
+
+def test_the_native_client_starts_the_daemon_with_the_machines_idle_limit(rt, monkeypatch):
+    """`palladion`'s client passes no --idle-exit; the daemon it starts takes the variable it
+    inherits, and the start line says so."""
+    monkeypatch.setenv("PALLADION_DAEMON_IDLE_EXIT", "300")
+    a = argv(rt, "connect")
+    for i in range(len(a) - 1, 0, -1):  # the harness's --idle-exit 900, which would win
+        if a[i - 1:i + 1] == ["--daemon-arg", "--idle-exit"]:
+            del a[i - 1:i + 3]
+    p = subprocess.run(a, capture_output=True, text=True, timeout=WAIT)
+    assert p.returncode == 0, p.stderr
+    [line] = started(json.loads(p.stdout))
+    assert line.endswith(", idle exit 300 s (PALLADION_DAEMON_IDLE_EXIT)"), line

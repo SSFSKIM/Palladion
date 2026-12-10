@@ -1,0 +1,112 @@
+{
+ "cases": [
+  {
+   "glyphs": [
+    5,
+    2
+   ],
+   "name": "a^2 + b^2 into c^2",
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     1,
+     false
+    ],
+    [
+     2,
+     false,
+     0,
+     true
+    ],
+    [
+     2,
+     true,
+     1,
+     true
+    ],
+    [
+     3,
+     false,
+     0,
+     true
+    ],
+    [
+     4,
+     false,
+     1,
+     true
+    ]
+   ],
+   "source": [
+    "a^2",
+    "+",
+    "b^2"
+   ],
+   "target": [
+    "c^2"
+   ]
+  },
+  {
+   "glyphs": [
+    2,
+    5
+   ],
+   "name": "c^2 into a^2 + b^2",
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     1,
+     false
+    ],
+    [
+     0,
+     true,
+     2,
+     false
+    ],
+    [
+     1,
+     true,
+     2,
+     true
+    ],
+    [
+     0,
+     true,
+     3,
+     false
+    ],
+    [
+     1,
+     true,
+     4,
+     false
+    ]
+   ],
+   "source": [
+    "c^2"
+   ],
+   "target": [
+    "a^2",
+    "+",
+    "b^2"
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/v5_transform_typeset.py",
+ "manim": "0.20.1"
+}

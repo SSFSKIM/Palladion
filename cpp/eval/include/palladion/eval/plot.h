@@ -59,8 +59,12 @@ PlotBreaks plot_breaks(const Program& program, double t0, double t1, const Box& 
 /// starts a new run with a MoveTo, never a chord across it; so does a point that is
 /// not finite. A steep run beside a pole is kept, certified by its monotone box.
 /// `complete` is false, and the points then are not the curve within the tolerance,
-/// when a segment is still uncertified after the bisections allowed (an
-/// oscillation finer than they reach) or the break search ran out of its budget.
+/// when a segment is still uncertified where its bisection stops: no double left
+/// strictly between its ends, the depth limit (60 bisections: deeper than a pole
+/// needs), or the piece's budget of 2^17 segment visits spent (spent at a visit's
+/// entry: a segment met after it is not probed); or when the break search ran out of
+/// its budget. The visits are depth-first in a fixed order, so where the sampling
+/// stops is a function of the curve and the tolerance alone.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
                            std::span<const double> inputs, std::span<const double> reads, double tolerance);
 

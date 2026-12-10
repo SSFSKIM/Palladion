@@ -1,0 +1,15 @@
+# K9's lock fragment (C1 FD1, FD6, FD14; owner K9). Format: deps.lock's header.
+
+# The frame cache's codec (FD6: one losslessly compressed raw frame per render key under
+# <cache root>/frames/). Linked statically into palladiond, so the engine build id names it.
+[[dep]]
+name = "zstd"
+version = "1.6.0"
+kind = "cmake"
+url = "https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz"
+sha256 = "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8"
+strip = 1
+source_subdir = "build/cmake"
+args = ["-DZSTD_BUILD_PROGRAMS=OFF", "-DZSTD_BUILD_SHARED=OFF", "-DZSTD_BUILD_STATIC=ON",
+        "-DZSTD_BUILD_TESTS=OFF", "-DZSTD_BUILD_CONTRIB=OFF", "-DZSTD_LEGACY_SUPPORT=OFF",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"]

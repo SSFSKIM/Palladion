@@ -20,8 +20,8 @@
 //
 // Output (Y5, palladion/render/tier0/gpu_resolve.h): per pixel a uint4 of halves, premultiplied
 // colour and alpha (sRGB-encoded), then the alpha at the four 3D sample positions; and, from
-// tier0_resolve_entity, the entity index. Halves are packed with integer code (half.slang), so SPIR-V needs no 16-bit
-// capability, and rounded to nearest even, which an RGBA16Float store would not do.
+// tier0_resolve_entity, the entity index. Halves are packed by the device's cast (half.slang), which must equal
+// to_half's rule (round to nearest even), which an RGBA16Float store would not do.
 //
 // Arithmetic that the mirror must match bit for bit (FD15: b_s and entity identical) has no sum of
 // products a compiler could fuse: b_s is 1 - prod(1 - a). A complex tile's fragments are integer

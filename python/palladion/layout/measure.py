@@ -12,10 +12,14 @@ build's own: node 0 is the root container (the outermost flex or grid above the 
 each node names its parent's index, in depth-first order (a container, then each of its
 items with its subtree). A container node carries its members as the core container
 has them, in units. A leaf is either a typeset item (its `TypesetRequest` and its em,
-units per em: the provider typesets it) or a box `(width, height, origin_x, origin_y)`:
+units per em: the provider typesets it), a box `(width, height, origin_x, origin_y)`:
 its rest extent, before its own transform, and where its local origin falls from the
-box's top-left corner (x right, y down). A path item's box is the bounds of its control
-points, strokes not included, as the build's layout stage takes it. The request carries
+box's top-left corner (x right, y down), or a group (`GroupExtent`). A path item's box is
+the bounds of its control points, strokes not included, as the build's layout stage takes
+it. A `Group` item (a table, a matrix or a brace label under the group its container makes
+for it, or any other owner's group node) is one box over its subtree, as the stage
+measures it (`GroupExtent`): what it carries is already under the group's measured linear
+part, so its `linear` is None. The request carries
 every member that changes a box: a container's own (its size, a grid's tracks, areas,
 padding and alignment), and what an item states (`ItemLayout`: its growth, shrink,
 basis, alignment, placement and own size; None when it states nothing). An item out of
@@ -109,6 +113,72 @@ class ItemLayout:
     height: float | None = None
 
 
+_AFFINE_ID = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0))
+
+
+def _mul(a, b) -> tuple:
+    """`a * b` of two 3x4 affines (rows x, y, z; the last column the translation), summed
+    in the order layout_items.cpp's `Affine::operator*` sums."""
+    out = []
+    for i in range(3):
+        row = []
+        for j in range(4):
+            v = a[i][3] if j == 3 else 0.0
+            for k in range(3):
+                v = v + a[i][k] * b[k][j]
+            row.append(v)
+        out.append(tuple(row))
+    return tuple(out)
+
+
+def _planar_identity(a) -> bool:
+    return a[0][0] == 1 and a[0][1] == 0 and a[0][3] == 0 and a[1][0] == 0 and a[1][1] == 1 and a[1][3] == 0
+
+
+def _put(a, x: float, y: float) -> tuple[float, float]:
+    """A point of the plane z = 0 under `a`, as `Items::Bounds::add` maps it."""
+    if _planar_identity(a):
+        return x, y
+    return a[0][0] * x + a[0][1] * y + a[0][3], a[1][0] * x + a[1][1] * y + a[1][3]
+
+
+@dataclass(frozen=True)
+class GroupExtent:
+    """A `Group` item's subtree in the group's measured frame, as the build's layout stage
+    measures it (cpp/daemon/jobs/src/layout_items.cpp, `Items::measure` for a Group and
+    `Items::contribute`): every node beneath the group under the group's measured linear
+    part composed with each node's own transform down to it (translation included).
+
+    `bounds` is `(x0, y0, x1, y1)` over every path's control points so mapped (None when
+    no path has any); `typeset` is each text and equation beneath it as `(request, em,
+    affine)`, its 3x4 affine into the frame (rows x, y, z), since its box is the
+    provider's to typeset: the corners `(0, -depth)` to `(width, height)` of its typeset
+    box go under that affine. A glyph, a tracker, an audio stem or a group beneath it adds
+    nothing of its own. `extent` is the box the stage computes from them."""
+
+    bounds: tuple[float, float, float, float] | None
+    typeset: tuple[tuple[TypesetRequest, float, tuple], ...] = ()
+
+    def extent(self, metrics=None) -> tuple[float, float, float, float]:
+        """`(width, height, origin_x, origin_y)`, the stage's `Bounds::extent`: the box,
+        with the point the group's local origin goes to measured from its top-left corner
+        (x right, y down); an empty extent is a point at the origin. `metrics(request,
+        em)` answers a typeset leaf's `(width, height, depth)` in units; needed only when
+        the group holds one."""
+        pts = [] if self.bounds is None else [(self.bounds[0], self.bounds[1]), (self.bounds[2], self.bounds[3])]
+        if self.typeset and metrics is None:
+            raise ValueError("a group holding a text or an equation is measured from its typeset boxes: give "
+                             "metrics(request, em) -> (width, height, depth)")
+        for request, em, a in self.typeset:
+            w, h, d = metrics(request, em)
+            pts.extend(_put(a, x, y) for x in (0.0, w) for y in (-d, h))
+        if not pts:
+            return (0.0, 0.0, 0.0, 0.0)
+        x0, x1 = min(p[0] for p in pts), max(p[0] for p in pts)
+        y0, y1 = min(p[1] for p in pts), max(p[1] for p in pts)
+        return (x1 - x0, y1 - y0, -x0, y1)
+
+
 @dataclass(frozen=True)
 class LayoutNode:
     """One node of a request: a container, a typeset leaf (`typeset` with its `em`), or a
@@ -119,6 +189,7 @@ class LayoutNode:
     typeset: TypesetRequest | None = None
     em: float | None = None
     box: tuple[float, float, float, float] | None = None
+    group: GroupExtent | None = None
     item: ItemLayout | None = None  # what it states as an item of its parent; None: nothing
     # Its constant base linear part as the stage measures it (`measured_linear`), rows of the
     # 3x3 matrix; None for the identity, and for the root, whose own transform places the
@@ -126,8 +197,9 @@ class LayoutNode:
     linear: tuple[tuple[float, float, float], ...] | None = None
 
     def __post_init__(self) -> None:
-        if (self.container is not None) + (self.typeset is not None) + (self.box is not None) != 1:
-            raise ValueError("a layout node is a container, a typeset leaf or a box")
+        if (self.container is not None) + (self.typeset is not None) + (self.box is not None) + \
+                (self.group is not None) != 1:
+            raise ValueError("a layout node is a container, a typeset leaf, a box or a group")
         if (self.typeset is None) != (self.em is None):
             raise ValueError("a typeset leaf, and only one, carries its em")
 
@@ -151,6 +223,8 @@ class LayoutRequest:
                 item += f" under {n.linear!r}"
             if n.box is not None:
                 return f"box {n.box[0]:g}x{n.box[1]:g}{item}"
+            if n.group is not None:
+                return f"group({n.group.bounds!r}, {len(n.group.typeset)} typeset){item}"
             if n.typeset is not None:
                 return f"{n.typeset.kind} {n.typeset.source!r}{item}"
             c = n.container
@@ -240,28 +314,60 @@ def _grid_align(v) -> str:
 _IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 
 
-def _base(node: Node, prop: str, unset: tuple) -> tuple:
+def _reads_and_varies(v) -> tuple[bool, bool]:
+    """Whether expression `v` reads the scene (a node's value), and whether it varies of
+    itself: time, a runtime input, a parameter, or a loop variable free outside its loop
+    (`has_loop` is scoped: a loop binds its own index and state). The stage's facts
+    (layout_items.cpp, `base`: `has_read`; `has_time`, `has_runtime_input`, `free`,
+    `params`)."""
+    from palladion.expr import leaves
+
+    varies = v.has_runtime_input or v.has_param or v.has_loop
+    reads = False
+    for x in leaves(v):
+        if x.op == fb.ExprOp.Read:
+            reads = True
+        elif x.op == fb.ExprOp.Time:
+            varies = True
+    return reads, varies
+
+
+def _base(node: Node, prop: str, unset: tuple, *, refuse: bool = False) -> tuple:
     """A property's constant base value (`Node.base`: authored, never evaluated); `unset`
     where it varies or is FROM_CURRENT: the stage measures only the constant part, and a
-    value that varies acts as a clip does."""
+    value that varies acts as a clip does. With `refuse`, the property is classified whole,
+    as the stage's `Items::base` classifies its outputs: unset when any component varies;
+    else refused when any component reads the scene (constant only through a read, it
+    cannot be evaluated before layout). The stage measures such a read as varying when a
+    clip animates the node it reads; Python, asking before the timeline exists, cannot tell
+    the two apart, so it refuses both."""
     v = node.base(prop)
-    out = tuple(fold(c) for c in (v if isinstance(v, tuple) else (v,)))
+    comps = v if isinstance(v, tuple) else (v,)
+    if refuse:
+        facts = [_reads_and_varies(c) for c in comps if isinstance(c, Expr)]
+        if any(varies for _, varies in facts):
+            return unset
+        if any(reads for reads, _ in facts):
+            raise TypeError(f"{label(node)}: its base {prop} is read from the scene (another node's value), which "
+                            "the build cannot evaluate before layout, so the room it takes is unknown: write the "
+                            "value itself, or read the item through the engine, as `item.live`")
+    out = tuple(fold(c) for c in comps)
     return out if all(isinstance(c, float) for c in out) else unset
 
 
-def measured_linear(node: Node) -> tuple[tuple[float, float, float], ...]:
+def measured_linear(node: Node, *, refuse: bool = False) -> tuple[tuple[float, float, float], ...]:
     """`node`'s base linear part as the build's layout stage measures it, R · Rz(angle) · S
     (cpp/daemon/jobs/src/layout_items.cpp, `Items::transform` without the translation),
     as the rows of a 3x3 matrix. A rotation is normalized as the evaluator's is; one of
     no finite length is the identity."""
-    x, y, z, w = _base(node, "rotation", (0.0, 0.0, 0.0, 1.0))
+    x, y, z, w = _base(node, "rotation", (0.0, 0.0, 0.0, 1.0), refuse=refuse)
     norm = math.sqrt(x * x + y * y + z * z + w * w)
     if math.isfinite(norm) and norm > 0:
         x, y, z, w = x / norm, y / norm, z / norm, w / norm
     else:
         x, y, z, w = 0.0, 0.0, 0.0, 1.0
-    (a,) = _base(node, "angle", (0.0,))
-    s = _base(node, "scale", (1.0, 1.0, 1.0))
+    (a,) = _base(node, "angle", (0.0,), refuse=refuse)
+    s = _base(node, "scale", (1.0, 1.0, 1.0), refuse=refuse)
     r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
          (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
          (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
@@ -279,6 +385,47 @@ def uniform_scale(m) -> float | None:
             and abs(m[0][0] - m[1][1]) <= tol):
         return None
     return m[0][0]
+
+
+def _affine(node: Node) -> tuple:
+    """`node`'s base T · R · Rz(angle) · S as the stage measures it (`Items::transform` with
+    the translation), a 3x4 affine; a translation that varies acts as unset."""
+    m = measured_linear(node, refuse=True)
+    t = _base(node, "translation", (0.0, 0.0, 0.0), refuse=True)
+    return tuple((*m[i], t[i]) for i in range(3))
+
+
+def _group_extent(n: Node, item_of: Node, typeset_handles) -> GroupExtent:
+    """The stage's measure of Group item `n` (`Items::measure` for a Group, and
+    `Items::contribute` beneath it), refusing what the stage refuses beneath a group."""
+    m = tuple((*row, 0.0) for row in measured_linear(n, refuse=True))  # the measured linear part, no translation
+    xs: list[float] = []
+    ys: list[float] = []
+    typeset: list = []
+    stack = [(c, m) for c in reversed(n.children)]  # each node with its parent's affine into the frame
+    while stack:
+        c, above = stack.pop()
+        if isinstance(c, (Equation, Text)):
+            h = typeset_handles().get(id(c))
+            if h is not None and h._centring_pending():
+                h._hand_over()  # as the hand-over will: centred on its ink, where the stage measures it
+        a = _mul(above, _affine(c))
+        if isinstance(c, (Equation, Text)):
+            typeset.append((_node_request(c) if h is None else h._request(), float(c.style.font_size), a))
+        elif isinstance(c, Path):
+            for x, y in c.points.reshape(-1, 2):
+                px, py = _put(a, float(x), float(y))
+                xs.append(px)
+                ys.append(py)
+        elif c.KIND not in (fb.NodeKind.Group, fb.NodeKind.Glyph, fb.NodeKind.Tracker, fb.NodeKind.AudioStemNode):
+            what = (", a container, whose size is the layout's to solve" if c.KIND in _CONTAINERS else
+                    " (a path the layout reads no path data of)" if c.KIND == fb.NodeKind.Path2D else "")
+            raise TypeError(f"{label(n)}, an item of {label(item_of)}, is laid out as one box over the paths, texts "
+                            f"and groups beneath it, and {label(c)} beneath it is not one of those{what}: make it an "
+                            "item of its own, or place the group by its transform outside the container")
+        stack.extend((k, a) for k in reversed(c.children))
+    bounds = (min(xs), min(ys), max(xs), max(ys)) if xs else None
+    return GroupExtent(bounds, tuple(typeset))
 
 
 def _node_request(n: Node) -> TypesetRequest:
@@ -309,7 +456,7 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
         nodes.append(n)
         out.append(None)  # its place, before its subtree
         item = None if parent is None else _item(n, isinstance(container, Grid))
-        linear = None if parent is None else measured_linear(n)
+        linear = None if parent is None else measured_linear(n, refuse=True)
         if linear == _IDENTITY:
             linear = None
         if isinstance(n, Flex):
@@ -333,9 +480,12 @@ def _describe(root) -> tuple[LayoutRequest, list[Node]]:
             else:
                 box = (0.0, 0.0, 0.0, 0.0)
             out[me] = LayoutNode(parent, box=box, item=item, linear=linear)
+        elif n.KIND == fb.NodeKind.Group and parent is not None:
+            out[me] = LayoutNode(parent, group=_group_extent(n, container, typeset_handles), item=item)
         else:
             raise TypeError(f"{label(n)}, an item of {label(container)}, is not one the layout can measure: a layout "
-                            "item is a text, an equation, a path, or a flex or grid container; put it in one of "
+                            "item is a text, an equation, a path, a group of those, or a flex or grid container; "
+                            "put it in one of "
                             "those forms, or place it by its transform outside the container")
         if out[me].container is not None:
             for c in n.children:
@@ -452,5 +602,5 @@ class RecordedLayout(RecordedBoxes):
         return self.layouts[request]
 
 
-__all__ = ["FlexLayout", "GridLayout", "ItemLayout", "LayoutNode", "LayoutRequest", "LayoutBox", "RecordedLayout",
+__all__ = ["FlexLayout", "GridLayout", "GroupExtent", "ItemLayout", "LayoutNode", "LayoutRequest", "LayoutBox", "RecordedLayout",
            "layout_request"]

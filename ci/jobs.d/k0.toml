@@ -2,21 +2,22 @@
 # in their own ci/jobs.d/<child>.toml; see tools/lib/gate.py for the keys.
 #
 # Hosts (ci/hosts.toml): `mac` is the mini, `linux` the hosted runner in CI and
-# the L4 in the local loop, `l4` the L4's GPU, `cross` comparisons on the L4.
+# the CPU build machine in the local loop, `l4` a Linux GPU (the L4 unless the run
+# picks another), `cross` comparisons where the run's Linux GPU is.
 
 # A build ends by checking that every dependency its objects recorded is in this
 # checkout (tools/lib/check_build_deps.py): an incremental build trusts them.
 [[job]]
 name = "build"
 hosts = ["mac", "linux", "l4"]
-run = "cmake --preset release && cmake --build --preset release && tools/lib/py tools/lib/check_build_deps.py build/release"
+run = "cmake --preset release && cmake --build --preset release ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/release"
 groups = ["premerge"]
 timeout = 90
 
 [[job]]
 name = "build-sanitize"
 hosts = ["mac", "linux"]
-run = "cmake --preset sanitize && cmake --build --preset sanitize && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
+run = "cmake --preset sanitize && cmake --build --preset sanitize ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && tools/lib/py tools/lib/check_build_deps.py build/sanitize"
 groups = ["premerge"]
 timeout = 90
 
