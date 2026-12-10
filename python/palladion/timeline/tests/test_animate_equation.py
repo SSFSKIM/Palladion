@@ -484,9 +484,8 @@ def _holds_a_captured_read(value) -> bool:
 
 @pytest.mark.parametrize("edit", ["fade", "fade and a number"])
 def test_the_typesets_own_record_holds_only_what_a_base_can_hold(edit, composed) -> None:
-    """A paint of the typeset alone computed from the paint it has when the chain starts
-    (a captured read) is the chain's: the record a declaration settles on its node as base
-    holds no captured read, and the package is valid with the glyphs declared after it."""
+    """A paint of the typeset alone computed from its own paint (`fade`) reads it as a
+    number: the record a declaration settles on its node as base holds no captured read."""
     eq = _typeset("MathTex")
     chain = eq.animate.fade(0.5, family=False)
     if edit == "fade and a number":
@@ -539,3 +538,63 @@ def test_a_live_read_of_a_typeset_is_the_engines_not_its_own_record(composed) ->
     from palladion.mobject.values import is_expr
 
     assert is_expr(eq.live.get_fill_opacity())
+
+
+@pytest.mark.parametrize("read", ["get_fill_opacity", "get_fill_opacities"])
+def test_a_paint_of_the_typeset_alone_that_reads_the_start_is_refused(read, composed) -> None:
+    """The typeset's own record is a base once its glyphs are declared: a value read at a
+    clip's start (one opacity, or the plural getter's one-element array) cannot be held."""
+    eq = _typeset("MathTex")
+    with pytest.raises(NotImplementedError, match="fill_opacity"):
+        eq.animate.set_fill(opacity=getattr(M.at_start(eq), read)(), family=False)
+
+
+def test_a_fade_of_the_typeset_alone_is_held_and_read_by_a_later_chain(composed) -> None:
+    """Manim: the parent alone faded to 0.5, then the whole set to the parent's opacity:
+    every glyph at 0.5."""
+    eq = _typeset("MathTex")
+    faded = eq.animate.fade(0.5, family=False)
+    matched = eq.animate.set_fill(opacity=eq.get_fill_opacity())
+    pl = play(eq, faded, matched)
+    assert pl.prop(eq, P.FillOpacity, 60) == pytest.approx((0.5,))
+
+
+def test_a_read_of_the_typesets_own_paint_a_chain_of_the_whole_cleared_and_plays_after_is_refused(
+        composed) -> None:
+    """The chain of the whole, written first, cleared the width set alone; played after the
+    chain that reads it, the parent's width there is still the one set alone."""
+    eq = _typeset("MathTex")
+    eq.set_stroke(width=1, family=False)
+    widened = eq.animate.set_stroke(width=4)
+    scaled = eq.animate.scale(2, scale_stroke=True)
+    with pytest.raises(NotImplementedError, match="stroke_width"):
+        play(eq, scaled, widened)
+
+
+def test_a_paint_of_the_typeset_alone_from_its_own_paint_a_chain_of_the_whole_cleared_is_refused(composed) -> None:
+    eq = _typeset("MathTex")
+    eq.set_fill(opacity=0.4, family=False)
+    eq.animate.set_fill(opacity=1.0)
+    with pytest.raises(NotImplementedError, match="fill_opacity"):
+        eq.animate.fade(0.5, family=False)
+
+
+def test_a_paint_of_the_typeset_alone_from_a_paint_of_the_whole_before_it_is_refused(composed) -> None:
+    """The parent's opacity when the fade starts is what the whole was painted with, a value
+    of the start that its record cannot hold."""
+    eq = _typeset("MathTex")
+    with pytest.raises(NotImplementedError, match="fill_opacity"):
+        play(eq, eq.animate.set_fill(opacity=0.4), eq.animate.fade(0.5, family=False))
+
+
+def test_the_package_of_a_paint_of_the_typeset_alone_builds(pld_ir, composed) -> None:
+    """The package is valid (pld-ir) with the typeset's own record settled on its node as
+    base when another item declares the glyphs."""
+    eq = _typeset("MathTex")
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    s.timeline = TL.Sequential(eq.animate.fade(0.5, family=False).set_stroke(width=2, family=False),
+                               eq.animate.set_fill(opacity=eq.get_fill_opacity()), FadeIn(eq[0]))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert eq.glyphs_declared and _same(eq.node.base("fill_opacity"), 0.5)
