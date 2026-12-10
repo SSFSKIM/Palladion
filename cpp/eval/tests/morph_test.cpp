@@ -1839,13 +1839,30 @@ TEST(Morph, UnderDeferredBakesAReadInAFrameOfANodeUnderAMaskedViewIsMasked) {
   const auto in_view = f.s.path(0, data_of(kTriangle));
   f.s.base(in_view, P::Translation, expr({read(f.s, sq, C::World, 12).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
   f.s.pkg->composition->reads.back()->frame = view;
+  // Every component of sq's place in the view, and of its place in its own coordinates
+  // (the identity, which no masked value enters), read by a node that reads nothing else.
+  std::vector<std::uint32_t> placed, own;
+  E sum = f.s.b.constant(1);
+  for (std::uint32_t c = 0; c < 16; ++c)
+    for (const std::uint32_t frame : {view, sq}) {
+      sum = sum + read(f.s, sq, C::World, c) * 0.0;
+      f.s.pkg->composition->reads.back()->frame = frame;
+      (frame == view ? placed : own).push_back(std::uint32_t(f.s.pkg->composition->reads.size() - 1));
+    }
+  f.s.base(f.s.group(), P::Opacity, expr({sum.id}));
   auto b = f.unbaked();
   ASSERT_TRUE(b);
   auto e = deferred(*b);
   ASSERT_TRUE(e);
+  const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
   for (const std::int64_t frame : {0, 15, 30}) {
     const EvaluatedScene sc = e->evaluate(frame * f.s.frame);
     for (const std::uint32_t n : {view, sq, in_view}) EXPECT_TRUE(masked(sc, n)) << frame << " " << n;
+    for (std::uint32_t c = 0; c < 16; ++c) {
+      ASSERT_TRUE(sc.has_read[placed[c]] && sc.has_read[own[c]]) << c;
+      EXPECT_TRUE(nan(sc.reads[placed[c]])) << frame << " " << c;
+      EXPECT_EQ(sc.reads[own[c]], identity[c]) << frame << " " << c;
+    }
   }
   const std::uint32_t asked[] = {in_view};
   ir::Diagnostics d;

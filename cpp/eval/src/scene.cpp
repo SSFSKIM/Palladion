@@ -1399,6 +1399,10 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, Eval
       case S::ReadChannel::World:
         if (e.frame == kWorldFrame) {
           scene.reads[r] = scene.nodes[e.node].world[e.component];
+        } else if (e.node != e.frame && !masked.empty() && masked[e.node]) {
+          // A masked node's values are NaN, its local transform's every component with
+          // them (run_step): so is its place in any frame but its own (the identity).
+          take_group([&](std::uint32_t) { return nan; });
         } else {  // from the properties of the nodes below the frame (reads.h)
           const Mat4& m = relative(scene, e.node, e.frame, activation);
           take_group([&](std::uint32_t c) { return m[c]; });
