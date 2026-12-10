@@ -10,6 +10,7 @@ margin past the deadline it tests.
 
 from __future__ import annotations
 
+import faulthandler
 import fcntl
 import json
 import os
@@ -40,6 +41,37 @@ from palladion.client.client import encode_measure
 DAEMON = Path(os.environ["PALLADION_DAEMON"]).resolve()
 # Generous: the shared Mac runs at high load, and the sanitize build is several times slower.
 WAIT = 120.0
+# What a whole test may take, its fixtures' teardown included: past it the test fails, naming
+# where every thread waited, and the suite goes on (`bounded`). The slowest test seen took 49 s
+# (the sanitize build, a host at a load of 31); a bound past WAIT lets a test's own bounded
+# waits report first.
+TEST_BOUND = 300.0
+
+
+@pytest.fixture(autouse=True)
+def bounded(request):
+    """Fails a test still running TEST_BOUND seconds after it began, at whatever it waits on
+    (a subprocess, a socket, a lock, a client call without a deadline), with every thread's
+    stack in the failure; the line naming it goes out at once, so it survives a suite that
+    ctest ends later. SIGALRM: the main thread's waits are interrupted by it."""
+    reporter = request.config.pluginmanager.get_plugin("terminalreporter")
+
+    def overran(signum, frame):
+        with tempfile.TemporaryFile("w+") as f:
+            faulthandler.dump_traceback(f, all_threads=True)
+            f.seek(0)
+            stacks = f.read()
+        if reporter is not None:
+            reporter.write_line(f"\n{request.node.nodeid}: still running after {TEST_BOUND:.0f} s", red=True)
+        pytest.fail(f"still running after {TEST_BOUND:.0f} s; every thread's stack then:\n{stacks}")
+
+    previous = signal.signal(signal.SIGALRM, overran)
+    signal.setitimer(signal.ITIMER_REAL, TEST_BOUND)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def wait_for(predicate, what: str, timeout: float = WAIT, step: float = 0.005):
@@ -58,8 +90,33 @@ def alive(pid: int) -> bool:
         return False
 
 
+def end(pid: int) -> None:
+    """SIGKILLs pid, by its pid alone. A process that has already gone is no error: it may exit
+    between any look at it and the kill, so the kill itself is the only look."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
 def wait_dead(pid: int) -> None:
     wait_for(lambda: not alive(pid), f"pid {pid} to exit")
+
+
+def read_line(proc: subprocess.Popen, timeout: float = WAIT) -> str:
+    """The next line `proc` writes to its stdout pipe, read from the descriptor itself (never
+    mix with proc.stdout's own reads, whose buffer this does not see); a failure after
+    `timeout` s without the line's end, and "" or a partial line at the end of the stream."""
+    fd, line, end_at = proc.stdout.fileno(), b"", time.monotonic() + timeout
+    while not line.endswith(b"\n"):
+        left = end_at - time.monotonic()
+        if left <= 0 or not select.select([fd], [], [], left)[0]:
+            raise AssertionError(f"pid {proc.pid} wrote no whole line within {timeout} s (so far {line!r})")
+        chunk = os.read(fd, 1)
+        if not chunk:
+            break
+        line += chunk
+    return line.decode()
 
 
 def kills(events: list[str]) -> list[str]:
@@ -67,7 +124,9 @@ def kills(events: list[str]) -> list[str]:
 
 
 def in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
-    """Runs fn in a thread; the list gets its return value or what it raised."""
+    """Runs fn in a thread; the list gets its return value or what it raised. A daemon thread:
+    one a failed test leaves blocked (a call on a daemon that never answers) must not keep the
+    interpreter from exiting after the suite."""
     out: list = []
 
     def run():
@@ -76,7 +135,7 @@ def in_thread(fn, *args, **kwargs) -> tuple[threading.Thread, list]:
         except Exception as e:  # noqa: BLE001 - the test inspects it
             out.append(e)
 
-    t = threading.Thread(target=run)
+    t = threading.Thread(target=run, daemon=True)
     t.start()
     return t, out
 
@@ -117,8 +176,7 @@ def rt():
         yield runtime
     finally:
         for pid in runtime.daemon_pids():
-            if alive(pid):
-                os.kill(pid, signal.SIGKILL)
+            end(pid)
         reports = []
         for log in directory.rglob("*.log"):
             text = log.read_text(errors="replace")
@@ -126,6 +184,46 @@ def rt():
                 reports.append(text[-4000:])
         shutil.rmtree(directory, ignore_errors=True)
         assert not reports, "a daemon's log holds a sanitizer report:\n" + "\n".join(reports)
+
+
+# A pid no process can hold (above Linux's and macOS's pid_max): a process already gone.
+GONE = 2**31 - 1
+
+
+def test_ending_a_process_that_has_gone_since_it_was_seen_raises_nothing(monkeypatch):
+    # The teardown's view of a daemon is a moment old: the daemon may exit between that look and
+    # the kill (a passing run once failed in teardown with ProcessLookupError). The look is made
+    # to see GONE alive, as it saw the daemon an instant before its exit.
+    monkeypatch.setitem(globals(), "alive", lambda pid: True)
+    end(GONE)
+
+
+BLOCKED_TEST = r"""
+import socket, sys
+sys.path.insert(0, {core!r})
+import test_daemon as k3
+from test_daemon import bounded  # noqa: F401
+k3.TEST_BOUND = 1.0
+LEFT, MAIN = socket.socketpair(), socket.socketpair()  # held: a closed peer would end the reads
+
+
+def test_waits_for_ever():
+    k3.in_thread(LEFT[0].recv, 1)  # left blocked when the test fails: the run must still end
+    MAIN[0].recv(1)
+
+
+def test_after_it():
+    pass
+"""
+
+
+def test_a_test_that_waits_for_ever_fails_by_name_and_the_suite_still_ends(tmp_path):
+    (tmp_path / "test_blocked.py").write_text(BLOCKED_TEST.format(core=str(Path(__file__).resolve().parent)))
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+                         capture_output=True, text=True, timeout=WAIT, cwd=tmp_path)
+    assert run.returncode == 1 and "1 failed, 1 passed" in run.stdout, run.stdout + run.stderr
+    assert "test_blocked.py::test_waits_for_ever: still running after 1 s" in run.stdout, run.stdout
+    assert "MAIN[0].recv(1)" in run.stdout, run.stdout  # the stack shows where it waited
 
 
 def typeset_entries(roots: Roots) -> dict[str, bytes]:
@@ -321,7 +419,7 @@ def fake_daemon(path: Path, script):
             except Exception as e:  # noqa: BLE001 - reported to the test
                 failures.append(e)
 
-    t = threading.Thread(target=serve)
+    t = threading.Thread(target=serve, daemon=True)  # as in_thread's
     t.start()
 
     def done():
@@ -401,7 +499,7 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
     release = rt.dir / "release"
 
     a_result: list = []
-    ta = threading.Thread(target=lambda: a_result.append(a.call("test.hold", str(release).encode(), deadline=WAIT)))
+    ta = threading.Thread(daemon=True, target=lambda: a_result.append(a.call("test.hold", str(release).encode(), deadline=WAIT)))
     ta.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
 
@@ -418,7 +516,7 @@ def test_two_clients_with_different_roots_share_one_daemon_and_neither_kills_the
 
     b.progress = b_progress
     b_result: list = []
-    tb = threading.Thread(target=lambda: b_result.append(b.measure(b_items, deadline=b_deadline)))
+    tb = threading.Thread(daemon=True, target=lambda: b_result.append(b.measure(b_items, deadline=b_deadline)))
     tb.start()
     wait_for(lambda: queued_at, "B's job to be queued behind A's")
     # B's deadline passes while it waits in the queue: it must neither give up nor kill.
@@ -446,7 +544,7 @@ def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt
     release = rt.dir / "release"
     # The holder's job keeps the queue busy until A's hang and B's measure are both queued
     # behind it, so B is queued behind the hang when A's deadline kills the daemon.
-    th = threading.Thread(target=lambda: holder.call("test.hold", str(release).encode(), deadline=WAIT))
+    th = threading.Thread(daemon=True, target=lambda: holder.call("test.hold", str(release).encode(), deadline=WAIT))
     th.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "the holder's job to start")
     hung = holder.pid
@@ -463,10 +561,10 @@ def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt
         except DeadlineExceeded as e:
             a_error.append(e)
 
-    ta = threading.Thread(target=run_a)
+    ta = threading.Thread(daemon=True, target=run_a)
     ta.start()
     assert a_queued.wait(WAIT)
-    tb = threading.Thread(target=lambda: b_result.append(b.measure([Math("y")], deadline=WAIT)))
+    tb = threading.Thread(daemon=True, target=lambda: b_result.append(b.measure([Math("y")], deadline=WAIT)))
     tb.start()
     assert b_queued.wait(WAIT), "B was not queued behind the hang"
     release.touch()
@@ -490,7 +588,7 @@ def test_a_hanging_job_ends_with_the_daemon_restarted_and_the_next_job_served(rt
 def test_a_client_that_gives_up_while_queued_withdraws_and_kills_nothing(rt):
     a, b = rt.client(rt.roots("a")), rt.client(rt.roots("b"))
     release = rt.dir / "release"
-    ta = threading.Thread(target=lambda: a.call("test.hold", str(release).encode(), deadline=WAIT))
+    ta = threading.Thread(daemon=True, target=lambda: a.call("test.hold", str(release).encode(), deadline=WAIT))
     ta.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "A's long job to start")
     daemon = a.pid
@@ -572,13 +670,13 @@ def test_a_former_owner_paused_past_its_deadline_does_not_kill_the_next_job(rt):
 
     a.progress = pause
     a_out: list = []
-    ta = threading.Thread(target=lambda: a_out.append(a.call("test.echo", b"a", deadline=0.5)))
+    ta = threading.Thread(daemon=True, target=lambda: a_out.append(a.call("test.echo", b"a", deadline=0.5)))
     ta.start()
     assert a_paused.wait(WAIT), "A's job did not start"
     paused_at = time.monotonic()  # A's deadline ends 0.5 s after a moment before this
     release = rt.dir / "release"
     b_out: list = []
-    tb = threading.Thread(target=lambda: b_out.append(b.call("test.hold", str(release).encode(), deadline=WAIT)))
+    tb = threading.Thread(daemon=True, target=lambda: b_out.append(b.call("test.hold", str(release).encode(), deadline=WAIT)))
     tb.start()
     wait_for(lambda: (rt.dir / "release.started").exists(), "B's job to start after A's")
     time.sleep(max(0.0, paused_at + 1.0 - time.monotonic()))  # A's deadline is over, B's job runs
@@ -762,7 +860,7 @@ class Fake:
         self.path = rt.dir / f"{mode}.sock"
         self.proc = subprocess.Popen([sys.executable, "-c", FAKE, str(self.path), build_id_of(DAEMON), mode, *args],
                                      stdout=subprocess.PIPE, text=True)
-        assert self.proc.stdout.readline().strip() == "ready"
+        assert read_line(self.proc).strip() == "ready"
 
     def __enter__(self):
         return self
@@ -1024,7 +1122,7 @@ def test_the_last_read_of_a_stop_decides_on_what_it_read(rt, sent, closed, outco
         if closed:
             theirs.close()
         else:  # as a killed daemon's connection closes
-            closer = threading.Thread(target=lambda: (victim.wait(), theirs.close()))
+            closer = threading.Thread(daemon=True, target=lambda: (victim.wait(), theirs.close()))
             closer.start()
         c = rt.client()
         c._sock = ours
@@ -1124,7 +1222,7 @@ def test_a_job_whose_daemon_goes_away_while_it_is_sent_is_sent_again_three_times
         with pytest.raises(DaemonError, match="went away 4 times before job test.echo started") as e:
             c.call("test.echo", b"", [bytes(8 << 20)])
         assert not isinstance(e.value, OutcomeUnknown)
-        assert [fake.proc.stdout.readline() for _ in range(4)] == ["submit\n"] * 4
+        assert [read_line(fake.proc) for _ in range(4)] == ["submit\n"] * 4
         assert sum("never started, so sending it again" in line for line in c.events) == 3, c.events
         assert fake.proc.poll() is None and not c.started and not kills(c.events)
 
@@ -1344,7 +1442,7 @@ def test_a_start_lock_opened_where_stdin_was_still_passes_to_the_daemon(rt):
     try:
         assert not lock_is_free(lock), "the client gave up and the starting daemon does not hold the start lock"
     finally:
-        os.kill(pid, signal.SIGKILL)
+        end(pid)
         wait_dead(pid)
     # The daemon was what held it (its starter, which held the same lock, exits on its own
     # once the daemon is spawned).
@@ -1376,7 +1474,7 @@ def test_a_replayable_job_whose_daemon_dies_runs_once_more_and_says_so(rt):
     release = rt.dir / "release"
     marker = rt.dir / "release.started"
     out: list = []
-    t = threading.Thread(target=lambda: out.append(c.call("test.hold", str(release).encode(), deadline=WAIT)))
+    t = threading.Thread(daemon=True, target=lambda: out.append(c.call("test.hold", str(release).encode(), deadline=WAIT)))
     t.start()
     wait_for(marker.exists, "the job to start")
     victim = c.pid
@@ -1403,7 +1501,7 @@ def test_a_job_that_loses_a_second_daemon_is_not_run_a_third_time(rt):
         except DaemonDied as e:
             out.append(e)
 
-    t = threading.Thread(target=run)
+    t = threading.Thread(daemon=True, target=run)
     t.start()
     victims = []
     for _ in range(2):
@@ -1432,7 +1530,7 @@ def test_a_job_that_is_not_replayable_is_not_run_again(rt):
         except DaemonDied as e:
             out.append(e)
 
-    t = threading.Thread(target=run)
+    t = threading.Thread(daemon=True, target=run)
     t.start()
     wait_for(marker.exists, "the job to start")
     marker.unlink()
@@ -1518,7 +1616,7 @@ def test_a_queued_job_whose_daemon_dies_is_sent_again_whatever_its_kind(rt):
     queued = threading.Event()
     b.progress = lambda what, ahead: queued.set() if what == "queued" else None
     out: list = []
-    tb = threading.Thread(target=lambda: out.append(b.call("test.hold_once", str(second).encode(), deadline=WAIT)))
+    tb = threading.Thread(daemon=True, target=lambda: out.append(b.call("test.hold_once", str(second).encode(), deadline=WAIT)))
     tb.start()
     assert queued.wait(WAIT)
     assert not (rt.dir / "second.started").exists()
@@ -1675,7 +1773,7 @@ def test_a_kill_at_a_random_instant_loses_no_cache_entry(rt):
             except DaemonDied as e:
                 outcome.append(e)
 
-        t = threading.Thread(target=run)
+        t = threading.Thread(daemon=True, target=run)
         t.start()
         assert started.wait(WAIT)
         victim = c.pid
@@ -1722,7 +1820,7 @@ def test_a_kill_at_each_point_of_cache_publication_loses_no_entry(rt, stage):
             except DaemonDied as e:
                 out.append(e)
 
-        t = threading.Thread(target=run)
+        t = threading.Thread(daemon=True, target=run)
         t.start()
         assert started.wait(WAIT), "the measure job did not start"
         wait_for(marker.exists, "the store to stop at its stage")

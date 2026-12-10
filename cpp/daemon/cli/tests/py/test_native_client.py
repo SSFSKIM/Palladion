@@ -26,6 +26,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "core" / "tests" / "py"))
 import test_daemon as k3  # noqa: E402  K3's runtime, fake daemons and helpers
 from test_daemon import rt  # noqa: E402,F401  the fixture: a private directory, daemons killed after
+from test_daemon import bounded  # noqa: E402,F401  autouse: a test still running after k3.TEST_BOUND fails
 
 from palladion.client import build_id_of, protocol  # noqa: E402
 from palladion.client import wire_fb as w  # noqa: E402
@@ -235,7 +236,7 @@ class StopFake(k3.Fake):
         self.path = rt.dir / f"stop-{mode}.sock"
         self.proc = subprocess.Popen([sys.executable, "-c", STOP_FAKE, str(self.path), BUILD, mode, *args],
                                      stdout=subprocess.PIPE, text=True)
-        assert self.proc.stdout.readline().strip() == "ready"
+        assert k3.read_line(self.proc).strip() == "ready"
 
 
 # ------------------------------------------------------------- runtime directory, start lock
@@ -536,7 +537,7 @@ def test_a_job_whose_write_fails_at_a_drained_end_is_resent_at_most_three_times(
                 except Exception as e:  # noqa: BLE001 - reported to the test
                     failures.append(e)
 
-    t = threading.Thread(target=serve)
+    t = threading.Thread(daemon=True, target=serve)
     t.start()
     try:
         r = probe(rt, "call", "test.echo", "", sock=path, hello=5, zeros=[8 << 20])
@@ -681,7 +682,7 @@ def test_a_request_over_the_limits_fails_plainly_and_is_never_sent(rt, payload):
                     failures.append(e)
             return
 
-    t = threading.Thread(target=serve)
+    t = threading.Thread(daemon=True, target=serve)
     t.start()
     try:
         r = probe(rt, "call", "test.echo", "", sock=path, payload_zeros=payload)
