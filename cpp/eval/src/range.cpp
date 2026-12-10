@@ -481,12 +481,13 @@ struct RangeEvaluator::Impl {
     if (e.channel == S::ReadChannel::World)
       return unsupported(d, e.node,
                          what + "read its world transform with no frame, in world coordinates, and compose the "
-                                "frame's inverse (from the frame's own World read) in the expression");
+                                "frame's inverse (from the frame's own World read) in the expression, or keep "
+                                "the node out of layout's avoidance");
     return unsupported(d, e.node,
                        what + "the world box does not give the box in a turned frame: where the frame only "
                               "translates or scales by positive factors, read the " + channel_name(e.channel) +
-                           " with no frame and carry it into the frame in the expression; where it turns, keep "
-                           "the node out of layout's avoidance");
+                           " with no frame and carry it into the frame in the expression (an empty box is zero "
+                           "in every frame); where it turns, keep the node out of layout's avoidance");
   }
   /// Refuses the first read of `rs` in a frame: checked before a trial origin is, so such a
   /// read is refused with what to write instead, whatever else it reaches.
