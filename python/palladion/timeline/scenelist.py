@@ -57,9 +57,8 @@ sufficient condition that cannot fail open (`_check_order`, which states it exac
 two such edits are refused when what both can change reaches the part of the scene
 (joined through members) that holds the source or target of one replacement among them
 or after them. `OrderRefused` names the two items, the replacement, the chain of shared
-members that joins each to it, and the `Sequential` that would order them, in place of
-their branches of the `Parallel`. No order is enumerated, so there is no budget to run
-out.
+members that joins each to it, and the property that orders them: one ends before the
+other begins. No order is enumerated, so there is no budget to run out.
 
 Departures from Manim's source, each where it is ported:
 
@@ -106,15 +105,13 @@ class OrderRefused(ValueError):
     searches (`_check_order`). `items` are the two SDK items (None where not one),
     `write` the replacement's `Write`, `chains` per item the shortest chain of shared
     members from what it edits to the replacement's source or target (objects, each
-    joined to the next as owner and member), `remedy` the `Sequential` text, `unpinned`
-    the SDK items under its second branch whose anchors (`.at`, `.until`) the remedy
-    takes off (a Sequential places that branch after the first)."""
+    joined to the next as owner and member), `remedy` the property that orders them
+    (the first ends before the second begins; the message offers the other way round),
+    naming each by its class and line."""
 
-    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None,
-                 unpinned=()):
+    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None):
         super().__init__(message)
         self.items, self.write, self.chains, self.remedy = tuple(items), write, tuple(chains), remedy
-        self.unpinned = tuple(unpinned)
 
 
 # -- objects Manim makes ---------------------------------------------------------------
@@ -1631,62 +1628,9 @@ def _branches(order: _Order, x_node, y_node) -> tuple:
     return common, bx, by
 
 
-def _sequential(order: _Order, bx, by) -> tuple:
-    """The order refusal's remedy for branches `bx` and `by` (description nodes, or SDK
-    items): `(Sequential(bx, by) as text, the clause naming each anchor to take off, those
-    items)`. A Sequential places each branch after the one before, so every anchor an item
-    in either holds, and every anchor elsewhere into either, is taken off."""
-    def label(b):
-        return _label(b) if not hasattr(b, "_at") else f"{type(b).__name__} at {b.site[0]}:{b.site[1]}"
-
-    inside = _items_under(bx) + _items_under(by)
-    ids = {id(it) for it in inside}
-    pinned = [it for it in inside if _pin_of(it)]
-    root = _root_item(order)
-    for it in _items_under(root) if root is not None else ():
-        if id(it) not in ids and any(getattr(getattr(it, "_" + k, None), "item", None) is not None
-                                     and id(getattr(it, "_" + k).item) in ids for k in ("at", "until")):
-            pinned.append(it)
-    unpin = "".join(
-        f", taking off the {' and '.join(f'`.{k}`' for k in _pin_of(it))} of the {type(it).__name__} at "
-        f"{it.site[0]}:{it.site[1]}" for it in pinned)
-    if unpin:
-        unpin += (" (a Sequential places each branch after the one before, so neither keeps a time of its own, "
-                  "nor anything anchored into them)")
-    return f"Sequential({label(bx)}, {label(by)})", unpin, pinned
-
-
-def _pin_of(it) -> list:
-    return [k for k in ("at", "until") if getattr(it, "_" + k, None) is not None]
-
-
-def _items_under(node) -> list:
-    """The SDK items under `node` (a description node, or an SDK item), itself included,
-    in authored order: a group's items, and an animation group's members (an anchor may
-    name one: `Wait(1).at(f.start)` with `f` in a Succession)."""
-    if hasattr(node, "_at"):
-        roots = [node]
-    else:
-        roots = [node.item] if getattr(node, "item", None) is not None else [
-            a.item for a in getattr(node, "animations", ()) if a.item is not None]
-    out, stack = [], list(reversed(roots))
-    while stack:
-        it = stack.pop()
-        out.append(it)
-        stack.extend(reversed([*getattr(it, "items", ()), *getattr(it, "animations", ())]))
-    return out
-
-
-def _root_item(order: _Order):
-    node = order.events[0].node if order.events else None
-    while node is not None and order.parents.get(id(node)) is not None:
-        node = order.parents[id(node)]
-    return getattr(node, "item", None) if node is not None else None
-
-
 def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tuple, members: dict,
                    name) -> OrderRefused:
-    common, bx, by = _branches(order, x.node, y.node)
+    common = _branches(order, x.node, y.node)[0]
     by_what = _label(write.animation) if write.animation is not None and write.animation.item is not None \
         else "a replacement"
     where = f"the {_label(common)}" if common is not None and common.item is not None else "a Parallel"
@@ -1696,14 +1640,15 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
             continue
         reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
     how = f" ({'; '.join(reached)})" if reached else ""
-    remedy, unpin, pinned = _sequential(order, bx, by)
+    first, then = (f"the {_label(ev.play)}" for ev in (x, y))
+    remedy = f"{first} ends before {then} begins"
     msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
            f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
            f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
-           f"them. Order them with a Sequential: {remedy} plays the first branch before the second, in place of "
-           f"those two branches of the Parallel{unpin} (or the other way round, as Manim should play them)")
+           f"them. To build it, {remedy}, or {then} ends before {first} begins: whichever order Manim should "
+           "play them in.")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
-    return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy, unpinned=pinned)
+    return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy)
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------
