@@ -84,3 +84,19 @@ def control_for(name: str, kind: str, subject: bool = True) -> Scene:
         scene.add(*first)
     scene.timeline = Sequential(Wait(1), Wait(0.5))
     return scene
+
+
+def selection_still(kind: str) -> Scene:
+    """A still scene showing a selection alone (a part of an equation, a letter of a text): its
+    whole added, with every glyph outside the selection hidden, so the layout is the whole's."""
+    ns = namespace()
+    s, roots, shown = recipe.subjects(ns, kind)
+    chosen = {id(m) for m in s.family_members_with_points()}
+    for root in roots:
+        for glyph in root.declare_glyphs():
+            if id(glyph) not in chosen:
+                glyph.visible = False
+    scene = Scene(fps=30)
+    scene.add(*shown, *roots)
+    scene.timeline = Sequential(Wait(1), Wait(0.5))
+    return scene

@@ -2,8 +2,8 @@
 
 An outcome is one of three, ordered: `builds` (the daemon builds the scene, and what it draws
 changes over the play, frame by frame, where its control's does not; for Manim's `Add`, whose
-effect is presence alone, its last frame is the control's, which shows the subject (for a selection,
-not the frame of the scene without it); or it changes nothing, as the pinned
+effect is presence alone, its last frame is that of a still scene showing the subject (a selection
+alone, the rest of its whole hidden); or it changes nothing, as the pinned
 release's own run of the cell changes nothing drawn, recorded `no-op`, owned by no one) above
 `refused` (the SDK raises a diagnostic at the author's call, naming its fix) above `gap`
 (anything else: an exception that names no fix, a build the daemon refuses or does not finish,
@@ -297,9 +297,14 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     return controls[ck]
 
                 base, why = control()
-                if base is not None and presence:
-                    blank, why = control(subject=False)
-                    base = None if blank is None else base
+                if base is not None and presence and kind in recipe.SELECTIONS:
+                    ck = (kind, "selection alone")
+                    if ck not in controls:
+                        try:
+                            controls[ck] = _build(runner, out, cells.selection_still(kind), "control", pld_ir, floor=-1)
+                        except Exception as e:  # noqa: BLE001
+                            controls[ck] = (None, f"{type(e).__name__}: {e}")
+                    base, why = controls[ck]
                 if base is None:
                     found[key] = {"outcome": "gap", "saw": "no control", "detail": f"the {kind} control: {why}"[:300]}
                     continue
@@ -317,9 +322,9 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     continue
                 if failed:
                     found[key] = {"outcome": "gap", "saw": failed.split(":")[0], "detail": failed[:300]}
-                elif presence:  # Add's effect is its subject shown: as the control with it, or for a selection
-                    # (shown without the rest of its root) at least not as the control without it
-                    shows = got["last"] != blank["last"] if kind in recipe.SELECTIONS else got["last"] == base["last"]
+                elif presence:  # Add's effect is its subject shown: its last frame is the still scene's that
+                    # shows the subject (a selection alone, the rest of its whole hidden)
+                    shows = got["last"] == base["last"]
                     found[key] = ({"outcome": "builds", "detail": "its last frame shows its subject"} if shows
                                   else {"outcome": "gap", "saw": "no effect",
                                         "detail": "its last frame does not show its subject as the control does"})

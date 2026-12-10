@@ -45,11 +45,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {gap = "V5", why = "Add of a selection draws it at the origin, not at its place in its whole", saw = "no effect"}
 
 number = "builds"
 
-part = "builds"
+part = {gap = "V5", why = "Add of a selection draws it at the origin, not at its place in its whole", saw = "no effect"}
 
 shape = "builds"
 
