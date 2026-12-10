@@ -24,15 +24,39 @@ size.
 `child_key("tip")` (V4's `add_tip`), each tick `"tick<i>"`, each number `"number<i>"`
 and each label `"label<i>"`, counted over the line's life so a second `add_numbers`
 takes new keys. A label the author passes in keeps its own key.
+
+**Placed ends, cached.** Every conversion reads the line's placed ends (`get_start`,
+`get_end`), and V3's reads recompute them from the points and the chain of owners each
+time. A line keeps the last ends it read while they are numbers, with what they are a
+function of (`_placement_state`): the line, its tips and their nodes, each node's
+authored transform and parent, the points' bytes, and the owners up the chain with
+their nodes' transforms. Objects are held by weak reference and match only while alive
+(a collected one is a miss, whatever takes its id); a node's authored values are held
+whole and match by identity (every write stores a new object); the points match by
+bytes (an edit may change them in place). A read whose state is the same takes the kept
+ends; anything else reads afresh. The refusals an uncached read makes
+(`_refuse_point_reads`) change only with a family's members, which V3's count of
+membership changes (`handle.MEMBERSHIP`) follows, so the state holds it. A view
+(`.animate`, `.live`) never takes them. `ends_cache(False)` turns the cache off (the
+differential test, `tests/test_ends_cache.py`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import weakref
+
 import numpy as np
 
 from palladion.expr import Expr
+from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
 from palladion.mobject import Mobject, Typeset, VGroup, as_point
+from palladion.mobject.handle import MEMBERSHIP, is_view
+from palladion.mobject.membership import owner_of
+from palladion.mobject.owner import Owner
+from palladion.mobject.placement import Placement
+from palladion.mobject.vmobject import VMobject
 from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
 
@@ -46,6 +70,124 @@ def _math_tex():
     from palladion.tex import MathTex
 
     return MathTex
+
+
+_ON = [True]
+HITS = [0]  # reads the cache served (the differential test asks that it served)
+_ENDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # line -> [state, start, end]
+_TRANSFORM = ("translation", "rotation", "angle", "scale")  # read through `Node.stored`: the object each write replaces
+ref = weakref.ref
+
+
+@contextlib.contextmanager
+def ends_cache(on: bool):
+    """Turns the cache of number lines' placed ends on or off inside the block."""
+    was, _ON[0] = _ON[0], on
+    try:
+        yield
+    finally:
+        _ON[0] = was
+
+
+def _defining(cls, name: str):
+    for k in cls.__mro__:
+        if name in k.__dict__:
+            return k
+    return None
+
+
+# What a placed end is read through: a class that reaches any of these through other
+# code than the line's or a plain path's reads ends the cache can't follow.
+_READS = ("_refuse_point_reads", "throw_error_if_no_points", "has_points", "has_no_points", "get_num_points",
+          "_scene_groups", "_point_groups", "_view", "_points", "_T", "_carries", "_geometry_children", "_base_box",
+          "_refuses_point_reads", "_owns_members", "__iter__", "split", "submobjects", "_submobjects", "__contains__",
+          "__eq__")
+_PLAIN: dict = {}
+
+
+def _plain(cls, line: bool) -> bool:
+    got = _PLAIN.get((cls, line))
+    if got is None:
+        if line:  # and its tips are the instance's own attributes, as the state reads them
+            names = _READS + ("get_start", "get_end", "has_tip", "has_start_tip", "tip", "start_tip")
+            got = all(_defining(cls, n) is _defining(NumberLine, n) for n in names)
+        else:
+            got = (issubclass(cls, VMobject) and _defining(cls, "get_start") is Placement
+                   and all(_defining(cls, n) is _defining(VMobject, n) for n in _READS))
+        _PLAIN[(cls, line)] = got
+    return got
+
+
+def _plain_owner(cls) -> bool:
+    got = _PLAIN.get((cls, "owner"))
+    if got is None:
+        got = _PLAIN[(cls, "owner")] = (_defining(cls, "_member_groups") is Owner
+                                         and _defining(cls, "_member_read") is Owner)
+    return got
+
+
+def _handle_state(h, out: list, line: bool) -> bool:
+    """Appends what `h`'s own placed points are a function of (V3's `_scene_groups` of a
+    plain path, through `member_read` and `to_scene`): the handle, its node, its points'
+    bytes, the node's authored transform (each object the node stores, which every write
+    replaces: `frame.authored`), and up the chain each parent node and owner, with a
+    rigid owner's transform. False where that is not followed."""
+    d = h.__dict__
+    if not _plain(type(h), line) or "_equation" in d or d.get("_lazy"):
+        return False
+    node, pts = h.node, d.get("_pts")
+    if node is None or not isinstance(pts, np.ndarray) or pts.dtype != np.float64:
+        return False
+    st = node.stored
+    out += (ref(h), ref(node), pts.tobytes(), *map(st, _TRANSFORM))
+    while True:
+        parent = node.parent
+        o = None if parent is None else owner_of(h)
+        if o is None:
+            out += (None if parent is None else ref(parent), None)
+            return True
+        if not _plain_owner(type(o)):
+            return False
+        out += (ref(parent), ref(o), o.RIGID)
+        h, node = o, o.node
+        if o.RIGID:
+            out += tuple(map(node.stored, _TRANSFORM))
+
+
+def _placement_state(line) -> list | None:
+    """What `line`'s placed ends are a function of, or None when it is not one the cache
+    follows: the count of membership changes (`handle.MEMBERSHIP`: a refusal a read makes
+    changes only with the family), its tips as `has_tip` reads them (the attributes and the
+    members), then the line and each tip by `_handle_state`."""
+    d = line.__dict__
+    tip, start_tip = d.get("tip"), d.get("start_tip")
+    out = [MEMBERSHIP[0], None if tip is None else ref(tip), None if start_tip is None else ref(start_tip),
+           *map(ref, d.get("_submobjects", ())), None]
+    if not _handle_state(line, out, True):
+        return None
+    for t in (tip, start_tip):
+        if t is not None and not _handle_state(t, out, False):
+            return None
+    return out
+
+
+def _holds_no_expr(state: list) -> bool:
+    """Whether a state holds no expression (an authored value of a tip the read did not
+    use may: one that reads another node would keep its owners alive in the cache)."""
+    return not any(type(v) is tuple and any(isinstance(c, Expr) for c in v) for v in state)
+
+
+def _same_state(a: list, b: list) -> bool:
+    """Two states are one: the same objects (a weak reference to a live one), the same
+    bytes, the same count."""
+    if len(a) != len(b) or a[0] != b[0]:
+        return False
+    for i in range(1, len(a)):
+        x, y = a[i], b[i]
+        if x is not y and not (type(x) is ref and type(y) is ref and x() is y() and x() is not None
+                               or type(x) is bytes and x == y):
+            return False
+    return True
 
 
 class NumberLine(Line):
@@ -192,6 +334,37 @@ class NumberLine(Line):
             x_max_segment = np.arange(start_point, x_max, x_step)
             tick_range = np.unique(np.concatenate((x_min_segment, x_max_segment)))
         return self.scaling.function(tick_range)
+
+    # -- placed ends (cached: the module's docstring) -------------------------------------
+    def get_start(self):
+        return self._end(1)
+
+    def get_end(self):
+        return self._end(2)
+
+    def _end(self, i: int):
+        """The placed start (`i` 1) or end (2), as `TipableVMobject` reads it, kept for the
+        line's state while it is a number."""
+        read = TipableVMobject.get_end if i == 2 else TipableVMobject.get_start
+        if not _ON[0] or is_view(self):
+            return read(self)
+        state = _placement_state(self)
+        if state is None:
+            return read(self)
+        kept = _ENDS.get(self)
+        if kept is not None and not _same_state(kept[0], state):
+            kept = None
+        if kept is not None and kept[i] is not None:
+            HITS[0] += 1
+            return kept[i].copy()
+        value = read(self)
+        if type(value) is np.ndarray and value.dtype == np.float64 and _holds_no_expr(state):
+            after = _placement_state(self)  # a read that changed what it reads keeps nothing
+            if after is not None and _same_state(state, after):
+                if kept is None:
+                    kept = _ENDS[self] = [state, None, None]
+                kept[i] = value.copy()
+        return value
 
     # -- conversions --------------------------------------------------------------------
     def number_to_point(self, number):
