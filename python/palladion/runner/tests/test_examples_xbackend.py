@@ -300,7 +300,13 @@ def test_a_reference_manifest_that_is_not_the_rule_fails_uncompared(monkeypatch,
 
 
 def test_the_reference_must_be_metal_and_the_candidate_vulkan(monkeypatch, tmp_path):
-    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, device="vulkan NVIDIA L4")
+    # The carrier refuses to pack a render that is not Metal's ...
+    _fake_engine(monkeypatch, RC, "vulkan NVIDIA L4")
+    result: dict = {"failures": []}
+    RC.xbackend_frames(tmp_path / "p", COUNT, [], {}, tmp_path / "s", tmp_path / "x", result)
+    assert result["failures"] and "Metal" in result["failures"][0] and not (tmp_path / "x" / "frames.json").exists()
+    # ... and the consumer refuses a reference that names another device.
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, edit=lambda m: m.update(device="vulkan NVIDIA L4"))
     assert _cross(monkeypatch, tmp_path, mac, ["s"])[0] == 1
     mac2 = _mac(tmp_path / "mac2", ["s"], monkeypatch)
     status, compares, _ = _cross(monkeypatch, tmp_path / "b", mac2, ["s"], device="metal Apple M2 Pro")
@@ -312,3 +318,52 @@ def test_a_relative_mac_dir_is_resolved(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     status, _, _ = _cross(monkeypatch, tmp_path, Path("mac"), ["s"])
     assert status == 0
+
+
+def test_a_frame_naming_another_frames_file_is_refused(monkeypatch, tmp_path):
+    _fake_engine(monkeypatch, RC, "metal Apple M2 Pro")
+    real = RC.subprocess.run
+
+    def run(cmd, **kw):
+        r = real(cmd, **kw)
+        d = Path(cmd[cmd.index("--out") + 1])
+        m = json.loads((d / "frames.json").read_text())
+        m["frames"][1]["file"] = m["frames"][0]["file"]
+        (d / "frames.json").write_text(json.dumps(m))
+        return r
+    monkeypatch.setattr(RC.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="not its own file"):
+        RC.render_every(tmp_path / "p", COUNT, [], {}, tmp_path / "s")
+
+
+def test_a_short_buffer_is_refused(monkeypatch, tmp_path):
+    _fake_engine(monkeypatch, RC, "metal Apple M2 Pro")
+    real = RC.subprocess.run
+
+    def run(cmd, **kw):
+        r = real(cmd, **kw)
+        (Path(cmd[cmd.index("--out") + 1]) / "frames" / "000005.entity").write_bytes(b"")
+        return r
+    monkeypatch.setattr(RC.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="000005.entity"):
+        RC.render_every(tmp_path / "p", COUNT, [], {}, tmp_path / "s")
+
+
+def test_a_payload_span_shared_by_two_frames_fails_uncompared(monkeypatch, tmp_path):
+    def share(m):
+        last, prev = m["frames"][-1], m["frames"][-2]
+        last["rgba"] = list(prev["rgba"])
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, edit=share)
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"])
+    assert status == 1 and compares == [] and "tile" in results[0]["why"]
+
+
+def test_the_carrier_alone_refuses_an_output_over_its_input(monkeypatch, tmp_path):
+    monkeypatch.setattr(RC, "supported", lambda: [("s", [])])
+    monkeypatch.setattr(RC, "scene_name", lambda s: s)
+    (tmp_path / "r" / "s" / "run").mkdir(parents=True)
+    (tmp_path / "r" / "s" / "run" / "keep").write_text("x")
+    monkeypatch.setattr(sys, "argv", ["x", "--out", str(tmp_path / "r"), "--xbackend-only", str(tmp_path / "r")])
+    with pytest.raises(SystemExit):
+        RC.main()
+    assert (tmp_path / "r" / "s" / "run" / "keep").is_file()

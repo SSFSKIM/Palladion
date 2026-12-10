@@ -102,7 +102,8 @@ def manifest_problems(m: dict, count: int, carried: int) -> list[str]:
         spans = sorted(tuple(f[k][:2]) for f in frames for k in ("rgba", "entity") if k in f)
         at = 0
         for start, length in spans:
-            if start != at:
+            if start != at:  # a gap or an overlap: each payload has its own span
+                at = -1
                 break
             at += length
         if at != carried:
@@ -119,6 +120,19 @@ def figures(report: dict) -> dict:
             "entity_fraction": ent["fraction"] if ent else None}
 
 
+REPORTS_KEPT = 200  # pld-compare reports kept beside the JSON, so a broad failure stays under the gate's artifact cap
+_kept = [0]
+_kept_lock = threading.Lock()
+
+
+def keep_report() -> bool:
+    """Whether another frame's pld-compare report may be kept (the first REPORTS_KEPT are; every row keeps its
+    verdict and figures regardless)."""
+    with _kept_lock:
+        _kept[0] += 1
+        return _kept[0] <= REPORTS_KEPT
+
+
 def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here: Path, work: Path, size: str,
             out: Path) -> dict:
     """One frame: the mini's buffers (`mine`) against this host's render of it (`g`, from render_every's manifest,
@@ -132,6 +146,9 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     rgba, ent = mine
     cand = here / g["file"]
     cand_ent = cand.with_suffix(".entity")
+    full = int(size.split("x")[0]) * int(size.split("x")[1]) * 4
+    if len(rgba) != full or (ent is not None and len(ent) != full):
+        return {**row, "pass": False, "why": f"the mini's buffers are not {size} at 4 bytes a pixel"}
     if rgba == cand.read_bytes() and (ent is None or ent == cand_ent.read_bytes()):
         return {**row, "pass": True, "identical": True, "beyond_1": 0.0, "max_code": 0,
                 "entity_fraction": 0.0 if ent is not None else None}
@@ -154,13 +171,15 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
         return {**row, "pass": False, "why": f"pld-compare exited {p.returncode}: {(p.stdout + p.stderr)[-1500:]}"}
     row["excepted"] = len(report.get("isolated_pixels", []))
     if p.returncode == 0:
-        if row["excepted"]:  # what the profile let through is kept for a reader
+        if row["excepted"] and keep_report():  # what the profile let through is kept for a reader
             (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
             row["report"] = f"{scene}-{n:06d}.json"
         return {**row, "pass": True}
-    (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
+    if keep_report():
+        (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
+        row["report"] = f"{scene}-{n:06d}.json"
     failed = [c for c in report.get("checks", []) if not c.get("pass")]
-    return {**row, "pass": False, "report": f"{scene}-{n:06d}.json",
+    return {**row, "pass": False,
             "why": "; ".join(f"{c.get('check')}: {c.get('value')}" for c in failed) or f"pld-compare exited {p.returncode}"}
 
 

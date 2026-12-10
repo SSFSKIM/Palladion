@@ -169,8 +169,14 @@ def render_every(package: Path, count: int, sized: list[str], env: dict[str, str
             raise RuntimeError(f"frame {n}: \"tier1\" is {f['tier1']!r}, not true or false")
         if "same_as" in f:
             raise RuntimeError(f"frame {n} names another frame's file: --no-reuse renders every frame")
-        if not (out / f["file"]).is_file() or not (out / f["file"]).with_suffix(".entity").is_file():
-            raise RuntimeError(f"frame {n}: its colour or entity file is missing")
+        if f.get("file") != f"frames/{n:06d}.rgba":
+            raise RuntimeError(f"frame {n} names {f.get('file')!r}, not its own file")
+        w, h = m.get("width"), m.get("height")
+        if not (isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0):
+            raise RuntimeError(f"the render manifest's size is {w}x{h}")
+        for x in ((out / f["file"]), (out / f["file"]).with_suffix(".entity")):
+            if not x.is_file() or x.stat().st_size != w * h * 4:
+                raise RuntimeError(f"frame {n}: {x.name} is missing or not {w}x{h} at 4 bytes a pixel")
     return m
 
 
@@ -272,6 +278,8 @@ def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, 
     other backend and compares every frame."""
     try:
         m = render_every(package, count, sized, env, scratch)
+        if not str(m.get("device", "")).startswith(XB_REFERENCE):
+            raise RuntimeError(f"the every-frame render ran on {m.get('device')!r}; the reference is Metal's")
         manifest = pack_frames(scratch, m, out)
         result["xbackend"] = {"frames": manifest["count"], "tier1": sum(f["tier1"] for f in manifest["frames"]),
                               "bytes": (out / "frames.bin").stat().st_size}
@@ -512,6 +520,13 @@ def main() -> int:
     examples = (ROOT / "examples").resolve()
     if out == examples or examples in out.parents:
         ap.error(f"--out {args.out}: inside examples/, where the check would empty a scene's own directory")
+    if args.xbackend_only:
+        source = Path(args.xbackend_only).resolve()
+        for scene in scenes:  # claiming the output empties it: it must not hold the replay it reads
+            o, i = out / scene, source / scene
+            if o == i or i in o.parents or o in i.parents:
+                ap.error(f"--out {args.out} overlaps --xbackend-only {args.xbackend_only} at {scene}: the carrier "
+                         "would empty the replay it reads")
     out.mkdir(parents=True, exist_ok=True)
     try:
         for scene in scenes:  # every artifact directory, before anything runs
