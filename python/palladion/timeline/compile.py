@@ -109,7 +109,8 @@ def wire(scene) -> bytes:
     try:
         compiler = Compiler(scene)
         core = scene.core
-        with core.compiling(also=compiler.outside() + ([view] if view is not None else [])):
+        made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
+        with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
             compiler.compile()
             from .view import emit
 
