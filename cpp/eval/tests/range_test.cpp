@@ -18,6 +18,7 @@
 #include <random>
 #include <set>
 #include <sstream>
+#include <functional>
 
 #include "palladion/eval/captures.h"
 #include "palladion/eval/morph_bake.h"
@@ -3422,6 +3423,223 @@ TEST(RangeEvaluator, ATravelIsOneMoreLayoutRow) {
   Tally tally;
   t.check("travels", tally, {sq, child, reader, boxer});
   EXPECT_GT(tally.instants, 0u);
+}
+
+// ------------------------------------------------------------------ the view group's stroke
+
+// A stroked square of half-size 0.5 under the 2D camera's view group (package.fbs
+// Composition.view_group), the group set by `camera`; its footprint asked over the first frame.
+struct ViewStroke {
+  ir::Diagnostics d;
+  std::optional<std::vector<FootprintBox>> feet;
+  std::optional<SweptBox> box;
+};
+using GroupSetup = std::function<void(Package&, std::uint32_t g, std::uint32_t span)>;
+ViewStroke view_stroke(const GroupSetup& camera, double width = 0.04, bool view = true, std::uint32_t* depth = nullptr) {
+  Package s;
+  const std::uint32_t span = s.frames(10);
+  s.t().root = span;
+  std::uint32_t parent = 0;
+  if (depth)
+    for (std::uint32_t k = 0; k < *depth; ++k) parent = s.group(parent);
+  const std::uint32_t g = s.group(parent);
+  s.pkg->composition->nodes[g]->key = "view";
+  if (view) s.pkg->composition->view_group = g;
+  camera(s, g, span);
+  const std::uint32_t shape = s.path(g, unit_square());
+  s.base(shape, P::Scale, constant({0.5, 0.5, 1}));
+  s.base(shape, P::StrokeWidth, constant({width}));
+  ViewStroke out;
+  auto b = build_unbaked(s, {}, true);
+  if (!b) return out;
+  auto r = ranges(*b);
+  if (!r) return out;
+  out.feet = r->footprint(shape, 0, s.frame, out.d);
+  ir::Diagnostics bd;
+  out.box = r->box(shape, 0, s.frame, bd);
+  EXPECT_TRUE(out.box) << messages(bd);
+  return out;
+}
+
+E self_scale_x(Package& s, std::uint32_t g, bool captured_read = false, std::uint32_t component = 0) {
+  return read(s, g, C::Property, component, P::Scale, captured_read);
+}
+
+// The group's StrokeScale is its magnification by the package's structure, never by values
+// (range.cpp view_group_stroke_problem): each accepted form answers the footprint, in the group's
+// units the square's points widened by half its StrokeWidth; each refused one names the group,
+// the condition and the remedy.
+TEST(RangeViewGroup, TheGroupsStrokeScaleIsCheckedByStructure) {
+  struct Case {
+    const char* name;
+    GroupSetup camera;
+    const char* refused;  // a part of the refusal; null: accepted
+  };
+  const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
+  const std::vector<Case> cases = {
+      {"nothing set", [](Package&, std::uint32_t, std::uint32_t) {}, nullptr},
+      {"a constant zoom and its stroke scale",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({2, 2, 7}));
+         s.base(g, P::StrokeScale, constant({2}));
+       },
+       nullptr},
+      {"a mirrored constant zoom and its magnitude",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({-2, -2, 1}));
+         s.base(g, P::StrokeScale, constant({2}));
+       },
+       nullptr},
+      {"a mirrored constant zoom and its signed value",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({-2, -2, 1}));
+         s.base(g, P::StrokeScale, constant({-2}));
+       },
+       nullptr},
+      {"abs of a live read, a tween of uniform constants, a turn about z tweened",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({5, 5, 2}));
+         s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 0.6, 0.8}));
+         s.tween(g, P::Angle, span, constant({0}), constant({3}));
+         sdk(s, g);
+       },
+       nullptr},
+      {"a plain live read, a slider fanned to x and y",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         const E z = s.slider("zoom") + 0.5;
+         s.base(g, P::Scale, expr({z.id, z.id, s.b.constant(1).id}));
+         s.base(g, P::StrokeScale, expr({self_scale_x(s, g).id}));
+       },
+       nullptr},
+      {"two Const nodes of one value, a progress clip fanned",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.base(g, P::Scale, expr({s.b.constant(3).id, s.b.constant(3).id, s.b.constant(1).id}));
+         const E k = s.b.param(0) + 1.0;
+         progress(s, g, P::Scale, span, {k, k, s.b.param(3)});
+         sdk(s, g);
+       },
+       nullptr},
+      {"a stroke scale held at 1 under a zoom",
+       [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({2, 2, 1})); },
+       "is not its scale's x"},
+      {"an uneven scale",
+       [=](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({2, 0.5, 1}));
+         sdk(s, g);
+       },
+       "base scale does not give x and y as one expression"},
+      {"a tween to an uneven scale",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({2, 3, 1}));
+         sdk(s, g);
+       },
+       "scale clip 0 does not give x and y"},
+      {"a Spring on the scale",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.spring(g, P::Scale, span, constant({2, 2, 1}), 100, 10);
+         sdk(s, g);
+       },
+       "scale clip 0 does not give x and y"},
+      {"twice the zoom",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Scale, constant({2, 2, 1}));
+         s.base(g, P::StrokeScale, expr({(abs(self_scale_x(s, g)) * 2.0).id}));
+       },
+       "neither a live read of its own scale's x"},
+      {"a read of the scale's y",
+       [](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g, false, 1)).id}));
+       },
+       "neither a live read of its own scale's x"},
+      {"a constant stroke scale beside a scale track",
+       [](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Scale, span, constant({1, 1, 1}), constant({2, 2, 1}));
+         s.base(g, P::StrokeScale, constant({1}));
+       },
+       "a constant while a track writes its scale"},
+      {"a stroke scale a track writes",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         sdk(s, g);
+         s.tween(g, P::StrokeScale, span, constant({1}), constant({2}));
+       },
+       "stroke_scale is written by a track"},
+      {"a tilt out of the plane",
+       [=](Package& s, std::uint32_t g, std::uint32_t) {
+         s.base(g, P::Rotation, constant({0.3, 0, 0, 0.95}));
+         sdk(s, g);
+       },
+       "rotation is not a turn about z alone"},
+      {"a tween into a tilt",
+       [=](Package& s, std::uint32_t g, std::uint32_t span) {
+         s.tween(g, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0.3, 0, 0.95}));
+         sdk(s, g);
+       },
+       "rotation is not a turn about z alone"},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    const ViewStroke v = view_stroke(c.camera);
+    ASSERT_TRUE(v.box);  // a box reaches no stroke: never refused for the camera's sake
+    if (c.refused) {
+      EXPECT_FALSE(v.feet);
+      EXPECT_TRUE(says(v.d, "LAYOUT_UNSUPPORTED", {"Group[view] (node 1)", c.refused, "write the group's stroke_scale"}))
+          << messages(v.d);
+      continue;
+    }
+    ASSERT_TRUE(v.feet) << messages(v.d);
+    ASSERT_EQ(v.feet->size(), 4u);  // unfilled: a hull per segment
+    double least = 0;
+    for (const FootprintBox& f : *v.feet) least = std::min(least, f.min[0]);
+    EXPECT_LE(least, -0.5 - 0.02);  // half the StrokeWidth, in the group's units, at every zoom
+    EXPECT_GT(least, -0.5 - 0.02 - 1e-9);
+  }
+}
+
+// The group's ancestors add nothing by structure: a StrokeScale of 1 and a scale of magnification
+// 1 (a turn in the plane allowed); else refused, naming the group and the ancestor.
+TEST(RangeViewGroup, TheGroupsAncestorsAddNothing) {
+  std::uint32_t one = 1;
+  const auto sdk = [](Package& s, std::uint32_t g, std::uint32_t) {
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    s.base(0, P::Angle, constant({0.4}));
+    s.base(0, P::Scale, constant({-1, 1, 3}));
+  };
+  const ViewStroke turned = view_stroke(sdk, 0.04, true, &one);
+  EXPECT_TRUE(turned.feet) << messages(turned.d);
+  const ViewStroke scaled = view_stroke(
+      [](Package& s, std::uint32_t g, std::uint32_t) { s.base(std::uint32_t(s.pkg->composition->nodes[g]->parent), P::Scale, constant({2, 2, 1})); },
+      0.04, true, &one);
+  EXPECT_FALSE(scaled.feet);
+  EXPECT_TRUE(says(scaled.d, "LAYOUT_UNSUPPORTED", {"Group[view]", "lies under", "magnification 1"})) << messages(scaled.d);
+  const ViewStroke stroked = view_stroke(
+      [](Package& s, std::uint32_t g, std::uint32_t) { s.base(std::uint32_t(s.pkg->composition->nodes[g]->parent), P::StrokeScale, constant({2})); },
+      0.04, true, &one);
+  EXPECT_FALSE(stroked.feet);
+  EXPECT_TRUE(says(stroked.d, "LAYOUT_UNSUPPORTED", {"lies under", "stroke_scale is not a constant 1"})) << messages(stroked.d);
+}
+
+// "May a stroke show" below the group is asked of StrokeWidth times the StrokeScale below it with
+// no f32 narrowing: a width f32 rounds to 0 still draws once the camera's factor multiplies it, so
+// it is counted under any zoom. Outside a view group the snapshot's own test decides (it does not
+// draw). A width of 0 throughout never needs the group's structure.
+TEST(RangeViewGroup, ATinyStrokeUnderTheGroupIsCounted) {
+  const auto zoom = [](Package& s, std::uint32_t g, std::uint32_t) {
+    s.base(g, P::Scale, constant({1e40, 1e40, 1}));
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+  };
+  ASSERT_EQ(float(1e-46), 0.0f);
+  const ViewStroke under = view_stroke(zoom, 1e-46);
+  ASSERT_TRUE(under.feet) << messages(under.d);
+  EXPECT_EQ(under.feet->size(), 4u);  // unfilled: a hull per segment, each widened by its reach
+  for (const FootprintBox& f : *under.feet) EXPECT_LT(f.min[0], f.max[0]);
+  const ViewStroke plain = view_stroke([](Package&, std::uint32_t, std::uint32_t) {}, 1e-46, false);
+  ASSERT_TRUE(plain.feet) << messages(plain.d);
+  EXPECT_TRUE(plain.feet->empty());
+  // No stroke, no structure needed: a filled shape of width 0 under a group whose check fails.
+  const ViewStroke none = view_stroke([](Package& s, std::uint32_t g, std::uint32_t) {
+    s.base(g, P::Scale, constant({2, 0.5, 1}));
+  }, 0.0);
+  EXPECT_TRUE(none.feet) << messages(none.d);
 }
 
 }  // namespace
