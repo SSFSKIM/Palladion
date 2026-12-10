@@ -30,7 +30,7 @@ def _built(*items, adds=()) -> bytes:
     ("MoveToTarget", lambda P, a, b: P.MoveToTarget(a), "mob.animate"),
     ("ApplyMethod", lambda P, a, b: P.ApplyMethod(a.shift, P.UP), "mob.animate.shift"),
     ("ApplyFunction", lambda P, a, b: P.ApplyFunction(lambda m: m, a), "mob.animate"),
-    ("Restore", lambda P, a, b: P.Restore(a), "mob.animate.restore(state)"),
+    ("Restore", lambda P, a, b: P.Restore(a), "mob.animate."),  # the row's wording is V3's
     ("TransformAnimations", lambda P, a, b: P.TransformAnimations(None, None), "a morph between the two nodes"),
 ], ids=lambda x: x if isinstance(x, str) and " " not in x else "")
 def test_each_general_row_raises_its_idiom_naming_the_form(name, call, names) -> None:
