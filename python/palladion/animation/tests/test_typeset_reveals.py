@@ -2,12 +2,10 @@
 `Unwrite` and `DrawBorderThenFill` of an equation, a part, a group of parts, a text and a
 letter walk the glyphs (`reveal.declared`), as Manim's walk its glyph paths.
 
-A glyph's own reveal is V6's (`TypesetGlyph._reveal`) and its trim properties V1's (the
-Python `Glyph` node has none yet), and pld-ir does not evaluate a glyph-drawn equation
-until K9.b. So the frames are checked on the wire (`wiremodel`): with a stand-in reveal
-of the VMobject form and the two properties added to `Glyph` for the test, each glyph's
-trim and paint at every frame against Manim's (`v5_typeset_reveals`); and with neither,
-the same, an expected failure until both land. Presence is compared for every glyph of
+A glyph's own reveal is V6's (`TypesetGlyph._reveal`) and its trim properties V1's; the
+frames are compared as compiled wire values (`wiremodel`), not rendered pixels: with a
+stand-in reveal of the VMobject form, and with V6's own, each glyph's trim and paint at
+every frame against Manim's (`v5_typeset_reveals`). Presence is compared for every glyph of
 the whole equation or text, before, at each frame and after the play's clean-up, as the
 wire's visibility steps (each node's and its ancestors') leave it.
 """
@@ -20,10 +18,8 @@ import pytest
 from palladion.core.nodes import Glyph, Prop
 from palladion.core.properties import UNSET
 from palladion.glyphs.parts import TypesetGlyph
-from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
-from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _color
 from palladion.theme.colors import RED, WHITE
 from palladion.timeline import Scene, Sequential, Wait
@@ -36,7 +32,6 @@ from ..reveal import drawn_members
 
 P = fb.PropertyId
 CASES = golden.load("v5_typeset_reveals")
-WAITS_FOR_V6 = TypesetGlyph._reveal is Mobject._reveal or not hasattr(Glyph, "trim_start")
 
 
 @pytest.fixture
@@ -187,8 +182,6 @@ def test_the_glyphs_trim_and_paint_equal_manims_with_a_stand_in_reveal(case, mon
     _compare(case)
 
 
-@pytest.mark.xfail(WAITS_FOR_V6, strict=True, raises=(NotImplementedError, AttributeError),
-                   reason="waits for V6's TypesetGlyph._reveal and V1's trim properties on the Glyph node")
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_glyphs_trim_and_paint_equal_manims(case) -> None:
     _compare(case)
@@ -320,11 +313,8 @@ def test_a_lagged_create_of_an_equation_ends_each_glyph_whole(fake, monkeypatch)
 # -- when the glyphs are declared ------------------------------------------------------------
 # An equation's glyphs are declared at the hand-over, before any item prepares, for every
 # item that names it (`_members_needed`: the reveals and the morphs), so every item of the
-# first export sees the equation as the second does. V6's parent-only paint kept apart
-# from what undeclared glyphs start from, and a count of drawn members that declares
-# nothing (`_drawn_count`, V6), close the cases that remain (the strict expected failures
-# below).
-WAITS_FOR_COUNT = not hasattr(GlyphTypeset, "_drawn_count")
+# first export sees the equation as the second does; a count of drawn members declares
+# nothing (`_drawn_count`, V6), so reading a `Write`'s timing early changes nothing.
 
 
 def _exported_twice(build, *, fps: int = 10):
@@ -421,9 +411,6 @@ def test_a_lagged_fade_in_before_write_is_the_same_in_both_exports(fake, monkeyp
     assert wires[0] == wires[1]
 
 
-@pytest.mark.xfail(WAITS_FOR_COUNT, strict=True, raises=AssertionError,
-                   reason="V6's parent-only paint kept apart from what undeclared glyphs start from, and Write's "
-                          "count of drawn members that declares nothing (`_drawn_count`, V6)")
 def test_writes_timing_read_before_a_parent_only_paint_changes_nothing(fake, monkeypatch) -> None:
     """Finding (b): reading `Write(eq).run_time` counts the glyphs, which declares them
     today, before `eq.set_fill(RED, family=False)`. Manim's parent-only paint leaves the
@@ -452,8 +439,6 @@ def test_writes_timing_read_before_a_parent_only_paint_changes_nothing(fake, mon
             assert model.base.get((g, P.FillColor)) == white, f"read first: {read}"
 
 
-@pytest.mark.xfail(WAITS_FOR_COUNT, strict=True, raises=AssertionError,
-                   reason="Write's count of drawn members that declares nothing (`_drawn_count`, V6)")
 def test_an_unscheduled_writes_timing_read_changes_nothing_drawn(fake) -> None:
     """Finding (c): `Write(eq).run_time` read and never played declares the glyphs of
     `MathTex(r"\\not=", fill_opacity=0.5)` today, and its overlapping glyphs are then

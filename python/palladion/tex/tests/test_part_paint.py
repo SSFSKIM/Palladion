@@ -156,10 +156,12 @@ def test_many_whole_paints_then_a_new_value(fake) -> None:
 
 
 def test_fade_to_paints_the_equation_once_and_declares_nothing(fake) -> None:
+    """Manim CE 0.20.1: `MathTex("ab").fade_to(BLUE, 0.5)` blends each glyph and leaves
+    the parent's colour (it has no points to blend)."""
     eq = MathTex("x")
     eq.fade_to(RED, 0.5)
     assert fake.asked == [] and not eq.glyphs_declared
-    assert eq.get_color() == eq[0][0].get_color() != WHITE
+    assert eq.get_color() == WHITE != eq[0][0].get_color()
 
 
 def test_a_style_set_after_declaring_keeps_the_parts_paint(fake) -> None:

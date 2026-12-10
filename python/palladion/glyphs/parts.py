@@ -89,7 +89,7 @@ class TypesetGlyph(VectorFamily, Mobject):
                 self.node._props[pid] = node._props[pid]
         self._z_index = equation._z_index
         self.sheen_direction = np.array(equation.sheen_direction)
-        self._background = dict(equation._background)
+        self._background = equation._glyph_background()
         # The source it was typeset from (a number's set_value replaces it): one string,
         # shared by every glyph of the declaration, cut only when the glyph is named.
         self._typeset_from = node.source
@@ -146,8 +146,22 @@ class TypesetGlyph(VectorFamily, Mobject):
     def _has_own_points(self) -> bool:
         return self.item.ink is not None
 
+    def _drawn_keys(self, memo: dict | None = None) -> list:
+        """`glyphs.typeset.drawn_keys` of it: its typeset's key for its item, when it has ink."""
+        return [self._equation._glyph_key(self.index)] if self.item.ink is not None else []
+
     def get_num_points(self) -> int:
         return 4 if self.item.ink is not None else 0
+
+    def _reveal(self, start, end) -> list:
+        """A glyph shows a part of itself by its node's visible range (`Mobject._reveal`):
+        the trim of its outline, Manim's proportion of curves (`pointwise_become_partial`
+        of the glyph's path), for the ends given. A glyph with no ink is no drawn member
+        (`_has_own_points`), as Manim's has no points, so a reveal never asks it."""
+        from palladion.timeline.animation import Change
+
+        ends = (("trim_start", start), ("trim_end", end))
+        return [Change(self.node, prop, lambda p, cur, f=f: (f(p),)) for prop, f in ends if f is not None]
 
     def _shift_own(self, v) -> None:
         frame_of(self).edit(np.identity(3), None, v)
@@ -254,6 +268,32 @@ class GlyphSelection(VGroup):
         """A view of a selection copies its members: they are resolved first, on the
         real selection, so the view never resolves against the real equation."""
         self._submobjects
+
+    def _drawn_count(self) -> int:
+        """How many members with points a walk of it has once resolved (its glyphs with
+        ink), declaring nothing."""
+        return len(self._drawn_keys())
+
+    def _drawn_keys(self, memo: dict | None = None) -> list:
+        """`glyphs.typeset.drawn_keys` of it: an unresolved selection of an undeclared
+        typeset gives the items with ink its query takes in the provider's structure
+        (asked once in one count's `memo`)."""
+        from .typeset import drawn_keys
+
+        memo = {} if memo is None else memo
+        eq = self._equation
+        eq._check_source()
+        lazy = self.__dict__.get("_lazy") or self.__dict__.get("_revision", eq._revision) != eq._revision
+        if not lazy or eq._glyphs is not None:
+            return drawn_keys(self._submobjects, memo)
+        find = self._find
+        if self.__dict__.get("_revision", eq._revision) != eq._revision:
+            if self._requery is None:
+                self._submobjects  # refused, naming the change of value
+            find = self._requery(eq)
+        items = eq._found(find, memo)
+        structure = eq._counted_structure(memo)
+        return [eq._glyph_key(i) for i in items if structure.items[i].ink is not None]
 
     @property
     def submobjects(self) -> list:

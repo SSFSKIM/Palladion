@@ -395,14 +395,17 @@ def test_a_part_or_selection_holds_only_its_equations_glyphs(fake) -> None:
     assert together.get_right()[0] == pytest.approx(6)
 
 
-def test_match_style_of_an_equation_with_one_paint_declares_nothing() -> None:
+def test_match_style_of_an_equation_with_one_paint_declares_nothing(fake) -> None:
+    """Matched at the declared match's levels (parts, then glyphs): whether a source part
+    holds glyphs is asked of the structure, and neither equation declares."""
+    source, target = MathTex("a", "b", color=RED), MathTex("x", "y")
+    target.match_style(source)
+    assert not source.glyphs_declared and not target.glyphs_declared
+    assert target.node.fill_color == pytest.approx(Color(RED))
     previous = set_measure_provider(None)
     try:
-        source, target = MathTex("a", "b", color=RED), MathTex("x", "y")
-        target.match_style(source)  # no provider: nothing asks for structure
-        assert not target.glyphs_declared and target.node.fill_color == pytest.approx(Color(RED))
         part_source = MathTex("c", "d", color=BLUE)
-        target.match_style(part_source[0], family=False)  # reads the part's own style only
+        target.match_style(part_source[0], family=False)  # reads the part's own style only: no provider asked
         assert not part_source.glyphs_declared and not target.glyphs_declared
     finally:
         set_measure_provider(previous)
