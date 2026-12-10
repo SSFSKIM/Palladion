@@ -1754,7 +1754,9 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
 
     from palladion.timeline import scenelist as SL
 
-    checked = pairs = conflicts = 0  # conflicts: scenes the build refuses
+    checked = pairs = conflicts = trees = 0  # conflicts: scenes the build refuses
+    kinds: dict[str, int] = {}  # timed trees holding each animation group kind
+    reading: set = set()  # scenes with a timed Succession whose later member names what an earlier one wrote
     for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
         if not _writable(case):
             continue
@@ -1769,6 +1771,7 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
             order = SL._Order(SL.from_timeline(s.timeline, s.core.frame), float(s.frame_rate))
             if not order.windows:
                 continue
+            timed = {id(w[0]): w[0] for w in order.windows.values()}
             wire, pkg = tmp_path / "s.wire", tmp_path / "s.pldn"
             owners_table, owners_refuse = O.table, O.refuse
             O.table, O.refuse = (lambda compiler: O.Owners()), (lambda compiler: None)
@@ -1826,8 +1829,23 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
                         if wa[0] is wb[0] and wa[1] == wa[2] == wb[1] == wb[2]:
                             assert a == b, f"{path.name}: events {i} and {j} on one frame for certain, solved apart"
             checked += 1
-    print(f"\n{checked} built scenes, {pairs} ordered pairs checked against the solve; {conflicts} scenes the "
-          "build refuses (two clips of one node at once)")
+            trees += len(timed)
+            for par in timed.values():
+                for it in _items(par.item):
+                    if type(it).__name__ in SL._WINDOW_GROUPS:
+                        kinds[type(it).__name__] = kinds.get(type(it).__name__, 0) + 1
+                    if type(it).__name__ == "Succession":
+                        wrote: set = set()
+                        for a in it.animations:
+                            if any(id(m) in wrote for h in a._handles() for m in [h, *getattr(h, "get_family", lambda: [])()]):
+                                reading.add(case["name"])
+                            t = getattr(a, "target_mobject", None)
+                            wrote |= {id(m) for m in ([t, *t.get_family()] if t is not None else [])}
+                            wrote |= {id(m) for m in getattr(a, "mobjects", ())}
+    print(f"\n{checked} built scenes, {trees} timed trees, {pairs} ordered pairs checked against the solve, all "
+          f"agreeing; {conflicts} scenes the build refuses (two clips of one node at once); animation groups in "
+          f"timed trees: {kinds}; scenes with a timed Succession whose later member names what an earlier one "
+          f"wrote: {len(reading)} {sorted(reading)[:20]}")
     assert checked >= 200
 
 
