@@ -332,7 +332,6 @@ class TransformMatchingShapes(ManimAnimation):
         return out
 
     def _plan(self, compiler) -> None:
-        compiler.writes_for(self._morph, self)  # its morph's clips are written as this transform's (`_owned_by`)
         self._morph._plan_as(compiler, self)
 
     def _check(self, compiler) -> None:

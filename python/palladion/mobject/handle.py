@@ -797,11 +797,11 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
 
 # Base edits `.animate` does not record (its view refuses them): the remedy each names.
 _NOT_RECORDED = {
-    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True "
-                "and write the object's presence on the timeline, `FadeOut(mob)` where it goes, "
-                "and, for one that appears later, `FadeIn(mob)` or `Add(mob)` where it comes on (an object an "
-                "animation introduces is off screen before it); to change it from the start, set `mob.visible` "
-                "before the timeline names it"),
+    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
+                "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
+                "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
+                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the timeline "
+                "names it"),
     "z_index": "z_index is not interpolated: set it before the timeline names it",
     "set_z_index": "z_index is not interpolated: set it before the timeline names it",
 }

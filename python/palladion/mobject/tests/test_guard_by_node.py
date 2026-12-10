@@ -268,21 +268,32 @@ def test_a_paint_property_remedy_builds_as_worded() -> None:
         s.to_wire()
 
 
-def test_the_visible_remedy_shows_an_object_that_appears_later(pld_ir, tmp_path) -> None:
-    """An object that should appear later keeps its authored visibility True and comes on
-    with `FadeIn` where it appears: off screen before, on screen after."""
+@pytest.mark.parametrize("introduce", ["FadeIn", "Add"])
+def test_the_visible_remedy_shows_an_object_that_appears_later(introduce, pld_ir, tmp_path) -> None:
+    """An object in the initial `scene.add` (through a group) is on screen from the
+    start; hiding it there is refused, naming the remedy: leave it out of the initial
+    add and introduce it where it comes on. As worded, it is off screen before its
+    introduction and on screen after."""
+    from palladion import Add, VGroup
     from palladion.animation.tests import golden
 
-    h, s, first = taken_square()
-    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
-        h.visible = True
-    assert "leave it True" in str(e.value) and "`FadeIn(mob)`" in str(e.value)
-    late = Square()
+    late, other = Square(), Square()
     late.node.key = "late"
-    s.timeline = Sequential(first, Wait(1), FadeIn(late))
-    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
-    assert not ev.visible("late", 5) and not ev.visible("late", 15) and ev.visible("late", 30)
+    s = Scene(fps=10)
+    s.add(VGroup(late, other))
+    s.timeline = Sequential(Wait(1), other.animate.shift(UP))
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        late.visible = False
+    body = str(e.value).split(" Fix: ")[0]
+    assert "leave it out of the scene's initial `scene.add`" in body and f"`{introduce}(mob)`" in body
 
+    late, other = Square(), Square()
+    late.node.key = "late"
+    s = Scene(fps=10)
+    s.add(other)  # the remedy: not in the initial add, introduced where it comes on
+    s.timeline = Sequential(Wait(1), FadeIn(late) if introduce == "FadeIn" else Add(late), Wait(1))
+    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    assert not ev.visible("late", 0) and not ev.visible("late", 5) and ev.visible("late", 19)
 
 def test_a_dead_taker_leaves_no_record() -> None:
     from palladion.mobject import handle as H
@@ -303,9 +314,9 @@ def test_a_dead_taker_leaves_no_record() -> None:
 
 @pytest.mark.parametrize("pairs", ["one pair", "two pairs"])
 def test_a_matching_transform_writes_its_morph_as_its_own(pairs, pld_ir, tmp_path) -> None:
-    """A matching transform writes its inner morph's clips (`morph_progress`) as its own:
-    its morph's nodes are read-only to everyone else but not to it, whether one pair draws
-    by a standalone node or several by a group's."""
+    """A matching transform writes its inner morph's clips (`morph_progress`) itself, and
+    its morph's nodes are marked with it as their owner: read-only to everyone else but
+    not to it, whether one pair draws by a standalone node or several by a group's."""
     from palladion import TransformMatchingShapes, VGroup
     from palladion.animation.tests import golden
 
@@ -319,3 +330,27 @@ def test_a_matching_transform_writes_its_morph_as_its_own(pairs, pld_ir, tmp_pat
     s.timeline = Sequential(TransformMatchingShapes(source, target, key="m"), Wait(1 / 30))
     ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
     assert ev.visible(drawn, 15)
+
+
+def test_a_foreign_clip_on_a_pair_node_is_refused_whatever_the_owner_holds() -> None:
+    """A pair node is its transform's to write: another item's clip on it is refused at
+    the writer's line, though the transform holds a stale `_held_at` naming that writer
+    (no state an owner keeps grants a write)."""
+    from palladion.timeline.animation import Animation, Change
+
+    class Nudge(Animation):
+        def changes(self):
+            return [Change(self.mobjects[0].node, "translation", lambda p, cur: (cur[0], cur[1] + p, cur[2]))]
+
+    a = Square()
+    rt = ReplacementTransform(a, Circle(), key="m")
+    played(a, rt)
+    ((drawn, _),) = rt.replaces()
+    writer = Nudge(Mobject(drawn.node), key="nudge")
+    rt._held_at = writer  # stale: rt is not played here, so nothing plans it again
+    s = Scene(fps=10)
+    s.add(Square())
+    s.timeline = Sequential(writer)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        s.to_wire()
+    assert "ReplacementTransform 'm'" in str(e.value) and (e.value.file, e.value.line) == writer.site
