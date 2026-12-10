@@ -7,9 +7,9 @@ animatable `dash_offset`. So the dashes follow the path wherever the timeline mo
 and with equal lengths they are placed by exact arc length, where Manim estimates the
 length of each curve from ten chords: the two agree on a straight curve whose handles
 sit at thirds (Manim's lines and polygon sides: nothing), and elsewhere differ by what
-ten chords miss: about 1e-13 units on a circle, about 1e-4 on the arcs and curves of the
-goldens, and as much as about 0.035 units (about 5 px at 1080p) on a still cubic whose
-speed varies (V5's measured case).
+ten chords miss: about 1e-4 units on the arcs and circles of the goldens (5e-5 to 8e-5 on
+a unit circle cut in 7 or 15 dashes), and as much as about 0.035 units (about 5 px at
+1080p) on a still cubic whose speed varies (V5's measured case).
 
 `manim_dash_pieces` is Manim's own placement, ported from `DashedVMobject.__init__` in
 `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT; licences in this
@@ -39,7 +39,7 @@ import sys
 import numpy as np
 
 from palladion.core import Dash
-from palladion.expr import Expr, _internal, call_site
+from palladion.expr import _internal, call_site
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
@@ -255,22 +255,32 @@ class _Dashed:
         # curve each dash starts and ends on, which rounding decides where a dash meets a
         # joint, holds from now on (a shift can move 0.25 to 0.2499999999999999, a sliver of
         # the curve before). Kept for the reads that need that split (`manim_dash_cut`).
-        pts = self._pts
-        self._dash_cut_from = (np.array(pts, dtype=float), self.node.dash, dash_offset) \
-            if len(pts) and pts.dtype != object and not isinstance(dash_offset, Expr) else None
+        self._dash_cut = None
+        try:
+            spans = self.get_dash_proportions()
+        except (DiagnosticError, TypeError, ValueError):  # points or an offset that vary: no one cut
+            return
+        self._dash_cut = tuple(spans)
 
     def manim_dash_cut(self) -> list[tuple[float, float]] | None:
         """Each dash's `(a, b)` in the path's parameter as Manim cut it when the shape was
-        made (`get_dash_proportions` of the points then): the split among the path's curves
-        that its dashes keep through every edit since. None where that is not this shape's
-        dash now (no cut was taken, or its dash, offset or number of curves changed)."""
-        cut = getattr(self, "_dash_cut_from", None)
+        made: the split among the path's curves that its dashes keep through the edits that
+        move the cut pieces (a shift, a turn, a scale). It is given only where the spans read
+        from the path as it stands now (`get_dash_proportions`) are the same to within 1e-9,
+        so they differ by rounding alone; otherwise, after an edit that re-places the dashes
+        (a stretch of equal lengths, points set anew, a reversal, another dash or offset), or
+        where no cut was taken, None."""
+        cut = getattr(self, "_dash_cut", None)
         if cut is None:
             return None
-        pts, dash, offset = cut
-        if self.node.dash != dash or self.node.dash_offset != offset or len(self._pts) != len(pts):
+        try:
+            now = self.get_dash_proportions()
+        except (DiagnosticError, TypeError, ValueError):
             return None
-        return manim_dash_proportions(pts, dash.count, dash.ratio, offset, dash.equal_lengths)
+        if len(now) != len(cut) or any(abs(a - c) > 1e-9 or abs(b - d) > 1e-9
+                                       for (a, b), (c, d) in zip(now, cut, strict=True)):
+            return None
+        return list(cut)
 
     def _dash_placement(self):
         """The path's own points (numbers), the count, the ratio, the offset and equal

@@ -197,3 +197,32 @@ def test_the_dash_cut_is_manims_from_when_the_shape_was_made() -> None:
     assert G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0)).manim_dash_cut() is None  # counted by the engine
     copy = made.copy()
     assert copy.manim_dash_cut() == cut
+
+
+def test_the_dash_cut_is_dropped_where_an_edit_re_places_the_dashes() -> None:
+    from palladion.mobject import VMobject
+
+    def corner(a, b):
+        return VMobject().set_points_as_corners([(0, 0, 0), (a, 0, 0), (a, b, 0)])
+
+    m = G.DashedVMobject(corner(3, 1), num_dashes=2)
+    m.set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 3, 0)])  # points set anew
+    assert m.manim_dash_cut() is None
+    s = G.DashedVMobject(corner(1, 1), num_dashes=2)
+    s.stretch(10, 0)  # equal lengths re-placed on the stretched path
+    assert s.manim_dash_cut() is None
+    z = G.DashedLine((0, 0, 0), (0, 0, 0))
+    z.put_start_and_end_on((0, 0, 0), (3, 0, 0))
+    assert z.manim_dash_cut() is None
+
+
+def test_the_dash_cut_holds_for_numeric_points_of_an_expression_path() -> None:
+    m = G.DashedVMobject(G.Rectangle().shift((X.time(), 0, 0)), num_dashes=3)
+    cut = m.manim_dash_cut()
+    assert cut is not None and m.rotate(0.7).manim_dash_cut() == cut
+
+
+def test_an_offset_that_later_varies_drops_the_cut() -> None:
+    m = G.DashedVMobject(G.Rectangle(), num_dashes=3, dash_offset=np.float64(0.25))
+    m.node.dash_offset = X.time()
+    assert m.manim_dash_cut() is None
