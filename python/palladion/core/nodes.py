@@ -24,15 +24,15 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion.core.properties import UNSET
-
-# The join of each `Scene.compiling()` running now, called with (parent, child) before
-# `Node.add` links them: a transaction saves a child that enters a tree it holds.
-_JOINS: list[Callable] = []
 from palladion.core.timing import site_of
 from palladion.expr import Expr, call_site, lift, read, trace
 from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
+
+# The join of each `Scene.compiling()` running now, called with (parent, child) before
+# `Node.add` links them: a transaction saves a child that enters a tree it holds.
+_JOINS: list[Callable] = []
 
 
 class FromCurrent:
