@@ -9,6 +9,7 @@ condition on each other (`CONDITIONING_CYCLE`); every other ring is C6's at mate
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,8 @@ from palladion.generation.tests.test_generation import BLOB, IMAGE_MODEL, here
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline import Parallel, Scene, Sequential, Wait
 from palladion_materializer.blobstore.local import BlobStore
-from palladion_materializer.formats import load_manifest, request_hash
+from palladion_materializer.core import depends_on, find_cycle
+from palladion_materializer.formats import load_manifest, request_hash, validate_requests
 
 NAME = "test_video_conditioning.py"
 
@@ -35,6 +37,34 @@ def render(anchor: str, edge: str, offset: int) -> dict:
 
 def at(e, line: int) -> bool:
     return (Path(e.file).name, e.line) == (NAME, line)
+
+
+def remedied(said: str, kw: dict, asset_id: str | None = None) -> dict:
+    """`kw` with what the refusal `said` says to drop (for `asset_id`'s part of a ring's) dropped:
+    the remedy exactly as worded, read from the message itself."""
+    text = said if asset_id is None else said.split(f"rewrite {asset_id}: ", 1)[1]
+    m = re.search(r"drop (.*?)(?: \(|;|\.\s|\.$| Fix:|$)", text)
+    assert m, said
+    kw = dict(kw)
+    for part in m.group(1).split(" and "):
+        if part.endswith(" from references="):
+            what = part.removesuffix(" from references=")
+            refs = kw["references"] if isinstance(kw["references"], (tuple, list)) else (kw["references"],)
+            hit = next(k for k, r in enumerate(refs) if what in (repr(r), repr(getattr(r, "asset_id", None))))
+            kw["references"] = tuple(refs[:hit]) + tuple(refs[hit + 1:])  # one of equal references
+        else:
+            assert part.endswith("=") and part[:-1] in kw, (part, said)
+            del kw[part[:-1]]
+    return kw
+
+
+def passes(s: Scene) -> None:
+    """The scene passes what can still refuse it short of the materializer's frame source: the
+    compile, C6's validator over its requests, and the manifest's ring check over its asset
+    sources (the frames' edges need a built package's frame source)."""
+    s.to_wire()
+    validate_requests(s.requests)
+    assert find_cycle(depends_on({"requests": s.requests})) is None
 
 
 # -- what the verb writes ------------------------------------------------------------------------
@@ -114,10 +144,10 @@ def test_a_frame_inside_the_requesting_clips_own_span_is_refused_at_the_call(tmp
     with pytest.raises(DiagnosticError) as e:
         s.video("gen/clip", "push in", duration_s=2, first=s.frame("gen/clip", edge, offset))
     assert e.value.code == "CONDITIONING_CYCLE" and at(e.value, line)
-    assert "its own span" in str(e.value) and "first=True" in str(e.value) and s.requests == []
-    vid = s.video("gen/clip", "push in", duration_s=2, first=True)  # the remedy
-    s.timeline = Sequential(Wait(1, key="before"), vid)
-    s.to_wire()
+    assert "its own span" in str(e.value) and "or, if" not in str(e.value) and s.requests == []
+    kw = remedied(str(e.value), {"first": s.frame("gen/clip", edge, offset)})
+    s.timeline = s.video("gen/clip", "push in", duration_s=2, **kw)  # the remedy as worded, at the scene's start
+    passes(s)
 
 
 @pytest.mark.parametrize("edge, offset", [("start", 60), ("end", -61)])
@@ -139,15 +169,18 @@ def test_back_to_back_clips_conditioned_on_each_other_are_a_ring(tmp_path) -> No
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     assert e.value.code == "CONDITIONING_CYCLE" and at(e.value, line_b)
-    assert f"{NAME}:{line_a}" in str(e.value) and "Condition forward only" in str(e.value)
-    remedy(tmp_path / "fixed").to_wire()
+    said = str(e.value)
+    assert f"{NAME}:{line_a}" in said and "Drop the conditioning inside the ring" in said and "or, if" not in said
+    assert remedied(said, {"first": True, "last": True}, "gen/a") == {"first": True}
+    assert remedied(said, {"first": True}, "gen/b") == {}
+    passes(remedy(tmp_path / "fixed"))
 
 
 def remedy(tmp_path: Path) -> Scene:
-    """The ring's remedy: A takes no frame from B, so B waits for A (C6-D10) and A is made first."""
+    """The ring's remedy as worded: A drops its last frame (B's first), B its first (A's last)."""
     s2 = scene(tmp_path)
     a = s2.video("gen/a", "push in", duration_s=2, first=True)
-    b = s2.video("gen/b", "pull out", duration_s=2, first=True)
+    b = s2.video("gen/b", "pull out", duration_s=2)
     s2.timeline = Sequential(Wait(1, key="before"), a, b, Wait(1, key="after"))
     return s2
 
@@ -199,11 +232,13 @@ def test_an_anchor_that_is_no_placed_video_is_refused_at_its_line(tmp_path) -> N
     later = s2.video("gen/later", "push in", duration_s=2)
     a2 = s2.video("gen/a", "push in", duration_s=2, first=s2.frame(later, "end", -1))
     s2.timeline = Sequential(Wait(1), a2)
-    with pytest.raises(ValueError, match="'gen/later', which is not on this scene's timeline: drop first=; "
-                                         "or, if gen/later is placed"):
+    with pytest.raises(ValueError, match="'gen/later', which is not on this scene's timeline: drop first=") as e:
         s2.to_wire()
-    s2.timeline = Sequential(Wait(1), a2, later)  # the remedy
-    s2.to_wire()
+    s3 = scene(tmp_path / "fixed")
+    s3.video("gen/later", "push in", duration_s=2)
+    s3.timeline = Sequential(Wait(1), s3.video("gen/a", "push in", duration_s=2, **remedied(
+        str(e.value), {"first": s3.frame("gen/later", "end", -1)})))  # the remedy as worded
+    passes(s3)
 
 
 def test_a_copy_placed_instead_of_its_video_is_the_anchor(tmp_path) -> None:
@@ -219,21 +254,19 @@ def test_a_copy_placed_instead_of_its_video_is_the_anchor(tmp_path) -> None:
 
 
 def test_a_frame_before_the_scene_or_after_it_is_refused(tmp_path) -> None:
-    s = scene(tmp_path)
-    line = here()
-    a = s.video("gen/a", "push in", duration_s=2, first=True)
-    s.timeline = a
-    with pytest.raises(ValueError, match=rf"{NAME}:{line}: .*before the scene's first frame"):
-        s.to_wire()
-    s.timeline = Sequential(Wait(1), a)  # the remedy
-    s.to_wire()
-    s2 = scene(tmp_path / "end")
-    b = s2.video("gen/b", "push in", duration_s=2, first=True, last=True)
-    s2.timeline = Sequential(Wait(1), Sequential(b))
-    with pytest.raises(ValueError, match="after the scene's last frame"):
-        s2.to_wire()
-    s2.timeline = Sequential(Wait(1), b, Wait(1))  # the remedy
-    s2.to_wire()
+    for name, kw, said in (("start", {"first": True}, "before the scene's first frame"),
+                           ("end", {"first": True, "last": True}, "after the scene's last frame")):
+        s = scene(tmp_path / name)
+        line = here()
+        a = s.video("gen/a", "push in", duration_s=2, **kw)
+        s.timeline = a if name == "start" else Sequential(Wait(1), Sequential(a))
+        with pytest.raises(ValueError, match=rf"{NAME}:{line}: .*{said}") as e:
+            s.to_wire()
+        assert "or, if" not in str(e.value)
+        fixed = scene(tmp_path / f"{name}-fixed")  # the remedy as worded, on the same timeline
+        a = fixed.video("gen/a", "push in", duration_s=2, **remedied(str(e.value), kw))
+        fixed.timeline = a if name == "start" else Sequential(Wait(1), Sequential(a))
+        passes(fixed)
 
 
 def test_the_runner_writes_the_descriptors_c6_reads(tmp_path) -> None:
@@ -277,7 +310,7 @@ def test_a_refused_conditioned_declaration_leaves_its_scene_as_it_was(tmp_path, 
     assert _state(s) == before, name
 
 
-# -- the read of head B (fixes) ------------------------------------------------------------------
+# -- the reads of head B: every remedy is the refused input dropped, applied as worded ---------------
 def test_a_frame_that_shows_two_clips_waits_on_both(tmp_path) -> None:
     """A's last frame is the first of B and of C, which start together after A: the ring A-C is
     refused whichever sibling is listed first."""
@@ -293,59 +326,273 @@ def test_a_frame_that_shows_two_clips_waits_on_both(tmp_path) -> None:
         assert e.value.code == "CONDITIONING_CYCLE" and "gen/a" in str(e.value) and "gen/c" in str(e.value), order
 
 
-@pytest.mark.parametrize("edge, offset", [("start", 0), ("end", -1)])
-def test_the_own_span_refusal_names_a_remedy_that_builds(tmp_path, edge, offset) -> None:
+OWN_SPAN = [  # (the arguments, the one inside the span); 2 s at 30 fps is frames [0, 60)
+    ({"first": "own:start:0"}, "first"),
+    ({"first": "own:end:-60", "last": BLOB}, "first"),
+    ({"first": BLOB, "last": "own:end:-1"}, "last"),
+    ({"references": ("own:start:3", BLOB)}, "references"),
+]
+
+
+def _own(s, kw):
+    def one(v):
+        if isinstance(v, str) and v.startswith("own:"):
+            _, edge, offset = v.split(":")
+            return s.frame("gen/v", edge, int(offset))
+        return v
+    return {k: tuple(one(x) for x in v) if isinstance(v, tuple) else one(v) for k, v in kw.items()}
+
+
+@pytest.mark.parametrize("kw, role", OWN_SPAN, ids=[f"{r}-{i}" for i, (_, r) in enumerate(OWN_SPAN)])
+def test_an_own_span_frame_names_dropping_it_which_passes_at_both_edges_of_the_scene(tmp_path, kw, role) -> None:
     s = scene(tmp_path)
+    line = here(2)
     with pytest.raises(DiagnosticError) as e:
-        s.video("gen/v", "p", duration_s=2, first=s.frame("gen/v", edge, offset))
+        s.video("gen/v", "p", duration_s=2, **_own(s, kw))
     said = str(e.value)
-    assert "first=True" in said and "last=True" not in said  # a last frame alone is refused
-    s.timeline = Sequential(Wait(1), s.video("gen/v", "p", duration_s=2, first=True))  # the remedy as worded
-    s.to_wire()
+    assert e.value.code == "CONDITIONING_CYCLE" and at(e.value, line) and s.requests == []
+    assert "or, if" not in said and "True" not in said.split(" Fix:")[0]
+    for where in ("alone", "start", "end"):  # the scene's edges, where a frame just outside the clip is refused
+        fixed = scene(tmp_path / where)
+        v = fixed.video("gen/v", "p", duration_s=2, **remedied(said, _own(fixed, kw)))
+        fixed.timeline = {"alone": v, "start": Sequential(v, Wait(1)), "end": Sequential(Wait(1), v)}[where]
+        passes(fixed)
+    if role == "first" and "last" in kw:
+        assert "drop first= and last=" in said
 
 
-def test_a_last_frame_inside_its_own_span_names_last_true(tmp_path) -> None:
+def test_a_video_given_as_a_frame_names_dropping_it(tmp_path) -> None:
     s = scene(tmp_path)
+    other = s.video("gen/other", "p", duration_s=2)
+    for kw in ({"first": other}, {"first": other, "last": BLOB}, {"first": BLOB, "last": other}):
+        line = here(2)
+        with pytest.raises(DiagnosticError) as e:
+            s.video("gen/v", "p", duration_s=2, **kw)
+        said = str(e.value)
+        assert e.value.code == "CONDITIONING_UNSUPPORTED" and at(e.value, line), kw
+        assert "or, if" not in said and "'end', -1" not in said, kw
+        fixed = scene(tmp_path / str(len(kw)) / ("last" if kw.get("last") is other else "first"))
+        o = fixed.video("gen/other", "p", duration_s=2)
+        fixed.timeline = Sequential(o, fixed.video("gen/v", "p", duration_s=2, **remedied(
+            said, {k: o if v is other else v for k, v in kw.items()})))  # as worded: first=BLOB stays for the last
+        passes(fixed)
+    assert [r["id"] for r in s.requests] == ["gen/other"]
+
+
+def test_a_video_given_as_a_frame_that_waits_on_this_clip_names_only_the_drop(tmp_path) -> None:
+    """`first=b` where B waits on A: a frame of B would ring, so the refusal offers none."""
+    s = scene(tmp_path)
+    b = s.video("gen/b", "p", duration_s=2, first=s.frame("gen/a", "end", -1))
     with pytest.raises(DiagnosticError) as e:
-        s.video("gen/v", "p", duration_s=2, first=True, last=s.frame("gen/v", "end", -1))
-    assert "last=True" in str(e.value)
-    s.timeline = Sequential(Wait(1), s.video("gen/v", "p", duration_s=2, first=True, last=True), Wait(1))
-    s.to_wire()
+        s.video("gen/a", "p", duration_s=2, first=b)
+    said = str(e.value)
+    assert "drop first=" in said and "or, if" not in said and "'end', -1" not in said
+    a = s.video("gen/a", "p", duration_s=2, **remedied(said, {"first": b}))
+    s.timeline = Sequential(Wait(1), a, b)
+    passes(s)
 
 
-def test_the_rings_rewrite_builds_where_dropping_one_frame_leaves_a_last_alone(tmp_path) -> None:
+def test_a_video_of_another_scene_is_refused_for_its_scene_with_the_drop(tmp_path) -> None:
     s = scene(tmp_path)
-    a = s.video("gen/a", "push in", duration_s=2, first=s.frame("gen/b"), last=True)
-    b = s.video("gen/b", "pull out", duration_s=2, first=s.frame("gen/a", "end", -1))
-    s.timeline = Sequential(a, Wait(1), b)
+    s.video("gen/x", "a local clip of the same id", duration_s=2)
+    foreign = scene(tmp_path / "other").video("gen/x", "p", duration_s=2)
+    for kw in ({"first": foreign}, {"first": BLOB, "last": foreign}):
+        with pytest.raises(ValueError) as e:
+            s.video("gen/v", "p", duration_s=2, **kw)
+        said = str(e.value)
+        assert "another scene" in said and "scene.frame" not in said, kw
+        fixed = scene(tmp_path / str(len(kw)))
+        fixed.timeline = fixed.video("gen/v", "p", duration_s=2, **remedied(said, kw))
+        passes(fixed)
+
+
+def test_inputs_of_no_kind_or_of_another_scene_name_dropping_them(tmp_path) -> None:
+    s = scene(tmp_path)
+    other = scene(tmp_path / "other")
+    cases = [
+        (TypeError, {"first": 42}), (TypeError, {"first": BLOB, "last": 42}), (TypeError, {"references": (42, BLOB)}),
+        (ValueError, {"references": (other.image("gen/i", "p", model=IMAGE_MODEL),)}),
+        (ValueError, {"first": other.frame(other.video("gen/o", "p", duration_s=2)), "last": BLOB}),
+    ]
+    for n, (kind, kw) in enumerate(cases):
+        with pytest.raises(kind) as e:
+            s.video("gen/v", "p", duration_s=2, **kw)
+        fixed = scene(tmp_path / str(n))
+        fixed.timeline = fixed.video("gen/v", "p", duration_s=2, **remedied(str(e.value), kw))
+        passes(fixed)
+
+
+def test_a_bad_container_for_references_is_a_diagnostic_naming_the_drop(tmp_path) -> None:
+    s = scene(tmp_path)
+    for make in (lambda: s.video("gen/v", "p", duration_s=2, references=42),
+                 lambda: s.image("gen/i", "p", model=IMAGE_MODEL, references=42)):
+        with pytest.raises(DiagnosticError) as e:
+            make()
+        assert e.value.code == "MANIFEST_INVALID" and "drop references=" in str(e.value)
+    assert s.requests == []
+    s.timeline = s.video("gen/v", "p", duration_s=2, **remedied(str(e.value), {"references": 42}))
+    passes(s)
+
+
+@pytest.mark.parametrize("kw", [{"first": False}, {"first": False, "last": BLOB}, {"first": BLOB, "last": False},
+                                {"last": False}])
+def test_false_for_a_frame_role_names_the_drop_with_its_pair(tmp_path, kw) -> None:
+    s = scene(tmp_path)
+    with pytest.raises(TypeError, match="=False is no") as e:
+        s.video("gen/v", "p", duration_s=2, **kw)
+    fixed = remedied(str(e.value), kw)
+    assert False not in fixed.values() and ("last" not in fixed or "first" in fixed)
+    s.timeline = s.video("gen/v", "p", duration_s=2, **fixed)
+    passes(s)
+
+
+def test_the_validators_conditioning_refusals_name_the_argument_refused(tmp_path) -> None:
+    s = scene(tmp_path)
+    s.video("gen/t", "p", duration_s=2)
+    cases = [
+        ({"reference_video": s.frame("gen/t")}, "drop reference_video="),
+        ({"last": True}, "drop last="),
+        ({"first": BLOB, "references": (BLOB,)}, "drop references="),
+        ({"references": (BLOB, BLOB, BLOB)}, "drop 'sha256:"),
+    ]
+    for n, (kw, said) in enumerate(cases):
+        line = here(2)
+        with pytest.raises(DiagnosticError) as e:
+            s.video("gen/v", "p", duration_s=2, **kw)
+        assert e.value.code == "CONDITIONING_UNSUPPORTED" and at(e.value, line) and said in str(e.value), kw
+        fixed = scene(tmp_path / str(n))
+        t = fixed.video("gen/t", "p", duration_s=2)
+        fixed.timeline = Sequential(t, fixed.video("gen/v", "p", duration_s=2, **remedied(
+            str(e.value), {k: fixed.frame("gen/t") if k == "reference_video" else v for k, v in kw.items()})))
+        passes(fixed)
+
+
+def test_the_compiles_refusals_name_dropping_the_input_which_passes(tmp_path) -> None:
+    def unplaced(s, kw):  # an anchor not on the timeline
+        s.video("gen/later", "p", duration_s=2)
+        s.timeline = Sequential(Wait(1), s.video("gen/a", "p", duration_s=2, **kw))
+
+    def before(s, kw):  # a frame before the scene
+        s.timeline = Sequential(s.video("gen/a", "p", duration_s=2, **kw), Wait(1))
+
+    def after(s, kw):  # a frame after the scene
+        s.timeline = Sequential(Wait(1), s.video("gen/a", "p", duration_s=2, **kw))
+
+    for name, build, kw in (
+            ("unplaced", unplaced, lambda s: {"first": s.frame("gen/later", "end", -1), "last": BLOB}),
+            ("before", before, lambda s: {"first": True}),
+            ("before-60", before, lambda s: {"first": s.frame("gen/a", "start", -60), "last": BLOB}),
+            ("after", after, lambda s: {"first": True, "last": True})):
+        s = scene(tmp_path / name)
+        build(s, kw(s))
+        with pytest.raises(ValueError, match="drop ") as e:
+            s.to_wire()
+        assert "or, if" not in str(e.value), name
+        fixed = scene(tmp_path / f"{name}-fixed")
+        build(fixed, remedied(str(e.value), kw(fixed)))  # the remedy as worded, on the same timeline
+        passes(fixed)
+
+
+RINGS = {
+    "overlapping": ({"gen/a": lambda s: {"references": (s.frame("gen/b"), s.frame("gen/c"))},
+                     "gen/b": lambda s: {"first": s.frame("gen/a")},
+                     "gen/c": lambda s: {"first": s.frame("gen/a")}},
+                    lambda m: Sequential(m["gen/a"], m["gen/b"], m["gen/c"])),
+    "declared later, placed first": ({"gen/b": lambda s: {"first": s.frame("gen/a", "end", -1)},
+                                      "gen/a": lambda s: {"first": s.frame("gen/b"), "last": True}},
+                                     lambda m: Sequential(Wait(1), m["gen/a"], Wait(1), m["gen/b"], Wait(1))),
+    "unprovable order": ({"gen/a": lambda s: {"first": s.frame("gen/b", "start", 10)},
+                          "gen/b": lambda s: {"first": s.frame("gen/a", "end", -1)}},
+                         lambda m: Parallel(Sequential(Wait(1), m["gen/a"]), Sequential(Wait(5), m["gen/b"]))),
+    "a last left alone": ({"gen/a": lambda s: {"first": s.frame("gen/b"), "last": True},
+                           "gen/b": lambda s: {"first": s.frame("gen/a", "end", -1)}},
+                          lambda m: Sequential(m["gen/a"], Wait(1), m["gen/b"])),
+    "itself, through a sibling": ({"gen/a": lambda s: {"first": s.frame("gen/b")},
+                                   "gen/b": lambda s: {}},
+                                  lambda m: Parallel(m["gen/a"], m["gen/b"])),
+    "a sibling of the anchor": ({"gen/a": lambda s: {"first": s.frame("gen/b")},
+                                 "gen/b": lambda s: {},
+                                 "gen/c": lambda s: {"first": s.frame("gen/a")}},
+                                lambda m: Sequential(m["gen/a"], Wait(1), Parallel(m["gen/b"], m["gen/c"]))),
+    "through an asset": ({"gen/b": lambda s: {"first": s.frame("gen/a", "end", -1)},
+                          "gen/a": lambda s: {"reference_video": "gen/b"}},
+                         lambda m: Sequential(Wait(1), m["gen/a"], m["gen/b"])),
+}
+
+
+@pytest.mark.parametrize("name", list(RINGS))
+def test_a_rings_remedy_drops_every_input_taken_inside_it_and_passes(tmp_path, name) -> None:
+    decls, timeline = RINGS[name]
+    s = scene(tmp_path)
+    made = {}
+    for aid, kw in decls.items():
+        kw = kw(s)
+        if kw.get("reference_video") in made:
+            kw["reference_video"] = made[kw["reference_video"]]
+        made[aid] = s.video(aid, "p", duration_s=2, **kw)
+    s.timeline = timeline(made)
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     said = str(e.value)
-    assert "rewrite gen/a" in said and "text-only" in said
-    s2 = scene(tmp_path / "fixed")  # the rewrite as worded: gen/a takes nothing, gen/b keeps gen/a's frame
-    a = s2.video("gen/a", "push in", duration_s=2)
-    b = s2.video("gen/b", "pull out", duration_s=2, first=s2.frame("gen/a", "end", -1))
-    s2.timeline = Sequential(a, Wait(1), b)
-    s2.to_wire()
+    assert e.value.code == "CONDITIONING_CYCLE" and "Drop the conditioning inside the ring" in said
+    assert "re-adding it is the author's" in said and "or, if" not in said and "Condition forward" not in said
+
+    fixed_videos: dict = {}
+    fixed = scene(tmp_path / "fixed")
+    for aid, mk in decls.items():
+        kw = mk(fixed)
+        if kw.get("reference_video") in fixed_videos:
+            kw["reference_video"] = fixed_videos[kw["reference_video"]]
+        if f"rewrite {aid}:" in said:
+            kw = remedied(said, kw, aid)
+        fixed_videos[aid] = fixed.video(aid, "p", duration_s=2, **kw)
+    fixed.timeline = timeline(fixed_videos)
+    passes(fixed)
 
 
-@pytest.mark.parametrize("role", ["first", "last"])
-def test_a_frame_role_given_nothing_it_takes_names_dropping_it(tmp_path, role) -> None:
+def test_a_ring_through_a_reference_video_drops_it(tmp_path) -> None:
+    """A takes B's output as its reference video, and B takes A's last frame."""
     s = scene(tmp_path)
-    kw = {"first": True} if role == "last" else {}
-    with pytest.raises(TypeError) as e:
-        s.video("gen/v", "p", duration_s=2, **{**kw, role: 42})
-    assert f"drop {role}=" in str(e.value) and "GeneratedVideo" not in str(e.value)
-    s.timeline = s.video("gen/v", "p", duration_s=2)  # the remedy as worded, at the scene's start
-    s.to_wire()
+    b = s.video("gen/b", "p", duration_s=2, first=s.frame("gen/a", "end", -1))
+    a = s.video("gen/a", "p", duration_s=2, reference_video=b)
+    s.timeline = Sequential(Wait(1), a, b)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert "rewrite gen/a: drop reference_video=" in said and "rewrite gen/b: drop first=" in said
+    # the remedy as worded is applied and passed in RINGS["through an asset"]
 
 
-@pytest.mark.parametrize("role", ["first", "last"])
-def test_false_for_a_frame_role_is_refused(tmp_path, role) -> None:
+def test_a_ring_through_an_image_drops_the_images_reference(tmp_path) -> None:
+    """The image takes a frame of the video, and the video takes the image as its first frame."""
+    def build(s, image_kw, video_kw):
+        i = s.image("gen/i", "p", model=IMAGE_MODEL, **image_kw(s))
+        s.timeline = Sequential(Wait(1), s.video("gen/v", "p", duration_s=2, **video_kw(i)), Wait(1))
+        return s
+
+    image_kw = lambda s: {"references": (s.frame("gen/v", "end", -1),)}  # noqa: E731
+    video_kw = lambda i: {"first": i}  # noqa: E731
+    s = build(scene(tmp_path), image_kw, video_kw)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert e.value.code == "CONDITIONING_CYCLE"
+    assert "rewrite gen/i: drop scene.frame('gen/v', 'end', -1) from references=" in said
+    passes(build(scene(tmp_path / "fixed"), lambda s: remedied(said, image_kw(s), "gen/i"),
+                 lambda i: remedied(said, video_kw(i), "gen/v")))
+
+
+def test_the_overlapping_ring_drops_both_of_as_frames_and_keeps_nothing_inside(tmp_path) -> None:
+    decls, timeline = RINGS["overlapping"]
     s = scene(tmp_path)
-    with pytest.raises(TypeError, match=rf"{role}=False.*None.*True"):
-        s.video("gen/v", "p", duration_s=2, **{role: False})
-    assert s.video("gen/v", "p", duration_s=2).request.get("conditioning") is None  # the remedy: omit it
+    made = {aid: s.video(aid, "p", duration_s=2, **kw(s)) for aid, kw in decls.items()}
+    s.timeline = timeline(made)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert "scene.frame('gen/b', 'start', 0) from references=" in said
+    assert "scene.frame('gen/c', 'start', 0) from references=" in said
+    assert "rewrite gen/b: drop first=" in said and "rewrite gen/c: drop first=" in said
 
 
 def test_a_long_acyclic_chain_is_no_ring(tmp_path) -> None:
@@ -359,188 +606,3 @@ def test_a_long_acyclic_chain_is_no_ring(tmp_path) -> None:
     assert _ring(edges) == []
     edges[f"gen/{n}"] = [("gen/0", "x")]
     assert len(_ring(edges)) == n + 1
-
-
-# -- the second read of head B: a remedy that builds whatever the timeline ------------------------
-def test_an_own_span_first_frame_names_dropping_it_and_its_last_which_builds_at_the_scenes_start(tmp_path) -> None:
-    s = scene(tmp_path)
-    line = here(2)
-    with pytest.raises(DiagnosticError) as e:
-        s.video("gen/v", "p", duration_s=2, first=s.frame("gen/v", "start", 0), last=True)
-    said = str(e.value)
-    assert e.value.code == "CONDITIONING_CYCLE" and at(e.value, line) and s.requests == []
-    assert "drop first= and last=" in said and "or, if" in said
-    assert said.index("first=True") > said.index("or, if")  # first=True only under its prerequisite
-    s.timeline = Sequential(s.video("gen/v", "p", duration_s=2), Wait(1))  # as worded; first=True is refused here
-    s.to_wire()
-
-
-def test_an_own_span_last_frame_names_dropping_it_which_builds_at_the_scenes_end(tmp_path) -> None:
-    s = scene(tmp_path)
-    with pytest.raises(DiagnosticError) as e:
-        s.video("gen/v", "p", duration_s=2, first=True, last=s.frame("gen/v", "end", -1))
-    said = str(e.value)
-    assert "drop last=" in said and "first=" not in said.split("or, if")[0].replace("drop last=", "")
-    s.timeline = Sequential(Wait(1), s.video("gen/v", "p", duration_s=2, first=True))  # last=True is refused here
-    s.to_wire()
-
-
-def test_an_own_span_reference_names_dropping_it_and_stays_a_reference(tmp_path) -> None:
-    s = scene(tmp_path)
-    with pytest.raises(DiagnosticError) as e:
-        s.video("gen/v", "p", duration_s=2, references=(s.frame("gen/v", "start", 3), BLOB))
-    said = str(e.value)
-    assert e.value.code == "CONDITIONING_CYCLE" and "from references=" in said
-    assert "references=scene.frame('gen/v', 'end', 0)" in said and "first=" not in said
-    s.timeline = s.video("gen/v", "p", duration_s=2, references=(BLOB,))  # the remedy as worded
-    s.to_wire()
-
-
-def test_a_video_given_as_a_frame_is_c6s_refusal_at_the_line_and_hints_its_last_frame(tmp_path) -> None:
-    s = scene(tmp_path)
-    other = s.video("gen/other", "p", duration_s=2)
-    for kw in ({"first": other}, {"first": True, "last": other}):
-        line = here(2)
-        with pytest.raises(DiagnosticError) as e:
-            s.video("gen/v", "p", duration_s=2, **kw)
-        said = str(e.value)
-        role = "last" if "last" in kw else "first"
-        assert e.value.code == "CONDITIONING_UNSUPPORTED" and at(e.value, line), kw
-        assert f"drop {role}=" in said and "scene.frame('gen/other', 'end', -1)" in said, kw
-        assert said.index("scene.frame") > said.index("or, if"), kw
-    assert [r["id"] for r in s.requests] == ["gen/other"]
-    s.timeline = s.video("gen/v", "p", duration_s=2)  # the remedy as worded
-    s.to_wire()
-    s2 = scene(tmp_path / "alt")  # the alternative, where its prerequisite holds (gen/other placed before it)
-    other = s2.video("gen/other", "p", duration_s=2)
-    s2.timeline = Sequential(other, s2.video("gen/v", "p", duration_s=2, first=s2.frame(other, "end", -1)))
-    s2.to_wire()
-
-
-def test_a_video_of_another_scene_is_refused_for_its_scene_before_any_frame_hint(tmp_path) -> None:
-    s = scene(tmp_path)
-    s.video("gen/x", "a local clip of the same id", duration_s=2)
-    foreign = scene(tmp_path / "other").video("gen/x", "p", duration_s=2)
-    for role, kw in (("first", {}), ("last", {"first": True})):
-        with pytest.raises(ValueError) as e:
-            s.video("gen/v", "p", duration_s=2, **{**kw, role: foreign})
-        said = str(e.value)
-        assert "another scene" in said and "scene.frame" not in said and f"drop {role}=" in said, role
-    s.timeline = s.video("gen/v", "p", duration_s=2)  # the remedy as worded
-    s.to_wire()
-
-
-def test_a_reference_of_no_kind_or_another_scene_names_dropping_it(tmp_path) -> None:
-    s = scene(tmp_path)
-    other = scene(tmp_path / "other")
-    with pytest.raises(TypeError, match="drop 42 from references="):
-        s.video("gen/v", "p", duration_s=2, references=(42,))
-    with pytest.raises(ValueError, match="another scene.*drop it from references="):
-        s.video("gen/v", "p", duration_s=2, references=(other.image("gen/i", "p", model=IMAGE_MODEL),))
-    with pytest.raises(ValueError, match="another scene.*drop first="):
-        s.video("gen/v", "p", duration_s=2, first=other.frame(other.video("gen/o", "p", duration_s=2)))
-    s.timeline = s.video("gen/v", "p", duration_s=2)  # the remedy as worded
-    s.to_wire()
-
-
-def test_a_last_frame_alone_names_dropping_it(tmp_path) -> None:
-    s = scene(tmp_path)
-    with pytest.raises(DiagnosticError) as e:
-        s.video("gen/v", "p", duration_s=2, last=True)
-    assert "drop last=" in str(e.value) and str(e.value).index("first=True") > str(e.value).index("or, if")
-    s.timeline = s.video("gen/v", "p", duration_s=2)
-    s.to_wire()
-
-
-def test_the_compiles_refusals_name_dropping_the_input_which_builds(tmp_path) -> None:
-    def unplaced(s, kw):  # an anchor not on the timeline
-        later = s.video("gen/later", "p", duration_s=2)
-        s.timeline = Sequential(Wait(1), s.video("gen/a", "p", duration_s=2, **kw(s, later)))
-
-    def before(s, kw):  # a frame before the scene
-        s.timeline = Sequential(s.video("gen/a", "p", duration_s=2, **kw), Wait(1))
-
-    def after(s, kw):  # a frame after the scene
-        s.timeline = Sequential(Wait(1), s.video("gen/a", "p", duration_s=2, **kw))
-
-    for name, build, refused, worded, said in (
-            ("unplaced", unplaced, lambda s, later: {"first": s.frame(later, "end", -1), "last": BLOB},
-             lambda s, later: {}, "drop first= and last="),
-            ("before", before, {"first": True}, {}, "drop first="),
-            ("after", after, {"first": True, "last": True}, {"first": True}, "drop last=")):
-        s = scene(tmp_path / name)
-        build(s, refused)
-        with pytest.raises(ValueError, match=said):
-            s.to_wire()
-        s = scene(tmp_path / f"{name}-fixed")
-        build(s, worded)  # the remedy as worded, on the same timeline
-        s.to_wire()
-
-
-def test_a_ring_through_several_later_clips_rewrites_the_earliest_to_take_nothing_later(tmp_path) -> None:
-    """The reviewer's overlapping case: A takes frames of B and of C, and each of them A's."""
-    def build(s, a_refs):
-        a = s.video("gen/a", "p", duration_s=2, references=a_refs(s))
-        b = s.video("gen/b", "p", duration_s=2, first=s.frame("gen/a"))
-        c = s.video("gen/c", "p", duration_s=2, first=s.frame("gen/a"))
-        s.timeline = Sequential(a, b, c)
-        return s
-
-    s = build(scene(tmp_path), lambda s: (s.frame("gen/b"), s.frame("gen/c")))
-    with pytest.raises(DiagnosticError) as e:
-        s.to_wire()
-    said = str(e.value)
-    assert e.value.code == "CONDITIONING_CYCLE" and "rewrite gen/a" in said
-    assert "scene.frame('gen/b', 'start', 0)" in said and "scene.frame('gen/c', 'start', 0)" in said
-    assert "rewrite gen/b" not in said and "rewrite gen/c" not in said
-    build(scene(tmp_path / "fixed"), lambda s: ()).to_wire()  # as worded: A text-only, B and C keep A's frame
-
-
-def test_a_ring_rewrites_the_clip_earlier_on_the_timeline_not_the_first_declared(tmp_path) -> None:
-    def build(s, a_kw):
-        b = s.video("gen/b", "p", duration_s=2, first=s.frame("gen/a", "end", -1))  # declared first, placed later
-        a = s.video("gen/a", "p", duration_s=2, **a_kw(s))
-        s.timeline = Sequential(Wait(1), a, Wait(1), b, Wait(1))
-        return s
-
-    s = build(scene(tmp_path), lambda s: {"first": s.frame("gen/b"), "last": True})
-    with pytest.raises(DiagnosticError) as e:
-        s.to_wire()
-    said = str(e.value)
-    assert "rewrite gen/a" in said and "rewrite gen/b" not in said and "last=" in said
-    build(scene(tmp_path / "fixed"), lambda s: {}).to_wire()  # as worded: A text-only, B keeps A's last frame
-
-
-def test_a_ring_of_unprovable_order_rewrites_by_declaration_and_says_so(tmp_path) -> None:
-    def build(s, a_kw):
-        a = s.video("gen/a", "p", duration_s=2, **a_kw(s))
-        b = s.video("gen/b", "p", duration_s=2, first=s.frame("gen/a", "end", -1))
-        s.timeline = Parallel(Sequential(Wait(1), a), Sequential(Wait(5), b))
-        return s
-
-    s = build(scene(tmp_path), lambda s: {"first": s.frame("gen/b", "start", 10)})
-    with pytest.raises(DiagnosticError) as e:
-        s.to_wire()
-    said = str(e.value)
-    assert "declaration order" in said and "rewrite gen/a" in said
-    build(scene(tmp_path / "fixed"), lambda s: {}).to_wire()
-
-
-@pytest.mark.parametrize("order", ["bc", "cb"])
-def test_a_frame_inside_a_clip_shows_the_siblings_that_start_with_it(tmp_path, order) -> None:
-    """B and C start together after A and a Wait: A's first frame, B's frame 0, is C's too, so
-    A waits on C, which waits on A."""
-    def build(s, a_kw):
-        a = s.video("gen/a", "p", duration_s=2, **a_kw(s))
-        b = s.video("gen/b", "text only", duration_s=2)
-        c = s.video("gen/c", "p", duration_s=2, first=s.frame("gen/a"))
-        pair = (b, c) if order == "bc" else (c, b)
-        s.timeline = Sequential(a, Wait(1), Parallel(*pair))
-        return s
-
-    s = build(scene(tmp_path), lambda s: {"first": s.frame("gen/b")})
-    with pytest.raises(DiagnosticError) as e:
-        s.to_wire()
-    said = str(e.value)
-    assert e.value.code == "CONDITIONING_CYCLE" and "gen/c" in said and "rewrite gen/a" in said
-    build(scene(tmp_path / "fixed"), lambda s: {}).to_wire()
