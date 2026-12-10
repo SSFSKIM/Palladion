@@ -2223,6 +2223,35 @@ TEST(RangeEvaluator, AReadInAFrameComposesBelowItsFrame) {
   }
 }
 
+TEST(RangeEvaluator, ABoxInItsParentsFrameOfASquarePlacedByItsOwnBoxIsNoCycle) {
+  // A square placed by its own PointsBox in its own frame (playback's ReadFrame
+  // ABoxInItsOwnFrameReadsNothingOfItsOwnTransform), under a group that scales by 2; a reader
+  // takes the square's PointsBox in the group's frame, asked cold. That box's transform reads the
+  // square's own-frame box: the same node over the same range, another frame (another answer),
+  // and no cycle. Contained, as the evaluator gives it.
+  Package s;
+  s.t().root = s.frames(4);
+  const auto g = s.group();
+  s.base(g, P::Scale, constant({2, 2, 1}));
+  const auto sq = s.path(g, unit_square());
+  auto in = [&](std::uint32_t frame) {
+    const E leaf = read(s, sq, C::PointsBox, 3);
+    s.pkg->composition->reads.back()->frame = frame;
+    return leaf;
+  };
+  s.base(sq, P::Translation, expr({in(sq).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({in(g).id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  ir::Diagnostics d;
+  const auto v = t.r->property(reader, P::Translation, 0, 0, s.frame, d);
+  ASSERT_TRUE(v) << messages(d);
+  const double want = t.e->evaluate(0).nodes[reader][P::Translation][0];
+  EXPECT_TRUE(v->contains(want)) << want << " " << show(*v);
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
 TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheTrialsRefusal) {
   // p is tried at an origin; m, in p's subtree, captures its sibling k's World x in p's frame
   // when its clip starts. A framed read is enclosed now; a value a clip takes once that may read
