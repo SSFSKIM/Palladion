@@ -1315,6 +1315,7 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
         if all(r is None or r.isdisjoint(fam) or order.anc[k] >> x & 1 or order.desc[k] >> x & 1
                or events[x].play is events[k].play for x, r in enumerate(inv["reach"])):
             involves[k] = 0
+    _check_open_groups(order, inv)
     cand = [k for k in range(len(events)) if involves[k]]
     for a_i, i in enumerate(cand):
         for j in cand[a_i + 1:]:
@@ -1325,6 +1326,39 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
                 w = inv["writes"][both.bit_length() - 1][1]
                 chains = tuple(_chain(inv, k, w) for k in (i, j))
                 raise _order_refused(order, events[i], events[j], w, chains, inv["members"], name)
+
+
+def _check_open_groups(order: _Order, inv: dict) -> None:
+    """A TransformMatchingShapes' internal groups (which the model does not port) are on
+    Manim's list while its play runs; an event the tree leaves unordered against that
+    span whose reach meets its source's family may take them apart in an order the solve
+    gives, where the order applied did not: `Unmodelled` (`possible`), naming the first."""
+    events, reach = order.events, inv["reach"]
+    ends = {id(ev.play): ev.index for ev in events if ev.kind == "end"}
+    for b in events:
+        if b.kind != "begin":
+            continue
+        for a in _all_animations(b.play.animations):
+            if not (isinstance(a, TransformMatchingShapes) and a._key is None):
+                continue
+            fam = inv["family"](a.source)
+            e = ends.get(id(b.play), b.index)
+            for x, r in enumerate(reach):
+                if r is None or events[x].play is b.play or order.anc[b.index] >> x & 1 or order.desc[e] >> x & 1:
+                    continue
+                if r.isdisjoint(fam):
+                    continue
+                ev = events[x]
+                doing = next((d for d in ev.play.animations
+                              if any(not inv["family"](h).isdisjoint(fam) for h in d._handles() if h is not None)),
+                             ev.play.animations[0])
+                out = Unmodelled(f"{_label(ev.play)} may take apart the internal groups of {_label(b.play)} in an "
+                                 "order the solve decides (Manim's TransformMatchingShapes' groups depend on shape "
+                                 "matching, which this model does not port)")
+                out.construct, out.event, out.possible = a, ev, True
+                out.cause = (doing, {"begin": "start", "end": "clean-up"}.get(ev.kind, "set-up of a member"))
+                out.meet, out.foreground, out.entries, out.fg_ids = None, [], [], set()
+                raise out
 
 
 def _involvement(order: _Order, scene: SceneList, per_event: list, entries: list, foreground: list) -> dict:
