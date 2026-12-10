@@ -274,3 +274,90 @@ def test_a_refused_conditioned_declaration_leaves_its_scene_as_it_was(tmp_path, 
     with pytest.raises(Exception):
         how(s, other)
     assert _state(s) == before, name
+
+
+# -- the read of head B (fixes) ------------------------------------------------------------------
+def test_a_frame_that_shows_two_clips_waits_on_both(tmp_path) -> None:
+    """A's last frame is the first of B and of C, which start together after A: the ring A-C is
+    refused whichever sibling is listed first."""
+    for order in ("bc", "cb"):
+        s = scene(tmp_path / order)
+        a = s.video("gen/a", "push in", duration_s=2, first=True, last=True)
+        b = s.video("gen/b", "text only", duration_s=2)
+        c = s.video("gen/c", "pull out", duration_s=2, first=True)
+        pair = (b, c) if order == "bc" else (c, b)
+        s.timeline = Sequential(Wait(1), a, Parallel(*pair), Wait(1))
+        with pytest.raises(DiagnosticError) as e:
+            s.to_wire()
+        assert e.value.code == "CONDITIONING_CYCLE" and "gen/a" in str(e.value) and "gen/c" in str(e.value), order
+
+
+@pytest.mark.parametrize("edge, offset", [("start", 0), ("end", -1)])
+def test_the_own_span_refusal_names_a_remedy_that_builds(tmp_path, edge, offset) -> None:
+    s = scene(tmp_path)
+    with pytest.raises(DiagnosticError) as e:
+        s.video("gen/v", "p", duration_s=2, first=s.frame("gen/v", edge, offset))
+    said = str(e.value)
+    assert "first=True" in said and "last=True" not in said  # a last frame alone is refused
+    s.timeline = Sequential(Wait(1), s.video("gen/v", "p", duration_s=2, first=True))  # the remedy as worded
+    s.to_wire()
+
+
+def test_a_last_frame_inside_its_own_span_names_last_true(tmp_path) -> None:
+    s = scene(tmp_path)
+    with pytest.raises(DiagnosticError) as e:
+        s.video("gen/v", "p", duration_s=2, first=True, last=s.frame("gen/v", "end", -1))
+    assert "last=True" in str(e.value)
+    s.timeline = Sequential(Wait(1), s.video("gen/v", "p", duration_s=2, first=True, last=True), Wait(1))
+    s.to_wire()
+
+
+def test_the_rings_rewrite_builds_where_dropping_one_frame_leaves_a_last_alone(tmp_path) -> None:
+    s = scene(tmp_path)
+    a = s.video("gen/a", "push in", duration_s=2, first=s.frame("gen/b"), last=True)
+    b = s.video("gen/b", "pull out", duration_s=2, first=s.frame("gen/a", "end", -1))
+    s.timeline = Sequential(a, Wait(1), b)
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    said = str(e.value)
+    assert "rewrite gen/a" in said and "text-only" in said
+    s2 = scene(tmp_path / "fixed")  # the rewrite as worded: gen/a takes nothing, gen/b keeps gen/a's frame
+    a = s2.video("gen/a", "push in", duration_s=2)
+    b = s2.video("gen/b", "pull out", duration_s=2, first=s2.frame("gen/a", "end", -1))
+    s2.timeline = Sequential(a, Wait(1), b)
+    s2.to_wire()
+
+
+@pytest.mark.parametrize("role", ["first", "last"])
+def test_a_frame_role_given_a_video_or_nothing_names_scene_frame(tmp_path, role) -> None:
+    s = scene(tmp_path)
+    other = s.video("gen/other", "p", duration_s=2)
+    kw = {"first": True} if role == "last" else {}
+    with pytest.raises(TypeError) as e:
+        s.video("gen/v", "p", duration_s=2, **{**kw, role: 42})
+    assert "scene.frame(video, 'end', -1)" in str(e.value) and "GeneratedVideo" not in str(e.value)
+    with pytest.raises(TypeError, match=r"scene\.frame\('gen/other', 'end', -1\)"):
+        s.video("gen/v", "p", duration_s=2, **{**kw, role: other})
+    s.timeline = Sequential(other, s.video("gen/v", "p", duration_s=2, first=s.frame(other, "end", -1)))
+    s.to_wire()  # the remedy
+
+
+@pytest.mark.parametrize("role", ["first", "last"])
+def test_false_for_a_frame_role_is_refused(tmp_path, role) -> None:
+    s = scene(tmp_path)
+    with pytest.raises(TypeError, match=rf"{role}=False.*None.*True"):
+        s.video("gen/v", "p", duration_s=2, **{role: False})
+    assert s.video("gen/v", "p", duration_s=2).request.get("conditioning") is None  # the remedy: omit it
+
+
+def test_a_long_acyclic_chain_is_no_ring(tmp_path) -> None:
+    import sys
+
+    from palladion.generation.generation import _ring
+
+    n = sys.getrecursionlimit() + 100
+    edges = {f"gen/{k}": [(f"gen/{k + 1}", "x")] for k in range(n)}
+    edges[f"gen/{n}"] = []
+    assert _ring(edges) == []
+    edges[f"gen/{n}"] = [("gen/0", "x")]
+    assert len(_ring(edges)) == n + 1
