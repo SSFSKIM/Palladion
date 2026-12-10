@@ -55,6 +55,12 @@ HEADER = """\
 # flipped in the same head. {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself
 # refuses (the golden goldens/v10_authoring.json, from generators/v10_authoring.py): set apart
 # from that order, owned by no one, and not observed; only V10 records it, from that golden.
+# A class that introduces its subject and ends with it at rest is also held to its place: its
+# last frame against a still scene of the subject at rest (for a part or a letter, its whole with
+# the other glyphs hidden), to a thousandth, where the pinned release's own run of the cell leaves
+# its subject as a fresh one at rest (`rests` in the golden). The release does not, so the
+# control does not reach: AddTextLetterByLetter on axes, dashed, flex layout, grid layout, group,
+# group with text, table and world group; SpiralIn on axes, brace, equation, group with text and table.
 # Cells are one to a line with a blank line between, so two heads that flip neighbouring
 # cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
 # runner's default provider does is the two lines below, each a scene script that resolves the

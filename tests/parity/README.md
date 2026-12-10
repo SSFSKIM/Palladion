@@ -45,5 +45,8 @@ and each composite whose members an animation reaches otherwise than a plain col
 (`generators/v10_authoring.py`). A cell the release itself refuses is its own outcome, set apart
 from the others and owned by no one, and so is a cell that builds and changes nothing where the
 release's own run of it changes nothing drawn; both come from the golden
-`goldens/v10_authoring.json`. A head edits the line of a cell whose outcome it changes;
+`goldens/v10_authoring.json`. A class that introduces its subject is also held to its place at
+the end, where the release's own run leaves the subject at rest: a cell's expected end state
+comes from the release's run, not from a still scene of ours (the cells it does not reach are
+listed in `outcomes.toml`'s header). A head edits the line of a cell whose outcome it changes;
 everything else in `authoring/` is V10's.

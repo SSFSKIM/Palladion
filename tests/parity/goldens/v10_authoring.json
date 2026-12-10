@@ -4,865 +4,1009 @@
    "changes": true,
    "class": "Add",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Add",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextLetterByLetter",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "AddTextWordByWord",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "AddTextWordByWord",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyComplexFunction",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyFunction",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": false,
    "class": "ApplyMatrix",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMatrix",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyMethod",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ApplyPointwiseFunction",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "ApplyPointwiseFunctionToCenter",
@@ -958,325 +1102,379 @@
    "changes": true,
    "class": "ApplyWave",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ApplyWave",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Blink",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Broadcast",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "class": "ChangeDecimalToValue",
@@ -1337,7 +1535,8 @@
    "changes": true,
    "class": "ChangeDecimalToValue",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "ChangeDecimalToValue",
@@ -1428,7 +1627,8 @@
    "changes": true,
    "class": "ChangingDecimal",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "ChangingDecimal",
@@ -1464,1519 +1664,1772 @@
    "changes": true,
    "class": "Circumscribe",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Circumscribe",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ClockwiseTransform",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ComplexHomotopy",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CounterclockwiseTransform",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Create",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "CyclicReplace",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "DrawBorderThenFill",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeIn",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeOut",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeToColor",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransform",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FadeTransformPieces",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Flash",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "FocusOn",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowArrow",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "class": "GrowArrow",
@@ -3067,1729 +3520,2017 @@
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromCenter",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromEdge",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "GrowFromPoint",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Homotopy",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Indicate",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveAlongPath",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "MoveToTarget",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "PhaseFlow",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "RemoveTextLetterByLetter",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ReplacementTransform",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Restore",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotate",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Rotating",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ScaleInPlace",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": false,
    "class": "ShowIncreasingSubsets",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": false,
    "class": "ShowIncreasingSubsets",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": false,
    "class": "ShowIncreasingSubsets",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowIncreasingSubsets",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "ShowPartial",
@@ -4885,433 +5626,505 @@
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlash",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowPassingFlashWithThinningStrokeWidth",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShowSubmobjectsOneByOne",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "ShrinkToCenter",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "SmoothedVectorizedHomotopy",
@@ -5407,649 +6220,757 @@
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpinInFromNothing",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "SpiralIn",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Swap",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Transform",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformFromCopy",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "TransformMatchingShapes",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "class": "TransformMatchingTex",
@@ -6075,7 +6996,8 @@
    "changes": true,
    "class": "TransformMatchingTex",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "class": "TransformMatchingTex",
@@ -6146,37 +7068,43 @@
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "TypeWithCursor",
@@ -6187,19 +7115,22 @@
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "TypeWithCursor",
@@ -6210,13 +7141,15 @@
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "TypeWithCursor",
@@ -6227,169 +7160,197 @@
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "TypeWithCursor",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Uncreate",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "UntypeWithCursor",
@@ -6400,19 +7361,22 @@
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "UntypeWithCursor",
@@ -6423,13 +7387,15 @@
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "class": "UntypeWithCursor",
@@ -6440,565 +7406,659 @@
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UntypeWithCursor",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Unwrite",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "UpdateFromAlphaFunc",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "UpdateFromFunc",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": false
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Wiggle",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "arrow",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "axes",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "brace",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "dashed",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "equation",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "flex layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "graph",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "grid layout",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "group with text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "letter",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "number",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "part",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "shape",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "surface",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "table",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "text",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   },
   {
    "changes": true,
    "class": "Write",
    "kind": "world group",
-   "manim": "ok"
+   "manim": "ok",
+   "rests": true
   }
  ],
  "generator": "tests/parity/generators/v10_authoring.py",

@@ -63,6 +63,12 @@ def manim_still() -> set[str]:
             if c["manim"] == "ok" and not c["changes"]}
 
 
+def manim_rests() -> set[str]:
+    """The cells whose subject the pinned release's run leaves drawn as it is at rest."""
+    return {cell_name(c["class"], c["kind"]) for c in json.loads(GOLDEN.read_text())["cases"]
+            if c["manim"] == "ok" and c.get("rests")}
+
+
 def recorded() -> dict[str, dict]:
     """Each cell's record: {"outcome": ..., and for a refusal "code", for a gap "owner", "why",
     "saw", for a cell the release refuses "manim"}."""
@@ -299,7 +305,7 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
     from palladion.ir.diagnostics import DiagnosticError
 
     found = {}
-    skip, still = manim_refuses(), manim_still()
+    skip, still, rests = manim_refuses(), manim_still(), manim_rests()
     with daemon() as (runner, out, runtime):
         for what in SELECTS:
             if only is None or cell_name(PROVIDER, what) in only:
@@ -321,7 +327,7 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                             controls[ck] = (None, f"{type(e).__name__}: {e}")
                     return controls[ck]
 
-                placed = name in recipe.PLACED
+                placed = name in recipe.PLACED and key in rests  # held to rest only where the release ends there
 
                 def at_rest():  # the still scene of the subject at rest: a selection alone, the rest hidden
                     ck = (kind, "at rest")

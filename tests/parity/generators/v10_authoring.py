@@ -11,7 +11,8 @@ adapters below), as the grid plays it: the animation then a half-second wait in 
 begin, every frame's interpolation and the finish, and writes no frame. A case records "ok" or
 the type of the exception the release raised making or playing the animation, and for "ok",
 `changes`: whether anything drawn (each member's points, fill, stroke and stroke width, over
-everything on screen, in no order) differs between before the play, any frame of it, and after it.
+everything on screen, in no order) differs between before the play, any frame of it, and after it;
+and `rests`: whether the subject ends the play drawn as a fresh one at rest is.
 
 A subject the release cannot make, or a still scene of a kind's subjects it cannot play, stops
 the run: that is the environment's or the fixture's failure (no TeX, say), never a refusal.
@@ -61,21 +62,30 @@ def classes() -> list[str]:
                   and issubclass(getattr(manim, n), manim.Animation) and n not in recipe.WRAPPERS)
 
 
+def family(m) -> tuple:
+    """What one subject draws, as `drawn` gives each member, in no order, to a thousandth: the
+    grid's tolerance for a subject at rest."""
+    return tuple(sorted(_member(x, 3) for x in m.family_members_with_points()))
+
+
+def _member(m, places: int = 6) -> bytes:
+    def r(v):
+        a = np.round(np.asarray(v, dtype=float), places)
+        return (a + 0.0).tobytes()  # no negative zero
+    parts = [r(m.points)]
+    for attr in ("fill_rgbas", "stroke_rgbas", "rgbas"):
+        v = getattr(m, attr, None)
+        if v is not None:
+            parts.append(r(v))
+    parts.append(repr(round(float(getattr(m, "stroke_width", 0.0) or 0.0), places)).encode())
+    return b"|".join(parts)
+
+
 def drawn(scene) -> tuple:
     """What the scene draws, as bytes per member with points: its points, fill and stroke colours
     with their opacities, and its stroke width, rounded to a millionth; sorted, so the order the
     scene keeps its members in is not a change of the picture."""
-    out = []
-    for top in scene.mobjects:
-        for m in top.family_members_with_points():
-            parts = [np.round(np.asarray(m.points, dtype=float), 6).tobytes()]
-            for attr in ("fill_rgbas", "stroke_rgbas", "rgbas"):
-                v = getattr(m, attr, None)
-                if v is not None:
-                    parts.append(np.round(np.asarray(v, dtype=float), 6).tobytes())
-            parts.append(repr(round(float(getattr(m, "stroke_width", 0.0) or 0.0), 6)).encode())
-            out.append(b"|".join(parts))
-    return tuple(sorted(out))
+    return tuple(sorted(_member(m) for top in scene.mobjects for m in top.family_members_with_points()))
 
 
 def _config(media: str):
@@ -104,7 +114,9 @@ def preflight(ns, media: str) -> None:
 
 def outcome(ns, name: str, kind: str, media: str) -> dict:
     s, roots, shown, s2, roots2 = recipe.subjects_of(ns, name, kind)  # outside the try: a fixture's failure ends the run
+    at_rest = family(recipe.subjects_of(ns, name, kind)[0])
     states: list[tuple] = []
+    ended: list[tuple] = []
 
     class Cell(Scene):
         def construct(self):
@@ -117,6 +129,7 @@ def outcome(ns, name: str, kind: str, media: str) -> dict:
             states.append(drawn(self))
             self.play(Succession(a, Wait(0.5)))
             states.append(drawn(self))
+            ended.append(family(s))
 
         def update_to_time(self, t):
             super().update_to_time(t)
@@ -127,7 +140,7 @@ def outcome(ns, name: str, kind: str, media: str) -> dict:
             Cell().render()
     except Exception as e:  # noqa: BLE001 - what the release raises, whatever it is
         return {"manim": type(e).__name__}
-    return {"manim": "ok", "changes": len(set(states)) > 1}
+    return {"manim": "ok", "changes": len(set(states)) > 1, "rests": ended == [at_rest]}
 
 
 def main() -> None:
