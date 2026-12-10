@@ -34,9 +34,11 @@ their nodes' transforms. Objects are held by weak reference and match only while
 (a collected one is a miss, whatever takes its id); a node's authored values are held
 whole and match by identity (every write stores a new object); the points match by
 bytes (an edit may change them in place). A read whose state is the same takes the kept
-ends, after the refusals the uncached read makes (`_refuse_point_reads`); anything else
-reads afresh. A view (`.animate`, `.live`) never takes them. `ends_cache(False)` turns
-the cache off (the differential test, `tests/test_ends_cache.py`).
+ends; anything else reads afresh. The refusals an uncached read makes
+(`_refuse_point_reads`) change only with a family's members, which V3's count of
+membership changes (`handle.MEMBERSHIP`) follows, so the state holds it. A view
+(`.animate`, `.live`) never takes them. `ends_cache(False)` turns the cache off (the
+differential test, `tests/test_ends_cache.py`).
 """
 
 from __future__ import annotations
@@ -51,7 +53,7 @@ from palladion.expr import Expr
 from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
 from palladion.mobject import Mobject, Typeset, VGroup, as_point
-from palladion.mobject.handle import is_view
+from palladion.mobject.handle import MEMBERSHIP, is_view
 from palladion.mobject.membership import owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
@@ -154,12 +156,12 @@ def _handle_state(h, out: list, line: bool) -> bool:
 
 def _placement_state(line) -> list | None:
     """What `line`'s placed ends are a function of, or None when it is not one the cache
-    follows: a place for a count of membership changes (0: none is kept, so a hit makes
-    the refusals itself), its tips as `has_tip` reads them (the attributes and the
+    follows: the count of membership changes (`handle.MEMBERSHIP`: a refusal a read makes
+    changes only with the family), its tips as `has_tip` reads them (the attributes and the
     members), then the line and each tip by `_handle_state`."""
     d = line.__dict__
     tip, start_tip = d.get("tip"), d.get("start_tip")
-    out = [0, None if tip is None else ref(tip), None if start_tip is None else ref(start_tip),
+    out = [MEMBERSHIP[0], None if tip is None else ref(tip), None if start_tip is None else ref(start_tip),
            *map(ref, d.get("_submobjects", ())), None]
     if not _handle_state(line, out, True):
         return None
@@ -347,7 +349,6 @@ class NumberLine(Line):
         if kept is not None and not _same_state(kept[0], state):
             kept = None
         if kept is not None and kept[i] is not None:
-            self._refuse_as_read(i == 2)
             return kept[i].copy()
         value = read(self)
         if type(value) is np.ndarray and value.dtype == np.float64:
@@ -357,16 +358,6 @@ class NumberLine(Line):
                     kept = _ENDS[self] = [state, None, None]
                 kept[i] = value.copy()
         return value
-
-    def _refuse_as_read(self, end: bool) -> None:
-        """The refusal the uncached read of an end makes: the family of the tip that gives
-        that end (`TipableVMobject.get_start`/`get_end`), else the line's."""
-        if end and self.has_tip():
-            self.tip._refuse_point_reads()
-        elif not end and self.has_start_tip():
-            self.start_tip._refuse_point_reads()
-        else:
-            self._refuse_point_reads()
 
     # -- conversions --------------------------------------------------------------------
     def number_to_point(self, number):
