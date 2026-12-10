@@ -535,7 +535,8 @@ def test_a_rings_remedy_drops_every_input_taken_inside_it_and_passes(tmp_path, n
         s.to_wire()
     said = str(e.value)
     assert e.value.code == "CONDITIONING_CYCLE" and "Drop the conditioning inside the ring" in said
-    assert "re-adding it is the author's" in said and "or, if" not in said and "Condition forward" not in said
+    assert said.split(" Fix:")[0].endswith("Conditioning forward inside the ring is then yours to re-add.")
+    assert "or, if" not in said and "Condition forward" not in said and "move the frame" not in said.lower()
 
     fixed_videos: dict = {}
     fixed = scene(tmp_path / "fixed")

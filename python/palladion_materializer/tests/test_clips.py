@@ -64,6 +64,24 @@ def test_two_requests_each_within_the_others_clip_are_a_cycle_naming_the_ring(m,
     assert {i["code"] for i in items.values()} == {CONDITIONING_CYCLE}
 
 
+RING_FIX = ("Break the ring: each request on it drops every first=, last=, references= or reference_video= input "
+            "that is a frame or output of a request on the ring, itself included; a video that drops first= drops "
+            "its last= too. Conditioning forward inside the ring is then yours to re-add.")
+
+
+def test_the_rings_message_names_the_agreed_remedy_and_no_alternative(m, tmp_path):
+    """The words the registry's fix line and the SDK's ring end with: one remedy whoever raises it."""
+    import tomllib
+    from pathlib import Path
+
+    with pytest.raises(MaterializerError) as e:
+        m.materialize(manifest(clip("gen/a", within=["gen/b"]), clip("gen/b", within=["gen/a"])),
+                      tmp_path / "riemann.lock")
+    assert RING_FIX in e.value.message and "move the frame outside the clip's span" not in e.value.message.lower()
+    registry = Path(__file__).resolve().parents[3] / "cpp" / "ir" / "diagnostics" / "c6.toml"
+    assert tomllib.loads(registry.read_text())[CONDITIONING_CYCLE]["fix"] == RING_FIX
+
+
 def test_a_ring_through_an_asset_source_is_a_cycle(m, tmp_path):
     doc = manifest(clip("gen/a", within=["gen/b"]),
                    video("gen/b", model="recoverable/video",
