@@ -94,3 +94,10 @@ def test_a_node_put_on_screen_or_taken_off_is_not_an_effect():
 
     assert grid.states_beyond_presence([evaluated("0x1p+0", "0x1p+0"), evaluated("0x0p+0", "0x1p+0")]) == 1
     assert grid.states_beyond_presence([frame("0x1p+0", "0x1p+0"), frame("0x1p+0", "0x1p-1")]) == 2
+
+
+def test_a_picture_leaves_out_entity_ids_and_rounds_to_a_thousandth():
+    a = {"draws": [{"entity": 1, "transform": {"m": ["f32:3f800000", "f32:00000000"]}}]}
+    b = {"draws": [{"entity": 9, "transform": {"m": ["f32:3f800001", "f32:80000000"]}}]}
+    c = {"draws": [{"entity": 1, "transform": {"m": ["f32:3f800000", "f32:3c23d70a"]}}]}  # 0.01 off
+    assert grid.picture(a) == grid.picture(b) != grid.picture(c)

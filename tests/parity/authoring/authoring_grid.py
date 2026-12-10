@@ -26,6 +26,7 @@ import inspect
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -178,12 +179,29 @@ def states_beyond_presence(evaluated: list[dict]) -> int:
     return len(seen)
 
 
-def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0) -> tuple[dict | None, str]:
+def picture(snapshot: dict) -> str:
+    """A frame's snapshot as what it draws and where, to a thousandth: entity ids left out (they
+    name, and do not draw), every number rounded."""
+    def norm(o):
+        if isinstance(o, dict):
+            return {k: norm(v) for k, v in o.items() if k != "entity"}
+        if isinstance(o, list):
+            return [norm(v) for v in o]
+        if isinstance(o, str) and o.startswith("f32:"):
+            v = round(struct.unpack(">f", bytes.fromhex(o[4:]))[0], 3)
+            return 0.0 if v == 0 else v
+        return o
+    return json.dumps(norm(snapshot), sort_keys=True)
+
+
+def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0,
+           placed: bool = False) -> tuple[dict | None, str]:
     """({"effect", "last"}, "") when the daemon builds the scene and its frames evaluate, else
     (None, "build CODE: message" or "evaluate CODE: message"). `effect` is the fewer of the
     different colour frames the frames draw (`pld-ir keys`' frame key, which leaves out entity
     ids) and the different evaluated states beyond visibility (asked only when the first is above
-    `floor`, the control's, since the fewer cannot exceed it otherwise); `last` is the last frame's key."""
+    `floor`, the control's, since the fewer cannot exceed it otherwise); `last` is the last frame's key,
+    and with `placed`, `picture` is the last frame's `picture`."""
     from palladion.client import DeadlineExceeded, QueueTimeout
 
     package = out / f"{tag}.pldn"
@@ -202,7 +220,14 @@ def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0) -> t
         drawn = len({f["frame_key"] for f in frames})
         if drawn > floor:
             drawn = min(drawn, states_beyond_presence(_run(pld_ir, "evaluate", str(package))))
-        return {"effect": drawn, "last": frames[-1]["frame_key"] if frames else ""}, ""
+        got = {"effect": drawn, "last": frames[-1]["frame_key"] if frames else ""}
+        if placed and frames:
+            p = subprocess.run([pld_ir, "snapshot", str(package), "--frame", str(frames[-1]["frame"])],
+                               capture_output=True, text=True, timeout=DEADLINE)
+            if p.returncode:
+                raise _Unevaluated(f"evaluate snapshot: {p.stderr.strip()[:200]}")
+            got["picture"] = picture(json.loads(p.stdout))
+        return got, ""
     except _Unevaluated as e:
         return None, str(e)
     finally:
@@ -296,21 +321,32 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                             controls[ck] = (None, f"{type(e).__name__}: {e}")
                     return controls[ck]
 
-                base, why = control()
-                if base is not None and presence and kind in recipe.SELECTIONS:
-                    ck = (kind, "selection alone")
+                placed = name in recipe.PLACED
+
+                def at_rest():  # the still scene of the subject at rest: a selection alone, the rest hidden
+                    ck = (kind, "at rest")
                     if ck not in controls:
                         try:
-                            controls[ck] = _build(runner, out, cells.selection_still(kind), "control", pld_ir, floor=-1)
+                            scene = cells.selection_still(kind) if kind in recipe.SELECTIONS else \
+                                cells.control_for(name, kind)
+                            controls[ck] = _build(runner, out, scene, "control", pld_ir, floor=-1, placed=True)
                         except Exception as e:  # noqa: BLE001
                             controls[ck] = (None, f"{type(e).__name__}: {e}")
-                    base, why = controls[ck]
+                    return controls[ck]
+
+                base, why = control()
+                if base is not None and presence and kind in recipe.SELECTIONS:
+                    base, why = at_rest()
+                rest = None
+                if base is not None and placed:
+                    rest, why = at_rest()
+                    base = None if rest is None else base
                 if base is None:
                     found[key] = {"outcome": "gap", "saw": "no control", "detail": f"the {kind} control: {why}"[:300]}
                     continue
                 try:
                     scene = cells.scene_for(name, kind)
-                    got, failed = _build(runner, out, scene, "cell", pld_ir, floor=base["effect"])
+                    got, failed = _build(runner, out, scene, "cell", pld_ir, floor=base["effect"], placed=placed)
                 except DiagnosticError as e:
                     first = str(e).splitlines()[0][:300]
                     found[key] = ({"outcome": "refused", "code": e.code, "detail": first} if _at_author(e, name) else
@@ -328,6 +364,9 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     found[key] = ({"outcome": "builds", "detail": "its last frame shows its subject"} if shows
                                   else {"outcome": "gap", "saw": "no effect",
                                         "detail": "its last frame does not show its subject as the control does"})
+                elif got["effect"] > base["effect"] and placed and got["picture"] != rest["picture"]:
+                    found[key] = {"outcome": "gap", "saw": "misplaced",
+                                  "detail": "its last frame does not draw its subject as the still scene of it at rest does"}
                 elif got["effect"] > base["effect"]:
                     found[key] = {"outcome": "builds", "detail": f"draws {got['effect']}, control {base['effect']}"}
                 elif key in still:

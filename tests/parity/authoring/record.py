@@ -38,6 +38,7 @@ CAUSES = [  # (text of the detail, owner, why)
     ("replaces Glyph", "V5", "a morph whose source is a glyph of a typeset node"),
     ("module 'palladion' has no attribute", None, "the class is not on trunk"),
     ("control: ", None, "the subject kind's control scene does not build"),
+    ("as the still scene of it at rest does", None, "its last frame does not draw its subject as a still scene of it does"),
     (", control ", None, "builds with no effect where Manim's run of the cell changes what is drawn"),
 ]
 
@@ -92,6 +93,8 @@ def gap_owned(key: str, got: dict, old: dict, default_owner: str) -> dict:
                 if text in g["detail"]:
                     g["owner"], g["why"] = o or default_owner, w
                     break
+            if g.get("saw") == "misplaced" and key.split(" x ")[1] in recipe.SELECTIONS:
+                g["owner"], g["why"] = "V6", "an introduced part or letter is drawn at the origin, not at its place in its whole"
     return g
 
 

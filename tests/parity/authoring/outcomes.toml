@@ -843,11 +843,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = "builds"
+part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1147,11 +1147,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = "builds"
+part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1185,11 +1185,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = "builds"
+part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1223,11 +1223,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = "builds"
+part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -1983,11 +1983,11 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = "builds"
+letter = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 number = "builds"
 
-part = "builds"
+part = {gap = "V6", why = "an introduced part or letter is drawn at the origin, not at its place in its whole", saw = "misplaced"}
 
 shape = "builds"
 
@@ -2003,7 +2003,7 @@ text = "builds"
 [SpiralIn]
 arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.translation (the node at <line>): the clip at <line> [0, 30) overlaps th", saw = "build PROPERTY_CONFLICT"}
 
-axes = "builds"
+axes = {gap = "V5", why = "SpiralIn of axes ends without two filled paths its still scene draws (its tips' fill)", saw = "misplaced"}
 
 brace = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
 

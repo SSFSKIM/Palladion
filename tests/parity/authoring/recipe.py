@@ -43,6 +43,10 @@ INTRODUCES = {"Add", "AddTextLetterByLetter", "Create", "DrawBorderThenFill", "F
               "Write"}
 # The release's `Add` only puts its subjects on screen, so for it alone a change of visibility is the effect.
 PRESENCE_ONLY = {"Add"}
+# The introducers whose last frame is their subject at rest, as a still scene shows it (not
+# `ShowPassingFlash`, which removes what it flashes, nor `TypeWithCursor`, which leaves its cursor
+# on; `Add` is held to that frame exactly, by `PRESENCE_ONLY`).
+PLACED = INTRODUCES - {"ShowPassingFlash", "TypeWithCursor", "Add"}
 # The kinds whose subject is a selection of its root, not the root itself.
 SELECTIONS = {"part", "letter"}
 TWO_SUBJECTS = {"ReplacementTransform", "Transform", "TransformFromCopy", "TransformMatchingTex",
