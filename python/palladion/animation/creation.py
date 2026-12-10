@@ -127,7 +127,8 @@ def _check_whole(anim, compiler) -> None:
     what = type(anim).__name__
     start, end = (lambda v: v <= _ROUNDOFF), (lambda v: v >= 1.0 - _ROUNDOFF)
     trim = (("trim_start", 0, "trim_start", start), ("trim_end", 0, "trim_end", end))
-    # A plot's reveal (V7) moves a tracker of its own whose two components are its range's ends.
+    # A plot's reveal (V7) moves a tracker of its own whose two components are its range's ends; that
+    # tracker is the Change's node, and its `visible_range` is the curve node it reveals.
     ranged = (("value", 0, "range's start", start), ("value", 1, "range's end", end))
     seen = set()
     for _, made in anim._ready():
