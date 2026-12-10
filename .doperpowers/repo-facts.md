@@ -235,10 +235,13 @@ requirements and never relaxes a plan.
     wherever they were started, a gate run or the GPU included: each waits for work and ends on
     its own idle limit (an hour for the daemon), so an idle one does not keep the machine up.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
-- Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
-  `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
-  `tools/l4 release <id>` ends it early. `tools/l4 status` shows what keeps it up, the holds, and
-  any failed pause. `tools/l4 pause` lets it pause as soon as nothing is in use.
+- Keep it up deliberately with a hold: `tools/l4 hold --for 40m --reason "<why>"` (or
+  `--until 2026-12-08T18:00Z`). Size it to the work's planned length plus ten minutes, and take
+  another if the work runs over: a long hold keeps a rented machine up after its holder has died
+  or stalled. A hold expires on its own and reaches at most 12 hours ahead.
+  `tools/l4 release <id>` ends it early, and whoever took it releases it when the work ends.
+  `tools/l4 status` shows what keeps it up, the holds, and any failed pause. `tools/l4 pause` lets
+  it pause as soon as nothing is in use.
 - A resume may land on other hardware, so a timing comparison never spans one:
   - `tools/l4 token` prints the uptime token (the kernel's boot id).
   - A timed run records the token beside its figures.
