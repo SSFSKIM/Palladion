@@ -192,7 +192,7 @@ def _copied(d: dict) -> dict:
 def _snapshot(h):
     """A handle's state and its node's, to undo a conversion that cannot complete."""
     node = h.node
-    return h, _copied(h.__dict__), node, _copied(node.__dict__), dict(node._props)
+    return h, _copied(h.__dict__), node, _copied(node.__dict__), node.stated_properties()
 
 
 def _restore(snap) -> None:
@@ -201,7 +201,7 @@ def _restore(snap) -> None:
     h.__dict__.update(state)
     node.__dict__.clear()
     node.__dict__.update(node_state)
-    node._props = props
+    node.replace_stated_properties(props)
 
 
 class _Selections:
