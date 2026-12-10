@@ -231,6 +231,7 @@ class Morphing(ManimAnimation):
         else:
             if self._single is None or self._single.node is not self._nodes[0]:
                 self._single = Mobject(self._nodes[0])
+                read_only(self._single, owner=self, why=_WHY)  # drawn as `morph` is: the transform's to write
             self._nodes[0].z_index = band
         return pairs
 

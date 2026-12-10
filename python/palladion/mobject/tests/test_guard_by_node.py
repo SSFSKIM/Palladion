@@ -177,9 +177,9 @@ def test_a_write_reaching_a_pair_node_through_a_collection_is_refused_at_the_com
     assert "ReplacementTransform 'm'" in str(e.value) and (e.value.file, e.value.line) == writer.site
 
 
-@pytest.mark.xfail(strict=True, reason="a one-pair morph nobody read draws by a standalone node, which only its "
-                   "maker (morph/morphing.py, V5's) can mark read-only when it makes it")
 def test_a_one_pair_morph_nobody_read_is_read_only() -> None:
+    """A one-pair morph whose `morph` nobody read draws by a standalone node, made at the
+    hand-over (`rt.replaces()` reaches it): marked read-only where it is made."""
     a = Square()
     rt = ReplacementTransform(a, Circle(), key="m")
     played(a, rt)
