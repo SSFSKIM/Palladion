@@ -61,9 +61,12 @@ def test_the_selected_scan_prints_what_reading_every_process_printed(tmp_path, n
         # process is read, as before
         stub = tmp_path / "bin"
         stub.mkdir(exist_ok=True)
-        (stub / "find").write_text("#!/bin/sh\necho \"find: unknown predicate '-lname'\" >&2\nexit 1\n")
-        (stub / "find").chmod(0o755)
-        assert scan(on.PROCS_SH, root, {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) == old
+        for body in ("echo \"find: unknown predicate '-lname'\" >&2; exit 1",  # it cannot select
+                     "exit 1",  # it failed and said nothing
+                     "kill -9 $$"):  # it was killed
+            (stub / "find").write_text(f"#!/bin/sh\n{body}\n")
+            (stub / "find").chmod(0o755)
+            assert scan(on.PROCS_SH, root, {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) == old, body
         found = {x.split("\t")[1] for x in new if x.startswith("proc\t")}
         # both read a working directory with $(readlink), which drops a trailing newline, so a
         # process in such a root itself is missed by both alike; those inside it are found
