@@ -1255,11 +1255,11 @@ namespace {
 ///   points of its subtree, trimmed as a box read takes them, with their transforms (its extent);
 /// - of each obstacle: the Visible of it and of every node above it (whether it may show, asked first), and for
 ///   each part of it that may draw: the part's untrimmed geometry, its fill opacity,
-///   stroke opacity and stroke width, and the transform, Visible and opacity of the part and of every node above
-///   it (whether and where it shows). A part that draws nothing (a group, a tracker) obstructs with nothing of
+///   stroke opacity and stroke width, and the transform, stroke scale, Visible and opacity of the part and of
+///   every node above it (whether and where it shows, and the width it is drawn at). A part that draws nothing (a group, a tracker) obstructs with nothing of
 ///   its own, and a trim or a dash leaves a path inside the hull of its untrimmed segments.
 /// Under the view group (Composition.view_group), the proof composes below the group: for a node strictly under
-/// it, "above" stops below the group for transforms, so the camera's transform and its holders' are not read; the
+/// it, "above" stops below the group for transforms and stroke scales, so the camera's and its holders' are not read; the
 /// group's and its holders' Visible and Opacity still are. A curve is sampled there at a tolerance taken below the
 /// group, so its own expressions are what it reads.
 /// A re-choice pose's rate is a baked_sink of the schema, refused by the walk. One diagnostic per node, at the
@@ -1445,6 +1445,7 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
         const auto up = chain_of(x);
         for (auto y = up.rbegin(); y != up.rend(); ++y) {  // from the root down
           std::vector<P> props = placing(x, *y);
+          if (!props.empty()) props.push_back(P::StrokeScale);  // the drawn width's inherited factor
           if (chained.insert({*y, !props.empty()}).second) look(*y, false, with(std::move(props), paint), name(*y));
         }
         look(x, true, with(std::vector<P>(std::begin(style), std::end(style)), kUntrimmed), name(x));
