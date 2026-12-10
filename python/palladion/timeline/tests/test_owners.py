@@ -788,18 +788,20 @@ def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where():
 
 
 def test_p1_1_the_stop_remedy_as_worded_builds(pld_ir):
-    """The remedy of a stop, a `FadeTransform` in the place of the construct the model does
-    not port, builds a package: the model then plays the scene to its end."""
-    def make(fixed: bool):
+    """The remedy of a stop a neighbour causes, a Sequential of the construct's branch and
+    then the neighbour's, builds a package: the model then plays the scene to its end."""
+    def make(ordered: bool):
         a, z, b, p, t, v = Square(), Dot(), Square(), Square(), Triangle(), Circle()
         E = VGroup(p, v)
-        tms = FadeTransform(a, b) if fixed else TransformMatchingShapes(a, b)
-        return scene(E, a, timeline=Sequential(Parallel(Sequential(Hold(), Add(VGroup(a, z))), tms),
-                                               ReplacementTransform(p, t)))
+        tms, add = TransformMatchingShapes(a, b), Sequential(Hold(), Add(VGroup(a, z)))
+        return scene(E, a, timeline=Sequential(Sequential(tms, add) if ordered else Parallel(add, tms),
+                                               ReplacementTransform(p, t))), tms, add
+    s, tms, add = make(False)
     with pytest.raises(O.ModelStopped) as e:
-        make(False).to_wire()
-    assert e.value.rewritten == "FadeTransform(a, b)"
-    _package(pld_ir, make(True))
+        s.to_wire()
+    assert e.value.kind == "neighbour"
+    assert e.value.remedy == f"Sequential(TransformMatchingShapes at {at(tms)}, Sequential at {at(add)})"
+    _package(pld_ir, make(True)[0])
 
 
 def test_a_raise_in_some_orders_is_judged_by_the_part_rule():
@@ -829,6 +831,98 @@ def test_a_raise_in_every_order_passes_with_what_follows_unjudged():
                                         ReplacementTransform(r, t), FadeOut(h)))
     assert isinstance(Compiler(s).owners.stopped, SL.ManimRaises)
     s.to_wire()
+
+
+def _recorded(name: str) -> dict:
+    return next(c for c in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"] if c["name"] == name)
+
+
+def _stop(name: str, tmp_path) -> tuple:
+    """The recorded scene `name`, its first refusal (a stop), and its script."""
+    script = Script(_recorded(name))
+    path = tmp_path / f"{name}.py"
+    text, at_line = script.source()
+    path.write_text(text)
+    with pytest.raises(O.ModelStopped) as e:
+        runpy.run_path(str(path))["s"].to_wire()
+    return e.value, script, path, at_line
+
+
+def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to_take_out(pld_ir, tmp_path):
+    """own0687: `x3`, a member of both TransformMatchingShapes' sources, is in the
+    foreground list, so each one's own start takes its groups apart (Manim's add puts the
+    foreground back on top). The refusal names the entry and what taking it out changes;
+    the remedy, as worded, then the refusals it meets, builds."""
+    e, script, path, _ = _stop("own0687", tmp_path)
+    assert e.kind == "foreground" and e.rewritten == "s.remove_foreground_mobjects(x3)"
+    assert "where `x3` of its source is in the foreground list" in str(e)
+    assert "`x3` is no longer kept above what is added later, for the whole scene" in str(e)
+    ns, met, other = _remedied(script, path, "own0687")
+    assert other is None and met[0][1].kind == "foreground"
+    assert "s.remove_foreground_mobjects(x3)\ns.timeline" in path.read_text()
+    _package(pld_ir, ns["s"])
+
+
+def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir, tmp_path):
+    """gen0538: the source's member `x1` is in the foreground list through the entry `g2`
+    that holds it: the remedy takes `g2` out."""
+    e, script, path, _ = _stop("gen0538", tmp_path)
+    assert e.kind == "foreground" and e.rewritten == "s.remove_foreground_mobjects(g2)"
+    ns, met, other = _remedied(script, path, "gen0538")
+    assert other is None
+    _package(pld_ir, ns["s"])
+
+
+def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
+    """own0446: the start of the FadeTransform beside the TransformMatchingShapes adds a
+    member of its source, taking its groups apart. The remedy is the order refusal's: a
+    Sequential of the TransformMatchingShapes' branch, then the other's; as worded, it
+    builds."""
+    e, script, path, at_line = _stop("own0446", tmp_path)
+    tms, taker = (f"{path}:{k}" for k in sorted(at_line, key=lambda k: at_line[k]) if at_line[k] in ("a3", "a4"))
+    assert e.kind == "neighbour"
+    assert f"the start of the FadeTransform at {taker} takes them apart" in str(e)
+    assert e.remedy == f"Sequential(TransformMatchingShapes at {tms}, FadeTransform at {taker})"
+    ns, met, other = _remedied(script, path, "own0446")
+    assert other is None
+    _package(pld_ir, ns["s"])
+
+
+def test_a_neighbour_stops_remedy_names_the_anchors_to_take_off(pld_ir):
+    """own0446 with the FadeTransform anchored to the TransformMatchingShapes' start: the
+    remedy names that anchor to take off, and so applied builds."""
+    def make(ordered: bool):
+        x0, x1, x2, t2, t3 = Dot(), Square(), Triangle(), Dot(), Star()
+        g0, t1 = VGroup(x2), VGroup(t2)
+        s = TL.Scene(fps=30)
+        s.add(x2)
+        tms = TransformMatchingShapes(g0, t1)
+        ft = FadeTransform(x2, t3)
+        if not ordered:
+            ft.at(tms.start)
+        both = Sequential(tms, ft) if ordered else Parallel(Sequential(Hold(), tms), ft)
+        s.timeline = Sequential(TransformFromCopy(x0, x2), ReplacementTransform(x1, x0), both)
+        return s, ft
+
+    s, ft = make(False)
+    with pytest.raises(O.ModelStopped) as e:
+        s.to_wire()
+    assert e.value.kind == "neighbour" and [x is ft for x in e.value.unpinned] == [True]
+    assert f"taking off the `.at` of the FadeTransform at {at(ft)}" in str(e.value)
+    _package(pld_ir, make(True)[0])
+
+
+def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(pld_ir, tmp_path):
+    """gen0434: the clean-up of the first TransformMatchingShapes takes the second's groups
+    apart; the remedy plays the second's branch first (the other way round from the
+    authored order), and the owner refusals it then meets, each as worded, lead to a
+    build."""
+    e, script, path, at_line = _stop("gen0434", tmp_path)
+    assert e.kind == "neighbour" and at_line[e.site[1]] == "a8"
+    ns, met, other = _remedied(script, path, "gen0434")
+    assert other is None and len(met) == 5
+    assert "Sequential(i_a8, i_a7)" in path.read_text()
+    _package(pld_ir, ns["s"])
 
 
 def test_an_animation_groups_arguments_name_no_handle():
@@ -1232,6 +1326,8 @@ class Script:
         self.fixed: dict[str, str] = {}  # item label -> its call, as a remedy words it
         self.after: set[str] = set()  # items a remedy plays after their play's replacements
         self.ordered: set[str] = set()  # items whose play a remedy orders with a Sequential
+        self.leading: set[str] = set()  # items a remedy plays first in their play's Sequential
+        self.unforeground: list[str] = []  # entries a remedy takes out of the foreground before the timeline
 
     def source(self) -> tuple[str, dict]:
         c, lines, at_line = self.case, [], {}
@@ -1253,9 +1349,11 @@ class Script:
                 names = [self._item(a, lines, at_line) for a in arg]
                 moved = [n for n in names if n[2:] in self.after]
                 kept = [n for n in names if n not in moved]
+                kept.sort(key=lambda n: n[2:] not in self.leading)
                 ordered = any(at_line.get(k) in self.ordered for k in range(first + 1, len(lines) + 1))
                 plays.append(kept[0] if len(kept) == 1 else f"{'Sequential' if ordered else 'Parallel'}({', '.join(kept)})")
                 plays.extend(moved)
+        lines += [f"s.remove_foreground_mobjects({x})" for x in self.unforeground]
         lines.append(f"s.timeline = Sequential({', '.join(plays)})")
         return "\n".join(lines) + "\n", at_line
 
@@ -1331,6 +1429,18 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             return ns, met, e
         assert err.site[0] == str(path) and err.item is not None, f"{name}: {err}"
         label = at_line[err.site[1]]
+        if isinstance(err, O.ModelStopped):
+            assert err.kind in ("neighbour", "foreground"), f"{name}: {err}"
+            if err.kind == "foreground":
+                entry = err.rewritten.removeprefix("s.remove_foreground_mobjects(").removesuffix(")")
+                assert entry not in script.unforeground, f"{name}: refused twice: {err}"
+                script.unforeground.append(entry)
+            else:
+                assert label not in script.leading, f"{name}: refused twice: {err}"
+                script.ordered.add(label)
+                script.leading.add(label)
+            met.append((label, err, ns))
+            continue
         if "Order the two with a Sequential" in str(err):
             assert label not in script.ordered, f"{name}: refused twice: {err}"
             script.ordered.add(label)
