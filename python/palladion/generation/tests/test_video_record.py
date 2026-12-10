@@ -290,6 +290,58 @@ def test_a_video_placed_twice_is_the_failed_runs_report(tmp_path) -> None:
     assert (Path(d["file"]).name, d["line"]) == ("test_video_record.py", line), d
 
 
+def test_the_same_handle_placed_twice_is_the_failed_runs_report(tmp_path) -> None:
+    import json
+
+    from palladion import runner
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "v3-test"}))
+    s = scene(tmp_path)
+    s.lock_dir = tmp_path / "probe.lock"
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    s.video("gen/clip-2", "push in", duration_s=2)  # taken: the remedy names the next
+    line = here()
+    s.timeline = Sequential(Wait(1), Sequential(vid, vid))
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert (e.value.code, Path(e.value.file).name, e.value.line) == ("GENERATED_CLIP_PLACED_TWICE",
+                                                                    "test_video_record.py", line)
+    assert "scene.video('gen/clip-3', ...)" in str(e.value)
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    d = json.loads((out / "report.json").read_text())["diagnostic"]
+    assert d["code"] == "GENERATED_CLIP_PLACED_TWICE" and (Path(d["file"]).name, d["line"]) == (
+        "test_video_record.py", line), d
+    s.timeline = Sequential(vid, s.video("gen/clip-3", "push in", duration_s=2))  # the remedy
+    package(s)
+
+
+def test_a_construction_that_fails_declares_nothing_and_the_id_is_free_again(tmp_path) -> None:
+    from palladion.generation import GeneratedVideo
+
+    class PerFrame(GeneratedVideo):
+        def interpolate_mobject(self, alpha):  # a Manim per-frame hook: refused by Animation
+            pass
+
+    s = scene(tmp_path)
+    with pytest.raises(Exception):
+        PerFrame(s, "gen/clip", "push in", duration_s=2)
+    assert s.requests == [] and s.generated == []
+    vid = GeneratedVideo(s, "gen/clip", "push in", duration_s=2)  # the retry under the same id
+    assert s.generated == [vid]
+
+
+@pytest.mark.parametrize("verb", ["image", "video"])
+def test_a_duplicate_id_is_refused_before_anything_else_is_checked(tmp_path, verb) -> None:
+    s = scene(tmp_path)
+    s.image("gen/x", "a still", model=IMAGE_MODEL)
+    kw = {"model": IMAGE_MODEL} if verb == "image" else {"duration_s": 2}
+    with pytest.raises(DiagnosticError, match="declared twice"):
+        getattr(s, verb)("gen/x", "p", references=(42,), **kw)  # a bad reference too: the duplicate wins
+    getattr(s, verb)("gen/y", "p", **kw)  # the remedy: its own id
+
+
 def test_a_copy_placed_instead_of_its_original_writes_the_one_record(tmp_path) -> None:
     s = scene(tmp_path)
     vid = s.video("gen/clip", "push in", duration_s=2)

@@ -193,6 +193,11 @@ class Compiler(PresenceMixin):
         stand = played(item)
         for x in (item, stand) if stand is not item else (item,):
             if id(x) in self.places:
+                placed_twice = getattr(x, "placed_twice", None)  # a generated video: its own diagnostic
+                if placed_twice is not None:
+                    first = self.places[id(x)].parent
+                    raise placed_twice(x.site if first is None else first.site,
+                                       x.site if parent is None else parent.site)
                 raise ValueError(f"a {type(x).__name__} appears twice in the timeline: write a second animation "
                                  "for the second time")
             self.places[id(x)] = _Place(parent, index)
