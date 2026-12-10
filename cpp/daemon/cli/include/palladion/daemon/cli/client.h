@@ -127,7 +127,7 @@ class Client {
   void check_runtime_dir(bool create);
   int try_connect(double timeout);
   int start();
-  int spawn(int lock_fd);
+  int spawn(int lock_fd, std::string& limit);
   std::string log_tail() const;
   fs::path log_path() const;
   int handshake(int fd);  // 1 connected, 0 the daemon vanished, -1 no answer in time
