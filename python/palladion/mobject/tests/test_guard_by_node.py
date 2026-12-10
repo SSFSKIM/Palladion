@@ -43,6 +43,22 @@ def test_a_second_handle_on_a_read_only_node_is_refused_naming_the_owner() -> No
     morph.live.get_center()  # the remedy the message names: others read it
 
 
+def test_a_handle_on_a_morphs_pair_node_is_refused() -> None:
+    """The pair nodes the transform puts under its morph's group node at the hand-over
+    (`m.morph.0`), after the group was marked: what the read-only handle draws."""
+    a = Square()
+    rt = ReplacementTransform(a, Circle(), key="m")
+    morph = rt.morph
+    played(a, rt)
+    (pair,) = morph.node.children
+    assert pair.key == "m.morph.0"
+    before = tuple(pair.translation)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
+        Mobject(pair).shift(RIGHT)
+    assert "ReplacementTransform 'm'" in str(e.value) and e.value.file == __file__
+    assert tuple(pair.translation) == before
+
+
 def test_a_second_handle_on_a_taken_node_is_refused_after_the_timeline_names_it() -> None:
     h = Square()
     s = Scene(fps=10)
