@@ -26,6 +26,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
 
@@ -191,6 +192,11 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
 }  // namespace
 
 namespace detail {
+
+EncodeSinkWrapper& encode_sink_wrapper() {
+  static EncodeSinkWrapper w;
+  return w;
+}
 
 void link_frame(const fs::path& existing, const fs::path& path, std::span<const std::uint8_t> bytes) {
   std::error_code ec;
@@ -721,6 +727,7 @@ JobReply encode_job(const JobRequest& q) {
     };
     sink = media::createRawSink(*g.device, o, &error);
   }
+  if (sink && detail::encode_sink_wrapper()) sink = detail::encode_sink_wrapper()(std::move(sink));
   if (!sink) throw JobError("encode: no " + sink_kind + " sink on this device: " + error);
 
   // A frame that is not on the GPU (served from the cache) is uploaded into this texture for the
