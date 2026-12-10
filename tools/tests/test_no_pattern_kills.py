@@ -13,7 +13,7 @@ from pathlib import Path
 
 from conftest import REPO
 
-DIRS = ("tools", "python", "tests", "examples", "perf", "ci")
+DIRS = ("tools", "python", "tests", "examples", "perf", "ci", "cpp", "rust")
 SUFFIXES = {".py", ".sh", ".bash", ".toml"}
 # the words are assembled, so this file holds none of what it forbids
 P_KILL, KILL_ALL, P_GREP = "p" + "kill", "kill" + "all", "p" + "grep"
@@ -87,6 +87,7 @@ def test_no_code_stops_a_process_by_a_pattern_on_its_name():
 def test_the_check_finds_each_form_it_forbids(tmp_path):
     planted = {
         "a.py": f'import subprocess\nsubprocess.run(["{P_KILL}", "-f", "standin"])\n',
+        "a2.py": f'import subprocess\nsubprocess.run("{P_KILL} -f standin", shell=True)\n',  # a shell string
         "b.sh": f"#!/bin/sh\n{KILL_ALL} sleep\n",
         "c.sh": f"#!/bin/sh\nkill $({P_GREP} -f standin)\n",
         "d.sh": f"#!/bin/sh\n{P_GREP} -f standin | xargs kill -9\n",
