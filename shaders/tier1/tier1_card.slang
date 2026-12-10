@@ -167,9 +167,10 @@ bool footSlice(float2 vi, float2 vj, float y, out float x) {
 
 // Where a curve that crosses no edge of P inside an edge's interval lies at height y: -1 left of P's
 // slice there, 1 right of it, 0 inside it (y(t) = A.y t^2 + B.y t + C.y, its end at y1). The point and
-// the slice's ends are precise (footT's and footSlice's arithmetic too), so the branch is the same in
-// every compilation: a contraction could put a point that lies on P's edge to float precision on either
-// side of it.
+// the slice's ends are precise (footT's and footSlice's arithmetic too), which fixes these statements'
+// rounding on Vulkan (NoContraction); Slang emits nothing for precise on Metal, where they may still
+// contract. Either way the sides this branch chooses between agree but for rounding, so a difference
+// between two compilations moves a coverage's last bits only (issue #2).
 [ForceInline]
 int footSide(float2 A, float2 B, float2 C, float y1, float2 V0, float2 V1, float2 V2, float2 V3, float y) {
     float t = footT(A.y, B.y, C.y, y1, y);

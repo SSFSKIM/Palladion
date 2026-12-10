@@ -2169,7 +2169,8 @@ TEST_P(FrameGpuTest, ACurveTouchingAPixelsCornerFromOutsideAddsNothing) {
       const std::pair<int, int> inside[2] = {{x0 + k - 1, y0 + L - k - 1}, {x1 - k, y1 - L + k}};
       for (size_t j = 0; j < 2; ++j) {
         const size_t i = size_t(int(H) - 1 - inside[j].second) * W + size_t(inside[j].first);
-        const bool bad = f.entity[i] != 100 + j || !(y10.at(0, i).O[0][0] > 0);
+        const double v = y10.at(0, i).O[0][0];  // white paint, wholly covered: in (0, 1], finite (a half NaN decodes large)
+        const bool bad = f.entity[i] != 100 + j || !(v > 0 && v <= 1.0);
         if (bad && missing++ < 5)
           ADD_FAILURE() << "pixel (" << inside[j].first << ", " << inside[j].second << ") inside triangle " << j << " holds entity "
                         << f.entity[i];
