@@ -2596,6 +2596,97 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
   }
 }
 
+// K6.f: the shading compiled for 0, 1 and 2 lights (tier1_geometry.slang, kLightsSpecialised) stores
+// exactly what the loop over the step's count stores, so the form a frame takes enters no key. Lit
+// triangles at odd angles with normals of their own per vertex, opaque and translucent, of metalness
+// 0 and above, under lights from the front, the side and behind (a light a surface faces away from
+// is skipped), each frame rendered both ways and compared on its target, entity buffer and every
+// value of Y10.
+TEST_P(FrameGpuTest, LightFormsAreBitIdentical) {
+  const uint32_t W = 211, H = 149;
+  auto lit = [&](uint32_t lights) {
+    kit::Scene s(W, H, 1);
+    cf::Built b;
+    std::mt19937 rng(20261210);
+    std::uniform_real_distribution<double> ux(0, W), uy(0, H), uc(0, 1), un(-1, 1);
+    std::vector<Hash> meshes;
+    for (int i = 0; i < 20; ++i) {
+      S::MeshDataT m;
+      double p[3][2];
+      for (auto& q : p) q[0] = ux(rng) - W / 2.0, q[1] = H / 2.0 - uy(rng);
+      const double cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+      if (cross < 0) std::swap(p[1], p[2]);
+      for (auto& q : p) {
+        m.positions.insert(m.positions.end(), {float(q[0]), float(q[1]), float(-(2.0 + 30.0 * uc(rng)))});
+        double n[3] = {un(rng), un(rng), 0.4 + uc(rng)};
+        const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        m.normals.insert(m.normals.end(), {float(n[0] / len), float(n[1] / len), float(n[2] / len)});
+      }
+      m.indices = {0, 1, 2};
+      cf::Bytes bytes = pack(m);
+      const Hash h = palladion::ir::blake3(bytes);
+      b.resources.emplace(h, std::move(bytes));
+      const bool translucent = i % 3 != 0;
+      s.draw(h, uint32_t(i + 1), S::RadiometricDomain::SceneReferred, translucent, {uc(rng), uc(rng), uc(rng)},
+             translucent ? 0.3 + 0.5 * uc(rng) : 1.0, {0.1 * uc(rng), 0, 0});
+    }
+    S::FrameSnapshotT& t = s.snapshot();
+    for (size_t i = 0; i < t.tier1->draws.size(); ++i) {
+      t.tier1->draws[i]->material->metalness = i % 4 == 1 ? float(0.2 + 0.8 * uc(rng)) : 0.0f;
+      t.tier1->draws[i]->material->roughness = float(0.05 + 0.9 * uc(rng));
+    }
+    const float dirs[3][3] = {{0.48f, 0.36f, 0.8f}, {-0.8f, 0.6f, 0.0f}, {0.0f, -0.6f, -0.8f}};
+    for (uint32_t l = 0; l < lights; ++l) {
+      auto light = std::make_unique<S::DirectionalLightT>();
+      light->direction = std::make_unique<S::Vec3f>(dirs[l][0], dirs[l][1], dirs[l][2]);
+      light->color = std::make_unique<S::Vec3f>(1.0f, 0.9f - 0.2f * l, 0.8f);
+      light->illuminance = 2.0f + l;
+      t.tier1->lights.push_back(std::move(light));
+    }
+    t.tier1->environment = std::make_unique<S::Vec3f>(0.05f, 0.04f, 0.06f);
+    cf::Built k;
+    s.finish(k, "test:reinhard-w4", 4);
+    for (auto& [h, v] : b.resources) k.resources.emplace(h, std::move(v));
+    return k;
+  };
+  for (uint32_t lights = 0; lights <= 2; ++lights) {
+    SCOPED_TRACE("lights " + std::to_string(lights));
+    const cf::Built b = lit(lights);
+    Y10Capture ca(*dev_), cb(*dev_);
+    auto frame = [&](Y10Capture& cap, bool dynamic) {
+      fr::FrameOptions o = options();
+      o.limits.test_dynamic_lights = dynamic;
+      uint32_t seen = dev_->errorCount();
+      fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+      fr::FrameInput in = input(b);
+      in.capture = cap.fn();
+      const fr::FrameOutput out = r.render(in);
+      fr::CpuFrame f = r.read(out);
+      expect_no_new_errors(*dev_, seen, dynamic ? "the loop's render" : "the specialised render");
+      return f;
+    };
+    const fr::CpuFrame a = frame(ca, false), d = frame(cb, true);
+    expect_same(a, d, "the form compiled for the count against the loop");
+    ASSERT_EQ(ca.steps(), 1u);
+    ASSERT_EQ(cb.steps(), 1u);
+    size_t differ = 0, unresolved = 0;
+    for (size_t i = 0; i < size_t(W) * H; ++i) {
+      const Y10Capture::Pixel p = ca.at(0, i), q = cb.at(0, i);
+      bool same = p.unresolved == q.unresolved;
+      unresolved += p.unresolved;
+      for (int j = 0; j < 4 && same; ++j) {
+        same = std::bit_cast<uint64_t>(p.W[j]) == std::bit_cast<uint64_t>(q.W[j]);
+        for (int c = 0; c < 3; ++c)
+          same = same && std::bit_cast<uint64_t>(p.O[j][c]) == std::bit_cast<uint64_t>(q.O[j][c]) &&
+                 std::bit_cast<uint64_t>(p.S[j][c]) == std::bit_cast<uint64_t>(q.S[j][c]);
+      }
+      differ += !same;
+    }
+    EXPECT_EQ(differ, 0u) << "pixels whose Y10 differs between the two forms";
+    EXPECT_GT(unresolved, 0u) << "the frame has no pixel whose samples differ: the store went unchecked";
+  }
+}
+
 // ---- the device's half conversions (C1 FD10, Rounding) ----------------------------------------
 
 // A half's value as a float, exactly (the integer decode the passes used before K6.f).

@@ -70,6 +70,10 @@ const char* kMsl = R"msl(
 #define TILE_LOCAL 16
 #define TILE_NO_DRAW 0xFFFFFFFFu
 
+// The shading's light form (internal.h, kLightForms): 0 to 2 lights compiled in, else (-1) the loop
+// over the step's count. Set when a pipeline is made, so each pipeline's code holds one form.
+constant int tileLights [[function_constant(0)]];
+
 // vsMesh's outputs, matched by their user() names.
 struct TileVaryings {
     float4 clip [[user(CLIPPOS)]];
@@ -128,7 +132,11 @@ static inline uint tilePush(uint4 w, uint head, device atomic_uint* stripes, dev
 // over this surface.
 [[fragment]] TileHeader fsTileOpaque(TileVaryings in [[stage_in]], bool front [[front_facing]], SceneParams_default_0 constant* gScene [[buffer(0)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
-    uint2 w = tileOpaque_0(in.world, in.nrm, in.draw, front, &kc);
+    uint2 w;
+    if (tileLights == 0) w = tileOpaqueL0_0(in.world, in.nrm, in.draw, front, &kc);
+    else if (tileLights == 1) w = tileOpaqueL1_0(in.world, in.nrm, in.draw, front, &kc);
+    else if (tileLights == 2) w = tileOpaqueL2_0(in.world, in.nrm, in.draw, front, &kc);
+    else w = tileOpaque_0(in.world, in.nrm, in.draw, front, &kc);
     TileHeader o; o.h = uint4(w.x, w.y, 0u, 0u);
     return o;
 }
@@ -162,7 +170,11 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
     const float nz = tileNdcZ_0(in.clip);
     const float2 slope = float2(dfdx(nz), dfdy(nz));  // here, not in a callee (tier1_tile.slang, tileCentreDepth)
     const float zc = tileCentreDepth_0(in.clip, slope, int2(pos.xy), &kc);
-    const uint3 t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
+    uint3 t;
+    if (tileLights == 0) t = tileTranslucentL0_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
+    else if (tileLights == 1) t = tileTranslucentL1_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
+    else if (tileLights == 2) t = tileTranslucentL2_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
+    else t = tileTranslucent_0(pos, in.clip, in.world, in.nrm, in.draw, front, &kc);
     return tileAppend(fb, tileSampleDepth_0(zc, slope, sid), in.draw, t, stripes, nodes, pos.xy, &kc);
 }
 
@@ -283,6 +295,9 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
 }
 )msl";
 
+// The two list attachments (header, slot): four words a sample each.
+const MTLPixelFormat kListFormats[2] = {MTLPixelFormatRGBA32Uint, MTLPixelFormatRGBA32Uint};
+
 MTL4LibraryFunctionDescriptor* function(id<MTLLibrary> lib, const char* name) {
   MTL4LibraryFunctionDescriptor* f = [MTL4LibraryFunctionDescriptor new];
   f.library = lib;
@@ -309,43 +324,15 @@ class MtlTilePass final : public TilePass {
     id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&err];
     if (!lib) fail("the tile pass's MSL does not compile", err);
 
-    const MTLPixelFormat formats[2] = {MTLPixelFormatRGBA32Uint, MTLPixelFormatRGBA32Uint};
-    auto render = [&](const char* vs, const char* fs, uint32_t writes) {
-      MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
-      pd.label = [NSString stringWithUTF8String:fs];
-      pd.vertexFunctionDescriptor = function(lib, vs);
-      pd.fragmentFunctionDescriptor = function(lib, fs);
-      pd.rasterSampleCount = 4;
-      pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
-      const NSUInteger slot = metal::vertexBufferSlot(0);
-      MTLVertexDescriptor* vd = [MTLVertexDescriptor new];  // position, normal: the RHI's Float3 x 2, stride 24
-      vd.layouts[slot].stride = 24;
-      vd.layouts[slot].stepFunction = MTLVertexStepFunctionPerVertex;
-      vd.layouts[slot].stepRate = 1;
-      for (NSUInteger a = 0; a < 2; ++a) {
-        vd.attributes[a].format = MTLVertexFormatFloat3;
-        vd.attributes[a].offset = 12 * a;
-        vd.attributes[a].bufferIndex = slot;
-      }
-      if (std::string(vs) == "vsMesh") pd.vertexDescriptor = vd;  // vsCard pulls its glyph records
-      for (int i = 0; i < 2; ++i) {
-        pd.colorAttachments[i].pixelFormat = formats[i];
-        pd.colorAttachments[i].writeMask = ((writes >> i) & 1u) ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
-      }
-      NSError* e = nil;
-      id<MTLRenderPipelineState> p = [compiler newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&e];
-      if (!p) fail((std::string("render pipeline ") + fs).c_str(), e);
-      return p;
-    };
-    opaque_ = render("vsMesh", "fsTileOpaque", 0b01u);
-    build_ = render("vsMesh", "fsTileBuild", 0b11u);
-    card_ = render("vsCard", "fsTileCard", 0b11u);
+    lib_ = lib;
+    compiler_ = compiler;
+    card_ = render("vsCard", "fsTileCard", 0b11u, -1);  // cards shade through the loop (tier1_tile.slang)
     MTL4TileRenderPipelineDescriptor* td = [MTL4TileRenderPipelineDescriptor new];
     td.label = @"tier1.tile.resolve";
     td.tileFunctionDescriptor = function(lib, "tkTileResolve");
     td.rasterSampleCount = 4;
     td.threadgroupSizeMatchesTileSize = YES;
-    for (int i = 0; i < 2; ++i) td.colorAttachments[i].pixelFormat = formats[i];
+    for (int i = 0; i < 2; ++i) td.colorAttachments[i].pixelFormat = kListFormats[i];
     kernel_ = [compiler newRenderPipelineStateWithDescriptor:td compilerTaskOptions:nil error:&err];
     if (!kernel_) fail("the tile kernel's pipeline", err);
     tile_w_ = kernel_.maxTotalThreadsPerThreadgroup >= 512 ? 32 : 16;
@@ -371,19 +358,66 @@ class MtlTilePass final : public TilePass {
     md.usage = MTLTextureUsageRenderTarget;
     md.storageMode = MTLStorageModeMemoryless;  // no allocation: nothing to make resident
     for (int i = 0; i < 2; ++i) {
-      md.pixelFormat = formats[i];
+      md.pixelFormat = kListFormats[i];
       if (!(lists_[i] = [device newTextureWithDescriptor:md])) fail("memoryless attachment", nil);
     }
     md.pixelFormat = MTLPixelFormatDepth32Float;
     if (!(depth_ = [device newTextureWithDescriptor:md])) fail("memoryless depth", nil);
   }
 
+  // A render pipeline of the tile pass; `lights` is the function constant tileLights (fsTileOpaque and
+  // fsTileBuild read it; -1, the loop over the step's count, for the others).
+  id<MTLRenderPipelineState> render(const char* vs, const char* fs, uint32_t writes, int lights) {
+    MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
+    pd.label = [NSString stringWithUTF8String:fs];
+    pd.vertexFunctionDescriptor = function(lib_, vs);
+    MTL4SpecializedFunctionDescriptor* sd = [MTL4SpecializedFunctionDescriptor new];
+    sd.functionDescriptor = function(lib_, fs);
+    MTLFunctionConstantValues* cv = [MTLFunctionConstantValues new];
+    [cv setConstantValue:&lights type:MTLDataTypeInt atIndex:0];
+    sd.constantValues = cv;
+    pd.fragmentFunctionDescriptor = sd;
+    pd.rasterSampleCount = 4;
+    pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    const NSUInteger slot = metal::vertexBufferSlot(0);
+    MTLVertexDescriptor* vd = [MTLVertexDescriptor new];  // position, normal: the RHI's Float3 x 2, stride 24
+    vd.layouts[slot].stride = 24;
+    vd.layouts[slot].stepFunction = MTLVertexStepFunctionPerVertex;
+    vd.layouts[slot].stepRate = 1;
+    for (NSUInteger a = 0; a < 2; ++a) {
+      vd.attributes[a].format = MTLVertexFormatFloat3;
+      vd.attributes[a].offset = 12 * a;
+      vd.attributes[a].bufferIndex = slot;
+    }
+    if (std::string(vs) == "vsMesh") pd.vertexDescriptor = vd;  // vsCard pulls its glyph records
+    for (int i = 0; i < 2; ++i) {
+      pd.colorAttachments[i].pixelFormat = kListFormats[i];
+      pd.colorAttachments[i].writeMask = ((writes >> i) & 1u) ? MTLColorWriteMaskAll : MTLColorWriteMaskNone;
+    }
+    NSError* e = nil;
+    id<MTLRenderPipelineState> p = [compiler_ newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&e];
+    if (!p) fail((std::string("render pipeline ") + fs).c_str(), e);
+    return p;
+  }
+
+  // The opaque and build pipelines of a light form, made on its first use (in record).
+  void ensure_light_form(uint32_t form) {
+    if (opaque_[form]) return;
+    const int lights = form == kLightsDynamicForm ? -1 : int(form);
+    opaque_[form] = render("vsMesh", "fsTileOpaque", 0b01u, lights);
+    build_[form] = render("vsMesh", "fsTileBuild", 0b11u, lights);
+  }
+
   ~MtlTilePass() override {
-    for (id o : {(id)opaque_, (id)build_, (id)card_, (id)kernel_, (id)ds_opaque_, (id)ds_build_, (id)table_, (id)lists_[0], (id)lists_[1], (id)depth_})
+    for (id o : {(id)card_, (id)kernel_, (id)ds_opaque_, (id)ds_build_, (id)table_, (id)lists_[0], (id)lists_[1], (id)depth_})
       if (o) metal::releaseLater(dev_, nil, o);
+    for (uint32_t f = 0; f < kLightForms; ++f)
+      for (id o : {(id)opaque_[f], (id)build_[f]})
+        if (o) metal::releaseLater(dev_, nil, o);
   }
 
   void record(CommandEncoder& enc, const Prepared& p, uint32_t step, const TileBindings& b) override {
+    ensure_light_form(b.light_form);
     std::vector<NativeUse> uses = {
         {nullptr, b.uniforms, Access::Read, kNativeVertex | kNativeFragment | kNativeTile},
         {nullptr, b.draws, Access::Read, kNativeVertex | kNativeFragment | kNativeTile},
@@ -453,10 +487,10 @@ class MtlTilePass final : public TilePass {
       [re setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageTile];
       [re setFrontFacingWinding:MTLWindingCounterClockwise];
       [re setScissorRect:(MTLScissorRect){0, b.y0, width_, b.y1 - b.y0}];
-      [re setRenderPipelineState:opaque_];
+      [re setRenderPipelineState:opaque_[b.light_form]];
       [re setDepthStencilState:ds_opaque_];
       draw(re, p, step, p.opaque);
-      [re setRenderPipelineState:build_];
+      [re setRenderPipelineState:build_[b.light_form]];
       [re setDepthStencilState:ds_build_];
       draw(re, p, step, p.translucent);
       if (!p.cards.empty()) {
@@ -502,7 +536,10 @@ class MtlTilePass final : public TilePass {
   Device& dev_;
   uint32_t width_, height_;
   NSUInteger tile_w_ = 16;
-  id<MTLRenderPipelineState> opaque_, build_, card_, kernel_;
+  id<MTLLibrary> lib_;
+  id<MTL4Compiler> compiler_;
+  id<MTLRenderPipelineState> opaque_[kLightForms] = {}, build_[kLightForms] = {};  // by light form, made on first use
+  id<MTLRenderPipelineState> card_, kernel_;
   id<MTLDepthStencilState> ds_opaque_, ds_build_;
   id<MTL4ArgumentTable> table_;
   id<MTLTexture> lists_[2];
