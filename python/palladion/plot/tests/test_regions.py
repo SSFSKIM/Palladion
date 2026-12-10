@@ -485,17 +485,20 @@ def test_a_region_reading_two_trackers_is_drawn_as_python_evaluates_it(pld_ir_bu
 
 def test_the_engine_draws_each_region_as_python_evaluates_it(pld_ir_build) -> None:
     for a, b, k in SETTINGS:
-        for which in range(3):  # the area, the area between two graphs, the rectangles
-            ts, _, _, *regions = _regions(a, b, k)
-            region = regions[which]
-            s = Scene(fps=30)
-            s.add(*(Mobject(t) for t in ts), region)
-            p = pld_ir_build(s)
-            assert p.returncode == 0, p.stderr
-            fills = _fills(pld_ir_build.snapshot_json(0))
-            shapes = list(region) if isinstance(region, VGroup) else [region]
-            assert len(fills) == len(shapes)
-            for shape, (pts, verbs, draw) in zip(shapes, fills, strict=True):
+        # The area, the area between two graphs and the rectangles, in one package: their
+        # fills come in the order they were added, so each region's are its own run of them.
+        ts, _, _, *regions = _regions(a, b, k)
+        s = Scene(fps=30)
+        s.add(*(Mobject(t) for t in ts), *regions)
+        p = pld_ir_build(s)
+        assert p.returncode == 0, p.stderr
+        fills = _fills(pld_ir_build.snapshot_json(0))
+        per_region = [list(region) if isinstance(region, VGroup) else [region] for region in regions]
+        assert len(fills) == sum(map(len, per_region))
+        start = 0
+        for shapes in per_region:
+            region_fills, start = fills[start:start + len(shapes)], start + len(shapes)
+            for shape, (pts, verbs, draw) in zip(shapes, region_fills, strict=True):
                 assert verbs == list(shape.node.verbs)
                 _exact(pts, shape._base_vertices()[:, :2])  # the trackers' bases are the setting
                 _exact(np.array(_colour(draw)), np.asarray(shape.get_fill_color(), dtype=float)[:3])
