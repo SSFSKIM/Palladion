@@ -1480,11 +1480,7 @@ TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
                              "under it nor holding it"))
         << said[0];
   };
-  ViewLayout s(view_cameras()[1]);
-  // No re-choice pose: validation refuses a pose on a node that is no container (check_layout, which
-  // run() lets through) before it reaches check_view_group, so a scene with one meets only the
-  // stage's copy (TheStageRefusesAcrossTheGroupWithoutValidation).
-  s.p.pkg->composition->layout_poses.clear();
+  ViewLayout s(view_cameras()[1]);  // its re-choice pose kept: validation reaches check_view_group
   const std::uint32_t outside = square(s.p, 0.3, {3, 3}, 0);
   s.p.pkg->composition->nodes[s.label]->avoid->obstacles.push_back(outside);
   refused(s.p, "which lies outside the view group Group[view] (node 1), while it lies under it");
@@ -2206,6 +2202,25 @@ TEST(ViewGroupLayout, AReadOfTheGroupFramedOnItselfIsRefused) {
       << m;
   EXPECT_TRUE(has(m, "Drop Path[o] (node 2, scene.py:12) from its obstacles")) << m;
   c.p.pkg->composition->nodes[label]->avoid->obstacles = {other};
+  builds(c.p);
+}
+
+// An avoider whose box reads the camera, with a re-choice pose on it: the remedy is one instruction
+// naming both parts (dropping the avoid alone would leave a pose on a node that does not avoid), and
+// applied as worded the scene builds.
+TEST(ViewGroupLayout, AnAvoiderRefusedForTheCameraDropsItsAvoidAndItsReChoices) {
+  Camera c;
+  const std::uint32_t span = c.p.frames(10);
+  c.p.t().root = c.p.seq({c.p.t().root, span});
+  const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+  const std::uint32_t label = c.scale_follows(c.g, "label");
+  avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
+  rechoice(c.p, label, span);
+  const std::string m = refusal(c.p);
+  EXPECT_TRUE(has(m, ", so its choice could follow the camera. Drop its avoid and the re-choice poses on it")) << m;
+  c.p.pkg->composition->nodes[label]->avoid.reset();
+  auto& poses = c.p.pkg->composition->layout_poses;
+  std::erase_if(poses, [&](const auto& x) { return x->node == label; });
   builds(c.p);
 }
 
