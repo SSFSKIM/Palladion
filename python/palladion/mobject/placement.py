@@ -6,7 +6,8 @@ MANIM-LICENSE.community.txt beside this file), with Manim's names, parameters an
 arithmetic, written on the four primitives each kind of handle supplies (`handle.py`).
 
 Every read and edit is in scene coordinates (Z4): a handle's own point groups are
-mapped up the chain of owners above it (`_scene_groups`), and an edit's vector and
+mapped up the chain of owners above it (`_scene_groups`; a carrier that gives a box,
+`_base_box`, is read by the box's corners instead, `_placed_groups`), and an edit's vector and
 about-point are mapped down it (`_shift_in`, `_affine_in`). Reads reduce points plus
 translation: numbers when both are constants, expressions otherwise (AD3). Manim reduces two point sets (AD4): `get_critical_point` and what is
 built on it (`get_center`, `move_to`, `next_to`, ...) take the anchors of a
@@ -63,12 +64,15 @@ class Placement:
         kids, skip = self._geo_kids(skip)
         return mm.remove_list_redundancies([self] + [m for s in kids for m in s._geometry_family(skip)])
 
-    def _carriers(self) -> list:
+    def _carriers(self, reads: bool = False, anchors: bool = True) -> list:
         """The handles of the family whose own geometry an edit reaches, each once: one
         whose node a rigid owner in the selection draws (by settled node ancestry) moves
-        with that owner and gets no edit of its own."""
-        family = [m for m in self._geometry_family() if m._carries()]
-        rigid = {id(m) for m in family if m._owns_members()}
+        with that owner and gets no edit of its own. With `reads`, those a placement read
+        of `anchors` (or of every point) reduces (`_reads_own`): a handle that gives a box
+        counts with no points of its own, and a grouping owner that gives one hides none
+        of its members (only a rigid owner reads them through its own geometry)."""
+        family = [m for m in self._geometry_family() if (m._reads_own(anchors) if reads else m._carries())]
+        rigid = {id(m) for m in family if m._owns_members() and m.RIGID}
         if not rigid:
             return family
 
@@ -88,22 +92,76 @@ class Placement:
         member_read(self)
         return to_scene(self, self._point_groups(anchors))
 
+    def _reads_own(self, anchors: bool = True) -> bool:
+        """Whether placement reads reduce this handle's own geometry: a carrier
+        (`_carries`), or a handle that gives a box (`_base_box`), whatever its points.
+        Edits and the point counts (`get_num_points`) go by `_carries` alone."""
+        return self._carries() or self._base_box("anchor" if anchors else "points") is not None
+
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """What placement reads reduce for this handle in its own coordinates: where it
+        gives a box (`_base_box`), the box's eight corners; else its point groups (a rigid
+        owner's, its members' read the same way: `Owner._point_groups(placed=True)`)."""
+        box = self._base_box("anchor" if anchors else "points")
+        if box is None:
+            return self._point_groups(anchors)
+        lo, hi = (np.asarray(v, dtype=float) for v in box)
+        return [(np.array([[(lo, hi)[i >> k & 1][k] for k in range(3)] for i in range(8)]), (None, None, None))]
+
+    def _placed_groups(self, anchors: bool) -> list:
+        """What placement reads reduce for this handle, in scene coordinates: its own point
+        groups (`_scene_groups`), or, where it or what it draws gives a box, those groups
+        read by the box (`_placed_local_groups`), mapped through the same chain."""
+        if not self._gives_boxes():
+            return self._scene_groups(anchors)
+        member_read(self)
+        return to_scene(self, self._placed_local_groups(anchors))
+
+    def _gives_boxes(self) -> bool:
+        """Whether a placement read of this handle's own geometry consults a box: it gives
+        one, or it is a rigid owner one of whose drawn members does. A view reads its own
+        way (`.live` the engine's box) and never does."""
+        return self._base_box("points") is not None or self._base_box("anchor") is not None
+
     def _boundary_groups(self, carriers: list | None = None) -> list:
         if self._BOUNDARY_ANCHORS:  # a VMobject: the anchors of its family
-            return [g for m in (self._carriers() if carriers is None else carriers) for g in m._scene_groups(True)]
+            return [g for m in (self._carriers(reads=True) if carriers is None else carriers)
+                    for g in m._placed_groups(True)]
         return self._all_groups()
 
     def _all_groups(self, skip: frozenset = frozenset()) -> list:
         """Manim's `get_all_points`: own points, then each submobject's, a member reached
         twice counted twice (as `get_merged_array` counts it)."""
-        own = self._scene_groups(False) if self._carries() else []
+        own = self._placed_groups(False) if self._reads_own(False) else []
         kids, skip = self._geo_kids(skip)
         return own + [g for s in kids for g in s._all_groups(skip)]
 
+    def _refuse_point_reads(self) -> None:
+        """Raises the message of the first handle this read reaches that gives a box and
+        refuses to hand its points out (`_refuses_point_reads`): through the family and,
+        under a rigid owner, what it draws."""
+        from .membership import held
+
+        seen, stack = set(), [self]
+        while stack:
+            h = stack.pop()
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            if h._base_box("points") is not None or h._base_box("anchor") is not None:
+                msg = h._refuses_point_reads()
+                if msg is not None:
+                    raise TypeError(msg)
+            stack.extend(h._geometry_children())
+            if h._owns_members():
+                stack.extend(held(h))
+
     def get_points_defining_boundary(self) -> np.ndarray:
+        self._refuse_point_reads()
         return _stack(self._boundary_groups())
 
     def get_all_points(self) -> np.ndarray:
+        self._refuse_point_reads()
         return _stack(self._all_groups())
 
     def get_num_points(self) -> int:
@@ -116,7 +174,7 @@ class Placement:
         return not self.has_points()
 
     def _own_points(self) -> np.ndarray:
-        return _stack(self._scene_groups(False) if self._carries() else [])
+        return _stack(self._placed_groups(False) if self._reads_own(False) else [])
 
     def throw_error_if_no_points(self) -> None:
         if self.has_no_points():
@@ -134,16 +192,16 @@ class Placement:
 
         if is_view(self):
             return None, None
-        carriers = self._carriers()
+        anchors = bool(self._BOUNDARY_ANCHORS)
+        carriers = self._carriers(reads=True, anchors=anchors)
         if not any(is_view(m) for m in carriers):
             return None, carriers
-        anchors = bool(self._BOUNDARY_ANCHORS)
         out = []
         for m in carriers:
             if is_view(m):
                 out.append(m._box("anchor" if anchors else "points"))
                 continue
-            groups = [g for g in m._scene_groups(anchors) if len(g[0])]
+            groups = [g for g in m._placed_groups(anchors) if len(g[0])]
             if groups:
                 out.append(([lin_reduce([_end(a, off, d, True) for a, off in groups], True) for d in range(3)],
                             [lin_reduce([_end(a, off, d, False) for a, off in groups], False) for d in range(3)]))
@@ -182,6 +240,7 @@ class Placement:
         return pack([self.get_critical_point(d) for d in ((-1, -1, -1), (0, 0, 0), (1, 1, 1))])
 
     def get_center_of_mass(self):
+        self._refuse_point_reads()
         groups = [g for g in self._all_groups() if len(g[0])]
         n = sum(len(a) for a, _ in groups)
         if all(all(e is None for e in off) for _, off in groups) and all(a.dtype != object for a, _ in groups):
@@ -196,6 +255,7 @@ class Placement:
         that share a translation are chosen among by their numbers; between groups
         moved by different expressions the choice is an expression (`where`)."""
         direction = _direction(direction)
+        self._refuse_point_reads()
         groups = [g for g in self._boundary_groups() if len(g[0])]
         if not groups:  # Manim's argmax over no points raises
             raise ValueError(f"{type(self).__name__}.get_boundary_point: attempt to get argmax of an empty sequence "
@@ -254,7 +314,7 @@ class Placement:
         """Manim's `reduce_across_dimension`: a leaf with no points contributes 0. A
         branch left with nothing only because the walk skipped what it held (another,
         rigid owner draws it) is absent (`None`), not an empty leaf."""
-        own = [g for g in (self._scene_groups(False) if self._carries() else []) if len(g[0])]
+        own = [g for g in (self._placed_groups(False) if self._reads_own(False) else []) if len(g[0])]
         kids, skip = self._geo_kids(skip)
         if not own and not self._geometry_children():
             return Lin(0.0)
@@ -336,10 +396,12 @@ class Placement:
         return self.get_coord(2, direction)
 
     def get_start(self):
+        self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), 0)
 
     def get_end(self):
+        self._refuse_point_reads()
         self.throw_error_if_no_points()
         return _row(self._scene_groups(False), -1)
 
@@ -563,7 +625,8 @@ class Placement:
         return self
 
     def replace(self, mobject, dim_to_match: int = 0, stretch: bool = False) -> Placement:
-        if not mobject.get_num_points() and not mobject._submobjects:
+        boxed = mobject._base_box("points") is not None or mobject._base_box("anchor") is not None
+        if not boxed and not mobject.get_num_points() and not mobject._submobjects:
             raise Warning("Attempting to replace mobject with no points")
         if stretch:
             self.stretch_to_fit_width(mobject.width)
