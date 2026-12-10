@@ -129,6 +129,75 @@ def test_a_lag_over_a_node_that_carries_its_members_is_refused_and_over_a_group_
     built(FadeTransform(a, Circle(), lag_ratio=0.3), adds=[a])
 
 
+# The refusal of a writer of the target (or of an owner it is drawn inside) not proved to
+# start after the fade, up to the remedy it names: the writer played after the fade.
+MOVED_FIRST = (r"FadeTransform at .*:\d+: {w} at .*:\d+ changes {prop} of {whose} {when}, and the play fades in a copy "
+               r"of the target as authored \(Manim copies it as it stands\): play that {w} after the FadeTransform, "
+               r"in a Sequential \(the copy then fades in where the target was authored\)")
+
+
+def test_a_target_moved_before_the_fade_is_refused_and_the_move_played_after_it_as_worded_builds(pld_ir,
+                                                                                               tmp_path) -> None:
+    """The scene V3 met: a square moved up while off screen, then a circle faded into it.
+    The remedy as the message words it, the move played after the fade, builds."""
+    from palladion import RIGHT, UP, Circle, FadeTransform, Square
+
+    a, b = Square().shift(RIGHT), Circle()
+    s = Scene(fps=30)
+    s.add(b)
+    s.timeline = Sequential(a.animate.shift(UP), FadeTransform(b, a))
+    with pytest.raises(NotImplementedError, match=MOVED_FIRST.format(w="AnimationBuilder", prop="translation",
+                                                                     whose="the target", when="before it")):
+        s.to_wire()
+    a, b = Square().shift(RIGHT), Circle()
+    s = Scene(fps=30)
+    s.add(b)
+    s.timeline = Sequential(FadeTransform(b, a), a.animate.shift(UP))
+    assert golden.Evaluated(pld_ir, s, tmp_path).frames
+
+
+def _moved_first(case: str, remedied: bool) -> Scene:
+    """A fade into `a` with a writer the check refuses (`case`), before the fade or
+    beside it; remedied, that writer played after the fade in a Sequential."""
+    from palladion import RIGHT, AnimationGroup, ApplyMatrix, Circle, FadeTransform, Square, Triangle
+
+    from .golden import Owned
+
+    a, b = Square(), Circle()
+    s = Scene(fps=30)
+    s.add(b)
+    if case == "an owner's translation":
+        owner = Owned(a, Triangle())
+        s.add(owner)
+        writer = owner.animate.shift(RIGHT)
+    elif case == "the target's geometry":
+        writer = ApplyMatrix([[1, 1], [0, 1]], a)
+    else:  # beside it
+        writer = a.animate.set_fill(opacity=0.5)
+    fade = FadeTransform(b, a)
+    if remedied:
+        s.timeline = Sequential(fade, writer)
+    elif case == "a writer beside it":
+        s.timeline = Sequential(AnimationGroup(fade, writer))
+    else:
+        s.timeline = Sequential(writer, fade)
+    return s
+
+
+@pytest.mark.parametrize("case, w, prop, whose, when", [
+    ("an owner's translation", "AnimationBuilder", "translation", "an owner the target is drawn inside", "before it"),
+    ("the target's geometry", "ApplyMatrix", "geometry", "the target", "before it"),
+    ("a writer beside it", "AnimationBuilder", "fill_opacity", "the target", "beside it"),
+])
+def test_each_writer_the_copy_check_refuses_builds_played_after_the_fade(case, w, prop, whose, when, pld_ir,
+                                                                          tmp_path) -> None:
+    """The one remedy builds for every writer the check refuses: an owner's, a geometry
+    writer (refused whatever it ends on: its value is not read), and one beside the fade."""
+    with pytest.raises(NotImplementedError, match=MOVED_FIRST.format(w=w, prop=prop, whose=whose, when=when)):
+        _moved_first(case, remedied=False).to_wire()
+    assert golden.Evaluated(pld_ir, _moved_first(case, remedied=True), tmp_path).frames
+
+
 def test_pieces_of_an_object_with_no_members_facing_members_are_refused_and_leaves_or_arrows_build(built) -> None:
     """Manim gives a member-less side points at its centre to ghost the other's members
     onto, which is refused; two leaves (each its family's root) and two arrows (a shaft
