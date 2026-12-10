@@ -853,3 +853,23 @@ def test_edits_that_read_no_extent_still_work_after_a_turn(fake) -> None:
         s.to_wire()
     # a default pivot is the centre, an extent read: refused, naming the rewrite
     assert "about_point" in _refusal(lambda: eq[0].rotate(0.3))
+
+
+def test_a_gradient_through_a_group_reaches_an_equations_glyphs(fake) -> None:
+    from palladion.geometry import Square
+
+    sq = Square()
+    eq = MathTex("abc")
+    VGroup(sq, eq).set_color_by_gradient("#FC6255", "#58C4DD")
+    colours = [Color(m.node.fill_color).hex for m in (sq, *eq.declare_glyphs())]
+    assert colours[0] == "#FC6255" and colours[-1] == "#58C4DD" and len(set(colours)) == 4
+
+
+@pytest.mark.parametrize("member", [lambda eq: eq[0][0], lambda eq: eq[0], lambda eq: VGroup(eq[0][0])],
+                         ids=["a glyph", "a part", "a group holding a glyph"])
+def test_a_copy_of_a_part_or_glyph_sits_where_it_is(fake, member) -> None:
+    eq = MathTex("abc")
+    InWorld(eq).shift(2 * RIGHT)
+    eq.shift(RIGHT)
+    m = member(eq)
+    assert m.copy().get_center() == pytest.approx(m.get_center())
