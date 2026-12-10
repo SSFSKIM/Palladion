@@ -196,3 +196,13 @@ def test_a_member_starting_and_ending_between_frames_moves_straight_between_mani
     assert all(isinstance(c, _Frames) and c.progress(0.3) == 0.3 for c in seen)
     assert [(c.start, c.end) for c in seen] == [(0, Fraction(2, 3)), (Fraction(1, 6), Fraction(5, 6)),
                                                 (Fraction(1, 3), 1)]
+
+
+def test_a_field_whose_loop_starts_from_the_point_flows_as_its_unrolled_form() -> None:
+    """A field's loop that reads the point only as its initial value is carried through the
+    flow's steps: it maps as the same field with that loop unrolled in Python."""
+    looped = PhaseFlow(lambda p: np.array([X.loop(2, p[1], lambda k, s: 0.5 * s + 0.1), -p[0], 0.0]), Square())
+    unrolled = PhaseFlow(lambda p: np.array([0.5 * (0.5 * p[1] + 0.1) + 0.1, -p[0], 0.0]), Square())
+    for p in (0.0, 0.37, 1.0):
+        np.testing.assert_allclose(mapped(looped, p, (0.4, -0.3)), mapped(unrolled, p, (0.4, -0.3)), rtol=0,
+                                   atol=1e-15)

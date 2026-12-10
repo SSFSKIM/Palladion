@@ -37,32 +37,9 @@ from palladion import expr as X
 Z = X.param(3)
 
 
-def bind(roots, params: dict) -> tuple:
-    """`roots` with domain parameter `i` replaced by `params[i]`, all at once (a parameter
-    not in `params` stays)."""
-    return replace(roots, lambda e: X.lift(params[e.index]) if e.op == X.Op.Param and e.index in params else None)
-
-
-def replace(roots, leaf) -> tuple:
-    """`roots` with each node `e` for which `leaf(e)` is not None replaced by it, all at
-    once."""
-    done: dict[int, X.Expr] = {}
-    stack = [(r, False) for r in roots]
-    while stack:
-        e, ready = stack.pop()
-        if id(e) in done:
-            continue
-        got = leaf(e)
-        if got is not None:
-            done[id(e)] = got
-        elif not ready:
-            stack.append((e, True))
-            stack.extend((a, False) for a in e.args if isinstance(a, X.Expr) and id(a) not in done)
-        else:
-            args = tuple(done[id(a)] if isinstance(a, X.Expr) else a for a in e.args)
-            same = len(args) == len(e.args) and all(a is b for a, b in zip(args, e.args, strict=True))
-            done[id(e)] = e if same else X.Expr(e.op, e.type, args, e.value, e.index, e.owner)
-    return tuple(done[id(r)] for r in roots)
+# `roots` with domain parameter `i` replaced by `params[i]` (C1's `substitute`), under the
+# name the warps and their tests import.
+bind = X.substitute
 
 
 def zero(e) -> bool:
@@ -216,8 +193,8 @@ def captured(roots) -> tuple:
     scene's time, which no capture holds, stays."""
     from dataclasses import replace as copied
 
-    return replace(roots, lambda e: X.read(copied(e.owner, captured=True))
-                   if e.op == X.Op.Read and not e.owner.captured else None)
+    return X.replace_leaves(roots, lambda e: X.read(copied(e.owner, captured=True))
+                            if e.op == X.Op.Read and not e.owner.captured else None)
 
 
 def reads(roots, index: int) -> bool:
@@ -301,4 +278,4 @@ def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
 
 
 __all__ = ["Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths", "neutral",
-           "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "replace", "turns_in_plane", "zero"]
+           "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "turns_in_plane", "zero"]
