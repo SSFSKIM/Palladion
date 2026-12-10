@@ -42,9 +42,12 @@ CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<i
 // What it cannot see: a crack (a sample missing from a surface on one backend, the background
 // or a farther layer showing through) whose colour lies within `margin` of the range around it
 // passes as a tie: against a background within 8 codes of the surface, or between two sheets of
-// one surface that shade alike. And a tie whose colours are not a mix of its neighbours' (a fold
-// of a surface over itself, where the sample flips between two sheets and the neighbours show
-// only the near one) is refused.
+// one surface that shade alike. And it cannot tell a one-sample crack from a tie at a fold of a
+// surface over itself whose far sheet no neighbouring pixel shows: both are a sample of a farther
+// colour in a flat neighbourhood, and both are refused. Only the geometry tells them apart, from
+// the positions each backend drew: a crack's sample lies between two edges that should coincide
+// (a seam's duplicated vertices), a fold's sample within a sub-pixel unit of one edge with a
+// farther sheet of the same surface behind it (K6.i's report).
 struct TiePixel {
   int x = 0, y = 0;
   int code = 0;                         // the pixel's largest channel difference

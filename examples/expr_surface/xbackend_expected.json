@@ -6,11 +6,13 @@
   },
   "pixels": [
     {"frame": 17, "x": 442, "y": 213, "hole_on": "vulkan", "kind": "seam"},
-    {"frame": 159, "x": 319, "y": 155, "hole_on": "vulkan", "kind": "fold"},
+    {"frame": 159, "x": 319, "y": 155, "hole_on": "vulkan", "kind": "fold",
+     "evidence": "sample 1 (0.875, 0.375): the near sheet is the fold of the cap at cells u2-u3 v34 (two triangles meeting at depth 0.016431), the far sheet the ring at u30 v34 (depth 0.013759, reversed Z); the fold's edge passes the sample at 0.016/256 px (mini) and 0.017/256 px (L4), from each host's position bits"},
     {"frame": 204, "x": 393, "y": 211, "hole_on": "vulkan", "kind": "seam"},
     {"frame": 273, "x": 425, "y": 178, "hole_on": "vulkan", "kind": "seam"},
     {"frame": 276, "x": 411, "y": 168, "hole_on": "vulkan", "kind": "seam"},
-    {"frame": 339, "x": 319, "y": 117, "hole_on": "vulkan", "kind": "fold"},
+    {"frame": 339, "x": 319, "y": 117, "hole_on": "vulkan", "kind": "fold",
+     "evidence": "sample 3 (0.625, 0.875): the near sheet is the fold of the cap at cells u3-u4 v34 (two triangles meeting at depth 0.017137), the far sheet the ring at u46 v34 (depth 0.013154, reversed Z); the fold's edge passes the sample at 0.393/256 px on both hosts, from each host's position bits"},
     {"frame": 528, "x": 396, "y": 201, "hole_on": "vulkan", "kind": "seam"}
   ]
 }
