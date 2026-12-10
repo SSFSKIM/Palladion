@@ -2252,6 +2252,82 @@ TEST(RangeEvaluator, ABoxInItsParentsFrameOfASquarePlacedByItsOwnBoxIsNoCycle) {
   EXPECT_TRUE(d.items().empty()) << messages(d);
 }
 
+TEST(RangeEvaluator, ABoxReadInItsOwnFrameByItsOwnPlaceIsAnsweredWithAndWithoutATrial) {
+  // N, under a moving group, has an untracked Translation that reads its own PointsBox in its own
+  // frame; its scale tweens. RangeEvaluator::box(N) asks N's box in the header's frame, whose
+  // transform reads N's own-frame box: another answer of the same node, no cycle. Answered over
+  // every range of the row, without a trial origin and with one about N's origin (0, 0), each
+  // holding playback's box at the row's instants.
+  Package s;
+  const auto iv = s.frames(8);
+  s.t().root = s.seq({iv, s.frames(4)});
+  const auto p = s.group();
+  s.tween(p, P::Translation, iv, constant({0, 0, 0}), constant({1, -0.5, 0}));
+  const auto n = s.path(p, unit_square());
+  s.tween(n, P::Scale, iv, constant({1, 1, 1}), constant({0.5, 2, 1}));
+  const E own = read(s, n, C::PointsBox, 3);
+  s.pkg->composition->reads.back()->frame = n;
+  s.base(n, P::Translation, expr({own.id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  Tally tally;
+  t.check("a box read in its own frame by its own place", tally, {p, n});
+  Oracle o(*t.built, *t.e);
+  const std::vector<std::int64_t> bounds = boundaries(*t.built, *t.e);
+  const std::array<Interval, 2> origin = {Interval{-0.25, 0.25}, Interval{-0.25, 0.25}};
+  for (const auto& [t0, t1] : ranges_of(*t.built, *t.e, bounds)) {
+    ir::Diagnostics d;
+    const auto bx = t.r->box(n, t0, t1, d, &origin);
+    ASSERT_TRUE(bx) << "[" << t0 << ", " << t1 << ") " << messages(d);
+    for (const std::int64_t x : instants(*t.e, t0, t1, bounds)) {
+      const std::array<double, 6> want = o.box(o.at(x), n);
+      for (std::size_t k = 0; k < 6; ++k)
+        EXPECT_TRUE(bx->components[k].contains(want[k]))
+            << "at " << x << ": component " << k << " = " << want[k] << " outside " << show(bx->components[k]);
+    }
+  }
+}
+
+TEST(RangeEvaluator, AnAncestorPlacedByItsDescendantsBoxInItsFrameIsAnswered) {
+  // X's Translation reads its descendant N's PointsBox in X's frame; X sits under A, and a reader
+  // at the root takes N's PointsBox in A's frame. N's box in A's frame (and in the header's, asked
+  // of every node) runs through X's transform, which reads N's box in X's frame: another answer,
+  // no cycle. Answered asked cold, each way, and contained over the row.
+  Package s;
+  const auto iv = s.frames(8);
+  s.t().root = s.seq({iv, s.frames(4)});
+  const auto a = s.group();
+  s.base(a, P::Scale, constant({2, 2, 1}));
+  s.tween(a, P::Translation, iv, constant({0, 0, 0}), constant({-1, 0.5, 0}));
+  const auto x = s.group(a);
+  const auto n = s.path(x, unit_square());
+  s.tween(n, P::Translation, iv, constant({0.25, 0, 0}), constant({0.75, 0.5, 0}));
+  auto in = [&](std::uint32_t frame) {
+    const E leaf = read(s, n, C::PointsBox, 3);
+    s.pkg->composition->reads.back()->frame = frame;
+    return leaf;
+  };
+  s.base(x, P::Translation, expr({(-in(x)).id, s.b.constant(0).id, s.b.constant(0).id}));
+  const auto reader = s.path(0, unit_square());
+  s.base(reader, P::Translation, expr({in(a).id, s.b.constant(0).id, s.b.constant(0).id}));
+  Subject t(s);
+  ASSERT_TRUE(t.ok());
+  // Cold: no answer of X's transform held yet, as contain() would warm it asking node by node.
+  for (const bool through_box : {false, true}) {
+    auto cold = ranges(*t.built);
+    ASSERT_TRUE(cold);
+    ir::Diagnostics d;
+    const std::int64_t end = 12 * s.frame;
+    if (through_box)
+      EXPECT_TRUE(cold->box(n, 0, end, d)) << messages(d);
+    else
+      EXPECT_TRUE(cold->property(reader, P::Translation, 0, 0, end, d)) << messages(d);
+  }
+  Tally tally;
+  t.check("an ancestor placed by its descendant's box in its frame", tally, {a, x, n, reader});
+  EXPECT_GT(tally.checks, 0u);
+}
+
 TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheTrialsRefusal) {
   // p is tried at an origin; m, in p's subtree, captures its sibling k's World x in p's frame
   // when its clip starts. A framed read is enclosed now; a value a clip takes once that may read
