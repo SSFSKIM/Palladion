@@ -404,6 +404,9 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
           bool curve = false;
           for (std::uint32_t m : sub) {
             for (S::PropertyId p : kGeometryProps) of_property(m, p, t);
+            // A Glyph's outline is its chosen item's, in any frame (of_world takes its Choice
+            // only with its placement, which a read in its own frame leaves out).
+            if (is_glyph(*comp->nodes()->Get(m))) of_property(m, S::PropertyId::Choice, t);
             of_roots(roots.of_geometry(m), t);
             of_world(m, e.frame(), t);
             curve = curve || is_curve(*comp->nodes()->Get(m));

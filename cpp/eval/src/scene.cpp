@@ -1572,6 +1572,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
     if (!k) {
       n.geometry = {};
       n.bounds = Bounds{};
+      n.local_bounds = Bounds{};  // a shutter step's copy may hold an earlier step's item's
       return;
     }
     const NodePrep::GlyphItem& item = p.choice_items[*k];
