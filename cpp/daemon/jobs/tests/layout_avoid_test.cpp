@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -466,6 +467,102 @@ TEST(LayoutAvoid, TheClearanceIsKeptFromTheInflatedFootprint) {
     auto x = run(p, d);
     ASSERT_TRUE(x) << et::messages(d);
     expect_origins(*x, label, {{0, c.taken ? XY{c.x, 0} : XY{5, 5}}});
+  }
+}
+
+// The stroke is drawn at its width times the StrokeScale it inherits (scene.h stroke_width), and the
+// footprint reaches it so. An outline square of half-size 0.3 with a stroke 0.2 wide under a group
+// with StrokeScale 3: drawn 0.6 wide, so its right edge's stroke reaches x = 0.6. A label at (0.8, 0)
+// has its left edge at 0.6, inside the clearance (0.1) of the drawn stroke: rejected, and (5, 5)
+// taken. Read from the width alone (a reach of 0.1), the gap would be 0.2 and (0.8, 0) taken while the
+// stroke touches the label. Without the scale, (0.8, 0) is clear and taken.
+TEST(LayoutAvoid, AStrokeScaledByAnAncestorKeepsItsClearanceAsDrawn) {
+  for (const double k : {3.0, 1.0}) {
+    et::Package p;
+    const std::uint32_t g = p.group();
+    p.base(g, P::StrokeScale, et::constant({k}));
+    const std::uint32_t o = square(p, 0.3, {0, 0}, g);
+    p.base(o, P::StrokeWidth, et::constant({0.2}));
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {{0.8, 0}, {5, 5}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, k == 3 ? XY{5, 5} : XY{0.8, 0}}});
+    // The width the snapshot draws there, for the record: 0.6 under the scale.
+    Seen seen(*x);
+    ASSERT_TRUE(seen.e);
+    const ev::EvaluatedScene sc = seen.e->evaluate(0);
+    EXPECT_NEAR(ev::stroke_width(sc.nodes[o]), 0.2 * k, 1e-12);
+  }
+}
+
+// A stroke's scale is walked only where a stroke may draw on what the node itself holds. A filled
+// square of half-size 0.3 under a group whose StrokeScale follows a Spring (not baked before layout,
+// so the range evaluator refuses it): with StrokeOpacity 0, or with StrokeWidth 0, no stroke can draw,
+// its footprint is its fill's box, and the label takes (4, 4) past it. With a stroke that may draw,
+// its drawn width is not known before the bake: refused with the spring's chain.
+TEST(LayoutAvoid, AFillWhoseStrokeCannotDrawNeedsNoInheritedScale) {
+  enum Case { kNoOpacity, kNoWidth, kStroked };
+  for (const Case c : {kNoOpacity, kNoWidth, kStroked}) {
+    et::Package p;
+    const std::uint32_t g = p.group();
+    const std::uint32_t iv = p.frames(30);
+    p.t().root = p.seq({iv, p.frames(5)});
+    p.spring(g, P::StrokeScale, iv, et::constant({2}), 40, 6);
+    const std::uint32_t o = square(p, 0.3, {0, 0}, g);
+    filled(p, o);
+    if (c == kNoOpacity) p.base(o, P::StrokeOpacity, et::constant({0}));
+    if (c == kNoWidth) p.base(o, P::StrokeWidth, et::constant({0}));
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, {4, 4}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    if (c != kStroked) {
+      ASSERT_TRUE(x) << c << "\n" << et::messages(d);
+      expect_origins(*x, label, {{0, XY{4, 4}}});
+      continue;
+    }
+    EXPECT_FALSE(x);
+    const auto m = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+    ASSERT_FALSE(m.empty()) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "with Path (node 2") && has(m[0], "Spring")) << m[0];
+  }
+}
+
+// An obstacle that blocks every candidate, whose footprint is answered and whose points box is not:
+// a trim a slider sets (its footprint takes its untrimmed points; its points box, the trimmed ones,
+// has no slider's value at build) and a function curve (realized at a tolerance its transform sets).
+// The refusal's point check takes no motion from that box, so it witnesses nothing there and says it
+// could not separate them; the build refuses as AVOID_NO_CLEAR_CANDIDATE, never with the box's
+// refusal.
+TEST(LayoutAvoid, AnObstacleWithNoPointsBoxIsRefusedAsBlocked) {
+  for (const bool curve : {false, true}) {
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    std::uint32_t o = 0;
+    if (curve) {
+      const ev::E t = p.b.param(0);
+      o = p.curve(0, 2.0 * ev::cos(t), 2.0 * ev::sin(t), 0, 2 * std::numbers::pi);
+    } else {
+      const ev::E slider = p.slider("k");
+      o = square(p, 2);
+      p.base(o, P::TrimEnd, et::expr({slider.id}));
+    }
+    filled(p, o);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, kDR}, {o});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const std::string which = curve ? "curve" : "trim";
+    const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+    ASSERT_EQ(m.size(), 1u) << which << "\n" << et::messages(d);
+    print(d);
+    for (const ir::Diagnostic& x : d.items())
+      EXPECT_EQ(x.code->code, "AVOID_NO_CLEAR_CANDIDATE") << which << ": " << x.message;
+    EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): the build could not separate it from ")) << m[0];
+    EXPECT_TRUE(has(m[0], "candidate 1 (0.5, -0.5): the build could not separate it from ")) << m[0];
   }
 }
 
