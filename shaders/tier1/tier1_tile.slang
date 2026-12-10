@@ -79,7 +79,49 @@ T1_TILE_TRANSLUCENT(tileTranslucentL2, 2)
 
 // The depth of a card glyph's card at pixel p's centre and its slopes (tier1_card.slang's cardDepth):
 // (z, A, B), which tileSampleDepth takes to the fragment's sample.
-float3 tileCardDepth(uint gi, int2 p) { return cardDepth(gCard.glyphs[gi].meta.x, p); }
+// The tile variant's card vertex: vsCard's outputs and the card's depth plane, read here once a vertex
+// from the record vsCard's card names (tier1_card.slang's cardDepth reads the same record per
+// fragment, which the list variant keeps) and passed flat, so that a tile card fragment reads no record
+// for its depth: A1..A4, B1..B4, (hi, lo, the sample slopes), the anchor's bits (internal.h's
+// card_depth_plane). The same bits as cardDepth's: cardPlaneDepth of the same record's floats.
+struct TileCardVSOut {
+    float4 pos : SV_Position;
+    float3 world : WORLDPOS;
+    float2 local : PATHPOS;
+    nointerpolation uint glyph : GLYPHIDX;
+    nointerpolation float4 planeA : PLANEA;
+    nointerpolation float4 planeB : PLANEB;
+    nointerpolation float4 planeC : PLANEC;
+    nointerpolation uint anchor : PLANEXY;
+};
+
+[shader("vertex")]
+TileCardVSOut vsTileCard(uint vid : SV_VulkanVertexID) {  // vsCard's body (tier1_card.slang), then the plane
+    uint gi = vid / 6u;
+    uint k = vid % 6u;
+    CardGlyph g = gCard.glyphs[gi];
+    uint corner = (k == 0u || k == 3u) ? 0u : k == 1u ? 1u : (k == 2u || k == 4u) ? 2u : 3u;
+    float2 l = float2(corner == 0u || corner == 3u ? g.box.x : g.box.z, corner < 2u ? g.box.y : g.box.w);
+    float3 q = float3(g.xf.x * l.x + g.xf.z * l.y + g.xfe.x, g.xf.y * l.x + g.xf.w * l.y + g.xfe.y, 0.0);
+    DrawRec d = gScene.draws[g.meta.x];
+    TileCardVSOut o;
+    o.pos = mulCols(d.mvp, q, 1.0);
+    o.world = mulCols(d.model, q, 1.0).xyz;
+    o.local = l;
+    o.glyph = gi;
+    DrawRec pl = gScene.draws[d.meta.w];
+    o.planeA = pl.mvp[0];
+    o.planeB = pl.mvp[1];
+    o.planeC = float4(pl.mvp[2].x, pl.mvp[2].y, pl.mvp[3].x, pl.mvp[3].y);
+    o.anchor = asuint(pl.mvp[2].z);
+    return o;
+}
+
+// The depth of a card glyph's card at pixel p's centre and its slopes (z, A, B), from the plane
+// vsTileCard passes, which tileSampleDepth takes to the fragment's sample.
+float3 tileCardDepth(float4 a, float4 b, float4 c, uint anchor, int2 p) {
+    return cardPlaneDepth(a, b, float4(c.x, c.y, asfloat(anchor), 0.0), float4(c.z, c.w, 0.0, 0.0), p);
+}
 
 // A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
 // (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
@@ -165,6 +207,6 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     uint differ;
     float4 r = tileCombine(w, w, w, w, sm, differ);
     uint4 cd = tileCard(i.draw, i.world.xy, float4(i.nrm.xy, i.nrm.xy), i.world, front);
-    float3 cz = tileCardDepth(i.draw, int2(i.pos.xy));
+    float3 cz = tileCardDepth(i.world.xyzz, i.world.xyzz, i.world.xyzz, i.draw, int2(i.pos.xy));
     return r + float4(sm, z + cz.x + cz.y + cz.z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
 }
