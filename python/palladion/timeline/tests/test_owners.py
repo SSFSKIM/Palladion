@@ -840,6 +840,22 @@ def test_an_animation_groups_arguments_name_no_handle():
     assert O._Names(Compiler(s)).texts.get(id(x)) in (None, "x")
 
 
+def test_events_not_proven_after_a_raise_are_judged():
+    """Manim raises at the replacement of `p` by the group that holds it in every order;
+    the shared pair in the other branch is not proven after it, so it is judged as if no
+    raise had happened, and refused (Manim's two orders differ: `shared`)."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    p, s_, b, c, t = Square(), Square(), Circle(), Dot(), Triangle()
+    g, E, m = VGroup(p), VGroup(s_, b), VGroup(b, c)
+    s = scene(g, m, E, timeline=Parallel(
+        Sequential(Hold(), ReplacementTransform(p, g)),
+        Sequential(Parallel(Sequential(Hold(), FadeOut(c)), Sequential(Hold(), FadeIn(m))),
+                   ReplacementTransform(s_, t))))
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
 def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
     """`g.add(q)` after `s.replace(p, t)`: Manim's `g` is `[t, r, q]`, and the replacement
     of `q` writes `u` into it, so the fade of `g` is refused with Manim's members."""
