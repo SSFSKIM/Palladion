@@ -21,8 +21,10 @@ identical passes every profile, so it is recorded as identical without running p
 Both sides render one package because the package is what crosses hosts (root I3): a package
 built on each host would compare the builders' maths libraries as well as the backends.
 
-The report, --out/examples-xbackend.json, has one row per frame (or one per scene that failed
-before its frames could be compared) with pld-compare's three figures: the fraction of pixels
+The report, --out/examples-xbackend.json, has per scene the bytes the mini carried and its counts
+("scenes"), and one row per frame (or one per scene that failed before its frames could be
+compared: a carrier that is missing or does not tile its frames.bin is one) ("rows"), each with
+pld-compare's three figures: the fraction of pixels
 beyond one code, the largest code difference, and the fraction of entity ids differing. Printed:
 a line per scene, then a table of every failing frame; each failing frame's pld-compare report is
 kept beside the JSON.
@@ -61,7 +63,7 @@ def frame_count(mac_scene: Path) -> int:
     return len(json.loads((mac_scene / "run" / "frames.json").read_text())["frames"])
 
 
-def manifest_problems(m: dict, count: int) -> list[str]:
+def manifest_problems(m: dict, count: int, carried: int) -> list[str]:
     """What is wrong with the mini's every-frame manifest for a scene of `count` frames: its format, codec, device,
     size, and frames (exactly 0..count-1 in order, each with a boolean class, a colour payload, and an entity payload
     exactly when it has Tier-1 content)."""
@@ -93,6 +95,15 @@ def manifest_problems(m: dict, count: int) -> list[str]:
             out.append(f"frame {n}'s payloads do not match its class")
         if len(out) > 5:
             break
+    if not out:  # the payloads tile frames.bin (`carried` bytes) exactly: a carrier cut short is incomplete
+        spans = sorted(tuple(f[k][:2]) for f in frames for k in ("rgba", "entity") if k in f)
+        at = 0
+        for start, length in spans:
+            if start != at:
+                break
+            at += length
+        if at != carried:
+            out.append(f"its payloads do not tile frames.bin ({carried} bytes): the carrier is incomplete")
     return out
 
 
@@ -146,16 +157,24 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
             "why": "; ".join(f"{c.get('name')}: {c.get('value')}" for c in failed) or f"pld-compare exited {p.returncode}"}
 
 
+def carried_bytes(mac_scene: Path) -> int | None:
+    """The bytes the mini carried for a scene (its every-frame set), or None where it carried none."""
+    files = [mac_scene / "xbackend" / n for n in ("frames.json", "frames.bin")]
+    return sum(f.stat().st_size for f in files if f.is_file()) if any(f.is_file() for f in files) else None
+
+
 def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path, workers: int) -> list[dict]:
-    """The rows of one supported scene: one failing row when an artifact or a manifest is wrong, else one row per
-    frame (and a failing row where a payload stops decoding, after which nothing more of the scene is compared)."""
+    """The rows of one supported scene: one failing row when an artifact or a manifest is wrong (a carrier that is
+    missing or incomplete included: nothing of the scene is compared), else one row per frame (and a failing row
+    where a payload stops decoding, after which nothing more of the scene is compared)."""
     fail = lambda why: [{"scene": scene, "pass": False, "why": why}]  # noqa: E731
     ms = mac / scene
     try:
         count = frame_count(ms)
         reference = json.loads((ms / "xbackend" / "frames.json").read_text())
         sized = sized_of(ms)
-        problems = manifest_problems(reference, count)
+        carried = (ms / "xbackend" / "frames.bin").stat().st_size
+        problems = manifest_problems(reference, count, carried)
     except (OSError, KeyError, ValueError, TypeError, AttributeError) as e:
         return fail(f"the mini's artifacts for this supported scene: {type(e).__name__}: {e}")
     if problems:
@@ -224,12 +243,18 @@ def main() -> int:
         finally:
             replay_check.daemon(env, "stop")
     ok = bool(scenes) and all(r["pass"] for r in results)
-    (out / "examples-xbackend.json").write_text(json.dumps(results, indent=1) + "\n")
+    summary = []
     for scene in scenes:
         rows = [r for r in results if r["scene"] == scene]
         framed = [r for r in rows if "frame" in r]
-        print(f"examples-xbackend: {scene}: {len(framed)} frames compared, {sum(r['pass'] for r in framed)} pass "
-              f"({sum(bool(r.get('identical')) for r in framed)} identical), {sum(not r['pass'] for r in rows)} fail")
+        summary.append({"scene": scene, "carried_bytes": carried_bytes(mac / scene), "frames": len(framed),
+                        "pass": sum(r["pass"] for r in framed), "identical": sum(bool(r.get("identical")) for r in framed),
+                        "fail": sum(not r["pass"] for r in rows)})
+    (out / "examples-xbackend.json").write_text(json.dumps({"scenes": summary, "rows": results}, indent=1) + "\n")
+    for s in summary:
+        print(f"examples-xbackend: {s['scene']}: {s['frames']} frames compared, {s['pass']} pass ({s['identical']} "
+              f"identical), {s['fail']} fail; carried {s['carried_bytes'] if s['carried_bytes'] is not None else 'nothing'}"
+              f"{' bytes' if s['carried_bytes'] is not None else ''}")
     failing = [r for r in results if not r["pass"]]
     if failing:
         print(f"examples-xbackend: FAIL: {len(failing)} rows")

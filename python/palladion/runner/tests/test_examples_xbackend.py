@@ -111,6 +111,41 @@ def test_a_render_of_other_frames_is_refused(monkeypatch, tmp_path):
     assert result["failures"] and not (tmp_path / "x" / "frames.json").exists()
 
 
+def test_the_carrier_runs_on_the_gates_mac_host_and_only_from_a_metal_render(monkeypatch, tmp_path):
+    monkeypatch.setenv("PALLADION_GATE_HOST", "mac")
+    assert RC.carries("vulkan NVIDIA L4")  # the host decides; carry() then refuses the device
+    monkeypatch.setenv("PALLADION_GATE_HOST", "l4")
+    assert not RC.carries("metal Apple M2 Pro")
+    monkeypatch.delenv("PALLADION_GATE_HOST")
+    assert RC.carries("metal Apple M2 Pro") and not RC.carries("vulkan NVIDIA L4")
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "frames.json").write_text(json.dumps({"device": "vulkan NVIDIA L4", "frames": [{"frame": 0}]}))
+    (run / "report.json").write_text(json.dumps({"preset": "preview", "size": [W, H]}))
+    renders: list = []
+    _fake_engine(monkeypatch, RC, "metal Apple M2 Pro", renders=renders)
+    result: dict = {"failures": []}
+    RC.carry(run, tmp_path / "x", {}, tmp_path / "s", result)
+    assert result["failures"] and "Metal" in result["failures"][0] and renders == []
+
+
+def test_the_carrier_alone_over_a_replays_run_directories(monkeypatch, tmp_path, capsys):
+    replay = tmp_path / "replay"
+    run = replay / "s" / "run"
+    run.mkdir(parents=True)
+    (run / "frames.json").write_text(json.dumps({"device": "metal Apple M2 Pro",
+                                                 "frames": [{"frame": i} for i in range(COUNT)]}))
+    (run / "report.json").write_text(json.dumps({"preset": "preview", "size": [W, H]}))
+    _fake_engine(monkeypatch, RC, "metal Apple M2 Pro")
+    monkeypatch.setattr(RC, "daemon", lambda env, *a: None)
+    monkeypatch.setattr(RC, "scene_name", lambda s: s)
+    monkeypatch.setattr(sys, "argv", ["x", "--out", str(tmp_path / "out"), "--xbackend-only", str(replay), "s"])
+    assert RC.main() == 0
+    m = json.loads((tmp_path / "out" / "s" / "xbackend" / "frames.json").read_text())
+    assert m["count"] == COUNT
+    assert "bytes" in capsys.readouterr().out
+
+
 def test_a_failing_render_is_a_failure_not_a_manifest(monkeypatch, tmp_path):
     monkeypatch.setattr(RC.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom"))
     result: dict = {"failures": []}
@@ -147,7 +182,7 @@ def _cross(monkeypatch, tmp_path, mac: Path, scenes, device="vulkan NVIDIA L4", 
     monkeypatch.setattr(xb.replay_check, "scene_name", lambda s: s)
     monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out"), "--workers", "3"])
     status = xb.main()
-    return status, compares, json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())
+    return status, compares, json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())["rows"]
 
 
 def test_every_frame_is_compared_by_id_under_its_profile(monkeypatch, tmp_path):
@@ -218,6 +253,25 @@ def test_a_malformed_scene_fails_and_the_next_is_still_compared(monkeypatch, tmp
     assert status == 1 and len(compares) == COUNT
     assert [r["pass"] for r in results if r["scene"] == "a"] == [False]
     assert all(r["pass"] for r in results if r["scene"] == "b")
+
+
+def test_a_carrier_cut_short_fails_uncompared(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    b = mac / "s" / "xbackend" / "frames.bin"
+    b.write_bytes(b.read_bytes()[:-1])
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"])
+    assert status == 1 and compares == [] and "incomplete" in results[0]["why"]
+
+
+def test_each_scene_reports_the_bytes_carried(monkeypatch, tmp_path, capsys):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    _cross(monkeypatch, tmp_path, mac, ["s", "missing"])
+    summary = {s["scene"]: s for s in json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())["scenes"]}
+    carried = sum((mac / "s" / "xbackend" / n).stat().st_size for n in ("frames.json", "frames.bin"))
+    assert summary["s"]["carried_bytes"] == carried and summary["s"]["frames"] == COUNT
+    assert summary["missing"]["carried_bytes"] is None and summary["missing"]["fail"] == 1
+    out = capsys.readouterr().out
+    assert f"carried {carried} bytes" in out and "missing: 0 frames compared" in out
 
 
 def test_a_supported_scene_without_artifacts_fails(monkeypatch, tmp_path):

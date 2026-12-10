@@ -30,6 +30,7 @@ environment with no Python on the path and no Python variables; and require
   it lists null (`picks.py`).
 
     python3 examples/tools/replay_check.py --out DIR [SCENE ...]   # default: examples/SUPPORTED
+    python3 examples/tools/replay_check.py --out DIR --xbackend-only REPLAY_DIR [SCENE ...]   # the carrier alone
 
 A SCENE is a directory of `examples/` holding a scene.py, given by its name or by a relative
 path; its artifacts go to DIR/<name>. With no SCENE, every scene examples/SUPPORTED lists, each
@@ -135,6 +136,14 @@ XB_FORMAT = "palladion.xbackend-frames/2"
 # Tier-1 frame's entity ids against the previous Tier-1 frame's; the first of each kind as it is), then zlib level 6.
 XB_CODEC = "delta-zlib6"
 XB_REFERENCE = "metal "  # the device the reference is rendered on (FD15: Metal against Vulkan)
+XB_HOST = "mac"  # the gate host whose replay examples-xbackend consumes (ci/jobs.d/k9.toml)
+
+
+def carries(device: str) -> bool:
+    """Whether this run carries the every-frame set: on the gate's `mac` host (the gate exports PALLADION_GATE_HOST
+    to each job); outside the gate, where the kept render ran on Metal. carry() checks the device either way."""
+    host = os.environ.get("PALLADION_GATE_HOST")
+    return host == XB_HOST if host else device.startswith(XB_REFERENCE)
 
 
 def render_every(package: Path, count: int, sized: list[str], env: dict[str, str], out: Path) -> dict:
@@ -272,6 +281,27 @@ def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, 
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def carry(run: Path, dest: Path, env: dict[str, str], scratch: Path, result: dict) -> None:
+    """The carrier, self-contained: from a scene's kept run directory as replay keeps it (DIR/<name>/run/:
+    scene.pldn, frames.json, report.json), every frame of its package rendered on this host and packed into `dest`
+    (xbackend_frames), its bytes in result["xbackend"]. The reference must be Metal, so a kept render from another
+    device is a failure and nothing is carried. replay calls it per scene; `--xbackend-only` runs it alone over a
+    replay's artifacts, which is how a job of its own would carry a scene set beyond one node's artifact cap."""
+    try:
+        kept = json.loads((run / "frames.json").read_text())
+        report = json.loads((run / "report.json").read_text())
+    except (OSError, ValueError) as e:
+        result["failures"].append(f"xbackend frames: the kept render: {e}")
+        return
+    if not str(kept.get("device", "")).startswith(XB_REFERENCE):
+        result["failures"].append(f"xbackend frames: the kept render ran on {kept.get('device')!r}; the reference is "
+                                  "Metal's")
+        return
+    size = report.get("size") or [0, 0]
+    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+    xbackend_frames(run / "scene.pldn", len(kept.get("frames", [])), sized, env, scratch, dest, result)
+
+
 def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python: Path, result: dict,
           dest: Path) -> None:
     """Runs and replays `scene` with both passes' outputs in `scratch` (run/, replay/, warm/),
@@ -394,8 +424,8 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
             result["first_differing_cached"] = f["frame"]
             break
     # The reference side of examples-xbackend is Metal (the mini's): elsewhere nothing consumes it.
-    if str(a.get("device", "")).startswith(XB_REFERENCE):
-        xbackend_frames(first / "scene.pldn", count, sized, bare, scratch / "xbackend", dest / "xbackend", result)
+    if carries(str(a.get("device", ""))):
+        carry(first, dest / "xbackend", bare, scratch / "xbackend", result)
     picks = ROOT / "examples" / scene / "picks.json"
     if picks.exists():
         preset = json.loads((first / "report.json").read_text())["preset"]
@@ -436,9 +466,40 @@ def artifact_bytes(out: Path) -> int:
     return sum(f.stat().st_size for f in out.rglob("*") if f.is_file() and not f.is_symlink())
 
 
+def xbackend_only(replay_dir: Path, out: Path, scenes: list[str]) -> int:
+    """`--xbackend-only REPLAY_DIR`: the carrier alone, for each scene over the run directory a replay kept
+    (REPLAY_DIR/<name>/run/), into OUT/<name>/xbackend/, under the backend's validation and the artifact cap."""
+    results = []
+    with tempfile.TemporaryDirectory(prefix="pldxo-", dir="/tmp") as rt:
+        runtime = Path(rt) / "rt"
+        runtime.mkdir(mode=0o700)
+        env = validation_env()
+        env.update(PALLADION_RUNTIME_DIR=str(runtime), PALLADION_CACHE_DIR=str(Path(rt) / "cache"))
+        try:
+            for scene in scenes:
+                r: dict = {"scene": scene, "failures": []}
+                results.append(r)
+                carry(replay_dir / scene / "run", out / scene / "xbackend", env, Path(rt) / scene, r)
+        finally:
+            daemon(env, "stop")
+    (out / "xbackend.json").write_text(json.dumps(results, indent=2) + "\n")
+    size = artifact_bytes(out)
+    ok = all(not r["failures"] for r in results) and size <= ARTIFACT_CAP
+    for r in results:
+        print(f"replay: {r['scene']}: {'carried' if not r['failures'] else 'FAIL'} "
+              f"{r.get('xbackend', {}).get('bytes', 0)} bytes")
+        for f in r["failures"]:
+            print(f"replay:   {f}")
+    print(f"replay: {size / 2**20:.1f} MiB of artifacts in {out} (cap {ARTIFACT_CAP // 2**20} MiB)"
+          + ("" if size <= ARTIFACT_CAP else ": FAIL, over the cap"))
+    return 0 if ok else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
+    ap.add_argument("--xbackend-only", metavar="REPLAY_DIR",
+                    help="only carry every frame of each scene, from the run directories a replay kept there")
     ap.add_argument("scenes", nargs="*")
     args = ap.parse_args()
     try:
@@ -457,6 +518,8 @@ def main() -> int:
             claim(out / scene)
     except ValueError as e:
         ap.error(str(e))
+    if args.xbackend_only:
+        return xbackend_only(Path(args.xbackend_only).resolve(), out, scenes)
     results = []
     scratches: list[tuple[dict, Path]] = []
     artifacts = [out] + ([Path(os.environ["PALLADION_ARTIFACTS"]).resolve()]
@@ -492,7 +555,9 @@ def main() -> int:
     size = artifact_bytes(out)
     print(f"replay: {size / 2**20:.1f} MiB of artifacts in {out} (cap {ARTIFACT_CAP // 2**20} MiB)")
     if size > ARTIFACT_CAP:
-        print("replay: FAIL: the artifacts exceed the cap; raw frames belong in the scratch directory")
+        carried = ", ".join(f"{r['scene']} {r['xbackend']['bytes'] / 2**20:.1f} MiB" for r in results if "xbackend" in r)
+        print("replay: FAIL: the artifacts exceed the cap; raw frames belong in the scratch directory"
+              + (f"; the every-frame sets carried: {carried}" if carried else ""))
         ok = False
     for r, scratch in scratches:  # removed only once the run as a whole, cap included, passed
         if ok:
@@ -502,7 +567,9 @@ def main() -> int:
     for r in results:
         print(f"replay: {r['scene']}: {'pass' if not r['failures'] else 'FAIL'} "
               f"({r.get('frames', 0)} frames, {r.get('rendered_first', 0)} rendered then "
-              f"{r.get('rendered_replay', 0)} on replay, {r.get('device', '?')})")
+              f"{r.get('rendered_replay', 0)} on replay, {r.get('device', '?')}"
+              + (f"; every frame carried for examples-xbackend, {r['xbackend']['bytes']} bytes" if "xbackend" in r else "")
+              + ")")
         for f in r["failures"]:
             print(f"replay:   {f}")
     return 0 if ok else 1
