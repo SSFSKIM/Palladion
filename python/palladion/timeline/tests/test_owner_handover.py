@@ -183,36 +183,38 @@ def test_a_sibling_is_handed_over_where_the_compile_emits_it() -> None:
             s.to_wire()
 
 
-def test_an_owner_above_a_handle_only_read_is_handed_over_without_its_other_members(monkeypatch) -> None:
+@pytest.mark.parametrize("sibling", ["builds", "refuses"])
+def test_an_owner_above_a_handle_only_read_is_handed_over_whole(monkeypatch, sibling) -> None:
     """A path a move only reads attaches nothing: its card, never added, emits no node.
-    The card is handed over itself (a read sees its owner settled), and its other
-    members are not, so a sibling's guard does not refuse a scene that does not hold it."""
+    The card is still handed over with everything it reaches (the rule does not copy what
+    the compile emits), so a sibling that could not itself be added refuses the build
+    with its own message; with none, the scene builds and its package holds only the
+    root and the dot."""
     from palladion.animation import MoveAlongPath
     from palladion.core import scene as core_scene
     from palladion.geometry import Circle, Dot, Rectangle
     from palladion.layout import Flex
     from palladion.text.tests.test_wrapped import Laid
 
-    counts, handed = [], []
+    counts = []
     emit = core_scene._Emitter.emit
     monkeypatch.setattr(core_scene._Emitter, "emit", lambda self: (out := emit(self), counts.append(len(self.node_index)))[0])
     with using_measure_provider(Laid()):
         t = Text("hello world", key="t")
-        t[0].get_center()
-        panel = Flex(t, Rectangle(), width=3.0, key="panel")
+        if sibling == "refuses":
+            t[0].get_center()
         path = Circle(key="path")
-        card = InWorld(path, panel)
-        for cls in {type(card), type(panel), type(t)}:
-            real = cls._hand_over
-            monkeypatch.setattr(cls, "_hand_over", lambda self, real=real: (handed.append(self), real(self))[1])
+        InWorld(path, Flex(t, Rectangle(), width=3.0, key="panel"))
         dot = Dot()
         s = TL.Scene(fps=30)
         s.add(dot)
         s.timeline = TL.Sequential(MoveAlongPath(dot, path))
-        s.to_wire()
-    assert counts == [2]  # the root and the dot
-    assert any(h is card for h in handed)
-    assert not any(h is panel or h is t for h in handed)
+        if sibling == "refuses":
+            with pytest.raises(ValueError, match=r"Text 'hello world': a letter of it was read at .*by the hand-over"):
+                s.to_wire()
+        else:
+            s.to_wire()
+            assert counts == [2]  # the root and the dot
 
 
 def test_an_animated_tracker_hands_its_owners_other_members_over() -> None:
