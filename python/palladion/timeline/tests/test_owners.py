@@ -1616,7 +1616,10 @@ def test_the_model_plays_the_owner_cases_as_in_manim():
 
 # A remedied generated scene that a named limit of the SDK elsewhere refuses, with that
 # refusal's words: every other remedy builds as worded.
-BLOCKED: dict[str, str] = {}  # own0081's V5 limit is no longer met: its order remedy now comes first
+BLOCKED: dict[str, str] = {
+    # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
+    "own0081": "whose node opacities differ when it starts, or are not proved equal",
+}
 
 
 def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
