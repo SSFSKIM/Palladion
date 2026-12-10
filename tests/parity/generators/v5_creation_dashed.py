@@ -25,6 +25,13 @@ def dashed(source: list, **kw) -> list:
 CIRCLE = [["new", "s", "Circle", {"radius": 1.2}], ["do", "s", "shift", [[0.5, -0.25, 0.0]]]]
 ARC = [["new", "s", "Arc", {"radius": 1.5, "start_angle": 0.3, "angle": 2.5}]]
 CURVE = [["new", "s", "CubicBezier", [-2.0, -1.0, 0.0], [-1.0, 1.5, 0.0], [1.0, -1.5, 0.0], [2.0, 1.0, 0.0]]]
+RECTANGLE = [["new", "s", "Rectangle"]]
+# Edits after dashing: Manim moves the dashes it cut (a shift can round a dash end that
+# meets a joint to the other side of it, which its pieces never see). About the origin,
+# where a dashed shape's centre (its dashes' box here, the path's in Palladion) is not.
+ORIGIN = {"about_point": [0.0, 0.0, 0.0]}
+EDITS = [["do", "d", "shift", [[2.0, 1.0, 0.0]]], ["do", "d", "rotate", [0.7], ORIGIN],
+         ["do", "d", "scale", [1.3], ORIGIN]]
 SQUARE = [["new", "sq", "Square", {"side_length": 1.0}], ["do", "sq", "shift", [[-3.0, 0.0, 0.0]]]]
 LIN = [["new", "lin", "rate_linear"]]
 
@@ -47,6 +54,16 @@ CASES = [
     # Uncreate undraws each dash to its own start, the first first: one dash is one range.
     case("Uncreate a shape of one dash", 30, dashed(ARC, num_dashes=1, dashed_ratio=0.6, equal_lengths=False),
          "Uncreate", add=("d",)),
+    # Moved after dashing: at construction here; the test also plays them as an animation
+    # before the Create, whose end state Manim's steps make.
+    case("Create a dashed Rectangle shifted after dashing", 30,
+         dashed(RECTANGLE, num_dashes=3) + [["do", "d", "shift", [[2.0, 1.0, 0.0]]]], "Create"),
+    case("Create a dashed Rectangle moved, turned and scaled after dashing", 30,
+         dashed(RECTANGLE, num_dashes=3) + EDITS, "Create"),
+    case("Create a dashed circle of equal length dashes moved, turned and scaled after dashing", 30,
+         dashed(CIRCLE, num_dashes=8) + EDITS, "Create"),
+    case("Create a dashed open curve of equal length dashes moved, turned and scaled after dashing", 30,
+         dashed(CURVE, num_dashes=7) + EDITS, "Create"),
     # A lag of 2 over a square and five dashes: each member drawn alone, a pause between.
     case("Create a square and a DashedLine with a lag of 2, linear", 45,
          SQUARE + DASHED_LINE + LIN + [["new", "g", "VGroup", "$sq", "$d"]], "Create", subject="$g",

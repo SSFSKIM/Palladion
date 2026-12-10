@@ -170,40 +170,69 @@ def _check_whole(anim, compiler) -> None:
 
 
 def _check_dashes(anim, compiler) -> None:
-    """Refuses a dashed path drawn dash after dash whose dashes may not be where the
-    hand-over placed them when the reveal plays: another animation beside it, or before it
-    to a value other than the one placed by, changes its dash offset; or one changes its
-    points (a warp) where its dashes are laid by equal lengths, which a change of shape
-    moves. The engine lays the dashes at each instant; the reveal is laid on Manim's, which
-    Manim placed when the shape was made."""
+    """Refuses a dashed path drawn dash after dash whose dashes may not be where Manim's
+    are when the reveal plays. Manim cuts its dashes when the shape is made, and every
+    later edit moves the pieces it cut; the engine lays them again at each instant, on the
+    path as it then is. So refused: a dash offset changed beside the reveal, or before it to
+    another value; and a change of the path's points (a warp) beside it, or before it
+    unless it is a map that cutting commutes with (`_keeps_cut`). A node's own transform
+    (a shift, turn or scale, `.animate` or `Rotate`) is applied after the dashes are laid,
+    as Manim applies it to its pieces, and is never refused."""
     what = type(anim).__name__
     for f, _ in anim._ready():
         if not isinstance(f, dashed_reveal._ByDash):
             continue
         node, why = f.node, None
-        for prop in ("dash_offset", "geometry"):
-            if prop == "geometry" and not f.equal_lengths:
-                continue  # dashes by proportion of curves stay where they are on any shape
-            for w in compiler.writers(node, prop):
-                if w is anim:
-                    continue
-                if not compiler.before(w, anim) and not compiler.before(anim, w):
-                    why = f"{type(w).__name__} changes its {prop} beside it"
-                elif compiler.before(w, anim):
-                    held = compiler.held(node, prop, at=anim) if prop == "dash_offset" else None
-                    if held is not None and held[0] == f.offset:
-                        continue
-                    why = f"{type(w).__name__} changes its {prop} before it"
-                if why:
-                    break
+        for w in compiler.writers(node, "dash_offset"):
+            if w is anim or compiler.before(anim, w):
+                continue
+            if not compiler.before(w, anim):
+                why = f"{type(w).__name__} changes its dash offset beside it"
+            else:
+                held = compiler.held(node, "dash_offset", at=anim)
+                if held is None or held[0] != f.offset:
+                    why = f"{type(w).__name__} changes its dash offset before it"
+            if why:
+                break
+        for w in [] if why else compiler.writers(node, "geometry"):
+            if w is anim or compiler.before(anim, w):
+                continue
+            if not compiler.before(w, anim):
+                why = f"{type(w).__name__} changes its points beside it"
+            else:
+                why = _keeps_cut(w, f.equal_lengths)
             if why:
                 break
         if why:
             raise NotImplementedError(
                 f"{what} at {anim.site[0]}:{anim.site[1]} draws {node.type_name} {node.key or ''}".rstrip()
-                + f" dash after dash, and {why}: the reveal is laid on the dashes where they are when the scene is "
-                "written, and Manim's stay where they were made. Change the dash offset or the shape after the "
-                "Create, or Create a shape made as it will be drawn")
+                + f" dash after dash, and {why}: Manim cuts the dashes when the shape is made and moves the "
+                "pieces it cut, where the engine lays them on the path as it is. Change the dash offset or the "
+                "points after the Create, move the shape by its own transform (shift, rotate, scale), or Create "
+                "a shape made as it will be drawn")
+
+
+def _keeps_cut(w, equal_lengths: bool) -> str | None:
+    """Why a warp `w` before the reveal moves Manim's dashes off the engine's, None where it
+    does not. An affine map takes the subcurve of an image to the image of the subcurve,
+    so dashes placed by proportion of curves stay Manim's under any; dashes placed by
+    equal lengths stay Manim's only under a similarity, which scales every length alike.
+    The affine maps the compile can prove are `ApplyMatrix`'s whose matrix is numbers."""
+    from .pointwise import ApplyMatrix
+
+    name = type(w).__name__
+    m = getattr(w, "matrix", None)
+    if not isinstance(w, ApplyMatrix) or m is None or m.dtype == object:
+        return (f"{name} changes its points before it by a map not proven affine (Manim maps each cut dash's "
+                "anchors and handles)")
+    if equal_lengths:
+        a = np.asarray(m, dtype=float)[:2, :2]
+        g = a.T @ a
+        k = max(abs(g[0, 0]), abs(g[1, 1]), 1e-300)
+        if abs(g[0, 0] - g[1, 1]) > 1e-12 * k or abs(g[0, 1]) > 1e-12 * k:
+            return (f"{name} changes its points before it by a map that is not a similarity, and its dashes are "
+                    "laid by equal lengths, which such a map makes unequal")
+    return None
 
 
 class Create(ShowPartial):
