@@ -92,7 +92,7 @@ def test_a_point_on_a_graph_follows_a_tracker() -> None:
     g = ax.plot(lambda x: x * x / 4)
     value = Tracker().read("value")
     p = ax.i2gp(value, g)
-    assert isinstance(p, Vector) and value in X.leaves(p[1])
+    assert isinstance(p, Vector) and any(leaf is value for leaf in X.leaves(p[1]))
     for v in (0.5, 2.0):
         np.testing.assert_allclose(at(p, v), ax.i2gp(v, g), atol=1e-12)
 
@@ -101,7 +101,7 @@ def test_a_graph_of_a_tracker_is_traced_and_its_points_are_not_numbers() -> None
     ax = Axes()
     k = Tracker().read("value")
     g = ax.plot(lambda x: k * np.sin(x))
-    assert isinstance(g.node, CoreCurve) and any(k in X.leaves(c) for c in g.node.components)
+    assert isinstance(g.node, CoreCurve) and any(leaf is k for c in g.node.components for leaf in X.leaves(c))
     with pytest.raises(TypeError, match=r"axes\.i2gp\(x, graph\)"):
         g.get_center()
     for v in (0.5, 2.0):
