@@ -12,6 +12,7 @@ from palladion.morph.fade import _draws, _family
 from palladion.tex.matching import _distribute
 
 from . import golden, morph_golden
+from .test_transform_refusals import MOVED_FIRST
 
 CASES = golden.load("v5_transform_fade")
 
@@ -143,7 +144,7 @@ def test_a_target_moved_before_the_fade_is_refused_and_one_moved_back_builds(pld
     scene = Scene(fps=30)
     scene.add(a, b)
     scene.timeline = Sequential(b.animate.shift(RIGHT), FadeTransform(a, b))
-    with pytest.raises(NotImplementedError, match="changes translation of the target before it"):
+    with pytest.raises(NotImplementedError, match=MOVED_FIRST):
         scene.to_wire()
     a, b = Square(), Circle()
     scene = Scene(fps=30)
@@ -173,8 +174,7 @@ def _owned_target(back: bool):
 def test_an_owner_of_the_target_moved_before_the_fade_is_refused_and_one_moved_back_builds(pld_ir, tmp_path) -> None:
     """The owner's transform places the target too: a copy made as authored would stand
     where the owner was. Moved back (proved by `held`), the copy is where Manim's is."""
-    with pytest.raises(NotImplementedError, match="changes translation of an owner the target is drawn inside before "
-                                                  "it"):
+    with pytest.raises(NotImplementedError, match=MOVED_FIRST):
         _owned_target(back=False).to_wire()
     assert golden.Evaluated(pld_ir, _owned_target(back=True), tmp_path).visible("f.target.0", 10)
 

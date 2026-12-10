@@ -134,23 +134,34 @@ NO_KEY = (r"TransformMatchingShapes: <TexGlyph 0 'x' of MathTex> has no shape ke
           r"ReplacementTransform$")
 
 
-def test_a_glyph_with_no_signature_is_refused_and_replacement_transform_builds() -> None:
-    """A provider that reports no signature (here the tests' stand-in, a recorded structure
-    whose items carry no shape) leaves the glyphs with no key: refused, naming the cause.
-    The one remedy, `ReplacementTransform`, applied as worded to the very objects refused
-    (declared without signatures), builds."""
+def _unsigned():
+    """The daemon's recorded structures (`signed.signed()`) with every signature removed:
+    a provider set by hand that reports none."""
+    from dataclasses import replace
+
+    from palladion.tex.structure import RecordedStructure
+
+    return RecordedStructure({k: replace(st, items=tuple(replace(it, shape=None) for it in st.items))
+                              for k, st in signed.signed().structures.items()})
+
+
+def test_a_glyph_with_no_signature_is_refused_and_replacement_transform_builds(daemon, tmp_path) -> None:
+    """A provider that reports no signature (the daemon's recorded structures, their
+    signatures removed) leaves the glyphs with no key: refused, naming the cause. The one
+    remedy, `ReplacementTransform`, applied as worded to the very objects refused, builds
+    through the daemon's run: each glyph of the larger side morphs glyph into glyph."""
     from palladion import ReplacementTransform
-    from palladion.tex.tests.conftest import FakeStructures
 
     case = CASES[0]
-    with using_measure_provider(FakeStructures()):
+    with using_measure_provider(_unsigned()):
         scene, play = _played(case)
         with pytest.raises(NotImplementedError, match=NO_KEY):
             scene.to_wire()
         a, b = play.mobject, play.target_mobject  # the same scene, its play replaced
         scene.timeline = Sequential(ReplacementTransform(a, b), Wait(1 / 30))
-        m = Model(scene.to_wire())
-    assert len(_morph_nodes(m)) == 4
+        morphs = _run(scene, tmp_path)
+    assert len(morphs) == max(case["glyphs"])
+    assert {(s, t) for s, t, _, _ in morphs} == {(fb.NodeKind.Glyph, fb.NodeKind.Glyph)}
 
 
 def test_unmatched_glyphs_fade_in_as_one_copy_of_their_typeset() -> None:

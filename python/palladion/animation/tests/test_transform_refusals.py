@@ -129,11 +129,13 @@ def test_a_lag_over_a_node_that_carries_its_members_is_refused_and_over_a_group_
     built(FadeTransform(a, Circle(), lag_ratio=0.3), adds=[a])
 
 
-# The refusal of a writer of the target (or of an owner it is drawn inside) not proved to
-# start after the fade, up to the remedy it names: the writer played after the fade.
-MOVED_FIRST = (r"FadeTransform at .*:\d+: {w} at .*:\d+ changes {prop} of {whose} {when}, and the play fades in a copy "
-               r"of the target as authored \(Manim copies it as it stands\): play that {w} after the FadeTransform, "
-               r"in a Sequential \(the copy then fades in where the target was authored\)")
+# The refusal of an animation that changes the target (or a node it is drawn inside) and
+# is not proved to start after the fade, up to its one remedy: every such animation
+# played after the fade.
+MOVED_FIRST = (r"^FadeTransform at .*:\d+: an animation not proved to start after it changes the target or a node the "
+               r"target is drawn inside, and the play fades in a copy of the target as authored \(Manim copies it as "
+               r"it stands\): play every animation that changes the target or a node it is drawn inside after the "
+               r"FadeTransform, in a Sequential; the copy then fades in where the target was authored$")
 
 
 def test_a_target_moved_before_the_fade_is_refused_and_the_move_played_after_it_as_worded_builds(pld_ir,
@@ -146,8 +148,7 @@ def test_a_target_moved_before_the_fade_is_refused_and_the_move_played_after_it_
     s = Scene(fps=30)
     s.add(b)
     s.timeline = Sequential(a.animate.shift(UP), FadeTransform(b, a))
-    with pytest.raises(NotImplementedError, match=MOVED_FIRST.format(w="AnimationBuilder", prop="translation",
-                                                                     whose="the target", when="before it")):
+    with pytest.raises(NotImplementedError, match=MOVED_FIRST):
         s.to_wire()
     a, b = Square().shift(RIGHT), Circle()
     s = Scene(fps=30)
@@ -157,43 +158,41 @@ def test_a_target_moved_before_the_fade_is_refused_and_the_move_played_after_it_
 
 
 def _moved_first(case: str, remedied: bool) -> Scene:
-    """A fade into `a` with a writer the check refuses (`case`), before the fade or
-    beside it; remedied, that writer played after the fade in a Sequential."""
-    from palladion import RIGHT, AnimationGroup, ApplyMatrix, Circle, FadeTransform, Square, Triangle
+    """A fade into `a` after (or beside) animations that change it or its owner (`case`);
+    remedied, every one of them played after the fade, in order, in a Sequential."""
+    from palladion import RIGHT, UP, AnimationGroup, ApplyMatrix, Circle, FadeTransform, Square, Triangle
 
     from .golden import Owned
 
     a, b = Square(), Circle()
     s = Scene(fps=30)
     s.add(b)
-    if case == "an owner's translation":
+    if case == "two shifts":
+        writers = [a.animate.shift(UP), a.animate.shift(RIGHT)]
+    elif case == "an owner's shift":
         owner = Owned(a, Triangle())
         s.add(owner)
-        writer = owner.animate.shift(RIGHT)
+        writers = [owner.animate.shift(RIGHT)]
     elif case == "the target's geometry":
-        writer = ApplyMatrix([[1, 1], [0, 1]], a)
-    else:  # beside it
-        writer = a.animate.set_fill(opacity=0.5)
+        writers = [ApplyMatrix([[1, 1], [0, 1]], a)]
+    else:  # not proved to start after the fade
+        writers = [a.animate.set_fill(opacity=0.5)]
     fade = FadeTransform(b, a)
     if remedied:
-        s.timeline = Sequential(fade, writer)
-    elif case == "a writer beside it":
-        s.timeline = Sequential(AnimationGroup(fade, writer))
+        s.timeline = Sequential(fade, *writers)
+    elif case == "a group lagged by 1":
+        s.timeline = Sequential(AnimationGroup(fade, *writers, lag_ratio=1))
     else:
-        s.timeline = Sequential(writer, fade)
+        s.timeline = Sequential(*writers, fade)
     return s
 
 
-@pytest.mark.parametrize("case, w, prop, whose, when", [
-    ("an owner's translation", "AnimationBuilder", "translation", "an owner the target is drawn inside", "before it"),
-    ("the target's geometry", "ApplyMatrix", "geometry", "the target", "before it"),
-    ("a writer beside it", "AnimationBuilder", "fill_opacity", "the target", "beside it"),
-])
-def test_each_writer_the_copy_check_refuses_builds_played_after_the_fade(case, w, prop, whose, when, pld_ir,
-                                                                          tmp_path) -> None:
-    """The one remedy builds for every writer the check refuses: an owner's, a geometry
-    writer (refused whatever it ends on: its value is not read), and one beside the fade."""
-    with pytest.raises(NotImplementedError, match=MOVED_FIRST.format(w=w, prop=prop, whose=whose, when=when)):
+@pytest.mark.parametrize("case", ["two shifts", "an owner's shift", "the target's geometry", "a group lagged by 1"])
+def test_every_animation_the_copy_check_refuses_builds_played_after_the_fade(case, pld_ir, tmp_path) -> None:
+    """The one sentence builds wherever the check refuses: two writers (both moved after
+    the fade, in order), an owner's, a geometry writer (refused whatever it ends on: its
+    value is not read), and one in a group whose lag the check does not read as an order."""
+    with pytest.raises(NotImplementedError, match=MOVED_FIRST):
         _moved_first(case, remedied=False).to_wire()
     assert golden.Evaluated(pld_ir, _moved_first(case, remedied=True), tmp_path).frames
 
