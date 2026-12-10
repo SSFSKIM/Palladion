@@ -258,3 +258,28 @@ def test_a_glyph_with_no_ink_is_neither_counted_nor_revealed() -> None:
         pl, prop = _played(eq, w, every)
         node = next(i for i, n in enumerate(pl.order) if n is blank[0].node)
         assert not any(pl.model.clips(node, pid) for pid in (P.TrimStart, P.TrimEnd, P.FillOpacity, P.StrokeWidth))
+
+
+def test_uncreate_after_a_linear_lagged_create_of_an_equation_builds() -> None:
+    """A lag of 0.2 over three glyphs leaves the last one's progress a roundoff short of 1
+    (`1.4 - 0.4`), as Manim's does; the Uncreate after it reveals each glyph from a range
+    that covers it, so it builds, and takes each glyph back to nothing."""
+    with using_measure_provider(FakeStructures()):
+        eq = palladion.MathTex("x+y")
+        glyphs = _glyphs(eq)
+        assert len(glyphs) == 3
+        create = palladion.Create(eq, lag_ratio=0.2, rate_func=palladion.rate.linear)
+        create.key = "create"
+        undo = palladion.Uncreate(eq)
+        undo.key = "uncreate"
+        s = Scene(fps=30)
+        s.add(eq)
+        s.timeline = Sequential(create, undo)
+        pl = Played(s, "create", "uncreate")
+        index = {id(g): next(i for i, n in enumerate(pl.order) if n is g.node) for g in glyphs}
+        made = pl.spans[pl.model.labels.index("create")][1]
+        end = pl.spans[pl.model.labels.index("uncreate")][1]
+        for g in glyphs:
+            got = pl.model.value(index[id(g)], P.TrimEnd, made, pl.spans, unset=UNSET[P.TrimEnd])[0]
+            assert got == pytest.approx(1.0, abs=1e-12), (g, got)
+            assert pl.model.value(index[id(g)], P.TrimEnd, end, pl.spans, unset=UNSET[P.TrimEnd]) == (0.0,), g
