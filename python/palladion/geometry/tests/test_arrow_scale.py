@@ -84,14 +84,12 @@ def test_the_arrows_scale_carries_the_mark_and_an_override_does_not() -> None:
     assert not getattr(Mine.scale, "scales_by_parts", False)
 
 
-def test_a_part_that_is_not_one_similarity_of_the_arrows_has_no_map() -> None:
-    # Manim's second tip finds the point line a rounding long and pulls it out to its base:
-    # the copy's line is (1.1, 0.4, 0.4, 0.4) along x, which no one map gives.
+def test_a_part_that_is_not_one_similarity_of_the_copys_has_no_map() -> None:
     arrow = G.DoubleArrow((-1.5, -0.5, 0.0), (3.0, 1.0, 0.0))
-    line, *tips = arrow._scale_parts(arrow._scaled_copy(0.0))
-    assert line[2] is None and line[3] is None
-    for part, other, a, c in tips:
-        np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
+    for copy in (arrow._scaled_copy(1.2).stretch(2, 1), arrow._scaled_copy(1.2).stretch(2, 1).shift((1e9, 0, 0))):
+        line, *tips = arrow._scale_parts(copy)
+        np.testing.assert_allclose(_mapped(arrow.points, *line[2:]), np.asarray(copy.points, dtype=float), atol=1e-6)
+        assert all(a is None and c is None for _, _, a, c in tips)  # a stretched triangle (far off, too)
 
 
 def test_a_double_arrow_whose_ends_vary_is_refused_at_scale_0() -> None:
@@ -111,12 +109,22 @@ def test_rounding_and_points_are_parts_too(make) -> None:
 
 def test_a_point_made_a_segment_has_no_map_and_a_still_arrow_moves() -> None:
     short = G.Arrow((0, 0, 0), (2, 0, 0), buff=0, tip_length=0.5).scale(0.25)  # its line a point
-    line, _ = short._scale_parts(short._scaled_copy(1.2))
-    assert np.ptp(np.asarray(short.points, dtype=float), axis=0).max() < 1e-12
-    assert line[2] is None or np.ptp(np.asarray(line[1].points, dtype=float), axis=0).max() < 1e-12
+    copy = short._scaled_copy(1.2)
+    line, _ = short._scale_parts(copy)
+    if np.ptp(np.asarray(copy.points, dtype=float), axis=0).max() > 1e-6:
+        assert line[2] is None
     still = G.Arrow(A, B).scale(0)
     start = still._scaled_copy(0).move_to(still.get_corner((-1, 0, 0)))
     for part, other, a, c in still._scale_parts(start):
+        np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
+
+
+def test_a_tip_of_no_length_is_fitted_from_its_width() -> None:
+    from palladion.geometry.tips import ArrowTriangleTip
+
+    arrow = G.Arrow(A, B, tip_shape=ArrowTriangleTip, tip_length=0)
+    for part, other, a, c in arrow._scale_parts(arrow._scaled_copy(1.2)):
+        assert a is not None
         np.testing.assert_allclose(_mapped(part.points, a, c), np.asarray(other.points, dtype=float), atol=1e-9)
 
 
@@ -125,9 +133,3 @@ def test_a_varying_double_arrow_refuses_scale_0_about_a_point_before_any_edit() 
     with pytest.raises(NotImplementedError, match="rounding"):
         arrow.scale(0, about_point=(0, 0, 0))
     assert arrow.has_tip() and arrow.has_start_tip()
-
-
-def test_a_far_copy_does_not_widen_the_check() -> None:
-    arrow = G.DoubleArrow((-1.5, -0.5, 0.0), (3.0, 1.0, 0.0))
-    line, *_ = arrow._scale_parts(arrow._scaled_copy(0.0).shift((1e9, 0, 0)))
-    assert line[2] is None

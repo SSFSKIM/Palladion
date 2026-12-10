@@ -97,6 +97,11 @@ SCALED_COPIES = [(0.0, {}), (0.5, {}), (1.2, {}), (2.5, {"about_point": [1.0, -1
                  (0.0, {"about_edge": [-1.0, 0.0, 0.0]}), (1.2, {"scale_tips": True})]
 for cls, ends in (("Arrow", (A, B)), ("DoubleArrow", (A, B)), ("Arrow", ([0.0, 0.0, 0.0], [0.9, 0.3, 0.0]))):
     for k, kw in SCALED_COPIES:
+        if cls == "DoubleArrow" and k == 0:
+            # Its second tip reads the point line's length to the first tip as 0 or a rounding,
+            # by the platform's arithmetic, and on a rounding pulls the line out to its base:
+            # Manim's result is not one answer across machines (`Arrow._scale_parts`).
+            continue
         what = ", ".join(f"{key}={val}" for key, val in kw.items())
         short = " short" if ends[1][0] < 1 else ""
         CASES.append((f"{cls}{short} copy scaled by {k}{', ' + what if what else ''}", [

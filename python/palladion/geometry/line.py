@@ -407,11 +407,23 @@ class Arrow(Line):
                         f"{self!r}: a part of an arrow that leaves the plane of the screen is not one map of that "
                         "plane, so an animation that scales it with the arrow's own `scale` has no form here; keep "
                         "the arrow in a plane facing the screen")
-            z0, z1, w0, w1 = z0(), z1(), w0(), w1()
-            r, u = z1[0] - z0[0], z1[1] - z0[1]
-            if not varies((r, u)) and r == 0 and u == 0:  # a part that is a point: moved, if anything
-                re, im = 1.0, 0.0
+            a, b = _numbers(part), _numbers(other)
+            if a is not None and b is not None:  # numbers: fitted from its two farthest points
+                if a.shape != b.shape:
+                    out.append((part, other, None, None))
+                    continue
+                if len(a) == 0 or float(np.ptp(a, axis=0).max()) <= 1e-9 * size:  # a point: moved, if anything
+                    z0 = z1 = w0 = w1 = None
+                else:
+                    far = int(np.argmax(np.abs(a - a[0]).sum(axis=1)))
+                    z0, z1, w0, w1 = a[0], a[far], b[0], b[far]
             else:
+                z0, z1, w0, w1 = z0(), z1(), w0(), w1()
+            if z0 is None:
+                re, im = 1.0, 0.0
+                z0, w0 = (a[0], b[0]) if len(a) else (np.zeros(3), np.zeros(3))
+            else:
+                r, u = z1[0] - z0[0], z1[1] - z0[1]
                 p, q = w1[0] - w0[0], w1[1] - w0[1]
                 d = r * r + u * u
                 re, im = (p * r + q * u) / d, (q * r - p * u) / d
