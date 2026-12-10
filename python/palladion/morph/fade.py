@@ -120,7 +120,6 @@ class FadeTransform(ManimAnimation):
 
     def _set_up(self):
         ghosts = self._ghosts()
-        self._boxes_read(ghosts)
         count = self._count(ghosts)
         for g in ghosts:
             members = g.handle.family_members_with_points()
@@ -129,7 +128,7 @@ class FadeTransform(ManimAnimation):
             else:
                 g.chain = g.handle.animate()
             g.chain.site = self.site
-            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+            self._fit(g)
             if not self.lag_ratio:
                 g.fading = [(n, g.index) for n in family_nodes_outermost(g.handle)]
                 continue
@@ -148,30 +147,50 @@ class FadeTransform(ManimAnimation):
             g.fading = [(m.node, g.index + i) for i, m in enumerate(members)]
         return ghosts, count
 
-    def _boxes_read(self, ghosts) -> None:
-        """Refuses at the author's line a ghost, or what it is ghosted onto, whose box Python
-        cannot read, which the fade fits one onto the other by: a surface's (its geometry
-        is the build's), or one a layout places where the measure does not answer the
-        layout. Names the form that builds: a fade of each by a shift given as numbers."""
-        seen = set()
-        for h in (h for g in ghosts for h in (g.handle, g.onto)):
-            if id(h) in seen:
-                continue
-            seen.add(id(h))
-            why = _box_unread(h)
-            if why is None:  # a box Python holds
-                continue
-            try:
-                h.get_center()  # the read `replace` makes, which a measure that answers the layout serves
-            except TypeError as e:
-                from palladion.animation._warp import NO_GEOMETRY
-                from palladion.ir.diagnostics import DiagnosticError
+    def _fit(self, g: _Ghost) -> None:
+        """Records `g`'s handle moving onto its partner's box (Manim's `replace`). Where that
+        read fails for a box the build makes, refused at the author's line, naming a fade by
+        a shift given as numbers: a surface's, or a laid-out one's the run's measure does
+        not answer (another failure, the layout's own reason, is raised as it is)."""
+        try:
+            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+        except TypeError as e:
+            raise self._unread(g, e) from e
 
-                raise DiagnosticError(
-                    NO_GEOMETRY, f"{type(self).__name__}: {why}, so the fade cannot fit one box onto the other; fade "
-                    "out the source and in the target by a shift given as numbers instead: "
-                    "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the "
-                    "source's place to the target's.", *self.site) from e
+    def _unread(self, g: _Ghost, e: TypeError) -> Exception:
+        """The refusal for `e`, raised reading `g`'s boxes, by where it was raised; `e`
+        itself where it is not a box the build makes."""
+        from palladion.animation._warp import NO_GEOMETRY
+        from palladion.ir.diagnostics import DiagnosticError
+        from palladion.layout import measure
+        from palladion.mobject.handle import Mobject
+        from palladion.mobject.membership import owner_of
+
+        tb = e.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        code, what = tb.tb_frame.f_code, type(self).__name__
+        form = ("fade out the source and in the target by a shift given as numbers instead: "
+                "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the source's "
+                "place to the target's")
+        if code is Mobject._point_groups.__code__:  # a node whose extent is the build's (a surface)
+            built = next((m for h in (g.handle, g.onto) for m in h.get_family()
+                          if type(m)._point_groups is Mobject._point_groups), None)
+            name = f"{built!r} is a {built.node.type_name} node" if built is not None else "a subject is a node"
+            why = f"{name}, whose geometry and box the build makes"
+        elif code is measure._ask.__code__:  # the provider does not answer the layout
+            laid = next((m for h in (g.handle, g.onto) for m in h.get_family()
+                         if measure.is_container(m) or measure.is_container(owner_of(m))), None)
+            name = "the subject" if laid is None else repr(laid)
+            why = (f"{name} has its box where a layout puts it, which the build solves and this run's measure does "
+                   "not answer")
+            if isinstance(self, FadeTransformPieces):
+                why += (", and where a measure answers the layout, the pieces would still stretch each item, which a "
+                        "laid-out item takes only as a translation")
+        else:  # another reason (the layout's own, with its form): as it was raised
+            return e
+        return DiagnosticError(NO_GEOMETRY, f"{what}: {why}, so the fade cannot fit one box onto the other; {form}.",
+                               *self.site)
 
     # -- presence (AD5) --------------------------------------------------------------
     def _copies(self) -> list:
@@ -366,32 +385,12 @@ class FadeTransformPieces(FadeTransform):
 
     def _set_up(self):
         ghosts = self._ghosts()
-        self._boxes_read(ghosts)
         for g in ghosts:
             g.chain = g.handle.animate()
             g.chain.site = self.site
-            g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
+            self._fit(g)
             g.fading = [(g.handle.node, g.index)]
         return ghosts, self._count(ghosts)
-
-
-def _box_unread(h) -> str | None:
-    """Why Python may not read `h`'s box, the build making it: a member of its family wraps
-    a node whose extent is the build's (a surface), or is laid out by a container (read
-    where the measure answers the layout); None for a box Python holds."""
-    from palladion.layout import measure
-    from palladion.mobject.handle import Mobject
-    from palladion.mobject.membership import owner_of
-
-    family = h.get_family()
-    built = next((m for m in family if type(m)._point_groups is Mobject._point_groups), None)
-    if built is not None:
-        return f"{built!r} is a {built.node.type_name} node, whose geometry and box the build makes"
-    laid = next((m for m in family if measure.is_container(m) or measure.is_container(owner_of(m))), None)
-    if laid is not None:
-        return (f"{laid!r} has its box where a layout puts it, which the build solves and this run's measure does "
-                "not answer")
-    return None
 
 
 def _draws(h) -> bool:

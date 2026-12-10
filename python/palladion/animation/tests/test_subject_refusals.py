@@ -20,6 +20,7 @@ from palladion.mobject import InWorld, Mobject
 from palladion.timeline import Scene, Sequential, Wait
 
 KINDS = ("flex", "grid", "surface")
+NO = "SUBJECT_GEOMETRY_UNAVAILABLE"
 
 
 def _camera() -> list:
@@ -170,3 +171,128 @@ def test_a_fade_transform_of_a_subject_whose_box_python_cannot_read_is_refused_a
             "to the target's") in message
     form = _played(kind, lambda a, b: AnimationGroup(FadeOut(a, shift=2 * UP), FadeIn(b, shift=2 * UP)))
     _builds(form, pld_ir, tmp_path)
+
+
+# -- the forms named for other subjects of these kinds --------------------------------------------
+def _nested(up: bool = False):
+    """A row holding a row of a square (a layout container whose member is one too)."""
+    s = Flex(Flex(Square(), gap=0.5), gap=0.5)
+    return s.shift(2 * UP) if up else s
+
+
+def _leaves(h) -> VGroup:
+    """The form the refusals name for a container whose members are containers: its leaves."""
+    return VGroup(*[m for m in h.get_family() if not m.submobjects])
+
+
+def test_a_warp_of_a_nested_layout_names_its_leaves_and_that_form_builds(pld_ir, tmp_path) -> None:
+    """`VGroup(*row.submobjects)` of a row whose member is a row raises; the form named for it
+    is the leaves of its family."""
+    def played(make) -> Scene:
+        s = _nested()
+        scene = Scene(fps=30)
+        scene.add(s)
+        scene.timeline = Sequential(make(s), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], s)), "SUBJECT_GEOMETRY_UNAVAILABLE",
+                       line)
+    assert ("warp the shapes it holds instead: give VGroup(*[m for m in subject.get_family() if not m.submobjects]) "
+            "as the subject") in message
+    _builds(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], _leaves(s))), pld_ir, tmp_path)
+
+
+def test_a_morph_between_nested_layouts_names_their_leaves_and_that_form_builds(pld_ir, tmp_path) -> None:
+    def played(make) -> Scene:
+        a, b = _nested(), _nested(up=True)
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(make(a, b), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda a, b: palladion.ReplacementTransform(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
+    assert ("give VGroup(*[m for m in source.get_family() if not m.submobjects]) as the source and "
+            "VGroup(*[m for m in target.get_family() if not m.submobjects]) as the target") in message
+    _builds(played(lambda a, b: palladion.ReplacementTransform(_leaves(a), _leaves(b))), pld_ir, tmp_path)
+
+
+def test_a_warp_of_a_value_tracker_names_the_value_animation_and_that_form_builds(pld_ir, tmp_path) -> None:
+    """A tracker holds a value, not a surface: the form named is its value animated."""
+    def played(make) -> Scene:
+        t = ValueTracker(0.0)
+        scene = Scene(fps=30)
+        scene.add(t)
+        scene.timeline = Sequential(make(t), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda t: palladion.ApplyMatrix([[1, 1], [0, 1]], t)), "SUBJECT_GEOMETRY_UNAVAILABLE",
+                       line)
+    assert "ParametricSurface" not in message
+    assert "animate its value instead: t.animate.set_value(v)" in message
+    _builds(played(lambda t: t.animate.set_value(1.0)), pld_ir, tmp_path)
+
+
+def test_a_morph_of_a_value_tracker_names_the_value_animation_and_that_form_builds(pld_ir, tmp_path) -> None:
+    def played(make) -> Scene:
+        t = ValueTracker(0.0)
+        scene = Scene(fps=30)
+        scene.add(t)
+        scene.timeline = Sequential(make(t, ValueTracker(1.0)), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda t, u: palladion.ReplacementTransform(t, u)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
+    assert "FadeOut" not in message
+    assert "animate its value instead: t.animate.set_value(v)" in message
+    _builds(played(lambda t, u: t.animate.set_value(1.0)), pld_ir, tmp_path)
+
+
+def test_a_fade_transform_of_a_group_holding_a_row_builds_as_before(pld_ir, tmp_path) -> None:
+    """The animation reads the group's box through its view, which needs no layout measure:
+    no refusal reads it beforehand by another route."""
+    from palladion import FadeTransform, Group
+
+    a, b = Group(Flex(Square())), Group(Flex(Square())).shift(2 * UP)
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(FadeTransform(a, b), Wait(0.5))
+    _builds(scene, pld_ir, tmp_path)
+
+
+def test_a_fade_transform_of_an_item_out_of_the_flow_keeps_the_layout_reason_and_a_move_builds(
+        pld_ir, tmp_path) -> None:
+    """An item out of the flow is read through the animation's view, which needs no layout
+    measure: nothing says the measure does not answer. The layout's own reason stands (a
+    laid-out item takes only a move), and a fade by a shift, a move, builds."""
+    from palladion import FadeTransform
+
+    def played(make) -> Scene:
+        square = Square(0.5)
+        row = Flex(square, Circle(0.3), gap=0.25)
+        row.layout(square, in_flow=False)
+        scene = Scene(fps=30)
+        scene.add(row)
+        scene.timeline = Sequential(make(square, Circle().shift(2 * UP)), Wait(0.5))
+        return scene
+
+    with pytest.raises(NotImplementedError) as e:
+        played(lambda a, b: FadeTransform(a, b)).to_wire()
+    assert "an item of a layout container: only a move is available" in str(e.value)
+    assert "does not answer" not in str(e.value)
+    _builds(played(lambda a, b: AnimationGroup(FadeOut(a, shift=2 * UP), FadeIn(b, shift=2 * UP))), pld_ir, tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["flex", "grid"])
+def test_the_pieces_of_a_laid_out_row_name_their_second_blocker_and_the_whole_does_not(kind) -> None:
+    """A measure that answers the layout would let FadeTransform fit the row's box; the pieces
+    would still stretch each item, which a laid-out item takes only as a translation."""
+    line = _here() + 1
+    pieces = _refused(_played(kind, lambda a, b: palladion.FadeTransformPieces(a, b)), NO, line)
+    line = _here() + 1
+    whole = _refused(_played(kind, lambda a, b: palladion.FadeTransform(a, b)), NO, line)
+    blocker = ("and where a measure answers the layout, the pieces would still stretch each item, which a laid-out "
+               "item takes only as a translation")
+    assert blocker in pieces and blocker not in whole
