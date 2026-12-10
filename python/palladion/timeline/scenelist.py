@@ -57,8 +57,8 @@ sufficient condition that cannot fail open (`_check_order`, which states it exac
 two such edits are refused when what both can change reaches the part of the scene
 (joined through members) that holds the source or target of one replacement among them
 or after them. `OrderRefused` names the two items, the replacement, the chain of shared
-members that joins each to it, and the property that orders them: one ends before the
-other begins. No order is enumerated, so there is no budget to run out.
+members that joins each to it, and closes on the condition under which the tree orders
+them. No order is enumerated, so there is no budget to run out.
 
 Departures from Manim's source, each where it is ported:
 
@@ -105,13 +105,13 @@ class OrderRefused(ValueError):
     searches (`_check_order`). `items` are the two SDK items (None where not one),
     `write` the replacement's `Write`, `chains` per item the shortest chain of shared
     members from what it edits to the replacement's source or target (objects, each
-    joined to the next as owner and member), `remedy` the property that orders them
-    (they do not overlap, in the order the author chooses), naming each by its class
-    and line."""
+    joined to the next as owner and member), `closing` the message's closing sentence:
+    the condition, false while it is refused, under which the pair is ordered
+    (`structure_orders`)."""
 
-    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None):
+    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), closing=None):
         super().__init__(message)
-        self.items, self.write, self.chains, self.remedy = tuple(items), write, tuple(chains), remedy
+        self.items, self.write, self.chains, self.closing = tuple(items), write, tuple(chains), closing
 
 
 # -- objects Manim makes ---------------------------------------------------------------
@@ -1183,6 +1183,9 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
         return []
     check = check_order and order.concurrent
     entries, foreground = list(scene.mobjects), list(scene.foreground_mobjects)
+    # the foreground entries before the timeline, each with its family then (what a stop's
+    # foreground entries come from: `_run`)
+    scene._fg_start = [(f, scene.family(f)) for f in foreground]
     scene._marks = marks
     if marks is not None:
         scene.applied = order
@@ -1200,6 +1203,26 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     if check:
         _check_order(order, scene, per_event, entries, foreground, name, present)
     return results
+
+
+def _play_of(order: _Order, construct):
+    """The play that holds the model animation `construct`, else None."""
+    return next((p for p in order.plays if any(a is construct for a in _all_animations(p.animations))), None)
+
+
+def _origins(scene: SceneList, ids: set) -> list:
+    """The foreground entries before the timeline (`scene._fg_start`) whose family, then or
+    now, holds an object of `ids`, or one Manim's replacements put an object of `ids` in
+    place of (followed back through every write): the entries what the foreground holds of
+    `ids` comes from."""
+    lineage, grew = set(ids), True
+    while grew:
+        grew = False
+        for w in scene.writes:
+            if id(w.target) in lineage and id(w.source) not in lineage:
+                lineage.add(id(w.source))
+                grew = True
+    return [f for f, fam in getattr(scene, "_fg_start", ()) if fam & lineage or scene.family(f) & lineage]
 
 
 def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tuple:
@@ -1245,6 +1268,8 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             out.entries = [] if meet is None else \
                 [f for f in scene.foreground_mobjects if scene.family(f) & (src or meet)]
             out.fg_ids = fg
+            out.play = _play_of(order, out.construct)
+            out.origins = _origins(scene, {id(m) for m in out.foreground} | src) if out.foreground else []
             raise out from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
         per_event.append(tuple(scene.writes[n:]))
@@ -1363,25 +1388,16 @@ def _check_open_groups(order: _Order, inv: dict, skipped: int = 0) -> None:
                 if r.isdisjoint(fam):
                     continue
                 ev = events[x]
-
-                def meets(d):
-                    return any(not inv["family"](h).isdisjoint(fam) for h in d._handles() if h is not None)
-
-                doing = next((d for d in ev.play.animations if meets(d)), ev.play.animations[0])
-                # The step's cause is the innermost member that meets the source (a sibling's
-                # step is the sibling's), down to an animation the author made as one item.
-                while isinstance(doing, AnimationGroup) and not isinstance(doing, TransformMatchingShapes):
-                    inner = next((d for d in doing.animations if meets(d) and getattr(d, "item", None) is not None),
-                                 None)
-                    if inner is None:
-                        break
-                    doing = inner
+                doing = next((d for d in ev.play.animations
+                              if any(not inv["family"](h).isdisjoint(fam) for h in d._handles() if h is not None)),
+                             ev.play.animations[0])
                 out = Unmodelled(f"{_label(ev.play)} may take apart the internal groups of {_label(b.play)} in an "
                                  "order the solve decides (Manim's TransformMatchingShapes' groups depend on shape "
                                  "matching, which this model does not port)")
                 out.construct, out.event, out.possible = a, ev, True
                 out.cause = (doing, {"begin": "start", "end": "clean-up"}.get(ev.kind, "set-up of a member"))
                 out.meet, out.foreground, out.entries, out.fg_ids = None, [], [], set()
+                out.play, out.origins = b.play, []
                 raise out
 
 
@@ -1640,15 +1656,22 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
             continue
         reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
     how = f" ({'; '.join(reached)})" if reached else ""
-    first, then = (f"the {_label(ev.play)}" for ev in (x, y))
-    remedy = f"{first} and {then} do not overlap: one of them ends before the other begins, in the order Manim " \
-             "should play them"
+    closing = structure_orders(f"the {_label(x.play)}", f"the {_label(y.play)}")
     msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
            f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
            f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
-           f"them. To build it, {remedy}.")
+           f"them. {closing}")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
-    return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy)
+    return OrderRefused(msg, items=items, write=write, chains=chains, closing=closing)
+
+
+def structure_orders(a: str, b: str) -> str:
+    """The closing sentence of a refusal whose detection is that the tree leaves items `a`
+    and `b` (texts naming them) unordered, each in a play of its own: the tree's order
+    (`_Order`) ties every event of two plays its structure puts one wholly before the
+    other, whatever the solve's times, and a structure that does so leaves them in plays
+    of their own."""
+    return f"The timeline's structure orders {a} and {b}, one wholly before the other."
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------
