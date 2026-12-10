@@ -11,9 +11,11 @@ transaction, and only when its transform is not the identity (a clip on it, or a
 value other than the default), so a scene whose camera never moves emits the bytes it
 emitted before the group existed.
 
-- **Who makes it.** `view_group(scene)` makes it on first call. The camera's Manim-named
-  surface (`V7`'s `scene.camera.frame`) and its animations (`V5`) write its transform. A
-  scene has at most one.
+- **Who makes it.** `view_group(scene)` makes it on first call (inside a compile, in its
+  transaction, so it goes with the rollback). The camera's Manim-named surface (`V7`'s
+  `scene.camera.frame`) and its animations (`V5`) write its scale and translation, through
+  `set_frame` and `frame_changes`; anything else written on it is refused. A scene has at
+  most one.
 - **What hangs from it.** Every child of the scene's root, in order. Nothing stays
   outside it: content Manim adds to the frame is ordinary content that follows the frame
   (`V7`'s, under the group).
@@ -25,11 +27,13 @@ emitted before the group existed.
   own values included): the engine refuses any other World or box read of camera content.
   A moving camera changes no read of camera content, and a camera that follows a read of
   its content (its translation an expression of it) never reads its own result. A read of
-  the group itself answers the identity: the frame's own place is its properties.
+  the group itself answers the identity: the frame's own place is its properties. A box
+  read of the root is the group's (the one box). Where the camera is still and the group
+  is not put in, a read of it is folded to what it would answer.
 - **What the group may hold.** Only screen 2D content: a scene whose camera moves and that
-  holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light` is
-  refused before the wire, naming the node (`Composition.view_group`'s validation refuses
-  the same).
+  holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light`, or
+  whose root is in-world content the group would inherit, is refused before the wire,
+  naming the node (`Composition.view_group`'s validation refuses the same).
 - **The package's mark.** `emit` names the group as the package's view group
   (`Composition.view_group`, `V1`), so the stroke's test of coincident ends reads scene
   units through the transforms below it, and the engine checks what the group holds,
@@ -37,8 +41,9 @@ emitted before the group existed.
 - **Strokes under zoom.** The pinned Manim thickens strokes as the frame shrinks (its line
   width is in scene units). The engine multiplies a stroke's width by the inherited
   `StrokeScale`, so `emit` writes the group's scale (its x factor, read where it is
-  animated) into the group's `stroke_scale` unless something stated one, and refuses a
-  frame stretched unevenly in x and y, which one width cannot follow.
+  animated) into the group's `stroke_scale`, and refuses a frame stretched unevenly in x
+  and y, which one width cannot follow, or of a height that is not positive: a zoom's
+  rate stays in [0, 1] (`_IN_UNIT`), so its height stays between two positive ones.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ from dataclasses import replace
 import numpy as np
 
 from palladion import expr as X
+from palladion import rate as _rate
 from palladion.core import Group, Node
 from palladion.ir.schema_fb import ExprOp
 
@@ -57,6 +63,13 @@ _TRANSFORM = ("translation", "rotation", "angle", "scale")
 _DEFAULTS = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
              "scale": (1.0, 1.0, 1.0)}
 _SPATIAL = ("world", "anchor_box", "points_box")
+# `palladion.rate`'s functions that map [0, 1] into [0, 1] (a test samples them): the rates
+# a zoom takes, its height kept between its two ends.
+_IN_UNIT = tuple(getattr(_rate, n) for n in (
+    "linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from", "slow_into",
+    "double_smooth", "there_and_back", "there_and_back_with_pause", "lingering", "exponential_decay",
+    *(f"ease_{w}_{k}" for w in ("in", "out", "in_out")
+      for k in ("sine", "quad", "cubic", "quart", "quint", "expo", "circ", "bounce"))))
 
 
 def view_group(scene) -> Node:
@@ -64,6 +77,8 @@ def view_group(scene) -> Node:
     g = scene.__dict__.get("_view")
     if g is None:
         g = scene._view = Group(type_name=VIEW_TYPE)
+        if getattr(scene.core, "_compiling", False):  # made by an animation: rolled back with the compile
+            scene.core.enroll(g)
     return g
 
 
@@ -92,10 +107,14 @@ def emit(scene) -> None:
     Runs inside `compile.wire`'s transaction, after the compile; does nothing while the
     camera has not moved."""
     g = scene.__dict__.get("_view")
-    moved = _moved(g)
-    if not moved:
+    if g is None:
         return
     root = scene.core.root
+    _camera_channels_only(g)
+    moved = _moved(g)
+    if not moved:
+        _elide(root, g)
+        return
     if g.parent is not None or g.children:
         raise ValueError("the view group is placed by the compile alone: nothing else attaches it or puts nodes "
                          "under it")
@@ -114,11 +133,57 @@ def emit(scene) -> None:
     scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 
 
+_CAMERA = ("translation", "scale")
+
+
+def _camera_channels_only(g: Node) -> None:
+    """The view group's transform is the camera's: only its scale and translation are
+    written (by `set_frame` and `frame_changes`), anything else, in a value or a clip, is
+    refused. A turn of the frame does not turn the pinned Manim's picture (its camera reads
+    the frame's box), and the engine refuses a Rotation on the group."""
+    written = [n for n in g.stated_properties() if n not in _CAMERA]
+    written += [c.prop.name for c in g.clips() if c.prop.name not in _CAMERA and c.prop.name not in written]
+    if written:
+        raise NotImplementedError(
+            f"the 2D camera's view group has {', '.join(written)} written on it: the camera is its frame's centre "
+            "and height alone (Manim's picture never turns or fades with its frame); move the camera with "
+            "set_frame or frame_changes, and write nothing else on its group")
+
+
+def _elide(root: Node, g: Node) -> None:
+    """A still camera's group is not put in, so a read of it answers what it would: a
+    property its value (the identity's, or a value stated on it, which is the default),
+    its world transform the identity, and its box the root's (it would hold every child of
+    the root, at the identity)."""
+    names = type(g)._prop_names()
+
+    def leaf(e):
+        if e.op != ExprOp.Read or e.owner.node is not g:
+            return None
+        o = e.owner
+        if o.channel == "property":
+            v = g.base(names[o.property])
+            v = v[o.component] if isinstance(v, tuple) else v
+            return v if isinstance(v, X.Expr) else X.const(float(v))
+        if o.channel == "world":
+            return X.const(1.0 if o.component in (0, 5, 10, 15) else 0.0)
+        return X.read(replace(o, node=root, frame=None))
+
+    _replace_reads(root, leaf)
+
+
 def _screen_only(root: Node, moved: list[str]) -> None:
     """Refuses what the view group cannot hold: anything but screen 2D content."""
     from palladion.core import Camera, Light, Surface
 
     kinds = {Surface: "a Surface", Camera: "a Camera", Light: "a Light"}
+    own = {Node.EMBEDDINGS["planar_in_world"]: "on an in-world card (PlanarInWorld)",
+           Node.EMBEDDINGS["curve_3d"]: "Curve3D content"}.get(root.embedding)
+    if own is not None:  # the group would inherit it
+        raise NotImplementedError(
+            f"the 2D camera moves ({', '.join(moved)}), and the scene's root is {own}, which the camera's view "
+            "would inherit: the camera's view holds screen 2D content only; keep the 2D camera still in a scene "
+            "with 3D or in-world content")
     for n in _subtree(root):
         if n is root:
             continue
@@ -148,9 +213,6 @@ def _stroke_scale(g: Node) -> None:
             f"the 2D camera's frame is not one positive zoom ({uneven}): a stroke has one width, which cannot "
             "follow two zooms, and a frame's width and height are extents, never 0 or negative; zoom the frame "
             "evenly and by a positive factor, one for its width and its height")
-    if g.stored("stroke_scale") is not None or g.clips("stroke_scale"):
-        raise ValueError("internal: the view group's stroke_scale is the compile's (the group's scale, read); "
-                         "write the camera's zoom on its scale only")
     g.stroke_scale = stroke_scale_of(g)
 
 
@@ -174,24 +236,29 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     from palladion.mobject.values import fold
 
     g = view_group(scene)
-    c0, h0 = frame_of(scene) if center is None or height is None else (None, None)
-    c = c0 if center is None else (fold(center[0]), fold(center[1]))
-    h = h0 if height is None else float(height)
-    if not h > 0:
-        raise ValueError(f"the camera's frame has a positive height, not {h}: zoom by a positive factor")
-    k = frame_height(scene) / h
+    c = frame_of(scene)[0] if center is None else (fold(center[0]), fold(center[1]))
+    if height is None:
+        k = fold(g.base("scale")[0])  # kept as it is
+    else:
+        h = float(height)
+        if not h > 0:
+            raise ValueError(f"the camera's frame has a positive height, not {h}: zoom by a positive factor")
+        k = frame_height(scene) / h
     g.scale = (k, k, 1.0)
     g.translation = (-k * c[0], -k * c[1], 0.0)
 
 
-def frame_of(scene) -> tuple[tuple[float, float], float]:
-    """The frame's centre and height as the group's bases place it (numbers only)."""
+def frame_of(scene) -> tuple[tuple, float]:
+    """The frame's centre and height as the group's bases place it: numbers, or
+    expressions where the camera follows a read."""
+    from palladion.mobject.values import fold
+
     g = scene.__dict__.get("_view")
     if g is None:
         return (0.0, 0.0), frame_height(scene)
-    k = float(g.base("scale")[0])
-    t = g.base("translation")
-    return (-float(t[0]) / k, -float(t[1]) / k), frame_height(scene) / k
+    k = fold(g.base("scale")[0])
+    t = [fold(x) for x in g.base("translation")]
+    return (fold(-t[0] / k), fold(-t[1] / k)), fold(frame_height(scene) / k)
 
 
 def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
@@ -210,6 +277,12 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
     c1 = None if center is None else (float(center[0]), float(center[1]))
     if h1 is not None and not h1 > 0:
         raise ValueError(f"the camera's frame has a positive height, not {h1}: zoom by a positive factor")
+    if h1 is not None and rate is not None and rate not in _IN_UNIT:
+        raise ValueError(
+            f"the camera's frame zooms by the rate {getattr(rate, '__name__', rate)!r}, which is not known to stay in "
+            "[0, 1]: its height h0 + r(p)(h1 - h0) could overshoot through 0, which turns the picture over, and the "
+            "start height h0 is the frame's when the animation starts, which the build's solve places; zoom by a "
+            "rate that does not overshoot (linear, smooth, or another of palladion.rate's that stays in [0, 1])")
 
     def k_at(p, k0):
         if h1 is None:
@@ -247,7 +320,7 @@ def _uneven(g: Node) -> str | None:
     def form(v) -> str | None:
         if not isinstance(v, tuple):
             return None  # FROM_CURRENT: the value before, checked there
-        x, y, z = (fold(c) for c in v)
+        x, y, z = (fold(_plain(c)) for c in v)
         if isinstance(x, X.Expr) or isinstance(y, X.Expr):
             if x is not y:
                 return "x and y differ"
@@ -283,6 +356,23 @@ def _uneven(g: Node) -> str | None:
         if why:
             return f"{why}: {where(c)}"
     return None
+
+
+def _plain(v):
+    """`v` with a selection whose two branches are one value replaced by that value (a
+    group's lowering selects a change's end value at progress 1, which for an even zoom is
+    the same zoom), through selections of selections."""
+    from palladion.mobject.values import fold
+
+    if not isinstance(v, X.Expr) or v.op != ExprOp.Select:
+        return v
+    a, b = _plain(v.args[1]), _plain(v.args[2])
+    if a is b:
+        return a
+    fa, fb = fold(a), fold(b)
+    if not isinstance(fa, X.Expr) and not isinstance(fb, X.Expr) and fa == fb:
+        return a
+    return v
 
 
 def _subtree(n: Node) -> list[Node]:
@@ -337,15 +427,28 @@ def _choose_frames(root: Node, g: Node) -> None:
     """Every World or box read of `g` or a node under it, unframed or framed at the root
     (its one ancestor), in any value the scene's nodes hold (their properties, geometry,
     layout members and clips; the root's and `g`'s own included), answers in `g`'s
-    coordinates. A read framed at `g` or below it is left as written."""
+    coordinates. A read framed at `g` or below it is left as written. A box read of the
+    root is the group's in its own coordinates: the root holds only the group, at the
+    identity, so the two are one box (the engine refuses a box of a node holding the
+    group). A World read of the root is its own identity, left as written."""
     content = {id(n) for n in _subtree(g)}
 
     def leaf(e):
-        if e.op == ExprOp.Read and e.owner.channel in _SPATIAL and id(e.owner.node) in content \
-                and (e.owner.frame is None or e.owner.frame is root):
-            return X.read(replace(e.owner, frame=g))
+        if e.op != ExprOp.Read or e.owner.channel not in _SPATIAL:
+            return None
+        o = e.owner
+        if o.node is root and o.channel != "world":
+            return X.read(replace(o, node=g, frame=g))
+        if id(o.node) in content and (o.frame is None or o.frame is root):
+            return X.read(replace(o, frame=g))
         return None
 
+    _replace_reads(root, leaf)
+
+
+def _replace_reads(root: Node, leaf) -> None:
+    """Each read in any value the nodes under `root` hold (their properties, geometry,
+    layout members and clips) replaced by `leaf(read)` where that is not None."""
     new: dict[int, X.Expr] = {}
 
     def chosen(v):

@@ -915,7 +915,8 @@ class PresenceMixin:
         it: a tracker has no geometry and no presence, and a read names a node of the scene."""
         from palladion.core import Tracker
 
-        reads = _reads_in_scene(self.core.root, self.extra_exprs)
+        view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
+        reads = _reads_in_scene(self.core.root, self.extra_exprs + (_stated_exprs(view) if view is not None else []))
         stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen = set()
         while stack:

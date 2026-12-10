@@ -118,6 +118,8 @@ def wire(scene) -> bytes:
                 raise _Rollback(core.to_wire())
         except _Rollback as done:
             return done.wire
+        finally:
+            scene._view = view  # a group an animation made during the compile goes with it (`view_group`)
     finally:
         _STAND_INS.reset(token)
 
@@ -179,7 +181,9 @@ class Compiler(PresenceMixin):
         for h in reachable(handles):
             if getattr(h, "node", None) is not None:
                 top_of(h.node)
-        k, trees, walked = 0, [root], set()  # an expression many trees share is walked once
+        view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
+        k, trees, walked = 0, [root] + ([view] if view is not None else []), set()  # an expression many trees
+        # share is walked once
         while k < len(trees) + len(out):  # each tree walked once, those its reads bring in after it
             tree = trees[k] if k < len(trees) else out[k - len(trees)]
             k += 1
