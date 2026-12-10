@@ -558,7 +558,7 @@ TEST(DashClosure, ManimsDashesKeepManimsWholePathClosure) {
   ASSERT_EQ(dashes.size(), 4u);
   EXPECT_EQ(dashes.back().parts.size(), 1u);
   EXPECT_EQ(dashes.back().parts.back().to.index, 3u);
-  EXPECT_EQ(dashes.back().parts.back().to.t, 1.0);
+  EXPECT_NEAR(dashes.back().parts.back().to.t, 1.0, 1e-12);  // closed, it would end an eighth short
   EXPECT_EQ(manim_dash_count(s, 0.1, 0.5), std::optional<std::uint32_t>(36));  // ceil(sqrt(50) / 0.1 * 0.5)
 }
 
