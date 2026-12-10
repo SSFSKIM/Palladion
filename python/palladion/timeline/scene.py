@@ -115,6 +115,26 @@ class Scene:
             self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
         return self._lock_dir
 
+    def _lock_sources(self):
+        """`(lock_dir, store)` as `_lock_dir_read()` and `blob_store` would give them, changing
+        nothing: what a generated asset's declaration reads its binding from before it may still
+        be refused. `_lock_sources_read` records them once it is not."""
+        lock_dir = self._lock_dir if self._lock_read else Path(self._lock_dir).absolute()
+        store = self._blob_store
+        if store is None:
+            from palladion_materializer.blobstore.local import BlobStore
+
+            store = BlobStore.default()
+        return lock_dir, store
+
+    def _lock_sources_read(self, lock_dir, store) -> None:
+        """Records what `_lock_sources` gave, as reading them through `_lock_dir_read()` and
+        `blob_store` would have: the lock directory fixed, the store selected."""
+        if not self._lock_read:
+            self._lock_dir, self._lock_read = lock_dir, True
+        if self._blob_store is None:
+            self._blob_store = store
+
     @property
     def blob_store(self):
         if self._blob_store is None:
@@ -349,13 +369,12 @@ class Scene:
         `attempt_cap` (`{"draft": n, "final": n}`, either optional) are outside the identity."""
         from palladion.generation.generation import GeneratedImage
 
-        return self._generated(asset_id, lambda: GeneratedImage(
-            self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
-            references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra))
+        return GeneratedImage(self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
+                              references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra)
 
     def video(self, /, asset_id: str, prompt: str, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
-              seed=None, references=(), reference_video=None, tier="draft", resolution=None, attempt_cap=None,
-              **extra):
+              seed=None, first=None, last=None, references=(), reference_video=None, tier="draft", resolution=None,
+              attempt_cap=None, **extra):
         """Declares a generated video request (C6's `palladion.requests/1`, kind `video`,
         provider openrouter; `duration_s` whole seconds, 2 to 30) and returns its
         `GeneratedVideo`: a timeline leaf, placed like any leaf (an animation group or a
@@ -365,8 +384,18 @@ class Scene:
         ids (`reference` inputs), `reference_video` a video of this scene or a blob id; C6's
         validator checks the combination at this line. `resolution` ("720p" or "1080p") is
         the final rendition's; `.size` is that final size at either tier, so nothing moves
-        when the author switches tier or an asset binds. First- and last-frame conditioning
-        (`first=`, `last=`) come with the frame descriptor.
+        when the author switches tier or an asset binds.
+
+        `first=` and `last=` (roles first_frame and last_frame; a last needs a first) each take
+        `True`, a frame (`scene.frame`), a `GeneratedImage` of this scene or a blob id. `True`
+        is the scene's frame just outside the clip: `first=True` the one before it starts
+        (`scene.frame(asset_id, "start", -1)`), `last=True` the one after it ends (`"end", 0`),
+        so neither shows the clip's own plate. With neither, the clip is text-only. A request
+        conditioned on a frame within another clip waits for that clip to be bound (C6-D10);
+        two clips each conditioned on a frame of the other are a ring, refused (condition
+        forward only: B takes A's last frame, not A B's first). Refused at this line: a frame
+        inside the clip's own span; at the hand-over, naming this line: an anchor that is no
+        video on the timeline, a frame off the scene, and a ring the timeline proves.
 
         The spec written is the request's identity, so the rule that writes it is frozen:
         changing it later marks every asset bound under it stale. `aspect` and `audio` are
@@ -379,17 +408,22 @@ class Scene:
         are outside the identity."""
         from palladion.generation.generation import GeneratedVideo
 
-        return self._generated(asset_id, lambda: GeneratedVideo(
-            self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio, seed=seed,
-            references=references, reference_video=reference_video, tier=tier, resolution=resolution,
-            attempt_cap=attempt_cap, **extra))
+        return GeneratedVideo(self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio,
+                              seed=seed, first=first, last=last, references=references,
+                              reference_video=reference_video, tier=tier, resolution=resolution,
+                              attempt_cap=attempt_cap, **extra)
 
-    def _generated(self, asset_id: str, make):
-        self._unique(asset_id)
-        g = make()
-        self.generated.append(g)
-        self._declared.append(g)
-        return g
+    def frame(self, anchor, edge: str = "start", offset: int = 0):
+        """A frame of this scene for conditioning a generated request (`first=`, `last=`, or an
+        image's `references=`): `offset` whole frames from the `edge` ("start" or "end") of the
+        anchor clip's span, which is half-open, so `("start", -1)` is the frame before the
+        clip, `("end", -1)` its last frame and `("end", 0)` the frame after it. `anchor` is a
+        generated video of this scene or its asset id (it may be declared later in the script);
+        narrations and other items are not anchors. The daemon resolves it after the solve; it
+        is outside the request's identity, so moving it changes no request."""
+        from palladion.generation.generation import ConditioningFrame
+
+        return ConditioningFrame(self, anchor, edge, offset)
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
@@ -399,13 +433,22 @@ class Scene:
 
             file, line = call_site()
             raise RequestRefused("MANIFEST_INVALID", f"asset {asset_id!r} is declared twice in this scene: an id "
-                                 "names one request of any kind", file, line)
+                                 "names one request of any kind: give each its own id", file, line)
 
     @property
     def requests(self) -> list[dict]:
         """The scene's requests of every kind (speech, image, video), in declaration order,
         for the request manifest (C1 FD3; C6-D6)."""
         return [d.request for d in self._declared]
+
+    def _check_requests(self) -> None:
+        """Called by the runner as it writes the request manifest (before anything is built or
+        bought): warns at the declaring lines of what the requests would buy for nothing, or
+        bind with a caveat (`generation.check_requests`)."""
+        if self.generated:
+            from palladion.generation.generation import check_requests
+
+            check_requests(self)
 
     @property
     def speech_requests(self) -> list[dict]:

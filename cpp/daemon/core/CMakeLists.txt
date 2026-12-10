@@ -42,8 +42,17 @@ pld_test(pld_daemon_item_outline_test SOURCES tests/item_outline_test.cpp DEPS p
 # (tests/py/test_tool_provider.py), whose short-lived pld-measure ends under LeakSanitizer in
 # the sanitize build (tests/lsan.supp says what it suppresses and why). They run in this build's daemon, so the sanitize build
 # runs them under AddressSanitizer and UndefinedBehaviorSanitizer.
+# Its bound: the slowest whole run seen, 114 s release (the hosted runner) and 311 s sanitize
+# (palladion-cpu at a load of 31), about five times over, which also leaves room for one test to
+# run to its own bound (TEST_BOUND in tests/py/daemon_test_bound.py, 300 s) while the rest finish.
+# PYTHONUNBUFFERED: what pytest wrote survives a run that ctest ends.
+if(PALLADION_SANITIZE)
+  set(_pld_daemon_python_bound 1500)
+else()
+  set(_pld_daemon_python_bound 600)
+endif()
 add_test(NAME pld_daemon_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
 set_tests_properties(pld_daemon_python PROPERTIES
-  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PALLADION_TYPESET_TOOL=$<TARGET_FILE:pld-measure>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp"
-  TIMEOUT 600)
+  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PALLADION_TYPESET_TOOL=$<TARGET_FILE:pld-measure>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp;PYTHONUNBUFFERED=1"
+  TIMEOUT ${_pld_daemon_python_bound})
