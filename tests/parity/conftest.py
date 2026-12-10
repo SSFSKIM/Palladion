@@ -44,3 +44,8 @@ def pytest_terminal_summary(terminalreporter) -> None:
             Path(artifacts, "parity-owed.txt").write_text("\n".join(lines) + "\n")
         except OSError as e:
             terminalreporter.write_line(f"parity owed: not written to {artifacts} ({e})")
+    grid = sys.modules.get("authoring_grid")
+    if grid is not None and grid.MOVED:
+        terminalreporter.write_sep("-", "authoring grid: gaps that met something else (reported, not failed)")
+        for line in grid.MOVED:
+            terminalreporter.write_line(line)

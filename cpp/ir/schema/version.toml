@@ -5,4 +5,4 @@
 # failing test `SchemaVersion.Fingerprint` prints: the BLAKE3-256 of the binary
 # schema flatc builds from the schema files.
 version = 21
-fingerprint = "0d46b9c7bf885d57d75489d35ba0d8c895cd0146237cd8e10fe5bfd3272872ce"
+fingerprint = "b531c4dc7d8f33b94d43d6b80142adbbf738d2899a3989588b482c4497928d55"

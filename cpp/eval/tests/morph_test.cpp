@@ -1899,6 +1899,134 @@ TEST(Morph, OnlyClipsThatGiveAValueAtASampleAreDependencies) {
   }
 }
 
+// A morph's source placed by a child's position in a view group's coordinates (Read.frame),
+// and the view following the morph's box: the source reads nothing of the view's own place,
+// so the morph does not depend on itself.
+TEST(Morph, ASourceReadingInAViewThatFollowsTheMorphIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto view = s.group();
+  const auto child = s.group(view);
+  s.base(child, P::Translation, constant({1.5, 0, 0}));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, child, C::World, 12).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(view, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// A morph's source placed by a group's box in the group's own coordinates, and the group
+// following the morph's box: the box reads the group's content, nothing of its own place.
+TEST(Morph, ASourceReadingAGroupsBoxInItsOwnCoordinatesIsNoCycle) {
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto g = s.group();
+  s.path(g, data_of(kSquare));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = g;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  s.base(g, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
+  EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+/// A WarpClip on `node` over `interval`: (x, y) to (x + progress y, y).
+void warp(Package& s, std::uint32_t node, std::uint32_t interval) {
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  w.map->outputs = {(s.b.param(1) + s.b.param(0) * s.b.param(2)).id, s.b.param(2).id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(node, P::Geometry, interval, std::move(u));
+}
+
+// A morph's source placed by a warped square's box in the coordinates of the card it lies
+// on, and the card following the morph's box. The warp, started with the morph, captured
+// the square's placement in the card, below the card's root: the card's own place is not
+// in it, nor, while it has not started, is the screen placement a later warp captures.
+TEST(Morph, ASourceReadingAWarpedBoxInItsEmbeddingIsNoCycle) {
+  for (const bool card : {true, false}) {
+    Package s;
+    s.camera();
+    const auto iv = s.frames(10), later = s.frames(4);
+    s.t().root = s.seq({iv, later});
+    const auto view = card ? s.group(0, S::Embedding::PlanarInWorld) : s.group();
+    const auto sq = s.path(view, data_of(kSquare));
+    warp(s, sq, card ? iv : later);
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+    s.base(a, P::Translation, expr({read(s, sq, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    s.pkg->composition->reads.back()->frame = view;
+    const auto m = morph(s, 0, a, z, iv);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    s.base(view, P::Translation, expr({read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+    ir::Diagnostics d;
+    EXPECT_TRUE(ir::build_package(s.wire(), d)) << card << messages(d);
+    EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << card << messages(d);
+  }
+}
+
+// A warp's start brings what placed its node then. On the screen that is its whole chain: a
+// morph's source follows, in a view's coordinates, a square whose warp started before the
+// morph, when a group above the view followed the morph's box (by a clip released since,
+// while the warp holds what it captured). The morph waits for itself.
+TEST(Morph, AWarpOnTheScreenBringsItsPlacementAtItsStart) {
+  Package s;
+  const auto w = s.frames(6), drive = s.frames(3), iv = s.frames(10);
+  s.t().root = s.seq({s.par({w, drive}), iv, s.frames(2)});
+  const auto top = s.group();
+  const auto view = s.group(top);
+  const auto sq = s.path(view, data_of(kSquare));
+  warp(s, sq, w);
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kTriangle));
+  s.base(a, P::Translation, expr({read(s, sq, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = view;
+  const auto m = morph(s, 0, a, z, iv);
+  s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+  const auto c = s.expr_clip(top, P::Translation, drive,
+                             {read(s, m, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.track(top, P::Translation).clips[c]->release = true;
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(s.wire(), d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// Without a read in a frame, a warp's start brings its node's whole chain, as before reads
+// named frames: on a card, the card's place too. Morph A's source follows a warped square on
+// a card whose place followed morph B's box at the warp's start (a clip released before A
+// starts): A bakes after B.
+TEST(Morph, AFramelessWarpOnACardBringsTheCardsPlaceAtItsStart) {
+  Package s;
+  s.camera();
+  const auto bi = s.frames(4), w = s.frames(6), drive = s.frames(3), ai = s.frames(6);
+  s.t().root = s.seq({bi, s.par({w, drive}), ai, s.frames(2)});
+  const auto b = morph(s, 0, s.path(0, data_of(kSquare)), s.path(0, data_of(kTriangle)), bi);
+  s.tween(b, P::MorphProgress, bi, constant({0}), constant({1}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  const auto sq = s.path(card, data_of(kSquare));
+  warp(s, sq, w);
+  const auto c = s.expr_clip(card, P::Translation, drive,
+                             {read(s, b, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id});
+  s.track(card, P::Translation).clips[c]->release = true;
+  const auto a = morph(s, 0, follower(s, sq), s.path(0, data_of(kTriangle)), ai);
+  s.tween(a, P::MorphProgress, ai, constant({0}), constant({1}));
+  ir::Diagnostics d;  // solved, so that each sample has its instant
+  const std::vector<std::uint8_t> wire = s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+  const auto levels = plan_morphs(pb->view(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{b}, {a}}));
+}
+
 // A cycle among morphs: each one's source follows the other's box, so neither can be baked
 // first. And a morph whose own source follows its box waits for itself.
 TEST(Morph, ACycleAmongMorphsIsRefused) {
@@ -2255,6 +2383,50 @@ TEST(Morph, UnderDeferredBakesAMorphNotBakedYetIsNaNAndRefusedNamingIt) {
   ir::Diagnostics in;
   (void)e->evaluate_in(15 * f.s.frame, InstantState::StepsApplied, in);
   EXPECT_EQ(messages(in), "BAKE_INPUT_UNAVAILABLE: " + morph_msg + "\n");
+}
+
+// The mask is per node: a node under a view whose place follows a morph not baked yet is
+// NaN, its own placement included, so a read of it in the view's coordinates, which
+// takes that placement, is NaN too, and the reader is masked and refused like any other.
+TEST(Morph, UnderDeferredBakesAReadInAFrameOfANodeUnderAMaskedViewIsMasked) {
+  MorphInAGroup f;
+  const auto view = f.s.group();
+  f.s.base(view, P::Translation, expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  const auto sq = f.s.path(view, data_of(kSquare));
+  f.s.base(sq, P::Translation, constant({0.5, 0, 0}));
+  const auto in_view = f.s.path(0, data_of(kTriangle));
+  f.s.base(in_view, P::Translation, expr({read(f.s, sq, C::World, 12).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  f.s.pkg->composition->reads.back()->frame = view;
+  // Every component of sq's place in the view, and of its place in its own coordinates
+  // (the identity, which no masked value enters), read by a node that reads nothing else.
+  std::vector<std::uint32_t> placed, own;
+  E sum = f.s.b.constant(1);
+  for (std::uint32_t c = 0; c < 16; ++c)
+    for (const std::uint32_t frame : {view, sq}) {
+      sum = sum + read(f.s, sq, C::World, c) * 0.0;
+      f.s.pkg->composition->reads.back()->frame = frame;
+      (frame == view ? placed : own).push_back(std::uint32_t(f.s.pkg->composition->reads.size() - 1));
+    }
+  f.s.base(f.s.group(), P::Opacity, expr({sum.id}));
+  auto b = f.unbaked();
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (const std::int64_t frame : {0, 15, 30}) {
+    const EvaluatedScene sc = e->evaluate(frame * f.s.frame);
+    for (const std::uint32_t n : {view, sq, in_view}) EXPECT_TRUE(masked(sc, n)) << frame << " " << n;
+    for (std::uint32_t c = 0; c < 16; ++c) {
+      ASSERT_TRUE(sc.has_read[placed[c]] && sc.has_read[own[c]]) << c;
+      EXPECT_TRUE(nan(sc.reads[placed[c]])) << frame << " " << c;
+      EXPECT_EQ(sc.reads[own[c]], identity[c]) << frame << " " << c;
+    }
+  }
+  const std::uint32_t asked[] = {in_view};
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->bakes_available(asked, d));
+  EXPECT_NE(messages(d).find("Morph (node " + std::to_string(f.m) + ") draws a Morph"), std::string::npos)
+      << messages(d);
 }
 
 // Without the option, the build's own evaluator before a morph's level is as it was: the morph

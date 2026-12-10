@@ -146,10 +146,12 @@ class ReadChannel(object):
     # Component `component` of `property`, every track applied (absolute and additive).
     Property = 0
     # Element `component` (0-15, column-major as Mat4f) of the node's world transform,
-    # its ancestors' layout origins included.
+    # its ancestors' layout origins included (or of its transform relative to the read's
+    # frame, Read.frame).
     World = 1
     # Component `component` of the box over the anchors (the on-curve points) of the
-    # node and its descendants' evaluated geometry, in world coordinates: 0-2 the
+    # node and its descendants' evaluated geometry, in world coordinates (or the read's
+    # frame's, Read.frame): 0-2 the
     # minimum x, y, z, 3-5 the maximum. Visibility and opacity do not count. Zero in
     # every component when no node of the subtree has geometry (Manim's empty box).
     AnchorBox = 2
@@ -1239,8 +1241,24 @@ class Read(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return False
 
+    # The node whose coordinates a World, AnchorBox or PointsBox read answers in: the
+    # node itself or one of its ancestors. The read is then taken through the product of
+    # the nodes' local transforms below `frame` down to the one read, as the world
+    # transform composes them (layout origins and a Glyph's item placement included);
+    # `frame`'s own transform and layout origin are not in it, so the read depends on
+    # nothing at or above `frame`. A captured read takes that product at the clip's
+    # start. 0xFFFFFFFF (the default) is the world, as without the field. Refused at
+    # validation (PACKAGE_INVALID) on a Property read and when `frame` is not the node or
+    # an ancestor of it.
+    # Read
+    def Frame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def ReadStart(builder):
-    builder.StartObject(5)
+    builder.StartObject(6)
 
 def ReadAddNode(builder, node):
     builder.PrependUint32Slot(0, node, 0)
@@ -1256,6 +1274,9 @@ def ReadAddComponent(builder, component):
 
 def ReadAddCaptured(builder, captured):
     builder.PrependBoolSlot(4, captured, 0)
+
+def ReadAddFrame(builder, frame):
+    builder.PrependUint32Slot(5, frame, 4294967295)
 
 def ReadEnd(builder):
     return builder.EndObject()
@@ -8120,8 +8141,13 @@ def MaterialEnd(builder):
 
 
 
-# At equal depth the later draw in Tier1Section.draws is in front, then
-# sub-element order within a draw. A DisplayReferred draw shows
+# At equal depth as computed the later draw is in front (Tier1Section.draws,
+# then the cards, in order), then sub-element order within a draw. The layers of
+# one InWorldCard take their depth from the card's plane, so they paint in their
+# order (InWorldCard.draws) at every sample on every device. Surfaces that
+# coincide only in exact arithmetic (a card against a mesh, two cards whose plane
+# matrices differ, two tilted coplanar meshes) compare their depths as each is
+# rounded, which may decide differently on different devices. A DisplayReferred draw shows
 # material.base_color.rgb as display-linear colour with alpha base_color.a, unlit,
 # emission ignored. A scene-referred draw with no light and a zero environment
 # shows its emission, with straight alpha base_color.a.

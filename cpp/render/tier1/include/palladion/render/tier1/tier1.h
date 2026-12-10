@@ -18,16 +18,32 @@
 // Both refuse a sample list longer than 4096 fragments (abuf_px_cs counts a pixel's list, tile a
 // sample's).
 //
-// Ties at equal depth (snapshot.fbs: the later draw is in front), and exactly where they hold:
-//   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw, always.
-//   translucent vs translucent  both depths from the depth plane (msaa.slang), the same arithmetic: the
-//                               later draw, always.
-//   opaque vs translucent     the translucent depth from the plane, the opaque from the rasteriser: the
-//                             later draw where the two representations agree (surfaces parallel to the
-//                             image plane, whose depth is one constant: the fixtures' quads); elsewhere
-//                             (tilted coplanar surfaces) the per-sample rounding of the two decides,
-//                             deterministically per device. Making them agree would need the opaque
-//                             pass to write shader depth, which costs early Z (S3's mechanism; residue).
+// Ties at equal depth (snapshot.fbs: at equal depth as computed the later draw is in front, then the
+// sub-element), and exactly where they hold:
+//   layers of one card        every layer's depth is the card's plane's, made once per card and step
+//                             from its matrix alone (tier1.cpp, card_depth_plane) and evaluated in one
+//                             fixed order (tier1_depth.slang): the same bits for each at every sample, on
+//                             every device and whatever compiled it: the card's content paints in its
+//                             draw order, always (K6.g).
+//   cards with one transform  the same plane, the same bits: the later card, always.
+//   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw where
+//                             the two rasterised depths are equal (the same triangles: always).
+//   translucent vs translucent  each depth from its own primitive's depth plane (msaa.slang): the later
+//                             draw where the two planes come out bit-equal (the same triangles;
+//                             surfaces parallel to the image plane). Where coplanar surfaces are tilted
+//                             and drawn by different primitives or transforms, the per-sample rounding
+//                             of each depth decides, deterministically per device and preset, not
+//                             across devices:
+//                               - two meshes;
+//                               - a mesh and a card;
+//                               - two cards whose plane matrices differ.
+//   opaque vs translucent     the translucent depth from its plane (a card's from the card's), the opaque
+//                             from the rasteriser: the later draw where the two representations agree
+//                             (surfaces parallel to the image plane, whose depth is one constant: the
+//                             fixtures' quads); elsewhere (tilted coplanar surfaces) the per-sample
+//                             rounding of the two decides, deterministically per device. Making them
+//                             agree would need the opaque pass to write shader depth, which costs early
+//                             Z (S3's mechanism; residue).
 //
 // Y10, per pixel of the output size (textures single-sample, sampled and storage, copy source):
 //   ow      RGBA16Float  O3 (rgb), W3 (a)
@@ -63,7 +79,18 @@
 //
 // Cards (FD10, snapshot.fbs InWorldCard): each Draw2D of a card is a quad on the card's plane, both
 // faces drawn, after the translucent meshes, riding the transparency pass with key (card's draw
-// index, its position in the card) and alpha = paint alpha x opacity x coverage. Coverage is Slug's
+// index, its position in the card), depth the card's plane's at the sample (not the quad's own), and
+// alpha = paint alpha x opacity x coverage. The plane's depth at a pixel's centre is correctly rounded
+// unless the fragment's depth is smaller than the depth at the card's anchor (its origin on screen) by a
+// factor of more than about 5 x 10^5; beyond that its error stays below about 2^-42 of the anchor's
+// depth (for frames up to 8191 pixels a side; a larger frame lowers the factor and raises the bound). A
+// sample's depth adds its offset times the slopes cut to 22 bits: up to 2^-22 of the slope times 3/8 of
+// a pixel more, and a rounding (Tier1CardDepth's tests hold both bounds).
+// The layers' tie at a sample rests on their sample depths coming from one compiled site with equal
+// inputs (the resolve's readNode, whose two callers never compare with each other; the tile pass's
+// tileSampleDepth), not on the arithmetic: sampleDepthAt's additions are not `precise` and Vulkan may
+// group them differently at two sites (issue #2), so a card's layers are never given two.
+// Coverage is Slug's
 // (tier1_card.slang) from the path's curves, cubic segments converted to quadratics within 1/8192 of
 // the path's extent; a fragment of alpha 0 adds no layer. A DisplayReferred card shows its paint as
 // display-linear colour (sRGB-decoded); a SceneReferred one is lit as a surface of the paint's colour,
