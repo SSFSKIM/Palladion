@@ -59,7 +59,9 @@
 // - Paint (the paint step, frame_snapshot.cpp's draws): presence is the conjunction of
 //   the chain's Visible on the pieces between their tracks' steps; a footprint applies
 //   the snapshot's draw tests (opacity_shows, fill_shows, stroke_shows) to upper bounds
-//   and inflates by half the stroke's width; a function curve's footprint is chords
+//   and inflates by half the width the stroke is drawn at, its StrokeWidth times the
+//   StrokeScale inherited down the tree (drawn_stroke_width, the one place a drawn width
+//   is formed here; StrokeScale is a Morph's own, not its bake's); a function curve's footprint is chords
 //   sampled here (sample_curve), inflated by its own tolerance and a bound of the one
 //   playback selects (curve_chords states playback's branches); refused where playback
 //   may fall back to the unscaled tolerance through a stretch that is not finite.
@@ -650,6 +652,18 @@ struct RangeEvaluator::Impl {
   };
   std::optional<std::vector<FootprintBox>> footprint(std::uint32_t node, std::int64_t a, std::int64_t b,
                                                      ir::Diagnostics& d) const;
+  /// A product down the tree as scene.cpp's paint step forms it (opacity, stroke_scale):
+  /// the parent's times the node's own `id`, root-down, each product through the table's
+  /// rule. `memo` holds each node's product over [a, b), for one property and one range.
+  std::optional<Interval> inherited(std::uint32_t node, S::PropertyId id, std::int64_t a, std::int64_t b,
+                                    std::map<std::uint32_t, Interval>& memo, ir::Diagnostics& d) const;
+  /// The width the snapshot draws `node`'s stroke at over [a, b), the one value its
+  /// stroke test and its reach are asked of (frame_snapshot.cpp stroke_width): StrokeWidth
+  /// times the inherited StrokeScale (`scales`, inherited()'s memo), enclosing both that f64
+  /// product and its f32 narrowing, which the snapshot writes. Every use of a drawn
+  /// stroke's width here takes it from this, so the two sides cannot drift apart.
+  std::optional<Interval> drawn_stroke_width(std::uint32_t node, std::int64_t a, std::int64_t b,
+                                             std::map<std::uint32_t, Interval>& scales, ir::Diagnostics& d) const;
   /// A function curve's chords for a footprint under world transform `w` (over the
   /// range), and the slack (frame units) a drawn point may lie from them.
   struct Chords {
@@ -2316,6 +2330,42 @@ std::optional<RangeEvaluator::Impl::Chords> RangeEvaluator::Impl::curve_chords(s
   return Chords{slot, slack};
 }
 
+std::optional<Interval> RangeEvaluator::Impl::inherited(std::uint32_t node, S::PropertyId id, std::int64_t a,
+                                                       std::int64_t b, std::map<std::uint32_t, Interval>& memo,
+                                                       ir::Diagnostics& d) const {
+  std::vector<std::uint32_t> path;
+  for (std::int64_t i = node; i >= 0; i = nodes[std::size_t(i)].parent) path.push_back(std::uint32_t(i));
+  std::optional<Interval> o;
+  for (auto i = path.rbegin(); i != path.rend(); ++i) {
+    if (auto it = memo.find(*i); it != memo.end()) {
+      o = it->second;
+      continue;
+    }
+    auto own = property(*i, id, a, b, d);
+    if (!own) return std::nullopt;
+    o = o ? mul(*o, (*own)[0]) : (*own)[0];
+    memo.emplace(*i, *o);
+  }
+  return o;
+}
+
+std::optional<Interval> RangeEvaluator::Impl::drawn_stroke_width(std::uint32_t node, std::int64_t a, std::int64_t b,
+                                                                std::map<std::uint32_t, Interval>& scales,
+                                                                ir::Diagnostics& d) const {
+  // stroke_width(n) = n[StrokeWidth] * n.stroke_scale, in that order; then f32 (rounding
+  // to nearest is monotone, so the narrowed ends bound the narrowed values).
+  const auto own = property(node, S::PropertyId::StrokeWidth, a, b, d);
+  if (!own) return std::nullopt;
+  const auto scale = inherited(node, S::PropertyId::StrokeScale, a, b, scales, d);
+  if (!scale) return std::nullopt;
+  Interval w = mul((*own)[0], *scale);
+  if (!w.empty()) {
+    w.lo = std::min(w.lo, double(float(w.lo)));
+    w.hi = std::max(w.hi, double(float(w.hi)));
+  }
+  return w;
+}
+
 std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::uint32_t node, std::int64_t a,
                                                                          std::int64_t b, ir::Diagnostics& d) const {
   const RangeKey key{node, a, b};
@@ -2328,7 +2378,8 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
   std::vector<std::uint32_t> sub;
   subtree_of(node, children, sub);
   std::vector<FootprintBox> out;
-  std::map<std::uint32_t, Interval> opacity;  // each node's effective opacity: its parent's times its own
+  // Each node's effective opacity and stroke scale: its parent's times its own.
+  std::map<std::uint32_t, Interval> opacity, scales;
   for (std::uint32_t m : sub) {
     const NodeInfo& n = nodes[m];
     if (n.geo == Geo::Refused) return refuse(d, *n.refusal_code, m, n.name + ": " + n.refusal), std::nullopt;
@@ -2348,41 +2399,35 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
     };
     {
       // scene.cpp's paint step: opacity = parent opacity * Opacity, down from the root.
-      std::vector<std::uint32_t> path;
-      for (std::int64_t i = m; i >= 0; i = nodes[std::size_t(i)].parent) path.push_back(std::uint32_t(i));
-      std::optional<Interval> o;
-      for (auto i = path.rbegin(); i != path.rend(); ++i) {
-        if (auto it = opacity.find(*i); it != opacity.end()) {
-          o = it->second;
-          continue;
-        }
-        auto own = value(*i, S::PropertyId::Opacity);
-        if (!own) return std::nullopt;
-        o = o ? mul(*o, *own) : *own;
-        opacity.emplace(*i, *o);
-      }
+      const auto o = inherited(m, S::PropertyId::Opacity, a, b, opacity, d);
+      if (!o) return std::nullopt;
       jump = jump || o->may_jump;
       if (!opacity_shows(top(*o))) continue;
     }
     auto fo = value(m, S::PropertyId::FillOpacity);
     if (!fo) return std::nullopt;
     const bool fill = fill_shows(top(*fo));
-    auto width = value(m, S::PropertyId::StrokeWidth);
+    // The width the stroke is drawn at (its StrokeWidth times its inherited StrokeScale),
+    // which both the stroke test and the reach are asked of.
+    const auto width = drawn_stroke_width(m, a, b, scales, d);
     if (!width) return std::nullopt;
+    jump = jump || width->may_jump;
     auto so = value(m, S::PropertyId::StrokeOpacity);
     if (!so) return std::nullopt;
     const bool stroke = stroke_shows(top(*width), top(*so));
     if (!fill && !stroke) continue;
-    // A stroke reaches half its width (as the snapshot narrows it, float) from the path,
-    // in frame units whatever the transform: the ruled proxy. A mitred corner's tip
-    // reaches further (range.h); the caller's clearance margin stands in front of it.
+    // A stroke reaches half its drawn width from the path, in frame units whatever the
+    // transform: the ruled proxy. A mitred corner's tip reaches further (range.h); the
+    // caller's clearance margin stands in front of it. Only a positive width draws (the
+    // stroke test), so the upper end alone bounds the reach.
     double reach = 0;
     if (stroke) {
-      if (!finite(*width))
-        return unsupported(d, m, "its stroke width may be NaN or unbounded over the range"), std::nullopt;
-      reach = above(std::max(width->hi, double(float(width->hi))) * 0.5);
-      if (!std::isfinite(reach))
-        return unsupported(d, m, "its stroke's reach over the range is not finite"), std::nullopt;
+      if (width->may_be_nan || !std::isfinite(width->hi))
+        return unsupported(d, m,
+                           "its stroke's drawn width (its stroke_width times its inherited stroke_scale, as f32) may "
+                           "be NaN or not finite over the range"),
+               std::nullopt;
+      reach = above(width->hi * 0.5);
     }
     auto w = world(m, a, b, d);
     if (!w) return std::nullopt;

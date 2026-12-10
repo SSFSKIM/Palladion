@@ -423,7 +423,10 @@ class Pass {
   // the witness in its place: a gap at the clearance, or within rounding of it, is not a hit.
   // Limit: the spread bounds a translating box's motion; a turning hull within one Flick may be
   // called in the way when it is only unproven (this words a refusal; it never accepts a candidate).
-  // Nothing, with the diagnostics, where the range evaluator refuses.
+  // A box of a node whose points box is not answered (a trim that varies or reads a slider, a
+  // function curve), though its footprint was, has no spread: it is not known to meet, and the
+  // points box's refusal is no cause of anything (the footprint, which the proof used, stood).
+  // Nothing, with the diagnostics, where the range evaluator refuses what the proof itself asked.
   std::optional<bool> meets(const Avoider& a, const Piece& p, std::int64_t t, std::uint32_t o) {
     ir::Diagnostics why;
     const auto refused = [&](std::int64_t obstacle) -> std::optional<bool> {
@@ -445,8 +448,9 @@ class Pass {
       const std::optional<eval::Presence> its = range_.visible(f.node, t, t + 1, why);
       if (!its) return refused(o);
       if (!its->always) continue;
-      const std::optional<eval::SweptBox> points = range_.box(f.node, t, t + 1, why);
-      if (!points) return refused(o);
+      ir::Diagnostics spread_why;  // dropped: an unanswered spread only leaves the box unwitnessed
+      const std::optional<eval::SweptBox> points = range_.box(f.node, t, t + 1, spread_why);
+      if (!points) continue;
       double spread = 0;
       for (const Interval& x : points->components) spread = std::max(spread, x.hi - x.lo);
       const auto in = [&](double edge, double toward) {
