@@ -597,6 +597,18 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
   const std::optional<std::vector<std::uint8_t>> parts = parts_with_runtime_input(pkg, comp);
   if (!parts) return true;
   bool ok = true;
+  // The camera's view group (C3 AD4): the bake takes what lies below it in the group's
+  // coordinates (take_endpoint), so the walk of an ancestor chain stops at it. A curve's points
+  // are the exception: its sampling follows its drawn stretch, the camera's included (scene.cpp
+  // run_geometry, a named exception of the view group's property), so its chain is walked whole.
+  const std::uint32_t group = comp.view_group();
+  std::optional<std::vector<std::uint32_t>> frames;  // point_frames, made at the first that needs it
+  auto stops_at_group = [&](std::int64_t root, std::size_t k) {
+    if (group == kWorldFrame) return false;
+    if (k >= 2) return true;
+    if (!frames) frames = point_frames(comp, false);
+    return (*frames)[std::size_t(root)] != kWorldFrame;
+  };
   for (std::uint32_t node : morphs) {
     const auto roots = bake_roots(comp, node);
     bool found = false;
@@ -608,7 +620,9 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
       const bool held_morph = k < 2 && roots[k] >= 0 && morph_of(*comp.nodes()->Get(std::uint32_t(roots[k])));
       std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
       if (held_morph) held |= kPartProgress;
+      const bool stop = roots[k] >= 0 && stops_at_group(roots[k], k);
       for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
+        if (stop && std::uint32_t(x) == group) break;  // the camera's transform is not baked
         const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
         held = kPartTransform;
         if (!hit) continue;
@@ -927,15 +941,28 @@ std::int32_t card_of(const S::Composition& comp, std::uint32_t i) {
   return nodes->Get(i)->embedding() == S::Embedding::PlanarInWorld ? std::int32_t(i) : -1;
 }
 
-/// The 2D affine the renderer draws node `i`'s points through (frame_snapshot.cpp): the 2D
-/// part of its world transform on the screen; on a card, of the local transforms from just
-/// below the card's root `card` down to `i`. The identity for `i` < 0 and for the card's root.
+/// The 2D camera's view group (Composition.view_group) if node `i` is it or lies below it, else
+/// -1 (a root's parent, `i` < 0, lies below nothing). The group is Screen content outside any
+/// in-world card (validate.cpp check_view_group).
+std::int32_t view_frame(const S::Composition& comp, std::int32_t i) {
+  const std::uint32_t g = comp.view_group();
+  if (g == kWorldFrame) return -1;
+  for (; i >= 0; i = comp.nodes()->Get(std::uint32_t(i))->parent())
+    if (std::uint32_t(i) == g) return std::int32_t(g);
+  return -1;
+}
+
+/// The 2D affine node `i`'s points are taken through: the 2D part of the product of the local
+/// transforms from just below `frame` down to `i`, `frame` an in-world card's root (the affine the
+/// renderer draws the card's content with, frame_snapshot.cpp) or the view group (the content's
+/// scene coordinates, which Manim aligns in, without the camera's transform: C3 AD4); of its world
+/// transform where `frame` < 0. The identity for `i` < 0 and for `frame` itself.
 std::array<double, 6> drawn_affine(const S::Composition& comp, const EvaluatedScene& scene, std::int32_t i,
-                                   std::int32_t card) {
+                                   std::int32_t frame) {
   if (i < 0) return {1, 0, 0, 1, 0, 0};
-  if (card < 0) return affine2(scene.nodes[std::size_t(i)].world);
+  if (frame < 0) return affine2(scene.nodes[std::size_t(i)].world);
   Mat4 m = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-  for (std::int32_t j = i; j != card; j = comp.nodes()->Get(std::uint32_t(j))->parent())
+  for (std::int32_t j = i; j != frame; j = comp.nodes()->Get(std::uint32_t(j))->parent())
     m = multiply(scene.nodes[std::size_t(j)].local, m);
   return affine2(m);
 }
@@ -1032,7 +1059,14 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
   // 4x4: a parent turned out of the plane, or flattened along z, still draws by its 2D part.
   const std::int32_t parent = comp.nodes()->Get(node)->parent();
   const std::int32_t card = card_of(comp, node), from = card_of(comp, x);
-  std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), from);
+  // On the screen, below the camera's view group (C3 AD4): the endpoint and the morph's parent
+  // in the group's coordinates, so that no step of the bake reads the camera's transform. The
+  // validator holds a morph and its endpoints all under the group or none of them
+  // (check_view_group); where they are not, both are taken through their world transforms.
+  const std::int32_t view = from < 0 && card < 0 && view_frame(comp, std::int32_t(x)) == view_frame(comp, std::int32_t(node))
+                                ? view_frame(comp, std::int32_t(node))
+                                : -1;
+  std::array<double, 6> a = drawn_affine(comp, scene, std::int32_t(x), from >= 0 ? from : view);
   if (from != card) {
     // Drawn in another plane than the morph's: onto the morph's, where the two coincide.
     if (from < 0 || card < 0)
@@ -1069,7 +1103,7 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
     a = {c[0] * a[0] + c[2] * a[1], c[1] * a[0] + c[3] * a[1], c[0] * a[2] + c[2] * a[3],
          c[1] * a[2] + c[3] * a[3], c[0] * a[4] + c[2] * a[5] + c[4], c[1] * a[4] + c[3] * a[5] + c[5]};
   }
-  const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card);
+  const std::array<double, 6> b = drawn_affine(comp, scene, card == std::int32_t(node) ? -1 : parent, card >= 0 ? card : view);
   const double det = b[0] * b[3] - b[1] * b[2];
   if (det == 0 || !std::isfinite(det))
     return invalid(d, comp, node,
