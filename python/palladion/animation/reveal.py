@@ -17,7 +17,10 @@ def drawn_members(subject, *, inverted: bool = False) -> list:
     points, in Manim's order (`family_members_with_points`), or, `inverted`, in the order
     Manim's `invert(recursive=True)` leaves the family (each member's members reversed,
     itself before them). Every walk of drawn members of the reveals comes here, so what
-    a typeset subject must declare first (an equation's glyphs) is asked in one place."""
+    a typeset subject must declare first is asked in one place (`declared`): an
+    equation's or a text's glyphs, which are its drawn members as Manim's glyph paths
+    are, the typeset node itself drawing nothing once they are declared."""
+    declared(subject)
     if not inverted:
         return subject.family_members_with_points()
     out, stack = [], [subject]
@@ -31,6 +34,25 @@ def drawn_members(subject, *, inverted: bool = False) -> list:
             seen.add(id(m))
             kept.append(m)
     return [m for m in reversed(kept) if m._has_own_points()]
+
+
+def declared(subject) -> None:
+    """Declares, before a walk of `subject`'s family, every member that declares its
+    members on demand (the kernel's `_resolve_for_view`: an equation or a text its
+    glyphs, a part or selection of one the glyphs it selects), down the family as each
+    declaration makes it. Declaring is not an edit of the picture; at the hand-over, where
+    the reveals ask, the tree has settled."""
+    from palladion.mobject.animate import _declares_on_demand
+
+    seen, stack = set(), [subject]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        if _declares_on_demand(m):
+            m._resolve_for_view()
+        stack.extend(m._submobjects)
 
 
 def refuse_typeset_items(subject, what: str) -> None:
@@ -49,4 +71,4 @@ def refuse_typeset_items(subject, what: str) -> None:
                                   "until then fade it in whole, or put the pieces in a group of their own")
 
 
-__all__ = ["drawn_members", "refuse_typeset_items"]
+__all__ = ["declared", "drawn_members", "refuse_typeset_items"]
