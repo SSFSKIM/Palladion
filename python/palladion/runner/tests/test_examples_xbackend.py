@@ -45,6 +45,7 @@ def _fake_engine(monkeypatch, mod, device: str, tier1=TIER1, renders=None, compa
             return subprocess.CompletedProcess(cmd, compare_status, "", "")
         if renders is not None:
             renders.append(cmd)
+        assert Path(cmd[2]).is_absolute(), f"the native renderer runs at cwd=/ and needs an absolute package: {cmd}"
         if cmd[1] == "frame":
             f = int(cmd[cmd.index("--frame") + 1])
             Path(cmd[cmd.index("--png") + 1]).write_bytes(b"png")
@@ -144,6 +145,17 @@ def test_a_failing_comparison_fails_the_job(monkeypatch, tmp_path):
     assert status == 1 and not any(r["pass"] for r in results)
 
 
+def test_a_malformed_scene_fails_and_the_next_is_still_compared(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["a", "b"], monkeypatch)
+    m = json.loads((mac / "a" / "xbackend" / "frames.json").read_text())
+    m["probes"][0].pop("frame")
+    (mac / "a" / "xbackend" / "frames.json").write_text(json.dumps(m))
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["a", "b"])
+    assert status == 1 and len(compares) == RC.XBACKEND_FRAMES
+    assert [r["pass"] for r in results if r["scene"] == "a"] == [False]
+    assert all(r["pass"] for r in results if r["scene"] == "b")
+
+
 def test_a_supported_scene_without_artifacts_fails(monkeypatch, tmp_path):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
     status, _, results = _cross(monkeypatch, tmp_path, mac, ["s", "missing"])
@@ -157,6 +169,9 @@ def test_a_supported_scene_without_artifacts_fails(monkeypatch, tmp_path):
     lambda m: m["frames"].append(dict(m["frames"][0])),  # one frame twice
     lambda m: m.update(count=COUNT - 1),  # not the kept render's count
     lambda m: m["probes"].pop(),  # a probe missing
+    lambda m: m["frames"][1].update(file=m["frames"][0]["file"]),  # two rows open one PNG
+    lambda m: [f.update(tier1=False) for f in m["frames"]],  # a 3D frame's class contradicts its probe
+    lambda m: m["probes"][0].pop("tier1"),  # a malformed probe row
 ])
 def test_a_reference_manifest_that_is_not_the_rule_fails_uncompared(monkeypatch, tmp_path, edit):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch, edit=edit)

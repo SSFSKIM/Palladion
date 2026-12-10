@@ -59,10 +59,23 @@ def manifest_problems(m: dict, count: int, backend: str) -> list[str]:
     if probes != replay_check.xbackend_probes(count):
         out.append(f"probes {probes} are not the probe frames of {count}")
         return out
-    want = replay_check.xbackend_choice(count, {p["frame"]: bool(p["tier1"]) for p in m["probes"]})
+    classes = {p["frame"]: p["tier1"] for p in m["probes"]}
+    if not all(isinstance(t, bool) for t in classes.values()):
+        out.append("a probe's class is not true or false")
+        return out
+    want = replay_check.xbackend_choice(count, classes)
     got = [f["frame"] for f in m.get("frames", [])]
     if got != want:
         out.append(f"frames {got}, the rule asks for {want}")
+    # Each compared artifact is named by its validated id, and its class is its probe's.
+    for f in m.get("frames", []):
+        n = f["frame"]
+        if f.get("file") != f"{n:06d}.png":
+            out.append(f"frame {n} names {f.get('file')!r}")
+        if f.get("tier1") is not classes.get(n):
+            out.append(f"frame {n}'s class is not its probe's")
+        if f.get("entity") != (f"{n:06d}.entity" if classes.get(n) else None):
+            out.append(f"frame {n} names entity {f.get('entity')!r}")
     if not str(m.get("device", "")).startswith(backend + " "):
         out.append(f"rendered on {m.get('device')!r}, not {backend}")
     return out
@@ -94,17 +107,22 @@ def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path)
         count = frame_count(ms)
         reference = json.loads((ms / "xbackend" / "frames.json").read_text())
         sized = sized_of(ms)
+        problems = manifest_problems(reference, count, "metal")
     except (OSError, KeyError, ValueError, TypeError) as e:
         return fail(f"the mini's artifacts for this supported scene: {type(e).__name__}: {e}")
-    if problems := manifest_problems(reference, count, "metal"):
+    if problems:
         return fail("the mini's manifest: " + "; ".join(problems))
     here = rt / scene
     result: dict = {"failures": []}
     replay_check.xbackend_frames(ms / "run" / "scene.pldn", count, sized, env, here, result)
     if result["failures"]:
         return fail("; ".join(result["failures"]))
-    candidate = json.loads((here / "frames.json").read_text())
-    if problems := manifest_problems(candidate, count, "vulkan"):
+    try:
+        candidate = json.loads((here / "frames.json").read_text())
+        problems = manifest_problems(candidate, count, "vulkan")
+    except (OSError, KeyError, ValueError, TypeError) as e:
+        return fail(f"this host's manifest: {type(e).__name__}: {e}")
+    if problems:
         return fail("this host's manifest: " + "; ".join(problems))
     # The same frames, by id: both lists are xbackend_choice of their own probes, so a difference
     # in which probes ran the 3D pass shows here.

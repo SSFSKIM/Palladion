@@ -120,7 +120,8 @@ def supported() -> list[tuple[str, list[str]]]:
 
 
 XBACKEND_FRAMES = 4  # the frames compared across backends, per scene
-XBACKEND_PROBES = 32  # the frames classified (2D-only or with Tier-1 content) to choose them
+XBACKEND_PROBES = 32  # frames spread evenly and classified (2D-only or Tier-1) to choose them, plus the
+# evenly spread XBACKEND_FRAMES where they fall between (so up to 34)
 
 
 def xbackend_indices(count: int, k: int = XBACKEND_FRAMES) -> list[int]:
@@ -171,22 +172,25 @@ def frame_tier1(package: Path, f: int, sized: list[str], env: dict[str, str], pn
 
 def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, str], out: Path,
                     result: dict) -> None:
-    """Classifies the probe frames of `package` (`count` frames), chooses the frames to compare
-    (xbackend_choice), and renders each with no cache to out/<frame>.png and, with entity ids, its
-    entity buffer (r32uint, raw, the PNG's size), kept as <frame>.entity for a frame with Tier-1
-    content, which xbackend-3d compares (K4's entity measure). out/frames.json lists the frame
-    count, every probe's class, the device that rendered, and the chosen frames.
-    examples_xbackend.py calls this too, on the other host, with the package this host's replay
-    kept."""
+    """Renders the probe frames of `package` (`count` frames) with no cache, each to
+    out/<frame>.png with its class (whether the 3D pass ran), chooses the frames to compare from
+    those classes (xbackend_choice) and keeps only their PNGs, so a compared frame is the very
+    render its class came from. Each chosen frame is also rendered with entity ids; its entity
+    buffer (r32uint, raw, the PNG's size) is kept as <frame>.entity for a frame with Tier-1
+    content, which xbackend-3d compares (K4's entity measure), and the render names the device.
+    out/frames.json lists the frame count, every probe's class, the device, and the chosen
+    frames. examples_xbackend.py calls this too, on the other host, with the package this host's
+    replay kept."""
     out.mkdir(parents=True, exist_ok=True)
     try:
-        with tempfile.TemporaryDirectory(dir=out) as tmp:
-            classes = {f: frame_tier1(package, f, sized, env, Path(tmp) / "probe.png") for f in xbackend_probes(count)}
+        classes = {f: frame_tier1(package, f, sized, env, out / f"{f:06d}.png") for f in xbackend_probes(count)}
         chosen = xbackend_choice(count, classes)
+        for f in classes:
+            if f not in chosen:
+                (out / f"{f:06d}.png").unlink()
         listed, devices = [], set()
         for f in chosen:
-            tier1 = frame_tier1(package, f, sized, env, out / f"{f:06d}.png")
-            entry = {"frame": f, "file": f"{f:06d}.png", "tier1": tier1}
+            entry = {"frame": f, "file": f"{f:06d}.png", "tier1": classes[f]}
             with tempfile.TemporaryDirectory(dir=out) as tmp:
                 e = subprocess.run([str(BIN / "palladion"), "render", str(package), *sized, "--frames", str(f),
                                     "--entity", "--no-cache", "--out", tmp], cwd="/", env=env, capture_output=True,
@@ -195,7 +199,7 @@ def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, 
                 if e.returncode != 0 or not buf.is_file():
                     raise RuntimeError(f"palladion render --entity {f} exited {e.returncode}: {e.stderr.strip()[-1000:]}")
                 devices.add(json.loads((Path(tmp) / "frames.json").read_text())["device"])
-                if tier1:
+                if classes[f]:
                     shutil.move(str(buf), str(out / f"{f:06d}.entity"))
                     entry["entity"] = f"{f:06d}.entity"
             listed.append(entry)
