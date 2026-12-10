@@ -29,7 +29,8 @@
 // coordinates where the node lies below it (package.fbs Composition.view_group; range.h's
 // coordinates), so a camera's value, constant, animated or driven by a slider, changes no choice;
 // frame units elsewhere. A node and an obstacle on the two sides of the group, or an obstacle that
-// holds it, are refused (LAYOUT_UNSUPPORTED).
+// holds it, are refused (LAYOUT_UNSUPPORTED); so is an avoider whose box, or an obstacle whose
+// footprint, reads the camera (SinkReach), on either side of the group.
 //
 // Refusals: no candidate proven clear (AVOID_NO_CLEAR_CANDIDATE, per candidate the first obstacle
 // left unproven with the first and last frames at which it is, said to be in the way, at the frame
