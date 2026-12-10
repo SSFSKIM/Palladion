@@ -205,6 +205,34 @@ def test_a_warning_whose_display_raises_leaves_the_runs_status_and_report(tmp_pa
     assert status == runner.EXIT_UNBOUND and "requests_manifest" in report
 
 
+@pytest.mark.parametrize("raised", [SystemExit(0), SystemExit(3), GeneratorExit()])
+def test_a_warning_whose_display_exits_leaves_the_runs_status_and_report(tmp_path, monkeypatch, raised) -> None:
+    """A showwarning hook that raises a BaseException on replay is contained like any other:
+    the run keeps its own status and writes its report."""
+    def sink(*a, **k):
+        raise raised
+
+    s = _project(tmp_path)
+    s.narrate("narr/intro", SPEECH["spec"]["text"], **{k: v for k, v in SPEECH["spec"].items() if k != "text"})
+    s.timeline = Wait(1)
+    monkeypatch.setattr(type(s), "_check_requests", lambda self: warnings.warn("a plain one", UserWarning))
+    monkeypatch.setattr(warnings, "showwarning", sink)
+    status, report, _ = _run(s, tmp_path)
+    assert status == runner.EXIT_UNBOUND and "requests_manifest" in report
+
+
+def test_an_interrupt_in_a_warnings_display_still_interrupts(tmp_path, monkeypatch) -> None:
+    def sink(*a, **k):
+        raise KeyboardInterrupt
+
+    s = _project(tmp_path)
+    s.timeline = Wait(1)
+    monkeypatch.setattr(type(s), "_check_requests", lambda self: warnings.warn("a plain one", UserWarning))
+    monkeypatch.setattr(warnings, "showwarning", sink)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run(s, ["--out", str(tmp_path / "out")], script=tmp_path / "probe.py")
+
+
 def test_a_warning_raised_as_an_error_leaves_no_stale_manifest(tmp_path) -> None:
     from palladion.generation import GenerationWarning
 
