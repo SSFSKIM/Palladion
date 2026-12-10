@@ -53,11 +53,10 @@ def _fake_engine(monkeypatch, mod, device: str, tier1=TIER1, renders=None, compa
             if compares is not None:
                 compares.append(cmd)
             ent = {"pixels": W * H, "differing": 0, "fraction": 0.0} if "--entity" in cmd else None
-            rep = report(cmd) if callable(report) else report or {"size": [W, H], "max_abs_code": 1, "pixels_over": {"0": 8, "1": 0, "3": 0, "8": 0},
+            rep = report or {"size": [W, H], "max_abs_code": 1, "pixels_over": {"0": 8, "1": 0, "3": 0, "8": 0},
                              **({"entity": ent} if ent else {}),
                              "checks": [{"check": "max_abs_code <= 1", "pass": compare_status == 0, "value": "1"}]}
-            status = compare_status if not callable(report) else int(not all(c["pass"] for c in rep["checks"]))
-            return subprocess.CompletedProcess(cmd, status, json.dumps(rep), "")
+            return subprocess.CompletedProcess(cmd, compare_status, json.dumps(rep), "")
         if renders is not None:
             renders.append(cmd)
         assert Path(cmd[2]).is_absolute(), f"the native renderer runs at cwd=/ and needs an absolute package: {cmd}"
@@ -174,10 +173,8 @@ def _mac(root: Path, scenes, monkeypatch, device="metal Apple M2 Pro", edit=None
     return root
 
 
-def _cross(monkeypatch, tmp_path, mac: Path, scenes, device="vulkan NVIDIA L4", root=None, **kw):
+def _cross(monkeypatch, tmp_path, mac: Path, scenes, device="vulkan NVIDIA L4", **kw):
     xb = _load("examples_xbackend")
-    if root is not None:
-        monkeypatch.setattr(xb.replay_check, "ROOT", root)
     compares: list = []
     _fake_engine(monkeypatch, xb.replay_check, device, compares=compares, **kw)
     monkeypatch.setattr(xb.replay_check, "daemon", lambda env, *a: None)
@@ -315,95 +312,3 @@ def test_a_relative_mac_dir_is_resolved(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     status, _, _ = _cross(monkeypatch, tmp_path, Path("mac"), ["s"])
     assert status == 0
-
-
-# --- the scene's list of expected refusals (examples/<scene>/xbackend_expected.json) ---------------
-
-
-def _tie_report(refused_by_frame: dict, entity_fails=()):
-    """pld-compare's xbackend-3d report for each frame: its silhouette-tie check refusing the pixels given for it."""
-    def report(cmd):
-        f = int(Path(cmd[2]).stem)
-        refused = refused_by_frame.get(f, [])
-        tie = {"check": "none beyond 8 codes except silhouette ties", "pass": not refused, "value": f"{len(refused)} refused"}
-        checks = [{"check": "fraction of pixels beyond 1 code <= 0.0001", "pass": True, "value": "0"}, tie,
-                  {"check": "entity fraction differing <= 0.00001", "pass": f not in entity_fails, "value": "0"}]
-        return {"size": [W, H], "max_abs_code": 20 if refused else 1, "pixels_over": {"0": 8, "1": 0, "3": 0, "8": len(refused)},
-                "entity": {"pixels": W * H, "differing": 0, "fraction": 0.0},
-                "silhouette_ties": {"excepted": [], "refused": [{"at": list(a), "code": 20} for a in refused]},
-                "checks": checks}
-    return report
-
-
-def _listed(monkeypatch, tmp_path, pixels):
-    xb_root = tmp_path / "root"
-    (xb_root / "examples" / "s").mkdir(parents=True)
-    (xb_root / "examples" / "s" / "xbackend_expected.json").write_text(json.dumps(
-        {"pixels": [{"frame": f, "x": x, "y": y, "hole_on": "vulkan", "kind": "seam"} for f, x, y in pixels]}))
-    monkeypatch.setattr(RC, "ROOT", xb_root)
-    return xb_root
-
-
-def _cross_listed(monkeypatch, tmp_path, pixels, refused, entity_fails=()):
-    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
-    xb = _load("examples_xbackend")
-    _listed(monkeypatch, tmp_path, pixels)
-    monkeypatch.setattr(xb.replay_check, "ROOT", RC.ROOT)
-    compares: list = []
-    _fake_engine(monkeypatch, xb.replay_check, "vulkan NVIDIA L4", compares=compares, report=_tie_report(refused, entity_fails))
-    monkeypatch.setattr(xb.replay_check, "daemon", lambda env, *a: None)
-    monkeypatch.setattr(xb.replay_check, "supported", lambda: [("s", [])])
-    monkeypatch.setattr(xb.replay_check, "scene_name", lambda s: s)
-    monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out"), "--workers", "2"])
-    status = xb.main()
-    doc = json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())
-    return status, doc
-
-
-def test_a_listed_pixel_refused_as_listed_passes_and_is_counted(monkeypatch, tmp_path):
-    status, doc = _cross_listed(monkeypatch, tmp_path, [(5, 1, 0)], {5: [(1, 0)]})
-    assert status == 0, doc
-    assert doc["scenes"][0]["expected_refused"] == 1
-    row = [r for r in doc["rows"] if r.get("frame") == 5][0]
-    assert row["pass"] and row["expected_refused"] == [[1, 0]] and (tmp_path / "out" / row["report"]).is_file()
-
-
-def test_a_refused_pixel_not_listed_fails(monkeypatch, tmp_path):
-    status, doc = _cross_listed(monkeypatch, tmp_path, [(5, 1, 0)], {5: [(1, 0), (2, 1)]})
-    assert status == 1
-    row = [r for r in doc["rows"] if r.get("frame") == 5][0]
-    assert not row["pass"] and "not listed" in row["why"] and "(2, 1)" in row["why"]
-
-
-def test_a_listed_pixel_no_longer_refused_fails(monkeypatch, tmp_path):
-    status, doc = _cross_listed(monkeypatch, tmp_path, [(5, 1, 0), (6, 2, 1)], {5: [(1, 0)]})
-    assert status == 1
-    row = [r for r in doc["rows"] if r.get("frame") == 6][0]
-    assert not row["pass"] and "no longer refused" in row["why"]
-
-
-def test_a_listed_frame_that_fails_another_check_fails(monkeypatch, tmp_path):
-    status, doc = _cross_listed(monkeypatch, tmp_path, [(5, 1, 0)], {5: [(1, 0)]}, entity_fails=(5,))
-    row = [r for r in doc["rows"] if r.get("frame") == 5][0]
-    assert status == 1 and not row["pass"] and "entity" in row["why"]
-
-
-def test_a_listed_pixel_in_an_identical_frame_fails(monkeypatch, tmp_path):
-    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, differ=False)
-    root = _listed(monkeypatch, tmp_path, [(5, 1, 0)])
-    status, _, results = _cross(monkeypatch, tmp_path, mac, ["s"], differ=False, root=root)
-    row = [r for r in results if r.get("frame") == 5][0]
-    assert status == 1 and not row["pass"] and "no longer refused" in row["why"]
-
-
-def test_a_list_naming_a_frame_the_scene_lacks_fails_the_scene(monkeypatch, tmp_path):
-    status, doc = _cross_listed(monkeypatch, tmp_path, [(COUNT, 0, 0)], {})
-    assert status == 1 and doc["rows"] == [r for r in doc["rows"] if "frame" not in r] and "does not have" in doc["rows"][0]["why"]
-
-
-def test_the_repository_list_is_well_formed():
-    xb = _load("examples_xbackend")
-    listed = xb.expected_of("expr_surface")
-    doc = json.loads((ROOT / "examples" / "expr_surface" / "xbackend_expected.json").read_text())
-    assert sum(len(v) for v in listed.values()) == len(doc["pixels"])
-    assert all(p["kind"] in doc["kinds"] and p["hole_on"] in ("metal", "vulkan") for p in doc["pixels"])

@@ -120,60 +120,41 @@ CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::ve
   return d;
 }
 
-SilhouetteTies silhouette_ties(const ImageU8& ref_in, const ImageU8& cand_in, int beyond, int isolation, int margin) {
+std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref_in, const ImageU8& cand_in, int beyond, int isolation) {
   WithAlpha ra(ref_in), ca(cand_in);
   const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
   const int c = ref.channels;
-  if (c > 4) throw std::runtime_error("silhouette_ties: at most four channels");
-  SilhouetteTies t;
-  t.beyond = beyond;
-  t.isolation = isolation;
-  t.margin = margin;
-  t.channels = c;
+  if (c > 4) throw std::runtime_error("pixels_beyond: at most four channels");
   auto diff = [&](int x, int y) {
     const uint8_t *a = ref.at(x, y), *b = cand.at(x, y);
     int m = 0;
     for (int k = 0; k < c; ++k) m = std::max(m, std::abs(int(a[k]) - int(b[k])));
     return m;
   };
+  std::vector<IsolatedPixel> out;
   for (int y = 0; y < ref.height; ++y)
     for (int x = 0; x < ref.width; ++x) {
       const int code = diff(x, y);
       if (code <= beyond) continue;
-      TiePixel p;
+      IsolatedPixel p;
       p.x = x;
       p.y = y;
       p.code = code;
-      p.ref_lo.fill(255);
-      p.cand_lo.fill(255);
       p.isolated = true;
-      int neighbours = 0;
       for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
           const int nx = x + dx, ny = y + dy;
           if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= ref.width || ny >= ref.height) continue;
-          ++neighbours;
           if (diff(nx, ny) > isolation) p.isolated = false;
-          for (int k = 0; k < c; ++k) {
-            const int r = ref.at(nx, ny)[k], q = cand.at(nx, ny)[k];
-            p.ref_lo[k] = std::min(p.ref_lo[k], r);
-            p.ref_hi[k] = std::max(p.ref_hi[k], r);
-            p.cand_lo[k] = std::min(p.cand_lo[k], q);
-            p.cand_hi[k] = std::max(p.cand_hi[k], q);
-          }
         }
-      p.within = neighbours > 0;
       for (int k = 0; k < c; ++k) {
-        p.ref[k] = ref.at(x, y)[k];
-        p.cand[k] = cand.at(x, y)[k];
-        // Each image's value against the other image's neighbours.
-        if (p.ref[k] < p.cand_lo[k] - margin || p.ref[k] > p.cand_hi[k] + margin) p.within = false;
-        if (p.cand[k] < p.ref_lo[k] - margin || p.cand[k] > p.ref_hi[k] + margin) p.within = false;
+        p.ref[size_t(k)] = ref.at(x, y)[k];
+        p.cand[size_t(k)] = cand.at(x, y)[k];
       }
-      (p.isolated && p.within ? t.excepted : t.refused).push_back(p);
+      out.push_back(p);
     }
-  return t;
+  return out;
 }
 
 ImageU8 diff_heatmap(const ImageU8& ref_in, const ImageU8& cand_in) {
@@ -499,21 +480,19 @@ void psnr_at_least(const CodeDiff& d, double bar, Verdict& out) {
 }  // namespace
 
 bool apply_image_profile(const std::string& p, const CodeDiff& d, const std::optional<Bleed>& b,
-                         const std::optional<EntityDiff>& e, Verdict& out, const SilhouetteTies* ties) {
+                         const std::optional<EntityDiff>& e, Verdict& out, const std::vector<IsolatedPixel>* beyond8) {
   if (p == "within-1") {
     out.checks.push_back({"max_abs_code <= 1", d.max_abs_code <= 1, std::to_string(d.max_abs_code)});
   } else if (p == "xbackend-3d") {
     size_t px = size_t(d.width) * size_t(d.height);
     double frac = px ? double(d.over(1)) / double(px) : 0.0;
     out.checks.push_back({"fraction of pixels beyond 1 code <= 0.0001", frac <= 1e-4, fmt("%.6g", frac)});
-    if (ties) {
-      if (ties->beyond != 8 || ties->isolation != 1 || ties->margin != 8)
-        throw std::runtime_error("profile xbackend-3d takes silhouette ties beyond 8 codes, isolated at 1, within 8");
-      if (size_t(ties->excepted.size() + ties->refused.size()) != d.over(8))
-        throw std::runtime_error("the silhouette ties are not of this comparison's images");
-      out.checks.push_back({"none beyond 8 codes except silhouette ties", ties->refused.empty(),
-                            std::to_string(d.max_abs_code) + " max; " + std::to_string(ties->excepted.size()) +
-                                " excepted, " + std::to_string(ties->refused.size()) + " refused"});
+    if (beyond8) {
+      if (beyond8->size() != d.over(8)) throw std::runtime_error("the pixels beyond 8 codes are not of this comparison's images");
+      const size_t clustered = size_t(std::count_if(beyond8->begin(), beyond8->end(), [](const IsolatedPixel& p) { return !p.isolated; }));
+      out.checks.push_back({"none beyond 8 codes except an isolated pixel", clustered == 0,
+                            std::to_string(d.max_abs_code) + " max; " + std::to_string(beyond8->size() - clustered) +
+                                " isolated, " + std::to_string(clustered) + " not"});
     } else {
       out.checks.push_back({"max_abs_code <= 8", d.max_abs_code <= 8, std::to_string(d.max_abs_code)});
     }

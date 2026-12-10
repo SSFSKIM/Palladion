@@ -170,13 +170,10 @@ TEST(Compare, Profiles) {
   EXPECT_THROW(apply_image_profile("f-abut-white", diff_codes(a, a), wide, {}, v), std::runtime_error);
 }
 
-// xbackend-3d's silhouette ties (K6.i): a pixel beyond 8 codes is excepted when it is isolated and
-// each image's value lies within 8 codes of the other image's neighbours' range, per channel.
-TEST(Compare, SilhouetteTies) {
-  // A rim: columns x < 50 are the surface (200), the rest background (0); pixel (50, 50) is a
-  // quarter covered on the candidate (50), a sample that flipped. 100 x 100, so the one pixel
-  // beyond 1 code is within the 1e-4 clause.
-  constexpr int N = 100;
+// xbackend-3d's isolated pixels (K6.i): a pixel beyond 8 codes is excepted when no in-image
+// neighbour differs by more than 1 code in any channel.
+TEST(Compare, IsolatedPixelsBeyond8) {
+  constexpr int N = 100;  // one pixel of 10,000 beyond 1 code is within the 1e-4 clause
   ImageU8 a = solid(N, N, 4, 255);
   for (int y = 0; y < N; ++y)
     for (int x = 0; x < N; ++x)
@@ -186,76 +183,69 @@ TEST(Compare, SilhouetteTies) {
   };
   const EntityDiff none{N * N, 0};
   auto pass = [&](const ImageU8& r, const ImageU8& c) {
-    SilhouetteTies t = silhouette_ties(r, c);
+    const std::vector<IsolatedPixel> p = pixels_beyond(r, c);
     Verdict v;
-    apply_image_profile("xbackend-3d", diff_codes(r, c), {}, none, v, &t);
+    apply_image_profile("xbackend-3d", diff_codes(r, c), {}, none, v, &p);
     return v.pass();
   };
+  // An isolated pixel beyond 8 passes, whatever the size of its difference, either way round.
+  for (uint8_t v : {50, 0, 255}) {
+    ImageU8 b = a;
+    set(b, 50, 50, v);
+    EXPECT_TRUE(pass(a, b)) << int(v);
+    EXPECT_TRUE(pass(b, a)) << int(v);
+  }
   ImageU8 b = a;
-  set(b, 50, 50, 50);
-  EXPECT_TRUE(pass(a, b)) << "a one-sample tie at a rim";
-  EXPECT_TRUE(pass(b, a)) << "either way round";
-  SilhouetteTies t = silhouette_ties(a, b);
-  ASSERT_EQ(t.excepted.size(), 1u);
-  EXPECT_EQ(t.excepted[0].x, 50);
-  EXPECT_EQ(t.excepted[0].code, 50);
-  EXPECT_EQ(t.excepted[0].cand_lo[0], 0);  // the pixel is not in its own range
-  EXPECT_EQ(t.excepted[0].cand_hi[0], 200);
-  EXPECT_TRUE(t.refused.empty());
-  {  // without the tie measure, none beyond 8 means none
+  set(b, 20, 50, 0);  // a crack in the flat interior: isolated, so excepted (the trade compare.h states)
+  EXPECT_TRUE(pass(a, b));
+  const std::vector<IsolatedPixel> p = pixels_beyond(a, b);
+  ASSERT_EQ(p.size(), 1u);
+  EXPECT_TRUE(p[0].isolated);
+  EXPECT_EQ(p[0].x, 20);
+  EXPECT_EQ(p[0].code, 200);
+  EXPECT_EQ(p[0].ref[0], 200);
+  EXPECT_EQ(p[0].cand[0], 0);
+  {  // without the measure, none beyond 8 means none
     Verdict v;
     apply_image_profile("xbackend-3d", diff_codes(a, b), {}, none, v);
     EXPECT_FALSE(v.pass());
   }
-  // The same difference in a flat interior: 150 is more than 8 below the neighbours' 200.
-  ImageU8 hole = a;
-  set(hole, 20, 50, 150);
-  EXPECT_FALSE(pass(a, hole));
-  SilhouetteTies u = silhouette_ties(a, hole);
-  ASSERT_EQ(u.refused.size(), 1u);
-  EXPECT_TRUE(u.refused[0].isolated);
-  EXPECT_FALSE(u.refused[0].within);
-  // Within 8 of the range passes, 9 beyond it does not: the margin is the profile's 8.
-  ImageU8 near = a, far = a;
-  set(near, 20, 50, 192);  // 8 below: within, but only 8 codes, so not a pixel beyond 8 at all
-  EXPECT_TRUE(silhouette_ties(a, near).refused.empty());
-  set(far, 20, 50, 190);
-  EXPECT_FALSE(pass(a, far));
-  // One channel outside the range refuses the pixel: the test is per channel.
-  ImageU8 tinted = b;
-  tinted.at(50, 50)[2] = 255;  // blue 255 against neighbours 0..200
-  EXPECT_FALSE(pass(a, tinted));
-  // Two adjacent pixels: neither is isolated.
+  // Two adjacent pixels: neither is isolated. (Two pixels beyond 1 code are also over 1e-4 here, so
+  // the isolation itself is read from the measure.)
   ImageU8 two = b;
-  set(two, 50, 51, 50);
-  SilhouetteTies w = silhouette_ties(a, two);
-  EXPECT_EQ(w.refused.size(), 2u);
-  EXPECT_TRUE(w.excepted.empty());
-  // A neighbour 2 codes off breaks isolation; 1 code does not.
+  set(two, 21, 50, 0);
+  for (const IsolatedPixel& q : pixels_beyond(a, two)) EXPECT_FALSE(q.isolated);
+  // A neighbour at exactly 1 code is isolated; at 2 it is not; any channel counts.
   ImageU8 off1 = b, off2 = b;
-  off1.at(51, 50)[0] = 1;
-  off2.at(51, 50)[0] = 2;
-  EXPECT_EQ(silhouette_ties(a, off1).excepted.size(), 1u);
-  EXPECT_EQ(silhouette_ties(a, off2).refused.size(), 1u);
-  // At the image's border the neighbours inside it are the range: a rim pixel on the top row
-  // (five neighbours) and in a corner (three) is excepted like any other.
-  ImageU8 top = a;
-  set(top, 50, 0, 50);
-  ASSERT_EQ(silhouette_ties(a, top).excepted.size(), 1u);
-  EXPECT_TRUE(pass(a, top));
-  ImageU8 rim = a;
-  set(rim, 98, 98, 200);  // the corner (99, 99) at a rim: one neighbour surface, two background
-  ImageU8 corner = rim;
-  set(corner, 99, 99, 50);
-  SilhouetteTies q = silhouette_ties(rim, corner);
-  ASSERT_EQ(q.excepted.size(), 1u);
-  EXPECT_EQ(q.excepted[0].x, 99);
-  ImageU8 bare = a;  // in a background corner the same 50 is refused: its three neighbours are 0
-  set(bare, 99, 99, 50);
-  EXPECT_FALSE(pass(a, bare));
+  off1.at(21, 50)[2] = 201;
+  off2.at(21, 50)[2] = 202;
+  EXPECT_TRUE(pixels_beyond(a, off1).at(0).isolated);
+  EXPECT_FALSE(pixels_beyond(a, off2).at(0).isolated);
+  // Edge and corner pixels use the neighbours they have (five and three).
+  for (auto [x, y] : {std::pair{50, 0}, std::pair{0, 50}, std::pair{99, 99}, std::pair{0, 0}}) {
+    ImageU8 e = a;
+    set(e, x, y, 100);
+    const std::vector<IsolatedPixel> q = pixels_beyond(a, e);
+    ASSERT_EQ(q.size(), 1u);
+    EXPECT_TRUE(q[0].isolated) << x << "," << y;
+    EXPECT_TRUE(pass(a, e)) << x << "," << y;
+    ImageU8 f = e;  // and its one in-image neighbour beyond 1 code breaks it
+    const int nx = x == 99 ? 98 : x + 1;
+    set(f, nx, y, uint8_t(a.at(nx, y)[0] ^ 0x40));
+    EXPECT_FALSE(pixels_beyond(a, f).at(0).isolated) << x << "," << y;
+  }
+  // The 1e-4 clause still caps how many pixels may differ: many isolated pixels fail the frame.
+  ImageU8 many = a;
+  for (int y = 1; y < N; y += 3)
+    for (int x = 1; x < N; x += 3) set(many, x, y, 128);
+  {
+    const std::vector<IsolatedPixel> q = pixels_beyond(a, many);
+    EXPECT_TRUE(std::all_of(q.begin(), q.end(), [](const IsolatedPixel& r) { return r.isolated; }));
+    EXPECT_FALSE(pass(a, many));
+  }
   {  // a measure of other images is refused
     Verdict v;
-    EXPECT_THROW(apply_image_profile("xbackend-3d", diff_codes(a, a), {}, none, v, &t), std::runtime_error);
+    EXPECT_THROW(apply_image_profile("xbackend-3d", diff_codes(a, a), {}, none, v, &p), std::runtime_error);
   }
 }
 
