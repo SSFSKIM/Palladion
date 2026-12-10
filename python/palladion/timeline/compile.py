@@ -118,6 +118,15 @@ def wire(scene) -> bytes:
         _STAND_INS.reset(token)
 
 
+def _placed_at(parent, index: int, item):
+    """Where `item` was placed as item `index` of `parent`: the line of the group that holds it,
+    or of the `.add()` that added it; the item's own for the root."""
+    if parent is None:
+        return item.site
+    site_of = getattr(parent, "_site_of", None)
+    return site_of(index) if site_of is not None else parent.site
+
+
 def _current(cur):
     """`begin(current)` of a clip that starts from the property's current value."""
     return cur
@@ -195,9 +204,8 @@ class Compiler(PresenceMixin):
             if id(x) in self.places:
                 placed_twice = getattr(x, "placed_twice", None)  # a generated video: its own diagnostic
                 if placed_twice is not None:
-                    first = self.places[id(x)].parent
-                    raise placed_twice(x.site if first is None else first.site,
-                                       x.site if parent is None else parent.site)
+                    first = self.places[id(x)]
+                    raise placed_twice(_placed_at(first.parent, first.index, x), _placed_at(parent, index, x))
                 raise ValueError(f"a {type(x).__name__} appears twice in the timeline: write a second animation "
                                  "for the second time")
             self.places[id(x)] = _Place(parent, index)

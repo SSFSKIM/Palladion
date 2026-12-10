@@ -171,7 +171,7 @@ def _validate(scene, request: dict) -> None:
                              file, line) from None
 
 
-def _status(request: dict, entry, scene):
+def _status(request: dict, entry, lock_dir, store):
     """C6's binding status, its conditioning inputs checked as C6's driver checks them
     (`Conditioner.input_fresh`) for the blob and asset sources this verb takes: a changed
     reference is STALE_CONDITIONING. An input that cannot be read yet (an asset not bound,
@@ -181,10 +181,9 @@ def _status(request: dict, entry, scene):
     from palladion_materializer.conditioning import Conditioner, ConditioningUnavailable
     from palladion_materializer.formats import LockDirectory, binding_status
 
-    store = scene.blob_store
     if entry is None or not request.get("conditioning"):
         return binding_status(request, entry, store)
-    inner = Conditioner(store).input_fresh(request, LockDirectory(scene.lock_dir), remember=False)
+    inner = Conditioner(store).input_fresh(request, LockDirectory(lock_dir), remember=False)
 
     def fresh(i, pin) -> bool:
         try:
@@ -195,6 +194,30 @@ def _status(request: dict, entry, scene):
         return binding_status(request, entry, store, input_fresh=fresh)
     except (ConditioningUnavailable, MaterializerError):
         return binding_status(request, entry, store)
+
+
+def _encodable(request: dict, asset_id, file: str, line: int) -> None:
+    """Refuses, naming the field, a declared string UTF-8 cannot encode (an unpaired surrogate):
+    the request is hashed and written as UTF-8, so it would fail there, after the scene's lock
+    directory had been read."""
+    def walk(value, where: str) -> None:
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as e:
+                raise RequestRefused("MANIFEST_INVALID", f"{asset_id!r}: {where} holds an unpaired surrogate "
+                                     f"({value[e.start]!r} at index {e.start}), which UTF-8 cannot encode: write "
+                                     "the character it stands for, or remove it", file, line) from None
+        elif isinstance(value, dict):
+            for k, v in value.items():
+                walk(k, f"{where} key")
+                walk(v, f"{where}.{k}" if isinstance(k, str) and k.isascii() else f"{where}[{k!r}]")
+        elif isinstance(value, (list, tuple)):
+            for k, v in enumerate(value):
+                walk(v, f"{where}[{k}]")
+
+    for key, value in request.items():
+        walk(value, f"request.{key}")
 
 
 def _extend(spec: dict, extra: dict) -> None:
@@ -211,11 +234,11 @@ def _extend(spec: dict, extra: dict) -> None:
 class _Generated:
     """What an image and a video share: the request, and its binding read back."""
 
-    def _declare(self, scene, asset_id: str, kind: str, spec: dict, *, tier, conditioning, renditions,
-                 attempt_cap) -> None:
-        """The request, checked by C6's validator (the last check of a declaration), and its
-        binding read. The constructor checks the id's uniqueness first, makes every other check
-        before this, and registers the asset last (`_register`)."""
+    def _request(self, scene, asset_id: str, kind: str, spec: dict, *, tier, conditioning, renditions,
+                 attempt_cap) -> tuple[str, int]:
+        """The request, its strings checked encodable and the whole checked by C6's validator:
+        the last of a declaration's checks, all made before anything of the scene is changed.
+        Returns the author's (file, line)."""
         self.scene, self.asset_id = scene, asset_id
         request = {"id": asset_id, "kind": kind, "tier": tier, "spec": spec}
         if conditioning:
@@ -226,41 +249,47 @@ class _Generated:
             request["attempt_cap"] = attempt_cap
         file, line = call_site()
         self.declared_at = (file, line)
+        _encodable(request, asset_id, file, line)
         if line > 0:
             request["origin"] = {"file": relpath(file), "line": line}
         _validate(scene, request)
         self.request = request
-        self._read_binding(file, line)
+        return file, line
 
-    def _register(self) -> None:
-        """Declares the asset in its scene (`scene.generated`, `scene.requests`), whether made
-        by the scene's verb or constructed directly: the last step of a construction that
-        succeeded, so one that raised leaves nothing behind and its id free."""
-        self.scene.generated.append(self)
-        self.scene._declared.append(self)
-
-    def _read_binding(self, file: str, line: int) -> None:
+    def _bind(self, file: str, line: int) -> None:
+        """Reads the binding from the scene's lock directory and store without changing the
+        scene, warns of what it finds, and only then, the declaration's last step, records the
+        lock directory and store as read and registers the asset in the scene (`scene.generated`,
+        `scene.requests`), whether made by the scene's verb or constructed directly. A
+        declaration refused anywhere before leaves every attribute of the scene as it was and
+        its id free. (A placeholder plate written into the store stays: the store is content
+        addressed, so an orphan plate is inert.)"""
         from palladion_materializer.plates import declared_size, plate
 
+        scene = self.scene
+        lock_dir, store = scene._lock_sources()
         # The final rendition's declared output size, whatever the tier: a draft is the same
         # request rendered smaller, scaled to it, so nothing moves when an asset binds, when a
         # final replaces a bound draft, or when the author switches tier. Never the delivered
         # media's size.
         self.size = declared_size(self.request)
         # An entry of another kind at the id is C6's binding status's (LOCK_KIND_MISMATCH).
-        entry, self.malformed = read_lock_entry(self.scene, self.asset_id)
+        entry, self.malformed = read_lock_entry(scene, self.asset_id, lock_dir)
         if self.malformed is not None:
             self.status, self.entry = Malformed(self.malformed), None
         else:
-            self.status = _status(self.request, entry, self.scene)
+            self.status = _status(self.request, entry, lock_dir, store)
             self.entry = entry if self.status.bound else None
-        self.plate = None if self.bound else plate(self.request, self.scene.blob_store)
+        self.plate = None if self.bound else plate(self.request, store)
         if self.status.status == "STALE_CONDITIONING":
             self._warn("STALE_CONDITIONING", f"bound to an asset made before {self.status.reason}; the build "
                        "keeps using it", file, line)
         if self.bound and self.status.draft_bound:
             self._warn("DRAFT_ASSET_BOUND", "the scene wants the final tier and the bound entry is a draft",
                        file, line)
+        scene._lock_sources_read(lock_dir, store)
+        scene.generated.append(self)
+        scene._declared.append(self)
 
     def _warn(self, code: str, message: str, file: str, line: int) -> None:
         warnings.warn_explicit(GenerationWarning(code, self.asset_id, message), GenerationWarning, file, line)
@@ -305,11 +334,11 @@ class GeneratedImage(_Generated):
         if seed is not None:
             spec["seed"] = seed
         _extend(spec, extra)
-        self._declare(scene, asset_id, "image", spec, tier=tier,
-                      conditioning=_conditioning(scene, references, None),
-                      renditions={"final": {"quality": quality}} if quality is not None else None,
-                      attempt_cap=attempt_cap)
-        self._register()
+        file, line = self._request(scene, asset_id, "image", spec, tier=tier,
+                                   conditioning=_conditioning(scene, references, None),
+                                   renditions={"final": {"quality": quality}} if quality is not None else None,
+                                   attempt_cap=attempt_cap)
+        self._bind(file, line)
 
     def __repr__(self) -> str:
         return f"GeneratedImage({self.asset_id!r}, {self.status.status})"
@@ -336,21 +365,18 @@ class GeneratedVideo(_Generated, Animation):
             spec["seed"] = seed
         _extend(spec, extra)
         conditioning = _conditioning(scene, references, reference_video, first, last, asset_id)
+        file, line = self._request(scene, asset_id, "video", spec, tier=tier, conditioning=conditioning,
+                                   renditions={"final": {"resolution": resolution}} if resolution is not None
+                                   else None, attempt_cap=attempt_cap)
+        # the leaf's length, from a duration C6 accepted (whole seconds, 2 to 30)
         frame = scene.core.frame  # flicks per frame
-        # a duration C6 refuses is refused by the declaration below; until then any number counts no frames
-        frames = (math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
-                  if isinstance(duration_s, int) and not isinstance(duration_s, bool) else 0)
+        frames = math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
         _refuse_own_span(asset_id, frames, conditioning)
-        # Everything that can refuse runs before the binding is read (it reads the scene's lock
-        # directory, after which the author cannot set it) and before the asset is registered.
         Animation.__init__(self, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
                            key=asset_id)
         self._declared_length = self.length
         self.frames = frames
-        self._declare(scene, asset_id, "video", spec, tier=tier, conditioning=conditioning,
-                      renditions={"final": {"resolution": resolution}} if resolution is not None else None,
-                      attempt_cap=attempt_cap)
-        self._register()
+        self._bind(file, line)  # last: nothing of the scene changes before
 
     def _plan(self, compiler) -> None:
         """Refuses, at the compile, a video on another scene's timeline (its request is that
