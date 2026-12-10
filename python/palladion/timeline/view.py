@@ -77,8 +77,10 @@ def view_group(scene) -> Node:
     g = scene.__dict__.get("_view")
     if g is None:
         g = scene._view = Group(type_name=VIEW_TYPE)
-        if getattr(scene.core, "_compiling", False):  # made by an animation: rolled back with the compile
+        try:  # made by an animation during the compile: rolled back with it
             scene.core.enroll(g)
+        except RuntimeError:  # no compile in progress (`Scene.enroll`'s refusal outside one)
+            pass
     return g
 
 
@@ -155,7 +157,9 @@ def _elide(root: Node, g: Node) -> None:
     property its value (the identity's, or a value stated on it, which is the default),
     its world transform the identity, and its box the root's (it would hold every child of
     the root, at the identity)."""
-    names = type(g)._prop_names()
+    from palladion.core.nodes import Prop
+
+    names = {p.pid: name for name in dir(type(g)) if isinstance(p := getattr(type(g), name, None), Prop)}
 
     def leaf(e):
         if e.op != ExprOp.Read or e.owner.node is not g:
