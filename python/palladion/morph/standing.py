@@ -216,12 +216,12 @@ def reads(t, compiler) -> None:
         for r in _read_targets(_stated_exprs(n)):
             if id(r.node) in family:
                 _refuse(t, f"the base of {_name(n)} (a follow, or a live read)", family[id(r.node)])
-        names = n._prop_names()
+        names = _prop_names(n)
         for c in n.clips():
             hit = next((r.node for r in _read_targets(_clip_exprs(c)) if id(r.node) in family), None)
             if hit is None:
                 continue
-            prop = names.get(c.prop.pid)
+            prop = names[id(c.prop)]
             same = n.clips(prop)
             recs = compiler.written.get((id(n), prop), [])
             k = next(i for i, x in enumerate(same) if x is c)
@@ -389,6 +389,13 @@ def _scanned(compiler) -> list:
                     got.append(n)
         compiler.__dict__["_standing_scanned"] = got
     return got
+
+
+def _prop_names(n) -> dict:
+    """id(Prop) -> its name, for the animatable properties of `n`'s class."""
+    from palladion.core.nodes import Prop
+
+    return {id(v): k for cls in type(n).__mro__ for k, v in vars(cls).items() if isinstance(v, Prop)}
 
 
 def _clip_exprs(c) -> list:
