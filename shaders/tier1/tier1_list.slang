@@ -5,6 +5,7 @@
 // wrappers), so the arithmetic of Y10 has one source.
 #pragma once
 #include "tier1_scene.slang"
+#include "tier1_depth.slang"
 
 // A translucent fragment at one sample: depth (reversed: greater is nearer), key = draw << 16 |
 // sub-element, premultiplied colour as four halves (rg, ba).
@@ -22,15 +23,7 @@ bool inFront(Frag a, Frag b) {
 }
 bool sameKey(Frag a, Frag b) { return a.z == b.z && a.id == b.id; }
 
-// The depth of a fragment at standard 4x sample s, from its depth at the pixel centre and its slopes
-// (msaa.slang's sampleDepth4 re-based): the one formula the build, the list resolve and the tile
-// pass evaluate.
-// [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
-// Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
-[ForceInline]
-float sampleDepthAt(float centre, float2 slope, uint s) {
-    return saturate(centre + slope.x * (kSamplePos4[s].x - 0.5) + slope.y * (kSamplePos4[s].y - 0.5));
-}
+// sampleDepthAt, a sample's depth, is tier1_depth.slang's.
 
 // One sample's stack, front to back with one transmittance T (root I4): a DisplayReferred layer adds
 // T x its colour to O; a SceneReferred layer adds T x its radiance to S and T x its alpha to W.

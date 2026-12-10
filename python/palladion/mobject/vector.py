@@ -10,9 +10,10 @@ direction, and the edits of control points over `family_members_with_points()`
 here either: each edit reaches its members.
 
 A typeset handle's members with points are its glyphs, whose outlines the build
-draws. An edit of control points that would reach them (Manim bends the glyphs'
-outlines) is not available yet: the engine's warp (AD8) will carry it. Until then it
-is refused before anything changes, naming the member.
+draws. Of the edits of control points that would reach them (Manim bends the glyphs'
+outlines), `apply_function` and `make_smooth` are a warp at the scene's start (AD8;
+`Typeset._base_warp_entry`); the others are refused before anything changes, naming the
+member.
 """
 
 from __future__ import annotations
@@ -56,8 +57,16 @@ class VectorFamily:
 
     def change_anchor_mode(self, mode: str):
         assert mode in ["jagged", "smooth"], 'mode must be either "jagged" or "smooth"'
-        for m in self._path_members("change_anchor_mode"):
+        if mode == "jagged":
+            for m in self._path_members("change_anchor_mode"):
+                m._change_anchor_mode_own(mode)
+            return self
+        paths, warped = self._warp_members("change_anchor_mode")
+        entries = [m._base_warp_entry(None, "make_smooth") for m in warped]  # each refuses before anything changes
+        for m in paths:
             m._change_anchor_mode_own(mode)
+        for m, e in zip(warped, entries, strict=True):
+            m._add_base_warp(e)
         return self
 
     def make_smooth(self):
@@ -75,13 +84,27 @@ class VectorFamily:
         """Manim's: `about_point` and `about_edge` are accepted and not used (its
         `VMobject.apply_function` calls `Mobject.apply_function(function)`), so the
         function is applied about the origin."""
-        if any(m._T != (None, None, None) for m in self._path_members("apply_function")):
+        paths, warped = self._warp_members("apply_function")
+        if any(m._T != (None, None, None) for m in paths):
             raise TypeError("apply_function maps the points through a Python function, which cannot move a "
                             "path whose position is an expression: a warp does (C3 AD8)")
         factor = self.pre_function_handle_to_anchor_scale_factor
-        self.scale_handle_to_anchor_distances(factor)
-        self.apply_points_function_about_point(lambda points: np.apply_along_axis(function, 1, points), C.ORIGIN)
-        self.scale_handle_to_anchor_distances(1.0 / factor)
+        mapped = lambda points: np.apply_along_axis(function, 1, points)  # noqa: E731
+        if not warped:
+            self.scale_handle_to_anchor_distances(factor)
+            self.apply_points_function_about_point(mapped, C.ORIGIN)
+            self.scale_handle_to_anchor_distances(1.0 / factor)
+        else:  # the paths' own points here, the outlines' by the warp at the scene's start
+            if factor != 0.01:
+                raise NotImplementedError(f"apply_function: {self!r} pulls its handles to {factor} of their distance "
+                                          "before the map, and the warp at the scene's start carries the outlines' "
+                                          "at Manim's 0.01")
+            entries = [m._base_warp_entry(function, "apply_function") for m in warped]
+            points = [m._function_mapped(mapped, factor) for m in paths]  # all refused before any is written
+            for m, p in zip(paths, points, strict=True):
+                m._set_function_mapped(p)
+            for m, e in zip(warped, entries, strict=True):
+                m._add_base_warp(e)
         if self.make_smooth_after_applying_functions:
             self.make_smooth()
         return self

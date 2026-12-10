@@ -418,7 +418,12 @@ class Placement:
     def shift(self, *vectors) -> Placement:
         _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
-        for m in self._carriers():
+        from .typeset import refuse_bent_glyph_edit
+
+        carriers = self._carriers()
+        for m in carriers:
+            refuse_bent_glyph_edit(m)  # each before any moves
+        for m in carriers:
             m._shift_own(m._shift_in(total))
         return self
 
@@ -454,7 +459,12 @@ class Placement:
         L = None if linear is None else np.asarray(linear)
         if L is not None and L.dtype != object:
             L = L.astype(float)
-        for m in self._carriers():
+        from .typeset import refuse_bent_glyph_edit
+
+        carriers = self._carriers()
+        for m in carriers:
+            refuse_bent_glyph_edit(m)  # each before any moves
+        for m in carriers:
             m._affine_own(*m._affine_in(func, L, about))
         return self
 
@@ -831,6 +841,34 @@ class Placement:
                 raise NotImplementedError(f"{what} would edit the outlines of {m!r}, which the build draws: that is "
                                           "not available yet (the engine's warp, C3 AD8, will carry it)")
         return members
+
+    def _warp_members(self, what: str) -> tuple[list, list]:
+        """The family's members with points for an edit that a warp at the scene's start
+        carries on content whose outlines the build draws (`apply_function`,
+        `make_smooth`): `(paths, warped)`, each warped member's entry made (and refused)
+        before any member changes (`Typeset._base_warp_entry`). A declared glyph is its
+        equation's, edited as one when the equation is in the family, else refused."""
+        _guard_family(self)
+        family = {id(m) for m in self.get_family()}
+        paths, warped = [], []
+        for m in self.family_members_with_points():
+            eq = getattr(m, "_equation", None)  # a declared glyph: its equation is edited as one
+            if getattr(m, "_PATH", False):
+                paths.append(m)
+            elif hasattr(m, "_base_warp_entry"):
+                warped.append(m)
+            elif hasattr(eq, "_base_warp_entry"):
+                if id(eq) not in family:
+                    raise NotImplementedError(f"{what} would edit the outline of {m!r} alone: an edit of an "
+                                              "equation's outline before the timeline maps the whole equation; "
+                                              f"give it on the whole equation, or on the timeline as a warp of the "
+                                              "glyphs (ApplyPointwiseFunction)")
+                if not any(w is eq for w in warped):
+                    warped.append(eq)
+            else:
+                raise NotImplementedError(f"{what} would edit the outlines of {m!r}, which the build draws: that is "
+                                          "not available yet (the engine's warp, C3 AD8, will carry it)")
+        return paths, warped
 
     def repeat(self, count: int) -> Placement:
         for m in self._path_members("repeat"):

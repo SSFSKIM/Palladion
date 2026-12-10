@@ -320,6 +320,7 @@ struct ReadInfo {
   S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t component = 0;
   bool captured = false;
+  std::uint32_t frame = kWorldFrame;  // Read.frame: not enclosed yet (framed)
 };
 
 using RangeKey = std::tuple<std::uint32_t, std::int64_t, std::int64_t>;
@@ -471,6 +472,29 @@ struct RangeEvaluator::Impl {
   }
   bool unavailable(ir::Diagnostics& d, std::uint32_t node, const std::string& what) const {
     return refuse(d, ir::code("BAKE_INPUT_UNAVAILABLE"), node, name(node) + ": " + what);
+  }
+  /// A World or box read in a frame (Read.frame): what this file encloses is the world read,
+  /// so one in a frame is refused where it is used, naming what to write instead. A world box
+  /// carried back through a turned frame is wider than the box in that frame.
+  bool framed(ir::Diagnostics& d, const ReadInfo& e) const {
+    const std::string what = "a read in a frame (Read.frame) is not enclosed yet; ";
+    if (e.channel == S::ReadChannel::World)
+      return unsupported(d, e.node,
+                         what + "read its world transform with no frame, in world coordinates, and compose the "
+                                "frame's inverse (from the frame's own World read) in the expression, or keep "
+                                "the node out of layout's avoidance");
+    return unsupported(d, e.node,
+                       what + "the world box does not give the box in a turned frame: where the frame only "
+                              "translates or scales by positive factors, read the " + channel_name(e.channel) +
+                           " with no frame and carry it into the frame in the expression (an empty box is zero "
+                           "in every frame); where it turns, keep the node out of layout's avoidance");
+  }
+  /// Refuses the first read of `rs` in a frame: checked before a trial origin is, so such a
+  /// read is refused with what to write instead, whatever else it reaches.
+  bool unframed(std::span<const std::uint32_t> rs, ir::Diagnostics& d) const {
+    for (std::uint32_t r : rs)
+      if (reads[r].frame != kWorldFrame && reads[r].channel != S::ReadChannel::Property) return framed(d, reads[r]);
+    return true;
   }
   bool invalid(ir::Diagnostics& d, std::int64_t node, const std::string& what) const {
     return refuse(d, ir::code("PACKAGE_INVALID"), node, (node >= 0 ? name(std::uint32_t(node)) + ": " : "") + what);
@@ -934,7 +958,7 @@ bool RangeEvaluator::Impl::prepare(ir::Diagnostics& d) {
   if (const auto* rs = comp->reads())
     for (const S::Read* r : *rs) {
       if (r->node() >= count) return invalid(d, -1, "a read names a node out of range");
-      reads.push_back({r->node(), r->channel(), r->property(), r->component(), r->captured()});
+      reads.push_back({r->node(), r->channel(), r->property(), r->component(), r->captured(), r->frame()});
     }
 
   // Nodes, parents first.
@@ -1304,7 +1328,7 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uin
   const RangeClip& ce = tr.clips[c];
   const ClipInfo& ci = tracks[k].info[c];
   const Link link(chain, "the captures of " + ci.what);
-  if (!trial_free(ci.captured, tr.node, d)) return std::nullopt;
+  if (!unframed(ci.captured, d) || !trial_free(ci.captured, tr.node, d)) return std::nullopt;
   if (auto it = captures.find({k, c}); it != captures.end()) return it->second;
   // State 2 at its start, the clip itself left out (captures.h).
   const At at{ce.start, 2, self_of(k, c)};
@@ -1330,7 +1354,7 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
     std::copy(base.v.values.begin(), base.v.values.end(), out.begin());
     return out;
   }
-  if (!trial_free(base.live, tr.node, d)) return std::nullopt;
+  if (!unframed(base.live, d) || !trial_free(base.live, tr.node, d)) return std::nullopt;
   if (auto it = starts.find({k, c}); it != starts.end()) return it->second;
   const At at{ce.start, 2, self_of(k, c)};
   for (std::uint32_t r : base.live)
@@ -1411,7 +1435,7 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
   const ClipInfo& ci = tracks[k].info[c];
   const Link link(chain, "the end value of " + ci.what);
   if (!kind_enclosed(k, c, d)) return std::nullopt;
-  if (!trial_free(ci.live, tr.node, d)) return std::nullopt;
+  if (!unframed(ci.live, d) || !trial_free(ci.live, tr.node, d)) return std::nullopt;
   // What it is computed from (make_end): its start and captures, and its live reads in
   // state 1 at its end (a step's in state 2), the clip itself left out.
   std::optional<Vec4> start;
@@ -1442,6 +1466,7 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
+  if (e.frame != kWorldFrame && e.channel != S::ReadChannel::Property) return framed(d, e);
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
@@ -1854,6 +1879,7 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
+  if (e.frame != kWorldFrame && e.channel != S::ReadChannel::Property) return framed(d, e), std::nullopt;
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
