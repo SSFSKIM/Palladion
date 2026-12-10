@@ -186,6 +186,57 @@ def test_paid_this_run_is_whether_this_run_made_the_call(tmp_path):
         assert len(_calls(m)) == 1
 
 
+def _generation(log) -> list[dict]:
+    return next(s for s in log.steps if s["step"] == "generation")["outcomes"]
+
+
+def test_a_final_left_pending_on_the_remote_is_reported_at_its_own_cost_paid_on_its_run_only(tmp_path, monkeypatch):
+    """The draft ($0.10) is locked; the final ($0.24) is called while the blob remote is down,
+    so it waits FETCHED: both that run and the retry name the final at its own cost, paid on
+    the first only, and neither names the draft."""
+    from palladion_materializer.blobstore.remote import RemoteError
+
+    lock = tmp_path / "riemann.lock"
+    draft, final = video("gen/a"), video("gen/a", tier="final")
+    with _materializer(tmp_path) as m:
+        run(FakeBuilder(lambda bound: ([draft], True), lock, generated=["gen/a"]), m, lock)
+        [row] = m.candidates("demo", "riemann")
+        assert m.approve("gen/a", row.blob, "owner", lock).outcome == "locked"
+        drafted = read_lock(lock).assets["gen/a"]["provenance"]
+        m.go_ahead(manifest(final, project="demo", scene="riemann"), "gen/a", "owner")
+
+        def down(*_a, **_k):
+            raise RemoteError("the remote is unavailable")
+
+        builder = FakeBuilder(lambda bound: ([final], True), lock, generated=[])
+        with monkeypatch.context() as mp:
+            mp.setattr(m.remote, "push_blob", down)
+            first = run(builder, m, lock)
+        second = run(builder, m, lock)
+        [made] = m.ledger.find("tier = ?", ("final",))
+        assert [o["outcome"] for o in _generation(first)] == ["pending-remote"]
+        [u1], [u2] = first.unused, second.unused
+        paid = {"amount": "0.24", "unit": "USD"}
+        assert (u1["cost"], u1["attempt"], u1["paid_this_run"]) == (paid, made.client_request_id, True)
+        assert (u2["cost"], u2["attempt"], u2["paid_this_run"]) == (paid, made.client_request_id, False)
+        assert drafted["client_request_id"] not in (u1["attempt"], u2["attempt"])
+        assert len(_calls(m)) == 2
+
+
+def test_a_call_the_provider_charged_and_then_failed_is_this_runs_call(tmp_path, monkeypatch):
+    """The provider accepted and charged the call, and its job failed: the outcome is `failed`,
+    and this invocation made the call all the same."""
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        monkeypatch.setenv("PALLADION_MOCK_FAULTS", "job_fails")
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[]), m, lock)
+        [o] = _generation(log)
+        assert o["outcome"] == "failed" and o["called"] is True
+        [u] = log.unused
+        assert (u["attempt"], u["paid_this_run"]) == (o["attempt"], True)
+        assert len(_calls(m)) == 1
+
+
 def test_a_take_the_provider_refused_is_not_reported_unused(tmp_path, monkeypatch):
     lock = tmp_path / "riemann.lock"
     with _materializer(tmp_path) as m:
