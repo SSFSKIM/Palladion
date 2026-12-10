@@ -32,7 +32,7 @@ from palladion.core import Dash
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
 from palladion.mobject.handle import is_view
-from palladion.mobject.values import as_point
+from palladion.mobject.values import as_point, fold
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
                                        LEFT, MED_SMALL_BUFF, ORIGIN, RIGHT, UP)
@@ -337,15 +337,101 @@ class Arrow(Line):
             return self
         has_tip = self.has_tip()
         has_start_tip = self.has_start_tip()
+        # Scaled by 0, the line is a point, and Manim's `add_tip` leaves its ends where they
+        # are (its length is 0). Where the ends vary that length is not known to be 0, so a
+        # single tip is put back here without moving the ends. A double arrow's second tip
+        # finds the line's length (read to its first tip) 0 or a rounding, by its numbers,
+        # and on a rounding pulls the line out to the tip's base: with ends that vary, which
+        # one Manim gives has no answer when the scene is written (refused before any edit).
+        k = fold(factor)
+        collapsed = not varies(k) and float(k) == 0 and varies(length)
+        if collapsed and has_tip and has_start_tip:
+            raise NotImplementedError(
+                f"{self!r}.scale(0): the ends of this double arrow vary, and whether Manim's second tip pulls the "
+                "line out to its base turns on a rounding of its numbers at each instant, which has no answer when "
+                "the scene is written; scale by a factor other than 0, or give the arrow numbers as its ends")
         if has_tip or has_start_tip:
             old_tips = self.pop_tips()
         super().scale(factor, **kwargs)
         self._set_stroke_width_from_length()
-        if has_tip:
-            self.add_tip(tip=old_tips[0])
-        if has_start_tip:
-            self.add_tip(tip=old_tips[1], at_start=True)
+        for tip, at_start, kept in ((old_tips[0] if has_tip else None, False, has_tip),
+                                    (old_tips[1] if has_start_tip else None, True, has_start_tip)):
+            if not kept:
+                continue
+            if collapsed:
+                self.position_tip(tip, at_start)
+                self.assign_tip_attr(tip, at_start)
+                self.add(tip)
+            else:
+                self.add_tip(tip=tip, at_start=at_start)
         return self
+
+    # Animations that build a copy with the subject's own `scale` (Manim's GrowFromCenter,
+    # GrowFromEdge, Indicate) ask an arrow for that copy and for each part's map to it.
+    scale.scales_by_parts = True
+
+    def _scaled_copy(self, factor, scale_tips: bool = False, **kwargs):
+        """A copy edited by this arrow's own `scale`, as Manim's animations take one: the
+        line scaled, its stroke set from its length, the tips kept at their size and put
+        back at its ends (all of it scaled with `scale_tips`)."""
+        return self.copy().scale(factor, scale_tips=scale_tips, **kwargs)
+
+    def _scale_parts(self, copy) -> list[tuple]:
+        """For each part of the arrow (the line, then its tip and its start tip), the map
+        of the plane of the screen `z -> a z + c` (a, c complex; `c`'s third value the move
+        along OUT) that takes its points to those of the same part of `copy`, a copy of
+        it edited by `_scaled_copy` and moves: `(part, copy's part, (re a, im a), c)`. Each
+        such part is one similarity of the arrow's, so the point-wise blend of the two
+        (Manim's interpolation) is one at every instant: `((1 - t) + t a) z + t c`. Where
+        it is not, `a` and `c` are None and only a point-wise blend draws Manim's frames: a
+        double arrow scaled by 0 whose second tip pulls the point its line became out to
+        that tip's base (a line that bends as it grows), a part that is a point made a
+        segment. Numbers where the arrow's ends are numbers, each point checked within 1e-9
+        of the arrow's size; expressions where they vary. Refused for an arrow out of the
+        plane of the screen."""
+        pairs = [(self, copy, lambda: self.points[0], lambda: self.points[-1],  # the line's own ends
+                  lambda: copy.points[0], lambda: copy.points[-1])]
+        for role in ("tip", "start_tip"):
+            mine = getattr(self, role) if (self.has_tip() if role == "tip" else self.has_start_tip()) else None
+            if mine is None:
+                continue
+            theirs = getattr(copy, role)
+            pairs.append((mine, theirs, lambda m=mine: m.tip_point, lambda m=mine: m.base,
+                          lambda m=theirs: m.tip_point, lambda m=theirs: m.base))
+        size = _extent(self, copy)
+        out = []
+        for part, other, z0, z1, w0, w1 in pairs:
+            for mob in (part, other):
+                if not _flat(mob, size):
+                    raise NotImplementedError(
+                        f"{self!r}: a part of an arrow that leaves the plane of the screen is not one map of that "
+                        "plane, so an animation that scales it with the arrow's own `scale` has no form here; keep "
+                        "the arrow in a plane facing the screen")
+            a, b = _numbers(part), _numbers(other)
+            if a is not None and b is not None:  # numbers: fitted from its two farthest points
+                if a.shape != b.shape:
+                    out.append((part, other, None, None))
+                    continue
+                if len(a) == 0 or float(np.ptp(a, axis=0).max()) <= 1e-9 * size:  # a point: moved, if anything
+                    z0 = z1 = w0 = w1 = None
+                else:
+                    far = int(np.argmax(np.abs(a - a[0]).sum(axis=1)))
+                    z0, z1, w0, w1 = a[0], a[far], b[0], b[far]
+            else:
+                z0, z1, w0, w1 = z0(), z1(), w0(), w1()
+            if z0 is None:
+                re, im = 1.0, 0.0
+                z0, w0 = (a[0], b[0]) if len(a) else (np.zeros(3), np.zeros(3))
+            else:
+                r, u = z1[0] - z0[0], z1[1] - z0[1]
+                p, q = w1[0] - w0[0], w1[1] - w0[1]
+                d = r * r + u * u
+                re, im = (p * r + q * u) / d, (q * r - p * u) / d
+            c = (w0[0] - (re * z0[0] - im * z0[1]), w0[1] - (re * z0[1] + im * z0[0]), w0[2] - z0[2])
+            if not _maps(part, other, re, im, c, size):
+                re = im = c = None
+            out.append((part, other, None if re is None else (re, im), c))
+        return out
 
     def get_normal_vector(self) -> np.ndarray:
         p0, p1, p2 = self.tip.get_start_anchors()[:3]
@@ -363,6 +449,50 @@ class Arrow(Line):
         max_ratio = self.max_stroke_width_to_length_ratio
         self.set_stroke(width=_min(self.initial_stroke_width, max_ratio * self.get_length()), family=False)
         return self
+
+
+def _numbers(mob):
+    """`mob`'s own points as numbers, or None where they vary."""
+    pts = mob.points
+    return None if varies(pts) else np.asarray(pts, dtype=float).reshape(-1, 3)
+
+
+def _extent(*mobs) -> float:
+    """The size the checks below allow 1e-9 of: the span of the parts' points that are
+    numbers (at least 1), and the rounding of coordinates as large as theirs."""
+    span, big = 1.0, 0.0
+    for m in mobs:
+        for part in [m, *m.submobjects]:
+            pts = _numbers(part)
+            if pts is not None and len(pts):
+                span = max(span, float(np.ptp(pts, axis=0).max()))
+                big = max(big, float(np.abs(pts).max()))
+    return span + 64 * np.finfo(float).eps * big / 1e-9
+
+
+def _flat(mob, size: float) -> bool:
+    """Whether `mob`'s own points lie in one plane facing the screen (one height, within
+    rounding where they are numbers; one expression where they vary)."""
+    pts = mob.points
+    if len(pts) == 0:
+        return True
+    zs = list(np.asarray(pts)[:, 2])
+    if not any(varies(z) for z in zs):
+        return float(np.ptp(np.asarray(zs, dtype=float))) <= 1e-9 * size
+    return all(z is zs[0] for z in zs)
+
+
+def _maps(part, other, re, im, c, size: float) -> bool:
+    """Whether `z -> a z + c` takes every point of `part` to `other`'s (taken as so where
+    either's points vary: there the maps are built from the arrow's own construction)."""
+    a, b = _numbers(part), _numbers(other)
+    if a is None or b is None or varies((re, im, *c)):
+        return True
+    if a.shape != b.shape:
+        return False
+    re, im, (cx, cy, cz) = float(re), float(im), (float(v) for v in c)
+    mapped = np.stack([re * a[:, 0] - im * a[:, 1] + cx, im * a[:, 0] + re * a[:, 1] + cy, a[:, 2] + cz], axis=1)
+    return bool(np.isfinite(mapped).all()) and float(np.abs(mapped - b).max(initial=0.0)) <= 1e-9 * size
 
 
 class Vector(Arrow):
