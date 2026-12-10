@@ -168,8 +168,8 @@ Each change is marked `Palladion:` in the source.
   1. The row measures both widths with taffy's own intrinsic algorithm (css-flexbox-1
      §9.9.1, factored out as `intrinsic_main_size`): each item's max-content contribution,
      then its flex base size plus its own flex fraction times its flex factor, without
-     §9.9.1.1's shared line fraction (as Chromium does), all items on one line. In this path
-     the contributions are clamped as Chromium clamps them, which is Chromium compatibility
+     §9.9.1.1's shared line fraction (as Chromium does), all items on one line. The
+     contributions are clamped as Chromium clamps them, which is Chromium compatibility
      rather than a reading of the specification (§9.9.3 defines a contribution by the item's
      min and max sizes, and §9.9.1.3 applies the flex-base clamps to a wrapping container's
      min-content size too). When an item's flex base size is definite and the item cannot
@@ -177,9 +177,8 @@ Each change is marked `Palladion:` in the source.
      that cannot grow contributes at most its base, one that cannot shrink at least its base
      (`flex-basis: content`, or a percentage of the row's indefinite width, does not clamp).
      And Chromium takes a wrapping row's min-content width as its largest item's contribution
-     unclamped by its base, and its max-content width is at least that. taffy's intrinsic
-     arm, which other paths keep, clamps a row's item by the larger of its base and its
-     preferred width, and its measured contribution by its min and max widths only.
+     unclamped by its base, and its max-content width is at least that. These clamps apply to
+     every row's intrinsic width, as the next entry says.
   2. A wrapping row whose width was just determined (this way, or under a max-content or
      min-content constraint) collected its lines against the available width, with its items
      measured before it had a width. It is now laid out again at that width, as if its parent
@@ -208,3 +207,19 @@ Each change is marked `Palladion:` in the source.
   In a 6-em column, a wrapping row of two empty basis-4 items is 0 wide, not 6 (two lines
   either way); a wrapping row with `min-width: 4em; max-width: 8em; padding: 0 1em` puts two
   1.5-em-basis items on two lines, where taffy kept one line of 1-em items.
+- **`src/compute/flexbox.rs`, `intrinsic_main_size`: a row's max-content width clamped an item's
+  contribution by the larger of its flex base size and its width.** taffy took the larger of
+  the flex base size and the item's preferred width as the clamp for a row's item, which its
+  comment says matched Chrome and Firefox as of 9 March 2023 (the gentest
+  `padding_border_overrides_size_flex_basis_0`), and it clamped a measured or preferred
+  contribution by the item's min and max sizes only, so the base clamped it only when the
+  clamps crossed. Current Chromium clamps as the entry above describes, by the definite flex
+  base size alone, with the wrapping row's min-content floor. That rule, which the
+  fit-content width took first, now applies to every row and under every constraint, so a
+  row's `width: max-content` and its fit-content width agree; it is Chromium compatibility,
+  as above. Columns are unchanged. Rows, each `display: flex; width: max-content`, as
+  Chromium lays them out, against this taffy before the change: A, one item with
+  `flex-basis: 1em; width: 1.5em` is 1 wide, not 1.5; B, one empty item with `flex-basis:
+  1em; flex-grow: 1; flex-shrink: 0` is 1 wide, not 0; C, a 0.5-em item, that 1/1.5 item and
+  a 3-em item with 0.5-em gaps is 5.5 wide, not 6; D, the same row wrapping, the 1/1.5 item
+  alone is 1.5 wide (the floor) with the item at 1, and beside a 3-em item 4 wide, not 4.5.

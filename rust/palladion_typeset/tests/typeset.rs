@@ -2691,3 +2691,87 @@ fn a_fit_content_wrapping_rows_stretched_item_breaks_its_lines_at_the_rows_width
     assert_eq!((b[2].width, b[3].left, b[3].top), (4.0, 1.0, 1.0));
     assert_eq!((b[4].left, b[4].top), (2.5, 2.0));
 }
+
+// A row's max-content width under any constraint clamps each item's contribution by its flex
+// basis alone, as current Chromium does: at most the basis for an item that cannot grow, at
+// least it for one that cannot shrink (css-flexbox-1 §9.9.1). taffy clamped by the larger of
+// the basis and the item's width, and did not clamp a measured contribution by the basis at
+// all (vendor/taffy/PATCHES.md). Each expectation is Chromium's.
+
+#[test]
+fn a_max_content_rows_item_that_cannot_grow_contributes_its_basis() {
+    // `flex-basis: 1em; width: 1.5em`: the row is 1 wide, not 1.5
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; width: max-content", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "flex-basis: 1em; width: 1.5em; height: 1em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[2].width), (1.0, 1.0));
+}
+
+#[test]
+fn a_rows_flex_basis_from_its_content_clamps_its_items_by_their_bases() {
+    // an unshrinkable row inside a row takes its max-content width as its basis: 0.5, then the
+    // `flex-basis: 1em; width: 1.5em` item at its basis 1, then a 3-em item, with 0.5-em gaps:
+    // 5.5, not 6
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; column-gap: 0.5em; flex-shrink: 0", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 0.5em; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "flex-basis: 1em; width: 1.5em; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 3em; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    assert_eq!(b[1].width, 5.5);
+    assert_eq!((b[3].width, b[4].left, b[5].left), (1.0, 2.5, 5.5));
+}
+
+#[test]
+fn a_max_content_rows_item_that_cannot_shrink_contributes_at_least_its_basis() {
+    // an empty item with `flex-basis: 1em; flex-grow: 1; flex-shrink: 0`: the row is 1 wide,
+    // not 0
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; width: max-content", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "flex-basis: 1em; flex-grow: 1; flex-shrink: 0; height: 1em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].width, b[2].width), (1.0, 1.0));
+}
+
+#[test]
+fn a_max_content_wrapping_row_is_at_least_its_largest_items_unclamped_width() {
+    // the `flex-basis: 1em; width: 1.5em` item contributes 1 to the line, but a wrapping row is
+    // at least its min-content width, the item's unclamped 1.5: alone, the row is 1.5 wide with
+    // the item at 1; beside a 3-em item the line's 1 + 3 wins
+    let row = |second: bool| {
+        let mut nodes = vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: flex-start", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "display: flex; flex-wrap: wrap; width: max-content", ..Default::default() },
+            LayoutNode { parent: Some(1), style: "flex-basis: 1em; width: 1.5em; height: 1em", ..Default::default() },
+        ];
+        if second {
+            nodes.push(LayoutNode { parent: Some(1), style: "width: 3em; height: 1em", ..Default::default() });
+        }
+        layout(nodes)
+    };
+    let b = row(false);
+    assert_eq!((b[1].width, b[2].width), (1.5, 1.0));
+    let b = row(true);
+    assert_eq!((b[1].width, b[1].height, b[2].width, b[3].left), (4.0, 1.0, 1.0, 1.0));
+}
+
+#[test]
+fn a_rows_max_content_keyword_width_agrees_with_its_fit_content_width() {
+    // a `width: 3em; flex-basis: 1em` item beside a 0.5-em item in a centered 6-em column:
+    // the row is 1.5 wide with `width: max-content` as with an automatic width
+    for width in ["", "; width: max-content"] {
+        let style = format!("display: flex{width}");
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: center; width: 6em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: &style, ..Default::default() },
+            LayoutNode { parent: Some(1), style: "width: 3em; flex-basis: 1em; height: 1em", ..Default::default() },
+            LayoutNode { parent: Some(1), style: "width: 0.5em; height: 1em", ..Default::default() },
+        ]);
+        assert_eq!((b[1].left, b[1].width), (2.25, 1.5), "{style}");
+    }
+}
