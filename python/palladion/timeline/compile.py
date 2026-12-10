@@ -114,7 +114,7 @@ def wire(scene) -> bytes:
             compiler.compile()
             from .view import emit
 
-            emit(scene)
+            emit(scene, compiler)
             raise _Rollback(core.to_wire())
     except _Rollback as done:
         return done.wire

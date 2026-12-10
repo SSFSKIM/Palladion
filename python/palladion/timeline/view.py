@@ -60,7 +60,9 @@ emitted before the group existed.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import numpy as np
 
@@ -87,7 +89,7 @@ def view_group(scene) -> Node:
     """The scene's view group, made on first call (internal: the camera's calls make it)."""
     g = scene.__dict__.get("_view")
     if g is None:
-        g = scene._view = Group(type_name=VIEW_TYPE)
+        g = scene._view = _View(type_name=VIEW_TYPE)
         try:  # made by an animation during the compile: rolled back with it
             scene.core.enroll(g)
         except RuntimeError:  # no compile in progress (`Scene.enroll`'s refusal outside one)
@@ -117,28 +119,72 @@ def _marked(scene, v) -> bool:
 
 
 _CAMERA = ("translation", "scale")
-_ONLY_CAMERA = "move the camera with set_frame or frame_changes"
+# The camera's author surface is `V7`'s (`scene.camera`, a `Camera`; `scene.camera.frame`, a
+# `CameraFrame`, from `palladion.plot.camera.camera_of`): its placements reach `set_frame`, its
+# animations `frame_changes` and its reads `frame_of`. The refusals name that surface.
+_STATED = "set the camera through `scene.camera.frame`"
+_ANIMATED = "animate the camera through `scene.camera.frame.animate`"
+_PKG = Path(__file__).resolve().parents[1]
 
 
-def _camera_only(scene, g: Node) -> None:
+class _View(Group):
+    """The view group: a core `Group` that records, for each property stated on it, what
+    wrote it and where (`_placement`), so a refusal can name the placement."""
+
+    def __setattr__(self, name, value):
+        from palladion.core.nodes import Prop
+
+        if isinstance(getattr(type(self), name, None), Prop):
+            self.__dict__.setdefault("_written_by", {})[name] = _placement()
+        super().__setattr__(name, value)
+
+
+def _placement() -> str:
+    """What stated a value on the view group and where: the SDK method the author called
+    (the outermost frame inside the package, its tests counting as outside) at the author's
+    line, or an assignment there."""
+    f, who = sys._getframe(2), None
+    while f is not None:
+        path = Path(f.f_code.co_filename).resolve()
+        if _PKG not in path.parents or "tests" in path.relative_to(_PKG).parts:
+            break
+        if path != Path(__file__).resolve():
+            who = f.f_code.co_qualname
+        f = f.f_back
+    where = "<unknown>:0" if f is None else f"{f.f_code.co_filename}:{f.f_lineno}"
+    return f"{'an assignment' if who is None else who} at {where}"
+
+
+def _camera_only(scene, g: Node, compiler=None) -> None:
     """Refuses any value on the view group that the camera's calls did not write: a
     property stated by anything else (a handle's edit, an assignment), a clip that is not a
     change `frame_changes` returned (an animation's own, `follow`, a tween, `.animate`). A
     change composed by a group (a selection of its value at two progresses) is the
     change's."""
-    for name in g.stated_properties():
+    stated = sorted(g.stated_properties(), key=lambda n: n in _CAMERA)  # a channel not the camera's named first
+    for name in stated:
         if name not in _CAMERA or not _marked(scene, g.stored(name)):
-            raise NotImplementedError(
-                f"the 2D camera's view group has its {name} written by something other than the camera's calls: the "
-                f"camera is its frame's centre and height alone; {_ONLY_CAMERA}")
+            who = g.__dict__.get("_written_by", {}).get(name, "a value stated on it")
+            raise NotImplementedError(f"the 2D camera's view group has its {name} written by {who}: {_STATED}")
     for c in g.clips():
         slot = {"scale": 1.0, "translation": 0.0}.get(c.prop.name)
         if slot is None or c.kind != "progress" or len(c.expr) != 3 or not (
                 all(_ours(scene, e) for e in c.expr[:2]) and _ours(scene, c.expr[2], slot)):
             raise NotImplementedError(
-                f"the 2D camera's view group has a {c.kind} clip of its {c.prop.name} at {c.site[0]}:{c.site[1]} "
-                f"written by something other than the camera's calls: the camera is its frame's centre and height "
-                f"alone; {_ONLY_CAMERA}")
+                f"the 2D camera's view group has a {c.kind} clip of its {c.prop.name} written by "
+                f"{_animation_of(g, c, compiler)} at {c.site[0]}:{c.site[1]}: {_ANIMATED}")
+
+
+def _animation_of(g: Node, clip, compiler) -> str:
+    """The class of the animation whose clip `clip` is (the compile's record of the clips it
+    wrote on the group, in order, after any written before it), or what wrote it directly."""
+    clips = list(g.clips(clip.prop.name))
+    recs = [] if compiler is None else compiler.written.get((id(g), clip.prop.name), [])
+    i = clips.index(clip) - (len(clips) - len(recs))
+    if i < 0:
+        return "a clip written on the group itself"
+    leaf, authors = recs[i][0], recs[i][1]
+    return type(authors[0] if authors else leaf).__name__
 
 
 def _ours(scene, e, constant: float | None = None) -> bool:
@@ -175,8 +221,8 @@ def _no_reads_of(scene, root: Node, g: Node) -> None:
                 if (o.node is g and (o.channel, o.property, o.component) != zoom) or o.frame is g:
                     what = "framed at it" if o.node is not g else f"its {o.channel}"
                     raise NotImplementedError(
-                        f"{_name(n)} reads the 2D camera's view group ({what}): the group is the camera's own, and "
-                        f"its one read is the zoom (zoom_of); {_ONLY_CAMERA}, and read content, not the group")
+                        f"{_name(n)} reads the 2D camera's view group ({what}), which only the camera's own reads may "
+                        "do: the camera's reads are `scene.camera.frame`'s sizes and centre")
             stack.extend(e.args)
 
 
@@ -198,7 +244,7 @@ def _moved(g: Node | None) -> list[str]:
     return out
 
 
-def emit(scene) -> None:
+def emit(scene, compiler=None) -> None:
     """Puts the view group into the scene's tree, every child of the root under it, and
     has each read of camera content answer in its coordinates (the module's docstring).
     Runs inside `compile.wire`'s transaction, after the compile; puts nothing in while the
@@ -208,7 +254,7 @@ def emit(scene) -> None:
     if g is None:
         return
     root = scene.core.root
-    _camera_only(scene, g)
+    _camera_only(scene, g, compiler)
     _no_reads_of(scene, root, g)
     moved = _moved(g)
     if not moved:
