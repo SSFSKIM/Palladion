@@ -123,7 +123,10 @@ XBACKEND_FRAMES = 4
 def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, str], dest: Path,
                     result: dict) -> None:
     """Renders XBACKEND_FRAMES frames spread over the scene to dest/xbackend/<frame>.png, with no
-    cache (so each reports whether it ran the 3D pass), and lists them in frames.json."""
+    cache (so each reports whether it ran the 3D pass), and lists them in frames.json. A frame
+    with Tier-1 content also leaves its entity buffer (r32uint, raw, the PNG's size) as
+    <frame>.entity, which xbackend-3d compares (K4's entity measure); it comes from a render of
+    that one frame with entity ids, since the frame job writes colour only."""
     out = dest / "xbackend"
     out.mkdir(parents=True, exist_ok=True)
     frames = sorted({round(k * (count - 1) / (XBACKEND_FRAMES - 1)) for k in range(XBACKEND_FRAMES)})
@@ -135,7 +138,20 @@ def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, 
             result["failures"].append(f"palladion frame {f} exited {q.returncode}: {q.stderr.strip()[-1000:]}")
             return
         row = json.loads(q.stdout)
-        listed.append({"frame": f, "file": f"{f:06d}.png", "tier1": row["tier1"], "render_key": row["render_key"]})
+        entry = {"frame": f, "file": f"{f:06d}.png", "tier1": row["tier1"], "render_key": row["render_key"]}
+        if row["tier1"]:
+            with tempfile.TemporaryDirectory(dir=out) as tmp:
+                e = subprocess.run([str(BIN / "palladion"), "render", str(package), *sized, "--frames", str(f),
+                                    "--entity", "--no-cache", "--out", tmp], cwd="/", env=env, capture_output=True,
+                                   text=True)
+                buf = Path(tmp) / "frames" / f"{f:06d}.entity"
+                if e.returncode != 0 or not buf.is_file():
+                    result["failures"].append(f"palladion render --entity {f} exited {e.returncode}: "
+                                              f"{e.stderr.strip()[-1000:]}")
+                    return
+                shutil.move(str(buf), str(out / f"{f:06d}.entity"))
+            entry["entity"] = f"{f:06d}.entity"
+        listed.append(entry)
     (out / "frames.json").write_text(json.dumps({"format": "palladion.xbackend-frames/0", "frames": listed},
                                                 indent=2) + "\n")
 
