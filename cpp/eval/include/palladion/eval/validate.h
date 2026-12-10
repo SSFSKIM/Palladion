@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
+#include "palladion/ir/container.h"
 #include "palladion/ir/diagnostics.h"
 
 namespace reflection {
@@ -39,9 +40,10 @@ namespace palladion::eval {
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
 /// The same with the package's resources, which bind its Sampled tables where a value is
-/// evaluated at build (a constant Choice, check_choices).
+/// evaluated at build (a constant Choice, check_choices); with `deferred`, the glyphs whose
+/// constant Choice it could not evaluate there (check_choices), for check_deferred_choices.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources);
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred = nullptr);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
 /// package has no composition or fails before they are computed.
@@ -66,10 +68,20 @@ bool check_narration_overlap(const schema::ScenePackage& package, std::span<cons
 /// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
 /// or an expression of constants and of Property reads of constants, transitively, its Sampled
 /// tables bound from `resources` when given. One that reads a world or a box is not (those need
-/// the layout and the typeset outlines, which come after validation), and is the empty choice
-/// where it selects nothing. validate_expressions calls it; true when it adds nothing.
+/// the layout and the typeset outlines, which come after validation): its glyph is appended to
+/// `deferred`, for check_deferred_choices. validate_expressions calls it; true when it adds
+/// nothing.
 bool check_choices(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> through,
-                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr);
+                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr,
+                   std::vector<std::uint32_t>* deferred = nullptr);
+
+/// The deferred constant choices of `glyphs` (validate_expressions' `deferred`), on `package` laid out and
+/// typeset: each evaluated, and refused as check_choices refuses one at validation where it
+/// selects no item. A glyph the typeset stage has not bound is skipped (the entity stage refuses
+/// it) and, with `unchecked`, listed there: still owed a check. The build's bake stage calls it;
+/// true when it adds nothing.
+bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
+                            ir::Diagnostics& diagnostics, std::vector<std::uint32_t>* unchecked = nullptr);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the
@@ -99,10 +111,9 @@ std::vector<std::string> baked_sink_fields();
 // C3's schema members (C3 AD6-AD9) reach the engine milestone by milestone; until a
 // member is evaluated, the validation stage refuses every use of it by
 // SCHEMA_MEMBER_UNIMPLEMENTED, naming it, so a package that uses one never renders
-// wrong. V1's members are all evaluated now but a Glyph's Choice (AD9, refused until
-// the evaluator's pick), and so are V2's (trim, dash and warps; morphs; glyph nodes):
-// validate_expressions calls V2's checks (check_path_ops, check_morphs,
-// check_glyph_nodes in their own headers).
+// wrong. V1's members are all evaluated now, and so are V2's (trim, dash and warps;
+// morphs; glyph nodes): validate_expressions calls V2's checks (check_path_ops,
+// check_morphs, check_glyph_nodes in their own headers).
 
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);

@@ -120,7 +120,7 @@ TEST(GlyphChoice, IsRefusedOnEveryKindButAGlyph) {
       EXPECT_NE(messages(d).find(want), std::string::npos) << messages(d);
       EXPECT_EQ(has(d, "set it on its Glyph nodes"), std::string(c.kind) == "Equation") << messages(d);
     }
-  // On a glyph, set or tracked, the kind is right: refused only as not evaluated yet (stage 2).
+  // On a glyph, set or tracked, the kind is right.
   for (bool tracked : {false, true}) {
     Choosing c;
     if (tracked)
@@ -128,8 +128,7 @@ TEST(GlyphChoice, IsRefusedOnEveryKindButAGlyph) {
     else
       c.s.base(c.glyph, P::Choice, constant({2}));
     const ir::Diagnostics d = validated(c.s);
-    EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
-    EXPECT_TRUE(has(d, "the property choice is not evaluated yet")) << messages(d);
+    EXPECT_TRUE(d.items().empty()) << messages(d);
   }
   // Every property a node states is checked: a trim, valid on a path, does not hide its choice.
   {
@@ -268,14 +267,13 @@ TEST(GlyphChoice, AReadOfAChoiceNamesAGlyphAndWaitsForTheEvaluator) {
                         " (Tracker)").c_str()))
         << messages(d);
   }
-  // Of a glyph: well formed, and a use of Choice, refused until the evaluator draws it (stage 2).
+  // Of a glyph: well formed.
   {
     Choosing c;
     const auto other = c.s.group();
     c.s.base(other, P::Opacity, expr({read(c.s, c.glyph, C::Property, 0, P::Choice).id}));
     const ir::Diagnostics d = validated(c.s);
-    EXPECT_FALSE(d.contains("PACKAGE_INVALID")) << messages(d);
-    EXPECT_TRUE(has(d, "Composition.reads[0]: the property choice is not evaluated yet")) << messages(d);
+    EXPECT_TRUE(d.items().empty()) << messages(d);
   }
 }
 
@@ -328,7 +326,7 @@ TEST(GlyphChoice, AConstantThroughReadsOfConstantsIsCheckedAtBuild) {
     EXPECT_FALSE(has(validated(c.s), kConstant));
   }
   // A world or box read is not resolved at validation (the layout and the typeset outlines come
-  // after it): not checked at build, the empty choice where it selects nothing (check_choices).
+  // after it): the bake stage checks it (glyph_choice_eval_test.cpp).
   {
     Choosing c;
     const auto g = c.s.group();
@@ -395,7 +393,10 @@ TEST(GlyphChoice, AConstantFromASampledTableIsEvaluatedWithItsResource) {
     const E v = c.s.b.sampled(std::make_shared<const SampledTable>(*table), r, c.s.b.constant(x));
     c.s.base(c.glyph, P::Choice, expr({v.id}));
     ir::Diagnostics d;
-    EXPECT_FALSE(ir::build_package(c.s.wire(), d));  // a Choice is not evaluated yet (stage 2)
+    const std::vector<std::uint8_t> wire = c.s.wire();  // the build keeps spans into it
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb) << messages(d);
+    EXPECT_EQ(ir::validate_stage(*pb, d), !refused) << messages(d);
     EXPECT_EQ(has(d, kConstant), refused) << messages(d);
   }
 }

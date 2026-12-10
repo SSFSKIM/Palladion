@@ -100,15 +100,16 @@ inline HandEquation hand_equation(Package& s, std::vector<std::vector<std::uint8
 }
 
 /// Builds through K1's stages with `typeset` (HandEquation::typeset, the typeset stage's stand-in)
-/// before the entity stage, as the build orders them; fails the test on any diagnostic.
+/// after validation, as the daemon's build orders them (the bakes see the package typeset);
+/// fails the test on any diagnostic.
 inline std::unique_ptr<Built> build_typeset(Package& p, const std::function<void(ir::PackageBuild&)>& typeset) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();  // the build keeps spans into it until finish
   std::optional<ir::BuiltPackage> built;
-  if (auto pb = ir::PackageBuild::from_wire(wire, d); pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) &&
-                                                       ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d)) {
+  if (auto pb = ir::PackageBuild::from_wire(wire, d); pb && ir::validate_stage(*pb, d)) {
     typeset(*pb);
-    if (ir::entity_stage(*pb, d)) built = pb->finish(d);
+    if (ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d))
+      built = pb->finish(d);
   }
   EXPECT_TRUE(built) << messages(d);
   if (!built) return nullptr;

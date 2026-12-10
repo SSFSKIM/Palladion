@@ -29,6 +29,7 @@ pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp t
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
           tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp tests/glyph_choice_test.cpp
+          tests/glyph_choice_eval_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 # C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
 target_compile_definitions(pld_eval_paths_test PRIVATE

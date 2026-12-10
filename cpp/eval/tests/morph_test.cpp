@@ -1078,12 +1078,6 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
 
 // ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)
 
-/// Until the evaluator draws a Glyph's Choice (C3 V1's stage 2), validation refuses one by name:
-/// a test that needs a Choice to build is skipped there, and runs once the pick lands.
-#define SKIP_UNTIL_THE_PICK(d)                                                                    \
-  if (messages(d).find("the property choice is not evaluated yet (C3 V1, AD9)") != std::string::npos) \
-  GTEST_SKIP() << "a Glyph's Choice is refused until the evaluator draws it (C3 V1, stage 2)"
-
 /// One glyph of hand_glyphs' three-item equation: a digit (item 0, a square at T(-2, 0) * L(0.5)),
 /// hidden over `hide` and shown again over `show` by its Choice; morphs `out` (frames 10 to 30)
 /// and `back` (frames 40 to 60), each from the glyph to itself. The Choice is empty from frame 25
@@ -1122,7 +1116,6 @@ TEST(Morph, AGlyphAtTheEmptyChoiceIsAPointAtChoiceZerosPlacement) {
     HideAndShow f(empty);
     ir::Diagnostics d;
     auto built = f.build(d);
-    SKIP_UNTIL_THE_PICK(d);
     ASSERT_TRUE(built) << messages(d);
     auto e = evaluator(*built);
     ASSERT_TRUE(e);
@@ -1162,7 +1155,6 @@ TEST(Morph, UnderTheTopologyRuleEveryContourMeetsTheEmptyChoicesPoint) {
   HideAndShow f(-1, 2, S::MorphRule::Topology);
   ir::Diagnostics d;
   auto built = f.build(d);
-  SKIP_UNTIL_THE_PICK(d);
   ASSERT_TRUE(built) << messages(d);
   // Item 2 at its placement, as the renderer reads it: two closed subpaths.
   const std::vector<double> point = {2, 0, 2, 0, 2, 0, 2, 0};
@@ -1213,7 +1205,6 @@ TEST(Morph, AGlyphEndpointTakesTheAlternateItsChoiceSelects) {
   const auto m = morph(s, 0, glyph, z, iv);
   ir::Diagnostics d;
   auto built = build_staged(s, {.layout = [&](ir::PackageBuild& pb) { h.typeset(pb); }}, d);
-  SKIP_UNTIL_THE_PICK(d);
   ASSERT_TRUE(built) << messages(d);
   const auto bake = bake_of(*built, m);
   ASSERT_TRUE(bake);
@@ -1240,7 +1231,6 @@ TEST(Morph, AGlyphEndpointsChoiceIsBakedAsAConstant) {
   std::uint32_t m = 0;
   ir::Diagnostics d;
   auto built = glyph_morph([](Package& s, std::uint32_t, std::uint32_t z) { s.base(z, P::Choice, constant({0})); }, m, d);
-  SKIP_UNTIL_THE_PICK(d);
   ASSERT_TRUE(built) << messages(d);
   EXPECT_TRUE(bake_of(*built, m));
 }

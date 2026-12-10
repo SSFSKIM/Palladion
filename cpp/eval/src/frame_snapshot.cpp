@@ -214,7 +214,7 @@ class Realizer {
         u.Set(std::move(g));
         return u;
       }
-      path = prep(i).ops_source.get();  // another step of the frame draws it cut: inline here too
+      path = prep(i).ops_source_at(n).get();  // another step of the frame draws it cut: inline here too
     }
     if (!path) return std::nullopt;
     S::InlinePathT g = narrowed_path(*path);

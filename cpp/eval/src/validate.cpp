@@ -17,6 +17,7 @@
 #include "palladion/eval/path_ops.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
 #include "palladion/ir/schema.h"
 
@@ -236,27 +237,6 @@ std::optional<std::uint32_t> runtime_input_of(const Graph& g, std::uint32_t root
 
 // ------------------------------------------------------------------ C3's members
 
-/// Whether a node sets property `id`, a track holding a clip writes it (a track without one
-/// states nothing) or a read reads it, and where.
-std::string uses_property(const schema::ScenePackage& pkg, schema::PropertyId id) {
-  const schema::Composition* comp = pkg.composition();
-  if (comp == nullptr) return {};
-  if (const auto* nodes = comp->nodes())
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (const auto* props = nodes->Get(i)->properties())
-        for (const schema::Property* p : *props)
-          if (p->id() == id) return "node " + std::to_string(i);
-  if (const auto* tracks = comp->tracks())
-    for (std::uint32_t t = 0; t < tracks->size(); ++t)
-      if (tracks->Get(t)->property() == id && tracks->Get(t)->clips() && tracks->Get(t)->clips()->size())
-        return "track " + std::to_string(t);
-  if (const auto* reads = comp->reads())
-    for (std::uint32_t r = 0; r < reads->size(); ++r)
-      if (reads->Get(r)->channel() == schema::ReadChannel::Property && reads->Get(r)->property() == id)
-        return "Composition.reads[" + std::to_string(r) + "]";
-  return {};
-}
-
 /// Calls `visit(node index, Path2D)` on every Path2D node.
 template <class F>
 void each_path(const schema::ScenePackage& pkg, F&& visit) {
@@ -264,15 +244,6 @@ void each_path(const schema::ScenePackage& pkg, F&& visit) {
   if (nodes == nullptr) return;
   for (std::uint32_t i = 0; i < nodes->size(); ++i)
     if (const schema::Path2D* p = nodes->Get(i)->kind_as_Path2D()) visit(i, *p);
-}
-
-/// Refuses the property by name when the package uses it.
-bool refuse_property(const schema::ScenePackage& pkg, schema::PropertyId id, const char* owner,
-                     ir::Diagnostics& d) {
-  const std::string where = uses_property(pkg, id);
-  if (where.empty()) return true;
-  return unimplemented(d, where + ": the property " + std::string(property_info(id)->name) +
-                              " is not evaluated yet (" + owner + ")");
 }
 
 /// A spring's bake evaluates its track's values without the scene: a read on a
@@ -931,8 +902,31 @@ class Constants {
 
 }  // namespace
 
+namespace {
+
+/// Refuses glyph `i`'s constant choice `v`, which selects no item of its `choices` (check_choices
+/// at validation; check_deferred_choices after the layout and the typesetting).
+void refuse_choice_value(const schema::ScenePackage& pkg, std::uint32_t i, double v, std::uint32_t choices,
+                         ir::Diagnostics& d) {
+  char value[32];  // the shortest form that reads back as v, nan and inf included
+  const auto end = std::to_chars(value, value + sizeof value, v).ptr;
+  Context ctx;
+  ctx.node = i;
+  locate(d.add(ir::code("PACKAGE_INVALID"),
+               "node " + std::to_string(i) + " (Glyph): its choice is the constant " + std::string(value, end) +
+                   ", which selects no item: a constant choice is an integer from 0 to " + std::to_string(choices) +
+                   ", the number of its alternates (C3 AD9)"),
+         pkg, ctx);
+}
+
+bool selects_an_item(double v, std::uint32_t choices) {
+  return std::isfinite(v) && v >= 0 && v <= choices && v == std::floor(v);
+}
+
+}  // namespace
+
 bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::span<const NodeFacts> facts,
-                   ir::Diagnostics& d, const PackageResources* resources) {
+                   ir::Diagnostics& d, const PackageResources* resources, std::vector<std::uint32_t>* deferred) {
   const schema::Composition* comp = pkg.composition();
   const auto* nodes = comp ? comp->nodes() : nullptr;
   if (nodes == nullptr) return true;
@@ -991,20 +985,57 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
       }
       if (auto x = constants->value(outputs)) v = (*x)[0];
     }
-    if (!v) continue;  // another shape (the evaluator's load names it), or a world or box read
+    if (!v) {  // a world or box read (or a morph's style): checked after the layout and the typesetting
+      if (deferred && outputs.size() == 1) deferred->push_back(i);
+      continue;  // another shape: the evaluator's load names it
+    }
     const std::uint32_t choices = g->alternates() ? g->alternates()->size() : 0;
-    if (std::isfinite(*v) && *v >= 0 && *v <= choices && *v == std::floor(*v)) continue;
-    char value[32];  // the shortest form that reads back as v, nan and inf included
-    const auto end = std::to_chars(value, value + sizeof value, *v).ptr;
-    invalid("its choice is the constant " + std::string(value, end) + ", which selects no item: a constant choice is "
-            "an integer from 0 to " + std::to_string(choices) + ", the number of its alternates");
+    if (selects_an_item(*v, choices)) continue;
+    refuse_choice_value(pkg, i, *v, choices, d);
+    ok = false;
+  }
+  return ok;
+}
+
+bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
+                            ir::Diagnostics& diagnostics, std::vector<std::uint32_t>* unchecked) {
+  const schema::ScenePackage& pkg = *package.package();
+  const auto* nodes = pkg.composition()->nodes();
+  std::vector<std::uint32_t> checked;
+  if (unchecked) unchecked->clear();
+  for (std::uint32_t i : glyphs) {
+    // One the typeset stage has not bound: the entity stage refuses it, or a later bake checks it.
+    bool bound = i < nodes->size() && nodes->Get(i)->kind_as_Glyph();
+    if (bound) {
+      const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
+      bound = g.item() != 0xFFFFFFFFu;
+      if (g.alternates())
+        for (const schema::GlyphAlt* a : *g.alternates()) bound = bound && a->item() != 0xFFFFFFFFu;
+    }
+    if (bound) checked.push_back(i);
+    else if (unchecked) unchecked->push_back(i);
+  }
+  if (checked.empty()) return true;
+  auto evaluator = SceneEvaluator::create(package, diagnostics);
+  if (!evaluator) return false;
+  // Constant: its value at any instant is its value.
+  const EvaluatedScene scene = evaluator->evaluate(0);
+  bool ok = true;
+  for (std::uint32_t i : checked) {
+    const double v = scene.nodes[i][schema::PropertyId::Choice][0];
+    const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
+    const std::uint32_t choices = g.alternates() ? g.alternates()->size() : 0;
+    if (selects_an_item(v, choices)) continue;
+    refuse_choice_value(pkg, i, v, choices, diagnostics);
+    ok = false;
   }
   return ok;
 }
 
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr);
+                          std::vector<NodeFacts>* through_out, const PackageResources* resources = nullptr,
+                          std::vector<std::uint32_t>* deferred = nullptr);
 }  // namespace
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
@@ -1012,8 +1043,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
-                          const PackageResources& resources) {
-  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr, &resources);
+                          const PackageResources& resources, std::vector<std::uint32_t>* deferred) {
+  if (deferred) deferred->clear();
+  return validate_expressions(pkg, diagnostics, baked_sink_attribute, nullptr, &resources, deferred);
 }
 
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics,
@@ -1028,7 +1060,8 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
 
 namespace {
 bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics, const SinkRule& is_sink,
-                          std::vector<NodeFacts>* through_out, const PackageResources* resources) {
+                          std::vector<NodeFacts>* through_out, const PackageResources* resources,
+                          std::vector<std::uint32_t>* deferred) {
   const schema::Composition* comp = pkg.composition();
   if (comp == nullptr) return true;
   // V2's checks, and the node kinds a trim or a choice may sit on (validate.h).
@@ -1058,7 +1091,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   if (!through || !read_graph(pkg, graph, diagnostics)) return false;
   const std::vector<NodeFacts>& facts = *through;
   if (through_out) *through_out = facts;
-  bool ok = check_choices(pkg, graph, facts, diagnostics, resources);
+  bool ok = check_choices(pkg, graph, facts, diagnostics, resources, deferred);
   // Per expression node, whether it reaches a captured read (C3 AD7: valid only where
   // a clip's start is), in one pass: operands precede their users (validate()).
   std::vector<char> holds_capture;
@@ -1128,9 +1161,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
     }
   }, is_sink);
   walker.table(ir::object_of<schema::ScenePackage>(), reinterpret_cast<const flatbuffers::Table&>(pkg), Context{});
-  // A Glyph's Choice is valid from here; refused by name until the evaluator draws it (C3 V1, AD9).
-  const bool chosen = refuse_property(pkg, schema::PropertyId::Choice, "C3 V1, AD9", diagnostics);
-  return ok && refuse_spring_reads(pkg, diagnostics) && laid_out && chosen;
+  return ok && refuse_spring_reads(pkg, diagnostics) && laid_out;
 }
 }  // namespace
 
