@@ -12,6 +12,7 @@
 //   blob_stage                                         here: C6's blob store
 //   entity_stage, finish                               K1
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -53,8 +54,13 @@ bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 /// Lays out every flex and grid container at its key poses with the library's layout (Y6) and
 /// writes `baked.layout`: what an item's box is, the coordinates, and what a key pose is are in
 /// src/layout.cpp's header. Refusals are LAYOUT_UNSUPPORTED or TYPESET_*, naming the node.
-/// Makes one counted call into the library, holding one tree per root container per key pose
-/// of that root, or none.
+/// Makes one counted call into the library, holding: one tree per root container per key pose
+/// of that root; one tree per root a spanned pose touches, where that pose's counterfactual
+/// differs from the root's real tree at its end or just before; and one per typeset leaf that a
+/// width reaches and that is out of its container's flow in a state on screen, setting it alone
+/// on one line; or none. Before it, in a build where a turned, stretched or mirrored text in a
+/// container's flow states `width`, or a pose assigns it one, one more, setting those texts
+/// alone in one batch.
 bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
 /// The layout trees this process has sent to the library: one per root container per key pose
@@ -81,8 +87,22 @@ std::vector<BlobEntry> list_blobs(const schema::ScenePackage& package, const std
 /// package states and the digest that is its id (C6-D8: the daemon checks existence and
 /// digest when it closes the package). A blob that is absent is LOCK_BLOB_MISSING; one of
 /// another size, another digest or unreadable is LOCK_BLOB_MISMATCH, C6's codes, each naming
-/// the blob, its role and the store.
+/// the blob, its role and the store. A file whose digest this process remembers (C6-D8: by
+/// device, inode, size, modification and change time, for a file both of whose times were a
+/// second older than its hash and whose change time is not a whole second, as on a file system
+/// that records only seconds) is compared by that digest and not read.
 bool blob_stage(ir::PackageBuild& build, const std::filesystem::path& root, ir::Diagnostics& diagnostics);
+
+/// The blob files this process has read and hashed in the blob stage (a measure of its work,
+/// for its tests: a file whose digest is remembered does not move it).
+std::uint64_t blob_hashes();
+
+namespace detail {
+/// Moves the clock the blob stage's memo compares a file's times with (0 outside tests), so a
+/// test makes a file it just wrote old enough to be remembered without a sleep. Empties the
+/// memo: a digest admitted under one clock is not trusted under another.
+void set_blob_clock_offset(std::chrono::nanoseconds offset);
+}  // namespace detail
 
 struct BuildOptions {
   unsigned threads = 0;

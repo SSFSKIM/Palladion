@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import flatbuffers
 import numpy as np
 import pytest
 
 from palladion import expr as E
-from palladion.core import FROM_CURRENT, Equation, Flicks, Group, ParametricCurve, Path, SampledCurve, Scene, Surface
+from palladion.core import (FROM_CURRENT, Dash, Equation, Flicks, Group, ParametricCurve, Path, SampledCurve, Scene,
+                            Surface)
 from palladion.core.timing import INT64_MAX, to_flicks
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
@@ -370,6 +372,40 @@ def test_release_is_written_only_when_set() -> None:
     for prop, iv in [(fb.PropertyId.Translation, 2), (fb.PropertyId.Scale, 3), (fb.PropertyId.Angle, 4),
                      (fb.PropertyId.Geometry, 5)]:
         assert written[(prop, iv)] == (True, True), prop
+
+
+def test_a_dash_length_is_written_only_when_set(monkeypatch) -> None:
+    # Dash.dash_length (C3 AD8, field id 4: vtable slot 12). The builder stores defaults, so
+    # the writer adds the field only when it is set: a dash without one is the table it was
+    # before the field existed (a vtable of four fields), and so the wire is the same bytes.
+    def wire(dash: Dash) -> bytes:
+        s = Scene(fps=30)
+        s.add(Path([0, 1], [[0, 0], [1, 0]], key="a", dash=dash))
+        return s.to_wire()
+
+    def table(data: bytes):
+        pkg = fb.ScenePackage.GetRootAs(container.read(data).ir, 0)
+        path = fb.Path2D()
+        path.Init(pkg.Composition().Nodes(1).Kind().Bytes, pkg.Composition().Nodes(1).Kind().Pos)
+        tab = path.Dash()._tab
+        vtable = tab.Pos - tab.Get(flatbuffers.number_types.SOffsetTFlags, tab.Pos)
+        return path.Dash(), tab.Get(flatbuffers.number_types.VOffsetTFlags, vtable)
+
+    plain, by_length = wire(Dash(count=7, ratio=0.4)), wire(Dash(ratio=0.4, dash_length=0.25))
+    dash, vtable_size = table(plain)
+    assert (dash.DashLength(), dash._tab.Offset(12), vtable_size) == (0.0, 0, 4 + 2 * 4)
+    dash, vtable_size = table(by_length)
+    assert dash.DashLength() == 0.25 and dash._tab.Offset(12) != 0 and vtable_size == 4 + 2 * 5
+    assert by_length != plain
+
+    # A writer that cannot write the field at all gives the same bytes for a dash without one.
+    def unknown(*_):
+        raise AssertionError("the dash length was written")
+
+    monkeypatch.setattr(fb, "DashAddDashLength", unknown)
+    assert wire(Dash(count=7, ratio=0.4)) == plain
+    with pytest.raises(AssertionError):
+        wire(Dash(ratio=0.4, dash_length=0.25))
 
 
 def test_a_scenes_blobs_are_the_package_blob_table() -> None:

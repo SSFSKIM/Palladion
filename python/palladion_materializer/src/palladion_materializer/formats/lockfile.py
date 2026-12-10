@@ -1,16 +1,22 @@
 """Lockfile ``palladion.lock/1`` (C6-D7): the directory ``<scene>.lock/`` beside ``<scene>.py``.
 
 ``lock.json`` names the format, project and scene; ``assets/<id>.json`` holds one
-entry per asset id and ``imports/<name>.json`` one per imported file. A write
+entry per asset id, ``imports/<name>.json`` one per imported file and
+``tex/<64 hex of the key>.json`` one per externally typeset equation. A write
 touches exactly one entry file, atomically, so parallel worktrees that lock
 different assets merge in git with no conflict.
 """
 
 from __future__ import annotations
 
+import errno
 import os
+import re
+import secrets
+import shutil
 import stat
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -20,12 +26,15 @@ from ..codes import (
     LOCK_INVALID,
     MaterializerError,
 )
-from ..durable import write_atomic
+from ..durable import fsync_dir, make_dirs, write_atomic, write_new
 from . import capabilities as caps
 from ._check import CLIENT_ID_RE, Checker
 from .jsonio import JsonFormatError, canonical_bytes, dump_bytes, dumps, loads
 from .manifest import KINDS, SOURCE_KINDS, TIERS, identity_hash, sha256_id
 from .speech import WAV_HEADER_SIZE, samples_to_flicks, tokens
+from .tex import KIND as TEX_KIND
+from .tex import MEDIA_TYPE as TEX_MEDIA_TYPE
+from .tex import tex_key, validate_tex
 
 FORMAT = "palladion.lock/1"
 TIMESTAMP_SOURCES = ("provider", "forced_alignment")
@@ -40,6 +49,7 @@ _PROVENANCE_KEYS = (
     "delivered_at", "generated_request_hash", "generated_rendition",
 )
 _IMPORT_KEYS = ("blob", "size", "media_type", "by", "at", "source_name")
+_TEX_FILE_RE = re.compile(r"[0-9a-f]{64}\.json")
 
 
 def lock_dir_for(scene_script: str | os.PathLike[str]) -> Path:
@@ -143,11 +153,18 @@ def _conditioning(ck: Checker, entry: dict) -> None:
     for i, (pin, want) in enumerate(zip(pins, wanted, strict=True)):
         w = f"$.conditioning[{i}]"
         image = want["role"] in caps.IMAGE_ROLES
-        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()))
+        ck.obj(pin, w, required=("role", "kind", "key", "blob") + (("width", "height") if image else ()),
+               optional=("frame", "index") if want["kind"] == "render" else ())
         if (pin["role"], pin["kind"]) != (want["role"], want["kind"]):
             raise ck.fail(w, f"pin is {pin['role']}/{pin['kind']}, request has {want['role']}/{want['kind']}")
         ck.string(pin["key"], f"{w}.key")
         ck.blob_id(pin["blob"], f"{w}.blob")
+        # A render pin's record of its frame (C6-D7): the descriptor as given and the index it
+        # resolved to. No check compares them; neither is part of request identity.
+        if "frame" in pin:
+            ck.open_obj(pin["frame"], f"{w}.frame")
+        if "index" in pin:
+            ck.integer(pin["index"], f"{w}.index", lo=0)
         if image:
             ck.integer(pin["width"], f"{w}.width", lo=1)
             ck.integer(pin["height"], f"{w}.height", lo=1)
@@ -287,6 +304,7 @@ class Lock:
     scene: str
     assets: dict[str, dict] = field(default_factory=dict)
     imports: dict[str, dict] = field(default_factory=dict)
+    tex: dict[str, dict] = field(default_factory=dict)  # by key
 
 
 class LockDirectory:
@@ -299,20 +317,86 @@ class LockDirectory:
 
     @classmethod
     def create(cls, path: str | os.PathLike[str], project: str, scene: str) -> "LockDirectory":
-        """Open the lock directory, writing ``lock.json`` if absent; an existing one must name the same scene."""
+        """Open the lock directory, writing ``lock.json`` if absent; an existing one must name the same scene.
+
+        A directory that does not exist yet appears with its ``lock.json`` already in it, so a
+        process that starts beside the one creating it never reads a lock directory without
+        its header (which every reader refuses as ``LOCK_INVALID``). An existing directory
+        with no header is adopted when it holds nothing (dot files apart: a hand-made
+        directory, or one an interrupted creation of an earlier build left) and refused when
+        it holds entries, whose project and scene nothing states.
+        """
         lock = cls(path)
-        header = validate_header({"format": FORMAT, "project": project, "scene": scene})
-        if lock.header_path.exists():
-            current = lock.header()
-            if (current["project"], current["scene"]) != (project, scene):
-                raise MaterializerError(
-                    LOCK_INVALID,
-                    f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
-                    str(lock.header_path),
-                )
-        else:
-            write_atomic(lock.header_path, dump_bytes(header), durable_from=lock.path)
+        data = dump_bytes(validate_header({"format": FORMAT, "project": project, "scene": scene}))
+        if not _present(lock.path):
+            lock._appear(data)
+        if not _present(lock.header_path):
+            lock.refuse_headerless()
+            # Exclusive, as the rename is: of two adopters one writes the header and the other
+            # compares it below; a header is never replaced (entry writers lock its file).
+            write_new(lock.header_path, data, durable_from=lock.path)
+        current = lock.header()
+        if (current["project"], current["scene"]) != (project, scene):
+            raise MaterializerError(
+                LOCK_INVALID,
+                f"lock directory is for {current['project']}/{current['scene']}, not {project}/{scene}",
+                str(lock.header_path),
+            )
         return lock
+
+    def refuse_headerless(self) -> None:
+        """Refuse (``LOCK_INVALID``) what stands at the path with no ``lock.json`` unless it is a
+        directory holding nothing, dot files apart; absent or with a header, nothing happens.
+
+        A creation never shows such a directory (``_appear``), so it is one whose header was
+        deleted or never committed, and nothing states the project and scene of its entries.
+        """
+        if not _present(self.path) or self.header_path.is_file():
+            return
+        if self.path.is_symlink():
+            raise MaterializerError(LOCK_INVALID, "a symbolic link, and what it names has no lock.json", str(self.path))
+        if not self.path.is_dir():
+            raise MaterializerError(LOCK_INVALID, "not a directory", str(self.path))
+        try:
+            names = os.listdir(self.path)
+        except OSError as e:
+            raise MaterializerError(LOCK_INVALID, f"has no lock.json and cannot be listed: {e.strerror}", str(self.path)) from None
+        if self.header_path.is_file():  # a creator adopted it between the two looks
+            return
+        if "lock.json" in names:
+            raise MaterializerError(LOCK_INVALID, "not a regular file", str(self.header_path))
+        held = sorted(n for n in names if not n.startswith("."))
+        if held:
+            raise MaterializerError(
+                LOCK_INVALID,
+                f"this lock directory holds {', '.join(held)} and no lock.json, so nothing states its project and "
+                "scene: restore lock.json from git, or move the directory aside to start the scene's lock again",
+                str(self.path),
+            )
+
+    def _appear(self, header: bytes) -> None:
+        """Make the directory by renaming in one built beside it, ``lock.json`` included.
+
+        Another creator may get there first: its directory is not empty, the rename is
+        refused, and its header stands for the caller to compare. An empty directory that
+        appeared meanwhile is replaced, which is the adoption ``create`` would have made."""
+        parent = self.path.parent
+        make_dirs(parent)
+        tmp = parent / f".{self.path.name}.{secrets.token_hex(8)}.tmp"  # a name no other creator has
+        try:
+            os.mkdir(tmp)  # with the process's umask, as any directory of the checkout
+            write_atomic(tmp / "lock.json", header)
+            try:
+                os.rename(tmp, self.path)
+            except OSError as e:
+                if e.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise
+                shutil.rmtree(tmp)
+                return
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        fsync_dir(parent)
 
     def header(self) -> dict:
         return validate_header(self._read(self.header_path), file=str(self.header_path))
@@ -324,6 +408,69 @@ class LockDirectory:
     def import_path(self, name: str) -> Path:
         Checker(LOCK_INVALID).asset_id(name, "import name")
         return self.path / "imports" / (name + ".json")
+
+    def tex_path(self, key: str) -> Path:
+        Checker(LOCK_INVALID).blob_id(key, "tex key")
+        return self.path / "tex" / (key.removeprefix("sha256:") + ".json")
+
+    def _tex_dir(self) -> Path | None:
+        """``tex/``, or ``None`` when absent; a symbolic link or a file in its place is refused,
+        so no read or write lands in another scene's entries."""
+        base = self.path / "tex"
+        if not _present(base):
+            return None
+        if base.is_symlink() or not base.is_dir():
+            raise MaterializerError(LOCK_INVALID, "not a directory", str(base))
+        return base
+
+    def tex_keys(self) -> list[str]:
+        """Keys of the entries under ``tex/``, a flat directory of ``<64 hex>.json`` files."""
+        base = self._tex_dir()
+        if base is None:
+            return []
+        keys = []
+        for name in os.listdir(base):
+            if name.startswith("."):
+                continue  # temporaries of an interrupted write, .DS_Store
+            p = base / name
+            if not _TEX_FILE_RE.fullmatch(name):
+                raise MaterializerError(LOCK_INVALID, "not a tex entry file (<64 lowercase hex>.json)", str(p))
+            if not stat.S_ISREG(os.lstat(p).st_mode):
+                raise MaterializerError(LOCK_INVALID, "entry is not a regular file", str(p))
+            keys.append("sha256:" + name[: -len(".json")])
+        return sorted(keys)
+
+    def read_tex_entry(self, key: str, *, _listed: bool = False) -> dict | None:
+        """The entry for ``key``, or ``None`` only when no file of that name exists.
+
+        The entry must be valid and its ``key`` must be its file's name, which (the key
+        being its request's hash) also makes its request the one ``key`` names.
+        """
+        p = self.tex_path(key)
+        if self._tex_dir() is None or not _present(p):
+            return None
+        # Found only by a case-folding filesystem: another host misses it. ``load`` took the name from a listing.
+        if not _listed and p.name not in os.listdir(p.parent):
+            raise MaterializerError(LOCK_INVALID, "file name is not the key in lowercase hex", str(p))
+        entry = validate_tex(self._read(p), file=str(p))
+        if entry["key"] != key:
+            raise MaterializerError(LOCK_INVALID, f"entry for {entry['key']} under the file name of {key}", str(p))
+        return entry
+
+    def write_tex_entry(self, entry: dict, *, replace: bool = False) -> dict:
+        """Write a tex entry; create-only unless ``replace``. Returns the entry that stands.
+
+        Without ``replace`` an existing valid entry for the key stands and is returned,
+        whatever its blob; an invalid one is refused (``LOCK_INVALID``).
+        """
+        p = self.tex_path(entry["key"])
+        data = dump_bytes(validate_tex(entry, file=str(p)))
+        self._tex_dir()
+        if replace:
+            write_atomic(p, data, durable_from=self.path)
+        elif not write_new(p, data, durable_from=self.path):
+            return self.read_tex_entry(entry["key"])
+        return entry
 
     def asset_ids(self) -> list[str]:
         return self._names(self.path / "assets")
@@ -378,6 +525,11 @@ class LockDirectory:
         for n in self.import_names():
             p = self.import_path(n)
             lock.imports[n] = validate_import(self._read(p), file=str(p))
+        for k in self.tex_keys():
+            entry = self.read_tex_entry(k, _listed=True)
+            if entry is None:
+                raise MaterializerError(LOCK_INVALID, "missing", str(self.tex_path(k)))
+            lock.tex[k] = entry
         return lock
 
     def _read(self, p: Path) -> Any:
@@ -440,3 +592,58 @@ def _present(p: Path) -> bool:
 
 def read_lock(path: str | os.PathLike[str]) -> Lock:
     return LockDirectory(path).load()
+
+
+# --- tex entries ----------------------------------------------------------------------
+
+
+def read_tex(lock_dir: str | os.PathLike[str], request: dict, store: _Store) -> dict | None:
+    """The honoured tex entry for ``request``, or ``None`` when the lock directory has none.
+
+    A lock directory without a valid ``lock.json``, a malformed entry, or one whose key is
+    not its request's hash or not its file's name, is ``LOCK_INVALID``; a blob not in ``store`` at the recorded size is ``LOCK_BLOB_MISSING``
+    or ``LOCK_BLOB_MISMATCH``.
+    """
+    key = tex_key(request)
+    lock = LockDirectory(lock_dir)
+    if not _present(lock.path):
+        return None
+    lock.header()  # a lock directory with no valid lock.json binds nothing (C6-D6)
+    entry = lock.read_tex_entry(key)
+    if entry is not None:
+        store.check(entry["blob"], size=entry["size"])
+    return entry
+
+
+def write_tex(
+    lock_dir: str | os.PathLike[str],
+    project: str,
+    scene: str,
+    request: dict,
+    blob: str,
+    size: int,
+    toolchain: dict,
+    by: str,
+    *,
+    replace: bool = False,
+    at: str | None = None,
+) -> dict:
+    """Bind ``request`` to ``blob`` in ``tex/``, creating the lock directory if absent; returns the standing entry.
+
+    Create-only: an existing valid entry for the key stands, even with other bytes (another
+    TeX version sets other outlines, and the lock is the truth); only ``replace`` moves a
+    binding. Nothing is spent, so there is no ledger row, approval or remote in the write.
+    """
+    entry = {
+        "kind": TEX_KIND,
+        "key": tex_key(request),
+        "request": request,
+        "blob": blob,
+        "size": size,
+        "media_type": TEX_MEDIA_TYPE,
+        "toolchain": toolchain,
+        "by": by,
+        "at": at if at is not None else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    validate_tex(entry)
+    return LockDirectory.create(lock_dir, project, scene).write_tex_entry(entry, replace=replace)

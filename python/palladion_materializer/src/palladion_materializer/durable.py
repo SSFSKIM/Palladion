@@ -120,3 +120,43 @@ def write_atomic(
         fsync_dir(path.parent)
     else:
         fsync_chain(path.parent, durable_from)
+
+
+def write_new(
+    path: str | os.PathLike[str],
+    data: bytes,
+    mode: int = 0o644,
+    *,
+    durable_from: str | os.PathLike[str] | None = None,
+) -> bool:
+    """Create ``path`` holding ``data`` durably, only if no entry of that name exists.
+
+    The flushed temporary file is hard-linked to ``path``, which fails when the name is
+    taken: of concurrent writers exactly one creates it, and a reader never sees it
+    partly written. Returns ``False``, writing nothing, when ``path`` already exists; the
+    name is durable on return either way.
+    Directories are flushed as by ``write_atomic``.
+    """
+    path = Path(path)
+    make_dirs(path.parent)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            full_fsync(f.fileno())
+        try:
+            os.link(tmp, path, follow_symlinks=False)
+            created = True
+        except FileExistsError:
+            created = False
+    finally:
+        os.unlink(tmp)
+    # Also when the name was taken: the caller is about to rely on the entry that stands,
+    # whose writer may not have flushed its link yet.
+    if durable_from is None:
+        fsync_dir(path.parent)
+    else:
+        fsync_chain(path.parent, durable_from)
+    return created

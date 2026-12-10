@@ -22,7 +22,8 @@ pld_test(pld_eval_test
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), on packages built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
-  tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp DEPS pld_ir_build)
+  tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
+  DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp

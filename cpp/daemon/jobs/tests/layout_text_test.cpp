@@ -716,18 +716,12 @@ TEST(LayoutText, ATextInAOneFrGridTrackStaysOnItsOneLine) {
   }
 }
 
-// PINS A LAYOUT LIBRARY DEFECT (K3's class 3), today's numbers; when K3's patch is merged, turn
-// the Start, Center and End cases to the cure's numbers below and remove this paragraph.
-//
 // A grid with one Fixed column track of 2, its items justified (Start, Center or End, so not
 // stretched across the track), holding a column Flex that stretches a text of size 1 (a unit is
 // the text's em), then a square in the next row. The text's longest word is 7.169 wide, so the
-// column ends up 7.169 wide, wider than its track. The library sizes the row from the column laid
-// out at the track's width, where the text is four lines (3.632 tall), then lays the column out at
-// 7.169 and stretches the text to it without finding its height again: the text's box keeps the
-// 3.632, while the text set at 7.169 is two lines, 1.666 tall, and the square sits below the
-// taller row. CSS lays the column out at the width it ends up: the cure gives the column and the
-// text's box 7.169 by 1.666, and the square directly below a row 1.666 tall.
+// column ends up 7.169 wide, wider than its track. CSS lays the column out at the width it ends up:
+// the column and the text's box are 7.169 by 1.666, and the square sits directly below a row 1.666
+// tall.
 //
 // Stretched across the track (the grid's default), or given a `width`, the text agrees with its
 // box: 2 wide, four lines 3.632 tall, its longest word overflowing the box to the right.
@@ -741,12 +735,12 @@ TEST(LayoutText, AColumnJustifiedInANarrowerGridTrackKeepsTheHeightTheTrackGaveI
     double content_height;
   };
   const Case cases[] = {
-      {"Start", S::FlexAlign::Start, false, {-1, 6.169, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
-       {-1, 1, -2.816, -0.816}, 1.666},
-      {"Center", S::FlexAlign::Center, false, {-3.5845, 3.5845, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
-       {-1, 1, -2.816, -0.816}, 1.666},
-      {"End", S::FlexAlign::End, false, {-6.169, 1, -0.816, 2.816}, {-3.5845, 3.5845, -1.816, 1.816},
-       {-1, 1, -2.816, -0.816}, 1.666},
+      {"Start", S::FlexAlign::Start, false, {-1, 6.169, 0.167, 1.833}, {-3.5845, 3.5845, -0.833, 0.833},
+       {-1, 1, -1.833, 0.167}, 1.666},
+      {"Center", S::FlexAlign::Center, false, {-3.5845, 3.5845, 0.167, 1.833}, {-3.5845, 3.5845, -0.833, 0.833},
+       {-1, 1, -1.833, 0.167}, 1.666},
+      {"End", S::FlexAlign::End, false, {-6.169, 1, 0.167, 1.833}, {-3.5845, 3.5845, -0.833, 0.833},
+       {-1, 1, -1.833, 0.167}, 1.666},
       {"Stretch", S::FlexAlign::Stretch, false, {-1, 1, -0.816, 2.816}, {-1, 1, -1.816, 1.816},
        {-1, 1, -2.816, -0.816}, 3.632},
       {"Start, the text's width 2", S::FlexAlign::Start, true, {-1, 1, -0.816, 2.816}, {-1, 1, -1.816, 1.816},

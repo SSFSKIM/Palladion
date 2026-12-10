@@ -86,12 +86,19 @@ class MeasureProviderUnset(RuntimeError):
 
 
 class MeasureProviderUnavailable(RuntimeError):
-    """The registered default provider cannot be made now (no daemon); its message says why."""
+    """The registered default provider cannot be made in this process (it was not started
+    on a scene script); its message says why and names set_measure_provider."""
 
 
 class TypesetMeasureError(RuntimeError):
     """A typeset node's measurement was refused: names the node's line and source, and
-    chains the provider's (or the slot's) own error."""
+    chains the provider's (or the slot's) own error. `site` is the measured node's
+    `(file, line)` (None when it has none), so a runner reports where the node was
+    written without parsing the message."""
+
+    def __init__(self, message: str, site: tuple[str, int] | None = None):
+        super().__init__(message)
+        self.site = site
 
 
 _provider: MeasureProvider | None = None
@@ -221,7 +228,7 @@ class Typeset(VectorFamily, Mobject):
                 site = getattr(self.node, "site", None)
                 where = f"{site[0]}:{site[1]}: " if site else ""
                 raise TypesetMeasureError(f"{where}{type(self).__name__} {self.node.source!r} could not be measured: "
-                                          f"{e}") from e
+                                          f"{e}", site=tuple(site) if site else None) from e
             self._ink = box
         return box
 

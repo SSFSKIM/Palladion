@@ -15,7 +15,7 @@ import operator
 
 from palladion.core import Tracker
 
-from .handle import Mobject
+from .handle import Mobject, is_view
 from .values import fold
 
 
@@ -63,12 +63,12 @@ class ValueTracker(Mobject):
         return self
 
     def increment_value(self, d_value):
-        current = self._get_tracked() if _is_view(self) else tuple(fold(c) for c in self.node.base("value"))
+        current = self._get_tracked() if is_view(self) else tuple(fold(c) for c in self.node.base("value"))
         self.set_value(self._of(current) + d_value)
         return self
 
     def _apply(self, op, other):
-        current = self._get_tracked() if _is_view(self) else tuple(fold(c) for c in self.node.base("value"))
+        current = self._get_tracked() if is_view(self) else tuple(fold(c) for c in self.node.base("value"))
         return self.set_value(op(self._of(current), other))
 
     def __iadd__(self, d_value):
@@ -163,12 +163,6 @@ class ComplexValue:
 
     def __repr__(self) -> str:
         return f"ComplexValue({self.real!r}, {self.imag!r})"
-
-
-def _is_view(h) -> bool:
-    from .animate import _View
-
-    return isinstance(h, _View)
 
 
 __all__ = ["ValueTracker", "ComplexValueTracker", "ComplexValue"]

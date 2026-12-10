@@ -23,6 +23,12 @@
 //!       its ink box, origin (x, y), advance, source range, syntax node (index and kind)
 //!       and font; `all_items`, every item in the typesetter's order, the same fields
 //!       with a null ink box for an item that draws nothing; and the syntax tree.
+//!       A line {"id", "text", "family", "weight", "italic"} is a text instead (V6's
+//!       `Text` members): `family` "" is the bundled default, `weight` 0 or 100..900
+//!       (0 is 400), set on one line per paragraph; its reply is the math reply's, with
+//!       `syntax` empty and each item's `node`, `kind` and `text` null (the library
+//!       gives a text no syntax tree); a field of the wrong type answers status
+//!       `Invalid`, naming it. A line with a string `tex` is math, whatever else it holds.
 //!   pld-typeset-corpus canon FILE
 //!       Typesets each line of FILE as one batch and prints the batch, results and
 //!       outline table, in a canonical form (the determinism test compares two runs).
@@ -405,16 +411,50 @@ fn canon(file: &Path) -> i32 {
     0
 }
 
-/// Ink of each equation read from stdin, one JSON line out per line in (see `items` above).
-/// Lengths in em, y up, origin at the left end of the first baseline.
+/// A text line's request: `family` a string ("": the bundled default), `weight` an
+/// integer (0 is 400), `italic` a boolean; a field absent or null takes that default. A
+/// field of another type is named in the error, so it is not set in a default style
+/// unnoticed.
+fn text_request<'a>(req: &'a Value, text: &'a str) -> Result<palladion_typeset::TextRequest<'a>, &'static str> {
+    let family = match &req["family"] {
+        Value::Null => None,
+        Value::String(f) => (!f.is_empty()).then_some(f.as_str()),
+        _ => return Err("family"),
+    };
+    let weight = match &req["weight"] {
+        Value::Null => 0,
+        w => w.as_u64().and_then(|w| u16::try_from(w).ok()).ok_or("weight")?,
+    };
+    let italic = match &req["italic"] {
+        Value::Null => false,
+        i => i.as_bool().ok_or("italic")?,
+    };
+    Ok(palladion_typeset::TextRequest { text, family, weight, italic, wrap: None })
+}
+
+/// Ink of each equation or text read from stdin, one JSON line out per line in (see
+/// `items` above). Lengths in em, y up, origin at the left end of the first baseline.
 fn items() -> i32 {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
-        let req: Value = serde_json::from_str(&line).expect("a JSON line {id, tex}");
-        let tex = req["tex"].as_str().unwrap_or("");
-        let b = palladion_typeset::typeset_batch(&[palladion_typeset::Request::Math(tex)]);
+        let req: Value = serde_json::from_str(&line).expect("a JSON line {id, tex} or {id, text, ...}");
+        // a line with a string `tex` is math, as it always was; else a string `text` is a text
+        let text = req["tex"].as_str().is_none().then(|| req["text"].as_str()).flatten();
+        let tex = text.unwrap_or_else(|| req["tex"].as_str().unwrap_or(""));
+        let request = match text {
+            Some(text) => match text_request(&req, text) {
+                Ok(r) => palladion_typeset::Request::Text(r),
+                Err(field) => {
+                    let msg = format!("`{field}` is malformed");
+                    let _ = writeln!(out, "{}", json!({"id": req["id"], "status": "Invalid", "message": msg}));
+                    continue;
+                }
+            },
+            None => palladion_typeset::Request::Math(tex),
+        };
+        let b = palladion_typeset::typeset_batch(&[request]);
         let rec = match &b.results[0] {
             Ok(palladion_typeset::Output::Content(c)) => {
                 // every item in the typesetter's order, with a null ink box for one that
