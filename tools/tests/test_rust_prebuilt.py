@@ -345,5 +345,6 @@ def test_no_integration_test_bakes_a_tool_path_at_compile_time():
     integration test reads the path when it runs, through its crate's tests/common/mod.rs (the
     one file that may name the compile-time variable, as the fallback under plain `cargo test`)."""
     baked = [str(p.relative_to(REPO)) for p in sorted((REPO / "rust").glob("*/tests/**/*.rs"))
-             if "CARGO_BIN_EXE_" in p.read_text() and p.relative_to(REPO).parts[-2:] != ("common", "mod.rs")]
+             if "CARGO_BIN_EXE_" in p.read_text(errors="replace")
+             and p.relative_to(REPO / "rust").parts[1:] != ("tests", "common", "mod.rs")]
     assert baked == []
