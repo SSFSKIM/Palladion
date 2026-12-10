@@ -633,12 +633,15 @@ class _ManimLists:
         self.members: dict[int, tuple] = {}
         self.unfollowed: dict[int, object] = {}
         self.kept_at: dict[int, tuple] = {}  # id(owner) -> the line of the scene call that last kept its members
+        # id(owner) -> the line of the scene call whose snapshot the first edit the model cannot follow came after
+        self.unfollowed_at: dict[int, tuple] = {}
 
     def copy(self) -> _ManimLists:
         out = _ManimLists()
         out.mobjects, out.foreground, out.members = list(self.mobjects), list(self.foreground), dict(self.members)
         out.unfollowed = dict(self.unfollowed)
         out.kept_at = dict(self.kept_at)
+        out.unfollowed_at = dict(self.unfollowed_at)
         return out
 
     def keep(self, handles) -> None:
@@ -676,6 +679,7 @@ class _ManimLists:
                 members = _without(members, op[1])
             else:
                 self.unfollowed[id(h)] = h
+                self.unfollowed_at.setdefault(id(h), self.kept_at.get(id(h)))
                 return list(h._submobjects)
         return members
 

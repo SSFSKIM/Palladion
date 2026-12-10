@@ -7,11 +7,9 @@ holds `t` from then on: a later `FadeOut(g)` takes `t` off. Here a Python handle
 members are what was authored, always: `g` still holds `p`. A scene that names such an
 owner after the replacement would draw a picture other than Manim's, so it is refused,
 with the facts (the owner, Manim's members of it at the item's start and the replacement
-that wrote each, and each node of that structure that draws itself beside its members).
-Every refusal here closes on one sentence: a condition, in the author's terms, that is
-false whenever the refusal is raised and under which, by the detection's own
-definition, it is not; it is no rewrite and no promise of what builds. The author writes
-the code.
+that wrote each, and each node on the way or in that structure that has a drawing of
+its own). A refusal states facts alone: no condition, no rewrite, no promise of what
+builds or of what a later refusal says. The author writes the code.
 
 **The table** (`table`, once per compile, and only where an item can write into a list,
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
@@ -67,16 +65,16 @@ class OwnerRefused(ValueError):
     start; `kind` is "ordered" (`structure`: Manim's members as the message lists them,
     per member `(member, the edges that wrote it, its own structure or None)`),
     "restructure" (the same, where a node on the way to the owner or in Manim's structure
-    of it draws itself beside its members: `drawn`), "in_play", "unordered" (`edge`: the
-    first replacement in another branch; `edges`: each) or "unfollowed"; `closing` is
-    the message's closing sentence (the module's docstring); `root` and `path` are what
-    the item names and the member indices from it to the owner."""
+    of it has a drawing of its own: `drawn`), "in_play", "unordered" (`edge`: the first
+    replacement whose order against it the model cannot establish; `edges`: each) or
+    "unfollowed"; `root` and `path` are what the item names and the member indices from
+    it to the owner."""
 
-    def __init__(self, message: str, *, item, site, owner, members, kind: str = "", closing=None, root=None,
+    def __init__(self, message: str, *, item, site, owner, members, kind: str = "", root=None,
                  path=(), structure=(), drawn=(), edge=None, edges=()):
         super().__init__(message)
         self.item, self.site, self.owner, self.members = item, site, owner, tuple(members)
-        self.kind, self.closing, self.root, self.path = kind, closing, root, tuple(path)
+        self.kind, self.root, self.path = kind, root, tuple(path)
         self.edges = list(edges)
         self.structure, self.drawn, self.edge = list(structure), list(drawn), edge
 
@@ -88,10 +86,10 @@ class ModelStopped(OwnerRefused):
     (`_stopped`). `kind` is the cause: "neighbour" (another item's step, `taker`; `play`
     the item whose play holds the construct), "foreground" (a member of its source in
     the foreground list; `entries` the foreground entries before the timeline it comes
-    from), or "internal" (neither: the SDK's defect, with no closing condition)."""
+    from), or "internal" (neither: the SDK's defect)."""
 
-    def __init__(self, message: str, *, item, site, kind: str, closing=None, entries=(), taker=None, play=None):
-        super().__init__(message, item=item, site=site, owner=None, members=(), kind=kind, closing=closing)
+    def __init__(self, message: str, *, item, site, kind: str, entries=(), taker=None, play=None):
+        super().__init__(message, item=item, site=site, owner=None, members=(), kind=kind)
         self.entries, self.taker, self.play = list(entries), taker, play
 
 
@@ -162,7 +160,7 @@ class Owners:
                  stopped: Exception | None = None):
         self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
         self.unfollowed: list = []  # owners whose members Manim keeps apart and the author edited unfollowably
-        self.kept_at: dict = {}  # id(owner) -> the line of the scene call that kept its members apart
+        self.unfollowed_at: dict = {}  # id(owner) -> the scene call whose snapshot the unfollowed edit came after
         self.edges: list[Edge] = []
         # id(owner) -> ([edge count after each version], [(Held, {slot: Entry})]), in order
         self._versions: dict[int, tuple[list, list]] = {}
@@ -342,7 +340,7 @@ def table(compiler) -> Owners:
     if manim.unfollowed:
         out = Owners()
         out.unfollowed = list(manim.unfollowed.values())
-        out.kept_at = dict(manim.kept_at)
+        out.unfollowed_at = dict(manim.unfollowed_at)
         return out
 
     def members(h) -> tuple:
@@ -364,7 +362,7 @@ def refuse(compiler) -> None:
     authored order, that uses an owner Manim wrote into."""
     owners: Owners = compiler.owners
     if owners.unfollowed:
-        raise _unfollowed(owners.unfollowed[0], owners.kept_at.get(id(owners.unfollowed[0])))
+        raise _unfollowed(owners.unfollowed[0], owners.unfollowed_at.get(id(owners.unfollowed[0])))
     if isinstance(owners.stopped, SL.Unmodelled):
         raise _stopped(compiler, owners.stopped)
     if not owners:
@@ -407,26 +405,24 @@ def refuse(compiler) -> None:
 
 
 def _unfollowed(owner, kept_at) -> OwnerRefused:
-    """An owner whose members Manim keeps apart from the SDK's (its replace, or the SDK's,
+    """An owner whose members Manim tracks apart from the SDK's (its replace, or the SDK's,
     edited them before the timeline), edited after by the author in a way the model cannot
     follow: Manim makes the edit on its own members, and which edit it was is not known.
-    The detection: an edit of its members logged as none of Manim's four member edits
-    (`scene._ManimLists.of`)."""
+    `kept_at` is the line of the scene call whose snapshot of the members that edit came
+    after (`scene._ManimLists.unfollowed_at`)."""
     text, call = _desc(owner), (f"the scene call at {_site(kept_at)}" if kept_at else "a scene call")
-    closing = (f"Every edit of the members of {text} after {call} is made by one of those four methods.")
     return OwnerRefused(
-        f"{call[0].upper() + call[1:]} left {text}, in Manim, holding other members than the SDK's (Manim's replace "
-        f"writes into its own lists), and its members were edited after that call in a way the model cannot follow. "
-        f"Manim makes an edit on its own members, and the model follows one made by add, add_to_back, insert and "
-        f"remove, each of which says which edit it is; this one was made another way (through the members list, or "
-        f"by another method), which does not. {closing}",
-        item=None, site=("", 0), owner=owner, members=(), kind="unfollowed", closing=closing)
+        f"From {call} on, Manim's member list of {text} is tracked apart from the SDK's (Manim's replace writes into "
+        f"its own lists), and its members were edited after that call in a way the model cannot follow. Manim makes "
+        f"an edit on its own members, and the model follows one made by add, add_to_back, insert and remove, each of "
+        f"which says which edit it is; this one was made another way (through the members list, or by another "
+        f"method), which does not.",
+        item=None, site=("", 0), owner=owner, members=(), kind="unfollowed")
 
 
 def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
     """The refusal of a scene the model stops in: closed by default, as nothing after the
-    stop is judged. It names the construct and the step that takes its groups apart, and
-    closes on the condition under which that step is not met.
+    stop is judged. It names the construct and the step that takes its groups apart.
 
     The causes are closed. A TransformMatchingShapes' internal groups are on Manim's list
     only while its play runs (its clean-up takes them off before anything else can, and a
@@ -437,14 +433,11 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
     play, a member of the same animation group, or of a play the tree leaves unordered
     against it or runs beside it), or the construct's own add, which (as every add) puts
     the foreground list back on top: that takes its groups apart only through a member of
-    its source the foreground holds. So: a neighbour, whose step no longer falls in the
-    construct's play where the tree orders the two (`SL.structure_orders`: the
-    neighbour's events then all come before that play begins or after it ends); and a
-    foreground member, which no add meets where no foreground entry before the timeline
-    holds (then or at the stop, through Manim's replacements) a member of the source, as
-    the foreground list gains nothing during the timeline but what its entries hold or a
-    replacement writes in place of it (`SL._origins`). A step of neither kind (or of both
-    at once) is refused as the SDK's defect."""
+    its source the foreground holds. So: a neighbour, named with the play that holds the
+    construct; and a foreground member, named with the foreground entries before the
+    timeline it comes from (`SL._origins`: the foreground list gains nothing during the
+    timeline but what its entries hold or a replacement writes in place of it). A step of
+    neither kind (or of both at once) is refused as the SDK's defect."""
     construct = getattr(e, "construct", None)
     item = getattr(construct, "item", None)
     ev = getattr(e, "event", None)
@@ -475,25 +468,24 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
         listed = _and([_desc(m) for m in fg])
         named = _and([_desc(x) for x in origins])
         one = len(origins) == 1
-        closing = (f"{named[0].upper() + named[1:]} is not in the scene's foreground list when its timeline begins."
-                   if one else f"None of {named} is in the scene's foreground list when its timeline begins.")
         return ModelStopped(
             f"{lead}{cause} takes them apart, where {listed} of its source {'is' if len(fg) == 1 else 'are'} in the "
             f"foreground list (Manim puts the foreground back on top at every add, taking it out of the groups that "
             f"hold it). Before the timeline the foreground list holds {named}, whose "
             f"{'family holds' if one else 'families hold'}, then or at that add, a member of the source or what "
-            f"Manim's replacements put one in place of. {stop} {closing}",
-            item=item, site=site, kind="foreground", closing=closing, entries=origins)
+            f"Manim's replacements put one in place of. {stop}",
+            item=item, site=site, kind="foreground", entries=origins)
     play = getattr(e, "play", None)
     holder = getattr(play, "item", None) or item
     if not fg and taker is not None and item is not None and holder is not None:
-        takes = "may take them apart, in an order the solve decides" if getattr(e, "possible", False) \
-            else "takes them apart"
         inside = "" if holder is item else f" (its play is the {_cls(holder)} at {_site(holder)})"
-        closing = SL.structure_orders(f"the {_cls(taker)} at {_site(taker)}", f"the {_cls(holder)} at {_site(holder)}")
-        return ModelStopped(f"{lead}{cause} {takes}, while the play of {what} runs{inside}: its groups are on "
-                            f"Manim's list until that play's clean-up. {stop} {closing}",
-                            item=item, site=site, kind="neighbour", closing=closing, taker=taker, play=holder)
+        if getattr(e, "possible", False):
+            takes = (f"may take them apart while the play of {what} runs{inside}: the model cannot establish their "
+                     "order from the timeline's structure, and")
+        else:
+            takes = f"takes them apart while the play of {what} runs{inside}, and"
+        return ModelStopped(f"{lead}{cause} {takes} its groups are on Manim's list until that play's clean-up. {stop}",
+                            item=item, site=site, kind="neighbour", taker=taker, play=holder)
     return ModelStopped(
         f"internal: {lead}{cause} takes them apart, a step that is neither another item's beside it nor an add "
         "through a member of its source the foreground holds, the two kinds this refusal states a condition for. "
@@ -603,8 +595,8 @@ def _chain(owner, m, edges) -> list:
 def _structure(held: Held, held_of, depth: int = 0) -> tuple[str, list, list]:
     """Manim's members of `held.owner` as the message lists them, as data (per member
     `(member, the edges that wrote it, its own structure where Manim wrote into it too)`),
-    and the members of that structure, at any depth, that Manim wrote into and that draw
-    themselves beside their members."""
+    and the members of that structure, at any depth, that Manim wrote into and that have a
+    drawing of their own."""
     parts, data, drawn = [], [], []
     for m in held.members:
         text, run = _desc(m), _chain(held.owner, m, held.edges)
@@ -621,10 +613,10 @@ def _structure(held: Held, held_of, depth: int = 0) -> tuple[str, list, list]:
             if itself:
                 drawn.append(m)
             drawn += inside
-            text += (f", which Manim's clean-up changed too, which {'draws itself beside its members and ' if itself else ''}"
+            text += (f", which Manim's clean-up changed too, which {'has a drawing of its own and ' if itself else ''}"
                      f"holds {sub_text}")
         elif _draws_itself(m) and _members_now(m):
-            text += ", which draws itself beside its members"
+            text += ", which has a drawing of its own"
         parts.append(text)
         data.append((m, tuple(run), sub))
     return "[" + "; ".join(parts) + "]", data, drawn
@@ -652,14 +644,6 @@ def _path(root, path) -> list:
     return out
 
 
-def _names_closing(item, owner) -> str:
-    """The closing sentence of an owner refusal raised because `item` reaches `owner`:
-    the detection (`_reach`) walks what the item names and, at any depth, the members
-    the SDK's handles hold, so where neither reaches the owner it is not met."""
-    return (f"The {_cls(item)} at {_site(item)} names neither {_desc(owner)} nor any handle that holds it among its "
-            "members, at any depth.")
-
-
 def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     owner = held.owner
     listed, data, inside = _structure(held, held_of)
@@ -668,23 +652,19 @@ def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
            f"{_taken(held)}. At its start, in Manim, {_desc(owner)} holds {listed}, while the SDK's holds what was "
            "authored (a handle's members never change).")
-    if drawn:
-        which = _and([_desc(h) for h in drawn])
-        one = len(drawn) == 1
-        msg += (f" {which[0].upper() + which[1:]} {'draws itself' if one else 'each draw themselves'} beside "
-                f"{'its' if one else 'their'} members, which Manim changed, so no group of members stands for "
-                f"{'it' if one else 'any of them'}.")
-    closing = _names_closing(item, owner)
-    return OwnerRefused(f"{msg} {closing}", item=item, site=item.site, owner=owner, members=held.members,
-                        kind="restructure" if drawn else "ordered", closing=closing, root=root, path=path,
-                        structure=data, drawn=drawn)
+    for h in drawn:  # a member change is said only of the owner whose own list Manim edited
+        mine = h is owner or any(h is x for x in inside)
+        text = _desc(h)
+        msg += (f" {text[0].upper() + text[1:]} has a drawing of its own"
+                f"{', and Manim changed its own members' if mine else ''}.")
+    return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
+                        kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
 
 
 def _in_play(item, root, role, path, held: Held, before: Held | None, play_item) -> OwnerRefused:
     """The detection: the owner is as authored at the item's start and changed by its
     clean-up, so a write the tree puts after its start (an unordered one is `_unordered`'s)
-    comes from a play's clean-up before the item's; where the item begins after each such
-    play ends, the owner is changed by its start instead."""
+    comes from a play's clean-up before the item's."""
     owner = held.owner
     done = len(before.edges) if before is not None else 0
     edges = list(held.edges[done:])
@@ -695,32 +675,27 @@ def _in_play(item, root, role, path, held: Held, before: Held | None, play_item)
         if all(p is not x for x in plays):
             plays.append(p)
     named = _and([f"the {_cls(p)} at {_site(p)}" for p in plays])
-    closing = f"The {_cls(item)} at {_site(item)} begins after {named} {'ends' if len(plays) == 1 else 'end'}."
     msg = (f"{_lead(item, root, role, path, owner)}, which its clean-up takes off at the end of its play. Before "
            f"that clean-up, the clean-up of {named} writes into it ({by} changing its members: Manim's replacements "
            f"write when the play holding them cleans up), so Manim's clean-up of this {_cls(item)} takes off what "
-           f"{_desc(owner)} holds by then, while here it takes off what was authored. {closing}")
+           f"{_desc(owner)} holds by then, while here it takes off what was authored.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members, kind="in_play",
-                        closing=closing, root=root, path=path)
+                        root=root, path=path)
 
 
 def _unordered(item, root, role, path, owner, edges: list) -> OwnerRefused:
-    """The detection: an edit of the owner the tree leaves unordered against the item's
-    start or clean-up (`Owners.unordered`); where the tree orders the item against every
-    replacement that makes one (`SL.structure_orders`), each is tied to both."""
+    """The detection: an edit of the owner the model cannot order, from the timeline's
+    structure, against the item's start or clean-up (`Owners.unordered`)."""
     reps: list = []
     for e in edges:
         if all(e.item is not x for x in reps):
             reps.append(e.item)
     them = _and([f"the {_cls(r)} at {_site(r)}" for r in reps])
-    this = f"the {_cls(item)} at {_site(item)}"
-    closing = SL.structure_orders(this, them) if len(reps) == 1 else \
-        f"The timeline's structure orders {this} against each of {them}, one wholly before the other."
-    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up of {them} changes: the tree "
-           f"leaves the order of {'that replacement' if len(reps) == 1 else 'those replacements'} against this "
-           f"{_cls(item)} to the solve, and in Manim {_desc(owner)} holds other members after "
-           f"{'it' if len(reps) == 1 else 'each'} than before. {closing}")
-    return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=(), kind="unordered", closing=closing,
+    msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up of {them} changes: the model "
+           f"cannot establish the order of {'that replacement' if len(reps) == 1 else 'those replacements'} against "
+           f"this {_cls(item)} from the timeline's structure, and in Manim {_desc(owner)} holds other members after "
+           f"{'it' if len(reps) == 1 else 'each'} than before.")
+    return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=(), kind="unordered",
                         root=root, path=path, edge=edges[0], edges=edges)
 
 

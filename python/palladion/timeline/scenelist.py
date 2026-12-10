@@ -57,8 +57,7 @@ sufficient condition that cannot fail open (`_check_order`, which states it exac
 two such edits are refused when what both can change reaches the part of the scene
 (joined through members) that holds the source or target of one replacement among them
 or after them. `OrderRefused` names the two items, the replacement, the chain of shared
-members that joins each to it, and closes on the condition under which the tree orders
-them. No order is enumerated, so there is no budget to run out.
+members that joins each to it: facts alone. No order is enumerated, so there is no budget to run out.
 
 Departures from Manim's source, each where it is ported:
 
@@ -105,13 +104,11 @@ class OrderRefused(ValueError):
     searches (`_check_order`). `items` are the two SDK items (None where not one),
     `write` the replacement's `Write`, `chains` per item the shortest chain of shared
     members from what it edits to the replacement's source or target (objects, each
-    joined to the next as owner and member), `closing` the message's closing sentence:
-    the condition, false while it is refused, under which the pair is ordered
-    (`structure_orders`)."""
+    joined to the next as owner and member). The message states facts alone."""
 
-    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), closing=None):
+    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ())):
         super().__init__(message)
-        self.items, self.write, self.chains, self.closing = tuple(items), write, tuple(chains), closing
+        self.items, self.write, self.chains = tuple(items), write, tuple(chains)
 
 
 # -- objects Manim makes ---------------------------------------------------------------
@@ -1392,8 +1389,9 @@ def _check_open_groups(order: _Order, inv: dict, skipped: int = 0) -> None:
                               if any(not inv["family"](h).isdisjoint(fam) for h in d._handles() if h is not None)),
                              ev.play.animations[0])
                 out = Unmodelled(f"{_label(ev.play)} may take apart the internal groups of {_label(b.play)} in an "
-                                 "order the solve decides (Manim's TransformMatchingShapes' groups depend on shape "
-                                 "matching, which this model does not port)")
+                                 "order the model cannot establish from the timeline's structure (Manim's "
+                                 "TransformMatchingShapes' groups depend on shape matching, which this model does "
+                                 "not port)")
                 out.construct, out.event, out.possible = a, ev, True
                 out.cause = (doing, {"begin": "start", "end": "clean-up"}.get(ev.kind, "set-up of a member"))
                 out.meet, out.foreground, out.entries, out.fg_ids = None, [], [], set()
@@ -1656,22 +1654,12 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
             continue
         reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
     how = f" ({'; '.join(reached)})" if reached else ""
-    closing = structure_orders(f"the {_label(x.play)}", f"the {_label(y.play)}")
-    msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
-           f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
-           f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
-           f"them. {closing}")
+    msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list, and the model cannot establish their "
+           f"order from the timeline's structure (they are in different branches of {where}); the lists both change "
+           f"reach the part of the scene that holds the source or target of {by_what}{how}, whose search reads those "
+           "lists as the two leave them.")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
-    return OrderRefused(msg, items=items, write=write, chains=chains, closing=closing)
-
-
-def structure_orders(a: str, b: str) -> str:
-    """The closing sentence of a refusal whose detection is that the tree leaves items `a`
-    and `b` (texts naming them) unordered, each in a play of its own: the tree's order
-    (`_Order`) ties every event of two plays its structure puts one wholly before the
-    other, whatever the solve's times, and a structure that does so leaves them in plays
-    of their own."""
-    return f"The timeline's structure orders {a} and {b}, one wholly before the other."
+    return OrderRefused(msg, items=items, write=write, chains=chains)
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------
