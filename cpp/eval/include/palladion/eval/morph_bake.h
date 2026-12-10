@@ -44,7 +44,9 @@
 //
 // Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
 // endpoints' points, styles and transforms are computed from, and in what places the morph's
-// parent.
+// parent, up to the camera's view group when they lie under it (C3 AD4): below the group the
+// bake is in the group's coordinates, so a camera driven by a runtime input reaches no baked
+// value, except a curve endpoint's, whose sampling follows its drawn stretch.
 // A spring is baked before any morph, so its track may not read one
 // (check_springs_before_morphs). Morphs bake in the order of what their endpoints reach
 // (plan_morphs), each level on an
@@ -76,8 +78,10 @@ namespace palladion::eval {
 /// source or target round a cycle, or one that names itself. RUNTIME_INPUT_IN_BAKED_SINK: a
 /// runtime input that
 /// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
-/// dash offset, warps), its fill and stroke, a held morph endpoint's progress, or a transform property of an endpoint, of the
-/// morph's parent or of a node above either; directly, or through what such a value reads
+/// dash offset, warps), its fill and stroke, a held morph endpoint's progress, or a transform
+/// property of an endpoint, of the morph's parent or of a node above either below the view
+/// group (the walk stops at the group, but passes it for a curve endpoint, whose sampling
+/// tolerance follows its world stretch); directly, or through what such a value reads
 /// (reads.h: a read carries the binding times of what it reads, a captured one at every
 /// instant, since this runs before the solve). A runtime input in a value the bake does not
 /// hold (opacity, visibility, a tracker nothing baked reads) is no refusal.
