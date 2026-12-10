@@ -314,8 +314,8 @@ class Expr:
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
             return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
         # A numpy scalar on the left (`np.float64(1) == x`, `np.int64(2) < x`) arrives as a
-        # 0-d array: its value is the number.
-        return fn(*(x[()] if isinstance(x, np.ndarray) else x for x in inputs))
+        # 0-d array, lifted by lift()'s rule for one, so both operand orders agree.
+        return fn(*(lift(x) if isinstance(x, np.ndarray) else x for x in inputs))
 
     def __array_function__(self, func, types, args, kwargs):
         fn = ARRAY_FUNCTIONS.get(func)
@@ -400,12 +400,18 @@ def lift(v) -> Expr:
     if isinstance(v, Expr):
         return v
     if isinstance(v, np.ndarray) and v.ndim == 0:
-        item = v.item()
+        dtype, seen = v.dtype, set()
+        while isinstance(v, np.ndarray) and v.ndim == 0 and id(v) not in seen:  # an object array may hold itself
+            seen.add(id(v))
+            v = v.item()
         try:
-            return lift(item)
+            if isinstance(v, np.ndarray):
+                raise TypeError
+            return lift(v)
         except TypeError:
-            raise TypeError(f"a 0-d {v.dtype} array holding {type(item).__name__} is not a number or an "
-                            "Expr") from None
+            raise TypeError(f"a 0-d {dtype} array holding {type(v).__name__} is not a number or an Expr") from None
+        except OverflowError as e:
+            raise OverflowError(f"a 0-d {dtype} array holding {type(v).__name__}: {e}") from None
     if isinstance(v, (bool, np.bool_)):
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):

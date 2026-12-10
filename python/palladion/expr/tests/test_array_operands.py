@@ -94,3 +94,23 @@ def test_a_0d_object_array_holding_an_expr_is_that_expr() -> None:
 def test_a_0d_array_lift_refuses_names_its_dtype(array, dtype, kind) -> None:
     with pytest.raises(TypeError, match=f"a 0-d {dtype} array holding {kind} is not a number or an Expr"):
         E.lift(array)
+
+
+def test_a_0d_array_on_either_side_of_an_operator_is_lifted_alike() -> None:
+    a = np.array(2, dtype="datetime64[ns]")  # its .item() is the int 2
+    assert a * x is 2 * x and x * a is x * 2
+    with pytest.raises(TypeError, match="a 0-d <U1 array holding str"):
+        np.array("a") * x
+
+
+def test_a_0d_object_array_holding_itself_is_refused() -> None:
+    a = np.empty((), dtype=object)
+    a[()] = a
+    with pytest.raises(TypeError, match="a 0-d object array holding ndarray"):
+        E.lift(a)
+    assert E.lift(held(held(2.0))) is E.lift(2.0)
+
+
+def test_a_0d_array_too_large_for_a_float_names_its_dtype() -> None:
+    with pytest.raises(OverflowError, match="a 0-d object array holding int"):
+        E.lift(held(10**400))
