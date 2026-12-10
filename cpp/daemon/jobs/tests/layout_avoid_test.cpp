@@ -498,6 +498,39 @@ TEST(LayoutAvoid, AStrokeScaledByAnAncestorKeepsItsClearanceAsDrawn) {
   }
 }
 
+// A stroke's scale is walked only where a stroke may draw on what the node itself holds. A filled
+// square of half-size 0.3 under a group whose StrokeScale follows a Spring (not baked before layout,
+// so the range evaluator refuses it): with StrokeOpacity 0, or with StrokeWidth 0, no stroke can draw,
+// its footprint is its fill's box, and the label takes (4, 4) past it. With a stroke that may draw,
+// its drawn width is not known before the bake: refused with the spring's chain.
+TEST(LayoutAvoid, AFillWhoseStrokeCannotDrawNeedsNoInheritedScale) {
+  enum Case { kNoOpacity, kNoWidth, kStroked };
+  for (const Case c : {kNoOpacity, kNoWidth, kStroked}) {
+    et::Package p;
+    const std::uint32_t g = p.group();
+    const std::uint32_t iv = p.frames(30);
+    p.t().root = p.seq({iv, p.frames(5)});
+    p.spring(g, P::StrokeScale, iv, et::constant({2}), 40, 6);
+    const std::uint32_t o = square(p, 0.3, {0, 0}, g);
+    filled(p, o);
+    if (c == kNoOpacity) p.base(o, P::StrokeOpacity, et::constant({0}));
+    if (c == kNoWidth) p.base(o, P::StrokeWidth, et::constant({0}));
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, {4, 4}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    if (c != kStroked) {
+      ASSERT_TRUE(x) << c << "\n" << et::messages(d);
+      expect_origins(*x, label, {{0, XY{4, 4}}});
+      continue;
+    }
+    EXPECT_FALSE(x);
+    const auto m = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+    ASSERT_FALSE(m.empty()) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "with Path (node 2") && has(m[0], "Spring")) << m[0];
+  }
+}
+
 // An obstacle that blocks every candidate, whose footprint is answered and whose points box is not:
 // a trim a slider sets (its footprint takes its untrimmed points; its points box, the trimmed ones,
 // has no slider's value at build) and a function curve (realized at a tolerance its transform sets).

@@ -2408,13 +2408,23 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
     if (!fo) return std::nullopt;
     const bool fill = fill_shows(top(*fo));
     // The width the stroke is drawn at (its StrokeWidth times its inherited StrokeScale),
-    // which both the stroke test and the reach are asked of.
-    const auto width = drawn_stroke_width(m, a, b, scales, d);
-    if (!width) return std::nullopt;
-    jump = jump || width->may_jump;
+    // which both the stroke test and the reach are asked of; walked only where a stroke
+    // may draw on what the node itself holds, so that a scale an ancestor holds (one this
+    // file refuses, say) never refuses a footprint no stroke reaches: a stroke opacity
+    // the test rejects (its opacity half, stroke_shows at width 1), or a StrokeWidth of 0
+    // throughout (times any scale, 0 or NaN, which the test rejects too).
+    auto own = value(m, S::PropertyId::StrokeWidth);
+    if (!own) return std::nullopt;
     auto so = value(m, S::PropertyId::StrokeOpacity);
     if (!so) return std::nullopt;
-    const bool stroke = stroke_shows(top(*width), top(*so));
+    std::optional<Interval> width;
+    bool stroke = false;
+    if (stroke_shows(1, top(*so)) && !(own->lo == 0 && own->hi == 0 && !own->may_be_nan)) {
+      width = drawn_stroke_width(m, a, b, scales, d);
+      if (!width) return std::nullopt;
+      jump = jump || width->may_jump;
+      stroke = stroke_shows(top(*width), top(*so));
+    }
     if (!fill && !stroke) continue;
     // A stroke reaches half its drawn width from the path, in frame units whatever the
     // transform: the ruled proxy. A mitred corner's tip reaches further (range.h); the

@@ -444,13 +444,20 @@ class Pass {
     const auto& c = box->components;
     const auto feet = range_.footprint(o, t, t + 1, why);
     if (!feet) return refused(o);
+    // The nodes whose points box was not answered: asked once per call, not once per box (the
+    // range evaluator caches answers, not refusals).
+    std::set<std::uint32_t> unanswered;
     for (const eval::FootprintBox& f : *feet) {
       const std::optional<eval::Presence> its = range_.visible(f.node, t, t + 1, why);
       if (!its) return refused(o);
       if (!its->always) continue;
+      if (unanswered.count(f.node)) continue;
       ir::Diagnostics spread_why;  // dropped: an unanswered spread only leaves the box unwitnessed
       const std::optional<eval::SweptBox> points = range_.box(f.node, t, t + 1, spread_why);
-      if (!points) continue;
+      if (!points) {
+        unanswered.insert(f.node);
+        continue;
+      }
       double spread = 0;
       for (const Interval& x : points->components) spread = std::max(spread, x.hi - x.lo);
       const auto in = [&](double edge, double toward) {
