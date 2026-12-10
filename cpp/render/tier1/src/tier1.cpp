@@ -246,27 +246,58 @@ double trunc_bits(double x, int bits) {
   const double m = std::frexp(x, &e);
   return std::ldexp(std::trunc(std::ldexp(m, bits)), e - bits);
 }
+// Double-double (hi + lo, about 106 bits): the plane is made from the float matrix to well past
+// float's precision, so a card nearly edge-on, whose normal's z is the difference of near-equal
+// products, keeps its slopes and depth (in double alone, they lost about an ulp of the depth).
+struct DD {
+  double hi = 0, lo = 0;
+};
+DD two_sum(double a, double b) {
+  const double s = a + b, bv = s - a;
+  return {s, (a - (s - bv)) + (b - bv)};
+}
+DD dd(double a) { return {a, 0}; }
+DD operator+(DD a, DD b) {
+  DD s = two_sum(a.hi, b.hi);
+  s.lo += a.lo + b.lo;
+  return two_sum(s.hi, s.lo);
+}
+DD operator-(DD a) { return {-a.hi, -a.lo}; }
+DD operator-(DD a, DD b) { return a + -b; }
+DD operator*(DD a, DD b) {
+  const double p = a.hi * b.hi, e = std::fma(a.hi, b.hi, -p) + (a.hi * b.lo + a.lo * b.hi);
+  return two_sum(p, e);
+}
+DD operator/(DD a, DD b) {
+  const double q1 = a.hi / b.hi;
+  const DD r = a - b * dd(q1);
+  const double q2 = r.hi / b.hi;
+  const DD r2 = r - b * dd(q2);
+  return two_sum(q1, q2) + dd(r2.hi / b.hi);
+}
 }  // namespace
 
 CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height) {
   // A point of the card is clip = c0 x + c1 y + c3; the clip-space normal n of the span of c0, c1, c3
   // (n . v = det[c0 c1 c3 v]) holds n . (ndc, 1) = 0 for every point, so z_ndc is affine in x_ndc,
   // y_ndc: z = -(n0 xn + n1 yn + n3) / n2, xn = 2 X / W - 1, yn = 1 - 2 Y / H at framebuffer X, Y.
+  // Each minor's products of three floats are exact in double-double (two of them exact in double).
   double c[3][4];
   for (int i = 0; i < 4; ++i) {
     c[0][i] = mvp[i];
     c[1][i] = mvp[4 + i];
     c[2][i] = mvp[12 + i];
   }
-  double n[4];
+  DD n[4];
   for (int i = 0; i < 4; ++i) {
     int r[3], k = 0;
     for (int j = 0; j < 4; ++j)
       if (j != i) r[k++] = j;
-    const double det = c[0][r[0]] * (c[1][r[1]] * c[2][r[2]] - c[1][r[2]] * c[2][r[1]]) -
-                       c[1][r[0]] * (c[0][r[1]] * c[2][r[2]] - c[0][r[2]] * c[2][r[1]]) +
-                       c[2][r[0]] * (c[0][r[1]] * c[1][r[2]] - c[0][r[2]] * c[1][r[1]]);
-    n[i] = (i % 2 == 0 ? -det : det);  // (-1)^(i + 3) times the minor without row i
+    auto p3 = [](double a, double b, double d) { return dd(a * b) * dd(d); };
+    const DD det = (p3(c[0][r[0]], c[1][r[1]], c[2][r[2]]) - p3(c[0][r[0]], c[1][r[2]], c[2][r[1]])) -
+                   (p3(c[1][r[0]], c[0][r[1]], c[2][r[2]]) - p3(c[1][r[0]], c[0][r[2]], c[2][r[1]])) +
+                   (p3(c[2][r[0]], c[0][r[1]], c[1][r[2]]) - p3(c[2][r[0]], c[0][r[2]], c[1][r[1]]));
+    n[i] = i % 2 == 0 ? -det : det;  // (-1)^(i + 3) times the minor without row i
   }
   const double W = width, H = height;
   // The anchor: the card's origin (c3) projected, clamped to the frame; the frame's centre when the
@@ -285,31 +316,32 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
   // frame, below half an ulp of any depth above 2^-62, and a product of it could be subnormal, which
   // devices may flush differently.
   const double big = std::ldexp(1.0, 64), tiny = std::ldexp(1.0, -100);
-  double a = 0, b = 0, z0 = 0;
-  if (n[2] != 0) {
-    a = std::clamp(-2 * n[0] / (W * n[2]), -big, big);
-    b = std::clamp(2 * n[1] / (H * n[2]), -big, big);
-    const double xn = 2 * (x0 + 0.5) / W - 1, yn = 1 - 2 * (y0 + 0.5) / H;
+  auto clamp_dd = [&](DD v) { return std::abs(v.hi) > big ? dd(std::copysign(big, v.hi)) : v; };
+  DD a, b, z0;
+  if (n[2].hi != 0) {
+    a = clamp_dd(-(dd(2) * n[0]) / (dd(W) * n[2]));
+    b = clamp_dd((dd(2) * n[1]) / (dd(H) * n[2]));
+    const DD xn = dd(2.0 * x0 + 1) / dd(W) - dd(1), yn = dd(1) - dd(2.0 * y0 + 1) / dd(H);
     z0 = -(n[0] * xn + n[1] * yn + n[3]) / n[2];
   } else if (c[2][3] != 0) {
-    z0 = c[2][2] / c[2][3];  // edge-on: the origin's depth, the same at every pixel
+    z0 = dd(c[2][2]) / dd(c[2][3]);  // edge-on: the origin's depth, the same at every pixel
   }
-  z0 = std::clamp(z0, -big, big);
+  z0 = clamp_dd(z0);
   CardPlane q{};
   for (int axis = 0; axis < 2; ++axis) {
-    double r = axis == 0 ? a : b;
-    double sample = trunc_bits(r, 22);  // contiguous 22 bits: by an odd eighth, an exact product
+    DD r = axis == 0 ? a : b;
+    const double sample = trunc_bits(r.hi, 22);  // contiguous 22 bits: by an odd eighth, an exact product
     q[size_t(12 + axis)] = std::abs(sample) < tiny ? 0.0f : float(sample);
     for (int j = 0; j < 4; ++j) {
-      double piece = trunc_bits(r, k);
+      double piece = trunc_bits(r.hi, k);
       if (std::abs(piece) < tiny) piece = 0;
       q[size_t(axis * 4 + j)] = float(piece);  // exact: k bits, in float's range
-      r -= piece;                              // exact in double
+      r = r - dd(piece);
     }
   }
-  const float hi = float(z0);
+  const float hi = float(z0.hi);
   q[8] = hi;
-  q[9] = float(z0 - double(hi));
+  q[9] = float((z0 - dd(hi)).hi);
   q[10] = std::bit_cast<float>(x0 | (y0 << 16));
   return q;
 }
