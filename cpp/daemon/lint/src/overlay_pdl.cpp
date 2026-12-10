@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/curve/scene_map.h"
 #include "palladion/curve/stroke.h"
 
 namespace palladion::daemon::lint {
@@ -288,11 +289,15 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
       style.miter_limit = sk->miter_limit();
       std::vector<curve::Verb> cv(verbs.size());
       std::transform(verbs.begin(), verbs.end(), cv.begin(), [](std::uint8_t v) { return curve::Verb(v); });
-      std::vector<curve::Point> cp(px.size() / 2);
+      std::vector<curve::Point> cp(px.size() / 2), lp(px.size() / 2);
       for (std::size_t i = 0; i < cp.size(); ++i) cp[i] = {px[2 * i], px[2 * i + 1]};
+      // The renderer's own decision of which subpaths join (curve::stroke_draw), on the points as
+      // it reads them: float32 in path-local units, placed by the draw's transform.
+      for (std::size_t i = 0; i < lp.size(); ++i) lp[i] = {float(local[2 * i]), float(local[2 * i + 1])};
       curve::Path outline;
       try {
-        outline = curve::stroke(curve::Path::from(cv, cp), style, float(opt.stroke_tolerance_px));
+        outline = curve::stroke_draw(curve::Path::from(cv, lp), curve::scene_map(*d), curve::Path::from(cv, cp), style,
+                                     float(opt.stroke_tolerance_px));
       } catch (const std::invalid_argument& e) {
         refuse(at, std::string("stroke: ") + e.what());
       } catch (const std::length_error& e) {
