@@ -262,6 +262,36 @@ def test_a_glyph_is_refused_naming_the_signature_the_build_does_not_return_yet()
         scene.to_wire()
 
 
+def test_a_typeset_mapped_by_its_handle_fades_whole_and_one_matched_by_shape_is_refused() -> None:
+    """A `key_map` entry naming an equation by its handle pairs the equation whole: a
+    fade-transform of the one piece into the other, which needs no glyph's signature, so
+    the equations' glyphs are not declared for it. Matched by shape instead, the glyphs
+    need the signature the build does not return yet, and are refused."""
+    from palladion import MathTex, TransformMatchingShapes
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        a, b = MathTex("x"), MathTex("y")
+        scene = Scene(fps=30)
+        scene.add(a)
+        t = TransformMatchingShapes(a, b, key_map={a: b}, key="t")
+        scene.timeline = Sequential(t, Wait(1 / 30))
+        scene.to_wire()
+        morphed, inner = t._ready()
+        assert not morphed and [type(x).__name__ for x in inner] == ["FadeTransformPieces"]
+        pieces = inner[0]
+        assert [m for g in pieces.mobject.submobjects for m in g.submobjects] == [a]
+        assert [m for g in pieces.target_mobject.submobjects for m in g.submobjects] == [b]
+
+        a, b = MathTex("x"), MathTex("y")
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(TransformMatchingShapes(a, b))
+        with pytest.raises(NotImplementedError, match=r"glyph of a typeset object.*`measure` does not return yet"):
+            scene.to_wire()
+
+
 def _signed(source: str):
     """A structure for `source` (one item per character, 0.5 em apart) whose items carry
     a shape signature, as the daemon's `measure` will report it: one per character."""
