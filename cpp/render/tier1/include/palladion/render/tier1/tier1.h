@@ -80,7 +80,11 @@
 // Cards (FD10, snapshot.fbs InWorldCard): each Draw2D of a card is a quad on the card's plane, both
 // faces drawn, after the translucent meshes, riding the transparency pass with key (card's draw
 // index, its position in the card), depth the card's plane's at the sample (not the quad's own), and
-// alpha = paint alpha x opacity x coverage. Coverage is Slug's
+// alpha = paint alpha x opacity x coverage. The plane's depth is correctly rounded unless the fragment's
+// depth is smaller than the depth at the card's anchor (its origin on screen) by a factor of more than
+// about 5 x 10^5; beyond that its error stays below about 2^-42 of the anchor's depth (for frames up to
+// 8191 pixels a side; a larger frame lowers the factor and raises the bound; Tier1CardDepth's tests).
+// Coverage is Slug's
 // (tier1_card.slang) from the path's curves, cubic segments converted to quadratics within 1/8192 of
 // the path's extent; a fragment of alpha 0 adds no layer. A DisplayReferred card shows its paint as
 // display-linear colour (sRGB-decoded); a SceneReferred one is lit as a surface of the paint's colour,

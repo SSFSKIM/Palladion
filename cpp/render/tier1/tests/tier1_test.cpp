@@ -186,6 +186,13 @@ TEST(Tier1CardDepth, TheCardDepthIsThePlanesAtEveryPixelOfTheCard) {
   // The second's: slopes -2^-11 and 2^-27 a pixel, the slope against the anchor's 0.5 (a sum of the
   // products before the anchor rounded 2^-27 to 0).
   ortho("4096x4096 orthographic, slope cancelling the anchor", -1.0f, -std::ldexp(1.0f, -16), 0.5f);
+  {  // the last review's: a 10 x 10 orthographic frame whose plane is exactly 0 at the anchor pixel (9, 5),
+     // xn = 9 / 10 not a binary fraction (rounding it before the terms cancelled left 2^-115)
+    const std::array<float, 16> m = {1, 0, 5.0f / 1024, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 1.0f / 2048, 1};
+    const t1::CardPlane q = t1::card_depth_plane(m.data(), 10, 10);
+    EXPECT_EQ(std::bit_cast<std::uint32_t>(q[10]), 9u | (5u << 16));
+    EXPECT_EQ(t1::card_centre_depth(q, 9, 5), 0.0f);
+  }
   {  // that case's pixel exactly: the anchor (0, 0) at depth 0.5, 1024 pixels across and 1 down
     t1::CardPlane q{};
     q[0] = -std::ldexp(1.0f, -11), q[4] = std::ldexp(1.0f, -27), q[8] = 0.5f;
@@ -322,8 +329,11 @@ struct Exact {
   bool front;
 };
 Exact exact_dd(const std::array<float, 16>& m, const std::array<DD, 4>& n, double X, double Y, uint32_t W, uint32_t H) {
-  const DD xn = add(div(dd(2 * X), dd(W)), dd(-1)), yn = add(dd(1), neg(div(dd(2 * Y), dd(H))));
-  const DD z = neg(div(add(add(mul(n[0], xn), mul(n[1], yn)), n[3]), n[2]));
+  // X, Y are pixel centres or sample positions: multiples of 1/8, so 8 X and 8 Y are integers and the
+  // plane is summed over the common denominator 8 W H before one division.
+  const double xi = 16 * X - 8.0 * W, yi = 8.0 * H - 16 * Y;  // 8 W xn, 8 H yn
+  const DD z = neg(div(add(add(mul(n[0], dd(xi * H)), mul(n[1], dd(yi * W))), mul(n[3], dd(8.0 * W * H))), mul(n[2], dd(8.0 * W * H))));
+  const DD xn = div(dd(xi), dd(8.0 * W)), yn = div(dd(yi), dd(8.0 * H));
   // w at that point: w is affine on the plane too; its sign from the float solve is enough here.
   const double xnd = xn.hi, ynd = yn.hi;
   double r[2][3];

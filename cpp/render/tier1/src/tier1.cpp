@@ -321,8 +321,10 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
   if (n[2].hi != 0) {
     a = clamp_dd(-(dd(2) * n[0]) / (dd(W) * n[2]));
     b = clamp_dd((dd(2) * n[1]) / (dd(H) * n[2]));
-    const DD xn = dd(2.0 * x0 + 1) / dd(W) - dd(1), yn = dd(1) - dd(2.0 * y0 + 1) / dd(H);
-    z0 = -(n[0] * xn + n[1] * yn + n[3]) / n[2];
+    // Over the common denominator W H, so that terms cancelling at the anchor cancel before any
+    // division rounds: xn = (2 X0 + 1 - W) / W, yn = (H - 2 Y0 - 1) / H, integers over integers.
+    const double xi = 2.0 * x0 + 1 - W, yi = H - 2.0 * y0 - 1;
+    z0 = -(n[0] * dd(xi * H) + n[1] * dd(yi * W) + n[3] * dd(W * H)) / (n[2] * dd(W * H));
   } else if (c[2][3] != 0) {
     z0 = dd(c[2][2]) / dd(c[2][3]);  // edge-on: the origin's depth, the same at every pixel
   }
