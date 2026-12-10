@@ -2224,4 +2224,25 @@ TEST(ViewGroupLayout, AnAvoiderRefusedForTheCameraDropsItsAvoidAndItsReChoices) 
   builds(c.p);
 }
 
+// An avoider that is a function curve under the group is refused (LAYOUT_UNSUPPORTED). Pinned as it
+// is today: the pass measures an avoider's extent as an item's (Items::measure) before the range
+// evaluator is asked for its box, so the refusal is the item measure's, whose remedy speaks of a
+// container, not range.cpp's kCurveBox ("a function curve (ParametricCurve) is realized at a
+// tolerance ..."), which no curve avoider reaches. Reported to C3 rather than changed.
+TEST(ViewGroupLayout, ACurveAvoiderUnderTheGroupIsRefused) {
+  Camera c;
+  const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+  const ev::E t = c.p.b.param(0);
+  const std::uint32_t curve = c.keyed(c.p.curve(c.g, t, t * t, -1, 1), "curve");
+  avoid(c.p, curve, {{0, 0}, {0, 3}}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(c.p, d));
+  print(d);
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_EQ(said[0], "ParametricCurve (node 3): a layout item is a Text, an Equation, a Path with path data, a Group of "
+                     "those, or a flex or grid container, and this kind is not laid out yet: place it by its transform "
+                     "outside the container");
+}
+
 }  // namespace
