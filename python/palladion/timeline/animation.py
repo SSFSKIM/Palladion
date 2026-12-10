@@ -44,6 +44,7 @@ import contextvars
 import copy as _copy
 import functools
 import math
+import numbers
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -77,7 +78,9 @@ def _length(run_time, what: str):
         if len(run_time) != 2:
             raise ValueError(f"{what}: an elastic run_time is (lo, hi)")
         lo = _seconds(run_time[0], what)
-        hi = None if run_time[1] is None or run_time[1] == math.inf else _seconds(run_time[1], what)
+        hi = run_time[1]  # the unbounded sentinel is a number's: an expression is never compared
+        unbounded = hi is None or isinstance(hi, numbers.Real) and not isinstance(hi, bool) and hi == math.inf
+        hi = None if unbounded else _seconds(hi, what)
         if hi is not None and hi < lo:
             raise ValueError(f"{what}: run_time (lo, hi) needs lo <= hi, got {run_time!r}")
         return ("elastic", lo, hi)
@@ -331,7 +334,11 @@ class Animation(Item):
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
         `handle` comes on in its paint slot (a morph node, which draws its source from then
-        on: Manim's `Transform` animates the source in place)."""
+        on: Manim's `Transform` animates the source in place). A source drawn inside an
+        owner (a part of an equation) leaves alone and the handle takes the outermost
+        owner's slot, directly above it. Named difference: Manim's clean-up `scene.add`
+        draws the target again on top of everything, while here a target drawn inside an
+        owner keeps its owner's place in the paint order."""
         return ()
 
     def places(self):
