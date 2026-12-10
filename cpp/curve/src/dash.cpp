@@ -183,7 +183,7 @@ std::vector<Dash> pattern_dashes(const Spline& spline, const ArcLengths& lengths
     // through the seam (as SVG renderers join it), unless one dash already covers the whole contour.
     if (closed_for_dashing(spline, sp) && head != SIZE_MAX && tail != SIZE_MAX && head != tail) {
       Dash merged = std::move(out[tail]);
-      merged.seam = true;
+      merged.seam = !sp.closed;  // only a seam the source's Close does not close
       merged.parts.insert(merged.parts.end(), out[head].parts.begin(), out[head].parts.end());
       out[head] = std::move(merged);
       out.erase(out.begin() + std::ptrdiff_t(tail));
