@@ -1937,6 +1937,53 @@ TEST(Morph, ASourceReadingAGroupsBoxInItsOwnCoordinatesIsNoCycle) {
   EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
 }
 
+// Chains and framed reads together (C3 AD15 with V1's Read.frame): morph A lives in a group
+// moved off the origin; morph B starts from A held at its end, under a group placed by the box
+// of A's group in that group's own coordinates. B waits for A (its source, and what its parent
+// reads), the box at B's start is the held shape's in the group's frame (the group's own place
+// not in it), and B bakes from the held shape carried into its parent's space.
+TEST(Morph, AChainUnderAFramedBoxReadOfTheHeldMorphsGroup) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  const auto g = s.group();
+  s.base(g, P::Translation, constant({2, 1, 0}));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, g, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({1}));
+  const auto holder = s.group();
+  s.base(holder, P::Translation, expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = g;
+  const auto two = morph(s, holder, one, tri, iv2);
+  s.tween(two, P::MorphProgress, iv2, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto levels = plan_morphs(*built->container->package(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{one}, {two}}));
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(10 * s.frame);  // B's start: A held at its end
+  const EvaluatedPath& held = geometry(scene, one);
+  double right = -INFINITY;
+  for (std::size_t k = 0; k + 1 < held.points.size(); k += 2) right = std::max(right, held.points[k]);
+  const double tx = scene.nodes[holder][P::Translation][0];
+  EXPECT_EQ(tx, right);  // in the group's frame: its own (2, 1) is not in it
+  // The ring's right edge, at 2 in the world, is at 0 in the group placed at (2, 1); in the
+  // world's coordinates the box would give 2.
+  EXPECT_EQ(right, 0.0);
+  std::vector<double> from = curve::aligned_manim_points({held.verbs, held.points});
+  for (std::size_t k = 0; k + 1 < from.size(); k += 2) {
+    from[k] = (from[k] + 2) - tx;  // through the group to the world, then into B's parent
+    from[k + 1] = from[k + 1] + 1;
+  }
+  const auto bake = bake_of(*built, two);
+  ASSERT_TRUE(bake);
+  EXPECT_LE(max_diff(bake->source, curve::align(from, curve::manim_points(kTriangle), curve::MorphRule::Manim).source),
+            1e-12);
+}
+
 /// A WarpClip on `node` over `interval`: (x, y) to (x + progress y, y).
 void warp(Package& s, std::uint32_t node, std::uint32_t interval) {
   S::WarpClipT w;
