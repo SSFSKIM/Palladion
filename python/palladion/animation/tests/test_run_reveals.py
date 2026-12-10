@@ -46,13 +46,8 @@ CASES = {
                                          's.timeline = Sequential(palladion.ReplacementTransform(a, b))',
     "Write, then a morph": 'a = palladion.MathTex("x^2")\nb = palladion.MathTex("y^2")\n'
                            's.timeline = Sequential(palladion.Write(a), palladion.ReplacementTransform(a, b))',
-}
-# Refused by name: a glyph's shape key is the build's outline signature, which the shape
-# matching does not read yet.
-REFUSED = {
-    "TransformMatchingShapes of equations": ('a = palladion.MathTex("x^2 + y")\nb = palladion.MathTex("y + x^2")\n'
-                                             's.add(a)\ns.timeline = Sequential(palladion.TransformMatchingShapes(a, b))',
-                                             "is a glyph of a typeset object, whose shape key is the build's outline"),
+    "TransformMatchingShapes of equations": 'a = palladion.MathTex("x^2 + y")\nb = palladion.MathTex("y + x^2")\n'
+                                            's.add(a)\ns.timeline = Sequential(palladion.TransformMatchingShapes(a, b))',
 }
 
 
@@ -114,10 +109,3 @@ def test_a_typeset_reveal_or_morph_builds_through_run_with_the_default_provider(
         pytest.fail(str(report["jobs"]))
     [package] = out.glob("*.pldn")
     assert _glyph_nodes(package) > 0
-
-
-@pytest.mark.parametrize("name", list(REFUSED))
-def test_a_typeset_morph_refused_by_name_through_run(name, tmp_path, runtime) -> None:
-    body, names = REFUSED[name]
-    p = _run(body, tmp_path, runtime)
-    assert p.returncode != runner.EXIT_OK and names in p.stderr, p.stderr[-1500:]

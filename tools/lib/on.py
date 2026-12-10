@@ -78,7 +78,8 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # - name: on Linux the command line's first word (palladiond re-executes itself through
 #   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
 #   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
-# - run id: the process's PALLADION_GATE_RUN_ID (Linux only: macOS shows no environment);
+# - run id: the process's PALLADION_GATE_RUN_ID (Linux); on macOS, which shows no environment,
+#   only a remote node's own (`gate.py exec ... --run-id <id>` on its command line);
 # - run tag (macOS only, where no environment can be read; empty on Linux, where the run id
 #   decides alone): the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a
 #   daemon a gate job started carries (tools/lib/gate.py runtime_dir).
@@ -100,8 +101,10 @@ procs_under() { local root=$1 p c n r t;
       /^n/ { n = substr($0, 2); if (index(n "/", root) == 1) printf "%s\t%s\t%s\n", pid, cmd, n }')
       || { echo scan-failed; return 1; };
     while IFS=$'\t' read -r p n c; do [ -n "$p" ] || continue; n=${n//[$'\r']/ };
-      t=$(ps -ww -o command= -p "$p" 2>/dev/null | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
-      t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t\t%s\n' "$p" "$n" "$c" "${t%/}";
+      a=$(ps -ww -o command= -p "$p" 2>/dev/null);
+      t=$(printf '%s\n' "$a" | grep -o -- '--socket /tmp/pld-run-[0-9a-f]\{12\}/' | head -n 1);
+      r=$(printf '%s\n' "$a" | sed -n 's|.*/gate\.py exec .* --run-id \([A-Za-z0-9._-]*\).*|\1|p' | head -n 1);
+      t=${t#--socket /tmp/pld-run-}; printf 'proc\t%s\t%s\t%s\t%s\t%s\n' "$p" "$n" "$c" "$r" "${t%/}";
     done <<< "$_l";
   fi; echo scan-ok; }
 """.strip().splitlines()) + "\n"
