@@ -553,7 +553,8 @@ class VMobject(VectorFamily, Mobject):
             draw |= undecided(a, b, dims)
         for i1, i2 in spans:
             a, b = i1, i1 + 4 * ((i2 - i1) // 4) - 1
-            if _exact(P[a], P[b], 3, closed):
+            # the floor, and the smoother's own (signed) predicate, which may refuse ends the floor takes
+            if _exact(P[a], P[b], 3, closed) and mm.is_closed(np.array([P[a], P[b]], dtype=object), closed):
                 smooth |= undecided(a, b, 3)
         return draw, smooth
 
@@ -815,14 +816,29 @@ class VMobject(VectorFamily, Mobject):
         return not any(is_expr(fold(v)) for v in (*node.base("rotation"), node.base("angle"), *node.base("scale")))
 
     def _read_as_one(self, P: np.ndarray, placeable: bool, i: int, j: int) -> bool:
-        """Whether an expression path's own points `i` and `j` are one as they read: where
-        both are numbers and the transform constant, placed by it (as Manim and the engine's
-        stroke read them); else on the own points, the values its aliases name."""
+        """Whether an expression path's own points `i` and `j` are one as they read, an answer
+        that holds whatever its expressions become. Two numbers in a coordinate where the
+        scene reads them as numbers (both points numeric and the transform constant, placed
+        by it, or the transform's linear part the identity) are one by Manim's tolerance, as
+        Manim and the engine's stroke read them; where the node's translation varies in that
+        coordinate, which moves Manim's relative tolerance, only within `NOISE_FLOOR`. An
+        expression is one with another by identity or alias. A transform that varies, or a
+        constant one mixing numbers with expressions, leaves the floor (`_exact`)."""
         a, b = P[i], P[j]
-        if placeable and not any(isinstance(fold(c), Expr) for c in (*a, *b)):
-            placed = self._placed(np.array([[float(fold(c)) for c in a], [float(fold(c)) for c in b]]))
-            return self.consider_points_equals(placed[0], placed[1])
-        return self.consider_points_equals(a, b)
+        node = self.node
+        if not placeable:
+            return _exact(a, b, 3, self._alias)
+        if not any(isinstance(fold(c), Expr) for c in (*a, *b)):
+            a, b = self._placed(np.array([[float(fold(c)) for c in a], [float(fold(c)) for c in b]]))
+        elif not _identity(node):
+            return _exact(a, b, 3, self._alias)
+        varies = [split_constant(v)[0] is not None for v in node.base("translation")]
+        tol = self.tolerance_for_point_equality
+        for d in range(3):
+            if not (_exact(a[d:d + 1], b[d:d + 1], 1, self._alias) if varies[d]
+                    else _same(a[d:d + 1], b[d:d + 1], 1, tol, alias=self._alias)):
+                return False
+        return True
 
     def close_path(self) -> None:
         """Manim's, with the subpath's start taken in the path's own frame (not through the

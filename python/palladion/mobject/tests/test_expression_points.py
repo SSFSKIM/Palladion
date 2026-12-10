@@ -866,11 +866,13 @@ def test_an_approximate_last_curve_end_is_no_alias_under_a_runtime_scale() -> No
     assert len(p.get_subpaths()) == 3 and not p.is_closed()
 
 
-_SHAPES = {  # the pinned Manim's reads at radii 1e-3, 1 and 1e3 alike
+_SHAPES = {  # the pinned Manim's reads at radii 1e-3, 1 and 1e3 alike (but see the dashed circle)
     "circle": (lambda r: G.Circle(radius=r), _CLOSED),
     "arc_whole": (lambda r: G.Arc(radius=r, start_angle=0.3, angle=TAU), _CLOSED),
     "annulus": (lambda r: G.Annulus(inner_radius=r / 2, outer_radius=r), _OPEN),  # its two rings
-    "dashed_circle": (lambda r: G.DashedVMobject(G.Circle(radius=r)), _CLOSED),  # the circle it dashes
+    # a source-path contract, not Manim parity: Manim's DashedVMobject holds no points of its
+    # own (its is_closed raises); here the path keeps its source circle's points and closure
+    "dashed_circle": (lambda r: G.DashedVMobject(G.Circle(radius=r)), _CLOSED),
 }
 _RADII = {"tracker": lambda: ValueTracker(1.0).value, "runtime_input": lambda: R}
 
@@ -890,6 +892,48 @@ def test_a_round_shape_of_a_varying_radius_reads_as_manims_at_every_constant_rad
         assert _reads(c) == manim
         ref = c.copy().make_smooth().points
         np.testing.assert_allclose(at(smoothed.points, radius(r)), ref, rtol=0, atol=1e-12 * r)
+
+
+# -- the fourth read (bfbcf464..cd737d94), each as it was met; parked work (C3 cut the head) ----
+
+def test_a_full_arc_from_a_negative_start_smooths_as_manims_open_solver() -> None:
+    # Manim's smoother tests closure with a signed tolerance at the start anchor: from a start
+    # with x < 0 it takes the open-curve solver though `is_closed` is true.
+    e = G.Arc(radius=R, start_angle=2.0, angle=TAU).make_smooth()
+    assert np.allclose(at(e.points[1], radius(1.0)), (-0.627665, 0.743801, 0), atol=1e-6)
+
+
+def test_a_node_scale_that_varies_reads_numeric_ends_by_the_floor() -> None:
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP, (5e-7, 0, 0)])
+    p.node.scale = (R, R, 1.0)  # 1.5e-6 apart at R = 3: Manim reads it open there
+    assert not p.is_closed()
+
+
+def test_a_translation_that_varies_reads_numeric_ends_by_the_floor() -> None:
+    # 2e-5 apart near x = 3 (inside Manim's relative tolerance), near x = 0 at R = 3 (outside)
+    p = VMobject(expression_points=True).set_points_as_corners([(3, 0, 0), (3, 1, 0), (3 + 2e-5, 0, 0)])
+    p.shift(point([-R, 0, 0]))
+    assert not p.is_closed()
+
+
+def test_numeric_ends_a_varying_map_leaves_numeric_read_as_manim_at_every_value() -> None:
+    # The fourth read's item 4: the stretch in x leaves both ends' x at 0 and their y apart by
+    # 5e-7 whatever R is, and the pinned Manim reads that closed at R = 3, 1e6, -1 and 0.
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP, (0, 5e-7, 0)])
+    p.stretch(R, 0, about_point=ORIGIN)
+    assert p.is_closed()
+    p.close_path()
+    assert len(p.points) == 12
+
+
+@pytest.mark.xfail(strict=True, reason="the unit arc's seam at start angle 1e5 is 4.3e-12 apart (forming the end "
+                   "angle), past NOISE_FLOOR; the cure is a full turn's end made bit-equal to its start at "
+                   "construction (geometry/arc.py, V4's lane), which pinned Manim keeps at 32 points")
+def test_a_full_arc_from_a_large_start_angle_reads_closed() -> None:
+    e = G.Arc(radius=R, start_angle=100000.0, angle=TAU)
+    assert e.is_closed()
+    e.close_path()
+    assert len(e.points) == 32
 
 
 # -- review round 5 (b93a8e60) ----------------------------------------------------------------
