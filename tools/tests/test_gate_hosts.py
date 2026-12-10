@@ -678,3 +678,38 @@ def test_a_run_naming_another_machine_never_contacts_the_roles_own(world, tmp_pa
     rsync_log = machines / "rsync.log"
     assert "main:" not in (rsync_log.read_text() if rsync_log.exists() else "")
     assert "main" not in s["lost"]
+
+
+
+def test_a_status_is_posted_for_a_roles_machine_or_prefer_and_not_for_an_others_machine(world, monkeypatch, capsys):
+    checkout, _, _ = world
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    write(checkout, "ci/hosts.toml", HOSTS.replace('prefer = ["pref"]\nstatus = "premerge (g)"',
+                                                   'prefer = ["pref"]\nothers = ["cpu"]\nstatus = "premerge (g)"'))
+    cfg = gate_mod.load_config(checkout)
+    posted = []
+    monkeypatch.setattr(gate_mod.subprocess, "run", lambda cmd, **kw: posted.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+
+    def post(machine):
+        n = gate_mod.Node("gpu-test", "g", [])
+        n.status, n.machine = "pass", machine
+        posted.clear()
+        gate_mod.post_statuses(cfg, {("gpu-test", "g"): n}, ["g"], ["c"], "abc", {}, {"g": {machine}})
+        return [x for c in posted for x in c if x.startswith(("context=", "description="))]
+
+    assert post("pref") == ["context=premerge (g)", "description=1 job(s) passed on pref"]  # the pick's prefer
+    assert post("main") == ["context=premerge (g)", "description=1 job(s) passed on main"]
+    assert post("cpu") == []  # named by --machine through others: evidence only
+    out = capsys.readouterr().out
+    assert "not posting 'premerge (g)': g ran on cpu, which counts as evidence, not a status" in out, out
+
+
+def test_post_takes_machine_and_still_refuses_what_it_refused(world):
+    checkout, _, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace('needs = ["build"]', 'needs = ["build"]\ngroups = ["premerge"]', 1))
+    r = gate(world, "run", "premerge", "--post", "--machine", "g=pref")
+    assert "--post runs exactly" not in r.stderr and r.returncode != 0, r.stderr  # refused later: not pushed / dirty
+    r = gate(world, "run", "premerge", "--post", "--machine", "g=pref", "--host", "g")
+    assert r.returncode != 0 and "--post runs exactly" in r.stderr, r.stderr

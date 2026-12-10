@@ -14,7 +14,10 @@
 #                  pick, so every node of the group runs on one machine. A run with a
 #                  timed node of the group runs it all on `machine`
 #   others         machines `tools/gate run --machine <host>=<machine>` may also name,
-#                  though the pick does not try them
+#                  though the pick does not try them. A run there is evidence: `--post`
+#                  posts no status for a role that ran on one (only its `machine` and
+#                  `prefer` count), so moving a machine to `prefer` is what makes its
+#                  runs count as the role's status
 #   gpu            false: no GPU there, so the gate has ctest leave out gpu-labelled
 #                  tests ($PALLADION_CTEST_LABEL_EXCLUDE, read by the test presets)
 #   local_platform the host is this machine when the gate runs on this platform

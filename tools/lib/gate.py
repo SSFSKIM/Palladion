@@ -1684,10 +1684,9 @@ def cmd_run(a) -> int:
 
     head, dirty = head_and_dirty(ROOT)
     if a.post:
-        if (a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir
-                or a.machine):
-            raise GateError("--post runs exactly `tools/gate run premerge --post`: a status says the whole of "
-                            "premerge ran on that host's own machine, so no filter or resume goes with it")
+        if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir:
+            raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
+                            "says the whole of premerge ran at that commit, so no filter or resume goes with it")
         if dirty:
             raise GateError("--post needs a clean worktree (no changes, no untracked files): "
                             "a status says what one exact commit did")
@@ -2057,7 +2056,11 @@ def cmd_run(a) -> int:
     if dropped:  # the last line: what was asked for and never ran
         print(f"gate: {len(dropped)} left out by --host ({left_says})", flush=True)
     if a.post:
-        post_statuses(cfg, nodes, hosts, here, head, lost)
+        ran_on: dict[str, set[str]] = {}
+        for k, n in nodes.items():
+            if machine_of.get(k):
+                ran_on.setdefault(n.host, set()).add(machine_of[k])
+        post_statuses(cfg, nodes, hosts, here, head, lost, ran_on)
     if crashed:
         print(f"gate: gate error ({'; '.join(crashed)}): the run failed", flush=True)
         return 1
@@ -2093,10 +2096,19 @@ def context_state(mine: list[Node], lost: dict[str, str]) -> tuple[str, str]:
     return state, (desc + (f"; artifacts of {', '.join(unfetched)} not fetched" if unfetched else ""))[:140]
 
 
+def counted(cfg: Config, host: str) -> list[str]:
+    """The machines whose runs of a role count for its commit status: the role's `machine` and
+    its `prefer` (the pick's own choices). A machine reachable only through `others` (named by
+    --machine) gives evidence, not a status; moving it to `prefer` is what makes it count."""
+    spec = cfg.hosts[host]
+    return [spec["machine"], *spec.get("prefer", [])] if spec.get("machine") else []
+
+
 def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], head: str,
-                  lost: dict[str, str] | None = None) -> None:
-    """One commit status per context, for contexts whose hosts all ran on their own machine;
-    its description says which machine ran them."""
+                  lost: dict[str, str] | None = None, ran_on: dict[str, set[str]] | None = None) -> None:
+    """One commit status per context, for contexts whose hosts all ran on their own machine (not
+    here through --as) and on a machine that counts for them (`counted`); its description says
+    which machine ran them. A context not posted says why."""
     contexts: dict[str, list[str]] = {}
     for h, spec in cfg.hosts.items():
         if spec.get("status"):
@@ -2104,6 +2116,12 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
     for ctx, chosts in contexts.items():
         if any(h not in hosts or h in here for h in chosts):
             print(f"gate: not posting {ctx!r}: not all of {', '.join(chosts)} ran on their own machine", flush=True)
+            continue
+        elsewhere = {h: sorted(m for m in (ran_on or {}).get(h, set()) if m not in counted(cfg, h)) for h in chosts}
+        if any(elsewhere.values()):
+            where = "; ".join(f"{h} ran on {', '.join(ms)}" for h, ms in elsewhere.items() if ms)
+            print(f"gate: not posting {ctx!r}: {where}, which counts as evidence, not a status (ci/hosts.toml: "
+                  f"only a role's machine and its prefer post)", flush=True)
             continue
         state, desc = context_state([n for n in nodes.values() if n.host in chosts], lost or {})
         r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}",
