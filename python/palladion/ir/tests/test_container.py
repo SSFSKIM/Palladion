@@ -36,14 +36,30 @@ BAD = {
     "an IR out of bounds": lambda w: _with(w, "<Q", 24, len(w)),
     "a misaligned IR": lambda w: _with(w, "<Q", 16, struct.unpack_from("<Q", w, 16)[0] + 1),
     "a resource out of bounds": lambda w: _with(w, "<Q", container.HEADER_SIZE + 40, len(w)),
+    "a view of chars, not bytes": lambda w: memoryview(w).cast("c"),
 }
 
 
 @pytest.mark.parametrize("name", list(BAD))
 def test_a_container_read_refuses_is_refused_alike(name) -> None:
-    bad = BAD[name](_wire())
+    bad = BAD[name](_wire() if name != "a view of chars, not bytes" else container.write_wire(b"", []))
     with pytest.raises(ValueError) as by_read:
         container.read(bad)
     with pytest.raises(ValueError) as by_span:
         container.ir_span(bad)
     assert str(by_span.value) == str(by_read.value), name
+
+
+def test_the_span_keeps_nothing_per_resource() -> None:
+    """`ir_span` checks every resource entry and keeps none of them: its peak allocation does
+    not grow with the resource count."""
+    import tracemalloc
+
+    wire = container.write_wire(IR, [b"x"] * 20_000)
+    tracemalloc.start()
+    try:
+        container.ir_span(wire)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 64 * 1024, peak
