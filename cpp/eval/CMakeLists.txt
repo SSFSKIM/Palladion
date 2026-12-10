@@ -11,6 +11,7 @@ pld_library(pld_eval
           src/static_path.cpp
           src/curve_clip.cpp
           src/frame_of.cpp
+          src/lattice_lines.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -19,7 +20,7 @@ pld_library(pld_eval_testing SOURCES testing/reference_exprs.cpp PUBLIC_DEPS pld
 pld_test(pld_eval_test
   SOURCES tests/op_table_test.cpp tests/evaluator_test.cpp tests/interval_test.cpp tests/loop_test.cpp
           tests/plot_test.cpp tests/validate_test.cpp tests/time_test.cpp tests/timing_test.cpp
-          tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp
+          tests/tracks_test.cpp tests/bake_test.cpp tests/sampled_expr_test.cpp tests/lattice_lines_test.cpp
   DEPS pld_eval_testing)
 
 # Scene evaluation, FrameSnapshot and keys (K1.d), and frame descriptors (frame_of, K9.c), on packages
