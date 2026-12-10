@@ -25,18 +25,17 @@ I1's guard. Its points take live reads only: a captured read is a clip's.
 
 The node's verbs and 2D points are written from the control points on every edit: a
 move to each subpath's start and a cubic per curve, as Cairo is told. No close is
-written: whether a stroked subpath closes is the engine's, by Manim's
-`consider_points_equals_2d` on its points in scene units (C3 AD4; C1's K5.c). The
-structure is a resource fixed at build, so it is decided without evaluating an
-expression, and without moving a point, by each reader
+written: the engine's stroke joins a subpath whose ends coincide by Manim's test on its
+points in scene units (C3 AD4; C1's K5.c). The structure is a resource fixed at build,
+so it is decided without evaluating an expression, and without moving a point, by each reader
 with its own rule from the points as they are: two components are the same where they
 are two numbers equal by that rule (Manim's), one expression object (equal expressions
 are one object), or two values the path knows as one (`_alias`). An affine map sends
 equal points to equal points, so where it maps a pair of points that are the same (in
 3D, or in the plane by a map that keeps z out of it) to components no rule can decide
 (two expression objects, or an expression and a number), it records each such pair of
-values as one: a circle built from numbers and scaled by an expression still reads as
-closed (`is_closed`), though its seam now differs by 1e-16 times an expression. An alias names values, not
+values as one: a circle built from numbers and scaled by an expression still closes,
+though its seam now differs by 1e-16 times an expression. An alias names values, not
 indices, so it follows the anchors that keep those values (a reversal, a repeat, a
 subcurve, an inserted curve, an appended path) and is dropped when the points are set
 anew, so a path's structure never depends on what it held before; numbers are always
@@ -258,19 +257,17 @@ class VMobject(VectorFamily, Mobject):
     def _view(self) -> tuple[np.ndarray, tuple]:
         """The points with the node's constant transform applied (the path's own array
         when that is the identity), and the translation's expression parts."""
-        T = [split_constant(v)[0] for v in self.node.base("translation")]
-        return self._placed(self._pts), tuple(T)
-
-    def _placed(self, A: np.ndarray) -> np.ndarray:
-        """Rows of the path's own points with the node's constant transform applied (`A`
-        itself when that is the identity)."""
         node = self.node
-        c = np.array([split_constant(v)[1] for v in node.base("translation")], dtype=float)
+        T, c = [], np.zeros(3)
+        for i, v in enumerate(node.base("translation")):
+            e, c[i] = split_constant(v)
+            T.append(e)
+        A = self._pts
         if not _identity(node):
             A = map_rows(A, linear_of(node))
         if c.any():
             A = map_rows(A, None, c)
-        return A
+        return A, tuple(T)
 
     def _clear_transform(self) -> None:
         """Leaves the node only its translation's expression parts."""
@@ -480,9 +477,7 @@ class VMobject(VectorFamily, Mobject):
     def _structure(self, P: np.ndarray) -> list:
         """The subpaths Cairo is told, as (start, end) index pairs of whole curves: a curve
         continues the last where its first point is the last's end (2D, `_same`). Whether a
-        subpath closes is the engine's (C3 AD4; C1's K5.c): it joins a stroked subpath whose
-        ends coincide by Manim's `consider_points_equals_2d` on points in scene units, so
-        the path states no Close of its own."""
+        stroked subpath closes is the engine's, in scene units (C3 AD4)."""
         tol, alias = self.tolerance_for_point_equality, self._alias
         idx = np.arange(4, len(P), 4)
         if P.dtype != object:
@@ -495,10 +490,8 @@ class VMobject(VectorFamily, Mobject):
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
         """For `new`, an affine image of the path's own points index for index: each pair of
-        points the path compares (a curve's end and the next one's start; a subpath's ends,
-        in 3D and in the plane, which a later subcurve may read as its own; and the first
-        and last point, a new path's pending start included, which `is_closed` compares)
-        that is the same now (in 3D, or in the plane
+        points the structure compares (a curve's end and the next one's start, a subpath's
+        ends; a new path's lone start is none) that is the same now (in 3D, or in the plane
         when the map keeps z out of x and y) maps to components that are the same; those no
         rule could decide (not two numbers, not one object) are the aliases it gives, under
         the structure's rule and, for a subpath's ends, under the smoother's."""
@@ -509,9 +502,8 @@ class VMobject(VectorFamily, Mobject):
         n = len(P) - len(P) % 4
         spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
-        pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
         pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)}
-        pairs |= {(0, n - 1), (0, len(P) - 1)}  # the last curve's end (an append reads it) and the last point
+        pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
 
         def undecided(a: int, b: int, dims: int) -> set:
             out = set()
@@ -772,31 +764,10 @@ class VMobject(VectorFamily, Mobject):
         return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
-        """Manim's, on the ends as they read (the node's constant transform applied), as
-        the engine's stroke reads them in the scene. On an expression path whose ends are
-        not both numbers, on its own points: the values its aliases name (the node's
-        transform maps equal points to equal points)."""
-        if not self._expression_path:
-            P = self._points
-            return self.consider_points_equals(P[0], P[-1])
-        P = self._pts
-        return self._read_as_one(P, self._placeable(), 0, len(P) - 1)
-
-    def _placeable(self) -> bool:
-        """Whether the node's transform is constant (its rotation, angle and scale numbers),
-        so numeric points can be read where it places them."""
-        node = self.node
-        return not any(is_expr(v) for v in (*node.base("rotation"), node.base("angle"), *node.base("scale")))
-
-    def _read_as_one(self, P: np.ndarray, placeable: bool, i: int, j: int) -> bool:
-        """Whether an expression path's own points `i` and `j` are one as they read: where
-        both are numbers and the transform constant, placed by it (as Manim and the engine's
-        stroke read them); else on the own points, the values its aliases name."""
-        a, b = P[i], P[j]
-        if placeable and not any(isinstance(fold(c), Expr) for c in (*a, *b)):
-            placed = self._placed(np.array([[float(fold(c)) for c in a], [float(fold(c)) for c in b]]))
-            return self.consider_points_equals(placed[0], placed[1])
-        return self.consider_points_equals(a, b)
+        """Manim's; on an expression path, on its own points (the values its aliases name;
+        the node's transform maps equal points to equal points)."""
+        P = self._pts if self._expression_path else self._points
+        return self.consider_points_equals(P[0], P[-1])
 
     def close_path(self) -> None:
         """Manim's, with the subpath's start taken in the path's own frame (not through the
@@ -957,20 +928,9 @@ class VMobject(VectorFamily, Mobject):
         bounds = [0, *split, len(P)]
         return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
 
-    def _read_spans(self) -> list:
-        """Manim's subpaths as the path reads them (`get_subpaths`, and the start `close_path`
-        draws back to): split, as `is_closed` decides, where numeric points apart where the
-        node places them do not join."""
-        if not self._expression_path:
-            return self._subpath_spans()
-        P, placeable = self._pts, self._placeable()
-        split = [n for n in range(4, len(P), 4) if not self._read_as_one(P, placeable, n - 1, n)]
-        bounds = [0, *split, len(P)]
-        return [(i1, i2) for i1, i2 in zip(bounds[:-1], bounds[1:], strict=True) if i2 - i1 >= 4]
-
     def _subpaths_local(self) -> list:
         P = self._points
-        return [P[i1:i2] for i1, i2 in self._read_spans()]
+        return [P[i1:i2] for i1, i2 in self._subpath_spans()]
 
     def get_subpaths(self) -> list:
         return [self._world(s) for s in self._subpaths_local()]
