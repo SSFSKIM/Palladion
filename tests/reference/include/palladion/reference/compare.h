@@ -29,6 +29,37 @@ struct CodeDiff {
 };
 CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<int>& thresholds = {0, 1, 3, 8});
 
+// ---- silhouette ties (xbackend-3d) ---------------------------------------------------------
+
+// A pixel beyond `beyond` codes is a silhouette tie when it is isolated (none of its neighbours
+// is beyond `isolation` codes) and, per channel, its value on each image lies within `margin`
+// codes of the range [min, max] of its neighbours on the other image: one 3D sample of the
+// pixel's four flipped between the backends at an edge (K6.i: the two rasterisers snap a vertex
+// to their 1/256-pixel grids from positions a few ulps apart), so either image's value is a mix
+// the other image already shows beside it. The neighbours are the pixel's eight, or those inside
+// the image at its border (five at an edge, three at a corner).
+//
+// What it cannot see: a crack (a sample missing from a surface on one backend, the background
+// or a farther layer showing through) whose colour lies within `margin` of the range around it
+// passes as a tie: against a background within 8 codes of the surface, or between two sheets of
+// one surface that shade alike. And a tie whose colours are not a mix of its neighbours' (a fold
+// of a surface over itself, where the sample flips between two sheets and the neighbours show
+// only the near one) is refused.
+struct TiePixel {
+  int x = 0, y = 0;
+  int code = 0;                         // the pixel's largest channel difference
+  std::array<int, 4> ref{}, cand{};     // the pixel's value on each image
+  std::array<int, 4> ref_lo{}, ref_hi{}, cand_lo{}, cand_hi{};  // its neighbours' range on each image
+  bool isolated = false;                // no neighbour beyond `isolation` codes
+  bool within = false;                  // each value within `margin` of the other image's range
+};
+struct SilhouetteTies {
+  int beyond = 8, isolation = 1, margin = 8, channels = 0;
+  std::vector<TiePixel> excepted, refused;  // every pixel beyond `beyond`, in row order
+};
+SilhouetteTies silhouette_ties(const ImageU8& ref, const ImageU8& cand, int beyond = 8, int isolation = 1,
+                               int margin = 8);
+
 // Per-pixel largest channel difference, black at 0, a ramp saturating at 8 codes, and any
 // pixel at 1 code or more never black (S1's heatmap).
 ImageU8 diff_heatmap(const ImageU8& ref, const ImageU8& cand);
@@ -128,12 +159,13 @@ struct Verdict {
 };
 
 // Image profiles: "within-1" (every pixel within 1 code), "xbackend-3d" (at least 99.99% of
-// pixels within 1 code, none beyond 8, entity indices differ on at most 0.001%; needs the
-// entity measure), "psnr-48", "f-abut-white" (zero bleed on the interior eroded by exactly one
-// pixel and PSNR at least 48 dB; needs the bleed measure). Returns false for an unknown name;
-// throws when a needed measure is missing.
+// pixels within 1 code, none beyond 8 except a silhouette tie, entity indices differ on at most
+// 0.001%; needs the entity measure, and the tie measure to except anything: without `ties`
+// every pixel beyond 8 fails), "psnr-48", "f-abut-white" (zero bleed on the interior eroded by
+// exactly one pixel and PSNR at least 48 dB; needs the bleed measure). Returns false for an
+// unknown name; throws when a needed measure is missing.
 bool apply_image_profile(const std::string& profile, const CodeDiff& d, const std::optional<Bleed>& b,
-                         const std::optional<EntityDiff>& e, Verdict& out);
+                         const std::optional<EntityDiff>& e, Verdict& out, const SilhouetteTies* ties = nullptr);
 // "f-coverage": coverage error at most 0.12 per pixel and RMS over edge pixels at most 0.025.
 bool apply_coverage_profile(const std::string& profile, const CoverageError& c, Verdict& out);
 // "decode" (the hand-off sequence: equal frame counts, every plane at least 35 dB, every plane

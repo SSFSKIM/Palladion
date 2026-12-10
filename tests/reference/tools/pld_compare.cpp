@@ -43,7 +43,10 @@ image options:
   --deltae-threshold X  count pixels with dE00 above X (default 1.0)
   --heatmap OUT.png
 checks (any number):
-  --profile within-1|xbackend-3d|psnr-48|f-abut-white   (C1 FD15)
+  --profile within-1|xbackend-3d|psnr-48|f-abut-white   (C1 FD15; xbackend-3d excepts silhouette
+                      ties from "none beyond 8" and lists every pixel beyond 8 under "silhouette_ties":
+                      isolated, and within 8 codes of the other image's neighbours' range; compare.h
+                      says what that cannot see)
   --max-code N  --min-psnr X  --max-fraction-over T:X   (pixels beyond T codes / all <= X)
 common: --json OUT (the report; it is always printed to stdout)
 )";
@@ -163,9 +166,38 @@ Verdict compare_image(const std::string& ref, const std::string& cand, const Opt
     j.key("entity").obj().kv("pixels", en->pixels).kv("differing", en->differing).kv("fraction", en->fraction()).end();
   }
   if (!o.heatmap.empty()) write_png(o.heatmap, diff_heatmap(a, b));
+  // xbackend-3d's silhouette ties: every pixel beyond 8 codes, excepted or refused, with its codes
+  // and its neighbours' ranges, so a reader sees what the profile let through.
+  std::optional<SilhouetteTies> ties;
+  if (std::find(o.profiles.begin(), o.profiles.end(), "xbackend-3d") != o.profiles.end()) {
+    ties = silhouette_ties(a, b);
+    auto pixels = [&](const char* key, const std::vector<TiePixel>& list) {
+      j.key(key).arr();
+      for (const TiePixel& t : list) {
+        auto vals = [&](const char* k, const std::array<int, 4>& v) {
+          j.key(k).arr();
+          for (int c = 0; c < ties->channels; ++c) j.val(v[size_t(c)]);
+          j.end();
+        };
+        j.obj().key("at").arr().val(t.x).val(t.y).end().kv("code", t.code).kv("isolated", t.isolated).kv("within", t.within);
+        vals("ref", t.ref);
+        vals("cand", t.cand);
+        vals("ref_neighbours_lo", t.ref_lo);
+        vals("ref_neighbours_hi", t.ref_hi);
+        vals("cand_neighbours_lo", t.cand_lo);
+        vals("cand_neighbours_hi", t.cand_hi);
+        j.end();
+      }
+      j.end();
+    };
+    j.key("silhouette_ties").obj().kv("beyond", ties->beyond).kv("isolation", ties->isolation).kv("margin", ties->margin);
+    pixels("excepted", ties->excepted);
+    pixels("refused", ties->refused);
+    j.end();
+  }
   Verdict v;
   for (const auto& p : o.profiles)
-    if (!apply_image_profile(p, d, bl, en, v)) throw std::runtime_error("unknown image profile " + p);
+    if (!apply_image_profile(p, d, bl, en, v, ties ? &*ties : nullptr)) throw std::runtime_error("unknown image profile " + p);
   add_generic_checks(o, d, v);
   write_verdict(j, v);
   return v;
