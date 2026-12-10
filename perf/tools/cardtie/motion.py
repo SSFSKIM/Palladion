@@ -24,7 +24,10 @@ def main() -> int:
     ap.add_argument("--json")
     a = ap.parse_args()
     card = np.array([int(v) for v in a.card.split(",")], dtype=np.uint32)
-    data = [np.load(f) for f in a.files]
+    data = []
+    for f in a.files:  # each array decompressed once (an NpzFile decompresses a whole array per access)
+        z = np.load(f)
+        data.append({k: z[k] for k in ("frames", "entity", "rgba")})
     out = {"backends": {}, "cross": []}
     for f, d in zip(a.files, data):
         fr, e, c = d["frames"], d["entity"], d["rgba"].astype(np.int16)

@@ -30,10 +30,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     binary = checkout / "build" / "release" / "bin" / "palladion"
     scratch = Path(tempfile.mkdtemp(prefix="renders-", dir=out))
-    rt = scratch / "rt"
-    rt.mkdir(mode=0o700)
-    os.chmod(rt, 0o700)
-    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt))
+    rt = Path(tempfile.mkdtemp(prefix="renders-rt-", dir="/tmp"))  # 0700; short: the daemon's socket path has a length limit
+    # This checkout's daemon, whatever PALLADION_DAEMON the caller has: two builds must not share one.
+    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt), PALLADION_DAEMON=str(checkout / "build" / "release" / "bin" / "palladiond"))
     try:
         for spec in sys.argv[3:]:
             parts = spec.split(":")
@@ -55,8 +54,8 @@ def main() -> int:
                 if crop and (span is None or span[0] <= n <= span[1]):
                     x0, y0, x1, y1 = crop
                     frames.append(n)
-                    rgba.append(np.frombuffer(c, np.uint8).reshape(H, W, 4)[y0:y1, x0:x1])
-                    ent.append(np.frombuffer(e, "<u4").reshape(H, W)[y0:y1, x0:x1])
+                    rgba.append(np.frombuffer(c, np.uint8).reshape(H, W, 4)[y0:y1, x0:x1].copy())  # a copy: not the whole frame kept
+                    ent.append(np.frombuffer(e, "<u4").reshape(H, W)[y0:y1, x0:x1].copy())
             (out / f"{pkg.stem}.hashes.json").write_text(json.dumps({"report": q.stdout.strip(), "frames": hashes}))
             if crop:
                 np.savez_compressed(out / f"{pkg.stem}.npz", frames=np.array(frames), rgba=np.stack(rgba), entity=np.stack(ent),
@@ -66,6 +65,7 @@ def main() -> int:
     finally:
         subprocess.run([str(binary), "daemon", "stop"], cwd="/", env=env, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
+        shutil.rmtree(rt, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -80,10 +80,12 @@
 // Cards (FD10, snapshot.fbs InWorldCard): each Draw2D of a card is a quad on the card's plane, both
 // faces drawn, after the translucent meshes, riding the transparency pass with key (card's draw
 // index, its position in the card), depth the card's plane's at the sample (not the quad's own), and
-// alpha = paint alpha x opacity x coverage. The plane's depth is correctly rounded unless the fragment's
-// depth is smaller than the depth at the card's anchor (its origin on screen) by a factor of more than
-// about 5 x 10^5; beyond that its error stays below about 2^-42 of the anchor's depth (for frames up to
-// 8191 pixels a side; a larger frame lowers the factor and raises the bound; Tier1CardDepth's tests).
+// alpha = paint alpha x opacity x coverage. The plane's depth at a pixel's centre is correctly rounded
+// unless the fragment's depth is smaller than the depth at the card's anchor (its origin on screen) by a
+// factor of more than about 5 x 10^5; beyond that its error stays below about 2^-42 of the anchor's
+// depth (for frames up to 8191 pixels a side; a larger frame lowers the factor and raises the bound). A
+// sample's depth adds its offset times the slopes cut to 22 bits: up to 2^-22 of the slope times 3/8 of
+// a pixel more, and a rounding (Tier1CardDepth's tests hold both bounds).
 // The layers' tie at a sample rests on their sample depths coming from one compiled site with equal
 // inputs (the resolve's readNode, whose two callers never compare with each other; the tile pass's
 // tileSampleDepth), not on the arithmetic: sampleDepthAt's additions are not `precise` and Vulkan may
