@@ -12,7 +12,8 @@
 // - a Morph path's fill and stroke property steps (colour, opacity, width) wait for its
 //   MorphProgress, whose value they are computed from (morph_bake.h);
 // - a transform step waits for the node's translation, rotation, angle and scale
-//   and its parent's transform;
+//   (a Glyph's Choice too: the chosen item's placement is in it, C3 AD9) and its
+//   parent's transform;
 // - a paint step waits for the node's visibility, opacity and stroke scale and its
 //   parent's paint;
 // - a geometry step waits for the node's transform, for the properties that change
@@ -49,7 +50,8 @@
 // transitively (AD6): a property read, the union over the property's base value and
 // every clip on it (a clip makes it time-varying), and what those read (for a morph's
 // style, its MorphProgress's as well); a world
-// read, that of the transform properties of the node and its ancestors (and time
+// read, that of the transform properties of the node and its ancestors (a Glyph's
+// Choice among them; and time
 // where an ancestor lays out its children, or a travel places it or an ancestor:
 // Baked.layout_travel); a box read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree. In a

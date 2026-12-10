@@ -1,5 +1,5 @@
 """Axes (C3 AD12, V7 M1): the axes are a grouping owner whose conversions follow it, and
-plots traced or sampled (the fixture's `plot`, M2's to grow). Manim's numbers for the
+plots traced or sampled (`test_curves.py` has the rest of M2's curves). Manim's numbers for the
 furniture are the goldens (`test_goldens.py`)."""
 
 from __future__ import annotations
@@ -37,10 +37,10 @@ def test_a_plot_is_traced_and_falls_back_to_sampling() -> None:
     traced = a.plot(lambda x: x * x / 4).node
     assert isinstance(traced, ParametricCurve) and traced.t_range == (0.0, 4.0)
     assert traced.stroke_width == pytest.approx(0.04)
-    sampled = a.plot(lambda x: math.sqrt(x)).node
-    assert isinstance(sampled, SampledCurve) and sampled.values.shape == (1024,)
-    assert sampled.x_range == pytest.approx((-2.0, 2.0), abs=1e-12)
-    assert sampled.values[-1] == pytest.approx(a.c2p(0, 2)[1])
+    sampled = a.plot(lambda x: math.sqrt(x)).node  # scene points, at 1024 parameters across the range
+    assert isinstance(sampled, SampledCurve) and sampled.values.shape == (1024, 2)
+    assert tuple(sampled.values[0]) == pytest.approx(tuple(a.c2p(0, 0)[:2]), abs=1e-12)
+    assert tuple(sampled.values[-1]) == pytest.approx(tuple(a.c2p(4, 2)[:2]), abs=1e-12)
     assert isinstance(a.plot(lambda x: x, samples=11).node, SampledCurve)
 
 
@@ -55,5 +55,5 @@ def test_a_sampled_plot_is_called_inside_its_domain() -> None:
 def test_a_descending_sampled_plot_keeps_its_order() -> None:
     node = Axes(x_range=(-1, 1, 1), y_range=(-1, 1, 1), x_length=2, y_length=2).plot(
         lambda x: float(x), x_range=(1, -1), samples=3).node
-    assert list(node.values) == [1.0, 0.0, -1.0]
+    assert list(node.values[:, 1]) == [1.0, 0.0, -1.0]
 

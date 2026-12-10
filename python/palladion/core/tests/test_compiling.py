@@ -245,3 +245,262 @@ def test_nested_payloads_and_children_of_outside_nodes_come_back() -> None:
     assert s.to_wire() == before
     assert new.parent is None and extra.children == []
     extra.add(new)  # the same attachment works again
+
+
+# -- Scene.enroll: a node taken into the transaction after the block has begun ------------
+
+def late_node(s: Scene) -> Group:
+    """A node outside the scene's tree, with a clip and a child, as a timeline's own node is."""
+    g = Group(Group(key="late-leaf"), key="late")
+    g.opacity = 0.75
+    g.tween("opacity", to=0.25, during=s.timeline)
+    return g
+
+
+def test_a_late_node_comes_back_with_its_clips_after_an_exception() -> None:
+    s = scene()
+    g = late_node(s)
+    clips = g.clips()
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(g)
+            g.visible = 0.0
+            g.children[0].opacity = 0.1
+            clips[0].__dict__["probe"] = "written"  # a clip's own field, changed in place
+            g.tween("visible", to=1.0, during=s.timeline)
+            raise Boom()
+    assert g.base("visible") == 1.0 and g.base("opacity") == 0.75 and g.children[0].base("opacity") == 1.0
+    assert g.clips() == clips and g.clips()[0] is clips[0]  # the list back, each clip itself
+    assert "probe" not in vars(clips[0])
+
+
+def test_a_node_attached_under_a_late_node_is_detached_again() -> None:
+    s = scene()
+    g = late_node(s)
+    newcomer = Group(key="newcomer")
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(g)
+            g.add(newcomer)
+            raise Boom()
+    assert newcomer.parent is None and newcomer not in g.children
+
+
+def test_a_second_enroll_keeps_the_state_of_the_first() -> None:
+    s = scene()
+    g = late_node(s)
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(g)
+            g.opacity = 0.5
+            s.enroll(g, g.children[0])  # held, itself and through its parent: nothing saved again
+            g.opacity = 0.1
+            raise Boom()
+    assert g.base("opacity") == 0.75
+
+
+def test_a_node_linked_under_a_held_one_without_add_is_refused() -> None:
+    """Only a link the core did not see puts a node that is not held under a held one:
+    enroll refuses it by name, with nothing of the call saved."""
+    s = scene()
+    g = late_node(s)
+    unseen = Group(key="unseen")
+    with pytest.raises(Boom):
+        with s.compiling():
+            unseen.parent = s.root  # a direct write: Node.add would have joined it
+            s.root.children.append(unseen)
+            with pytest.raises(ValueError, match="'unseen' is under a node the transaction holds"):
+                s.enroll(g, unseen)
+            assert id(g) not in s._saved[4], "nothing of the call is saved"
+            g.opacity = 0.1
+            raise Boom()
+    assert unseen.parent is None and g.base("opacity") == 0.1  # detached by the restore; g never enrolled
+
+
+def test_enroll_outside_compiling_and_of_a_non_node_is_refused() -> None:
+    s = scene()
+    g = late_node(s)
+    with pytest.raises(RuntimeError, match="none is in progress"):
+        s.enroll(g)
+    with pytest.raises(Boom):
+        with s.compiling():
+            held = len(s._saved[1])
+            with pytest.raises(TypeError, match="takes nodes, not str"):
+                s.enroll(g, "x")
+            assert len(s._saved[1]) == held and id(g) not in s._saved[4]
+            raise Boom()
+
+
+def test_a_normal_exit_restores_nothing_and_keeps_nothing() -> None:
+    import gc
+    import weakref
+
+    s = scene()
+    g = late_node(s)
+    with s.compiling():
+        s.enroll(g)
+        g.opacity = 0.1
+    assert g.base("opacity") == 0.1 and s._saved is None
+    ref = weakref.ref(g)
+    del g
+    gc.collect()
+    assert ref() is None, "the transaction kept the late node alive"
+
+
+def test_a_held_node_linked_under_an_enrolled_one_keeps_its_own_place() -> None:
+    """Enroll a node, link it under a new one, enroll that: the new one's saved children omit
+    it, so after a restore the child is detached and the new node does not list it."""
+    s = scene()
+    child = Group(key="child")
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(child)
+            holder = Group(child, key="holder")
+            s.enroll(holder)
+            raise Boom()
+    assert child.parent is None and holder.children == []
+
+
+def test_a_child_enrolled_before_its_parent_is_consistent() -> None:
+    """Enrolling a child, then its parent (both outside the tree, the child already under it):
+    no refusal, and both come back as they were."""
+    s = scene()
+    g = late_node(s)
+    leaf = g.children[0]
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.enroll(leaf)
+            s.enroll(g)
+            leaf.opacity = 0.2
+            raise Boom()
+    assert leaf.parent is g and g.children == [leaf] and leaf.base("opacity") == 1.0
+
+
+def test_a_snapshot_that_fails_saves_nothing_of_the_call(monkeypatch) -> None:
+    s = scene()
+    a, b = Group(key="a"), Group(key="b")
+
+    class Unsaveable(dict):
+        def copy(self):
+            raise MemoryError("no room")
+
+    with pytest.raises(Boom):
+        with s.compiling():
+            vars(b)["meta"] = Unsaveable()
+            with pytest.raises(MemoryError):
+                s.enroll(b, a)  # a is saved first, then b fails
+            assert id(a) not in s._saved[4] and id(b) not in s._saved[4]
+            del vars(b)["meta"]
+            s.enroll(b)  # a retry saves it
+            assert id(b) in s._saved[4]
+            raise Boom()
+
+
+def test_a_retained_enroll_error_keeps_no_snapshot_alive() -> None:
+    import gc
+    import weakref
+
+    s = scene()
+    g = late_node(s)
+    kept = []
+    with s.compiling():
+        s.enroll(g)
+        try:
+            s.enroll("x")
+        except TypeError as e:
+            kept.append(e)  # its traceback holds enroll's frame, and the saved state with it
+    ref = weakref.ref(g)
+    del g
+    gc.collect()
+    assert ref() is None, "a retained error kept the transaction's snapshots alive"
+    assert kept
+
+
+# -- what enters a held tree joins the transaction as of the moment before it enters -------
+
+def test_a_node_with_clips_attached_and_written_during_a_failed_block_comes_back() -> None:
+    """C3's gap: a node made before the block, with clips of its own, attached under the
+    scene's tree during the block and written on. A failure detaches it and gives back its
+    clips, so the scene's wire is what it was."""
+    s = scene()
+    g = late_node(s)
+    clips = g.clips()
+    before = s.to_wire()
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.root.add(g)
+            g.tween("visible", to=0.0, during=s.timeline)
+            g.opacity = 0.2
+            raise Boom()
+    assert g.parent is None and g not in s.root.children
+    assert g.clips() == clips and g.base("opacity") == 0.75
+    assert s.to_wire() == before and s.to_wire() == before
+
+
+def test_an_entrant_comes_back_with_its_subtree() -> None:
+    s = scene()
+    g = late_node(s)
+    leaf = g.children[0]
+    with pytest.raises(Boom):
+        with s.compiling():
+            s.root.add(g)
+            leaf.opacity = 0.3
+            leaf.add(Group(key="grandchild"))
+            raise Boom()
+    assert leaf.base("opacity") == 1.0 and leaf.children == [] and leaf.parent is g
+
+
+def test_a_node_made_inside_the_block_and_attached_is_saved_harmlessly() -> None:
+    s = scene()
+    before = s.to_wire()
+    with pytest.raises(Boom):
+        with s.compiling():
+            made = Group(Group(key="inner"), key="made")
+            s.root.add(made)
+            assert id(made) in s._saved[4] and id(made.children[0]) in s._saved[4]
+            raise Boom()
+    assert made.parent is None and made.children[0].parent is made
+    assert s.to_wire() == before
+
+
+def test_an_add_outside_a_transaction_joins_nothing() -> None:
+    s = scene()
+    with s.compiling():
+        pass
+    assert not N._JOINS  # each transaction's join leaves with it
+    Group().add(Group())
+
+
+def test_a_restore_unlinks_a_node_from_a_parent_it_does_not_reach() -> None:
+    """Two scenes' transactions overlapping: a node restored to its earlier place is taken off
+    the children of a parent outside the restore, so the two links agree."""
+    outer, inner = scene(), scene()
+    child = Group(key="child")
+    with pytest.raises(Boom):
+        with outer.compiling():
+            outer.root.add(child)  # joins outer: saved detached
+            with pytest.raises(Boom):
+                with inner.compiling(also=[outer.root]):
+                    raise Boom()
+            child.parent = None  # let go by a link the core did not see
+            outer.root.children.remove(child)
+            inner.root.add(child)  # inner's transaction is over: a plain link
+            raise Boom()
+    assert child.parent is None and child not in inner.root.children
+
+
+def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
+    import time
+
+    def cost(k: int) -> float:
+        s = scene()
+        kids = [Group() for _ in range(k)]
+        with s.compiling():
+            s.enroll(*kids)
+            parent = Group(*kids)
+            t = time.perf_counter()
+            s.enroll(parent)
+            return time.perf_counter() - t
+
+    small, large = cost(2000), cost(16000)
+    assert large < small * 8 * 3, (small, large)  # 8x the children, well under 64x the time

@@ -21,7 +21,8 @@ from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme.default import current_theme, set_theme
 from palladion.timeline import Scene
 from palladion_materializer.blobstore.local import BlobStore
-from palladion_materializer.formats import LockDirectory, request_hash, request_identity
+from palladion_materializer.codes import LOCK_KIND_MISMATCH
+from palladion_materializer.formats import LockDirectory, binding_status, request_hash, request_identity
 from palladion_materializer.plates import plate
 
 MATERIALIZER = Path(__file__).resolve().parents[3] / "palladion_materializer"
@@ -334,22 +335,39 @@ def test_an_entry_whose_approval_names_another_blob_is_refused(scene, store) -> 
     assert e.value.code == "LOCK_BLOB_MISMATCH"
 
 
-@pytest.mark.parametrize("text", ["{ not json", None])
-def test_a_malformed_entry_is_refused_at_the_hand_over(scene, store, tmp_path, text) -> None:
+def test_a_malformed_entry_is_refused_at_the_hand_over(scene, store, tmp_path) -> None:
     path = Path(scene.lock_dir) / "assets" / "gen" / "sky.json"
     path.parent.mkdir(parents=True)
-    if text is None:  # a valid entry of another kind at the id: not this asset's
-        entry = _entries().speech_entry(store)
-        text = json.dumps(entry)
-    path.write_text(text)
+    path.write_text("{ not json")
     img = scene.image("gen/sky", "a nebula", model=IMAGE_MODEL)
     assert not img.bound and img.status.status == "malformed" and img.plate is not None
     with pytest.raises(DiagnosticError) as e:
         scene.to_wire()
     assert e.value.code == "LOCK_INVALID" and "scene.lock/assets/gen/sky.json" in str(e.value)
     assert str(tmp_path) not in str(e.value)
-    if "speech" in str(e.value):
-        assert "holds a speech entry and the script declares an image request" in str(e.value)
+
+
+@pytest.mark.parametrize("held", ["speech", "image"])
+def test_an_entry_of_another_kind_at_a_declared_id_is_refused_through_c6s_binding_status(scene, store,
+                                                                                         held) -> None:
+    """A valid entry of another kind at the id is C6's LOCK_KIND_MISMATCH: the status is the one
+    `binding_status` gives, the script runs on with its plate, and the hand-over refuses it."""
+    if held == "speech":  # a narration's entry where the scene declares an image
+        entry = _entries().speech_entry(store)
+        LockDirectory.create(scene.lock_dir, "p", "scene").write_asset("gen/sky", entry)
+        h = scene.image("gen/sky", "a nebula", model=IMAGE_MODEL)
+        says = "holds a speech entry at 'gen/sky' and the scene declares an image there"
+    else:  # an image's entry where the scene declares a video
+        entry = _bind(scene, store, _request("image", "gen/sky", "final", model=IMAGE_MODEL, prompt="a nebula"),
+                      rendition={"quality": "high"}, media=IMAGE_MEDIA)
+        h = scene.video("gen/sky", "push in", duration_s=5)
+        says = "holds an image entry at 'gen/sky' and the scene declares a video there"
+    assert h.status == binding_status(h.request, entry, store)  # C6's call, its status unchanged
+    assert h.status.status == LOCK_KIND_MISMATCH and says in h.status.reason
+    assert not h.bound and h.entry is None and h.plate == plate(h.request, store) and h.rejected
+    with pytest.raises(DiagnosticError) as e:
+        scene.to_wire()
+    assert e.value.code == LOCK_KIND_MISMATCH and "gen/sky" in str(e.value) and says in str(e.value)
 
 
 # -- the video's leaf -----------------------------------------------------------------------

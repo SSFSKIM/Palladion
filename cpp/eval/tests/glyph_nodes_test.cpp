@@ -30,6 +30,13 @@ using P = S::PropertyId;
 
 // ------------------------------------------------------------------ binding
 
+/// Declarations of glyphs without alternates.
+std::vector<GlyphDecl> decls(std::span<const GlyphKey> keys) {
+  std::vector<GlyphDecl> out;
+  for (const GlyphKey& k : keys) out.push_back({k, {}});
+  return out;
+}
+
 TEST(GlyphBinding, KeysAreRangesAndOrdinalsInTypesetterOrder) {
   const std::vector<std::array<std::uint32_t, 2>> ranges = {{0, 1}, {2, 7}, {2, 7}, {kNoRange, kNoRange}, {2, 7}};
   const auto keys = item_keys(ranges);
@@ -40,9 +47,9 @@ TEST(GlyphBinding, KeysAreRangesAndOrdinalsInTypesetterOrder) {
   // Declared in another order: each binds to the item of its key.
   const std::vector<GlyphKey> declared = {keys[4], keys[0], keys[3], keys[2], keys[1]};
   ir::Diagnostics d;
-  const auto bound = bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d);
+  const auto bound = bind_glyphs(decls(declared), keys, GlyphBinding::Declared, "MathTex", d);
   ASSERT_TRUE(bound) << messages(d);
-  EXPECT_EQ(*bound, (std::vector<std::uint32_t>{4, 0, 3, 2, 1}));
+  EXPECT_EQ(*bound, (std::vector<std::vector<std::uint32_t>>{{4}, {0}, {3}, {2}, {1}}));
 }
 
 TEST(GlyphBinding, AMismatchIsStaleOrAReflow) {
@@ -51,22 +58,64 @@ TEST(GlyphBinding, AMismatchIsStaleOrAReflow) {
   {
     ir::Diagnostics d;  // a declaration without an item
     const std::vector<GlyphKey> declared = {keys[0], keys[1], keys[2], {5, 6, 0}};
-    EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d));
+    EXPECT_FALSE(bind_glyphs(decls(declared), keys, GlyphBinding::Declared, "MathTex", d));
     EXPECT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << messages(d);
   }
   {
     ir::Diagnostics d;  // an item without a declaration
     const std::vector<GlyphKey> declared = {keys[0], keys[2]};
-    EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d));
+    EXPECT_FALSE(bind_glyphs(decls(declared), keys, GlyphBinding::Declared, "MathTex", d));
     EXPECT_NE(messages(d).find("item 1"), std::string::npos) << messages(d);
   }
   {
     ir::Diagnostics d;  // the same at a re-wrap: a hyphen inserted
     const auto wrapped = item_keys(std::vector<std::array<std::uint32_t, 2>>{{0, 1}, {1, 2}, {kNoRange, kNoRange}, {2, 3}});
-    EXPECT_FALSE(bind_glyphs(keys, wrapped, GlyphBinding::Rewrapped, "Text", d));
+    EXPECT_FALSE(bind_glyphs(decls(keys), wrapped, GlyphBinding::Rewrapped, "Text", d));
     EXPECT_TRUE(d.contains("GLYPH_REFLOW")) << messages(d);
     ir::Diagnostics ok;  // re-wrapped elsewhere with the same items: kept
-    EXPECT_TRUE(bind_glyphs(keys, keys, GlyphBinding::Rewrapped, "Text", ok));
+    EXPECT_TRUE(bind_glyphs(decls(keys), keys, GlyphBinding::Rewrapped, "Text", ok));
+  }
+}
+
+TEST(GlyphBinding, AlternatesAreKeysOfTheirGlyphTakenFlatInDeclarationOrder) {
+  // C3 AD9: each item named by exactly one key over the glyphs, a glyph's own or an alternate's.
+  const auto keys = item_keys(std::vector<std::array<std::uint32_t, 2>>{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {3, 4}});
+  {
+    ir::Diagnostics d;  // glyph 0 draws item 2 or items 4 and 0; glyph 1 item 3 or item 1
+    const std::vector<GlyphDecl> declared = {{keys[2], {keys[4], keys[0]}}, {keys[3], {keys[1]}}};
+    const auto bound = bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d);
+    ASSERT_TRUE(bound) << messages(d);
+    EXPECT_EQ(*bound, (std::vector<std::vector<std::uint32_t>>{{2, 4, 0}, {3, 1}}));
+  }
+  {
+    ir::Diagnostics d;  // an item named as one glyph's own key and as another's alternate
+    const std::vector<GlyphDecl> declared = {{keys[0], {keys[1]}}, {keys[1], {}}, {keys[2], {keys[3], keys[4]}}};
+    EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d));
+    EXPECT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << messages(d);
+    EXPECT_NE(messages(d).find("glyph 1 declares bytes [1, 2)"), std::string::npos) << messages(d);
+  }
+  {
+    ir::Diagnostics d;  // twice within one glyph
+    const std::vector<GlyphDecl> declared = {{keys[0], {keys[1], keys[1]}}, {keys[2], {keys[3], keys[4]}}};
+    EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d));
+    EXPECT_NE(messages(d).find("glyph 0's alternate 1 declares bytes [1, 2), ordinal 0, whose item 1 an earlier key "
+                               "already names"),
+              std::string::npos)
+        << messages(d);
+  }
+  {
+    ir::Diagnostics d;  // an alternate's key that no item has, and at a re-wrap
+    const std::vector<GlyphDecl> declared = {{keys[0], {keys[1], {9, 10, 0}}}, {keys[2], {keys[3], keys[4]}}};
+    EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Rewrapped, "Text", d));
+    EXPECT_TRUE(d.contains("GLYPH_REFLOW")) << messages(d);
+    EXPECT_NE(messages(d).find("glyph 0's alternate 1 declares bytes [9, 10)"), std::string::npos) << messages(d);
+  }
+  {
+    ir::Diagnostics d;  // an item no key names
+    const std::vector<GlyphDecl> declared = {{keys[0], {keys[1]}}, {keys[2], {keys[4]}}};
+    EXPECT_FALSE(bind_glyphs(declared, keys, GlyphBinding::Declared, "MathTex", d));
+    EXPECT_NE(messages(d).find("item 3 at bytes [3, 4), ordinal 0 has no declared glyph"), std::string::npos)
+        << messages(d);
   }
 }
 
@@ -332,11 +381,11 @@ TEST(GlyphNodes, ReWrappedTextKeepsItsGlyphsAtTheirNewPlaces) {
   Typeset wide(text, PLD_TS_TEXT, 40), narrow(text, PLD_TS_TEXT, 8);
   const auto kw = item_keys(wide.ranges()), kn = item_keys(narrow.ranges());
   ir::Diagnostics d;
-  const auto bound = bind_glyphs(kw, kn, GlyphBinding::Rewrapped, "Text", d);
+  const auto bound = bind_glyphs(decls(kw), kn, GlyphBinding::Rewrapped, "Text", d);
   ASSERT_TRUE(bound) << messages(d);
   std::size_t moved = 0;
   for (std::size_t k = 0; k < kw.size(); ++k)
-    moved += std::fabs(narrow.content().items[(*bound)[k]].transform[5] - wide.content().items[k].transform[5]) > 0.5;
+    moved += std::fabs(narrow.content().items[(*bound)[k][0]].transform[5] - wide.content().items[k].transform[5]) > 0.5;
   EXPECT_GT(moved, 0u) << "no glyph moved to another line";
   Forms f;
   Package whole, split;
@@ -421,10 +470,10 @@ S::TypesetItem remade(const S::TypesetItem& it, std::uint32_t outline, std::uint
 
 // A built package's binding is checked against the keys it binds; the messages of the refusal of
 // a package tampered with after typesetting (empty: accepted).
-std::string refusal(const std::function<void(ir::PackageBuild&, std::uint32_t)>& tamper) {
+std::string refusal(const std::function<void(ir::PackageBuild&, std::uint32_t)>& tamper, std::uint32_t alternates = 0) {
   Typeset ts(kTex);
   Package s;
-  const auto e = equation(s, kTex, ts, true, "eq");
+  const auto e = equation(s, kTex, ts, true, "eq", {-2, 0}, false, alternates);
   ir::Diagnostics d;
   auto b = build_typeset(s, {e}, ts, d, [&](ir::PackageBuild& pb) { tamper(pb, e); });
   if (b && SceneEvaluator::create(*b->container, d)) return {};
@@ -475,6 +524,82 @@ TEST(GlyphNodes, ABuiltBindingIsCheckedAgainstItsKeys) {
             std::string::npos);
 }
 
+TEST(GlyphNodes, ABuiltBindingChecksEveryAlternate) {
+  // The equation's first glyph (node e + 1) declares items 1 and 2 as its alternates: the build
+  // binds them, and validation checks each one as it does a glyph's own item (C3 AD9).
+  using Alt = S::GlyphAlt;
+  auto alternate = [](ir::PackageBuild& pb, std::uint32_t e, std::size_t k) -> Alt& {
+    return pb.object().composition->nodes[e + 1]->kind.AsGlyph()->alternates.at(k);
+  };
+  auto with_item = [](const Alt& a, std::uint32_t item) {
+    return Alt(a.source_start(), a.source_end(), a.ordinal(), item);
+  };
+  EXPECT_EQ(refusal([&](ir::PackageBuild& pb, std::uint32_t e) {
+              EXPECT_EQ(alternate(pb, e, 0).item(), 1u);
+              EXPECT_EQ(alternate(pb, e, 1).item(), 2u);
+              EXPECT_EQ(pb.object().composition->nodes[e + 2]->kind.AsGlyph()->item, 3u);
+            }, 2),
+            "");
+  // The two alternates' items swapped: each names an item, once, but not the item of its key.
+  EXPECT_NE(refusal([&](ir::PackageBuild& pb, std::uint32_t e) {
+              Alt &a = alternate(pb, e, 0), &b = alternate(pb, e, 1);
+              const Alt x = a;
+              a = with_item(a, b.item());
+              b = with_item(b, x.item());
+            }, 2).find("its alternate 0: its item 2 is not the item of its declared key"),
+            std::string::npos);
+  // An alternate naming the glyph's own item, so that item 1 has none.
+  EXPECT_NE(refusal([&](ir::PackageBuild& pb, std::uint32_t e) {
+              alternate(pb, e, 0) = with_item(alternate(pb, e, 0), 0);
+            }, 2).find("its alternate 0: its item 0 is out of range or named twice"),
+            std::string::npos);
+  // An alternate left unbound.
+  EXPECT_NE(refusal([&](ir::PackageBuild& pb, std::uint32_t e) {
+              alternate(pb, e, 1) = with_item(alternate(pb, e, 1), kNoItem);
+            }, 2).find("its alternate 1: its item 4294967295 is out of range"),
+            std::string::npos);
+  // An alternate's key (and its item's) whose range is not bytes of the source.
+  EXPECT_NE(refusal([&](ir::PackageBuild& pb, std::uint32_t e) {
+              Alt& a = alternate(pb, e, 0);
+              a = Alt(1000, 1001, 0, a.item());
+              auto& it = pb.object().baked->typeset.back()->items[a.item()];
+              std::array<double, 6> m;
+              for (int k = 0; k < 6; ++k) m[std::size_t(k)] = it.transform()->Get(k);
+              it = S::TypesetItem(it.outline(), flatbuffers::span<const double, 6>(m.data(), 6), 1000, 1001, 0,
+                                  it.flags());
+            }, 2).find("its alternate 0: its source range"),
+            std::string::npos);
+  // An alternate's outline whose verbs and points disagree: the evaluator refuses at creation,
+  // not at the instant the alternate is chosen.
+  EXPECT_NE(refusal([&](ir::PackageBuild& pb, std::uint32_t e) {
+              const auto bad = pb.add_resource(path_data({S::PathVerb::MoveTo, S::PathVerb::CubicTo}, {0, 0, 1, 1}));
+              auto& it = pb.object().baked->typeset.back()->items[alternate(pb, e, 1).item()];
+              it = remade(it, bad, it.ordinal());
+            }, 2).find("its alternate 1's item's outline"),
+            std::string::npos);
+}
+
+TEST(GlyphNodes, AGlyphWithAlternatesDrawsItsOwnItemByDefault) {
+  // Without a Choice the glyph draws choice 0: its own item's outline at its own item's placement,
+  // as the same glyph does where items 1 and 2 are glyphs of their own.
+  Typeset ts(kTex);
+  Package a, b;
+  const auto ea = equation(a, kTex, ts, true, "eq", {-2, 0}, false, 2);
+  const auto eb = equation(b, kTex, ts, true, "eq");
+  ir::Diagnostics d;
+  const auto ba = build_typeset(a, {ea}, ts, d), bb = build_typeset(b, {eb}, ts, d);
+  ASSERT_TRUE(ba && bb) << messages(d);
+  auto va = evaluator(*ba), vb = evaluator(*bb);
+  ASSERT_TRUE(va && vb);
+  const auto sa = va->evaluate(0), sb = vb->evaluate(0);
+  EXPECT_EQ(sa.nodes[ea + 1].world, sb.nodes[eb + 1].world);
+  EXPECT_EQ(sa.nodes[ea + 1].geometry.resource, sb.nodes[eb + 1].geometry.resource);
+  EXPECT_EQ(sa.nodes[ea + 1].bounds.min, sb.nodes[eb + 1].bounds.min);
+  EXPECT_EQ(sa.nodes[ea + 1].bounds.max, sb.nodes[eb + 1].bounds.max);
+  // Glyph e + 2 of `a` is item 3, b's e + 4.
+  EXPECT_EQ(sa.nodes[ea + 2].world, sb.nodes[eb + 4].world);
+}
+
 TEST(GlyphNodes, DeclarationsPastAShortenedSourceAreStale) {
   // Glyphs declared for "x+y" on an equation edited to "x": stale, not a malformed package.
   Typeset before("x+y"), after("x");
@@ -501,6 +626,19 @@ TEST(GlyphNodes, TheWireLeavesAGlyphsItemUnbound) {
   Package s;
   const auto e = equation(s, kTex, ts, true, "eq");
   s.pkg->composition->nodes[e + 1]->kind.AsGlyph()->item = 0;
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::PackageBuild::from_wire(s.wire(), d));
+  EXPECT_NE(messages(d).find("only the build writes"), std::string::npos) << messages(d);
+}
+
+TEST(GlyphNodes, TheWireLeavesAnAlternatesItemUnbound) {
+  Typeset ts(kTex);
+  Package s;
+  const auto e = equation(s, kTex, ts, true, "eq", {-2, 0}, false, 2);
+  auto& alternates = s.pkg->composition->nodes[e + 1]->kind.AsGlyph()->alternates;
+  ir::Diagnostics ok;
+  EXPECT_TRUE(ir::PackageBuild::from_wire(s.wire(), ok)) << messages(ok);
+  alternates[1] = S::GlyphAlt(alternates[1].source_start(), alternates[1].source_end(), alternates[1].ordinal(), 2);
   ir::Diagnostics d;
   EXPECT_FALSE(ir::PackageBuild::from_wire(s.wire(), d));
   EXPECT_NE(messages(d).find("only the build writes"), std::string::npos) << messages(d);

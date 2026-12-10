@@ -59,7 +59,8 @@ def test_the_fixture_builds_and_lints(tmp_path, runtime):  # noqa: F811
     assert (nodes["camera"]["type"], nodes["sun"]["type"], nodes["sky"]["type"]) == ("Camera", "Light", "Light")
     assert nodes["card"]["embedding"] == nodes["card_eq"]["embedding"] == "PlanarInWorld"
     assert nodes["label"]["embedding"] == "Screen"
-    assert {nodes[k]["type"] for k in ("curve", "stairs")} == {"ParametricCurve", "SampledCurve"}
+    # Both are the vocabulary's graph (V7): the traced curve and the build-sampled staircase share its name.
+    assert (nodes["curve"]["type"], nodes["stairs"]["type"]) == ("ParametricFunction", "ParametricFunction")
     assert (nodes["table"]["type"], nodes["caption"]["type"]) == ("Grid", "Flex")
 
     entry = json.loads((script.with_name("scene.lock") / "assets" / "narr" / "seams.json").read_text())

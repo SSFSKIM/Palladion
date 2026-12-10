@@ -14,7 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import REPO, sh, write
+from conftest import REPO, run_group, sh, write
 
 HOSTS = """
 [host.a]
@@ -74,8 +74,7 @@ def env_for(tmp_path, **extra):
 
 
 def gate(root, tmp_path, *args, **extra):
-    return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True,
-                          env=env_for(tmp_path, **extra))
+    return run_group([str(root / "tools/gate"), *args], cwd=root, env=env_for(tmp_path, **extra))
 
 
 def run(root, tmp_path, job, **extra):

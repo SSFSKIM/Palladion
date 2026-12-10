@@ -7,6 +7,8 @@
 - `Owner`, `LayoutOwner`: handles whose node's children are their members' nodes.
 - `Typeset` with a measure provider: an equation or a text as one node.
 - `Vector`, `point`: values and points (AD3).
+- Manim's vector and curve helpers (`normalize`, `rotate_vector`, `interpolate`, ...;
+  `helpers.py`): numbers as Manim's, expressions to expressions.
 - `ValueTracker`, `ComplexValueTracker`: numbers the scene's expressions read (AD6).
 - `mob.animate`, `mob.live`, `mob.always`: a change on the timeline, the handle read
   through the engine, continuous anchoring; `at_start(mob)`, the handle as it stands
@@ -19,6 +21,8 @@ from .animate import at_start
 from .collection import CurvesAsSubmobjects, Group, VDict, VGroup
 from .embed import InWorld
 from .handle import Mobject, family_nodes
+from .helpers import __all__ as _helpers
+from .helpers import *  # noqa: F401,F403  (Manim's vector and curve helpers)
 from .owner import LayoutOwner, Owner
 from .style import STROKE_WIDTH_UNIT, apply_style
 from .typeset import (MeasureProvider, MeasureProviderUnavailable, MeasureProviderUnset, RecordedBoxes, Typeset,
@@ -34,4 +38,4 @@ from .vmobject import VectorizedPoint, VMobject
 np = _np
 
 __all__ = ["Mobject", "VMobject", "VectorizedPoint", "Group", "VGroup", "VDict", "CurvesAsSubmobjects",
-           "InWorld", "ValueTracker", "ComplexValueTracker", "np"]
+           "InWorld", "ValueTracker", "ComplexValueTracker", "np", *_helpers]

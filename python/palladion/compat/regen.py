@@ -168,7 +168,8 @@ def generate() -> list[Row]:
         if out:
             return out
         if n in O.ATTRIBUTE_RECEIVER:
-            return [O.ATTRIBUTE_RECEIVER[n]]
+            r = O.ATTRIBUTE_RECEIVER[n]
+            return [r] if isinstance(r, str) else list(r)
         classes = sorted({c for o in owned if (c := C.receiver_class(o)) is not None})
         if classes:
             return [f"class:{c}" for c in classes]

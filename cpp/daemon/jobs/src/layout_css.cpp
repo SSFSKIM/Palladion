@@ -235,6 +235,9 @@ std::string item_css(const Member& m, bool grid, const std::optional<std::array<
   } else {
     s += "flex-shrink: " + out.number("LayoutItem.shrink", m.shrink);
     if (m.grow != 0) s += "; flex-grow: " + out.number("LayoutItem.grow", m.grow);
+    // A length, never a keyword, and the stage writes no aspect-ratio: the patched library's two
+    // known departures from CSS (an aspect-ratio item's automatic minimum, a keyword basis under a
+    // stated height; vendor/taffy/PATCHES.md, issue #2) need one of those, so no request reaches them.
     if (m.basis.present) s += "; flex-basis: " + out.length("LayoutItem.basis", v(m.basis) * k);
   }
   if (m.align_self != S::ItemAlign::Auto) s += std::string("; align-self: ") + self_align(m.align_self, grid);

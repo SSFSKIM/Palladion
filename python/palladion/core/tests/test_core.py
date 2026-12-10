@@ -468,3 +468,43 @@ def test_a_scenes_blobs_are_the_package_blob_table() -> None:
     with pytest.raises((TypeError, AttributeError)):
         held[0].size = 0  # type: ignore[misc]
     assert s.blobs == held and isinstance(held, tuple)
+
+
+# -- a Glyph's base key (C3 AD9) -------------------------------------------------------
+
+
+def test_a_glyphs_base_key_is_the_key_its_base_choice_selects() -> None:
+    from palladion.core import Glyph
+    g = Glyph((0, 1), alternates=[((1, 2), 0), (None, 3)])
+    assert g.base_key() == ((0, 1), 0)  # unset: choice 0, its own key
+    g.choice = 1
+    assert g.base_key() == ((1, 2), 0)
+    g.choice = np.float64(2)  # an unknown range reads back as None, as declared
+    assert g.base_key() == (None, 3)
+    g.choice = 0
+    assert g.base_key() == ((0, 1), 0)
+    assert Glyph(None, 2).base_key() == (None, 2)
+
+
+@pytest.mark.parametrize("value", [-1, 1.5, 3, float("nan"), float("inf")])
+def test_a_base_choice_that_selects_nothing_has_no_key(value) -> None:
+    from palladion.core import Glyph
+    g = Glyph((0, 1), alternates=[((1, 2), 0), ((2, 3), 0)])
+    g.choice = value
+    assert g.base_key() is None
+
+
+def test_an_expression_base_choice_is_varying_and_a_clip_leaves_the_base_key() -> None:
+    from palladion.core import Glyph
+    s = Scene(fps=30)
+    b = s.beat(1)
+    g = Glyph((0, 1), alternates=[((1, 2), 0)])
+    g.choice = E.floor(E.time())
+    assert g.base_key() is Glyph.VARYING
+    assert repr(Glyph.VARYING) == "Glyph.VARYING"
+    g.choice = E.floor(1.5)  # an expression even where its binding time is constant: the build evaluates it
+    assert g.base_key() is Glyph.VARYING
+    h = Glyph((0, 1), alternates=[((1, 2), 0)])
+    h.choice = 1
+    h.follow("choice", lambda t: 0.0, during=b)  # `.choice` is Tracked now; the base still reads
+    assert h.base_key() == ((1, 2), 0)

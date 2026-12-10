@@ -138,6 +138,7 @@ class PropertyId(object):
     DashOffset = 27
     MorphProgress = 28
     Geometry = 29
+    Choice = 30
 
 
 # What a Read reads of a node (C3 AD6), at the instant being evaluated.
@@ -3060,7 +3061,19 @@ def TrackerEnd(builder):
 # ordinal among the items that share that range, in the typesetter's order. An item
 # whose range is unknown has source_start = source_end = 0xFFFFFFFF. `item` is the
 # index of the bound item in the parent's TypesetResult.items, written by the
-# build; 0xFFFFFFFF in the wire form.
+# build; 0xFFFFFFFF in the wire form. The node's own key is choice 0 and
+# alternates[i] is choice i + 1; its Choice property selects which one it draws at
+# each instant, with outline, origin and linear part the chosen item's, and every
+# other property, and its entity, its own. At the empty choice the node keeps choice
+# 0's placement. Every item of the request is named exactly once over its glyph
+# nodes, as a node's own key or as one alternate. A box read of the node is over the
+# chosen item at the instant read; at the empty choice the node contributes nothing
+# to a box. A Morph endpoint that is this node takes the item chosen at the
+# endpoint's instant (the Morph's start for `source`, its end for `target`); a Choice
+# that is a runtime input is then refused at build (RUNTIME_INPUT_IN_BAKED_SINK), and
+# an endpoint at the empty choice is an empty path at choice 0's placement, so the
+# Morph grows from or shrinks to that point. With no alternates the node draws its own
+# item.
 class Glyph(object):
     __slots__ = ['_tab']
 
@@ -3111,8 +3124,31 @@ class Glyph(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 4294967295
 
+    # Glyph
+    def Alternates(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = GlyphAlt()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Glyph
+    def AlternatesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Glyph
+    def AlternatesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(12))
+        return o == 0
+
 def GlyphStart(builder):
-    builder.StartObject(4)
+    builder.StartObject(5)
 
 def GlyphAddSourceStart(builder, sourceStart):
     builder.PrependUint32Slot(0, sourceStart, 0)
@@ -3126,9 +3162,47 @@ def GlyphAddOrdinal(builder, ordinal):
 def GlyphAddItem(builder, item):
     builder.PrependUint32Slot(3, item, 4294967295)
 
+def GlyphAddAlternates(builder, alternates):
+    builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(alternates), 0)
+
+def GlyphStartAlternatesVector(builder, numElems):
+    return builder.StartVector(16, numElems, 4)
+
 def GlyphEnd(builder):
     return builder.EndObject()
 
+
+
+# A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
+# own; `item` as Glyph.item (the build writes it; 0xFFFFFFFF in the wire form, since a
+# struct has no default).
+class GlyphAlt(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # GlyphAlt
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GlyphAlt
+    def SourceStart(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # GlyphAlt
+    def SourceEnd(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # GlyphAlt
+    def Ordinal(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # GlyphAlt
+    def Item(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+
+def CreateGlyphAlt(builder, sourceStart, sourceEnd, ordinal, item):
+    builder.Prep(4, 16)
+    builder.PrependUint32(item)
+    builder.PrependUint32(ordinal)
+    builder.PrependUint32(sourceEnd)
+    builder.PrependUint32(sourceStart)
+    return builder.Offset()
 
 
 # A camera looks along its local -Z with +Y up; the scene's camera is the first
@@ -3564,8 +3638,19 @@ class Node(object):
             return obj
         return None
 
+    # Where the build places the node by avoidance (C3 V8), when present.
+    # Node
+    def Avoid(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(28))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = Avoid()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def NodeStart(builder):
-    builder.StartObject(12)
+    builder.StartObject(13)
 
 def NodeAddId(builder, id):
     builder.PrependUint64Slot(0, id, 0)
@@ -3606,7 +3691,160 @@ def NodeAddLabel(builder, label):
 def NodeAddLayoutItem(builder, layoutItem):
     builder.PrependUOffsetTRelativeSlot(11, flatbuffers.number_types.UOffsetTFlags.py_type(layoutItem), 0)
 
+def NodeAddAvoid(builder, avoid):
+    builder.PrependUOffsetTRelativeSlot(12, flatbuffers.number_types.UOffsetTFlags.py_type(avoid), 0)
+
 def NodeEnd(builder):
+    return builder.EndObject()
+
+
+
+# A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
+# declared on it (a LayoutPose with no `sets`), the build's layout stage chooses the
+# first of `candidates` that it proves clear of every obstacle over the time that
+# choice determines, and bakes it as the node's LayoutBox origin, with a LayoutTravel
+# over a re-choice pose's span, as for an item of a container. The node is neither a
+# flex or grid container nor an item in one's flow. Nodes that state `avoid` are
+# chosen in node order, each after the choices of the nodes before it are final: what
+# a choice reads may depend on an earlier avoiding node's placement, never on a later
+# one's (a node's descendants come later); no obstacle may read the node itself,
+# directly or through what it reads or what holds it, while the node's own presence is
+# evaluated at each candidate, as below.
+#
+# The choice is the first candidate, in order, for which the build proves the node's
+# actual origin over time under Z6 clear, the way there included: each travel over its
+# frames [start, until) from the point it leaves from, and each stay, to the scene's
+# last frame. Proven clear: at every instant of those frames at which the node and an
+# obstacle may both be visible, the node's box keeps `clearance` from the obstacle.
+# The node's presence is evaluated at its trial origin (the candidate, or the
+# enclosure of a travel's origins), as its box is, so a node whose visibility depends
+# on its own position is proven where it would show there. Over a range where its
+# presence cannot be evaluated so (a value taken once may read the node's own
+# placement) but can be without the trial origin, the node is counted as possibly
+# visible throughout that range; where it can be evaluated neither way (a Visible that
+# reads a Spring not yet baked, say), the build is refused with the reason the
+# evaluation without the trial origin gives. The proof is conservative, so a clear
+# candidate may be passed over (a tighter proof later is a build change, not a format
+# change); a pose at which none is proven clear fails the build. A runtime input
+# reaching an obstacle or the node's placement is refused at validation.
+class Avoid(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = Avoid()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsAvoid(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def AvoidBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # Avoid
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # Layout origins in the parent's coordinates, in order of preference: at least one,
+    # each finite. The node's own authored transform composes with the chosen origin
+    # exactly as for any node with a LayoutBox.
+    # Avoid
+    def Candidates(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = Vec2()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Avoid
+    def CandidatesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Avoid
+    def CandidatesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # Nodes, none of them the node, its ancestor or its descendant. Each obstructs, at
+    # the instants it may be visible, by what it may draw: a path that cannot show a fill
+    # by the hull box of each of its segments, a path whose fill may show by its whole
+    # box, a sampled or function curve that does not vary in time by its chords, each
+    # inflated by half the stroke's width where a stroke may draw; a node with no drawing
+    # of its own by what is drawn beneath it, each part at the instants its own node may
+    # be visible.
+    # Avoid
+    def Obstacles(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return 0
+
+    # Avoid
+    def ObstaclesAsNumpy(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Uint32Flags, o)
+        return 0
+
+    # Avoid
+    def ObstaclesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Avoid
+    def ObstaclesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # The margin, in frame units: finite and positive. A candidate is clear only where
+    # the node's box keeps at least this distance from every obstacle's inflated
+    # footprint at every instant at which both may be visible. Two build hosts choose
+    # alike when only +, -, * and / enter anything the choice reads: the geometry it
+    # compares, the presence of the node and of each obstacle, and the predicates that
+    # select either (tweens, layout origins and travels, constant transforms, and
+    # comparisons of such values). Elsewhere they may choose differently: a libm function
+    # (a turn, an expression's sin or exp, a function curve's samples) may differ between
+    # hosts in its last bit, and a gap near this margin, or a presence or a selection
+    # that compares such a value, can turn on that bit.
+    # Avoid
+    def Clearance(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Float64Flags, o + self._tab.Pos)
+        return 0.0
+
+def AvoidStart(builder):
+    builder.StartObject(3)
+
+def AvoidAddCandidates(builder, candidates):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(candidates), 0)
+
+def AvoidStartCandidatesVector(builder, numElems):
+    return builder.StartVector(16, numElems, 8)
+
+def AvoidAddObstacles(builder, obstacles):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(obstacles), 0)
+
+def AvoidStartObstaclesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def AvoidAddClearance(builder, clearance):
+    builder.PrependFloat64Slot(2, clearance, 0.0)
+
+def AvoidEnd(builder):
     return builder.EndObject()
 
 
@@ -4761,14 +4999,19 @@ def LayoutSetEnd(builder):
 
 
 
-# A declared key pose of a container, and its span (C3 AD11, contract Z6). From the
-# solved end E of `interval` on, the container's layout is its layout before E with
-# `sets` applied; poses apply in the order of E, and at one E in this vector's order.
-# When `interval` has positive length [S, E) it is the pose's span: each node the
-# pose moves (one whose origin at E differs from what it would be with this pose
-# left unapplied) travels to its slot of pose E over it, as Baked.layout_travel
-# records. An interval of zero length is a pose that steps. A span adds nothing to
-# the timing solve.
+# A declared key pose and its span (C3 AD11, contract Z6). On a flex or grid container
+# it is a re-layout: from the solved end E of `interval` on, the container's layout is
+# its layout before E with `sets` applied; poses apply in the order of E, and at one E
+# in this vector's order (a re-layout with no sets changes nothing). On a node that
+# states `avoid` it is a re-choice, with no sets: the build chooses a candidate at E
+# (Avoid), which is the node's slot from E on, where it stands at each frame from E
+# that no travel governs (the span of a later pose that starts before E takes the node
+# over from where it had carried it, as Baked.layout_travel records). A pose with no
+# sets on any other node is refused. When `interval` has positive length [S, E) it is
+# the pose's span: each node the pose moves (one whose origin at E differs from what it
+# would be with this pose left unapplied) travels to its slot of pose E over it, as
+# Baked.layout_travel records. An interval of zero length is a pose that steps. A span
+# adds nothing to the timing solve.
 class LayoutPose(object):
     __slots__ = ['_tab']
 
@@ -4791,8 +5034,11 @@ class LayoutPose(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
+    # A flex or grid container, whose `sets` the pose applies (none: it changes
+    # nothing), or a node that states `avoid`, which chooses again at the pose (its
+    # `sets` empty; a positive interval is the span its travel takes).
     # LayoutPose
-    def Container(self):
+    def Node(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
         if o != 0:
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
@@ -4851,8 +5097,8 @@ class LayoutPose(object):
 def LayoutPoseStart(builder):
     builder.StartObject(5)
 
-def LayoutPoseAddContainer(builder, container):
-    builder.PrependUint32Slot(0, container, 0)
+def LayoutPoseAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
 
 def LayoutPoseAddInterval(builder, interval):
     builder.PrependUint32Slot(1, interval, 0)
@@ -5343,7 +5589,10 @@ def BlobEnd(builder):
 
 
 # An entry of the entity table (FD5): what an entity-id buffer value names.
-# Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1.
+# Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1. For a
+# Glyph with alternates `sub_element` is choice 0's item at every choice: the entry
+# stands for all of the node's choices, and which one a frame draws is the node's
+# Choice there, not a value of this table.
 class Entity(object):
     __slots__ = ['_tab']
 
@@ -5817,6 +6066,11 @@ def TypesetResultEnd(builder):
 # transform composes its parent's world transform, a translation by `origin`, then
 # the node's authored transform about its local origin. A node with no box is
 # placed by its authored transform alone.
+#
+# A node placed by avoidance (Avoid) has a box at frame 0 and at each re-choice pose
+# whose choice differs from the one before: `origin` is the candidate chosen, in its
+# parent's coordinates, and `min`, `max` and `baseline` are its extent at that origin,
+# by the rules above for a box of its extent.
 class LayoutBox(object):
     __slots__ = ['_tab']
 
@@ -5977,8 +6231,10 @@ def MorphBakeEnd(builder):
 # evaluated at t itself (every shutter step), in place of its box's origin. `start`,
 # `end` and `until` are frames, start < until <= end: `end` is the span's pose, and
 # `until` is where a span that ends later takes the node over, from where this one
-# had carried it. A node's travels are sorted by `start` and disjoint in
-# [start, until). `rate` is the span's rate function, as Tween.rate; `none` is linear.
+# had carried it. `from` is the node's layout origin in force at `start`, or the
+# point a travel still governing it has carried it to there. A node's travels are
+# sorted by `start` and disjoint in [start, until). `rate` is the span's rate
+# function, as Tween.rate; `none` is linear.
 class LayoutTravel(object):
     __slots__ = ['_tab']
 

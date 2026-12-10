@@ -80,6 +80,7 @@ class Scene:
         self._input_owner = object()  # identifies this scene's runtime-input slots
         self._blobs: dict[bytes, tuple[int, str]] = {}
         self._compiling = False
+        self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
@@ -256,7 +257,7 @@ class Scene:
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
                  "_inputs", "_blobs", "_narrations", "_layout_poses")
-    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_broken")
+    _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
     def compiling(self, also=()):
@@ -264,16 +265,30 @@ class Scene:
         in its tree are as they were before it (nodes it attached are detached again),
         and the exception propagates. `also` names nodes outside the tree the block may
         change or attach (a timeline's own nodes): they and their subtrees are restored
-        the same way. Not re-entrant. If restoring itself fails, the scene is unusable:
-        `to_wire()` raises, naming that failure. Costs nothing unless used; on entry it
-        copies each node's state once."""
+        the same way. What enters a held tree joins the transaction as of the moment before
+        it enters: a node `Node.add` links under a node the transaction holds, and that is
+        not itself held, is saved first with its subtree, so a failure gives it back that
+        state (detached, its own clips and their fields); `enroll` takes in a detached tree
+        the block writes on. Not re-entrant. If restoring itself fails, the scene is
+        unusable: `to_wire()` raises, naming that failure. Costs nothing unless used (an
+        `add` outside it makes one check); on entry it copies each node's state once."""
         if self._compiling:
             raise RuntimeError("Scene.compiling() is not re-entrant")
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
         self._compiling = True
+        saved = join = None
         try:
             saved = self._save(also)
+            self._saved = saved
+
+            def joining(parent, child):
+                if id(parent) in saved[4] and id(child) not in saved[4]:
+                    self._walk([child], saved)
+                    saved[3].append(child)
+
+            N._JOINS.append(joining)
+            join = joining  # registered
             try:
                 yield self
             except BaseException as failure:
@@ -285,6 +300,52 @@ class Scene:
                 raise
         finally:
             self._compiling = False
+            self._saved = None  # nothing of the transaction outlives the block, even a
+            if saved is not None:  # reference a retained traceback of an enroll() still holds
+                for part in saved[1:]:
+                    part.clear()
+            if join is not None:
+                N._JOINS.remove(join)
+
+    def enroll(self, *nodes: N.Node) -> None:
+        """Takes `nodes` and their subtrees into the transaction in progress
+        (`compiling()`), as if `compiling(also=...)` had named them at its entry: their
+        state as it is at this call (each node's attributes, its clip list, and every clip's
+        fields, the clips keeping their identity) is what an exception leaving the block
+        restores, and a node later attached under one of them is detached again. On a normal
+        exit nothing is restored, and nothing of the transaction is kept.
+
+        The transaction cannot know a change made before this call: enroll a node before the
+        block's first write to it. A node the transaction already holds (in the scene's tree,
+        named by `also`, joined through `Node.add`, or enrolled before, itself or through an
+        ancestor) is left as it is, after one lookup, so its saved state stays its first;
+        enrolling at every write is cheap. A held node linked under an enrolled one during
+        the block keeps its own saved place, and the enrolled one's saved children omit it.
+        Refused, with none of `nodes` saved: RuntimeError outside `compiling()`; TypeError
+        for anything but a Node; ValueError for a node under a held parent that is not held
+        itself, which only a link the core did not see makes (`Node.add` joins such a node;
+        a snapshot taken now would undo its detach on restore). A snapshot that fails saves
+        nothing of the call either."""
+        saved = self._saved
+        if saved is None:
+            raise RuntimeError("Scene.enroll() takes nodes into the transaction of compiling(), and none is in "
+                               "progress")
+        held = saved[4]
+        late = []
+        for n in nodes:
+            if not isinstance(n, N.Node):
+                raise TypeError(f"Scene.enroll() takes nodes, not {type(n).__name__}")
+            if id(n) in held:
+                continue
+            if n.parent is not None and id(n.parent) in held:
+                raise ValueError(f"{type(n).__name__} {n.key!r} is under a node the transaction holds without being "
+                                 "held itself: it was linked there by a write the core did not see (Node.add joins "
+                                 "such a node), and a snapshot now would undo its detach on restore; link it with "
+                                 "Node.add, or enroll it before linking it")
+            late.append(n)
+        if late:
+            self._walk(late, saved)  # staged: nothing is merged unless the whole call is saved
+            saved[3].extend(late)
 
     @staticmethod
     def _copied(v):
@@ -296,40 +357,80 @@ class Scene:
         return v
 
     def _save(self, also=()):
+        """The transaction's saved state: (scene, nodes, fields, roots, held). `nodes` and
+        `fields` are (object, its attributes) pairs, `roots` the trees walked beside the
+        scene's (`also`, then each enrolled node), `held` every node and record saved, by id,
+        to its saved attributes, so that `enroll` saves each once."""
         also = list(also)
         scene = {}
         for name in self._RESTORED:
             v = getattr(self, name)
             scene[name] = v.copy() if isinstance(v, (list, set, dict)) else v
+        saved = (scene, [], [], list(also), {})
         # The scene's intervals, constraints and cues, and every clip, keep their identity
         # (clips and constraints name intervals by it) and get their fields back.
-        records = [x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)]
-        nodes = []
-        seen = set()
-        stack = [self.root, *also]
+        self._merge(self._record([x for name in ("_intervals", "_constraints", "_cues") for x in getattr(self, name)],
+                                 saved), saved)
+        self._walk([self.root, *also], saved)
+        return saved
+
+    def _walk(self, roots, saved) -> None:
+        """Saves each node under `roots` that is not yet held, and its clips' fields: staged
+        first, and merged into `saved` only when every snapshot is made. A held node found
+        under a new one other than where it was saved (linked there during the block) keeps
+        its own saved place, and the new one's saved children omit it, so that a restore
+        leaves the two agreeing."""
+        nodes, held = saved[1], saved[4]
+        staged: dict[int, tuple] = {}
+        omitted: dict[int, set] = {}  # by the new node's id: held children saved elsewhere
+        records = []
+        stack = [(n, None) for n in roots]
         while stack:
-            n = stack.pop()
+            n, via = stack.pop()
             if not isinstance(n, N.Node):
                 raise TypeError(f"compiling(also=...) takes nodes, not {type(n).__name__}")
-            if id(n) in seen:
+            if id(n) in held or id(n) in staged:
+                state = held[id(n)] if id(n) in held else staged[id(n)][1]
+                if via is not None and state.get("parent") is not via:
+                    omitted.setdefault(id(via), set()).add(id(n))
                 continue
-            seen.add(id(n))
             state = dict(vars(n))
             for k, v in state.items():
                 state[k] = self._copied(v)
-            nodes.append((n, state))
+            staged[id(n)] = (n, state)
             records.extend(n._clips)
-            stack.extend(n.children)
-        fields = []
+            stack.extend((c, n) for c in n.children)
+        for key, gone in omitted.items():  # one pass per new node, however many it omits
+            kept = staged[key][1]
+            kept["children"] = [c for c in kept["children"] if id(c) not in gone]
+        fields = self._record(records, saved)
+        for key, pair in staged.items():
+            held[key] = pair[1]
+            nodes.append(pair)
+        self._merge(fields, saved)
+
+    def _record(self, records, saved) -> list:
+        """The fields of each record not yet held, staged."""
+        held = saved[4]
+        out, seen = [], set()
         for x in records:
+            if id(x) in held or id(x) in seen:
+                continue
+            seen.add(id(x))
             state = dict(vars(x))
             for k, v in state.items():
                 state[k] = self._copied(v)
-            fields.append((x, state))
-        return scene, nodes, fields, list(also)
+            out.append((x, state))
+        return out
+
+    @staticmethod
+    def _merge(fields, saved) -> None:
+        for x, state in fields:
+            saved[4][id(x)] = state
+            saved[2].append((x, state))
 
     def _restore(self, saved) -> None:
-        scene, nodes, fields, also = saved
+        scene, nodes, fields, also, _ = saved
         before = {id(n) for n, _ in nodes}
         stack, walked = [self.root, *also], set()
         while stack:  # nodes the block attached go back to having no parent
@@ -341,6 +442,9 @@ class Scene:
             if id(n) not in before and n.parent is not None and id(n.parent) in before:
                 n.parent = None
         for n, state in nodes:
+            now = n.parent  # a parent the restore does not reach lets go of a node it puts elsewhere
+            if now is not None and now is not state.get("parent") and id(now) not in before:
+                now.children[:] = [c for c in now.children if c is not n]
             d = vars(n)
             d.clear()
             d.update(state)
@@ -544,11 +648,19 @@ class _Emitter:
             fb.CameraAddProjection(b, n.projection)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
+            alternates = None
+            if n.alternates:  # none: no vector, so the node is byte for byte a glyph without them
+                fb.GlyphStartAlternatesVector(b, len(n.alternates))
+                for start, end, ordinal in reversed(n.alternates):
+                    fb.CreateGlyphAlt(b, start, end, ordinal, N.Glyph.UNKNOWN)  # the build binds `item`
+                alternates = b.EndVector()
             fb.GlyphStart(b)
             fb.GlyphAddSourceStart(b, n.source_range[0])
             fb.GlyphAddSourceEnd(b, n.source_range[1])
             fb.GlyphAddOrdinal(b, n.ordinal)
             fb.GlyphAddItem(b, N.Glyph.UNKNOWN)
+            if alternates is not None:
+                fb.GlyphAddAlternates(b, alternates)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
@@ -642,7 +754,7 @@ class _Emitter:
         sets_vec = self.vector(fb.LayoutPoseStartSetsVector, sets)
         prov = self.provenance(p.site)
         fb.LayoutPoseStart(b)
-        fb.LayoutPoseAddContainer(b, self.node_index[id(p.container)])
+        fb.LayoutPoseAddNode(b, self.node_index[id(p.container)])
         fb.LayoutPoseAddInterval(b, self.interval_index[id(p.during)])
         fb.LayoutPoseAddRate(b, Graph.NONE if p.rate is None else self.expr_index(p.rate))
         fb.LayoutPoseAddSets(b, sets_vec)

@@ -21,11 +21,13 @@ namespace S = palladion::schema;
 constexpr std::uint32_t kProps = std::uint32_t(kPropertyCount);
 constexpr std::uint32_t kStepsPerNode = kProps + 3;  // properties, transform, paint, geometry
 
-/// What a node's world transform is made of (with its parent's world).
+/// What a node's world transform is made of (with its parent's world). A Glyph's also takes its
+/// Choice: the chosen item's placement is in it (glyph_nodes.h), and so is its outline's box.
 constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
                                              S::PropertyId::Angle, S::PropertyId::Scale};
 /// What its linear part is made of: what a curve's sampling follows (scene.cpp run_geometry).
 constexpr S::PropertyId kLinearProps[] = {S::PropertyId::Rotation, S::PropertyId::Angle, S::PropertyId::Scale};
+bool is_glyph(const S::Node& n) { return n.kind_type() == S::NodeKind::Glyph; }
 /// What its inherited paint state is made of (with its parent's).
 constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
                                          S::PropertyId::StrokeScale};
@@ -363,6 +365,7 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::int32_t m = std::int32_t(node); m >= 0 && std::uint32_t(m) != frame;
          m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
       for (S::PropertyId p : kTransformProps) of_property(std::uint32_t(m), p, t);
+      if (is_glyph(*comp->nodes()->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice, t);
       if (travels[std::size_t(m)]) t.time = true;
       const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
       if (parent >= 0) {
@@ -408,10 +411,13 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
             // (a curve's too: that placement is not its sampling's linear part).
             if (warped[m] != kOwnPoints) of_world(m, warped[m], t);
           }
-          // A curve's points in a frame follow the linear part above it too.
+          // A curve's points in a frame follow the linear part above it too (a Glyph's is
+          // its chosen item's, glyph_nodes.h).
           if (curve && e.frame() != kWorldFrame)
-            for (std::int32_t m = std::int32_t(e.frame()); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent())
+            for (std::int32_t m = std::int32_t(e.frame()); m >= 0; m = comp->nodes()->Get(std::uint32_t(m))->parent()) {
               for (S::PropertyId p : kLinearProps) of_property(std::uint32_t(m), p, t);
+              if (is_glyph(*comp->nodes()->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice, t);
+            }
         }
       }
       if (!(t == taint[r])) {
@@ -485,11 +491,17 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (std::uint32_t m : sub) out.unplaced[m] = !is_curve(*comp->nodes()->Get(m));
   }
   auto unplaced = [&](std::uint32_t node) { return !out.unplaced.empty() && out.unplaced[node]; };
-  // What R(m) of a read in a frame is made of: the transform properties of each node from
+  // What a node's local transform is made of (scene.cpp local_of): its transform
+  // properties, and a Glyph's Choice, whose item's placement is in it.
+  auto local_props = [&](std::uint32_t m, std::vector<std::size_t>& into) {
+    for (S::PropertyId p : kTransformProps) into.push_back(prop(m, p));
+    if (is_glyph(*comp->nodes()->Get(m))) into.push_back(prop(m, S::PropertyId::Choice));
+  };
+  // What R(m) of a read in a frame is made of: the local transforms of each node from
   // `node` up to below `frame` (scene.cpp relative), and no transform step.
   auto in_frame = [&](std::uint32_t node, std::uint32_t frame, std::vector<std::size_t>& into) {
     for (std::int32_t m = std::int32_t(node); std::uint32_t(m) != frame; m = parent_of(std::uint32_t(m)))
-      for (S::PropertyId p : kTransformProps) into.push_back(prop(std::uint32_t(m), p));
+      local_props(std::uint32_t(m), into);
   };
   for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
@@ -516,8 +528,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
             if (unplaced(m)) read_deps[r].push_back(transform(m));
         } else {
           for (std::uint32_t m : sub)  // R(m): the locals below the frame, the frame's own not
-            if (m != e.frame())
-              for (S::PropertyId p : kTransformProps) read_deps[r].push_back(prop(m, p));
+            if (m != e.frame()) local_props(m, read_deps[r]);
           if (e.node() != e.frame()) in_frame(std::uint32_t(parent_of(e.node())), e.frame(), read_deps[r]);
         }
       }
@@ -525,6 +536,7 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     for (S::PropertyId p : kTransformProps) deps[transform(i)].push_back(std::uint32_t(prop(i, p)));
+    if (is_glyph(*comp->nodes()->Get(i))) deps[transform(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
     const std::int32_t parent = comp->nodes()->Get(i)->parent();
     for (S::PropertyId p : kPaintProps) deps[paint(i)].push_back(std::uint32_t(prop(i, p)));
     if (parent >= 0) {
@@ -533,6 +545,8 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     }
     if (!unplaced(i)) deps[geometry(i)].push_back(std::uint32_t(transform(i)));
     for (S::PropertyId p : kGeometryProps) deps[geometry(i)].push_back(std::uint32_t(prop(i, p)));
+    // A Glyph's outline is its chosen item's: an unplaced one's waits for its Choice itself.
+    if (is_glyph(*comp->nodes()->Get(i))) deps[geometry(i)].push_back(std::uint32_t(prop(i, S::PropertyId::Choice)));
     if (is_morph(*comp->nodes()->Get(i)))
       for (S::PropertyId p : kMorphStyleProps)
         deps[prop(i, p)].push_back(std::uint32_t(prop(i, S::PropertyId::MorphProgress)));

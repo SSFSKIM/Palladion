@@ -64,8 +64,14 @@ class PackageBuild {
   std::optional<BuiltPackage> closed_so_far(Diagnostics& diagnostics);
 
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
-  /// PACKAGE_INVALID for a Morph node with no bake: the build did not run the bake stage.
+  /// PACKAGE_INVALID for a Morph node with no bake, or a glyph left in `deferred_choices`: the
+  /// build did not run the bake stage.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
+
+  /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
+  /// box; C3 AD9): written by validate_stage, checked by bake_stage once the package is laid
+  /// out and typeset, which keeps only those it could not check yet (a glyph not yet bound). Empty, the bake stage does no such work.
+  std::vector<std::uint32_t> deferred_choices;
 
  private:
   PackageBuild() = default;
@@ -91,6 +97,9 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 ///      reach, evaluates each Morph's source at its interval's solved start and its target at
 ///      its end on the package built so far, aligns them and writes `baked.morphs` with their
 ///      MorphData resources. Nothing to do without a Morph.
+/// Then each glyph of `deferred_choices` (a constant Choice that reads a world or a box, which
+/// validation cannot evaluate) has its Choice evaluated on the package so far and refused, as
+/// validation refuses one, where it selects no item (C3 AD9; cpp/eval's check_deferred_choices).
 /// A build that sequences the stages itself gets every bake by this one call. `threads` 0 uses
 /// the hardware's concurrency; the bytes never depend on it.
 bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads = 0);

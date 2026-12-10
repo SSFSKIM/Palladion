@@ -494,7 +494,7 @@ class Lease {
 std::shared_ptr<const EvaluatedPath> points_of(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
                                                std::uint32_t i) {
   if (n.geometry.kind == NodeGeometry::Kind::Path) return n.geometry.path;
-  const S::PathData* data = e.nodes[i].path_data;
+  const S::PathData* data = e.nodes[i].path_data_at(n);  // a Glyph's chosen item's (C3 AD9)
   if (n.geometry.kind != NodeGeometry::Kind::PathResource || data == nullptr) return nullptr;
   auto out = std::make_shared<EvaluatedPath>();
   if (data->verbs()) out->verbs.assign(data->verbs()->begin(), data->verbs()->end());

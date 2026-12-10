@@ -27,13 +27,22 @@ struct OpaqueOut {
     uint draw : SV_Target1;     // r32uint
 };
 
-[shader("fragment")]
-OpaqueOut fsOpaque(VSOut i, bool front : SV_IsFrontFace) {
+[ForceInline]
+OpaqueOut opaque<let NL : int>(VSOut i, bool front) {
     DrawRec d = gScene.draws[i.draw];
     OpaqueOut o;
     if ((d.meta.x & kFlagDisplay) != 0) o.color = float4(roundHalf3(d.base.rgb), 0.0);
-    else o.color = float4(roundHalf3(sceneRadiance(d, i.world, i.nrm, front)), 1.0);
+    else o.color = float4(roundHalf3(sceneRadiance<NL>(d, i.world, i.nrm, front)), 1.0);
     o.draw = i.draw + 1u;
     return o;
 }
+
+// One entry point per light count (tier1_geometry.slang, kLightsSpecialised): fsOpaque loops over the
+// step's count, fsOpaqueL<n> is compiled for n lights.
+#define T1_OPAQUE(NAME, NL) \
+    [shader("fragment")] OpaqueOut NAME(VSOut i, bool front : SV_IsFrontFace) { return opaque<NL>(i, front); }
+T1_OPAQUE(fsOpaque, kLightsDynamic)
+T1_OPAQUE(fsOpaqueL0, 0)
+T1_OPAQUE(fsOpaqueL1, 1)
+T1_OPAQUE(fsOpaqueL2, 2)
 

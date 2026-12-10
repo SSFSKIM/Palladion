@@ -181,6 +181,7 @@ struct NodePrep {
     std::map<int, Sampling> by_exponent;  // tolerance 2^exponent
   };
   std::shared_ptr<Samplings> samplings;
+  bool clipped_curve = false;  // drawn cut to the box about the view (drawn_path; scene.cpp clips_curve)
   // One that varies by what it reads alone (no Time leaf of its own; time through a
   // read arrives as the read's value) keeps its latest sampling with the values it
   // was sampled from: the values of `curve_reads` (the Read leaves its expressions
@@ -189,11 +190,12 @@ struct NodePrep {
   // the tolerance exponent (anything else of the world that sampling comes to read
   // goes in the key, or the curve takes no slot). An instant whose values are the
   // same bits takes it again; any other samples and replaces it. The slot holds the
-  // sampling only: what run_geometry does with it after (a clip to the view through
-  // the world transform, morph, warp, trim, dash, bounds) runs at every use. A node
-  // keeps one entry. The lock covers the lookup and the store, never the sampling, so
-  // instants on several threads sample in parallel; with different values they may
-  // replace each other's entry (time only: each gets its own values' sampling).
+  // sampling only: what run_geometry does with it after (morph, warp, trim, dash,
+  // bounds) runs at every use, and the snapshot cuts it to the view at every draw
+  // (drawn_path), never here. A node keeps one entry. The lock covers the lookup and
+  // the store, never the sampling, so instants on several threads sample in parallel;
+  // with different values they may replace each other's entry (time only: each gets
+  // its own values' sampling).
   // "No Time leaf" is validate's has_time over the whole expression (reads as leaves).
   std::vector<std::uint32_t> curve_reads;
   struct LastSampling {
@@ -225,7 +227,41 @@ struct NodePrep {
   bool morph = false;
   MorphPrep morph_prep;
   bool glyph = false;
-  GlyphPrep glyph_prep;
+  std::vector<GlyphPrep> glyph_prep;  // per choice: [0] its own item, [k] alternates[k - 1]'s
+  /// A Glyph that chooses (C3 AD9): one with alternates, or whose Choice is set or tracked. Its
+  /// item at an instant is its Choice's (chosen()), each with what `geometry`, `local_bounds`,
+  /// `path_data` and `ops_source` hold for a glyph that does not choose, which hold choice 0's.
+  bool chooses = false;
+  struct GlyphItem {
+    ir::Hash hash;  // its outline's
+    Bounds local_bounds;
+    const S::PathData* path_data = nullptr;
+    std::shared_ptr<const EvaluatedPath> ops_source;  // with `ops` on the resource
+  };
+  std::vector<GlyphItem> choice_items;  // per choice, for a glyph that chooses
+
+  /// A Glyph's number of choices, and choice k's item (`glyph_prep`'s layout behind these two).
+  std::size_t glyph_choices() const { return glyph_prep.size(); }
+  const GlyphPrep& glyph_item(std::uint32_t k) const { return glyph_prep[k]; }
+  /// The choice drawn at an instant whose evaluated node is `n`: k, or nothing at the empty
+  /// choice (glyph_nodes.h glyph_choice); 0 for a node that does not choose.
+  std::optional<std::uint32_t> chosen(const EvaluatedNode& n) const {
+    if (!chooses) return 0;
+    return glyph_choice(n[S::PropertyId::Choice][0], glyph_choices());
+  }
+  /// The points a box read or a capture takes of its path resource at that instant.
+  const S::PathData* path_data_at(const EvaluatedNode& n) const {
+    if (!chooses) return path_data;
+    const auto k = chosen(n);
+    return k ? choice_items[*k].path_data : nullptr;
+  }
+  /// The resource's points its path operations cut at that instant (`ops_source`).
+  const std::shared_ptr<const EvaluatedPath>& ops_source_at(const EvaluatedNode& n) const {
+    static const std::shared_ptr<const EvaluatedPath> none;
+    if (!chooses) return ops_source;
+    const auto k = chosen(n);
+    return k ? choice_items[*k].ops_source : none;
+  }
   /// Its geometry step does not wait for its transform (ReadGraph::unplaced): the
   /// transform step places its bounds too, whichever of the two runs last.
   bool unplaced = false;
@@ -457,6 +493,26 @@ void read(const ValueSource& v, std::int64_t t, std::span<const double> inputs, 
 /// compared by canonical encoding, as before it. The same bytes and diagnostics
 /// either way; for tests (static_path_test.cpp), which compare the two.
 void set_static_path(bool on);
+
+/// A path's points narrowed to float32 as the snapshot writes an InlinePath
+/// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
+S::InlinePathT narrowed_path(const EvaluatedPath& p);
+/// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
+/// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
+/// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
+/// curve for every reader; only the drawing is cut.
+std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
+                                                std::uint32_t i);
+/// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
+/// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
+/// in frame units, as the writer writes it, halved, times its join's or cap's factor).
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i);
+/// Whether the snapshot cuts a clipped curve once within a frame while its path and world are
+/// unchanged between shutter steps (on by default), or at every step: the same bytes either
+/// way; for tests (curve_clip_test.cpp), which compare the two. And the number of times
+/// drawn_path has entered the clip, for tests that count them.
+void set_clip_reuse(bool on);
+std::uint64_t clip_entries();
 
 /// Whether a ParametricCurve that varies by its reads alone takes its last sampling
 /// again when the values it was sampled from are the same bits (NodePrep::LastSampling,

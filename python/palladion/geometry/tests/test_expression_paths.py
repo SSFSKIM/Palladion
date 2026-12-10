@@ -211,3 +211,63 @@ def test_a_triangle_tips_base_is_manims_where_it_is_symmetric_about_its_axis() -
 def test_what_has_no_expression_form_is_refused_naming_why(build, says) -> None:
     with pytest.raises((TypeError, DiagnosticError), match=says):
         build()
+
+
+def _placed(make, use_next_to: bool, at: float):
+    """The centre of a mark put at the tip of `make(V)` read at `at`, and of one put at the tip of
+    the numeric `make(at)`."""
+    mark, expected = G.Square(side_length=0.3), G.Square(side_length=0.3)
+    make(V).put_at_tip(mark, use_next_to=use_next_to)
+    make(at).put_at_tip(expected, use_next_to=use_next_to)
+    with bound(at):
+        return np.asarray(mark.get_center(), dtype=float), np.asarray(expected.get_center(), dtype=float)
+
+
+@pytest.mark.parametrize("make", [
+    lambda r: G.Brace(G.Square(), buff=0.2 + r),
+    lambda r: G.Brace(G.Square().shift((r, 0, 0))),
+    lambda r: G.Brace(G.Square().shift((r, 0, 0)), direction=(1.0, 1.0, 0.0)),
+    lambda r: G.Brace(G.Square(side_length=1 + r)),
+    lambda r: G.Brace(G.Square(side_length=1 + r), direction=(1.0, 0.0, 0.0)),
+    lambda r: G.Brace(G.Square(), buff=0.2).shift((r, 0, 0)),
+], ids=["buff varies", "target moved", "target moved, diagonal", "target resized", "resized, right",
+        "numeric brace moved"])
+@pytest.mark.parametrize("use_next_to", [True, False])
+def test_a_brace_whose_place_or_size_varies_puts_a_mobject_at_its_tip_as_the_numeric_brace_does(make, use_next_to):
+    for at in (0.5, 1.5):
+        got, expected = _placed(make, use_next_to, at)
+        np.testing.assert_allclose(got, expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("make", [
+    lambda r: G.Brace(G.Square(side_length=1 + r), direction=(1.0, 2.0, 0.0)),
+    lambda r: G.Brace(G.Square(side_length=1 + r)).rotate(np.pi / 2),
+    lambda r: G.Brace(G.Square(side_length=1 + r)).scale(-1),
+    lambda r: G.BraceBetweenPoints((0, 0, 0), (2 + r, 1, 0)),
+], ids=["oblique, resized", "resized, then turned", "resized, then flipped", "between points that vary"])
+def test_where_the_direction_varies_the_rounded_placement_refuses_and_the_direct_one_follows(make) -> None:
+    brace, mark = make(V), G.Square(side_length=0.3)
+    before = np.array(mark.get_center(), dtype=float)
+    with pytest.raises(TypeError, match="use_next_to=False"):
+        brace.put_at_tip(mark)
+    np.testing.assert_array_equal(np.asarray(mark.get_center(), dtype=float), before)  # refused before it moved
+    for at in (0.5, 1.5):
+        got, expected = _placed(make, False, at)
+        np.testing.assert_allclose(got, expected, atol=1e-9)
+
+
+def test_the_rounded_side_refuses_where_a_translation_would_decide_it() -> None:
+    # A side of exactly a half: the numeric brace rounds it by the translation's own last bits.
+    tilted = G.Brace(G.Square()).rotate(np.pi / 3, axis=(1.0, 0.0, 0.0), about_point=(0.0, 0.0, 0.0))
+    with pytest.raises(TypeError, match="use_next_to=False"):
+        tilted.shift((0, V, 0)).put_at_tip(G.Square(side_length=0.3))
+
+
+def test_the_built_axis_is_only_a_standard_braces() -> None:
+    class Sheared(G.Brace):
+        def generate_points(self) -> None:
+            super().generate_points()
+            self.apply_matrix([[1, 3], [0, 1]])
+
+    with pytest.raises(TypeError, match="use_next_to=False"):
+        Sheared(G.Square(side_length=1 + V)).put_at_tip(G.Square(side_length=0.3))

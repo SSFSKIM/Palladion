@@ -32,8 +32,11 @@ struct NodeVaries {
   }
 };
 
+// A Glyph's Choice: the chosen item's placement is in its transform (reads.h); on any other kind
+// it is refused at build, so it never varies there.
 constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::PropertyId::Rotation,
-                                             S::PropertyId::Angle, S::PropertyId::Scale};
+                                             S::PropertyId::Angle, S::PropertyId::Scale,
+                                             S::PropertyId::Choice};
 constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
                                          S::PropertyId::StrokeScale};
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,

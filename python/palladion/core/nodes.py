@@ -30,6 +30,10 @@ from palladion.ir import schema_fb as fb
 
 P = fb.PropertyId
 
+# The join of each `Scene.compiling()` running now, called with (parent, child) before
+# `Node.add` links them: a transaction saves a child that enters a tree it holds.
+_JOINS: list[Callable] = []
+
 
 class FromCurrent:
     """The value of the property's latest writer that ends at or before the clip
@@ -284,7 +288,9 @@ class Node:
         return out
 
     def add(self, *children: Node) -> Node:
-        """Appends children (in paint order); returns self."""
+        """Appends children (in paint order); returns self. While a scene's `compiling()`
+        runs, a child about to enter a tree its transaction holds joins the transaction first
+        (`_JOINS`), as it is before the link."""
         for c in children:
             if not isinstance(c, Node):
                 raise TypeError(f"{type(c).__name__} is not a Node")
@@ -295,6 +301,9 @@ class Node:
                 if a is c:
                     raise ValueError(f"adding {c.type_name} under {self.type_name} would make a cycle")
                 a = a.parent
+            if _JOINS:  # one check outside a transaction
+                for join in tuple(_JOINS):  # another thread's transaction may end meanwhile
+                    join(self, c)
             c.parent = self
             self.children.append(c)
         return self
@@ -663,19 +672,83 @@ class Equation(_Shape):
         self.engine = {"typst": fb.TexEngine.Typst, "tex": fb.TexEngine.Tex}[engine]
 
 
+class _Varying:
+    """Glyph.VARYING: a glyph's base choice that is an expression, so no one key."""
+
+    def __repr__(self) -> str:
+        return "Glyph.VARYING"
+
+
 class Glyph(_Shape):
     """A typeset item of its parent Text or Equation as a node (C3 AD9), declared by
     the item's key: its source byte range in the parent's source (None: unknown)
-    and its ordinal among items sharing that range."""
+    and its ordinal among items sharing that range.
+
+    `alternates` declares further items the node may draw, each a `(source_range,
+    ordinal)` key: the node's own key is choice 0 and `alternates[i]` choice i + 1.
+    `choice` selects which one it draws at each instant; a value that is not an
+    integer from 0 to len(alternates) draws nothing (package.fbs PropertyId.Choice).
+    `trim_start` and `trim_end` reveal the item's outline by proportion of its curves
+    (package.fbs TrimStart; no trim mode): at exactly [0, 1] it is drawn whole, by its
+    resource, as it is with no trim (C3 AD8)."""
 
     KIND = fb.NodeKind.Glyph
     UNKNOWN = 0xFFFFFFFF
+    VARYING = _Varying()
+    choice = Prop(P.Choice, 1)
+    trim_start = Prop(P.TrimStart, 1)
+    trim_end = Prop(P.TrimEnd, 1)
 
-    def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node, **kw):
+    def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
+                 alternates=(), **kw):
         super().__init__(*children, **kw)
-        self.source_range = ((self.UNKNOWN, self.UNKNOWN) if source_range is None
-                             else (int(source_range[0]), int(source_range[1])))
+        self.source_range = self._range(source_range)
         self.ordinal = int(ordinal)
+        alts = []
+        for alt in alternates:
+            if not (isinstance(alt, (tuple, list)) and len(alt) == 2):
+                raise TypeError("an alternate is a (source_range, ordinal) key")
+            alts.append((*self._range(alt[0]), int(alt[1])))
+        self.alternates = tuple(alts)  # (source_start, source_end, ordinal) per alternate
+
+    @classmethod
+    def _range(cls, source_range: tuple[int, int] | None) -> tuple[int, int]:
+        return ((cls.UNKNOWN, cls.UNKNOWN) if source_range is None
+                else (int(source_range[0]), int(source_range[1])))
+
+    def _key(self, start: int, end: int, ordinal: int) -> tuple[tuple[int, int] | None, int]:
+        return (None if (start, end) == (self.UNKNOWN, self.UNKNOWN) else (start, end)), ordinal
+
+    def base_key(self):
+        """The key the base choice selects, whatever clips animate the choice: a
+        `(source_range, ordinal)` key as the constructor takes it (source_range None
+        when unknown) when the base is a constant integer from 0 to len(alternates)
+        (unset is 0, the node's own key; k is alternates[k - 1]); None when it is a
+        constant that selects nothing (the empty choice, which draws nothing);
+        Glyph.VARYING when it is not a number (an expression, whose key the build or
+        the instant decides)."""
+        v = self.base("choice")
+        if not isinstance(v, float):  # an Expr (a constant one is stored as its number)
+            return self.VARYING
+        if not (math.isfinite(v) and 0 <= v <= len(self.alternates) and v == math.floor(v)):
+            return None
+        k = int(v)
+        return (self._key(*self.source_range, self.ordinal) if k == 0
+                else self._key(*self.alternates[k - 1]))
+
+    _STEPPED = ("a Glyph's choice selects an item by an integer, and a {} passes through the values "
+                "between two choices, which draw nothing: set it, or step it with follow() (an "
+                "expression that gives an integer from the clip's start)")
+
+    def tween(self, prop: str, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._STEPPED.format("tween"))
+        return super().tween(prop, **kw)
+
+    def spring(self, prop: str, **kw) -> Clip:
+        if prop == "choice":
+            raise ValueError(self._STEPPED.format("spring"))
+        return super().spring(prop, **kw)
 
 
 class Tracker(Node):

@@ -18,6 +18,7 @@
 #include "palladion/eval/validate.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
+#include "hand_glyphs.h"
 #include "scene_build.h"
 
 namespace palladion::eval::test {
@@ -1184,6 +1185,79 @@ TEST(ReadFrame, TheFrameIsInThePackageHashAndItsDrawsKeys) {
       EXPECT_NE(packages[a], packages[b]) << a << " " << b;
       EXPECT_NE(frames[a], frames[b]) << a << " " << b;
     }
+}
+
+TEST(ReadFrame, AChoiceGlyphsPlaceInItsParentsFrameIsItsChosenItems) {
+  // A slot Glyph under a turned, scaled equation under a moved group; its alternates are
+  // items 1 and 2, whose placements differ from item 0's in origin and linear part, and its
+  // Choice steps through them (floor(t * 20): choice k over frames 3k to 3k + 2). Its World
+  // read in the equation's frame is the world read carried back through the equation's world
+  // inverse, and, bit for bit, its local transform (the chosen item's placement in it); in the
+  // root's frame and with no frame it is its world transform, bit for bit. The reader is the
+  // first node, so only its reads' dependencies order it after the Choice.
+  const std::vector<std::array<double, 6>> placements = {
+      {0.5, 0, 0, 0.5, -2, 0}, {0.25, 0.125, -0.375, 0.75, 0, 0.5}, {0.75, 0, 0, 0.375, 2, -0.25}};
+  Package s;
+  s.t().root = s.frames(9);
+  const auto reader = s.group();
+  const auto top = s.group();
+  s.base(top, P::Translation, constant({0.5, -0.25, 0}));
+  s.base(top, P::Angle, constant({0.3}));
+  HandEquation h = three_items(s, false, top);
+  h.placements = placements;
+  s.base(h.node, P::Translation, constant({1, 2, 0}));
+  s.base(h.node, P::Angle, constant({0.7}));
+  s.base(h.node, P::Scale, constant({2, 0.5, 1}));
+  S::GlyphT g;
+  g.source_start = 0;
+  g.source_end = 1;
+  for (std::uint32_t k = 1; k < 3; ++k) g.alternates.emplace_back(k, k + 1, 0, 0xFFFFFFFFu);
+  S::NodeKindUnion u;
+  u.Set(std::move(g));
+  const auto slot = s.add(std::move(u), h.node, "Glyph");
+  s.pkg->composition->nodes[slot]->key = "slot";
+  s.base(slot, P::FillColor, constant({0.9, 0.8, 0.2}));
+  s.base(slot, P::FillOpacity, constant({1}));
+  s.base(slot, P::Translation, constant({0.25, -0.5, 0}));
+  s.base(slot, P::Choice, expr({floor(s.b.time() * 20.0).id}));
+  h.glyphs = {slot};
+  std::array<std::uint32_t, 16> in_parent{}, in_root{}, in_world{};
+  std::vector<E> leaves;
+  for (std::uint32_t c = 0; c < 16; ++c) {
+    leaves.push_back(framed(s, slot, C::World, c, h.node, &in_parent[c]));
+    leaves.push_back(framed(s, slot, C::World, c, 0, &in_root[c]));
+    leaves.push_back(read(s, slot, C::World, c));
+    in_world[c] = std::uint32_t(s.pkg->composition->reads.size() - 1);
+  }
+  E sum = s.b.constant(1);
+  for (const E& l : leaves) sum = sum + l * 0.0;
+  s.base(reader, P::Opacity, expr({sum.id}));
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  std::vector<Mat4> seen;
+  for (std::int64_t f : {1, 4, 7}) {
+    SCOPED_TRACE(f);
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    ASSERT_EQ(sc.nodes[slot][P::Choice][0], double(f / 3));
+    const Mat4 back = inverse(sc.nodes[h.node].world);
+    const Mat4 near = multiply(back, sc.nodes[slot].world);
+    Mat4 parent_read{};
+    for (std::uint32_t c = 0; c < 16; ++c) {
+      ASSERT_TRUE(sc.has_read[in_parent[c]] && sc.has_read[in_root[c]] && sc.has_read[in_world[c]]) << c;
+      parent_read[c] = sc.reads[in_parent[c]];
+      EXPECT_NEAR(parent_read[c], near[c], 1e-12) << "element " << c;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(parent_read[c]), std::bit_cast<std::uint64_t>(sc.nodes[slot].local[c]))
+          << "element " << c;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(sc.reads[in_root[c]]), std::bit_cast<std::uint64_t>(sc.nodes[slot].world[c]))
+          << "element " << c;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(sc.reads[in_world[c]]), std::bit_cast<std::uint64_t>(sc.nodes[slot].world[c]))
+          << "element " << c;
+    }
+    for (const Mat4& before : seen) EXPECT_NE(before, parent_read);  // each choice places it apart
+    seen.push_back(parent_read);
+  }
 }
 
 // ------------------------------------------------------------------ expression paths
