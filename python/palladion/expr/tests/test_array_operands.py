@@ -64,3 +64,33 @@ def test_a_0d_array_and_a_numpy_scalar_are_numbers() -> None:
         assert x * number is x * 2.0
         assert number * x is 2.0 * x
         assert (x < number) is (x < 2.0)
+
+
+@pytest.mark.parametrize("value", [2.0, 2, True, -0.0], ids=repr)
+def test_a_0d_array_is_lifted_as_its_item(value) -> None:
+    assert E.lift(np.array(value)) is E.lift(value)
+
+
+def held(e):
+    a = np.empty((), dtype=object)
+    a[()] = e
+    return a
+
+
+def test_a_0d_object_array_holding_an_expr_is_that_expr() -> None:
+    assert E.lift(held(x)) is x
+    assert E.lift(np.squeeze(np.array([x], dtype=object))) is x
+    y = E.param(1)
+    assert held(x) * y is x * y
+    assert y * held(x) is y * x
+
+
+@pytest.mark.parametrize("array, dtype, kind", [
+    (np.array(1 + 2j), "complex128", "complex"),
+    (np.array("a"), "<U1", "str"),
+    (held(None), "object", "NoneType"),
+    (held([1.0]), "object", "list"),
+], ids=["complex", "str", "None", "list"])
+def test_a_0d_array_lift_refuses_names_its_dtype(array, dtype, kind) -> None:
+    with pytest.raises(TypeError, match=f"a 0-d {dtype} array holding {kind} is not a number or an Expr"):
+        E.lift(array)

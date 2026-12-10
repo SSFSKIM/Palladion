@@ -7,7 +7,7 @@ the same object (hash-consed), so a scene's graph shares its subexpressions.
 
 An Expr's binary operator leaves an array operand of dimension above 0 to numpy, so
 `x * a` broadcasts through `__array_ufunc__` into the object array `a * x` gives (`==`
-and `!=` excepted); a 0-d array is a number, and a list or tuple is refused.
+and `!=` excepted); a 0-d array is lifted as its `.item()`, and a list or tuple is refused.
 
 Leaves: `time()` (absolute scene time in seconds), `param(i)` (a domain parameter
 whose meaning the consumer states: a curve's t, a surface's u and v, a rate
@@ -93,7 +93,7 @@ def call_site() -> tuple[str, int]:
 
 def _array(o) -> bool:
     """Whether a binary operator's operand is numpy's to broadcast: an array of dimension
-    above 0 (a 0-d array is a number, as a numpy scalar is)."""
+    above 0 (a 0-d array is lifted as its `.item()`)."""
     return isinstance(o, np.ndarray) and o.ndim > 0
 
 
@@ -392,14 +392,20 @@ def const(v: float) -> Expr:
 
 
 def lift(v) -> Expr:
-    """An Expr for `v`: an Expr itself, or a Python or numpy number (a 0-d array
-    included) as a constant."""
+    """An Expr for `v`: an Expr itself, or a Python or numpy number as a constant.
+
+    A 0-d array is lifted as its `.item()`, by these same rules for that Python
+    value: a bool, int or float array is the node its number is, and an object
+    array holding an Expr is that Expr. What they refuse stays refused."""
     if isinstance(v, Expr):
         return v
-    if isinstance(v, np.ndarray) and v.ndim == 0:  # a 0-d array is its number, as numpy reads it
-        v = v[()]
-        if isinstance(v, Expr):
-            return v
+    if isinstance(v, np.ndarray) and v.ndim == 0:
+        item = v.item()
+        try:
+            return lift(item)
+        except TypeError:
+            raise TypeError(f"a 0-d {v.dtype} array holding {type(item).__name__} is not a number or an "
+                            "Expr") from None
     if isinstance(v, (bool, np.bool_)):
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):
