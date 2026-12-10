@@ -340,6 +340,19 @@ class Animation(Item):
         `bring_to_front` and `bring_to_back`)."""
         return ()
 
+    def places_at_end(self):
+        """`(handle, "front" | "back")` pairs this animation moves, at its end, to the top
+        or the bottom of the paint order among nodes of its `z_index`: a clean-up's
+        `scene.add` of a handle already on screen (Manim's `Scene.add` re-adds it on top),
+        which `introduces_at_end` does not place. Only a node of the scene's own is placed,
+        and only one on screen there or one this animation introduces at its end (the
+        introduction and the placement are then one, the one asked for); one off screen is
+        left alone. Named difference: Manim's `scene.add(part)`
+        draws a part again on top of everything, while here a node drawn inside an owner (a
+        part of an equation, an `InWorld` member, a laid-out item) keeps its owner's place
+        in the paint order."""
+        return ()
+
     # -- change (AD7) ------------------------------------------------------------------
     def subjects(self):
         """The nodes this animation acts on: its subjects' families' (a collection's members')."""
@@ -430,6 +443,12 @@ class Animation(Item):
         that plays what it holds answers with what it holds (or stands for it,
         `_stands_for`). The compile adds what the nodes draw."""
         return list(self.subjects()) if self.suspend_mobject_updating else []
+
+    def _grouped_mobjects(self) -> list:
+        """The handles a group holding this animation gathers into its group (Manim's
+        `AnimationGroup.group` of its members' `mobject`), whose updaters it suspends: its
+        subjects, or the one Manim animates where that differs (`TransformFromCopy`'s target)."""
+        return list(self.mobjects)
 
     def _groupable(self) -> bool:
         """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""
