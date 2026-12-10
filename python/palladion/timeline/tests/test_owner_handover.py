@@ -142,3 +142,42 @@ def test_a_replaced_part_raises_and_leaves_only_the_wholes_centring() -> None:
                 assert list(s._handles) == []
             states.append(_translation(n.node))
         np.testing.assert_allclose(states[0], states[1], rtol=0, atol=1e-12)
+
+
+def test_a_sibling_is_handed_over_where_the_compile_emits_it() -> None:
+    """An owner with a node is emitted whole, so a part introduced alone hands its siblings
+    over too: a sibling's guard refuses as it does when the owner is added. A node-less
+    group is not an owner and emits only what is introduced: its siblings are not reached."""
+    from palladion.geometry import Rectangle
+    from palladion.layout import Flex
+    from palladion.mobject import Group
+    from palladion.text.tests.test_wrapped import Laid
+
+    def guarded():
+        t = Text("hello world", key="t")
+        t[0].get_center()
+        return Flex(t, Rectangle(), width=3.0, key="panel")
+
+    refused = r"a letter of it was read at .*by the hand-over"
+    with using_measure_provider(Laid()):
+        for intro in ("owner", "sibling"):
+            other = Text("abc", key="other")
+            row = Flex(guarded(), other, key="row")
+            s = TL.Scene(fps=30)
+            if intro == "owner":
+                s.add(row)
+            else:
+                s.timeline = TL.Sequential(FadeIn(other[0]))
+            with pytest.raises(ValueError, match=refused):
+                s.to_wire()
+
+        other = Text("abc", key="other")
+        group = Group(guarded(), other)
+        assert group.node is None
+        s = TL.Scene(fps=30)
+        s.timeline = TL.Sequential(FadeIn(other[0]))
+        s.to_wire()
+        s = TL.Scene(fps=30)
+        s.add(group)
+        with pytest.raises(ValueError, match=refused):
+            s.to_wire()
