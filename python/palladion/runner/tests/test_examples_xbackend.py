@@ -366,17 +366,20 @@ def test_a_payload_span_shared_by_two_frames_fails_uncompared(monkeypatch, tmp_p
     assert status == 1 and compares == [] and "tile" in results[0]["why"]
 
 
-def test_the_carrier_alone_refuses_an_output_linked_to_its_input(monkeypatch, tmp_path):
+def test_the_carrier_alone_refuses_an_input_linked_to_its_output(monkeypatch, tmp_path):
+    # in/s is a link to out/s, a directory the check made (its marker present), so claiming out/s would empty the
+    # replay the carrier reads: refused before anything is claimed.
     monkeypatch.setattr(RC, "supported", lambda: [("s", [])])
     monkeypatch.setattr(RC, "scene_name", lambda s: s)
-    (tmp_path / "out").mkdir()
-    (tmp_path / "in" / "s" / "run").mkdir(parents=True)
-    (tmp_path / "in" / "s" / "run" / "keep").write_text("x")
-    (tmp_path / "out" / "s").symlink_to(tmp_path / "in" / "s")
+    (tmp_path / "out" / "s" / "run").mkdir(parents=True)
+    (tmp_path / "out" / "s" / RC.MARKER).write_text("x")
+    (tmp_path / "out" / "s" / "run" / "keep").write_text("x")
+    (tmp_path / "in").mkdir()
+    (tmp_path / "in" / "s").symlink_to(tmp_path / "out" / "s")
     monkeypatch.setattr(sys, "argv", ["x", "--out", str(tmp_path / "out"), "--xbackend-only", str(tmp_path / "in")])
     with pytest.raises(SystemExit):
         RC.main()
-    assert (tmp_path / "in" / "s" / "run" / "keep").is_file()
+    assert (tmp_path / "out" / "s" / "run" / "keep").is_file()
 
 
 def test_the_carrier_alone_refuses_an_output_over_its_input(monkeypatch, tmp_path):
