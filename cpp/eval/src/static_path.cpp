@@ -39,9 +39,11 @@ constexpr S::PropertyId kTransformProps[] = {S::PropertyId::Translation, S::Prop
                                              S::PropertyId::Choice};
 constexpr S::PropertyId kPaintProps[] = {S::PropertyId::Visible, S::PropertyId::Opacity,
                                          S::PropertyId::StrokeScale};
+// A Glyph's Choice also picks its outline, which its geometry step reads whether or not its
+// transform step has run before it (an unplaced node's, reads.h): it is in both lists.
 constexpr S::PropertyId kGeometryProps[] = {S::PropertyId::TrimStart, S::PropertyId::TrimEnd,
                                             S::PropertyId::DashOffset, S::PropertyId::MorphProgress,
-                                            S::PropertyId::Geometry};
+                                            S::PropertyId::Geometry, S::PropertyId::Choice};
 
 /// A closed interval of Flicks: a frame's first to last shutter step, or all time.
 struct Span {
@@ -190,6 +192,8 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, s
   if (times.size() == 1) return;
   const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());
   if (rerun.empty()) return;  // held: every step's scene is the first's
+  // R in a frame is the first step's: no copy inherits it.
+  out[0].in_frame.clear();
   for (std::size_t k = 1; k < times.size(); ++k) {
     EvaluatedScene scene = out[0];
     scene.time = times[k];
