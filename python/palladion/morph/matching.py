@@ -98,8 +98,13 @@ class _Matched(Morphing):
     """The morphs of a `TransformMatchingShapes`: pairs aligned key by key, each
     `Transform` of Manim's group lagging its own members."""
 
+    _player = None  # the TransformMatchingShapes that plays this and writes its clips
+
     def _families(self):
         return self._ends
+
+    def _owner(self):
+        return self._player if self._player is not None else self
 
     def _replaced(self):
         return self._from
@@ -226,7 +231,7 @@ class TransformMatchingShapes(ManimAnimation):
         m = self._morph
         m.key, m.site = self.key, self.site
         if ends:
-            m._ends, m._slots, m._from = ends, slots, _collection(*moved)
+            m._ends, m._slots, m._from, m._player = ends, slots, _collection(*moved), self
             m._prepare()
         pieces = bool(km_source) or any(kind == "pieces" and (o or i) for kind, o, i in fades)
         if pieces and m._arc:
