@@ -644,3 +644,20 @@ def test_a_resume_of_a_clean_run_refuses_a_moved_head(world, tmp_path):
     shutil.copytree(rd, tmp_path / "resumed")
     r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
     assert r.returncode != 0 and "--resume: the run tested" in r.stderr and "start a new run" in r.stderr, r.stderr
+
+
+def test_a_resume_of_a_dirty_run_refuses_a_moved_head_and_an_unrecorded_run_is_not_resumed(world, tmp_path):
+    checkout, machines, env = world
+    commit_all(checkout, env)
+    write(checkout, "scratch.txt", "x")
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert s["dirty"] is True and nodes(s)[("build", "g")]["status"] == "pass"
+    commit_all(checkout, env)  # the edits are committed: another commit than the run's
+    shutil.copytree(rd, tmp_path / "resumed")
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
+    assert r.returncode != 0 and "with a dirty worktree, and this worktree is at" in r.stderr, r.stderr
+    shutil.rmtree(tmp_path / "resumed")
+    shutil.copytree(rd, tmp_path / "resumed")
+    (tmp_path / "resumed/tested").unlink()  # as a gate from before runs recorded it
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
+    assert r.returncode != 0 and "does not record what its run tested" in r.stderr, r.stderr

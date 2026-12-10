@@ -1712,11 +1712,14 @@ def cmd_run(a) -> int:
     tested = run_dir / "tested"
     if a.resume and tested.is_file():
         was = tested.read_text().split()
-        if was[1:] == ["clean"] and (dirty or head != was[0]):
-            raise GateError(f"--resume: the run tested {was[0][:12]} with a clean worktree, and this worktree is "
-                            + (f"at {head[:12]}" if head != was[0] else "no longer clean")
+        if head != was[0] or (was[1:] == ["clean"] and dirty):
+            raise GateError(f"--resume: the run tested {was[0][:12]} with a {' '.join(was[1:2]) or 'dirty'} worktree, "
+                            "and this worktree is " + (f"at {head[:12]}" if head != was[0] else "no longer clean")
                             + "; one run's record names one commit, so start a new run (without --resume)")
         dirty = was[1:] != ["clean"]
+    elif a.resume and (run_dir / "run-id").is_file():
+        raise GateError("--resume: this run directory does not record what its run tested (a gate from before "
+                        "runs recorded it), so its passes cannot be reused; start a new run (without --resume)")
     else:
         tested.write_text(f"{head} {'dirty' if dirty else 'clean'}\n")
     sync_commit = None if dirty else head
