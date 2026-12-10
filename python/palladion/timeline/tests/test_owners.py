@@ -870,7 +870,7 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
     """gen0538: the source's member `x1` is in the foreground list through the entry `g2`
     that holds it: the remedy takes `g2` out. The remedied scene goes to the build, which
     refuses only what the recorded scene already holds and no remedy touched: the
-    `Indicate(x0)` beside `FadeTransformPieces(g0, t4)`, both moving `x0` at once
+    `LaggedStart(Indicate(x0))` beside `FadeTransformPieces(g0, t4)`, both moving `x0` at once
     (PROPERTY_CONFLICT)."""
     import json as _json
 
@@ -880,7 +880,7 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
     assert other is None
     built = pld_ir.build(ns["s"])
     errs = [_json.loads(x) for x in built.stderr.splitlines() if x.startswith("{")]
-    lines = {k for k, v in script.source()[1].items() if v in ("a5", "a7")}
+    lines = {k for k, v in script.source()[1].items() if v in ("a5", "a6", "a7")}
     assert built.returncode != 0 and errs and all(x["code"] == "PROPERTY_CONFLICT" for x in errs)
     assert all({int(n) for n in __import__("re").findall(r"gen0538\.py:(\d+)", x["message"])} - {4} <= lines
                for x in errs), built.stderr
