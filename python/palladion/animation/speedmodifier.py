@@ -47,7 +47,7 @@ from palladion.timeline.animation import Animation
 from palladion.timeline.composition import AnimationGroup
 
 from ._base import ManimAnimation
-from .fading import known_number
+from .fading import known_number, shown, unwrapped
 
 
 def _f_inv_1(init_speed, final_speed) -> float:
@@ -68,12 +68,13 @@ def _segments(speedinfo: dict) -> tuple[dict, float, list[tuple]]:
         k, v = known_number(node), known_number(speed)
         if k is None or v is None:
             raise NotImplementedError(
-                f"ChangeSpeed: speedinfo maps {node!r} to {speed!r}, and its shares and speeds are numbers Manim's "
-                "constructor reads once (a tracker's get_value() there is the number it holds then), from which "
-                "the remap of time is built before anything plays; a value that varies has no such number: give "
-                "the numbers")
+                f"ChangeSpeed: speedinfo maps {shown(node)} to {shown(speed)}, and its shares and speeds are numbers "
+                "Manim's constructor reads once (a tracker's get_value() there is the number it holds then), from "
+                "which the remap of time is built before anything plays; a value that varies has no such number: "
+                "give the numbers")
         # a Python number as given (Manim's arithmetic on it); a NumPy scalar's or a constant
         # expression's value as a float
+        node, speed = unwrapped(node), unwrapped(speed)
         info[node if type(node) in (int, float) else k] = speed if type(speed) in (int, float) else v
     if 0 not in info:
         info[0] = 1
