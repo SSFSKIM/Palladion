@@ -268,14 +268,18 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     if (package_->baked)
       for (const auto& b : package_->baked->layout)
         if (b && b->node < nodes.size()) has_row[b->node] = true;
-    std::vector<const char*> why(nodes.size(), nullptr);
+    std::vector<bool> posed(nodes.size(), false);  // a container a declared pose lays out
     for (const auto& p : package_->composition->layout_poses)
-      if (p && !p->sets.empty() && p->node < nodes.size())
-        for (std::uint32_t i = p->node + 1; i < nodes.size(); ++i)
-          if (nodes[i]->parent == std::int32_t(p->node) && (!nodes[i]->layout_item || nodes[i]->layout_item->in_flow))
-            why[i] = "a declared pose of its container lays it out";
-    for (std::uint32_t i = 0; i < nodes.size(); ++i)
-      if (nodes[i]->avoid) why[i] = "it states avoid";
+      if (p && !p->sets.empty() && p->node < nodes.size()) posed[p->node] = true;
+    std::vector<const char*> why(nodes.size(), nullptr);
+    for (std::uint32_t i = 0; i < nodes.size(); ++i) {
+      const std::int32_t parent = nodes[i]->parent;
+      if (nodes[i]->avoid)
+        why[i] = "it states avoid";
+      else if (parent >= 0 && std::uint32_t(parent) < nodes.size() && posed[std::uint32_t(parent)] &&
+               (!nodes[i]->layout_item || nodes[i]->layout_item->in_flow))
+        why[i] = "a declared pose of its container lays it out";
+    }
     std::uint32_t at = 0, unplaced = 0;
     for (std::uint32_t i = 0; i < nodes.size(); ++i)
       if (why[i] && !has_row[i] && unplaced++ == 0) at = i;
