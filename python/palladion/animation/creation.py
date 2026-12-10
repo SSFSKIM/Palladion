@@ -514,13 +514,20 @@ class ShowIncreasingSubsets(_Prepared):
         return X.where(i < self._count(p, n), 1.0, 0.0)
 
     def _set_up(self) -> list:
+        """The submobjects, counted here; the nodes that draw each one's paint are asked
+        when the clips are written (`changes`), as `_paint_nodes` is meant to be asked:
+        an equation among them that a later item declares at its own `_prepare` is then
+        drawn by its glyph nodes in every export, not by its own node in the first."""
         refuse_typeset_items(self.mobjects[0], type(self).__name__)
         subs = self._submobjects()
         n = len(subs)
-        return [(lambda anim, p, i=i: anim._opacity(p, i, n),
-                 [Change(node, prop, _shown) for node in paint_nodes(s)
-                  for prop in ("fill_opacity", "stroke_opacity")])
-                for i, s in enumerate(subs)]
+        return [(lambda anim, p, i=i: anim._opacity(p, i, n), s) for i, s in enumerate(subs)]
+
+    def changes(self) -> list[Change]:
+        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
+                for f, s in self._ready()
+                for c in [Change(node, prop, _shown) for node in paint_nodes(s)
+                          for prop in ("fill_opacity", "stroke_opacity")]]
 
 
 def _shown(opacity, cur):

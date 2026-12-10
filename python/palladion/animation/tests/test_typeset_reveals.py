@@ -439,3 +439,35 @@ def test_an_unscheduled_writes_timing_read_changes_nothing_drawn(fake) -> None:
         s.add(eq)
         wires.append(s.to_wire())
     assert wires[0] == wires[1]
+
+
+@pytest.mark.parametrize("cls", ["ShowIncreasingSubsets", "ShowSubmobjectsOneByOne"])
+def test_a_count_reveal_hides_the_glyphs_a_later_item_declares_in_both_exports(cls, fake, monkeypatch) -> None:
+    """`VGroup(Square(), eq)` revealed by count, then `FadeToColor(eq, RED, lag_ratio=.2)`,
+    which declares the glyphs at its own `_prepare`, after the reveal's. The reveal
+    counts the group's members (the square and the equation) at its set-up, and asks
+    the nodes that draw each member's paint when its clips are written, so the glyph
+    nodes are the ones hidden at the start in the first export too, as Manim hides the
+    glyphs of the equation it sets the opacity of."""
+    import palladion
+    from palladion.geometry import Square
+    from palladion.mobject import VGroup
+    from palladion.tex import MathTex
+
+    eq = MathTex("x", "+", "y")
+    eq.node.key = "eq"
+    g = VGroup(Square(), eq)
+    s = Scene(fps=10)
+    s.add(g)
+    s.timeline = Sequential(getattr(palladion, cls)(g, key="a"), palladion.FadeToColor(eq, RED, lag_ratio=0.2, key="b"))
+    wires = s.to_wire(), s.to_wire()
+    for wire in wires:
+        model = Model(wire)
+        spans = _spans(model, 10, {"a": (0, 10), "b": (10, 20)})
+        at = model.node("eq")
+        drawn = [i for i, parent in enumerate(model.parents) if parent == at]
+        assert len(drawn) == 3
+        for n in drawn:
+            assert _value(model, spans, n, P.FillOpacity, 0) == (0.0,)
+            assert _value(model, spans, n, P.StrokeOpacity, 0) == (0.0,)
+    assert wires[0] == wires[1]
