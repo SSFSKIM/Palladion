@@ -21,6 +21,12 @@ identical passes every profile, so it is recorded as identical without running p
 Both sides render one package because the package is what crosses hosts (root I3): a package
 built on each host would compare the builders' maths libraries as well as the backends.
 
+`xbackend-3d` excepts a silhouette tie from "none beyond 8 codes" (pld-compare names every pixel
+it excepts or refuses). Where examples/<scene>/xbackend_expected.json lists pixels, the member
+holds each frame's refused pixels to that list exactly: a refused pixel not listed fails, and so
+does a listed pixel that is no longer refused, so the change that cures one empties the list in
+its own pull request.
+
 The report, --out/examples-xbackend.json, has per scene the bytes the mini carried and its counts
 ("scenes"), and one row per frame (or one per scene that failed before its frames could be
 compared: a carrier that is missing or does not tile its frames.bin is one) ("rows"), each with
@@ -116,8 +122,39 @@ def figures(report: dict) -> dict:
             "entity_fraction": ent["fraction"] if ent else None}
 
 
+TIE_CHECK = "none beyond 8 codes except silhouette ties"  # pld-compare's xbackend-3d check of that clause
+EXPECTED = "xbackend_expected.json"  # beside a scene: the pixels the clause is expected to refuse there
+
+
+def expected_of(scene: str) -> dict[int, set[tuple[int, int]]]:
+    """The pixels examples/<scene>/xbackend_expected.json lists, by frame; none when the scene has no list. Raises
+    ValueError for a list that is not well formed."""
+    p = replay_check.ROOT / "examples" / scene / EXPECTED
+    if not p.is_file():
+        return {}
+    out: dict[int, set[tuple[int, int]]] = {}
+    for e in json.loads(p.read_text())["pixels"]:
+        if not all(isinstance(e.get(k), int) and not isinstance(e.get(k), bool) for k in ("frame", "x", "y")):
+            raise ValueError(f"{p.name}: an entry without integer frame, x and y: {e}")
+        out.setdefault(e["frame"], set()).add((e["x"], e["y"]))
+    return out
+
+
+def judge(report: dict, listed: set[tuple[int, int]]) -> tuple[bool, str]:
+    """pld-compare's report of a frame held to the scene's list: every check passes, except that the silhouette-tie
+    check may fail on exactly the listed pixels; a refused pixel not listed, or a listed pixel not refused, fails."""
+    failed = [c for c in report.get("checks", []) if not c.get("pass")]
+    refused = {tuple(x["at"]) for x in report.get("silhouette_ties", {}).get("refused", [])}
+    why = [f"{c.get('check')}: {c.get('value')}" for c in failed if c.get("check") != TIE_CHECK]
+    if refused - listed:
+        why.append(f"refused and not listed in {EXPECTED}: {sorted(refused - listed)}")
+    if listed - refused:
+        why.append(f"listed in {EXPECTED} and no longer refused (empty the list): {sorted(listed - refused)}")
+    return not why, "; ".join(why)
+
+
 def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here: Path, work: Path, size: str,
-            out: Path) -> dict:
+            out: Path, listed: set[tuple[int, int]] = frozenset()) -> dict:
     """One frame: the mini's buffers (`mine`) against this host's render of it (`g`, from render_every's manifest,
     files under `here`), under the profile of its class."""
     n = f["frame"]
@@ -130,8 +167,11 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     cand = here / g["file"]
     cand_ent = cand.with_suffix(".entity")
     if rgba == cand.read_bytes() and (ent is None or ent == cand_ent.read_bytes()):
-        return {**row, "pass": True, "identical": True, "beyond_1": 0.0, "max_code": 0,
-                "entity_fraction": 0.0 if ent is not None else None}
+        same = {**row, "identical": True, "beyond_1": 0.0, "max_code": 0, "entity_fraction": 0.0 if ent is not None else None}
+        if listed:
+            return {**same, "pass": False, "why": f"listed in {EXPECTED} and no longer refused (empty the list): "
+                                                  f"{sorted(listed)}"}
+        return {**same, "pass": True}
     ref = work / f"{n:06d}.rgba"
     ref.write_bytes(rgba)
     cmd = [str(COMPARE), "image", str(ref), str(cand), "--size", size, "--profile", profile]
@@ -149,12 +189,20 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
         row.update(figures(report))
     except (ValueError, KeyError, TypeError):
         return {**row, "pass": False, "why": f"pld-compare exited {p.returncode}: {(p.stdout + p.stderr)[-1500:]}"}
-    if p.returncode == 0:
+    ties = report.get("silhouette_ties", {})
+    row["excepted"] = len(ties.get("excepted", []))
+    if p.returncode not in (0, 1):
+        return {**row, "pass": False, "why": f"pld-compare exited {p.returncode}: {(p.stdout + p.stderr)[-1500:]}"}
+    passed, why = judge(report, listed)
+    if passed and (p.returncode == 0 or listed):
+        if listed:
+            row["expected_refused"] = sorted(listed)
+        if row["excepted"] or listed:  # what the profile let through, or held to the list, is kept for a reader
+            (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
+            row["report"] = f"{scene}-{n:06d}.json"
         return {**row, "pass": True}
     (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
-    failed = [c for c in report.get("checks", []) if not c.get("pass")]
-    return {**row, "pass": False, "report": f"{scene}-{n:06d}.json",
-            "why": "; ".join(f"{c.get('name')}: {c.get('value')}" for c in failed) or f"pld-compare exited {p.returncode}"}
+    return {**row, "pass": False, "report": f"{scene}-{n:06d}.json", "why": why or f"pld-compare exited {p.returncode}"}
 
 
 def carried_bytes(mac_scene: Path) -> int | None:
@@ -179,6 +227,12 @@ def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path,
         return fail(f"the mini's artifacts for this supported scene: {type(e).__name__}: {e}")
     if problems:
         return fail("the mini's manifest: " + "; ".join(problems))
+    try:
+        listed = expected_of(scene)
+    except (OSError, KeyError, ValueError, TypeError) as e:
+        return fail(f"examples/{scene}/{EXPECTED}: {type(e).__name__}: {e}")
+    if beyond := sorted(n for n in listed if not 0 <= n < count):
+        return fail(f"examples/{scene}/{EXPECTED} lists frames the scene does not have: {beyond}")
     here = rt / scene
     try:
         try:
@@ -198,7 +252,7 @@ def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path,
 
         def job(f, g, mine):
             try:
-                return compare(scene, f, g, mine, here, work, size, out)
+                return compare(scene, f, g, mine, here, work, size, out, listed.get(f["frame"], frozenset()))
             finally:
                 gate.release()
 
@@ -249,11 +303,13 @@ def main() -> int:
         framed = [r for r in rows if "frame" in r]
         summary.append({"scene": scene, "carried_bytes": carried_bytes(mac / scene), "frames": len(framed),
                         "pass": sum(r["pass"] for r in framed), "identical": sum(bool(r.get("identical")) for r in framed),
-                        "fail": sum(not r["pass"] for r in rows)})
+                        "fail": sum(not r["pass"] for r in rows), "excepted": sum(r.get("excepted", 0) for r in framed),
+                        "expected_refused": sum(len(r.get("expected_refused", [])) for r in framed)})
     (out / "examples-xbackend.json").write_text(json.dumps({"scenes": summary, "rows": results}, indent=1) + "\n")
     for s in summary:
         print(f"examples-xbackend: {s['scene']}: {s['frames']} frames compared, {s['pass']} pass ({s['identical']} "
-              f"identical), {s['fail']} fail; carried {s['carried_bytes'] if s['carried_bytes'] is not None else 'nothing'}"
+              f"identical), {s['fail']} fail; {s['excepted']} silhouette ties excepted, {s['expected_refused']} listed "
+              f"pixels refused as expected; carried {s['carried_bytes'] if s['carried_bytes'] is not None else 'nothing'}"
               f"{' bytes' if s['carried_bytes'] is not None else ''}")
     failing = [r for r in results if not r["pass"]]
     if failing:

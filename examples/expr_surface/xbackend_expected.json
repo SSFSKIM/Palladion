@@ -1,0 +1,16 @@
+{
+  "about": "Pixels that pld-compare's xbackend-3d refuses on this scene and that the examples-xbackend member expects to be refused, exactly: a refused pixel not listed fails the member, and so does a listed pixel that is no longer refused (examples/tools/examples_xbackend.py). G3 is claimed only when this list is empty. Derived at 640x360, the CLI's preview preset, Metal (the mini) as reference against Vulkan (the L4). Cause and evidence: issue #2 of SSFSKIM/Palladion, comment 7602796948; the K6.i section of docs/doperpowers/ledgers/2026-12-05-p1-c1-k6-report.md.",
+  "kinds": {
+    "seam": "the grid's v=1 column is evaluated at angle f32(2*pi) and does not coincide with the v=0 column; one backend's sample falls between them (a crack, the surface behind or the background showing). Goes when the engine welds a closed range.",
+    "fold": "a silhouette tie at a fold of the surface over itself: one sample flips between the near sheet and a farther sheet of the same surface, which the clause refuses because the pixel's neighbours show only the near sheet. Not cured by the weld."
+  },
+  "pixels": [
+    {"frame": 17, "x": 442, "y": 213, "hole_on": "vulkan", "kind": "seam"},
+    {"frame": 159, "x": 319, "y": 155, "hole_on": "vulkan", "kind": "fold"},
+    {"frame": 204, "x": 393, "y": 211, "hole_on": "vulkan", "kind": "seam"},
+    {"frame": 273, "x": 425, "y": 178, "hole_on": "vulkan", "kind": "seam"},
+    {"frame": 276, "x": 411, "y": 168, "hole_on": "vulkan", "kind": "seam"},
+    {"frame": 339, "x": 319, "y": 117, "hole_on": "vulkan", "kind": "fold"},
+    {"frame": 528, "x": 396, "y": 201, "hole_on": "vulkan", "kind": "seam"}
+  ]
+}

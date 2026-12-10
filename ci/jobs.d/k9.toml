@@ -36,7 +36,11 @@ timeout = 40
 # the builders' maths libraries. Rendering reads no blob, so the job carries none. Which scenes:
 # every line of examples/SUPPORTED (a scene with no artifacts fails). Which frames: every frame
 # of the kept render, matched by id, its decoded bytes checked against the SHA-256 recorded on
-# the mini. The report lists every failing frame with pld-compare's three figures (pixels beyond
+# the mini. `xbackend-3d` excepts a silhouette tie (an isolated pixel within 8 codes, per
+# channel, of the other backend's neighbours' range; pld-compare names each pixel it excepts or
+# refuses); a scene's examples/<scene>/xbackend_expected.json lists the pixels expected to be
+# refused, held exactly both ways (a pixel refused and not listed fails, and so does one listed and
+# no longer refused). The report lists every failing frame with pld-compare's three figures (pixels beyond
 # one code, the largest code difference, entity ids differing) and each scene's carried bytes; a
 # scene whose carrier is missing or incomplete fails. Bound: the gate's 64 MiB artifact cap holds
 # per node, and replay's node carries the set beside its own artifacts (about 20 MB), failing by
