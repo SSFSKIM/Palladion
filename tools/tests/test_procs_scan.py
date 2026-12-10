@@ -66,8 +66,10 @@ def test_the_selected_scan_prints_what_reading_every_process_printed(tmp_path, n
                      "exit 1",  # it failed and said nothing
                      "kill -9 $$",  # it was killed
                      "echo \"find: '/proc/1': Permission denied\" >&2; exit 1",  # a pid it may not list
-                     # a complaint it should not have, then a long result: read in one pass, not a pipe
-                     "echo 'find: something else' >&2; seq 1 200000 | sed 's|.*|/proc/&/cwd|'; exit 1"):
+                     # a complaint it should not have, a long result, then a benign one: a check by
+                     # pipes would stop reading early and, under pipefail, misread that as clean
+                     "echo 'find: something else' >&2; yes /proc/0/cwd | head -n 200000; "
+                     "echo \"find: '/proc/1/cwd': Permission denied\" >&2; exit 1"):
             (stub / "find").write_text(f"#!/bin/sh\n{body}\n")
             (stub / "find").chmod(0o755)
             assert scan(on.PROCS_SH, root, {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) == old, body

@@ -75,8 +75,9 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # user whose working directory is DIR or inside it (DIR resolved: pwd -P). Linux reads
 # /proc, macOS lsof; it ends with `scan-ok` only when the scan completed (else
 # `scan-failed`), so a caller that deletes reads only a completed scan as idle. On Linux one
-# `find` selects the processes whose working directory is DIR or inside it (DIR's glob
-# characters escaped for -lname), and only those are read: a fork per process on the machine
+# `find` selects the processes whose working directory starts with DIR (one -lname, so one read of
+# each link: two would let a process moving between DIR and a subdirectory slip past both; DIR's
+# glob characters escaped), the case below keeps DIR and what is inside it, and only those are read: a fork per process on the machine
 # cost a third of a second a scan where hundreds run, and every node start and reap scans.
 # find exits 1 for any process whose cwd it may not read, which the old loop skipped too. Only
 # that exit, with complaints about reading a /proc/<pid>/cwd link (or a process gone meanwhile)
@@ -95,7 +96,7 @@ PROCS_SH = " ".join(line.strip() for line in r"""
 procs_under() { local root=$1 p c n r t _s _b;
   if [ -d /proc/self ]; then
     t=$(printf '%sx' "$root" | sed 's/[][*?\\]/\\&/g'); t=${t%x};
-    _b=0; _s=$(LC_ALL=C find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' \( -lname "$t" -o -lname "$t/*" \) 2>&1) || _b=$?;
+    _b=0; _s=$(LC_ALL=C find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' -lname "$t*" 2>&1) || _b=$?;
     awk -v st="$_b" 'BEGIN { ok = 1; d = 0 } /^$/ || /^\/proc\/[0-9]+\/cwd$/ { next }
       /^find: [^\/]*\/proc\/[0-9]+\/cwd[^\/:]*: Permission denied$/ { d = 1; next }
       /^find: [^\/]*\/proc\/[0-9]+(\/cwd)?[^\/:]*: No such file or directory$/ { d = 1; next }
