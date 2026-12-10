@@ -598,16 +598,30 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
   if (!parts) return true;
   bool ok = true;
   // The camera's view group (C3 AD4): the bake takes what lies below it in the group's
-  // coordinates (take_endpoint), so the walk of an ancestor chain stops at it. A curve's points
-  // are the exception: its sampling follows its drawn stretch, the camera's included (scene.cpp
-  // run_geometry, a named exception of the view group's property), so its chain is walked whole.
+  // coordinates (take_endpoint), so the walk of an ancestor chain stops at it, for the morph's
+  // parent and for an endpoint whose points are known not to read its world transform: a
+  // resource, a sampled function, an expression path or a morph's bake (static_path.cpp's
+  // Geometry case: of the world transform, only a curve's sampling reads it). A curve's
+  // sampling follows its drawn stretch, the camera's included (scene.cpp run_geometry, the view
+  // group's named exception), and a source not listed here may too: their chains are walked
+  // whole. (A curve is what reads.h point_frames places at kWorldFrame; the list is that
+  // classification's complement, closed against a source appended to PathSource.)
   const std::uint32_t group = comp.view_group();
-  std::optional<std::vector<std::uint32_t>> frames;  // point_frames, made at the first that needs it
+  auto own_points = [&](std::uint32_t x) {
+    const S::Node& n = *comp.nodes()->Get(x);
+    if (n.kind_as_Text() || n.kind_as_Equation() || n.kind_as_Glyph()) return true;
+    const S::Path2D* path = n.kind_as_Path2D();
+    if (!path) return false;
+    switch (path->source_type()) {
+      case S::PathSource::PathResource:
+      case S::PathSource::SampledCurve:
+      case S::PathSource::ExprPath:
+      case S::PathSource::Morph: return true;
+      default: return false;
+    }
+  };
   auto stops_at_group = [&](std::int64_t root, std::size_t k) {
-    if (group == kWorldFrame) return false;
-    if (k >= 2) return true;
-    if (!frames) frames = point_frames(comp, false);
-    return (*frames)[std::size_t(root)] != kWorldFrame;
+    return group != kWorldFrame && (k >= 2 || own_points(std::uint32_t(root)));
   };
   for (std::uint32_t node : morphs) {
     const auto roots = bake_roots(comp, node);
