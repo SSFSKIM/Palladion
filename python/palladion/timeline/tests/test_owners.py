@@ -1259,6 +1259,50 @@ def test_a_transform_the_tree_proves_after_a_manim_raise_is_no_stop():
         s.to_wire()
 
 
+# -- the next head's (`c3/v3-stop-trigger`): the stop and possible-stop checks on every
+# timeline that holds a TransformMatchingShapes, a replacement or not. This head runs them
+# only where an item can write into a list (`owners.table`), so each builds here.
+_NEXT_HEAD = pytest.mark.xfail(strict=True, reason="the widened stop trigger is the next head's (c3/v3-stop-trigger)")
+
+
+@_NEXT_HEAD
+def test_a_transform_beside_an_add_of_its_source_stops_with_no_replacement():
+    """The third read's case: `g = VGroup(a, b)`, `t = VGroup(c, d)` (`a`, `c` squares,
+    `b`, `d` circles). The add of `VGroup(a, z)` half a second into the two-second
+    transform takes its internal groups apart. Pinned Manim (the read's run): after
+    `FadeOut(t)` the draw order is `b, a, z`, `b` at stroke opacity 1 and width 4; with the
+    add after the transform only `a, z` are left. A neighbour's (possible) stop."""
+    a, b, c, d, z = Square(), Circle(), Square(), Circle(), Dot()
+    g, t = VGroup(a, b), VGroup(c, d)
+    tms, add = TransformMatchingShapes(g, t, run_time=2), Sequential(Wait(.5), Add(VGroup(a, z)))
+    e = _stopped(scene(g, timeline=Sequential(Parallel(tms, add), FadeOut(t))))
+    assert e.kind == "neighbour" and e.item is tms
+
+
+@_NEXT_HEAD
+def test_gen0529s_shape_stops_with_no_replacement(tmp_path):
+    """gen0529 as recorded: `FadeTransformPieces` beside the TransformMatchingShapes in one
+    play takes its groups apart. Pinned Manim (this head's measurement against the remedy,
+    the transform played first): the recorded scene ends drawing `x0` (a circle) and a
+    copy of a dot and of a circle, at full stroke, beside `t1`, `t3`, `t4`; its lists after
+    are `[a3.ts, x0, VGroup, t1, t2]`, the remedied scene's `[t1, t2]`. Its oracle over the H
+    shape's orders differs (four drawn pictures over its orders, stray copies or another
+    z-order where the two overlap)."""
+    e, _, _, at_line = _stop("gen0529", tmp_path)
+    assert e.kind == "neighbour" and at_line[e.site[1]] == "a3"
+
+
+@_NEXT_HEAD
+def test_own0522s_shape_stops_with_no_replacement(tmp_path):
+    """own0522 as recorded: the `FadeOut` beside the TransformMatchingShapes takes its
+    groups apart. Pinned Manim: as recorded (one play) the scene ends with the remedied
+    scene's picture, `a1.ts` left on Manim's list; over the H shape's orders it draws two
+    pictures, `x1` left on screen through steps 0-2 where the fade of `g2` overlaps the
+    transform."""
+    e, _, _, at_line = _stop("own0522", tmp_path)
+    assert e.kind == "neighbour" and at_line[e.site[1]] == "a1"
+
+
 def test_an_animation_groups_arguments_name_no_handle():
     """`LaggedStart(rt)`'s argument is an animation: its text names no handle (not the
     group's member it plays on), so no message or remedy writes `rt` for `x`."""
