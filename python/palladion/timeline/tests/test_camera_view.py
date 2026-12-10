@@ -445,21 +445,54 @@ def test_a_frame_given_its_height_keeps_a_centre_that_follows(pld_ir) -> None:
     np.testing.assert_allclose(_world(frames[0], ids[V.VIEW_TYPE])[0, 0], 2.0, atol=1e-12)
 
 
-def test_a_rate_that_overshoots_is_refused_at_the_call_and_one_in_range_builds() -> None:
-    """The frame's height is `h0 + r(p)(h1 - h0)`; with `r` in [0, 1] it lies between two
-    positive heights. A rate that leaves [0, 1] could take it through 0 (from 8 to 0.65
+class Zoom(Animation):
+    """`camera.frame.animate.set(height=...)` as `V5` plays it: the animation's own
+    `rate_func` (Manim's default, `smooth`, when none is given) is the frame's rate."""
+
+    def __init__(self, scene, carrier, run_time=1.0, **to):
+        rate = {k: to.pop(k) for k in ("rate_func",) if k in to}
+        super().__init__(carrier, run_time=run_time, **rate)
+        self.scene, self.to = scene, to
+
+    def changes(self):
+        return V.frame_changes(self.scene, rate=self.rate_func, **self.to)
+
+
+def test_a_rate_that_overshoots_is_refused_and_removing_it_builds(pld_ir) -> None:
+    """The frame's height is `(1 - r(p)) h0 + r(p) h1`; with `r` in [0, 1] it lies between
+    two positive heights. A rate that leaves [0, 1] could take it through 0 (from 8 to 0.65
     with `ease_out_back` the picture would flip), and the start height `h0` is the frame's
-    when the animation starts, which only the build's solve places: refused."""
+    when the animation starts, which only the build's solve places: refused, and the
+    remedy is to remove `rate_func` (Manim's default, `smooth`)."""
     from palladion import rate as R
 
-    s, h = follower_scene()
     for bad in (R.ease_out_back, R.ease_in_back, R.ease_out_elastic, R.running_start, R.wiggle, lambda p: p):
+        s, h = follower_scene()
+        s.timeline = TL.Sequential(TL.Wait(1 / FPS), Zoom(s, h["a"], height=0.65, rate_func=bad), TL.Wait(1 / FPS))
         with pytest.raises(ValueError, match="overshoot") as e:
-            V.frame_changes(s, height=0.65, rate=bad)
-        assert "linear" in str(e.value) and "smooth" in str(e.value)
-    V.frame_changes(s, height=0.65, rate=R.smooth)  # the remedy as worded
-    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=0.65), TL.Wait(1 / FPS))
-    s.to_wire()
+            s.to_wire()
+        assert "remove `rate_func` (Manim's default, `smooth`)" in str(e.value)
+        s.timeline = TL.Sequential(TL.Wait(1 / FPS), Zoom(s, h["a"], height=0.65), TL.Wait(1 / FPS))  # removed
+        ids, frames = _evaluate(pld_ir, s, "unrated")
+        np.testing.assert_allclose(_world(frames[-1], ids[V.VIEW_TYPE])[0, 0], 8.0 / 0.65, rtol=1e-12)
+
+
+def test_a_rate_is_admitted_by_identity_not_by_equality() -> None:
+    from palladion import rate as R
+
+    class Equal:
+        def __eq__(self, other):
+            return True
+
+        __hash__ = object.__hash__
+
+        def __call__(self, p):
+            return R.linear(p)
+
+    s, _ = follower_scene()
+    with pytest.raises(ValueError, match="overshoot"):
+        V.frame_changes(s, height=4.0, rate=Equal())
+    V.frame_changes(s, height=4.0, rate=R.linear)
 
 
 def test_the_rates_taken_as_staying_in_the_unit_interval_do() -> None:
@@ -548,3 +581,123 @@ def test_a_moved_camera_over_a_root_on_an_in_world_card_is_refused() -> None:
         s.to_wire()
     assert "keep the 2D camera still" in str(e.value)
     scene().to_wire()  # the remedy as worded
+
+
+# -- the second review (eff96700..1813a35f) ------------------------------------------------
+@pytest.mark.parametrize("follow", ["tracker", "dot"])
+def test_a_followed_centre_keeps_through_a_zoom_and_after_it(pld_ir, follow) -> None:
+    """A camera that follows a value, zoomed with its centre unchanged: the centre stays
+    the followed one at the zoom's magnification, during the zoom and after it."""
+    import palladion as P
+
+    s = TL.Scene(fps=FPS)
+    dot = square(0.2, at=(1.9, -0.1), key="dot")
+    s.add(dot)
+    if follow == "tracker":
+        t = P.ValueTracker(2.0)
+        V.set_frame(s, center=(t.get_value(), 0.0))
+    else:
+        V.set_frame(s, center=dot.live.get_center()[:2])
+    V.set_frame(s, height=4.0)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, dot, run_time=1.0, height=2.0), TL.Wait(0.5))
+    ids, frames = _evaluate(pld_ir, s, "followed-zoom")
+    for k, f in enumerate(frames):
+        view = _world(f, ids[V.VIEW_TYPE])
+        np.testing.assert_allclose(view @ np.array([2.0, 0.0, 0.0, 1.0]), (0.0, 0.0, 0.0, 1.0), atol=1e-12,
+                                   err_msg=f"frame {k}")
+    np.testing.assert_allclose(_world(frames[-1], ids[V.VIEW_TYPE])[0, 0], 4.0, atol=1e-12)
+
+
+@pytest.mark.parametrize("camera", [None, "moved"])
+def test_a_read_framed_at_the_view_group_builds_whether_the_camera_moves_or_not(pld_ir, camera) -> None:
+    s, h = follower_scene(camera=camera)
+    g = V.view_group(s)
+    h["b"].node.opacity = 0.5 * h["a"].node.read_world(0, frame=g) + 0.0 * h["a"].node.read_box("points", 3,
+                                                                                                    frame=g)
+    ids, frames = _evaluate(pld_ir, s, f"framed-{camera}")
+    assert frames
+
+
+def test_a_tracker_only_an_authored_camera_clip_reads_is_put_on_the_scene(pld_ir) -> None:
+    import palladion as P
+
+    s, _ = follower_scene()
+    t = P.ValueTracker(0.5)
+    V.view_group(s).follow("translation", lambda p: (t.get_value(), 0.0, 0.0), during=s.core.beat(1))
+    first = s.to_wire()
+    assert s.to_wire() == first and t.node.parent is None
+    ids, frames = _evaluate(pld_ir, s, "followed-clip")
+    assert frames
+
+
+def test_a_zoom_that_is_not_a_positive_number_is_not_kept() -> None:
+    """A scale that is an expression (here of a tracker that goes through 0) is not proven
+    positive: refused where `set_frame` would keep it, and at the build."""
+    import palladion as P
+
+    s, h = follower_scene()
+    t = P.ValueTracker(1.0)
+    g = V.view_group(s)
+    k = t.get_value()
+    g.scale = (k, k, 1.0)
+    with pytest.raises(ValueError, match="not a positive number") as e:
+        V.set_frame(s, center=(0.0, 0.0))
+    assert "height=" in str(e.value)
+    s.timeline = TL.Sequential(t.animate(run_time=1.0).set_value(-1.0), Frame(s, h["a"], run_time=1.0, height=4.0))
+    with pytest.raises(NotImplementedError, match="not a positive number") as e:
+        s.to_wire()
+    assert "set_frame" in str(e.value)
+    V.set_frame(s, center=(0.0, 0.0), height=8.0)  # the remedy as worded
+    s.to_wire()
+
+
+def test_a_zoom_to_a_tiny_height_ends_on_it_exactly(pld_ir) -> None:
+    import palladion as P
+
+    s = TL.Scene(fps=FPS)
+    dot = square(0.2, key="dot")
+    s.add(dot)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), P.AnimationGroup(Frame(s, dot, run_time=1.0, height=1e-16),
+                                                                   dot.animate(run_time=1.0).shift(C.RIGHT)),
+                               TL.Wait(0.3))
+    ids, frames = _evaluate(pld_ir, s, "tiny")
+    for f in frames:
+        assert np.all(np.isfinite(_world(f, ids[V.VIEW_TYPE])))
+    np.testing.assert_allclose(_world(frames[-1], ids[V.VIEW_TYPE])[0, 0], 8.0 / 1e-16, rtol=1e-12)
+
+
+@pytest.mark.parametrize("camera", [None, "moved"])
+def test_a_box_of_the_root_framed_elsewhere_is_refused_whether_the_camera_moves_or_not(pld_ir, camera) -> None:
+    s, h = follower_scene(camera=camera)
+    h["b"].node.opacity = 0.1 * s.root.read_box("points", 3, frame=h["a"].node)
+    try:
+        built = pld_ir.build(s, f"root-box-{camera}")
+    except ValueError:
+        return
+    assert built.returncode != 0
+
+
+class _Wraps(TL.Wait):
+    """A wrapper whose stand-in (asked while the compile indexes the timeline) makes the
+    camera's group: a `Pan` of the camera, or a failure after it."""
+
+    def __init__(self, scene, carrier, fails=False):
+        super().__init__(1.0)
+        self.scene, self.carrier, self.fails = scene, carrier, fails
+
+    def _stands_for(self):
+        pan = Pan(self.scene, self.carrier, run_time=1.0)
+        if self.fails:
+            raise RuntimeError("the stand-in fails")
+        return pan
+
+
+def test_a_camera_made_while_the_timeline_is_indexed_is_rolled_back() -> None:
+    s, h = follower_scene()
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), _Wraps(s, h["a"]), TL.Wait(1 / FPS))
+    first = s.to_wire()
+    assert s.__dict__.get("_view") is None and s.to_wire() == first
+    s.timeline = _Wraps(s, h["a"], fails=True)
+    with pytest.raises(RuntimeError, match="the stand-in fails"):
+        s.to_wire()
+    assert s.__dict__.get("_view") is None
