@@ -4,11 +4,17 @@ Importable from the source tree with no build step: tools/env puts `python/` and
 `python/palladion_materializer/src` on PYTHONPATH.
 
 Importing the package installs an exit hook (`sys.excepthook`, in front of the one already
-there). It ends a scene script that raised a diagnostic at module level, before it reached
-`palladion.run`, as the run ends a build with that diagnostic: `requests.json` first, then the
-diagnostic at its `file:line` and the run's exit status (`palladion.runner.exit_on_diagnostic`).
-Every other exception, and any exception of a process whose `__main__` is not the script
-`sys.argv[0]` names, holds no live scene, or is already inside `run`, goes to the earlier hook unchanged.
+there). It ends a scene script that raised a diagnostic, or a typeset node's refused
+measurement, at module level, before it reached `palladion.run`, as the run ends a build that
+met it: `requests.json` first, then the error at its `file:line` and the run's exit status
+(`palladion.runner.exit_on_diagnostic`).
+Every other exception, and any exception of a process that was not started on a scene script
+(`palladion.core.invocation.scene_script`), holds no live scene, or is already inside `run`, goes to
+the earlier hook unchanged.
+
+Importing the package also registers the daemon's measure provider as the default
+(`palladion.runner.default_measure_provider`): a scene script that measures a typeset handle
+before `run` gets it at that first measurement, and a provider the script sets wins over it.
 """
 
 import os as _os
@@ -38,20 +44,15 @@ def _interactive_stdin() -> bool:
 
 
 def _escaped_main(tb) -> bool:
-    """Whether the traceback passes through `__main__`, and `__main__` is the file
-    `sys.argv[0]` names (not `-c`, a REPL or `-i`, which goes on after the exception)."""
-    main = _sys.modules.get("__main__")
-    path = getattr(main, "__file__", None)
-    if not path or not _sys.argv or not _sys.argv[0] or _sys.flags.inspect:
+    """Whether the process was started on a scene script and the traceback passes through it
+    (not `-m`, `-c`, a REPL or `-i`, which goes on after the exception)."""
+    from palladion.core.invocation import scene_script
+
+    if scene_script() is None or _sys.flags.inspect:
         return False
     if _os.environ.get("PYTHONINSPECT") and not _sys.flags.ignore_environment and _interactive_stdin():
         return False  # set by the script: Python's prompt still follows the traceback
-    try:
-        if not _os.path.samefile(path, _sys.argv[0]):
-            return False
-    except OSError:
-        return False
-    names = vars(main)
+    names = vars(_sys.modules["__main__"])
     while tb is not None:
         if tb.tb_frame.f_globals is names:
             return True
@@ -62,13 +63,14 @@ def _escaped_main(tb) -> bool:
 def _install_exit_hook() -> None:
     from palladion.core import scene as _core
     from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.typeset import TypesetMeasureError
     from palladion.timeline import scene as _timeline
 
     previous = _sys.excepthook
 
     def excepthook(kind, error, tb):
         runner = _sys.modules.get("palladion.runner")
-        if isinstance(error, DiagnosticError) and not getattr(runner, "in_control", False):
+        if isinstance(error, (DiagnosticError, TypesetMeasureError)) and not getattr(runner, "in_control", False):
             # The scenes still alive, each registered at the end of its __init__.
             scenes = [*_timeline.scenes(), *_core.scenes()]
             if scenes and _escaped_main(tb):
@@ -80,4 +82,19 @@ def _install_exit_hook() -> None:
     _sys.excepthook = excepthook
 
 
+def _daemon_measure_provider():
+    """`palladion.runner.default_measure_provider`, imported at the first measurement that asks
+    for it, so importing the SDK loads no client."""
+    from palladion.runner import default_measure_provider
+
+    return default_measure_provider()
+
+
+def _register_measure_provider() -> None:
+    from palladion.mobject.typeset import register_default_measure_provider
+
+    register_default_measure_provider(_daemon_measure_provider)
+
+
 _install_exit_hook()
+_register_measure_provider()

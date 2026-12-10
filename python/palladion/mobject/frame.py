@@ -154,23 +154,24 @@ def authored(node, name: str):
 
 
 def linear_of(node) -> np.ndarray:
-    """The node's linear part `R · Rz(angle) · S`, read from its properties now."""
-    R = quaternion_matrix(node.rotation)
-    a = float(node.angle)
+    """The node's linear part `R · Rz(angle) · S`, read from its base properties now
+    (whatever clips the compile has written on them: those are the engine's)."""
+    R = quaternion_matrix(node.base("rotation"))
+    a = float(node.base("angle"))
     c, s = math.cos(a), math.sin(a)
     Rz = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-    return (R @ Rz) * np.array([float(k) for k in node.scale])
+    return (R @ Rz) * np.array([float(k) for k in node.base("scale")])
 
 
 class Frame:
-    """A node's transform as `x -> M x + t`, read from the node when made: the node's
-    properties are the state (an author may set them directly), so a frame is made
-    for each read or edit and holds nothing between them."""
+    """A node's transform as `x -> M x + t`, read from the node's base properties when
+    made: they are the state (an author may set them directly), so a frame is made for
+    each read or edit and holds nothing between them."""
 
     def __init__(self, node):
         self.node = node
         self.M = linear_of(node)
-        self.t = [fold(c) for c in node.translation]
+        self.t = [fold(c) for c in node.base("translation")]
 
     def map_groups(self, groups):
         """Point groups in the node's coordinates, mapped to its parent's."""

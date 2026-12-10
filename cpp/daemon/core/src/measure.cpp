@@ -8,14 +8,17 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <memory>
 #include <iterator>
 #include <random>
 #include <system_error>
+#include <unordered_map>
 
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/item_outline.h"
 #include "palladion_typeset.h"
 
 namespace palladion::daemon {
@@ -38,13 +41,37 @@ void put_bytes(blake3_hasher& h, std::string_view s) {
   blake3_hasher_update(&h, s.data(), s.size());
 }
 
+// The reply's budget: a message frame less what the Result around the payload takes
+// (its table, request id, status, an empty message, the payload's length and padding,
+// the Message and its identifier: under 200 bytes), with room to spare. A reply past it
+// is refused here, naming the item, rather than replaced by the server's anonymous
+// "larger than a frame" error.
+constexpr std::size_t kReplyBudget = ipc::kMaxMessageBytes - 1024;
+
 flatbuffers::Offset<wire::MeasureResult> build_result(flatbuffers::FlatBufferBuilder& fbb, const MeasureValue& v) {
   const wire::Ink ink(v.ink[0], v.ink[1], v.ink[2], v.ink[3]);
+  flatbuffers::Offset<wire::MeasureStructure> structure;
+  if (v.structure) {
+    const MeasureStructure& st = *v.structure;
+    std::vector<flatbuffers::Offset<flatbuffers::String>> kinds;
+    kinds.reserve(st.kinds.size());
+    for (const std::string& k : st.kinds) kinds.push_back(fbb.CreateString(k.data(), k.size()));
+    const auto kinds_vec = fbb.CreateVector(kinds);
+    const auto nodes_vec = fbb.CreateVectorOfStructs(st.nodes.data(), st.nodes.size());
+    const auto items_vec = fbb.CreateVectorOfStructs(st.items.data(), st.items.size());
+    structure = wire::CreateMeasureStructure(fbb, kinds_vec, nodes_vec, items_vec);
+  }
   const auto message = fbb.CreateString(v.message.data(), v.message.size());  // may hold U+0000
-  return wire::CreateMeasureResult(fbb, v.status, message, v.width, v.height, v.depth, &ink);
+  // A null `structure` adds no field: a result without one is the bytes it was before
+  // the field existed.
+  return wire::CreateMeasureResult(fbb, v.status, message, v.width, v.height, v.depth, &ink, structure);
 }
 
-MeasureValue read_result(const wire::MeasureResult& r) {
+// The value an entry holds, or nullopt when its kind table could not have been written by
+// the daemon: each kind is a string of its own, so their lengths sum to less than the
+// entry's size (checked before any is copied, as a verified buffer may point many
+// entries at one string).
+std::optional<MeasureValue> read_result(const wire::MeasureResult& r, std::size_t entry_size) {
   MeasureValue v;
   v.status = r.status();
   v.message = r.message() ? r.message()->str() : std::string();
@@ -52,7 +79,78 @@ MeasureValue read_result(const wire::MeasureResult& r) {
   v.height = r.height();
   v.depth = r.depth();
   if (const wire::Ink* ink = r.ink()) v.ink = {ink->x0(), ink->y0(), ink->x1(), ink->y1()};
+  if (const wire::MeasureStructure* st = r.structure()) {
+    MeasureStructure& out = v.structure.emplace();
+    if (st->kinds()) {
+      std::size_t total = 0;
+      for (const flatbuffers::String* k : *st->kinds()) {
+        total += k->size();
+        if (total >= entry_size) return std::nullopt;
+      }
+      for (const flatbuffers::String* k : *st->kinds()) out.kinds.push_back(k->str());
+    }
+    if (st->nodes()) {
+      for (const wire::SyntaxNode* n : *st->nodes()) out.nodes.push_back(*n);
+    }
+    if (st->items()) {
+      for (const wire::MeasuredItem* it : *st->items()) out.items.push_back(*it);
+    }
+  }
   return v;
+}
+
+// The item's ink box as the library reports it (PldTsItem.ink), or nullopt when it is
+// NaN in all four, the library's mark of an item that draws nothing.
+std::optional<wire::Ink> item_ink(const PldTsItem& item) {
+  const float* k = item.ink;
+  const int nans = std::isnan(k[0]) + std::isnan(k[1]) + std::isnan(k[2]) + std::isnan(k[3]);
+  if (nans == 4) return std::nullopt;
+  if (nans != 0) throw JobError("the typesetting library returned an item whose ink box is NaN in part");
+  return wire::Ink(k[0], k[1], k[2], k[3]);
+}
+
+using Signature = std::array<std::uint8_t, 32>;
+
+// The item's shape signature: BLAKE3-256 of its outline resource as the build writes it.
+Signature signature_of(const PldTsResults& results, const PldTsItem& item) {
+  const std::vector<std::uint8_t> bytes = item_outline(results, item);
+  blake3_hasher h;
+  blake3_hasher_init(&h);
+  blake3_hasher_update(&h, bytes.data(), bytes.size());
+  Signature sig;
+  blake3_hasher_finalize(&h, sig.data(), sig.size());
+  return sig;
+}
+
+// One successful item's structure, read from the library's result.
+MeasureStructure structure_of(const PldTsResults& results, const PldTsContent& content) {
+  MeasureStructure st;
+  std::unordered_map<std::string_view, std::uint32_t> kind_index;
+  st.nodes.reserve(content.syntax_count);
+  for (std::size_t i = 0; i < content.syntax_count; ++i) {
+    const PldTsSyntaxNode& n = content.syntax[i];
+    const std::string_view kind(n.kind.ptr ? n.kind.ptr : "", n.kind.len);
+    auto [it, fresh] = kind_index.try_emplace(kind, static_cast<std::uint32_t>(st.kinds.size()));
+    if (fresh) st.kinds.emplace_back(kind);
+    st.nodes.emplace_back(n.parent, n.source_start, n.source_end, it->second);
+  }
+  // Many items share an outline (one glyph used again): each is hashed once.
+  std::unordered_map<std::uint32_t, Signature> signatures;
+  st.items.reserve(content.item_count);
+  for (std::size_t i = 0; i < content.item_count; ++i) {
+    const PldTsItem& item = content.items[i];
+    if (item.outline >= results.outline_count) {
+      throw JobError("the typesetting library returned an item whose outline " + std::to_string(item.outline) +
+                     " is not in its table of " + std::to_string(results.outline_count));
+    }
+    auto sig = signatures.find(item.outline);
+    if (sig == signatures.end()) sig = signatures.emplace(item.outline, signature_of(results, item)).first;
+    const std::optional<wire::Ink> ink = item_ink(item);
+    st.items.emplace_back(item.node, item.source_start, item.source_end, item.transform[4], item.transform[5],
+                          (item.flags & PLD_TS_ITEM_RULE) != 0, ink.has_value(), ink.value_or(wire::Ink()),
+                          flatbuffers::span<const std::uint8_t, 32>(sig->second));
+  }
+  return st;
 }
 
 std::string_view view(const flatbuffers::String* s) { return s ? s->string_view() : std::string_view(); }
@@ -65,7 +163,52 @@ std::string random_hex() {
   return to_hex(std::span(reinterpret_cast<const std::uint8_t*>(&v), sizeof v));
 }
 
+bool range_ok(std::uint32_t start, std::uint32_t end, std::size_t source_size) {
+  if (start == PLD_TS_NONE || end == PLD_TS_NONE) return start == end;
+  return start <= end && end <= source_size;
+}
+
 }  // namespace
+
+bool operator==(const MeasureStructure& a, const MeasureStructure& b) {
+  auto same = [](const auto& x, const auto& y) {
+    return x.size() == y.size() && (x.empty() || std::memcmp(x.data(), y.data(), x.size() * sizeof x[0]) == 0);
+  };
+  return a.kinds == b.kinds && same(a.nodes, b.nodes) && same(a.items, b.items);
+}
+
+std::string check_value(const MeasureInput& in, const MeasureValue& v) {
+  const bool expected = in.structure && v.status == PLD_TS_OK;
+  if (v.structure.has_value() != expected) {
+    return expected ? "no structure where one was asked for" : "a structure where none was asked for";
+  }
+  if (!v.structure) return {};
+  const MeasureStructure& st = *v.structure;
+  if (st.nodes.size() >= PLD_TS_NONE || st.items.size() >= PLD_TS_NONE || st.kinds.size() >= PLD_TS_NONE) {
+    return "more nodes, items or kinds than the library can index";
+  }
+  if (in.kind == PLD_TS_TEXT && !st.nodes.empty()) return "syntax nodes in a text result";
+  for (std::size_t i = 0; i < st.nodes.size(); ++i) {
+    const wire::SyntaxNode& n = st.nodes[i];
+    const std::string at = "syntax node " + std::to_string(i);
+    if (i == 0 ? n.parent() != PLD_TS_NONE : n.parent() >= i) return at + " does not name an earlier node as its parent";
+    if (n.kind() >= st.kinds.size()) return at + " names no kind";
+    if (!range_ok(n.source_start(), n.source_end(), in.source.size())) return at + " has a range outside its source";
+  }
+  for (std::size_t i = 0; i < st.items.size(); ++i) {
+    const wire::MeasuredItem& it = st.items[i];
+    const std::string at = "item " + std::to_string(i);
+    if (it.node() != PLD_TS_NONE && it.node() >= st.nodes.size()) return at + " names no syntax node";
+    if (!range_ok(it.source_start(), it.source_end(), in.source.size())) return at + " has a range outside its source";
+    const wire::Ink& k = it.ink();
+    if (!it.inked() && (k.x0() != 0 || k.y0() != 0 || k.x1() != 0 || k.y1() != 0)) return at + " is uninked with an ink box";
+    if (it.inked() && !(std::isfinite(k.x0()) && std::isfinite(k.y0()) && std::isfinite(k.x1()) &&
+                        std::isfinite(k.y1()) && k.x0() <= k.x1() && k.y0() <= k.y1())) {
+      return at + " has an ink box that is not finite or not ordered";
+    }
+  }
+  return {};
+}
 
 TypesetCache::TypesetCache(std::filesystem::path dir, std::string_view build_id_hex)
     : dir_(std::move(dir)), build_id_(build_id_hex) {}
@@ -73,7 +216,9 @@ TypesetCache::TypesetCache(std::filesystem::path dir, std::string_view build_id_
 CacheKey TypesetCache::key(const MeasureInput& in) const {
   blake3_hasher h;
   blake3_hasher_init(&h);
-  put_bytes(h, "palladion.typeset-cache/1");
+  // An answer with the structure has a key of its own; one without keeps the key it had
+  // before the structure existed, so its entries are those it always read.
+  put_bytes(h, in.structure ? "palladion.typeset-cache/structure/1" : "palladion.typeset-cache/1");
   put_bytes(h, build_id_);
   put_u32(h, in.kind);
   put_u32(h, in.flags);
@@ -91,7 +236,7 @@ std::filesystem::path TypesetCache::path_of(const CacheKey& key) const {
   return dir_ / hex.substr(0, 2) / hex;
 }
 
-std::optional<MeasureValue> TypesetCache::load(const CacheKey& key) const {
+std::optional<MeasureValue> TypesetCache::load(const CacheKey& key, const MeasureInput& input) const {
   std::ifstream in(path_of(key), std::ios::binary);
   if (!in) return std::nullopt;
   const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -101,7 +246,9 @@ std::optional<MeasureValue> TypesetCache::load(const CacheKey& key) const {
       !std::equal(key.begin(), key.end(), entry->key()->begin()) || !entry->result()) {
     return std::nullopt;
   }
-  return read_result(*entry->result());
+  std::optional<MeasureValue> v = read_result(*entry->result(), bytes.size());
+  if (!v || !check_value(input, *v).empty()) return std::nullopt;
+  return v;
 }
 
 void TypesetCache::store(const CacheKey& key, const MeasureValue& value) const {
@@ -170,6 +317,7 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
     r.weight = in.weight;
     r.wrap_width = in.wrap_width;
   }
+  if (requests.empty()) return {};
   PldTsResults* raw = nullptr;
   const std::int32_t status = pld_typeset(requests.data(), requests.size(), &raw);
   // Owned from here, so nothing below that throws leaks the arena (Y6's deleter).
@@ -188,6 +336,12 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
       v.height = r.content.height;
       v.depth = r.content.depth;
       v.ink = {r.content.ink[0], r.content.ink[1], r.content.ink[2], r.content.ink[3]};
+      if (inputs[i].structure) v.structure = structure_of(*results, r.content);
+    }
+    // The library's own output passes the check a cached entry does, or nothing is kept.
+    if (const std::string why = check_value(inputs[i], v); !why.empty()) {
+      throw JobError("the typesetting library returned a malformed structure for item " + std::to_string(i) +
+                     " of its batch: " + why);
     }
   }
   return out;
@@ -200,44 +354,88 @@ void register_measure_job(JobRegistry& registry) {
     const auto* request = flatbuffers::GetRoot<wire::MeasureRequest>(q.payload.data());
     const std::size_t n = request->items() ? request->items()->size() : 0;
 
-    std::vector<MeasureInput> inputs(n);
-    std::vector<CacheKey> keys(n);
-    std::vector<std::optional<MeasureValue>> values(n);
-    std::vector<std::size_t> misses;
+    // Items are resolved in request order, and each result goes into the reply as soon as
+    // every item before it has: a structured request holds no more than a chunk's values,
+    // and a reply too large for a frame is refused at the item where it passes, before
+    // anything far past it is measured.
+    bool structured = false;
+    for (std::size_t i = 0; i < n; ++i) structured = structured || request->items()->Get(i)->structure();
+    flatbuffers::FlatBufferBuilder fbb;
+    std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
+    results.reserve(n);
+    std::vector<MeasureInput> inputs;
+    std::vector<CacheKey> keys;
+    std::vector<std::optional<MeasureValue>> values;
+    std::vector<std::size_t> misses;  // indices into the pending vectors above
+    std::size_t first = 0;            // the request index of pending entry 0
+    auto flush = [&] {
+      if (!misses.empty()) {
+        std::vector<MeasureInput> batch(misses.size());
+        for (std::size_t k = 0; k < misses.size(); ++k) batch[k] = inputs[misses[k]];
+        std::vector<MeasureValue> measured = measure_uncached(batch);
+        for (std::size_t k = 0; k < misses.size(); ++k) {
+          const std::size_t j = misses[k];
+          // A caught library bug is not a property of the input: measure it again next time.
+          if (measured[k].status != PLD_TS_ERR_INTERNAL) {
+            cache.store(keys[j], measured[k]);
+            if (inputs[j].structure) {
+              // The one library call answers the item without the structure too.
+              MeasureInput plain = inputs[j];
+              plain.structure = false;
+              const MeasureValue& v = measured[k];
+              cache.store(cache.key(plain), MeasureValue{v.status, v.message, v.width, v.height, v.depth, v.ink, {}});
+            }
+          }
+          values[j] = std::move(measured[k]);
+        }
+        misses.clear();
+      }
+      for (std::size_t j = 0; j < values.size(); ++j) {
+        const std::size_t i = first + j;
+        results.push_back(build_result(fbb, *values[j]));
+        // What is built so far, and the vector of n offsets still to come. A request
+        // that asks for no structure is held to nothing it was not held to before.
+        if (structured && fbb.GetSize() + 4 * (n + 1) > kReplyBudget) {
+          throw JobError("measure: the reply passes what one message can carry (" +
+                         std::to_string(ipc::kMaxMessageBytes) + " bytes) at request item " + std::to_string(i) +
+                         (values[j]->structure ? " (its structure holds " +
+                                                     std::to_string(values[j]->structure->items.size()) +
+                                                     " items); ask for fewer items, or for the structure of fewer"
+                                               : "; ask for fewer items, or for the structure of fewer"));
+        }
+      }
+      first += values.size();
+      inputs.clear();
+      keys.clear();
+      values.clear();
+    };
     for (std::size_t i = 0; i < n; ++i) {
       const wire::MeasureItem* item = request->items()->Get(i);
-      MeasureInput& in = inputs[i];
+      MeasureInput& in = inputs.emplace_back();
+      keys.emplace_back();
+      std::optional<MeasureValue>& value = values.emplace_back();
       in.kind = static_cast<std::uint32_t>(item->kind());
       in.flags = item->italic() ? PLD_TS_TEXT_ITALIC : 0u;
       in.weight = item->weight();
       in.wrap_width = item->wrap_width();
       in.font = view(item->font());
       in.source = view(item->source());
+      in.structure = item->structure();
       if (in.kind != PLD_TS_MATH && in.kind != PLD_TS_TEXT) {
-        values[i] = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}};
-        continue;
+        value = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
+      } else {
+        keys.back() = cache.key(in);
+        value = cache.load(keys.back(), in);
       }
-      keys[i] = cache.key(in);
-      values[i] = cache.load(keys[i]);
-      if (!values[i]) misses.push_back(i);
+      if (!value) misses.push_back(values.size() - 1);
+      // A run of answers known without the library goes out at once, and a chunk of
+      // misses makes one library call, as before the structure existed. A structured
+      // request also holds no more than a chunk of pending items, whose structures can be
+      // megabytes each; a plain one keeps its batches whole.
+      if (misses.empty() || misses.size() == kChunk || (structured && values.size() == kChunk)) flush();
     }
-    for (std::size_t start = 0; start < misses.size(); start += kChunk) {
-      const std::size_t count = std::min(kChunk, misses.size() - start);
-      std::vector<MeasureInput> batch(count);
-      for (std::size_t k = 0; k < count; ++k) batch[k] = inputs[misses[start + k]];
-      std::vector<MeasureValue> measured = measure_uncached(batch);
-      for (std::size_t k = 0; k < count; ++k) {
-        const std::size_t i = misses[start + k];
-        // A caught library bug is not a property of the input: measure it again next time.
-        if (measured[k].status != PLD_TS_ERR_INTERNAL) cache.store(keys[i], measured[k]);
-        values[i] = std::move(measured[k]);
-      }
-    }
+    flush();
 
-    flatbuffers::FlatBufferBuilder fbb;
-    std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
-    results.reserve(n);
-    for (const auto& v : values) results.push_back(build_result(fbb, *v));
     fbb.Finish(wire::CreateMeasureReplyDirect(fbb, &results));
     JobReply reply;
     reply.payload.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
