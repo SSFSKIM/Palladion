@@ -33,7 +33,7 @@ from palladion.mobject import RecordedBoxes, VMobject, using_measure_provider
 from palladion.timeline import Animation, Scene, Wait
 
 # The children whose rows are not all built: a row of theirs whose place is missing is pending.
-PENDING = {"C2+C5", "V3-helpers", "V3-marks", "V5", "V6", "V7", "V8", "V9"}
+PENDING = {"C2+C5", "V3-marks", "V5", "V6", "V7", "V8", "V9"}
 
 
 def _measured(make):
