@@ -5,7 +5,6 @@ remedy, applied as worded, builds."""
 
 from __future__ import annotations
 
-import inspect
 import struct
 
 import pytest
@@ -14,6 +13,7 @@ from palladion import mobject as M
 from palladion import rate as R
 from palladion import timeline as TL
 from palladion.compat.idioms import IdiomError
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import ValueTracker
 from palladion.plot.camera import CameraFrame, FrameAnimation, camera_of
 from palladion.theme import constants as C
@@ -21,9 +21,6 @@ from palladion.timeline import view as V
 from palladion.timeline.animation import Animation
 
 W, H = 128 / 9, 8.0
-RELATIVE = "factor" in inspect.signature(V.frame_changes).parameters  # V3's c3/v3-camera-relative
-waits_on_relative = pytest.mark.skipif(not RELATIVE, reason="waits on V3's frame_changes(factor=, by=) "
-                                                            "(c3/v3-camera-relative), merged into this branch")
 
 
 def square(side=1.0, at=(0.0, 0.0), key="sq") -> M.VMobject:
@@ -172,12 +169,10 @@ def test_a_chain_ends_where_manims_does(name) -> None:
     assert c == pytest.approx(center, abs=1e-9) and h == pytest.approx(height, abs=1e-9)
 
 
-@waits_on_relative
 def test_relative_chain_builds() -> None:
     scene(items=lambda s: [s.camera.frame.animate(run_time=1).scale(0.5).shift(C.RIGHT)]).to_wire()
 
 
-@waits_on_relative
 def test_s14_p14solve_camera_calls_build() -> None:
     """amc10-u2c08-functions-graphs S14_P14Solve's camera, through the names: `frame =
     self.camera.frame`, then `frame.animate.scale(0.28).move_to(ax.c2p(0, 2.7))` over 1.6 s,
@@ -354,6 +349,22 @@ def test_save_state_is_refused_and_its_remedy_builds() -> None:
     frame = s.camera.frame
     with pytest.raises(IdiomError, match=r"frame\.animate\.move_to\(c\)\.set\(height=h\)"):
         frame.save_state()
+    c, h = frame.get_center(), frame.height  # the remedy, as worded
+    s.timeline = TL.Sequential(frame.animate(run_time=1).set(width=4).move_to((1, 1, 0)),
+                               frame.animate(run_time=1).move_to(c).set(height=h))
+    s.to_wire()
+
+
+def test_restore_of_the_frame_is_refused_with_the_frames_text_and_its_remedy_builds() -> None:
+    import palladion as P
+    from palladion.compat.table import SAVE_STATE_FRAME
+
+    s = TL.Scene(fps=10)
+    s.add(square())
+    frame = s.camera.frame
+    with pytest.raises(DiagnosticError) as e:
+        P.Restore(frame)  # Manim's `Restore(self.camera.frame)`
+    assert e.value.code == "MANIM_IDIOM" and SAVE_STATE_FRAME in str(e.value)
     c, h = frame.get_center(), frame.height  # the remedy, as worded
     s.timeline = TL.Sequential(frame.animate(run_time=1).set(width=4).move_to((1, 1, 0)),
                                frame.animate(run_time=1).move_to(c).set(height=h))

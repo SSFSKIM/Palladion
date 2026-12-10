@@ -55,6 +55,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.compat import idioms
+from palladion.compat.table import SAVE_STATE_FRAME
 from palladion.timeline import view as V
 from palladion.timeline.animation import Animation
 
@@ -122,18 +123,11 @@ def _stretch(name: str):
     return refused
 
 
-# V3's MANIM_IDIOM text for the frame's saved state, to be taken from its exported constant in
-# `compat/table.py` when `c3/v3-camera-relative` is merged (placeholder until then).
-_FRAME_SAVED_STATE = ("`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height "
-                      "to come back to (`c, h = frame.get_center(), frame.height`) and play "
-                      "`frame.animate.move_to(c).set(height=h)`.")
-
-
 def _saved_state():
     from palladion.expr import call_site
 
     file, line = call_site()
-    raise idioms.IdiomError("MANIM_IDIOM", _FRAME_SAVED_STATE, file, line)
+    raise idioms.IdiomError("MANIM_IDIOM", SAVE_STATE_FRAME, file, line)
 
 
 class _Live:
@@ -154,6 +148,8 @@ class _Live:
 class CameraFrame:
     """Manim's `camera.frame`: the 2D camera's frame, its centre and height (the module's
     docstring). Not drawn, and not content of the scene."""
+
+    _idiom_restore = SAVE_STATE_FRAME  # `Restore(frame)` raises it (compat/idioms.py)
 
     def __init__(self, scene):
         self._scene = scene
