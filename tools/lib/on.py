@@ -74,7 +74,10 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # name<TAB>working directory<TAB>gate run id<TAB>gate run tag` for every process of this
 # user whose working directory is DIR or inside it (DIR resolved: pwd -P). Linux reads
 # /proc, macOS lsof; it ends with `scan-ok` only when the scan completed (else
-# `scan-failed`), so a caller that deletes reads only a completed scan as idle.
+# `scan-failed`), so a caller that deletes reads only a completed scan as idle. On Linux one
+# `find` selects the processes whose working directory is DIR or inside it (DIR's glob
+# characters escaped for -lname), and only those are read: a fork per process on the machine
+# cost a third of a second a scan where hundreds run, and every node start and reap scans.
 # - name: on Linux the command line's first word (palladiond re-executes itself through
 #   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
 #   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
@@ -86,7 +89,9 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 PROCS_SH = " ".join(line.strip() for line in r"""
 procs_under() { local root=$1 p c n r t;
   if [ -d /proc/self ]; then
-    for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue;
+    t=$(printf '%s' "$root" | sed 's/[][*?\\]/\\&/g');
+    for p in $(find /proc/[0-9]*/cwd -maxdepth 0 \( -lname "$t" -o -lname "$t/*" \) 2>/dev/null); do p=${p%/cwd};
+      c=$(readlink "$p/cwd" 2>/dev/null) || continue;
       case "$c/" in "$root"/*)
         n=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n 1); n=${n##*/};
         [ -n "$n" ] || { n=$(readlink "$p/exe" 2>/dev/null); n=${n%% (deleted)}; n=${n##*/}; };
