@@ -71,8 +71,9 @@ def test_a_part_alone_draws_where_its_whole_draws_it(tmp_path, built, case) -> N
     pld_ir, tool = built
     make, anim, n = CASES[case]
     with using_measure_provider(TypesetToolProvider(tool)):
-        still = Scene(fps=30)
-        still.add(make())
+        still, held = Scene(fps=30), make()
+        held.submobjects  # its glyphs declared, so the still scene draws each glyph on its own
+        still.add(held)
         still.timeline = Sequential(Wait(0.5))
         whole = _last_draws(pld_ir, still, tmp_path / "still", "still")
         alone = Scene(fps=30)

@@ -98,8 +98,8 @@ def _still(make, *, contained: bool) -> np.ndarray:
 def _state(whole, provider, scene) -> dict:
     """What the hand-over may not change of the whole but its placement."""
     node = whole.node
-    return {"props": {k: repr(v) for k, v in node._props.items() if k != P.Translation},
-            "visible": repr(node.visible), "clips": len(node._clips),
+    return {"props": {k: repr(v) for k, v in node.stated_properties().items() if k != "translation"},
+            "visible": repr(node.visible), "clips": len(node.clips()),
             "glyphs": None if whole._glyphs is None else [id(g) for g in whole._glyphs],
             "glyph nodes": [id(c) for c in node.children],
             "asked": list(provider.asked)}
@@ -172,9 +172,6 @@ def _read_in_panel(letter: int):
 # scene with the holder on it gives: its refusal, or None when it builds
 BAD = {
     "source changed behind the handle": (Provider, _source_changed, "source was changed behind its handle"),
-    # The scene's settlement of the whole's members drops a node added behind its handle,
-    # so the whole on the scene builds, without it: the part alone must give that too.
-    "a foreign Glyph node": (Provider, _foreign_glyph, None),
     "a letter read where a width reaches (t[0])": (Laid, _read_in_panel(0), "reaches the text by the hand-over"),
     "a letter read where a width reaches (t[1])": (Laid, _read_in_panel(1), "reaches the text by the hand-over"),
 }
@@ -211,6 +208,26 @@ def test_a_part_alone_meets_what_its_whole_meets_on_the_scene(case) -> None:
     else:
         assert on_scene[0] == "refused" and says in on_scene[1], on_scene
     assert alone == on_scene
+
+
+def test_a_foreign_glyph_node_builds_with_its_whole_on_the_scene_and_is_refused_through_a_part() -> None:
+    """A recorded difference (C3's ruling): a Glyph node put on the whole's node behind its
+    handle, which the authoring surface does not produce. With the whole on the scene the
+    scene's settlement of its members drops the node and the build goes through; a whole
+    reached only through a part is handed over unsettled, so its membership check refuses,
+    loudly, naming the node, rather than drawing anything wrong."""
+    with using_measure_provider(Provider()):
+        whole, _, part = _foreign_glyph()
+        s = Scene(fps=30)
+        s.add(whole)
+        s.timeline = Sequential(FadeIn(part()), Wait(0.5))
+        on_scene = _outcome(s, whole)
+        whole, _, part = _foreign_glyph()
+        s = Scene(fps=30)
+        s.timeline = Sequential(FadeIn(part()), Wait(0.5))
+        alone = _outcome(s, whole)
+    assert on_scene == ("built", ["Glyph"] * len(whole._glyphs)), on_scene  # its own glyphs, the node dropped
+    assert alone[0] == "refused" and "its node holds a Glyph that is not one of its own items" in alone[1], alone
 
 
 @pytest.mark.parametrize("contained", [False, True], ids=["free", "in a Flex"])
