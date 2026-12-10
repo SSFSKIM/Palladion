@@ -5,10 +5,10 @@
 pld_library(pld_eval
   SOURCES src/expr_ops.cpp src/expr_graph.cpp src/expr_program.cpp src/plot.cpp src/validate.cpp
           src/time.cpp src/timing.cpp src/timing_optimize.cpp src/properties.cpp src/tracks.cpp src/bake.cpp
-          src/scene.cpp src/frame_snapshot.cpp src/resources.cpp
+          src/scene.cpp src/frame_snapshot.cpp src/resources.cpp src/range.cpp
           src/path_ops.cpp src/morph_bake.cpp src/glyph_nodes.cpp src/reads.cpp src/captures.cpp src/equal_steps.cpp
           src/expr_path.cpp
-          src/static_path.cpp src/range.cpp
+          src/static_path.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -24,7 +24,6 @@ pld_test(pld_eval_test
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
   DEPS pld_ir_build)
-pld_test(pld_eval_range_test SOURCES tests/range_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
@@ -33,6 +32,9 @@ pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_t
 # C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
 target_compile_definitions(pld_eval_paths_test PRIVATE
   PALLADION_PARITY_GOLDENS="${CMAKE_SOURCE_DIR}/tests/parity/goldens")
+
+# C3 V8's range evaluator: conservative enclosures over a time range, for the layout stage's avoidance.
+pld_test(pld_eval_range_test SOURCES tests/range_test.cpp DEPS pld_ir_build)
 
 # The closed-package slider test (K1.b): the SDK writes the package in a fixture
 # step, and the test reads it in a process with no Python (none on its PATH).
