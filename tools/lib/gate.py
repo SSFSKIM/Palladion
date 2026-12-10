@@ -2324,7 +2324,9 @@ def cache_save_steps() -> list[str]:
         "        uses: actions/cache/save@v6",
         "        with:",
         f"          path: {SCCACHE_DIR}",
-        "          key: sccache-linux-x86_64-${{ github.run_id }}-${{ github.run_attempt }}",
+        # the run's id, not its attempt: a rerun of a run that saved (an older commit, perhaps)
+        # finds the key taken and saves nothing over the newer commits' cache
+        "          key: sccache-linux-x86_64-${{ github.run_id }}",
     ]
 
 

@@ -83,4 +83,4 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.local/share/palladion-deps/linux-x86_64/cache/sccache
-          key: sccache-linux-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          key: sccache-linux-x86_64-${{ github.run_id }}
