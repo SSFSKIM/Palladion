@@ -3,10 +3,11 @@
 - `static_paths.py` was written by `C3`'s child `V1` for its `K1.e` profile and is kept
   unchanged: 10^4 static closed paths of 8 cubics in 100 groups, one 10 s beat, nothing
   animated (a stand-in for W-illus).
-- `measure.py` (`K1.f`) times `pld-ir keys` per frame on that scene and on
-  `cpp/ir/tests/py/bench_builder.py`'s W-math-sized scene, at 1 and 8 shutter steps, for
-  one or more builds of `pld-ir` side by side, under the measurement lock and with the
-  load average beside the rows. `--profile` adds the split by category from
+- `measure.py` (`K1.f`) times `pld-ir keys` per frame on that scene, on
+  `cpp/ir/tests/py/bench_builder.py`'s W-math-sized scene, and on that scene with one
+  Transform (`w_math_morph`), at 1 and 8 shutter steps, for one or more builds of `pld-ir`
+  side by side, under the measurement lock and with the load average beside the rows.
+  `--scene` picks some of the scenes; `--profile` adds the split by category from
   `perf/tools/profile/` (Linux).
 
 From a checkout root inside `tools/env`, with a release build:
@@ -16,11 +17,12 @@ From a checkout root inside `tools/env`, with a release build:
 
 ## Rows: `K1.e`, the static path
 
-**Limit: a package with a morph gets no static path.** At more than one shutter step, a package
-holding any morph (every `Transform`, every `TransformMatchingTex`) runs without the static path
-on every frame, morphing or not, and pays the "before" cost below, until the follow-up that
-treats only the morph's node as varying over its span lands (`static_plan.off` in
-`cpp/eval/src/static_path.cpp`). At one shutter step nothing is lost.
+**A morph takes the static path** (`c3/v1-morph-static`). Until it, a package holding any morph
+(every `Transform`, every `TransformMatchingTex`) ran without the static path on every frame at
+more than one shutter step, morphing or not. Now only the morph's own steps (its progress, its
+five style steps and its points) and what reads them run again, and only over the frames in
+which its progress moves (the rule is in the header of `cpp/eval/src/static_path.cpp`). Its rows,
+`w_math_morph` before and after, are to be timed.
 
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is
 `c8a0e13` (the evaluator before `K1.e`), "after" is `19a331d` (the static path with
