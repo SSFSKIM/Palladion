@@ -32,7 +32,7 @@ from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ManimAnimation
 from ._direct import placed
-from .reveal import drawn_members, refuse_typeset_items
+from .reveal import drawn_members, paint_nodes, refuse_typeset_items
 
 
 class _Prepared(ManimAnimation):
@@ -436,7 +436,7 @@ class SpiralIn(_Prepared):
             return value
 
         return [Change(node, prop, faded(o))
-                for m in drawn_members(shape) for node in m._paint_nodes()
+                for node in paint_nodes(shape)
                 for prop, o in (("fill_opacity", fill), ("stroke_opacity", stroke))]
 
 
@@ -451,7 +451,7 @@ def _center_of_mass(shape):
     its family's control points, each member's own points under its world transform
     then (captured reads, AD7)."""
     total, count = [0.0, 0.0, 0.0], 0
-    for m in drawn_members(shape):
+    for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
         if pts is None or pts.dtype == object:
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
@@ -511,7 +511,7 @@ class ShowIncreasingSubsets(_Prepared):
         subs = self._submobjects()
         n = len(subs)
         return [(lambda anim, p, i=i: anim._opacity(p, i, n),
-                 [Change(node, prop, _shown) for m in drawn_members(s) for node in m._paint_nodes()
+                 [Change(node, prop, _shown) for node in paint_nodes(s)
                   for prop in ("fill_opacity", "stroke_opacity")])
                 for i, s in enumerate(subs)]
 

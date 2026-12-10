@@ -7,9 +7,9 @@ Python `Glyph` node has none yet), and pld-ir does not evaluate a glyph-drawn eq
 until K9.b. So the frames are checked on the wire (`wiremodel`): with a stand-in reveal
 of the VMobject form and the two properties added to `Glyph` for the test, each glyph's
 trim and paint at every frame against Manim's (`v5_typeset_reveals`); and with neither,
-the same, an expected failure until both land. Presence is not compared: the typeset is
-put on screen before the play, so the wire holds its glyph nodes where the scene's tree
-does.
+the same, an expected failure until both land. Presence is compared for every glyph of
+the whole equation or text, before, at each frame and after the play's clean-up, as the
+wire's visibility steps (each node's and its ancestors') leave it.
 """
 
 from __future__ import annotations
@@ -24,9 +24,10 @@ from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.mobject.handle import Mobject
 from palladion.mobject.style import STROKE_WIDTH_UNIT
-from palladion.timeline import Scene, Sequential
+from palladion.timeline import Scene, Sequential, Wait
 from palladion.timeline.animation import Change
-from palladion.timeline.tests.test_animate import Played
+from palladion.timeline.tests.wiremodel import Model
+from palladion.core.timing import FLICKS_PER_SECOND as FLICKS
 
 from . import golden
 from ..reveal import drawn_members
@@ -67,50 +68,99 @@ def _stand_in(monkeypatch) -> None:
     monkeypatch.setattr(TypesetGlyph, "_reveal", reveal)
 
 
+def _spans(model, fps: int, laid: dict) -> dict:
+    """Each interval's (start, end) in frames: `laid`, label -> span, for the timeline's
+    own, and the presence steps the compile pins to them (an interval of no length whose
+    start is a fixed offset from an anchor, `Constraint` with lo == hi), followed."""
+    t = model.comp.Timing()
+    spans = {model.labels.index(k): v for k, v in laid.items()}
+    kinds = fb.TimeAnchorKind
+
+    def point(anchor):
+        if anchor.Kind() == kinds.SceneStart:
+            return 0.0
+        span = spans.get(anchor.Index())
+        return None if span is None else span[0 if anchor.Kind() == kinds.IntervalStart else 1]
+
+    for _ in range(t.ConstraintsLength() + 1):
+        for j in range(t.ConstraintsLength()):
+            c = t.Constraints(j)
+            a, b = c.A(), c.B()
+            at = point(a)
+            if at is None or b.Index() in spans or c.Lo() != c.Hi() or t.Intervals(b.Index()).Preferred() != 0:
+                continue
+            v = at + c.Lo() * fps / FLICKS
+            spans[b.Index()] = (v, v)
+    return spans
+
+
 def _compare(case) -> None:
     with using_measure_provider(_provider(case)):
         objs = golden.PROGRAMS.run(case["steps"], golden.Namespace(), golden.Color, lambda step, v: None)
-        anim, subject = objs["w"], objs[case["subject"]]
+        anim, subject, owner = objs["w"], objs[case["subject"]], objs[case["steps"][0][1]]
+        owner.node.key = "owner"
         anim.key = "w"
-        scene = Scene(fps=case["fps"])
-        scene.add(objs[case["steps"][0][1]])  # the typeset on screen, so its glyph nodes stay in the tree
-
-        scene.timeline = Sequential(anim)
-        pl = Played(scene, "w")
-        assert pl.spans[pl.model.labels.index("w")] == (0, case["frames"])
+        fps, frames = case["fps"], case["frames"]
+        scene = Scene(fps=fps)
+        if case["add_owner"]:
+            scene.add(owner)
+        if case["add"]:
+            scene.add(subject)
+        scene.timeline = Sequential(Wait(1 / fps, key="before"), anim, Wait(1 / fps, key="after"))
+        model = Model(scene.to_wire())
+        spans = _spans(model, fps, {"before": (0, 1), "w": (1, 1 + frames), "after": (1 + frames, 2 + frames)})
         assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
         assert anim.rate_func.__name__ == case["rate_func"]
         assert anim.lag_ratio == pytest.approx(case["lag_ratio"], abs=1e-15)
-        ours = subject.family_members_with_points()
-        assert all(isinstance(g, TypesetGlyph) for g in ours), ours  # the typeset node draws nothing itself
-        assert len(ours) == case["members"], f"{len(ours)} drawn members, Manim's {case['members']}"
-        x = [float(g.get_center()[0]) for g in ours]
-        # the same glyphs in the same family order: matched by the order of their centres
-        assert list(np.argsort(x)) == list(np.argsort(case["centre_x"]))
-        pairs = list(zip(np.argsort(x), np.argsort(case["centre_x"]), strict=True))
-        index = {id(g): next(i for i, n in enumerate(pl.order) if n is g.node) for g in ours}  # by identity
+        glyphs = owner.family_members_with_points()  # the whole owner's, declared by the hand-over
+        assert all(isinstance(g, TypesetGlyph) for g in glyphs), glyphs  # the typeset node draws nothing itself
+        assert len(glyphs) == len(case["owner_x"]), f"{len(glyphs)} glyphs, Manim's {len(case['owner_x'])}"
+        # the same glyphs in the same family order (by the order of their centres): glyph i is Manim's i
+        x = [float(g.get_center()[0]) for g in glyphs]
+        assert list(np.argsort(x)) == list(np.argsort(case["owner_x"]))
+        units = subject.family_members_with_points()
+        assert [next(i for i, g in enumerate(glyphs) if g is u) for u in units] == case["units"]
+        # the glyph nodes on the wire: the owner's node's children there, in its children's order
+        at = model.node("owner")
+        wired = [i for i, parent in enumerate(model.parents) if parent == at]
+        index = {id(g): wired[owner.node.children.index(g.node)] for g in glyphs}
 
         def prop(g, pid, k):
-            return pl.model.value(index[id(g)], pid, k, pl.spans, unset=UNSET[pid])
+            return model.value(index[id(g)], pid, k, spans, unset=UNSET[pid])
 
+        def shown(g, k) -> bool:
+            n, on = index[id(g)], True
+            while n >= 0:
+                on = on and model.value(n, P.Visible, k, spans, unset=UNSET[P.Visible])[0] > 0
+                n = model.parents[n]
+            return on
+
+        present = case["present"]
+        for i, g in enumerate(glyphs):
+            assert shown(g, 0) == present["before"][i], f"{case['name']}: glyph {i} on screen before the play"
+            for k in range(frames):
+                assert shown(g, 1 + k) == present["during"][k][i], f"{case['name']}: glyph {i} on screen, frame {k}"
+            assert shown(g, 1 + frames) == present["after"][i], f"{case['name']}: glyph {i} on screen after it"
         bounds, style = golden.decode(case["bounds"]), golden.decode(case["style"])
-        for k in range(case["frames"]):
-            for i, j in pairs:
-                g, m, at = ours[i], style[k, j], f"{case['name']}: glyph {j}, frame {k}"
-                got = (prop(g, P.TrimStart, k)[0], prop(g, P.TrimEnd, k)[0])
-                np.testing.assert_allclose(got, bounds[k, j], rtol=0, atol=golden.TOL, err_msg=f"{at}: range")
-                np.testing.assert_allclose(prop(g, P.FillOpacity, k)[0], m[3], rtol=0, atol=golden.TOL,
-                                           err_msg=f"{at}: fill opacity")
-                np.testing.assert_allclose(prop(g, P.StrokeWidth, k)[0] / STROKE_WIDTH_UNIT, m[8], rtol=0,
-                                           atol=golden.TOL, err_msg=f"{at}: stroke width")
-                np.testing.assert_allclose(prop(g, P.StrokeOpacity, k)[0], m[7], rtol=0, atol=golden.TOL,
-                                           err_msg=f"{at}: stroke opacity")
+        for k in range(frames + 1):
+            for j, i in enumerate(case["units"]):
+                g, m, where = glyphs[i], style[k, j], f"{case['name']}: glyph {i}, frame {k}"
+                if k == frames and not present["after"][i]:
+                    continue  # taken off: nothing of it is drawn
+                got = (prop(g, P.TrimStart, 1 + k)[0], prop(g, P.TrimEnd, 1 + k)[0])
+                np.testing.assert_allclose(got, bounds[k, j], rtol=0, atol=golden.TOL, err_msg=f"{where}: range")
+                np.testing.assert_allclose(prop(g, P.FillOpacity, 1 + k)[0], m[3], rtol=0, atol=golden.TOL,
+                                           err_msg=f"{where}: fill opacity")
+                np.testing.assert_allclose(prop(g, P.StrokeWidth, 1 + k)[0] / STROKE_WIDTH_UNIT, m[8], rtol=0,
+                                           atol=golden.TOL, err_msg=f"{where}: stroke width")
+                np.testing.assert_allclose(prop(g, P.StrokeOpacity, 1 + k)[0], m[7], rtol=0, atol=golden.TOL,
+                                           err_msg=f"{where}: stroke opacity")
                 if m[3] > 0:
-                    np.testing.assert_allclose(prop(g, P.FillColor, k)[:3], m[:3], rtol=0, atol=golden.TOL,
-                                               err_msg=f"{at}: fill colour")
+                    np.testing.assert_allclose(prop(g, P.FillColor, 1 + k)[:3], m[:3], rtol=0, atol=golden.TOL,
+                                               err_msg=f"{where}: fill colour")
                 if m[7] > 0 and m[8] > 0:
-                    np.testing.assert_allclose(prop(g, P.StrokeColor, k)[:3], m[4:7], rtol=0, atol=golden.TOL,
-                                               err_msg=f"{at}: stroke colour")
+                    np.testing.assert_allclose(prop(g, P.StrokeColor, 1 + k)[:3], m[4:7], rtol=0, atol=golden.TOL,
+                                               err_msg=f"{where}: stroke colour")
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -169,3 +219,50 @@ def test_the_count_reveals_still_refuse_a_typeset_subject(cls, fake) -> None:
     s.timeline = Sequential(getattr(palladion, cls)(eq))
     with pytest.raises(NotImplementedError, match="letters or glyphs"):
         s.to_wire()
+
+
+@pytest.mark.parametrize("cls", ["ShowIncreasingSubsets", "ShowSubmobjectsOneByOne"])
+def test_the_count_reveals_of_a_group_of_texts_ask_no_glyph_structure(cls) -> None:
+    """They count the group's members and paint each whole: an undeclared text paints on
+    its own node, so a provider of ink boxes alone, which has no structure to give, is
+    enough, as before the reveals walked glyphs."""
+    import palladion
+    from palladion import Text, VGroup
+    from palladion.mobject.typeset import RecordedBoxes
+
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.2, 1.0, 0.7))):
+        one, two = Text("one"), Text("two")
+        s = Scene(fps=30)
+        s.add(VGroup(one, two))
+        s.timeline = Sequential(getattr(palladion, cls)(VGroup(one, two)))
+        s.to_wire()
+        assert not getattr(one, "glyphs_declared", False) and one._glyphs is None
+
+
+def test_a_passing_flash_of_a_fresh_equation_leaves_each_glyph_whole(fake, monkeypatch) -> None:
+    """Its clean-up is built from the same declared members as its progress: each glyph
+    of an equation never declared before is flashed, and left whole after it."""
+    from palladion import MathTex, ShowPassingFlash
+
+    _stand_in(monkeypatch)
+    eq = MathTex("x", "+", "y", key="owner")
+    s = Scene(fps=30)
+    s.add(eq)
+    s.timeline = Sequential(ShowPassingFlash(eq, key="w"), Wait(1 / 30, key="after"))
+    model = Model(s.to_wire())
+    spans = _spans(model, 30, {"w": (0, 30), "after": (30, 31)})
+    at = model.node("owner")
+    wired = [i for i, parent in enumerate(model.parents) if parent == at]
+    assert len(wired) == 3 and all(model.types[i] == "Glyph" for i in wired)
+    for i in wired:
+        assert model.clips(i, P.TrimEnd), "each glyph is flashed"
+        assert model.value(i, P.TrimStart, 30, spans, unset=UNSET[P.TrimStart]) == (0.0,)
+        assert model.value(i, P.TrimEnd, 30, spans, unset=UNSET[P.TrimEnd]) == (1.0,)
+
+
+def test_the_inverted_walk_inverts_a_shared_part_once_per_visit(fake) -> None:
+    """Manim's recursive `invert` reverses a part held by two groups twice: x, y."""
+    from palladion import MathTex, VGroup
+
+    p = MathTex("xy")[0]
+    assert [g.index for g in drawn_members(VGroup(VGroup(p), VGroup(p)), inverted=True)] == [0, 1]

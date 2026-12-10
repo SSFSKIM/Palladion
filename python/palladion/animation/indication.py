@@ -54,6 +54,7 @@ from ._base import HandOver, ManimAnimation, ManimGroup
 from .creation import Create, ShowPartial
 from .fading import FadeIn, FadeOut
 from .recorded import Recorded
+from .reveal import drawn_members
 
 
 def child_key(key: str | None, role: str) -> str | None:
@@ -168,13 +169,14 @@ class ShowPassingFlash(ShowPartial):
         """Each member's range, and what it is left with: Manim's `clean_up_from_scene`
         makes each path whole again (`pointwise_become_partial(start, 0, 1)`), which the
         member's answer for the range [0, 1] says."""
+        reveals = super()._set_up()  # the drawn members, declared first (`drawn_members`)
         whole = {}
-        for m in self.mobjects[0].family_members_with_points():
+        for m in drawn_members(self.mobjects[0]):  # the same list: nothing is declared again
             for c in m._reveal(lambda p: 0.0, lambda p: 1.0):
                 whole[(id(c.node), c.prop)] = c
         return [(f, [replace(c, finish=lambda cur, w=whole[(id(c.node), c.prop)]: tuple(w.value(1.0, cur)))
                      for c in made])
-                for f, made in super()._set_up()]
+                for f, made in reveals]
 
 
 class ShowPassingFlashWithThinningStrokeWidth(AnimationGroup):
