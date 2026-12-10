@@ -18,8 +18,9 @@ follows. A read of the points themselves (`points`, `get_all_points`,
 `point_from_proportion`, ..., on the region or on a group that holds it) is refused: they
 are the engine's at each frame, not numbers in Python.
 
-Until V3's box hook is under this package, a region inside a rigid owner
-(`InWorld(VGroup(region))`) is refused by the owner's read of its points.
+Placement reaches the box through V3's hooks (`_base_box`, `_placed_local_groups`,
+`_refuses_point_reads`), so a group and a rigid owner (`InWorld(VGroup(region))`) place by
+it and refuse a read of its points the same way.
 
 **Not clipped.** A constant region is clipped to the engine's box at build
 (`graphing.clip_to_box`); a moving region reaches the renderer whole, as a filled plot
@@ -49,9 +50,6 @@ from palladion.theme.colors import Color
 from palladion.theme.default import current_theme
 
 _NONE3 = (None, None, None)
-# The reads of points themselves, refused on a region and on a group that holds one.
-_POINT_READS = frozenset({"get_all_points", "get_points_defining_boundary", "get_center_of_mass",
-                          "get_boundary_point", "point_from_proportion", "get_anchors", "get_subpaths"})
 
 
 def _prop_named(node, pid: int) -> Prop:
@@ -146,31 +144,43 @@ class MovingRegion(Mobject):
         pole's vertex is not finite)."""
         return at_base(self._vertices, type(self).__name__)
 
-    def _base_box(self, which: str = "points"):
-        """The box (lo, hi) of the finite vertices at the base values, in the region's own
-        coordinates (V3's hook: placement maps it through the node's transform and its
-        owners' as it maps any handle's points); a pole's vertex, not drawn, is not in it. A
-        polygon's anchors are its points, so `which` names the same box."""
+    def _drawn_vertices(self) -> list:
+        """The finite vertices at their base values (a pole's vertex, not drawn, is not
+        placed either), mapped through the node's transform into the coordinates it is
+        drawn in, as one point group: an offset that is an expression stays one."""
         pts = self._base_vertices()
         pts = pts[np.all(np.isfinite(pts), axis=1)]
-        if len(pts) == 0:
+        return frame_of(self).map_groups([(pts, _NONE3)]) if len(pts) else []
+
+    # -- placement: V3's box hooks -------------------------------------------------------
+    def _base_box(self, which: str = "points"):
+        """V3's hook: the box (lo, hi) placement reads, in the coordinates the node is drawn
+        in, with every value at its base value (an expression offset too). A polygon's
+        anchors are its points, so `which` names the same box. Placement itself reads
+        `_placed_local_groups`, which keeps more."""
+        groups = self._drawn_vertices()
+        if not groups:
             return [0.0] * 3, [0.0] * 3
+        pts, off = groups[0]
+        pts = pts + at_base([0.0 if o is None else o for o in off], type(self).__name__)
         return list(pts.min(axis=0)), list(pts.max(axis=0))
 
-    # -- placement: the box at the base values -------------------------------------------
-    def _scene_groups(self, anchors: bool) -> list:
-        """What placement reduces, its own and a group's that holds it (`get_center`,
-        `next_to`, `width`, ...): the finite vertices at their base values, mapped through
-        the node's transform and its owners' as the kernel maps any handle's points (an
-        offset that is an expression stays one), then reduced, so a turn takes the box of
-        the turned vertices. A read of points themselves, through a group too, is
-        refused (`_POINT_READS`)."""
-        if _authored_method() in _POINT_READS:
-            self._point_groups(anchors)
-        pts = self._base_vertices()
-        pts = pts[np.all(np.isfinite(pts), axis=1)]  # a pole's vertex is not drawn: not placed either
-        member_read(self)
-        return to_scene(self, frame_of(self).map_groups([(pts, _NONE3)])) if len(pts) else []
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """What placement reduces, its own and an owner's that holds it (`get_center`,
+        `next_to`, `width`, ...): the drawn vertices (`_drawn_vertices`) rather than the
+        eight corners of `_base_box`, so an expression offset of the region's own
+        transform is followed, and a turn takes the box of the turned vertices, as a
+        turned polygon's points give it."""
+        return self._drawn_vertices()
+
+    def _refuses_point_reads(self) -> str:
+        """V3's hook: a read that hands points out, on the region or on a group holding it,
+        is refused (they are the engine's at each frame); box reads take `_base_box`."""
+        return (f"{type(self).__name__}: {_authored_method()} reads its points, which follow a value that "
+                "varies: they are the engine's at each frame, not numbers in Python. Placement reads its box "
+                "at the base values (get_center, get_critical_point, width, next_to), and get_start and "
+                "get_end its first vertex as an expression; to follow its box, read it from `.live` "
+                "(node.read_box, the engine's box of the drawn points)")
 
     def get_start(self):
         """Manim's first point of the polygon, its first vertex: an expression of what the
@@ -191,11 +201,7 @@ class MovingRegion(Mobject):
         return 4 * len(self._vertices)
 
     def _point_groups(self, anchors: bool) -> list:
-        raise TypeError(f"{type(self).__name__}: {_authored_method()} reads its points, which follow a value that "
-                        "varies: they are the engine's at each frame, not numbers in Python. Placement reads its box "
-                        "at the base values (get_center, get_critical_point, width, next_to), and get_start and "
-                        "get_end its first vertex as an expression; to follow its box, read it from `.live` "
-                        "(node.read_box, the engine's box of the drawn points)")
+        raise TypeError(self._refuses_point_reads())
 
     def get_all_points(self):
         return self._point_groups(False)

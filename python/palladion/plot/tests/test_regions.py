@@ -226,9 +226,11 @@ def test_placement_follows_offsets_as_for_any_shape_and_reads_the_vertices_at_ba
     dot = Dot().next_to(moving, RIGHT)
     assert all(isinstance(c, float) for c in dot.get_center())
     assert dot.get_left()[0] == pytest.approx(ax.c2p(2.0)[0] + 0.25, abs=1e-12)
-    lo, hi = moving._base_box()  # in its own coordinates, before its transform
+    lo, hi = moving._base_box()  # V3's coordinates: where the node is drawn, its transform applied
     moving.shift((1.0, 0.0, 0.0))
-    assert moving._base_box() == (lo, hi) and moving.get_right()[0] == pytest.approx(hi[0] + 1.0)
+    lo2, hi2 = moving._base_box()
+    np.testing.assert_allclose((lo2, hi2), (np.add(lo, (1, 0, 0)), np.add(hi, (1, 0, 0))), atol=1e-12)
+    assert moving.get_right()[0] == pytest.approx(hi[0] + 1.0)
 
 
 def test_reads_of_its_points_are_refused_and_its_ends_follow() -> None:
@@ -249,6 +251,22 @@ def test_reads_of_its_points_are_refused_and_its_ends_follow() -> None:
     np.testing.assert_allclose(at_base(start, "t"), ax.c2p(2.0), atol=1e-12)
     t.value = (2.5, 0.0)
     np.testing.assert_allclose(at_base(end, "t"), ax.c2p(2.5), atol=1e-12)
+
+
+def test_a_rigid_owner_places_by_the_regions_box_and_refuses_its_points() -> None:
+    from palladion.mobject.embed import InWorld
+
+    k = _tracker(0.5).read("value")
+    ax = Axes()
+    area = ax.get_area(ax.plot(np.sin), x_range=(0, _tracker(2.0).read("value")))
+    lo, hi = area._base_box()
+    area.shift((k, 0.0, 0.0))
+    world = InWorld(VGroup(area))
+    x = world.get_right()[0]
+    assert isinstance(x, type(k))  # the region's expression offset is followed under the owner
+    assert float(at_base([x], "x")[0]) == pytest.approx(hi[0] + 0.5, abs=1e-12)  # k at its base, 0.5
+    with pytest.raises(TypeError, match=r"\.live"):
+        world.get_all_points()
 
 
 def test_a_region_is_revealed_by_its_trim_and_takes_a_paths_keywords() -> None:
