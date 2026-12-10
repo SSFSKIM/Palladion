@@ -102,7 +102,16 @@
 // composed per step in double and evaluated in the fragment with exact products and compensated sums to
 // the path point as hi + lo, about 2^-44 of itself, tier1_card_map.slang), not the rasteriser's
 // interpolation, so the variants and the backends evaluate the same function and a glyph edge the scene
-// puts on the pixel grid stays on it at any distance from the card's origin. Coverage
+// puts on the pixel grid stays on it at any distance from the card's origin. The glyph map and the
+// card's quad and depth plane are two roundings of one matrix: the map is composed from the card's
+// plane-to-clip matrix in double, the quad and the depth plane read its float copy (so K6.g's ties and
+// the tile depth keep their bits); the two place a point up to about 2^-24 of its distance in pixels
+// from the card's origin apart (1e-4 of a pixel 1600 pixels out at 4K). Composing the map from the float
+// copy instead puts that sliver beside every grid-aligned edge, so they stay separate. On Metal the map's
+// point and derivatives are the CPU mirror's bits (as measured on the M2 Pro); on Vulkan the division is
+// within 2.5 ULP, so the point is within 2^-41.8 of itself of the CPU's, a bound CardMapGpu
+// (tests/card_depth_gpu_test.cpp) holds, and which a device whose fma rounds its product (the
+// specification allows it) exceeds by five orders, so that test detects one. Coverage
 // is continuous in the card's pose (it never switches between two values as a feature crosses a pixel's
 // centre) and exact for an affine view. Under perspective it is within about 0.005 of the exact area of
 // the true footprint (the pixel's square through the homography) on text more than 10 degrees from
