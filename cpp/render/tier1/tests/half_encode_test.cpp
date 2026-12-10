@@ -7,8 +7,10 @@
 // the report to $PALLADION_ARTIFACTS, and fails nothing on a mismatch. Tier 0's encode is gated
 // elsewhere, by tier0-gpu's mirror row and tier0-xbackend.
 //
-// It runs only inside a gate job (PALLADION_GATE_HOST set): the gate's GPU hosts are the mini and the
-// L4, and the owner's MacBook, which drives a display, is never one. Elsewhere it skips. A NaN is
+// It runs only inside a gate job (PALLADION_GATE_HOST set) on a machine that sets no GPU load limit:
+// the gate's GPU hosts are the mini and the L4, and the owner's MacBook, which drives a display, sets
+// PALLADION_LOAD_CEILING in its machine.env (tools/env), so a gate role taken there with `--as`
+// still skips it. Elsewhere it skips. A NaN is
 // outside the rule (clamp and min are undefined on one in SPIR-V), so NaN inputs are not compared.
 #include <gtest/gtest.h>
 
@@ -59,6 +61,8 @@ class HalfEncode : public ::testing::Test {
   void SetUp() override {
     if (!std::getenv("PALLADION_GATE_HOST"))
       GTEST_SKIP() << "runs only inside a gate job (PALLADION_GATE_HOST): the exhaustive encode runs on the gate's GPU hosts";
+    if (std::getenv("PALLADION_LOAD_CEILING"))
+      GTEST_SKIP() << "not on a machine with a GPU load limit (PALLADION_LOAD_CEILING, machine.env): it drives a display";
 #if defined(__APPLE__)
     const rhi::Backend b = rhi::Backend::Metal;
 #else
@@ -94,16 +98,33 @@ class HalfEncode : public ::testing::Test {
     pd.label = "test.half_encode";
     rhi::ComputePipeline* pipe = d.createComputePipeline(pd);
     EXPECT_TRUE(pipe);
-    rhi::Buffer* out[2];
-    rhi::Buffer* base[2];
-    rhi::Buffer* rb[2];
-    rhi::BindGroup* group[2];
+    if (!pipe) return r;
+    rhi::Buffer* out[2] = {};
+    rhi::Buffer* base[2] = {};
+    rhi::Buffer* rb[2] = {};
+    rhi::BindGroup* group[2] = {};
     for (int k = 0; k < 2; ++k) {
       out[k] = d.createBuffer({kChunkBytes, rhi::kBufStorage | rhi::kBufCopySrc, "test.half_encode.out"});
       base[k] = d.createBuffer({16, rhi::kBufStorage | rhi::kBufCopyDst, "test.half_encode.base"});
       rb[k] = d.createBuffer({kChunkBytes, rhi::kBufReadback | rhi::kBufCopyDst, "test.half_encode.read"});
       const rhi::BindGroupEntry entries[] = {{0, out[k]}, {1, base[k]}};
-      group[k] = d.createBindGroup({layout, std::span(entries, 2), "test.half_encode"});
+      if (out[k] && base[k] && rb[k]) group[k] = d.createBindGroup({layout, std::span(entries, 2), "test.half_encode"});
+    }
+    auto release = [&] {
+      for (int k = 0; k < 2; ++k) {
+        if (group[k]) d.destroy(group[k]);
+        if (rb[k]) d.destroy(rb[k]);
+        if (base[k]) d.destroy(base[k]);
+        if (out[k]) d.destroy(out[k]);
+      }
+      d.destroy(pipe);
+      d.destroy(layout);
+      d.destroy(m);
+    };
+    if (!group[0] || !group[1]) {
+      ADD_FAILURE() << name << ": the probe's buffers or bind groups could not be made";
+      release();
+      return r;
     }
     auto submit = [&](uint32_t c) {
       const int k = int(c % 2);
@@ -126,6 +147,12 @@ class HalfEncode : public ::testing::Test {
       d.wait(pending);
       if (c + 1 < kChunks) pending = submit(c + 1);
       const uint32_t* got = static_cast<const uint32_t*>(d.mapRead(rb[c % 2]));
+      if (!got) {
+        ADD_FAILURE() << name << ": chunk " << c << "'s readback could not be mapped";
+        if (c + 1 < kChunks) d.wait(pending);
+        release();
+        return r;
+      }
       const uint32_t first = uint32_t(uint64_t(c) * 2 * kChunkWords);
       std::vector<std::thread> pool;
       for (unsigned t = 0; t < threads; ++t)
@@ -150,18 +177,11 @@ class HalfEncode : public ::testing::Test {
       r.compared += p.compared;
       r.mismatched += p.mismatched;
       r.flushed += p.flushed;
-      for (const auto& f : p.first)
-        if (r.first.size() < 8) r.first.push_back(f);
+      r.first.insert(r.first.end(), p.first.begin(), p.first.end());
     }
-    for (int k = 0; k < 2; ++k) {
-      d.destroy(group[k]);
-      d.destroy(rb[k]);
-      d.destroy(base[k]);
-      d.destroy(out[k]);
-    }
-    d.destroy(pipe);
-    d.destroy(layout);
-    d.destroy(m);
+    std::sort(r.first.begin(), r.first.end());  // the lowest inputs first, whichever worker met them
+    if (r.first.size() > 8) r.first.resize(8);
+    release();
     r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     return r;
   }

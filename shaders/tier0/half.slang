@@ -2,10 +2,11 @@
 // f2h is the device's cast: on SPIR-V GLSL.std.450 PackHalf2x16, which needs no 16-bit capability
 // (Slang's f32tof16 there goes through a half type and declares Float16 and Int16); on Metal, a
 // conversion to half. The CPU's to_half (gpu_resolve.cpp) is the rule it must equal: round to
-// nearest, ties to even, subnormals kept, beyond the largest half an infinity. tier0-gpu's mirror
-// row (b_s identical) and tier0-xbackend (b_s hashes equal across the hosts) fail if a device's cast
-// moves off it; the reported HalfEncode (cpp/render/tier1/tests/half_encode_test.cpp) runs it over
-// every finite float and both infinities. A NaN is outside the rule.
+// nearest, ties to even, subnormals kept, a magnitude from 65520 up an infinity (below that it rounds
+// to at most 65504). tier0-gpu's mirror row (b_s identical) and tier0-xbackend (b_s hashes equal
+// across the hosts) fail if a device's cast moves off it; the reported HalfEncode
+// (cpp/render/tier1/tests/half_encode_test.cpp) runs it over every finite float and both infinities.
+// A NaN is outside the rule.
 uint f2h(float f) {
   __target_switch {
   case spirv:
