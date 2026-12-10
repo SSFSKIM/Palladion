@@ -1511,7 +1511,7 @@ TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
   const std::uint32_t g = p.group();
   p.pkg->composition->view_group = g;
   p.t().root = p.frames(10);
-  square(p, 0.3, {0, 0}, g);
+  const std::uint32_t inside = square(p, 0.3, {0, 0}, g);
   const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
   avoid(p, label, {{3, 0}}, {g});
   ir::Diagnostics e;
@@ -1519,6 +1519,51 @@ TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
   const auto held = messages_of(e, "LAYOUT_UNSUPPORTED");
   ASSERT_EQ(held.size(), 1u) << et::messages(e);
   EXPECT_TRUE(has(held[0], "holds the camera's view group")) << held[0];
+  // A node outside the group with an obstacle under it.
+  p.pkg->composition->nodes[label]->avoid->obstacles = {inside};
+  ir::Diagnostics f;
+  EXPECT_FALSE(run(p, f));
+  const auto under = messages_of(f, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(under.size(), 1u) << et::messages(f);
+  EXPECT_TRUE(has(under[0], "lies under the camera's view group")) << under[0];
+  // The remedy as worded: both under the group builds.
+  p.pkg->composition->nodes[label]->parent = std::int32_t(g);
+  ir::Diagnostics ok;
+  auto x = run(p, ok);
+  ASSERT_TRUE(x) << et::messages(ok);
+  expect_origins(*x, label, {{0, {3, 0}}});
+}
+
+// In a package with a view group, a node and its obstacles that all lie outside the group measure in
+// frame units, as without one (range.h's coordinates): the camera's zoom (0.25, under which the
+// first candidate's gap would be four times as wide in the group's units) reaches neither, and the
+// rows are those of a package with no view group.
+TEST(ViewGroupLayout, OutsideTheGroupAvoidanceMeasuresInFrameUnits) {
+  std::optional<std::string> want;
+  for (const bool grouped : {false, true}) {
+    SCOPED_TRACE(grouped);
+    et::Package p;
+    p.t().root = p.frames(10);
+    const std::uint32_t g = p.group();
+    const std::uint32_t block = square(p, 0.5, {0, 0}, 0);
+    filled(p, block);
+    const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
+    filled(p, square(p, 0.5, {0, 0}, g));  // the group's content: camera content where it is the view group
+    if (grouped) {
+      p.pkg->composition->view_group = g;
+      p.base(g, P::Scale, et::constant({0.25, 0.25, 1}));
+      sdk_stroke(p, g);
+    }
+    // (0.85, 0) keeps 0.13 from the block's stroke in frame units: clear of 0.1.
+    avoid(p, label, {{0.85, 0}, {3, 0}}, {block});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, {0.85, 0}}});
+    const std::string got = rows_of(*x);
+    if (!want) want = got;
+    EXPECT_EQ(got, *want);
+  }
 }
 
 // A flex row under the camera's view group: three squares (half-size 1) in a row 10 wide with a
