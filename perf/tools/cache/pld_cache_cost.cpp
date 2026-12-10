@@ -129,7 +129,6 @@ int main(int argc, char** argv) {
   }
   const fs::path run = run_template;
   const fs::path root = run / "cache";
-  const dl::FrameCache cache(root / "frames", epoch, levels.front());
 
   auto pass = [&](const dl::FrameCache* c, bool read_pixels, bool cache_read = true, unsigned threads = 0) {
     dl::RenderOptions o;
@@ -150,18 +149,29 @@ int main(int argc, char** argv) {
   pass(nullptr, false);  // warms the pipelines and the device
   const auto [gpu_only, s0] = pass(nullptr, false);
   const auto [no_cache, s1] = pass(nullptr, true);
-  // One cold pass per (level, writers), each into an empty cache of its own.
+  // One cold pass per (level, writers), each into an empty cache of its own. The first one's
+  // cache is kept: it is the warm pass's and the hit parts', and its row is the headline.
   std::string cold_rows;
+  const dl::FrameCache cache(root / "frames", epoch, levels.front());
+  double cold = 0;
+  dl::RenderStats s2;
+  bool first = true;
   for (int level : levels)
     for (unsigned threads : writers) {
       const fs::path croot = run / ("cold-" + std::to_string(level) + "-" + std::to_string(threads));
       const dl::FrameCache c(croot / "frames", epoch, level);
-      const auto [per_frame, s] = pass(&c, true, false, threads);
-      if (s.rendered != frames.size() || s.cached != 0) {
-        std::fprintf(stderr, "pld-cache-cost: a cold pass rendered %llu of %zu frames (%llu cached): not every frame's work\n",
-                     (unsigned long long)s.rendered, frames.size(), (unsigned long long)s.cached);
+      const auto [per_frame, s] = pass(first ? &cache : &c, true, false, threads);
+      if (s.rendered != frames.size() || s.cached != 0 || s.stored != frames.size()) {
+        std::fprintf(stderr, "pld-cache-cost: a cold pass (level %d, %u writers) rendered %llu of %zu frames (%llu "
+                     "cached) and stored %llu: not every frame's work%s%s\n", level, threads,
+                     (unsigned long long)s.rendered, frames.size(), (unsigned long long)s.cached,
+                     (unsigned long long)s.stored, s.store_error.empty() ? "" : "; ", s.store_error.c_str());
         fs::remove_all(run);
         return 1;
+      }
+      if (first) {
+        cold = per_frame;
+        s2 = s;
       }
       const auto& wc = s.cache_writes;
       const double st = s.stored ? double(s.stored) : 1.0;
@@ -175,9 +185,9 @@ int main(int argc, char** argv) {
                     wc.writers.zstd_ms / st, wc.writers.write_ms / st);
       cold_rows += row;
       fs::remove_all(croot);
+      first = false;
     }
   const int level = levels.front();
-  const auto [cold, s2] = pass(&cache, true, false, writers.front());
   const auto [warm, s3] = pass(&cache, true);
 
   // A hit's parts, entry by entry, and an entry's encode alone.

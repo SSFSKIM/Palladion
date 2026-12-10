@@ -6,7 +6,7 @@
 //                    [--no-reuse] [--entity] [--no-cache]
 //   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]
 //   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
-//                    [--frames LIST] [--no-cache]
+//                    [--frames LIST] [--no-cache] [--cache-write]
 //   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
@@ -70,7 +70,7 @@ const char* kUsageText =
     "[--entity] [--no-cache]\n"
     "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]\n"
     "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
-    "[--frames LIST] [--no-cache]\n"
+    "[--frames LIST] [--no-cache] [--cache-write]\n"
     "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
@@ -89,6 +89,7 @@ struct Args {
   fs::path package, out, frames_file, blob_root, png;
   std::string preset = "preview", frames, sink = "hardware", descriptor;
   bool cache = true;
+  bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0;
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
@@ -113,6 +114,7 @@ Args parse(int argc, char** argv) {
     };
     if (s == "--preset") a.preset = value(), a.preset_given = true;
     else if (s == "--no-cache") a.cache = false;
+    else if (s == "--cache-write") a.cache_write = true;
     else if (s == "--png") a.png = value();
     else if (s == "--sink") {
       a.sink = value();
@@ -371,7 +373,7 @@ int encode(cli::Client& c, const Args& a) {
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateEncodeRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
                                         package_hash(a).c_str(), settings(b, a), out.c_str(), a.sink.c_str(), &frames,
-                                        a.cache));
+                                        a.cache, a.cache_write));
   const cli::Reply reply = c.call("encode", bytes(b));
   const auto* r = reply_as<W::EncodeReply>(reply);
   const bool ok = print_outcome(r->outcome());

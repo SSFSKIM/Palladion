@@ -246,6 +246,10 @@ table EncodeRequest {
   sink: string;        // "hardware" when empty, "readback" or "nv12"
   frames: [long];
   cache: bool = true;
+  // Also write an entry for each frame rendered (off: an encode reads the cache but writes it
+  // only on request, until a cold write costs little more than no cache; C1's ruling on K9.c's
+  // cost table).
+  cache_write: bool = false;
 }
 table EncodeReply {
   outcome: Outcome;

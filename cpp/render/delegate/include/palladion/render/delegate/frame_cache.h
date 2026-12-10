@@ -108,6 +108,9 @@ class FrameCache {
   static constexpr std::size_t kHeaderBytes = 128;
 
  private:
+  // The entry in this thread's scratch, valid until the thread's next encode.
+  std::span<const std::uint8_t> encode_scratch(const ir::Hash& render_key, std::uint32_t width, std::uint32_t height,
+                                               std::span<const std::uint8_t> rgba8, WriteCost* cost) const;
   std::filesystem::path dir_;
   int level_;
 };
@@ -161,8 +164,7 @@ class EntryWriter {
     std::uint64_t errors = 0;  // entries that could not be written or published (each a later miss)
     std::string first_error;
     unsigned threads = 0;
-    double push_wait_ms = 0;  // the caller's time in push(), blocked on the writers or the cap (with
-                              // the publication it does at the cap, also in publish_ms)
+    double push_wait_ms = 0;  // the caller's time in push() waiting on the writers (behind, or the cap)
     double publish_ms = 0;    // the caller's time in publish_ready() and finish()'s publication
     double finish_wait_ms = 0;  // the caller's time in finish() waiting for the last writes
     FrameCache::WriteCost writers;  // summed over every writer thread

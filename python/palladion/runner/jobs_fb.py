@@ -2174,8 +2174,15 @@ class EncodeRequest(object):
             return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
         return True
 
+    # EncodeRequest
+    def CacheWrite(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(20))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def EncodeRequestStart(builder):
-    builder.StartObject(8)
+    builder.StartObject(9)
 
 def EncodeRequestAddJobsSchema(builder, jobsSchema):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(jobsSchema), 0)
@@ -2203,6 +2210,9 @@ def EncodeRequestStartFramesVector(builder, numElems):
 
 def EncodeRequestAddCache(builder, cache):
     builder.PrependBoolSlot(7, cache, 1)
+
+def EncodeRequestAddCacheWrite(builder, cacheWrite):
+    builder.PrependBoolSlot(8, cacheWrite, 0)
 
 def EncodeRequestEnd(builder):
     return builder.EndObject()
