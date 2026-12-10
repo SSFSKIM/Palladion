@@ -5,6 +5,10 @@ the numpy ufuncs in `UFUNCS` (through `__array_ufunc__`) and the numpy functions
 `ARRAY_FUNCTIONS` (through `__array_function__`) build new nodes; equal nodes are
 the same object (hash-consed), so a scene's graph shares its subexpressions.
 
+An Expr's binary operator leaves an array operand of dimension above 0 to numpy, so
+`x * a` broadcasts through `__array_ufunc__` into the object array `a * x` gives (`==`
+and `!=` excepted); a 0-d array is a number, and a list or tuple is refused.
+
 Leaves: `time()` (absolute scene time in seconds), `param(i)` (a domain parameter
 whose meaning the consumer states: a curve's t, a surface's u and v, a rate
 function's progress), runtime inputs (`Scene.runtime_input`), constants, and reads
@@ -85,6 +89,12 @@ def call_site() -> tuple[str, int]:
     if f is None:
         return ("<unknown>", 0)
     return (f.f_code.co_filename, f.f_lineno)
+
+
+def _array(o) -> bool:
+    """Whether a binary operator's operand is numpy's to broadcast: an array of dimension
+    above 0 (a 0-d array is a number, as a numpy scalar is)."""
+    return isinstance(o, np.ndarray) and o.ndim > 0
 
 
 def _bits(v: float) -> int:
@@ -241,42 +251,45 @@ class Expr:
     def __trunc__(self): return where(self < 0, ceil(self), floor(self))
 
     # -- arithmetic ----------------------------------------------------------
-    def __add__(self, o): return _binary(Op.Add, self, o)
-    def __radd__(self, o): return _binary(Op.Add, o, self)
-    def __sub__(self, o): return _binary(Op.Sub, self, o)
-    def __rsub__(self, o): return _binary(Op.Sub, o, self)
-    def __mul__(self, o): return _binary(Op.Mul, self, o)
-    def __rmul__(self, o): return _binary(Op.Mul, o, self)
-    def __truediv__(self, o): return _binary(Op.Div, self, o)
-    def __rtruediv__(self, o): return _binary(Op.Div, o, self)
-    def __pow__(self, o): return _binary(Op.Pow, self, o)
-    def __rpow__(self, o): return _binary(Op.Pow, o, self)
+    # An array operand of dimension above 0 is numpy's: NotImplemented hands `x * RIGHT` to
+    # the array's reflected operator, which broadcasts through __array_ufunc__ as `RIGHT * x`
+    # does (where numpy has no traced ufunc, as for `&`, its refusal is __array_ufunc__'s).
+    def __add__(self, o): return NotImplemented if _array(o) else _binary(Op.Add, self, o)
+    def __radd__(self, o): return NotImplemented if _array(o) else _binary(Op.Add, o, self)
+    def __sub__(self, o): return NotImplemented if _array(o) else _binary(Op.Sub, self, o)
+    def __rsub__(self, o): return NotImplemented if _array(o) else _binary(Op.Sub, o, self)
+    def __mul__(self, o): return NotImplemented if _array(o) else _binary(Op.Mul, self, o)
+    def __rmul__(self, o): return NotImplemented if _array(o) else _binary(Op.Mul, o, self)
+    def __truediv__(self, o): return NotImplemented if _array(o) else _binary(Op.Div, self, o)
+    def __rtruediv__(self, o): return NotImplemented if _array(o) else _binary(Op.Div, o, self)
+    def __pow__(self, o): return NotImplemented if _array(o) else _binary(Op.Pow, self, o)
+    def __rpow__(self, o): return NotImplemented if _array(o) else _binary(Op.Pow, o, self)
     def __neg__(self): return _unary(Op.Neg, self)
     def __pos__(self): return self
     def __abs__(self): return _unary(Op.Abs, self)
     def __floor__(self): return _unary(Op.Floor, self)
     def __ceil__(self): return _unary(Op.Ceil, self)
-    def __mod__(self, o): return mod(self, o)
-    def __rmod__(self, o): return mod(o, self)
-    def __floordiv__(self, o): return floor_divide(self, o)
-    def __rfloordiv__(self, o): return floor_divide(o, self)
-    def __divmod__(self, o): return floor_divide(self, o), mod(self, o)
-    def __rdivmod__(self, o): return floor_divide(o, self), mod(o, self)
+    def __mod__(self, o): return NotImplemented if _array(o) else mod(self, o)
+    def __rmod__(self, o): return NotImplemented if _array(o) else mod(o, self)
+    def __floordiv__(self, o): return NotImplemented if _array(o) else floor_divide(self, o)
+    def __rfloordiv__(self, o): return NotImplemented if _array(o) else floor_divide(o, self)
+    def __divmod__(self, o): return NotImplemented if _array(o) else (floor_divide(self, o), mod(self, o))
+    def __rdivmod__(self, o): return NotImplemented if _array(o) else (floor_divide(o, self), mod(o, self))
     # `==` and `!=` are conditions, as `<` is (the module's documentation): a Python
     # branch on one meets the escape rule, which names where(); a constant one is its
     # value. Identity is `is`; the hash stays identity's.
     __hash__ = object.__hash__
     def __eq__(self, o): return eq(self, o) if isinstance(o, _NUMBERS) else NotImplemented
     def __ne__(self, o): return logical_not(eq(self, o)) if isinstance(o, _NUMBERS) else NotImplemented
-    def __lt__(self, o): return _compare(Op.Lt, self, o)
-    def __le__(self, o): return _compare(Op.Le, self, o)
-    def __gt__(self, o): return _compare(Op.Lt, o, self)
-    def __ge__(self, o): return _compare(Op.Le, o, self)
+    def __lt__(self, o): return NotImplemented if _array(o) else _compare(Op.Lt, self, o)
+    def __le__(self, o): return NotImplemented if _array(o) else _compare(Op.Le, self, o)
+    def __gt__(self, o): return NotImplemented if _array(o) else _compare(Op.Lt, o, self)
+    def __ge__(self, o): return NotImplemented if _array(o) else _compare(Op.Le, o, self)
     def __invert__(self): return logical_not(self)
-    def __and__(self, o): return logical_and(self, o)
-    def __rand__(self, o): return logical_and(o, self)
-    def __or__(self, o): return logical_or(self, o)
-    def __ror__(self, o): return logical_or(o, self)
+    def __and__(self, o): return NotImplemented if _array(o) else logical_and(self, o)
+    def __rand__(self, o): return NotImplemented if _array(o) else logical_and(o, self)
+    def __or__(self, o): return NotImplemented if _array(o) else logical_or(self, o)
+    def __ror__(self, o): return NotImplemented if _array(o) else logical_or(o, self)
 
     # numpy calls these methods on object arrays (np.sin(array_of_exprs)).
     def sin(self): return _unary(Op.Sin, self)
@@ -379,9 +392,14 @@ def const(v: float) -> Expr:
 
 
 def lift(v) -> Expr:
-    """An Expr for `v`: an Expr itself, or a Python or numpy number as a constant."""
+    """An Expr for `v`: an Expr itself, or a Python or numpy number (a 0-d array
+    included) as a constant."""
     if isinstance(v, Expr):
         return v
+    if isinstance(v, np.ndarray) and v.ndim == 0:  # a 0-d array is its number, as numpy reads it
+        v = v[()]
+        if isinstance(v, Expr):
+            return v
     if isinstance(v, (bool, np.bool_)):
         return const(bool(v))
     if isinstance(v, (int, float, np.integer, np.floating)):
