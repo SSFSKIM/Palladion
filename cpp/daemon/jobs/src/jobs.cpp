@@ -778,8 +778,14 @@ JobReply encode_job(const JobRequest& q) {
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
-      // Null only while another encoder is open on the device, which no path of this daemon leaves.
-      if (!enc) throw JobError("encode: the device refused a command encoder");
+      // Null only while another encoder is open on the device. The job queue is serial, so one
+      // was left open (a submit that threw before ending it, say), and every later job on this
+      // device would be refused: the daemon is crash-only, so it ends, and its client starts a
+      // fresh one.
+      if (!enc) {
+        std::fprintf(stderr, "palladiond: the device refused an encode's command encoder (one was left open); exiting\n");
+        std::abort();
+      }
       bool ok = false;
       try {
         ok = sink->record(*enc, *target);
