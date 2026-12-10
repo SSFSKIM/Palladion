@@ -15,7 +15,8 @@ module, `-m`: started on the file, Python would take it for a scene script):
     cd <trunk worktree> && tools/env sh -c 'cd <this directory> && python3 -m closure_reads \
         --trunk <sha> --out <fixture>'
 
-and commit the fixture beside this file; `test_closure_reads.py` reads the head against it.
+on each platform the suite runs on (the fixture is named for it), and commit the fixtures
+beside this file; `test_closure_reads.py` reads the head against its platform's.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ import argparse
 import hashlib
 import json
 import math
+import platform
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -38,7 +41,9 @@ from palladion.theme import ORIGIN, RIGHT, UP, UR
 
 TAU = math.tau
 VALUES = (0.7, 1.0, 2.5)
-FIXTURE = Path(__file__).with_name("closure_reads.json")
+# One record per platform: libm's last bits differ between them, and the reads are exact.
+PLATFORM = f"{sys.platform}-{platform.machine()}"
+FIXTURE = Path(__file__).with_name(f"closure_reads.{PLATFORM}.json")
 
 _SCENE = TL.Scene()
 R = _SCENE.core.runtime_input("closure_reads_r", 1.0, min=0.5, max=3.0)
@@ -267,7 +272,7 @@ def main() -> None:
     ap.add_argument("--trunk", required=True, help="the commit of the checkout whose palladion is imported")
     args = ap.parse_args()
     doc = {"generator": "python/palladion/mobject/tests/closure_reads.py", "values": list(VALUES),
-           "trunk": args.trunk, "cases": record()}
+           "trunk": args.trunk, "platform": PLATFORM, "cases": record()}
     args.out.write_text(json.dumps(doc, indent=1, sort_keys=True) + "\n")
 
 

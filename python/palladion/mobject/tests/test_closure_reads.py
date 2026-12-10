@@ -24,6 +24,8 @@ _spec = importlib.util.spec_from_file_location("closure_reads", Path(__file__).w
 C = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(C)
 
+if not C.FIXTURE.is_file():
+    pytest.skip(f"no record of trunk's reads for {C.PLATFORM} (closure_reads.py makes one)", allow_module_level=True)
 FIXTURE = json.loads(C.FIXTURE.read_text())
 CASES = C.cases()
 
@@ -34,7 +36,8 @@ EMITTED = {("dashed line near, counted from its chord", 0, "dashes"): (2, 4)}
 
 
 def test_the_fixture_is_trunks_record_of_these_cases() -> None:
-    assert FIXTURE["values"] == list(C.VALUES) and sorted(FIXTURE["cases"]) == sorted(CASES)
+    assert FIXTURE["values"] == list(C.VALUES) and FIXTURE["platform"] == C.PLATFORM
+    assert sorted(FIXTURE["cases"]) == sorted(CASES)
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
