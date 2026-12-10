@@ -63,7 +63,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|INSTALL|COMPILER)$")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT)$")
       unset(${v} CACHE)
     endif()
   endforeach()
@@ -107,6 +107,43 @@ if(EXISTS "${PALLADION_SCCACHE}" AND NOT DEFINED ENV{PALLADION_NO_SCCACHE})
 endif()
 
 enable_testing()
+
+# Every test of the build ends if it runs past a bound, by whatever route ctest runs it (a preset,
+# --test-dir, a gate job): a test with no TIMEOUT of its own is given this one, at the end of the
+# configure. ctest names a test it ends ("***Timeout"). Sized from the gate's records (the K0
+# report's "Test bounds"): the slowest test seen without a bound of its own took 119 s in the
+# release build and 400 s in the sanitize build, so the defaults are about five times those. A
+# test that legitimately needs longer sets its own TIMEOUT, with the reason beside it. ctest's
+# --timeout does not lengthen a TIMEOUT; this cache variable does, for a build directory.
+set(PALLADION_TEST_TIMEOUT "" CACHE STRING
+    "Seconds a test without a TIMEOUT of its own may run (empty: 600, or 1800 in the sanitize build)")
+if(NOT PALLADION_TEST_TIMEOUT STREQUAL "" AND NOT PALLADION_TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
+  # ctest takes a TIMEOUT of 0 as none at all.
+  message(FATAL_ERROR "PALLADION_TEST_TIMEOUT is '${PALLADION_TEST_TIMEOUT}': a whole number of seconds above 0, or empty")
+endif()
+function(_pld_default_test_timeouts dir)
+  set(bound "${PALLADION_TEST_TIMEOUT}")
+  if(bound STREQUAL "")
+    if(PALLADION_SANITIZE)
+      set(bound 1800)
+    else()
+      set(bound 600)
+    endif()
+  endif()
+  get_property(tests DIRECTORY "${dir}" PROPERTY TESTS)
+  foreach(test IN LISTS tests)
+    get_test_property(${test} TIMEOUT DIRECTORY "${dir}" own)
+    if(NOT own)
+      set_tests_properties(${test} DIRECTORY "${dir}" PROPERTIES TIMEOUT ${bound})
+    endif()
+  endforeach()
+  get_property(subdirectories DIRECTORY "${dir}" PROPERTY SUBDIRECTORIES)
+  foreach(sub IN LISTS subdirectories)
+    _pld_default_test_timeouts("${sub}")
+  endforeach()
+endfunction()
+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pld_default_test_timeouts "${CMAKE_SOURCE_DIR}")
+
 if(PALLADION_SANITIZE)
   # GoogleTest compiled here, with this build's compiler and sanitizer flags
   # (deps.lock, googletest-src): libc++ marks a vector's spare capacity only in

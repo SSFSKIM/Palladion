@@ -557,12 +557,20 @@ class _Group(Item):
     def __init__(self, *items):
         super().__init__()
         self.items: list[Item] = []
+        self._sites: list = []  # where each item was placed: the group's line, or its .add()'s
         self.add(*items)
 
     def _copy_tree(self, made: dict):
         new = super()._copy_tree(made)
         new.items = [it._copy_tree(made) for it in self.items]
+        new._sites = list(self._sites)
         return new
+
+    def _site_of(self, index: int):
+        """Where item `index` was placed (the group's own site when its items were set
+        otherwise than by the constructor or `add`)."""
+        sites = getattr(self, "_sites", ())
+        return sites[index] if len(sites) == len(self.items) else self.site
 
     def add(self, *items):
         """Appends `items`; returns the group."""
@@ -571,6 +579,7 @@ class _Group(Item):
                 raise TypeError(f"{type(self).__name__} holds animations, Sequential and Parallel, "
                                 f"not {type(it).__name__}")
         self.items.extend(items)
+        self._sites.extend([call_site()] * len(items))
         for it in items:
             _take_tree(it)
         return self

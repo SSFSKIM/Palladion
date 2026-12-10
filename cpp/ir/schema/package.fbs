@@ -771,6 +771,26 @@ table Composition {
   layout_poses:[LayoutPose] (id: 9);
   /// The scene's generated video clips, in declaration order (GeneratedClip).
   generated:[GeneratedClip] (id: 10);
+  /// The 2D camera's view group (C3 V1): the node whose transform is the camera's. A
+  /// Screen draw under it reaches scene units through the nodes' local transforms below
+  /// it, composed as Read.frame's are, and the frame through the group's own transform
+  /// and what is above it (snapshot.fbs Draw2D.scene_map). 0xFFFFFFFF (the default) is
+  /// none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
+  /// a Group, when it or an ancestor is not Screen content, when it, or a node that holds
+  /// it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
+  /// a layout box or travel, and when anything under it is not Screen content, is of a kind
+  /// other than Group, Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or
+  /// has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
+  /// under it or holds it; and when a Morph is on the other side of it from its source or
+  /// its target (the three all under it, or none of them), or its source or its target
+  /// holds it (the Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds
+  /// it, has a Rotation other than the constant identity: the camera turns its content in
+  /// the frame's plane, by Angle. So is
+  /// a World, AnchorBox or PointsBox read of it or of anything
+  /// under it whose frame (Read.frame) is none or an ancestor of the view group: such a
+  /// read would carry the camera. So is an AnchorBox or PointsBox read of a node that
+  /// holds it, whatever its frame: the box takes in the camera's content.
+  view_group:uint = 4294967295 (id: 11);
 }
 
 /// A run-time input (root I2): a slider the player sets; never baked.

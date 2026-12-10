@@ -42,7 +42,7 @@ WIRE = {
 }
 # What a built package of this schema stores at its default that 33d77ccf's schema did not
 # have: (table, field) -> the default as `pld-ir dump` writes it.
-STORED_BY_DEFAULT = {("Dash", "dash_length"): "f64:0000000000000000"}
+STORED_BY_DEFAULT = {("Dash", "dash_length"): "f64:0000000000000000", ("Composition", "view_group"): 4294967295}
 
 
 def scene(dashed: bool) -> Scene:
@@ -95,16 +95,16 @@ def built_dump(pld_ir: str, wire: bytes, tmp: File) -> dict:
                                      check=True).stdout)
 
 
-def as_recorded(dump):
-    """A built package's dump without its version, and without the fields STORED_BY_DEFAULT
-    names where they hold their default."""
+def as_recorded(dump, stored=STORED_BY_DEFAULT):
+    """A built package's dump without its version, and without the fields `stored` (by default
+    STORED_BY_DEFAULT) names where they hold their default."""
     if isinstance(dump, list):
-        return [as_recorded(v) for v in dump]
+        return [as_recorded(v, stored) for v in dump]
     if not isinstance(dump, dict):
         return dump
-    return {k: as_recorded(v) for k, v in dump.items()
+    return {k: as_recorded(v, stored) for k, v in dump.items()
             if not (dump.get("_type") == "ScenePackage" and k == "schema_version")
-            and STORED_BY_DEFAULT.get((dump.get("_type"), k), object()) != v}
+            and stored.get((dump.get("_type"), k), object()) != v}
 
 
 def tables(dump, name: str) -> list[dict]:
@@ -140,8 +140,8 @@ def test_the_built_package_differs_only_by_the_default_it_stores(name, pld_ir, t
     assert len(dashes) == (2 if name == "dashed" else 0)
     assert [d["dash_length"] for d in dashes] == ["f64:0000000000000000"] * len(dashes)
     assert not tables(recorded, "Dash") or all("dash_length" not in d for d in tables(recorded, "Dash"))
-    if name == "plain":  # nothing of the field anywhere: the version is the whole difference
-        assert {k: v for k, v in dump.items() if k != "schema_version"} == recorded
+    if name == "plain":  # nothing of the field anywhere: the version and later fields' defaults are the whole difference
+        assert as_recorded(dump, {k: v for k, v in STORED_BY_DEFAULT.items() if k[0] != "Dash"}) == recorded
 
 
 if __name__ == "__main__":  # record, with the SDK on PYTHONPATH: <pld-ir> <directory>

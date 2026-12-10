@@ -86,6 +86,7 @@ class Scene:
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
         self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
+        self._view_group: N.Node | None = None
         _made.append(weakref.ref(self, _made.remove))
 
     @property
@@ -257,6 +258,23 @@ class Scene:
         self._constraints.append(c)
         return c
 
+    # -- the 2D camera's view group (C3 AD4) --------------------------------------------
+    @property
+    def view_group(self) -> N.Node | None:
+        """The 2D camera's view group (package.fbs Composition.view_group), or None (the
+        default: the world is the scene). Its transform is the camera's: a draw under it
+        reaches scene units through the transforms below it, and the stroke's test of
+        coincident ends reads those. Which node may be the group (a Group of Screen content
+        with only Screen 2D content under it, ...) is the engine's to check, when the package
+        is built. At None the package holds no field for it."""
+        return self._view_group
+
+    @view_group.setter
+    def view_group(self, node: N.Node | None) -> None:
+        if node is not None and not isinstance(node, N.Node):
+            raise TypeError(f"the view group is a node of the scene or None, not {type(node).__name__}")
+        self._view_group = node
+
     # -- layout (C3 Z6) ------------------------------------------------------------
     def layout_pose(self, container: N.Node, sets: Mapping, *, during: T.Interval, rate: Callable | None = None,
                     site=None) -> N.LayoutPose:
@@ -326,7 +344,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_inputs", "_blobs", "_narrations", "_generated", "_layout_poses")
+                 "_inputs", "_blobs", "_narrations", "_generated", "_layout_poses", "_view_group")
     _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
@@ -998,6 +1016,11 @@ class _Emitter:
             if r.frame is not None:
                 fb.ReadAddFrame(b, self.node_index[id(r.frame)])
             reads.append(fb.ReadEnd(b))
+        view_group = None
+        if s._view_group is not None:
+            if id(s._view_group) not in self.node_index:
+                raise ValueError(f"the view group {s._view_group.type_name} is not a node of this scene")
+            view_group = self.node_index[id(s._view_group)]
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)
         tracks_vec = self.vector(fb.CompositionStartTracksVector, track_offsets)
@@ -1020,6 +1043,8 @@ class _Emitter:
             fb.CompositionAddLayoutPoses(b, poses_vec)
         if generated_vec is not None:
             fb.CompositionAddGenerated(b, generated_vec)
+        if s._view_group is not None:  # none: no field, as before the member
+            fb.CompositionAddViewGroup(b, view_group)
         composition = fb.CompositionEnd(b)
 
         inputs = []

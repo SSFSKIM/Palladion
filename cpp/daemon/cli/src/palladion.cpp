@@ -21,12 +21,19 @@
 // readback sink, lossless) and FILE.json listing each frame's render key.
 // frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
 // "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
-// index or a descriptor {"v": 1, "frame": N}.
+// index or a descriptor of the index form {"v": 1, "frame": N} (an anchor is resolved by keys,
+// whose row gives its index; no command renders by anchor).
 // --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14).
 // keys prints {"render_epoch", "preset_key", "frames": [{"frame": <descriptor>, "index",
-// "frame_key", "render_key"}]} and renders nothing; FILE holds a JSON array of frame descriptors
-// {"v": 1, "frame": <index on the package's frame grid>} (fields are added, never changed), and
-// `index` is the frame index the descriptor resolves to.
+// "within", "frame_key", "render_key"}]} and renders nothing; FILE holds a JSON array of frame
+// descriptors, each exactly one of {"v": 1, "frame": <index on the package's frame grid>} and
+// {"v": 1, "anchor": "<asset id>", "edge": "start"|"end", "offset": <integer, 0 when absent>}
+// (fields are added, never changed). An anchor names a generated clip by its key, and its index
+// is the clip's solved start or end plus the offset over the half-open span [start, end): so
+// (start, -1) is the frame before the clip, (end, -1) its last frame and (end, 0) the frame
+// after it. `index` is the frame the descriptor resolves to, and `within` the keys of the
+// generated clips whose span holds it. An unknown anchor or an index off the grid fails the job
+// (FRAME_UNRESOLVED); nothing is clamped.
 // blobs prints {"store", "blobs": [{"id", "size", "role", "present", "stored"}]}: every blob
 // the package names, looked up in the blob store. LIST is frames and ranges: 0,5,10-20.
 // Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
@@ -153,17 +160,19 @@ Args parse(int argc, char** argv) {
   if (pos.empty()) throw Usage("");
   a.command = pos[0];
   if (!a.descriptor.empty()) {
-    // pick takes a frame number; frame takes a descriptor or a frame number.
-    std::optional<std::int64_t> f = cli::args::whole(a.descriptor);
+    // pick takes a frame number; frame takes an index (a negative one too: the daemon refuses it
+    // as off the grid, as keys does) or a descriptor of the index form.
+    std::optional<std::int64_t> f =
+        a.command == "frame" ? cli::args::integer(a.descriptor) : cli::args::whole(a.descriptor);
     if (!f && a.command == "frame") {
       std::string error;
       const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
-      const auto* ver = v ? v->get("v") : nullptr;
-      const auto* fr = v ? v->get("frame") : nullptr;
-      if (v && v->type == cli::json::Value::Type::Object && ver && ver->type == cli::json::Value::Type::Number &&
-          ver->number == 1 && fr && fr->type == cli::json::Value::Type::Number)
-        f = cli::args::integer(fr->text);
-      if (!f || *f < 0) throw Usage("--frame takes a frame index or a descriptor {\"v\": 1, \"frame\": <index>}, got " + a.descriptor);
+      const std::optional<cli::args::FrameDescriptor> d = v ? cli::args::descriptor(*v) : std::nullopt;
+      if (d && !d->frame)
+        throw Usage("palladion frame renders by index, and " + a.descriptor +
+                    " is an anchor: palladion keys resolves it, and its row's \"index\" is the frame to render");
+      if (d) f = d->frame;
+      if (!f) throw Usage("--frame takes a frame index or a descriptor {\"v\": 1, \"frame\": <index>}, got " + a.descriptor);
     }
     if (!f) throw Usage("--frame takes a frame number, got " + a.descriptor);
     a.frame = *f;
@@ -198,14 +207,10 @@ std::string package_hash(const Args& a) {
   return cli::args::package_hash(a.package, error).value_or("");
 }
 
-// The descriptors of a keys request's frames file, in order.
-// A descriptor's frame from its literal as written (a double has already rounded 1e-400 to 0).
-std::optional<std::int64_t> descriptor_frame(const cli::json::Value& fr) {
-  if (fr.type != cli::json::Value::Type::Number) return std::nullopt;
-  return cli::args::integer(fr.text);
-}
+std::string write_json(const cli::json::Value& v);
 
-std::vector<cli::json::Value> descriptors(const fs::path& file) {
+// The descriptors of a keys request's frames file, in order, each as written and as parsed.
+std::vector<std::pair<cli::json::Value, cli::args::FrameDescriptor>> descriptors(const fs::path& file) {
   std::ifstream f(file);
   if (!f) throw Usage("cannot read the frames file " + file.string());
   std::stringstream ss;
@@ -214,14 +219,15 @@ std::vector<cli::json::Value> descriptors(const fs::path& file) {
   std::optional<cli::json::Value> v = cli::json::parse(ss.str(), error);
   if (!v) throw Usage(file.string() + ": " + error);
   if (v->type != cli::json::Value::Type::Array) throw Usage(file.string() + ": a JSON array of frame descriptors");
-  for (const auto& d : v->items) {
-    const auto* ver = d.get("v");
-    const auto* fr = d.get("frame");
-    if (d.type != cli::json::Value::Type::Object || !ver || ver->type != cli::json::Value::Type::Number ||
-        ver->number != 1 || !fr || !descriptor_frame(*fr))
-      throw Usage(file.string() + ": each descriptor is {\"v\": 1, \"frame\": <integer>}");
+  std::vector<std::pair<cli::json::Value, cli::args::FrameDescriptor>> out;
+  for (std::size_t i = 0; i < v->items.size(); ++i) {
+    const std::optional<cli::args::FrameDescriptor> d = cli::args::descriptor(v->items[i]);
+    if (!d)
+      throw Usage(file.string() + ": descriptor " + std::to_string(i) + ", " + write_json(v->items[i]) +
+                  ", is not one of " + cli::args::kDescriptorForms);
+    out.emplace_back(v->items[i], *d);
   }
-  return v->items;
+  return out;
 }
 
 std::string escape(const std::string& s) {
@@ -339,29 +345,37 @@ int sheet(cli::Client& c, const Args& a) {
 int keys(cli::Client& c, const Args& a) {
   if (!a.preset_given) throw Usage("palladion keys needs --preset");
   if (a.frames.empty()) throw Usage("palladion keys needs --frames FILE");
-  const std::vector<cli::json::Value> ds = descriptors(a.frames);
-  std::vector<std::int64_t> frames;
-  for (const auto& d : ds) frames.push_back(*descriptor_frame(*d.get("frame")));
-  if (frames.empty()) {
+  const auto ds = descriptors(a.frames);
+  if (ds.empty()) {
     std::printf("{\"render_epoch\": null, \"preset_key\": null, \"frames\": []}\n");
     return kOk;
   }
+  // Passed through as given: the daemon resolves both forms (eval::frame_of).
   flatbuffers::FlatBufferBuilder b;
+  std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames;
+  for (const auto& [_, d] : ds)
+    frames.push_back(d.frame ? W::CreateFrameDescriptor(b, *d.frame)
+                             : W::CreateFrameDescriptor(b, 0, b.CreateString(d.anchor),  // its length: a NUL is kept
+                                                        d.end ? W::FrameEdge::End : W::FrameEdge::Start, d.offset));
   b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
                                       &frames, package_hash(a).c_str()));
   const cli::Reply reply = c.call("keys", bytes(b));
   const auto* r = reply_as<W::KeysReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
-  if (!r->frames() || !r->frame_keys() || !r->render_keys() || r->frames()->size() != ds.size() ||
-      r->frame_keys()->size() != ds.size() || r->render_keys()->size() != ds.size())
+  if (!r->frames() || !r->frame_keys() || !r->render_keys() || !r->within() || r->frames()->size() != ds.size() ||
+      r->frame_keys()->size() != ds.size() || r->render_keys()->size() != ds.size() || r->within()->size() != ds.size())
     throw cli::DaemonError("the keys reply does not hold one key per frame");
   std::string o = "{\"render_epoch\": " + escape(r->render_epoch()->str()) + ", \"preset_key\": " +
                   escape(r->preset_key()->str()) + ", \"frames\": [";
-  for (std::size_t i = 0; i < ds.size(); ++i)
-    o += std::string(i ? ", " : "") + "{\"frame\": " + write_json(ds[i]) + ", \"index\": " +
-         std::to_string(r->frames()->Get(std::uint32_t(i))) + ", \"frame_key\": " +
+  for (std::size_t i = 0; i < ds.size(); ++i) {
+    std::string within = "[";
+    if (const auto* keys = r->within()->Get(std::uint32_t(i))->keys())
+      for (std::uint32_t k = 0; k < keys->size(); ++k) within += (k ? ", " : "") + escape(keys->Get(k)->str());
+    o += std::string(i ? ", " : "") + "{\"frame\": " + write_json(ds[i].first) + ", \"index\": " +
+         std::to_string(r->frames()->Get(std::uint32_t(i))) + ", \"within\": " + within + "], \"frame_key\": " +
          escape(r->frame_keys()->Get(std::uint32_t(i))->str()) + ", \"render_key\": " +
          escape(r->render_keys()->Get(std::uint32_t(i))->str()) + "}";
+  }
   std::printf("%s]}\n", o.c_str());
   return kOk;
 }
@@ -391,7 +405,7 @@ int encode(cli::Client& c, const Args& a) {
 
 int frame(cli::Client& c, const Args& a) {
   if (!a.preset_given) throw Usage("palladion frame needs --preset");
-  if (a.frame < 0) throw Usage("palladion frame needs --frame DESCRIPTOR");
+  if (a.descriptor.empty()) throw Usage("palladion frame needs --frame DESCRIPTOR");
   if (a.png.empty()) throw Usage("palladion frame needs --png PATH");
   const fs::path out = fs::absolute(a.png);
   flatbuffers::FlatBufferBuilder b;
@@ -404,7 +418,7 @@ int frame(cli::Client& c, const Args& a) {
   // The frame as asked, written as JSON: the index parsed (000007 is 7), or the descriptor as
   // the parser validated it.
   std::string asked;
-  if (const std::optional<std::int64_t> n = cli::args::whole(a.descriptor)) {
+  if (const std::optional<std::int64_t> n = cli::args::integer(a.descriptor)) {
     asked = std::to_string(*n);
   } else {
     std::string error;
