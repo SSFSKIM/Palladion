@@ -66,13 +66,14 @@ _POINT = ("pass the point itself where a point is expected (placement and every 
 _SHOWN = ("to show it as a number, use a `DecimalNumber` following the value (V6), whose digits follow it on "
           "every frame; to compute with it, pass it where a value is expected")
 
-# What `bool()` (an `if`, builtin `max()`/`min()` through a comparison, an `==` or `in`
-# meant as identity) was reached for: a choice (AD3, "A branch on a value"), in the order
-# authors meet them, or identity.
+# What `bool()` (an `if`, builtin `max()`/`min()` through a comparison, an `==`, or an
+# `in` over a list, which truth-tests each `==`) was reached for: a choice (AD3, "A branch
+# on a value"), in the order authors meet them, or identity.
 _BRANCH = ("for the larger or smaller of two values use `maximum(a, b)` / `minimum(a, b)`; for a value chosen by "
            "a condition, `where(condition, a, b)`; for a branch that chooses objects, build every alternative once "
-           "and make each one's `visible` an expression of the condition; to ask whether two are the same "
-           "expression, use `is` (`==` and `in` build a condition)")
+           "and make each one's `visible` an expression of the condition. `==` of an expression builds a condition "
+           "(pass it to `where`); to ask whether two are the same expression use `is`, and for membership in a "
+           "list or tuple `any(x is item for item in seq)`")
 
 CASES: dict[str, Case] = {
     "TIME_VARYING_READ": Case("TIME_VARYING_READ", lambda c: isinstance(c, Expr) and c.has_time,
