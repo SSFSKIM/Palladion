@@ -5463,8 +5463,9 @@ class Composition(object):
     # has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
     # under it or holds it; and when a Morph is on the other side of it from its source or
     # its target (the three all under it, or none of them), or its source or its target
-    # holds it; and when it, or a node that holds it, has a Rotation other than the
-    # constant identity: the camera turns its content in the frame's plane, by Angle. So is
+    # holds it (the Morph's cases under MORPH_ENDPOINT); and when it, or a node that holds
+    # it, has a Rotation other than the constant identity: the camera turns its content in
+    # the frame's plane, by Angle. So is
     # a World, AnchorBox or PointsBox read of it or of anything
     # under it whose frame (Read.frame) is none or an ancestor of the view group: such a
     # read would carry the camera. So is an AnchorBox or PointsBox read of a node that
