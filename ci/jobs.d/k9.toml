@@ -31,7 +31,12 @@ timeout = 40
 # hosts), so the verdict is about the backends and not the builders' maths libraries. Rendering
 # reads no blob, so the job carries none.
 # In `xbackend` only, not `premerge`: foundation_seams' frame 1695 fails all three xbackend-3d
-# checks (issue #2). K6.g puts the job back in `premerge` when that frame agrees (issue #2).
+# checks, with the same figures whether each host renders its own package (run
+# 20261210-001035-c1-k9c-0b60e09-5384) or both render the mini's (run
+# 20261210-085246-c1-k9c-xb-744b83e-35718): 6.81e-4 of pixels beyond one code (limit 1e-4),
+# largest difference 143 codes (limit 8), 2.56e-4 of entity ids differing (limit 1e-5). The
+# difference is the backends', not the builders'. K6.g puts the job back in `premerge` when that
+# frame agrees (issue #2).
 name = "examples-xbackend"
 hosts = ["cross"]
 consumes = [{ job = "replay", hosts = ["mac"] }]
