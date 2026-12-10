@@ -39,7 +39,7 @@ add_dependencies(pld_render_frame_test pld-ocio-views)
 # every backend this host has, under its validation with zero errors (FD2); run by K0's gpu-smoke
 # (`ctest -L gpu`). Without a device it skips, naming the backend, unless PALLADION_REQUIRE_GPU=1.
 pld_test(pld_render_frame_gpu_test SOURCES tests/frame_gpu_test.cpp
-  DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference_ocio pld_typeset LABELS gpu)
+  DEPS pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference_ocio pld_typeset pld_tier1_shaders LABELS gpu)
 target_compile_definitions(pld_render_frame_gpu_test PRIVATE PLD_FRAME_COLOUR_DIR="${CMAKE_CURRENT_SOURCE_DIR}/colour")
 if(APPLE)
   # Metal reads its validation switches when the process starts; Vulkan on macOS is KosmicKrisp in

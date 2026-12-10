@@ -1,8 +1,14 @@
-// IEEE binary16 <-> binary32 with integer operations only, rounded to nearest with ties to even and
-// subnormals kept (the rule of Y5, shaders/tier0/half.slang, ported from S1 at 5197ba0), so no target
-// needs a 16-bit capability and no device's own rounding enters a stored value. Values beyond the
-// largest half clamp to it (65504): radiance is pre-exposed (tier1_scene.slang), so only a degenerate
-// highlight reaches it, and an infinity would turn the resolve's S / W into NaN.
+// IEEE binary16 <-> binary32 for every value Tier 1 and the frame store as halves (C1 FD10, Rounding).
+// Encoding (f2h) is integer code, rounded to nearest with ties to even and subnormals kept (the rule of
+// Y5, shaders/tier0/half.slang, ported from S1 at 5197ba0): what a stored half holds is that rule's
+// value, whatever the device's own conversion would round to. Values beyond the largest half clamp to
+// it (65504): radiance is pre-exposed (tier1_scene.slang), so only a degenerate highlight reaches it,
+// and an infinity would turn the resolve's S / W into NaN.
+// Decoding (h2f, unpackHalf2) goes through the device: a half's value as a float is exact by any means,
+// and the integer decode was most of the resolve's cost (K6.d: 37 ms of 85 on W-3d at 8 steps on the
+// mini). On SPIR-V it is GLSL.std.450 UnpackHalf2x16, which needs no 16-bit capability (Slang's own
+// f16tof32 there goes through a half type and declares Float16 and Int16); on Metal, as_type<half>.
+// pld_render_tier1_gpu_test (HalfDecode) checks both against the integer decode over all 65,536 halves.
 #pragma once
 
 // [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
@@ -27,7 +33,23 @@ uint f2h(float f) {
     return sign | h;
 }
 
-float h2f(uint h) {
+// Both halves of a word as floats, through the device's conversion (exact).
+[ForceInline]
+float2 unpackHalf2(uint w) {
+    __target_switch {
+    case spirv:
+        return spirv_asm { result:$$float2 = OpExtInst glsl450 UnpackHalf2x16 $w };
+    default:
+        return float2(f16tof32(w & 0xFFFFu), f16tof32(w >> 16));
+    }
+}
+
+// The low half of h as a float (the high 16 bits are ignored).
+[ForceInline]
+float h2f(uint h) { return unpackHalf2(h & 0xFFFFu).x; }
+
+// The integer decode the device's is checked against (HalfDecode); no pass calls it.
+float h2fInteger(uint h) {
     uint sign = (h & 0x8000u) << 16;
     uint e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
     if (e == 0u) { float v = float(m) * 5.9604644775390625e-8; return sign != 0u ? -v : v; }
@@ -43,4 +65,3 @@ float4 roundHalf4(float4 v) { return float4(roundHalf(v.x), roundHalf(v.y), roun
 
 [ForceInline]
 uint packHalf2(float a, float b) { return f2h(a) | (f2h(b) << 16); }
-float2 unpackHalf2(uint w) { return float2(h2f(w & 0xFFFFu), h2f(w >> 16)); }

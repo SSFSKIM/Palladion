@@ -16,6 +16,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -44,7 +45,9 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/rhi/shader.h"
 #include "palladion/rhi/testing.h"
+#include "palladion/shaders/pld_tier1_shaders.h"
 #include "palladion_typeset.h"
 
 namespace rhi = palladion::rhi;
@@ -2591,6 +2594,79 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
     EXPECT_EQ(entity_differ, 0u) << name << ": entity buffers differ";
     std::printf("[ variants ] %s: max %d code(s), %zu bytes differ%s\n", name.c_str(), most, differ, differ ? "" : " (bit-identical)");
   }
+}
+
+// ---- the device's half conversions (C1 FD10, Rounding) ----------------------------------------
+
+// A half's value as a float, exactly (the integer decode the passes used before K6.f).
+static float exact_half(uint16_t h) {
+  const uint32_t sign = uint32_t(h & 0x8000u) << 16, e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
+  uint32_t bits;
+  if (e == 0) {
+    const float v = float(m) * 5.9604644775390625e-8f;  // m x 2^-24, exact
+    std::memcpy(&bits, &v, 4);
+    bits |= sign;
+  } else if (e == 31) {
+    bits = sign | 0x7F800000u | (m << 13);
+  } else {
+    bits = sign | ((e + 112u) << 23) | (m << 13);
+  }
+  return std::bit_cast<float>(bits);
+}
+
+// Every pass reads a stored half through the device's conversion (half16.slang's unpackHalf2: on
+// SPIR-V GLSL.std.450 UnpackHalf2x16, on Metal as_type<half>). That is the integer decode's value
+// for each of the 65,536 halves in both positions of a word, subnormals and signed zeros included,
+// on this device; a NaN half reads as some NaN. A driver that starts flushing half subnormals fails
+// here, on the gate's GPU hosts.
+TEST_P(FrameGpuTest, HalfDecodeIsTheExactValueOfEveryHalf) {
+  namespace t1s = palladion::render::tier1::shaders;
+  rhi::Device& d = *dev_;
+  rhi::ShaderModule* m = rhi::createShaderModule(d, t1s::tier1_half_check());
+  ASSERT_TRUE(m);
+  rhi::BindGroupLayout* layout = rhi::createBindGroupLayout(d, t1s::tier1_half_check(), 0);
+  ASSERT_TRUE(layout);
+  rhi::BindGroupLayout* layouts[] = {layout};
+  rhi::ComputePipelineDesc pd;
+  pd.compute = {m, "csHalfDecode"};
+  pd.bindGroupLayouts = layouts;
+  pd.label = "test.half_decode";
+  rhi::ComputePipeline* pipe = d.createComputePipeline(pd);
+  ASSERT_TRUE(pipe);
+  const uint64_t bytes = 65536ull * 2 * 4;
+  rhi::Buffer* out = d.createBuffer({bytes, rhi::kBufStorage | rhi::kBufCopySrc, "test.half_decode.out"});
+  const rhi::BindGroupEntry entry{0, out};
+  rhi::BindGroup* group = d.createBindGroup({layout, std::span(&entry, 1), "test.half_decode"});
+  ASSERT_TRUE(out && group);
+  rhi::CommandEncoder* e = d.beginCommands();
+  rhi::BindGroup* groups[] = {group};
+  rhi::ComputePass* c = e->beginComputePass({groups, "test.half_decode"});
+  c->setPipeline(pipe);
+  c->setBindGroup(0, group);
+  c->dispatch(65536 / 64);
+  c->end();
+  d.wait(d.submit(e));
+  const std::vector<uint32_t> got = read_buffer(d, out, bytes);
+  size_t wrong = 0;
+  std::string first;
+  for (uint32_t t = 0; t < 65536; ++t)
+    for (int k = 0; k < 2; ++k) {
+      const uint16_t h = uint16_t(k == 0 ? t : (t ^ 0xFFFFu));
+      const float want = exact_half(h), have = std::bit_cast<float>(got[2 * t + k]);
+      const bool ok = std::isnan(want) ? std::isnan(have) : std::bit_cast<uint32_t>(want) == got[2 * t + k];
+      if (ok) continue;
+      if (++wrong <= 8) {
+        char line[96];
+        std::snprintf(line, sizeof line, " half %04x: want %08x got %08x;", h, std::bit_cast<uint32_t>(want), got[2 * t + k]);
+        first += line;
+      }
+    }
+  EXPECT_EQ(wrong, 0u) << "halves the device decodes otherwise:" << first;
+  d.destroy(group);
+  d.destroy(out);
+  d.destroy(pipe);
+  d.destroy(layout);
+  d.destroy(m);
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(params()),
