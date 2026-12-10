@@ -591,9 +591,11 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
   parent_.resize(count);
   children_.resize(count);
   reads_.resize(count);
+  layout_.resize(count);
   inherit_.resize(count);
   morphs_.resize(count);
   unresolved_.assign(count, 0);
+  layout_unresolved_.assign(count, 0);
   under_.assign(count, 0);
   holds_.assign(count, 0);
   for (std::uint32_t i = 0; i < count; ++i) {
@@ -619,7 +621,7 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
   placed_ = eval::point_frames(*comp);
   // Each node's expressions: its properties' base values and their tracks' clips (Visible's and
   // Opacity's apart too), its geometry's, its layout tables' Values, and what a pose sets on it.
-  std::vector<std::vector<std::uint32_t>> roots(count), inherit(count);
+  std::vector<std::vector<std::uint32_t>> roots(count), lengths(count), inherit(count);
   const auto put_ref = [](std::vector<std::uint32_t>& out, const S::ExprRef* ref) {
     if (ref && ref->outputs()) out.insert(out.end(), ref->outputs()->begin(), ref->outputs()->end());
   };
@@ -674,9 +676,9 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
         put_node(roots[i], ps->z());
       }
     }
-    put_item(roots[i], n.layout_item());
-    put_flex(roots[i], n.kind_as_FlexContainer());
-    put_grid(roots[i], n.kind_as_GridContainer());
+    put_item(lengths[i], n.layout_item());
+    put_flex(lengths[i], n.kind_as_FlexContainer());
+    put_grid(lengths[i], n.kind_as_GridContainer());
   }
   if (const auto* tracks = comp->tracks())
     for (const S::Track* tr : *tracks) {
@@ -700,13 +702,13 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     }
   if (const auto* poses = comp->layout_poses())
     for (const S::LayoutPose* pose : *poses) {
-      if (pose->node() < count) put_node(roots[pose->node()], pose->rate());
+      if (pose->node() < count) put_node(lengths[pose->node()], pose->rate());
       if (pose->sets())
         for (const S::LayoutSet* set : *pose->sets()) {
           if (set->node() >= count) continue;
-          put_item(roots[set->node()], set->state_as_LayoutItem());
-          put_flex(roots[set->node()], set->state_as_FlexContainer());
-          put_grid(roots[set->node()], set->state_as_GridContainer());
+          put_item(lengths[set->node()], set->state_as_LayoutItem());
+          put_flex(lengths[set->node()], set->state_as_FlexContainer());
+          put_grid(lengths[set->node()], set->state_as_GridContainer());
         }
     }
   std::vector<std::uint32_t> stamp(graph_.nodes.size(), 0);
@@ -716,6 +718,9 @@ SinkReach::SinkReach(const S::ScenePackage& pkg) : pkg_(pkg) {
     reads_of(roots[i], stamp, ++mark, reads_[i], lost);
     reads_of(inherit[i], stamp, ++mark, inherit_[i], lost);
     if (lost) unresolved_[i] = 1;
+    bool lost_length = false;
+    reads_of(lengths[i], stamp, ++mark, layout_[i], lost_length);
+    if (lost_length) layout_unresolved_[i] = 1;
   }
 }
 
@@ -780,32 +785,59 @@ std::vector<std::uint32_t> SinkReach::measured(std::uint32_t node, bool containe
 }
 
 SinkReach::Closure SinkReach::closure(std::span<const std::uint32_t> nodes) const {
+  bool under_any = false;
+  for (const std::uint32_t n : nodes) under_any = under_any || under(n);
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> starts;
+  for (const std::uint32_t n : nodes) starts.emplace_back(n, kNone);
+  return walk(starts, true, kNone, under_any);
+}
+
+SinkReach::Closure SinkReach::lengths(std::uint32_t node) const {
+  std::vector<std::uint32_t> t;
+  bool lost = layout_unresolved_[node] != 0;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> starts;  // each target with its read
+  for (const std::uint32_t r : layout_[node]) {
+    t.clear();
+    targets(r, t, lost);
+    for (const std::uint32_t x : t) starts.emplace_back(x, r);
+  }
+  Closure out = walk(starts, false, node, under(node));
+  if (lost && out.unresolved == kNone) out.unresolved = node;
+  return out;
+}
+
+SinkReach::Closure SinkReach::walk(std::span<const std::pair<std::uint32_t, std::uint32_t>> starts, bool own,
+                                   std::uint32_t by, bool under_any) const {
   Closure out;
+  out.under = under_any;
   std::vector<std::uint32_t> queue;
-  const auto visit = [&](std::uint32_t x, std::uint32_t by, std::uint32_t read) {
-    if (!out.nodes.try_emplace(x, Visit{by, read}).second) return;
+  const auto visit = [&](std::uint32_t x, std::uint32_t from, std::uint32_t read) {
+    if (!out.nodes.try_emplace(x, Visit{from, read}).second) return;
     out.order.push_back(x);
     queue.push_back(x);
   };
-  for (const std::uint32_t n : nodes) {
-    out.under = out.under || under(n);
-    visit(n, kNone, kNone);
-  }
+  for (const auto& [n, read] : starts) visit(n, by, read);
+  const std::size_t own_count = own ? queue.size() : 0;  // the sink's own nodes: their lengths too
   std::vector<std::uint32_t> t;
   for (std::size_t k = 0; k < queue.size(); ++k) {
     const std::uint32_t m = queue[k];
     if (unresolved_[m] && out.unresolved == kNone) out.unresolved = m;
+    if (k < own_count && layout_unresolved_[m] && out.unresolved == kNone) out.unresolved = m;
     // Its parent (and so every ancestor): up to, not including, the group for a node under it.
     if (const std::int32_t p = parent_[m]; p >= 0 && !(under_[m] && std::uint32_t(p) == view_))
       visit(std::uint32_t(p), m, kNone);
     for (const std::uint32_t e : morphs_[m]) visit(e, m, kNone);
-    for (const std::uint32_t r : reads_[m]) {
-      t.clear();
-      bool lost = false;
-      targets(r, t, lost);
-      if (lost && out.unresolved == kNone) out.unresolved = m;
-      for (const std::uint32_t x : t) visit(x, m, r);
-    }
+    const auto follow = [&](const std::vector<std::uint32_t>& rs) {
+      for (const std::uint32_t r : rs) {
+        t.clear();
+        bool lost = false;
+        targets(r, t, lost);
+        if (lost && out.unresolved == kNone) out.unresolved = m;
+        for (const std::uint32_t x : t) visit(x, m, r);
+      }
+    };
+    follow(reads_[m]);
+    if (k < own_count) follow(layout_[m]);
   }
   return out;
 }

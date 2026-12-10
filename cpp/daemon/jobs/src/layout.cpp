@@ -439,12 +439,35 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
       }
       return false;
     };
+    // Every container's own layout lengths are a sink, whether or not it is an item: lengths that
+    // read the camera would lay its items out by it.
+    std::vector<bool> refused_lengths(count, false);
+    if (pkg.composition()->view_group() < count) {
+      if (!sinks) sinks.emplace(pkg);
+      for (const std::uint32_t k : container_nodes)
+        if (const auto c = sinks->camera_read(sinks->lengths(k))) {
+          refused_lengths[k] = true;
+          ok = false;
+          ir::Diagnostic& x = d.add(
+              ir::code("LAYOUT_UNSUPPORTED"),
+              sinks->named(k) + ": its layout lengths read " + c->clause +
+                  ", so the boxes it lays out could follow the camera. Write its layout lengths (its gaps, padding, "
+                  "width and height, and what a layout pose sets on it) as values that read nothing of the camera");
+          const S::Node& node = *pkg.composition()->nodes()->Get(k);
+          x.node_id = node.id();
+          if (const S::Provenance* pr = node.provenance()) {
+            if (pr->file()) x.file = pr->file()->str();
+            x.line = pr->line();
+          }
+        }
+    }
     std::vector<bool> measured(count, false);
     for (const Layout& L : states)
       for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
         for (const std::uint32_t i : L.flow[ci]) {
           if (measured[i]) continue;
           measured[i] = true;
+          if (refused_lengths[i]) continue;  // a container refused for its own lengths, once
           if (!camera_free(i, container_nodes[ci])) {  // named before its measure refuses what it reads
             ok = false;
             continue;

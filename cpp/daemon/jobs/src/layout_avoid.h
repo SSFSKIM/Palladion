@@ -48,6 +48,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "palladion/ir/build.h"
@@ -74,13 +75,15 @@ struct AvoidWork {
 /// A layout sink's closure (C3 AD4), for the stage's dependency checks: the refusal of a sink that
 /// reads the camera, and avoidance's order and trial checks. A sink is a measured item (its subtree,
 /// or a nested container alone: its children keep their own flow states), an avoider's subtree or
-/// a named obstacle's subtree. Its closure holds those nodes and, for every node in it:
+/// a named obstacle's subtree; and every container's own layout lengths (its Flex or Grid Values,
+/// its LayoutItem's, and what a layout pose sets on it), whether or not it is an item. Its closure
+/// holds those nodes and, for every node in it:
 /// - its ancestors: up to, not including, the view group (Composition.view_group) for a node
 ///   strictly under the group; up to the root for any other;
 /// - the target of every read leaf in every expression of the node (its properties' base values and
-///   clips, its geometry, its layout tables' Values and what a layout pose sets on it): the node
-///   read, a box read's whole subtree, and the group itself where a World or box read composes
-///   through it (framed above it); a Morph's endpoints.
+///   clips, its geometry; its layout lengths only for the sink's own nodes, since every container's
+///   are a sink of their own): the node read, a box read's whole subtree, and the group itself
+///   where a World or box read composes through it (framed above it); a Morph's endpoints.
 /// A package with no reads has nothing to follow. A read or an expression this cannot resolve
 /// counts as leaving the group.
 ///
@@ -114,6 +117,12 @@ class SinkReach {
   };
   /// The closure of a sink made of `nodes` (strictly under the group, or none of them).
   Closure closure(std::span<const std::uint32_t> nodes) const;
+  // From `starts` (visited with `by`), the closure; `own` follows the starts' layout lengths too.
+  Closure walk(std::span<const std::pair<std::uint32_t, std::uint32_t>> starts, bool own, std::uint32_t by,
+               bool under) const;
+  /// The closure of container `node`'s own layout lengths: the targets of their reads, from there
+  /// by the same rule (the container's own transform and paint are not among them).
+  Closure lengths(std::uint32_t node) const;
   /// The closure, and for a sink under the group what the inherited Visible and Opacity of the
   /// group and its ancestors read: everything a choice depends on (avoidance's order and trial).
   Closure dependencies(std::span<const std::uint32_t> nodes) const;
@@ -150,9 +159,10 @@ class SinkReach {
   std::vector<std::int32_t> parent_;
   std::vector<std::vector<std::uint32_t>> children_;
   std::vector<std::vector<std::uint32_t>> reads_;     // per node: the reads of its expressions
+  std::vector<std::vector<std::uint32_t>> layout_;    // per node: those of its layout lengths
   std::vector<std::vector<std::uint32_t>> inherit_;   // per node: those of its Visible and Opacity
   std::vector<std::vector<std::uint32_t>> morphs_;    // per node: a Morph's endpoints
-  std::vector<char> unresolved_;
+  std::vector<char> unresolved_, layout_unresolved_;
   std::vector<char> under_, holds_;
   std::vector<std::uint32_t> placed_;  // eval::point_frames
   std::uint32_t view_ = kNone;
