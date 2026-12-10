@@ -78,9 +78,10 @@ bool check_choices(const schema::ScenePackage& package, const Graph& graph, std:
 /// The deferred constant choices of `glyphs` (validate_expressions' `deferred`), on `package` laid out and
 /// typeset: each evaluated, and refused as check_choices refuses one at validation where it
 /// selects no item. A glyph the typeset stage has not bound is skipped (the entity stage refuses
-/// it). The build's bake stage calls it; true when it adds nothing.
+/// it) and, with `unchecked`, listed there: still owed a check. The build's bake stage calls it;
+/// true when it adds nothing.
 bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
-                            ir::Diagnostics& diagnostics);
+                            ir::Diagnostics& diagnostics, std::vector<std::uint32_t>* unchecked = nullptr);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the

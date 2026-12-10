@@ -159,13 +159,14 @@ TEST(GlyphChoiceEval, OnlyAChoiceValidationDeferredIsCheckedAtTheBake) {
 }
 
 TEST(GlyphChoiceEval, ABuildThatSkipsTheBakeStageIsRefusedForAnUncheckedDeferredChoice) {
-  // finish() refuses a deferred choice the bake stage did not check, as it refuses a Morph with no
-  // bake: without the stage, a constant choice that selects no item would close into a package
-  // that draws nothing and says nothing. The bake stage's check empties the list, and then the
-  // same build closes.
+  // finish() refuses a deferred choice no bake stage checked, as it refuses a Morph with no bake:
+  // without the check, a constant choice that selects no item would close into a package that
+  // draws nothing and says nothing. A bake before the typesetting has bound the glyph checks
+  // nothing and leaves it owed; the bake after it empties the list, and then the build closes.
   const Typeset ts(kDigits);
-  for (const bool bake : {false, true}) {
-    SCOPED_TRACE(bake ? "bake stage" : "no bake stage");
+  enum Bake { None, BeforeTypeset, AfterTypeset };
+  for (const Bake bake : {None, BeforeTypeset, AfterTypeset}) {
+    SCOPED_TRACE(bake == None ? "no bake stage" : bake == BeforeTypeset ? "baked before the typesetting" : "baked");
     Digits slot(ts, true);
     const auto g = slot.s.group();
     slot.s.base(g, P::Translation, constant({2, 0, 0}));
@@ -175,17 +176,22 @@ TEST(GlyphChoiceEval, ABuildThatSkipsTheBakeStageIsRefusedForAnUncheckedDeferred
     const std::vector<std::uint8_t> wire = slot.s.wire();
     auto pb = ir::PackageBuild::from_wire(wire, d);
     ASSERT_TRUE(pb && ir::validate_stage(*pb, d)) << messages(d);
-    ASSERT_EQ(pb->deferred_choices, std::vector<std::uint32_t>{slot.glyph()});
-    ASSERT_TRUE(typeset_stage(*pb, slot.eq, ts, glyph_children(*pb)[slot.eq], d)) << messages(d);
+    const std::vector<std::uint32_t> owed{slot.glyph()};
+    ASSERT_EQ(pb->deferred_choices, owed);
     ASSERT_TRUE(ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
-    if (bake) {
+    if (bake == BeforeTypeset) {
+      ASSERT_TRUE(ir::bake_stage(*pb, d)) << messages(d);
+      EXPECT_EQ(pb->deferred_choices, owed);  // unbound: not checked, still owed
+    }
+    ASSERT_TRUE(typeset_stage(*pb, slot.eq, ts, glyph_children(*pb)[slot.eq], d)) << messages(d);
+    if (bake == AfterTypeset) {
       ASSERT_TRUE(ir::bake_stage(*pb, d)) << messages(d);
       EXPECT_TRUE(pb->deferred_choices.empty());
     }
     ASSERT_TRUE(ir::entity_stage(*pb, d)) << messages(d);
     const auto built = pb->finish(d);
-    EXPECT_EQ(bool(built), bake) << messages(d);
-    if (bake) continue;
+    EXPECT_EQ(bool(built), bake == AfterTypeset) << messages(d);
+    if (bake == AfterTypeset) continue;
     ASSERT_EQ(d.items().size(), 1u) << messages(d);
     const ir::Diagnostic& diag = d.items()[0];
     EXPECT_EQ(diag.code->code, "PACKAGE_INVALID");

@@ -403,8 +403,9 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
     std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
     if (!package) return false;
     package->verified = Verify::Full;  // its hashes were computed from these bytes just now
-    if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics)) return false;
-    build.deferred_choices.clear();  // checked: finish() refuses a build that leaves one unchecked
+    std::vector<std::uint32_t> unchecked;  // not yet bound by the typeset stage: still owed
+    if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics, &unchecked)) return false;
+    build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
   }
   return true;
 }

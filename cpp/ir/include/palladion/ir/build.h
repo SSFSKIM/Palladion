@@ -70,7 +70,7 @@ class PackageBuild {
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
   /// box; C3 AD9): written by validate_stage, checked by bake_stage once the package is laid
-  /// out and typeset, which empties it once they pass. Empty, the bake stage does no such work.
+  /// out and typeset, which keeps only those it could not check yet (a glyph not yet bound). Empty, the bake stage does no such work.
   std::vector<std::uint32_t> deferred_choices;
 
  private:

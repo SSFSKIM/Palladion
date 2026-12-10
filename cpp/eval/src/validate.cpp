@@ -998,18 +998,22 @@ bool check_choices(const schema::ScenePackage& pkg, const Graph& graph, std::spa
 }
 
 bool check_deferred_choices(const ir::Container& package, std::span<const std::uint32_t> glyphs,
-                            ir::Diagnostics& diagnostics) {
+                            ir::Diagnostics& diagnostics, std::vector<std::uint32_t>* unchecked) {
   const schema::ScenePackage& pkg = *package.package();
   const auto* nodes = pkg.composition()->nodes();
   std::vector<std::uint32_t> checked;
+  if (unchecked) unchecked->clear();
   for (std::uint32_t i : glyphs) {
-    // One the typeset stage has not bound: the entity stage refuses it.
-    if (i >= nodes->size() || !nodes->Get(i)->kind_as_Glyph()) continue;
-    const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
-    bool bound = g.item() != 0xFFFFFFFFu;
-    if (g.alternates())
-      for (const schema::GlyphAlt* a : *g.alternates()) bound = bound && a->item() != 0xFFFFFFFFu;
+    // One the typeset stage has not bound: the entity stage refuses it, or a later bake checks it.
+    bool bound = i < nodes->size() && nodes->Get(i)->kind_as_Glyph();
+    if (bound) {
+      const schema::Glyph& g = *nodes->Get(i)->kind_as_Glyph();
+      bound = g.item() != 0xFFFFFFFFu;
+      if (g.alternates())
+        for (const schema::GlyphAlt* a : *g.alternates()) bound = bound && a->item() != 0xFFFFFFFFu;
+    }
     if (bound) checked.push_back(i);
+    else if (unchecked) unchecked->push_back(i);
   }
   if (checked.empty()) return true;
   auto evaluator = SceneEvaluator::create(package, diagnostics);
