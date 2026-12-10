@@ -122,7 +122,9 @@ class Entry:
 @dataclass(frozen=True, eq=False)
 class Held:
     """What `owner` holds in Manim at a point of the timeline: `members`, after `edges`
-    (every edit of it so far, in order); `authored` is what the handle holds."""
+    (every edit of it so far, in order); `authored` is what the SDK's handle holds (which
+    may differ from Manim's members as the timeline began: the slots of `slots` index
+    those)."""
 
     owner: object
     members: tuple
@@ -197,7 +199,9 @@ class Owners:
             entries.pop(slot, None)
         else:
             entries[slot] = Entry(e.owner, slot, authored[slot], now.get(slot), edits)
-        held = Held(e.owner, tuple(m for _, m in cur), authored,
+        # `changed` is judged against what the SDK's handle holds (which the scene draws), which
+        # differs from Manim's members before the timeline where its replace did (`_ManimLists`)
+        held = Held(e.owner, tuple(m for _, m in cur), _members_now(e.owner),
                     (*(versions[-1][0].edges if versions else ()), e), tuple(cur))
         counts.append(len(self.edges))
         versions.append((held, entries))
