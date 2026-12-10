@@ -147,8 +147,8 @@ def _piecewise(knots: list, a):
 def _holds(node, prop: str, whole: float) -> bool:
     """Whether the node's `prop` is the number `whole` as authored (no value of its own)."""
     v = node.base(prop)
-    v = v[0] if isinstance(v, tuple) else v
-    return not isinstance(v, Expr) and float(v) == whole
+    v = constant(v[0] if isinstance(v, tuple) else v)  # a constant expression is its number
+    return v is not None and float(v) == whole
 
 
 def _with_param(components, t) -> tuple:
@@ -178,25 +178,27 @@ def _with_param(components, t) -> tuple:
 _ARANGE_MADE = 1 << 16  # at most this many samples are made to read np.arange's last one
 
 
-def _arange_count(t1: float, t2: float, step: float) -> tuple[int, float]:
+def _arange_count(t1, t2, step) -> tuple[int, float]:
     """The length of `np.arange(t1, t2, step)` and its last value (`t1` when empty), as
-    NumPy gives them, without making the samples where there are many: NumPy's length is
-    `ceil((t2 - t1) / step)` (one where that quotient is a positive zero of a nonzero
-    span), and its i-th value `t1 + i * d` with `d = (t1 + step) - t1`, which NumPy's fill
-    may fuse into one rounding: the last of a short range is read from NumPy itself, and
-    of a long one computed in exact arithmetic and rounded once (the fused form)."""
+    NumPy gives them, without making the samples where there are many. The ends and step
+    stay in their own arithmetic (a float32 range counts in float32, as NumPy's does):
+    NumPy's length is `ceil((t2 - t1) / step)` in it (one where that quotient is a
+    positive zero of a nonzero span), and its i-th value `t1 + i * d` with
+    `d = (t1 + step) - t1` in its result type, which NumPy's fill may fuse into one
+    rounding: the last of a short range is read from NumPy itself, and of a long one
+    computed in exact arithmetic and rounded once (the fused form)."""
     q = (t2 - t1) / step
-    if q == 0.0 and t2 != t1:
-        n = 0 if math.copysign(1.0, q) < 0 else 1
+    if q == 0 and t2 != t1:
+        n = 0 if math.copysign(1.0, float(q)) < 0 else 1
     else:
         n = max(0, math.ceil(q)) if math.isfinite(q) else 0
     if n == 0:
-        return 0, t1
+        return 0, float(t1)
     if n <= _ARANGE_MADE:
         return n, float(np.arange(t1, t2, step)[-1])
-    d = (t1 + step) - t1
-    return n, float(Fraction(n - 1) * Fraction(d) + Fraction(t1))
-
+    kind = np.result_type(t1, t2, step).type
+    d = (kind(t1) + kind(step)) - kind(t1)
+    return n, float(kind(float(Fraction(n - 1) * Fraction(float(d)) + Fraction(float(t1)))))
 
 def _sample_share(pieces: list, t: float) -> float:
     """The proportion of a sampled plot's segments (n - 1 a piece, each piece uniform in
@@ -324,6 +326,11 @@ class ParametricFunction(Mobject):
         numbers in Python, but the curve is drawn)."""
         return True
 
+    def _copied(self) -> None:
+        """A copy makes its own reveal's tracker (the original's names the original's curve)."""
+        self.__dict__.pop("_reveal_share", None)
+        super()._copied()
+
     def _manim_curve_knots(self) -> list[tuple[float, float]]:
         """Where the parameter lies against the proportion of Manim's curves, which is what
         `Create` reveals (`pointwise_become_partial`, counted across the pieces): `(a, t)`
@@ -335,7 +342,7 @@ class ParametricFunction(Mobject):
         pieces = []
         for t1, t2 in zip(times[0::2], times[1::2], strict=True):
             step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)
-            n, last = _arange_count(float(t1), float(t2), float(step))  # one curve from each sample
+            n, last = _arange_count(t1, t2, step)  # one curve from each sample, in the range's own arithmetic
             pieces.append((float(t1), float(t2), last, n))
         total = sum(n for *_, n in pieces)
         if total == 0:  # a range of no length: no curve to count
@@ -377,12 +384,13 @@ class ParametricFunction(Mobject):
                 "plot it reaches; animate the value instead (`tracker.animate.set_value(...)`), or create a plot "
                 "over a range of numbers")
         node = self.node
-        if node.trim_mode != fb.TrimMode.Proportion:
-            raise NotImplementedError(f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals "
-                                      "a plot by its proportion of curves, which that trim does not measure; reveal it "
-                                      "with the node's trim in Proportion mode, or animate trim_start and trim_end")
         knots = self._manim_curve_knots()
         if isinstance(node, SampledCurve):
+            if node.trim_mode != fb.TrimMode.Proportion:  # the reveal writes shares of segments into the trim
+                raise NotImplementedError(
+                    f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals a plot by its "
+                    "proportion of curves, which that trim does not measure; reveal it with the node's trim in "
+                    "Proportion mode, or animate trim_start and trim_end")
             times = self._boundary_times()
             pieces = list(zip(times[0::2], times[1::2], strict=True))
             shares = [(a, _sample_share(pieces, t)) for a, t in knots]

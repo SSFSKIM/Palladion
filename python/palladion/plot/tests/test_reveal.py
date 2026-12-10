@@ -350,3 +350,63 @@ def test_a_copy_of_a_revealed_plot_is_revealed_on_its_own() -> None:
     s.to_wire()
     [a], [b] = g._reveal(None, lambda p: p), h._reveal(None, lambda p: p)
     assert a.node is not b.node
+
+
+def test_a_float32_range_is_counted_in_float32_as_numpy_counts_it() -> None:
+    from palladion.plot import ParametricFunction
+
+    g = ParametricFunction(lambda t: (t, t, 0), t_range=np.array([0, 7, .7], dtype=np.float32))
+    assert len(np.arange(g.t_min, g.t_max, g.t_step)) == 10 == g.get_num_curves()
+    ends = _revealed_ends(g, None, lambda p: p, 0.5)
+    assert _drawn(g, 1.0, ends)[0] == pytest.approx(3.5, abs=1e-6)
+
+
+def test_a_traced_plot_trimmed_by_arc_length_reveals_its_range() -> None:
+    from palladion.ir import schema_fb as fb
+
+    ax = Axes()
+    g = ax.plot(np.sin, x_range=(0, 2))
+    g.node.trim_mode = fb.TrimMode.ArcLength
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = Sequential(Create(g))
+    s.to_wire()
+    ends = _revealed_ends(g, None, lambda p: p, 0.5)
+    np.testing.assert_allclose(_drawn(g, 1.0, ends), ax.c2p(1.0, math.sin(1.0))[:2], atol=1e-12)
+
+
+def test_a_constant_trim_expression_at_its_default_is_the_default() -> None:
+    ax = Axes()
+    g = ax.plot(lambda x: x, x_range=(0, 4))
+    g.node.trim_end = X.minimum(1.0, 2.0)
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = Sequential(Create(g, rate_func=R.linear))
+    s.to_wire()
+    for trim in (X.minimum(0.5, 2.0), 0.75 + 0.0 * X.time()):  # genuinely partial, and one that varies
+        h = ax.plot(lambda x: x, x_range=(0, 4))
+        h.node.trim_end = trim
+        s = Scene(fps=30)
+        s.add(h)
+        s.timeline = Sequential(Create(h, rate_func=R.linear))
+        with pytest.raises(NotImplementedError, match="trim_end of its own"):
+            s.to_wire()
+
+
+def test_a_copy_of_a_compiled_plot_makes_its_own_tracker() -> None:
+    import gc
+    import weakref
+
+    ax = Axes()
+    g = ax.plot(np.sin, x_range=(0, 2))
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = Sequential(Create(g))
+    s.to_wire()
+    h = g.copy()
+    [c] = h._reveal(None, lambda p: p)
+    assert c.node.visible_range is h.node and c.node is not g._reveal_share[1]
+    original = weakref.ref(g.node)
+    del g, s, c
+    gc.collect()
+    assert original() is None
