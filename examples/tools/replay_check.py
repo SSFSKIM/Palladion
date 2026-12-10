@@ -16,8 +16,9 @@ environment with no Python on the path and no Python variables; and require
 - no call into the typesetting library while rendering or cutting the sheet, in the first run
   or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
-- `xbackend` frames: four frames spread over the scene, rendered with no cache by the frame
-  job to PNGs under DIR/<name>/xbackend/ with whether each ran the 3D pass; on the mini, these
+- `xbackend` frames: four frames of the scene, chosen to cover each class of frame present
+  (2D-only, Tier-1 content) among 32 probes, rendered with no cache by the frame job to PNGs
+  under DIR/<name>/xbackend/ with whether each ran the 3D pass; on the mini, these
   and the package kept in DIR/<name>/run/ are what `examples_xbackend.py` renders again on the
   other backend and compares (FD15);
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
@@ -118,47 +119,99 @@ def supported() -> list[tuple[str, list[str]]]:
     return out
 
 
-XBACKEND_FRAMES = 4
+XBACKEND_FRAMES = 4  # the frames compared across backends, per scene
+XBACKEND_PROBES = 32  # frames spread evenly and classified (2D-only or Tier-1) to choose them, plus the
+# evenly spread XBACKEND_FRAMES where they fall between (so up to 34)
 
 
-def xbackend_indices(count: int) -> list[int]:
-    """The XBACKEND_FRAMES frames spread over a scene of `count` frames."""
-    return sorted({round(k * (count - 1) / (XBACKEND_FRAMES - 1)) for k in range(XBACKEND_FRAMES)})
+def xbackend_indices(count: int, k: int = XBACKEND_FRAMES) -> list[int]:
+    """`k` frames spread evenly over a scene of `count` frames, first and last included."""
+    if count <= 0:
+        return []
+    return sorted({round(i * (count - 1) / (k - 1)) for i in range(k)}) if k > 1 else [0]
 
 
-def xbackend_frames(package: Path, frames: list[int], sized: list[str], env: dict[str, str], out: Path,
+def xbackend_probes(count: int) -> list[int]:
+    """The frames whose class is looked at: XBACKEND_PROBES spread evenly, and the evenly spread
+    XBACKEND_FRAMES among them."""
+    return sorted(set(xbackend_indices(count, XBACKEND_PROBES)) | set(xbackend_indices(count)))
+
+
+def xbackend_choice(count: int, classes: dict[int, bool]) -> list[int]:
+    """The XBACKEND_FRAMES frames compared, from the scene's frame count and the class (Tier-1
+    content or not) of each probe frame: the middle probe of each class present that the evenly
+    spread frames miss, so a scene with both kinds of frame has both compared whatever their
+    spacing, then the evenly spread
+    frames in order until the budget is spent. A class the evenly spread frames already cover
+    adds nothing, so a scene of one class compares exactly the evenly spread frames. A function of
+    its arguments, so the comparing host derives the same choice from its own classification."""
+    if sorted(classes) != xbackend_probes(count):
+        raise ValueError("the classes are not those of the probe frames")
+    spread = xbackend_indices(count)
+    chosen: list[int] = []
+    for cls in (True, False):
+        members = [f for f in sorted(classes) if classes[f] is cls]
+        if members and not any(classes[f] is cls for f in spread):
+            chosen.append(members[len(members) // 2])
+    for f in spread:
+        if len(chosen) >= XBACKEND_FRAMES:
+            break
+        if f not in chosen:
+            chosen.append(f)
+    return sorted(chosen)
+
+
+def frame_tier1(package: Path, f: int, sized: list[str], env: dict[str, str], png: Path) -> bool:
+    """Renders frame `f` with no cache to `png` and says whether the 3D pass ran; raises on failure."""
+    q = subprocess.run([str(BIN / "palladion"), "frame", str(package), *sized, "--frame", str(f), "--png", str(png),
+                        "--no-cache"], cwd="/", env=env, capture_output=True, text=True)
+    if q.returncode != 0:
+        raise RuntimeError(f"palladion frame {f} exited {q.returncode}: {q.stderr.strip()[-1000:]}")
+    return bool(json.loads(q.stdout)["tier1"])
+
+
+def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, str], out: Path,
                     result: dict) -> None:
-    """Renders `frames` of `package` to out/<frame>.png, with no cache (so each reports whether it
-    ran the 3D pass), and lists them in out/frames.json. A frame with Tier-1 content also leaves
-    its entity buffer (r32uint, raw, the PNG's size) as <frame>.entity, which xbackend-3d compares
-    (K4's entity measure); it comes from a render of that one frame with entity ids, since the
-    frame job writes colour only. examples_xbackend.py calls this too, on the other host, with the
-    package and frames this host's replay left."""
+    """Renders the probe frames of `package` (`count` frames) with no cache, each to
+    out/<frame>.png with its class (whether the 3D pass ran), chooses the frames to compare from
+    those classes (xbackend_choice) and keeps only their PNGs, so a compared frame is the very
+    render its class came from. Each chosen frame is also rendered with entity ids; its entity
+    buffer (r32uint, raw, the PNG's size) is kept as <frame>.entity for a frame with Tier-1
+    content, which xbackend-3d compares (K4's entity measure), and the render names the device.
+    out/frames.json lists the frame count, every probe's class, the device, and the chosen
+    frames. examples_xbackend.py calls this too, on the other host, with the package this host's
+    replay kept."""
     out.mkdir(parents=True, exist_ok=True)
-    listed = []
-    for f in frames:
-        q = subprocess.run([str(BIN / "palladion"), "frame", str(package), *sized, "--frame", str(f), "--png",
-                            str(out / f"{f:06d}.png"), "--no-cache"], cwd="/", env=env, capture_output=True, text=True)
-        if q.returncode != 0:
-            result["failures"].append(f"palladion frame {f} exited {q.returncode}: {q.stderr.strip()[-1000:]}")
-            return
-        row = json.loads(q.stdout)
-        entry = {"frame": f, "file": f"{f:06d}.png", "tier1": row["tier1"], "render_key": row["render_key"]}
-        if row["tier1"]:
+    try:
+        classes = {f: frame_tier1(package, f, sized, env, out / f"{f:06d}.png") for f in xbackend_probes(count)}
+        chosen = xbackend_choice(count, classes)
+        for f in classes:
+            if f not in chosen:
+                (out / f"{f:06d}.png").unlink()
+        listed, devices = [], set()
+        for f in chosen:
+            entry = {"frame": f, "file": f"{f:06d}.png", "tier1": classes[f]}
             with tempfile.TemporaryDirectory(dir=out) as tmp:
                 e = subprocess.run([str(BIN / "palladion"), "render", str(package), *sized, "--frames", str(f),
                                     "--entity", "--no-cache", "--out", tmp], cwd="/", env=env, capture_output=True,
                                    text=True)
                 buf = Path(tmp) / "frames" / f"{f:06d}.entity"
                 if e.returncode != 0 or not buf.is_file():
-                    result["failures"].append(f"palladion render --entity {f} exited {e.returncode}: "
-                                              f"{e.stderr.strip()[-1000:]}")
-                    return
-                shutil.move(str(buf), str(out / f"{f:06d}.entity"))
-            entry["entity"] = f"{f:06d}.entity"
-        listed.append(entry)
-    (out / "frames.json").write_text(json.dumps({"format": "palladion.xbackend-frames/0", "frames": listed},
-                                                indent=2) + "\n")
+                    raise RuntimeError(f"palladion render --entity {f} exited {e.returncode}: {e.stderr.strip()[-1000:]}")
+                devices.add(json.loads((Path(tmp) / "frames.json").read_text())["device"])
+                if classes[f]:
+                    shutil.move(str(buf), str(out / f"{f:06d}.entity"))
+                    entry["entity"] = f"{f:06d}.entity"
+            listed.append(entry)
+    except (RuntimeError, OSError, KeyError, ValueError) as e:
+        result["failures"].append(f"xbackend frames: {e}")
+        return
+    if len(devices) != 1:
+        result["failures"].append(f"xbackend frames: rendered on {sorted(devices)}, not one device")
+        return
+    (out / "frames.json").write_text(json.dumps({
+        "format": "palladion.xbackend-frames/1", "count": count, "device": devices.pop(),
+        "probes": [{"frame": f, "tier1": t} for f, t in sorted(classes.items())], "frames": listed}, indent=2) + "\n")
 
 
 def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python: Path, result: dict,
@@ -270,7 +323,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
             fail(f"frame {f['frame']}: the cached frame differs from the uncached replay's")
             result["first_differing_cached"] = f["frame"]
             break
-    xbackend_frames(first / "scene.pldn", xbackend_indices(len(a["frames"])), sized, bare, dest / "xbackend", result)
+    xbackend_frames(first / "scene.pldn", len(a["frames"]), sized, bare, dest / "xbackend", result)
     picks = ROOT / "examples" / scene / "picks.json"
     if picks.exists():
         preset = json.loads((first / "report.json").read_text())["preset"]
