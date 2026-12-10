@@ -2255,9 +2255,9 @@ TEST(RangeEvaluator, ABoxInItsParentsFrameOfASquarePlacedByItsOwnBoxIsNoCycle) {
 TEST(RangeEvaluator, ABoxReadInItsOwnFrameByItsOwnPlaceIsAnsweredWithAndWithoutATrial) {
   // N, under a moving group, has an untracked Translation that reads its own PointsBox in its own
   // frame; its scale tweens. RangeEvaluator::box(N) asks N's box in the header's frame, whose
-  // transform reads N's own-frame box: another answer of the same node, no cycle. Answered over
-  // every range of the row, without a trial origin and with one about N's origin (0, 0), each
-  // holding playback's box at the row's instants.
+  // transform reads N's own-frame box: another answer of the same node, no cycle. Answered asked
+  // cold; then over every range of the row, without a trial origin and with one about N's origin
+  // (0, 0), each holding playback's box at the row's instants.
   Package s;
   const auto iv = s.frames(8);
   s.t().root = s.seq({iv, s.frames(4)});
@@ -2270,6 +2270,12 @@ TEST(RangeEvaluator, ABoxReadInItsOwnFrameByItsOwnPlaceIsAnsweredWithAndWithoutA
   s.base(n, P::Translation, expr({own.id, s.b.constant(0).id, s.b.constant(0).id}));
   Subject t(s);
   ASSERT_TRUE(t.ok());
+  {  // Cold, without a trial: no answer of N's own-frame box held yet, as contain() would warm it.
+    auto cold = ranges(*t.built);
+    ASSERT_TRUE(cold);
+    ir::Diagnostics d;
+    EXPECT_TRUE(cold->box(n, 0, 12 * s.frame, d)) << messages(d);
+  }
   Tally tally;
   t.check("a box read in its own frame by its own place", tally, {p, n});
   Oracle o(*t.built, *t.e);
