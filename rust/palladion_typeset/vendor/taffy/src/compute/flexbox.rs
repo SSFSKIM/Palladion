@@ -465,32 +465,34 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
         constants.gap.set_main(constants.dir, new_gap);
     }
 
-    // Palladion: a wrapping row whose width was just determined collected its lines against the
-    // available width (one line under a max-content one, a line per item under a min-content
-    // one); it breaks them again against its own inner width, as css-flexbox-1 §9.3 collects
-    // lines against the container's inner main size (vendor/taffy/PATCHES.md). A balanced row
-    // keeps the lines it balanced.
-    #[cfg(feature = "flexbox_balance")]
-    let balance = constants.is_balance;
-    #[cfg(not(feature = "flexbox_balance"))]
-    let balance = false;
-    let mut flex_lines = if determined && constants.is_wrap && constants.is_row && !balance {
-        drop(flex_lines);
-        // The width was summed from the same items in another order: a line that measures it
-        // to within rounding still fits
-        let inner_main_size = constants.inner_container_size.main(constants.dir);
-        let space = available_space
-            .with_main(constants.dir, AvailableSpace::Definite(inner_main_size + 1e-5 * (1.0 + inner_main_size.abs())));
-        collect_flex_lines(&constants, space, &mut flex_items)
-    } else {
-        flex_lines
-    };
-
     // If only the container's main size has been requested then we are done, as nothing below changes it. This
     // avoids measuring the cross size of every item.
     if run_mode == RunMode::ComputeSize && constants.dir.main_axis_is_requested_axis(inputs.axis) {
         let size = Size::ZERO.with_main(constants.dir, constants.container_size.main(constants.dir));
         return LayoutOutput::from_outer_size(size);
+    }
+
+    // Palladion: a wrapping row whose width was just determined collected its lines against the
+    // available width (one line under a max-content one, a line per item under a min-content
+    // one), with its items measured before it had a width. It is laid out again at that width,
+    // as if its parent had handed it down, so its lines are collected against its own inner
+    // width (css-flexbox-1 §9.3), its items' percentages resolve against it, and the size it
+    // reports is the one its parent's layout of it will produce (vendor/taffy/PATCHES.md). A
+    // balanced row keeps the lines it balanced.
+    #[cfg(feature = "flexbox_balance")]
+    let balance = constants.is_balance;
+    #[cfg(not(feature = "flexbox_balance"))]
+    let balance = false;
+    if determined && constants.is_wrap && constants.is_row && !balance {
+        return compute_preliminary(
+            tree,
+            node,
+            LayoutInput {
+                known_dimensions: Size { width: Some(constants.container_size.width), height: known_dimensions.height },
+                known_dimensions_are_definite: Size { width: true, height: inputs.known_dimensions_are_definite.height },
+                ..inputs
+            },
+        );
     }
 
     // 6. Resolve the flexible lengths of all the flex items to find their used main size.
@@ -1384,8 +1386,13 @@ fn collect_flex_lines<'a>(
                     let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
                     // If the container's main size is not definite then it is at most the max main size,
                     // so the max size (and not the available space) is the limit that items wrap against.
-                    let available = if constants.has_definite_main_size { available } else { available.min(max_size) };
-                    available.maybe_max(constants.min_size.main(constants.dir))
+                    // Palladion: a definite main size is the inner size its min and max already clamped
+                    // (as border-box sizes), so neither clamps it again (vendor/taffy/PATCHES.md)
+                    if constants.has_definite_main_size {
+                        available
+                    } else {
+                        available.min(max_size).maybe_max(constants.min_size.main(constants.dir))
+                    }
                 }),
                 // A column container's automatic main size is content-based, so definite available space
                 // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
@@ -1643,6 +1650,7 @@ fn determine_container_main_size(
                         lines,
                         constants,
                         IntrinsicLines::One,
+                        true,
                     );
                     let available = main_axis_available_space + main_content_box_inset;
                     if max_content <= available {
@@ -1653,7 +1661,8 @@ fn determine_container_main_size(
                             available_space.with_main(dir, AvailableSpace::MinContent),
                             lines,
                             constants,
-                            if constants.is_wrap { IntrinsicLines::LargestItem } else { IntrinsicLines::One },
+                            if constants.is_wrap { IntrinsicLines::LargestUnclamped } else { IntrinsicLines::One },
+                            true,
                         );
                         f32_min(max_content, f32_max(min_content, available))
                     }
@@ -1691,7 +1700,7 @@ fn determine_container_main_size(
                 longest_line_length + main_content_box_inset
             }
             AvailableSpace::MinContent | AvailableSpace::MaxContent => {
-                intrinsic_main_size(tree, available_space, lines, constants, IntrinsicLines::AsCollected)
+                intrinsic_main_size(tree, available_space, lines, constants, IntrinsicLines::AsCollected, false)
             }
         }
     });
@@ -1714,19 +1723,23 @@ enum IntrinsicLines {
     AsCollected,
     /// All items on one line: a container's max-content size whatever its lines.
     One,
-    /// Its largest item: a multi-line container's min-content size.
-    LargestItem,
+    /// Its largest item, by contributions its flex base size does not clamp: a multi-line
+    /// container's min-content size, as Chromium measures it.
+    LargestUnclamped,
 }
 
 /// A flex container's min- or max-content main size under the available space's main-axis
 /// constraint (css-flexbox-1 §9.9.1), from its items' content contributions and flex
-/// fractions, its lines measured as `mode` says.
+/// fractions, its lines measured as `mode` says. With `chromium_clamps`, a row item's
+/// contribution is clamped by its flex base size as Chromium clamps it, and a wrapping row's
+/// max-content size is at least its min-content size; without, as taffy measures it.
 fn intrinsic_main_size(
     tree: &mut impl LayoutFlexboxContainer,
     available_space: Size<AvailableSpace>,
     lines: &mut [FlexLine<'_>],
     constants: &AlgoConstants,
     mode: IntrinsicLines,
+    chromium_clamps: bool,
 ) -> f32 {
     let dir = constants.dir;
     let main_content_box_inset = constants.content_box_inset.main_axis_sum(dir);
@@ -1734,7 +1747,7 @@ fn intrinsic_main_size(
     // loop over the flex lines as:
     //   "The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line."
     let mut main_size = 0.0;
-    let (mut one_line_sum, mut one_line_count, mut largest_item) = (0.0f32, 0usize, 0.0f32);
+    let (mut one_line_length, mut one_line_count, mut largest_item) = (0.0f32, 0usize, 0.0f32);
 
     for line in lines.iter_mut() {
         for item in line.items.iter_mut() {
@@ -1753,7 +1766,14 @@ fn intrinsic_main_size(
             // Issue: https://github.com/w3c/csswg-drafts/issues/1435
             // Gentest: padding_border_overrides_size_flex_basis_0.html
             // Gentest: blockflex_min_content_ignores_own_height_as_percentage_basis.html
-            let clamping_basis = if constants.is_row {
+            //
+            // Palladion: with `chromium_clamps` a row's item is clamped by its flex base size alone, as
+            // current Chromium does: an item with `flex-basis: 1em; width: 3em` that cannot grow
+            // contributes 1 em. A wrapping row's min-content size takes contributions the flex base
+            // size does not clamp (vendor/taffy/PATCHES.md).
+            let clamping_basis = if mode == IntrinsicLines::LargestUnclamped {
+                None
+            } else if constants.is_row && !chromium_clamps {
                 Some(item.flex_basis).maybe_max(style_preferred)
             } else {
                 Some(item.flex_basis)
@@ -1787,7 +1807,12 @@ fn intrinsic_main_size(
                     let item_pb_main = item.padding.main_axis_sum(constants.dir)
                         + item.border.main_axis_sum(constants.dir);
                     let inner_main_size = pref.max(item_pb_main);
-                    if constants.is_row {
+                    if constants.is_row && chromium_clamps {
+                        // Palladion: clamped by the flex base size as well as the min and max sizes,
+                        // as css-flexbox-1 §9.9.1 says and Chromium does; taffy clamps by the min and
+                        // max sizes alone (vendor/taffy/PATCHES.md)
+                        inner_main_size.min(max_main_size).max(min_main_size) + margin_sum
+                    } else if constants.is_row {
                         (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
                     } else {
                         (inner_main_size.max(item.flex_basis) + margin_sum)
@@ -1887,7 +1912,10 @@ fn intrinsic_main_size(
                     //
                     // Ultimately, this was not found by reading the spec, but by trial and error fixing tests to align with Webkit/Firefox output.
                     // (see the `flex_basis_unconstraint_row` and `flex_basis_uncontraint_column` generated tests which demonstrate this)
-                    if constants.is_row {
+                    if constants.is_row && chromium_clamps {
+                        // Palladion: clamped by the flex base size too, as above
+                        inner_main_size.min(max_main_size).max(min_main_size) + margin_sum
+                    } else if constants.is_row {
                         (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
                     } else {
                         (inner_main_size.max(item.flex_basis) + margin_sum)
@@ -1928,8 +1956,9 @@ fn intrinsic_main_size(
         // The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line.
         // A wrapping row container is at least as large as its largest item (which matters when another item
         // has a negative margin). This matches Chrome. Firefox does not apply this floor.
-        let floor_by_largest_item = (constants.is_wrap && constants.is_row) || mode == IntrinsicLines::LargestItem;
+        let floor_by_largest_item = (constants.is_wrap && constants.is_row) || mode == IntrinsicLines::LargestUnclamped;
         let mut largest_item_size = 0.0f32;
+        let (mut line_length, mut line_items) = (0.0f32, 0usize);
         let item_main_size_sum = line
             .items
             .iter_mut()
@@ -1949,24 +1978,51 @@ fn intrinsic_main_size(
                 if floor_by_largest_item {
                     largest_item_size = f32_max(largest_item_size, size);
                 }
+                // Palladion: this line, and all items on one line, summed as `collect_flex_lines`
+                // sums a line, so that a wrapping row as wide as a line holds it on one line when it
+                // is laid out at that width (vendor/taffy/PATCHES.md)
+                let gap = constants.gap.main(constants.dir);
+                line_length += size + if line_items == 0 { 0.0 } else { gap };
+                line_items += 1;
+                one_line_length += size + if one_line_count == 0 { 0.0 } else { gap };
+                one_line_count += 1;
                 size
             })
             .sum::<f32>();
 
-        let gap_sum = sum_axis_gaps(constants.gap.main(constants.dir), line.items.len());
-        main_size = f32_max(main_size, f32_max(largest_item_size, item_main_size_sum + gap_sum));
-        one_line_sum += item_main_size_sum;
-        one_line_count += line.items.len();
+        let line_length = if constants.is_row && constants.is_wrap {
+            line_length
+        } else {
+            item_main_size_sum + sum_axis_gaps(constants.gap.main(constants.dir), line.items.len())
+        };
+        main_size = f32_max(main_size, f32_max(largest_item_size, line_length));
         largest_item = f32_max(largest_item, largest_item_size);
     }
 
     let main_size = match mode {
         IntrinsicLines::AsCollected => main_size,
-        IntrinsicLines::One => f32_max(
-            largest_item,
-            one_line_sum + sum_axis_gaps(constants.gap.main(constants.dir), one_line_count),
-        ),
-        IntrinsicLines::LargestItem => largest_item,
+        IntrinsicLines::One => f32_max(largest_item, one_line_length),
+        IntrinsicLines::LargestUnclamped => largest_item,
+    };
+    // Palladion: in Chromium a wrapping row's max-content size is at least its min-content size,
+    // its largest item's contribution unclamped by the flex base size (vendor/taffy/PATCHES.md)
+    let main_size = if chromium_clamps
+        && constants.is_row
+        && constants.is_wrap
+        && available_space.main(dir) == AvailableSpace::MaxContent
+        && mode != IntrinsicLines::LargestUnclamped
+    {
+        let min_content = intrinsic_main_size(
+            tree,
+            available_space.with_main(dir, AvailableSpace::MinContent),
+            lines,
+            constants,
+            IntrinsicLines::LargestUnclamped,
+            chromium_clamps,
+        );
+        f32_max(main_size, min_content - main_content_box_inset)
+    } else {
+        main_size
     };
     main_size + main_content_box_inset
 }

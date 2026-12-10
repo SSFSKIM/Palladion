@@ -157,23 +157,41 @@ Each change is marked `Palladion:` in the source.
   row whose text item was set narrower under the min-content height). Example: a block with
   no width holding a single-line column that holds an auto-height wrapping column of two 3 ×
   4 items: CSS gives all three 3 wide; taffy with the column patch gave 6.
-- **`src/compute/flexbox.rs`, `determine_container_main_size` and `compute_preliminary`: a
-  row with no width that nothing stretches took its items' flex bases as its width.** Such a
-  row (an item of a column aligned other than `stretch`, a grid item justified other than
-  `stretch`, an absolute box) is laid out under a definite available width, and its width is
-  fit-content (css-sizing-3 §5.2; css-flexbox-1 §9.2): its max-content width if that fits the
-  available width, else its min-content width floored by the available width. taffy summed
-  its items' flex bases (floored by their min widths), and with several lines took the larger
-  of that and the inner available width. The row now measures both widths with taffy's own
-  intrinsic algorithm (css-flexbox-1 §9.9.1, factored out as `intrinsic_main_size`), all its
-  items on one line for max-content and its largest item for a wrapping row's min-content.
-  A wrapping row whose width was determined this way, or under a max-content or min-content
-  constraint, collected its lines against the available width (one line under max-content,
-  one per item under min-content); it now collects them again against its own inner width,
-  as css-flexbox-1 §9.3 does, so its height counts the lines it is laid out with. Columns
-  are unchanged: a column's automatic height is its max-content height. Examples, each as
-  Chromium lays it out: in a 3-em column with `align-items: center`, a row holding an empty
-  item with `flex-basis: 4em` is 0 wide, not 4, and a row holding a fixed 0.5-em item, a
-  basis-0 grower 1.5 em wide and a basis-4 item 1 em wide is 3 wide, not 4.5; in a 6-em
-  column with `align-items: center`, a wrapping row of two empty basis-4 items is 0 wide with
-  one item per line, not 6 wide with one line.
+- **`src/compute/flexbox.rs`, `determine_container_main_size`, `intrinsic_main_size`,
+  `compute_preliminary` and `collect_flex_lines`: a row with no width that nothing stretches
+  took its items' flex bases as its width.** Such a row (an item of a column aligned other
+  than `stretch`, a grid item justified other than `stretch`, an absolute box) is laid out
+  under a definite available width, and its width is fit-content (css-sizing-3 §2.1): its
+  max-content width if that fits the available width, else its min-content width floored by
+  the available width. taffy summed its items' flex bases (floored by their min widths), and
+  with several lines took the larger of that and the inner available width. Four changes:
+  1. The row measures both widths with taffy's own intrinsic algorithm (css-flexbox-1
+     §9.9.1, factored out as `intrinsic_main_size`): each item's max-content contribution,
+     then its flex base size plus its own flex fraction times its flex factor, without
+     §9.9.1.1's shared line fraction (as Chromium does), all items on one line. In this path
+     an item's contribution is clamped by its flex base size alone, as §9.9.1 says and
+     Chromium does: one that cannot grow contributes at most its base and one that cannot
+     shrink at least its base. taffy's intrinsic arm, which other paths keep, clamps a row's
+     item by the larger of its base and its preferred width, and its measured contribution by
+     its min and max widths only. A wrapping row's min-content width is its largest item's
+     contribution unclamped by its base, and its max-content width is at least that.
+  2. A wrapping row whose width was just determined (this way, or under a max-content or
+     min-content constraint) collected its lines against the available width, with its items
+     measured before it had a width. It is now laid out again at that width, as if its parent
+     had handed it down (as a single-line column already is, above), so its lines are
+     collected against its own inner width (css-flexbox-1 §9.3), its items' percentages
+     resolve against it, and the height it reports is the one its parent's layout of it
+     produces. A wrapping row's line is summed in the order `collect_flex_lines` sums it, so a
+     row exactly as wide as a line keeps it on one line.
+  3. `collect_flex_lines` clamped a row's definite inner width by its min width, a border-box
+     size, when it had a max width; a definite main size is already clamped, and is not again.
+  4. Columns are unchanged: a column's automatic height is its max-content height.
+
+  Examples, each as Chromium lays it out, in a column with `align-items: center`: in a 3-em
+  column, a row holding an empty item with `flex-basis: 4em` is 0 wide, not 4; a row holding
+  a fixed 0.5-em item, a basis-0 grower 1.5 em wide and a basis-4 item 1 em wide has
+  contributions 0.5, 1.5 and 1, so it is 3 wide, not 4.5, and its items then flex to 0.5, 0
+  and 2.5; a row holding a `width: 3em; flex-basis: 1em` item and a 0.5-em item is 1.5 wide.
+  In a 6-em column, a wrapping row of two empty basis-4 items is 0 wide, not 6 (two lines
+  either way); a wrapping row with `min-width: 4em; max-width: 8em; padding: 0 1em` puts two
+  1.5-em-basis items on two lines, where taffy kept one line of 1-em items.
