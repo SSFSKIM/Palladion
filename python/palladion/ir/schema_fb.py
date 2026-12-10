@@ -5339,11 +5339,11 @@ class Composition(object):
     # it, composed as Read.frame's are, and the frame through the group's own transform
     # and what is above it (snapshot.fbs Draw2D.scene_map). 0xFFFFFFFF (the default) is
     # none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
-    # a Group, when it or an ancestor is not Screen content, when it is an in-flow layout
-    # item or a layout pose sets it, is placed by avoidance or has a layout box or travel,
-    # and when anything under it is not Screen content, is of a kind other than Group,
-    # Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or has a layout box
-    # or travel; and when a node placed by avoidance holds it, or names an obstacle that is
+    # a Group, when it or an ancestor is not Screen content, when it, or a node that holds
+    # it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
+    # a layout box or travel, and when anything under it is not Screen content, is of a kind
+    # other than Group, Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or
+    # has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
     # under it or holds it; and when a Morph is on the other side of it from its source or
     # its target (the three all under it, or none of them), or its source or its target
     # holds it. So is a World, AnchorBox or PointsBox read of it or of anything

@@ -354,6 +354,135 @@ TEST(ViewGroup, AViewGroupInAContainersFlowIsRefused) {
   }
 }
 
+// A node that holds the view group (an ancestor of it) is under the layout clause as the group is:
+// the layout stage measures a Group item as one box over its subtree, under each node's constant
+// base transform (layout_items.cpp), so the camera's scale and turn would enter the item's extent
+// and its siblings' boxes. Refused: a holder that is an in-flow item (stated, or a container's
+// child with no LayoutItem), one a pose sets in, one with a layout box or travel row. Out of the
+// flow and set by no pose, it is accepted; and the remedy as the refusal words it validates.
+TEST(ViewGroup, ANodeThatHoldsTheGroupIsNoLayoutItem) {
+  struct Case {
+    const char* name;
+    int depth;    // levels between the item and the group: 0, the group the item's child
+    int in_flow;  // the item's LayoutItem: -1 none, 0 out of flow, 1 in flow
+    std::function<void(Package&, std::uint32_t container, std::uint32_t item, std::uint32_t mark)> more;
+    const char* message;  // a part of the refusal; empty: accepted
+  };
+  const auto none = [](Package&, std::uint32_t, std::uint32_t, std::uint32_t) {};
+  const std::vector<Case> cases = {
+      {"an in-flow item by default", 0, -1, none,
+       "Group (node 2), which holds the view group Group (node 3), is an in-flow item of Flex (node 1): the item's "
+       "box would be measured through the camera. Take the view group out of the item, or take the item out of "
+       "the flow (LayoutItem.in_flow false, set by no layout pose)"},
+      {"an in-flow item stated", 0, 1, none,
+       "Group (node 2), which holds the view group Group (node 3), is an in-flow item of Flex (node 1)"},
+      // The item a Group whose child Group holds the view group: the walk goes past the direct parent.
+      {"the item's child holds the group", 1, -1, none,
+       "Group (node 2), which holds the view group Group (node 4), is an in-flow item of Flex (node 1)"},
+      {"out of the flow", 0, 0, none, ""},
+      {"out of the flow, a pose sets it",
+       0, 0,
+       [](Package& s, std::uint32_t container, std::uint32_t item, std::uint32_t) {
+         auto pose = std::make_unique<S::LayoutPoseT>();
+         pose->node = container;
+         pose->interval = s.t().root;
+         auto set = std::make_unique<S::LayoutSetT>();
+         set->node = item;
+         S::LayoutItemT in_flow;
+         set->state.Set(std::move(in_flow));
+         set->fields = {0};
+         pose->sets.push_back(std::move(set));
+         s.pkg->composition->layout_poses.push_back(std::move(pose));
+       },
+       "Group (node 2), which holds the view group Group (node 3), is set by a layout pose "
+       "(Composition.layout_poses[0]) as an item of Flex (node 1): the item's box would be measured through the "
+       "camera"},
+      {"out of the flow, a layout box",
+       0, 0, [](Package& s, std::uint32_t, std::uint32_t item, std::uint32_t) { box(s, item); },
+       "Group (node 2), which holds the view group Group (node 3), has a layout box"},
+      {"out of the flow, a layout travel",
+       0, 0, [](Package& s, std::uint32_t, std::uint32_t item, std::uint32_t) { travel(s, item); },
+       "Group (node 2), which holds the view group Group (node 3), has a layout travel"},
+      {"the remedy: the view group taken out of the item", 0, -1,
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t mark) {
+         s.pkg->composition->nodes[mark]->parent = 0;
+       },
+       ""},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    s.t().root = s.frames(2);
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t container = s.add(std::move(k), 0, "Flex");  // 1
+    const std::uint32_t item = s.group(container);                    // 2
+    std::uint32_t at = item;
+    for (int d = 0; d < c.depth; ++d) at = s.group(at);
+    const std::uint32_t mark = s.group(at);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    if (c.in_flow >= 0) {
+      auto li = std::make_unique<S::LayoutItemT>();
+      li->in_flow = c.in_flow == 1;
+      s.pkg->composition->nodes[item]->layout_item = std::move(li);
+    }
+    c.more(s, container, item, mark);
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!*c.message) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find(std::string("PACKAGE_INVALID: Composition.view_group: ") + c.message), std::string::npos)
+        << all;
+  }
+}
+
+// A container that holds the view group through an out-of-flow child: a root container (under no
+// other) is no item and has no row, and the out-of-flow subtree is neither measured nor boxed, so it
+// validates (a flex laying out fixed-to-frame items beside the camera's group). Nested as an in-flow
+// item of an outer container, it holds the group and is an in-flow item, so it is refused.
+TEST(ViewGroup, AContainerThatHoldsTheGroupOutOfItsFlow) {
+  for (const bool nested : {false, true}) {
+    SCOPED_TRACE(nested ? "nested in an outer container's flow" : "a root container");
+    Package s;
+    s.t().root = s.frames(2);
+    std::uint32_t parent = 0;
+    if (nested) {
+      S::NodeKindUnion outer;
+      outer.Set(S::FlexContainerT{});
+      parent = s.add(std::move(outer), 0, "Outer");  // 1
+    }
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t flex = s.add(std::move(k), parent, "Flex");
+    s.path(flex, unit_square());  // an in-flow item beside the group
+    const std::uint32_t mark = s.group(flex);
+    auto li = std::make_unique<S::LayoutItemT>();
+    li->in_flow = false;
+    s.pkg->composition->nodes[mark]->layout_item = std::move(li);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!nested) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    // Conservative (V8): the stage solves the nested container's box from its in-flow items alone,
+    // so its rows do not depend on the camera; refused as a node that holds the group in a flow.
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: Flex (node 2), which holds the view group Group "
+                       "(node 4), is an in-flow item of Outer (node 1)"),
+              std::string::npos)
+        << all;
+  }
+}
+
 // ------------------------------------------------------------------ reads of the group's content
 
 struct ReadCase {

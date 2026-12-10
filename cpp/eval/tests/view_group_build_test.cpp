@@ -145,5 +145,39 @@ TEST(ViewGroupBuild, AViewGroupThatIsAnImplicitFlexItemIsRefused) {
       << messages(d);
 }
 
+// A Group item that holds the view group is refused by the build when it is in its container's
+// flow (no LayoutItem: in flow by default), and builds out of it, beside an in-flow sibling.
+TEST(ViewGroupBuild, AnItemThatHoldsTheViewGroupBuildsOnlyOutOfTheFlow) {
+  for (const bool out : {false, true}) {
+    SCOPED_TRACE(out ? "out of the flow" : "in the flow by default");
+    Package s;
+    s.t().root = s.frames(4);
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t flex = s.add(std::move(k), 0, "Flex");
+    const std::uint32_t sibling = s.path(flex, unit_square());
+    s.base(sibling, P::FillOpacity, constant({1}));
+    const std::uint32_t item = s.group(flex);
+    if (out) {
+      auto li = std::make_unique<S::LayoutItemT>();
+      li->in_flow = false;
+      s.pkg->composition->nodes[item]->layout_item = std::move(li);
+    }
+    const std::uint32_t mark = s.group(item);
+    s.pkg->composition->view_group = mark;
+    s.base(mark, P::Scale, constant({2, 2, 1}));
+    const std::uint32_t inside = s.path(mark, unit_square());
+    s.base(inside, P::FillOpacity, constant({1}));
+    ir::Diagnostics d;
+    const bool built = daemon::jobs::build_package(s.wire(), d).has_value();
+    EXPECT_EQ(built, out) << messages(d);
+    if (!out)
+      EXPECT_NE(messages(d).find("PACKAGE_INVALID: Composition.view_group: Group (node 3), which holds the view group "
+                                 "Group (node 4), is an in-flow item of Flex (node 1)"),
+                std::string::npos)
+          << messages(d);
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

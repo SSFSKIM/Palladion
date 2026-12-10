@@ -778,16 +778,54 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
     }
   if (n.avoid()) fail(g, group + " is placed by avoidance; the view group's transform is the camera's alone");
-  // A layout row names no node under the group, nor the group: the build writes one only for a
-  // container's item or an avoider, neither of which is there, so a row there is hand-written.
+  // A node that holds the group is under the same clause: the layout stage measures a Group item as
+  // one box over its subtree under each node's constant base transform (layout_items.cpp), so the
+  // camera's would enter the item's extent and its siblings' boxes. An item of a container in its
+  // flow (stated, or by default with no LayoutItem), or one a pose sets in (a LayoutSet of its
+  // LayoutItem). (A holder placed by avoidance is refused below; a layout row on one, after.)
+  std::vector<char> holds_group(count, 0);
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) holds_group[std::size_t(a)] = 1;
+  const std::string remedy =
+      ": the item's box would be measured through the camera. Take the view group out of the item, or take the item "
+      "out of the flow (LayoutItem.in_flow false, set by no layout pose)";
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) {
+    const std::uint32_t h = std::uint32_t(a);
+    const std::int64_t c = parent(h);
+    if (c < 0) continue;
+    const schema::NodeKind ck = nodes->Get(std::uint32_t(c))->kind_type();
+    if (ck != schema::NodeKind::FlexContainer && ck != schema::NodeKind::GridContainer) continue;
+    const std::string who = name(h) + ", which holds the view group " + group + ", ";
+    const auto* item = nodes->Get(h)->layout_item();
+    if (!item || item->in_flow()) {
+      fail(h, who + "is an in-flow item of " + name(std::uint32_t(c)) + remedy);
+      continue;
+    }
+    if (const auto* poses = comp->layout_poses())
+      for (std::uint32_t k = 0; k < poses->size(); ++k) {
+        const auto* sets = poses->Get(k)->sets();
+        if (sets && std::any_of(sets->begin(), sets->end(), [&](const schema::LayoutSet* x) {
+              return x->node() == h && x->state_type() == schema::LayoutState::LayoutItem;
+            })) {
+          fail(h, who + "is set by a layout pose (Composition.layout_poses[" + std::to_string(k) + "]) as an item of " +
+                      name(std::uint32_t(c)) + remedy);
+          break;
+        }
+      }
+  }
+  // A layout row names no node under the group, nor the group, nor a node that holds it: the build
+  // writes one only for a container's in-flow item or an avoider, none of which is there, so a row
+  // there is hand-written.
   if (const schema::Baked* baked = pkg.baked()) {
     std::vector<char> named(count, 0);  // 1: a box, 2: a travel, each reported once per node
     auto row = [&](std::uint32_t node, char bit, const char* what) {
-      if (node >= count || (node != g && !below[node]) || (named[node] & bit)) return;
+      if (node >= count || (node != g && !below[node] && !holds_group[node]) || (named[node] & bit)) return;
       named[node] |= bit;
-      fail(node, node == g ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
-                           : name(node) + " under the view group " + group + " has a layout " + what +
-                                 "; only a container's item or an avoider has one, and neither is under the group");
+      fail(node, node == g        ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
+                 : holds_group[node] ? name(node) + ", which holds the view group " + group + ", has a layout " + what +
+                                      ": its box would be measured through the camera, and no item or avoider in flow "
+                                      "holds the view group"
+                                : name(node) + " under the view group " + group + " has a layout " + what +
+                                      "; only a container's item or an avoider has one, and neither is under the group");
     };
     if (const auto* boxes = baked->layout())
       for (const schema::LayoutBox* b : *boxes) row(b->node(), 1, "box");
