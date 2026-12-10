@@ -445,3 +445,76 @@ def test_a_failed_part_assignment_leaves_no_structure_on_the_equation(provider) 
         _drawn_count(e[0])
     assert e._structure is None and not e.glyphs_declared
     assert all("_part_items" not in p.__dict__ for p in e._parts)
+
+
+def test_a_destination_with_no_part_takes_the_sources_own_style_only(provider) -> None:
+    d = palladion.MathTex("")
+    d.match_style(palladion.MathTex("x").set_color(RED, family=False))
+    assert _rgb(d.get_fill_color()) == _rgb(RED) and not d.glyphs_declared
+
+
+class _Failing:
+    """`inner`, except that it cannot answer for `source`: asking it of that raises."""
+
+    def __init__(self, inner, source: str):
+        self.inner, self.source = inner, source
+
+    def structure(self, request):
+        if request.source == self.source:
+            raise RuntimeError("the provider failed")
+        return self.inner.structure(request)
+
+    def ink_box(self, request):
+        if request.source == self.source:
+            raise RuntimeError("the provider failed")
+        return self.inner.ink_box(request)
+
+
+@pytest.mark.parametrize("dest", ["declared", "lazy with an added member"])
+def test_a_match_whose_source_count_fails_changes_nothing(dest, provider) -> None:
+    from palladion.mobject.typeset import using_measure_provider
+
+    d = palladion.Text("abc")
+    if dest == "declared":
+        d.declare_glyphs()
+    else:
+        d.add(palladion.Square())
+    source = palladion.Text("xyz").set_color(RED, family=False)  # its glyphs' paint differs: counted
+    before = _members_paint(d) if dest == "declared" else None
+    with using_measure_provider(_Failing(provider, "xyz")):
+        with pytest.raises(RuntimeError, match="the provider failed"):
+            d.match_style(source)
+    if dest == "declared":
+        assert _members_paint(d) == before
+    else:
+        assert not d.glyphs_declared and _rgb(d.get_fill_color()) == _rgb(WHITE)
+
+
+def test_two_styles_sharing_one_expression_are_the_same(provider) -> None:
+    from palladion import expr as X
+    from palladion.glyphs.typeset import _same_style
+
+    e = 0.5 + 0.25 * X.time()
+    assert _same_style({"fill_opacity": e}, {"fill_opacity": e})
+    assert not _same_style({"fill_opacity": e}, {"fill_opacity": 0.5 + 0.5 * X.time()})
+
+
+def test_a_source_whose_number_of_members_changes_no_paint_asks_nothing() -> None:
+    from palladion.mobject.typeset import set_measure_provider
+
+    previous = set_measure_provider(None)
+    try:
+        d, source = palladion.MathTex("x"), palladion.Text("abc")
+        d.match_style(source)
+        assert not d.glyphs_declared and not source.glyphs_declared
+    finally:
+        set_measure_provider(previous)
+
+
+def test_the_parts_of_a_source_are_counted_from_one_assignment(provider) -> None:
+    source = palladion.MathTex(*"abcdefgh", color=RED)  # its parts' own paint differs from its glyphs'
+    calls = []
+    found = source._found
+    source.__dict__["_found"] = lambda *a, **k: calls.append(1) or found(*a, **k)
+    palladion.MathTex(*"xyzw").match_style(source)
+    assert len(calls) == 1  # one assignment of the parts, not one per part

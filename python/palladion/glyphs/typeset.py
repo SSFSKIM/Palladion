@@ -264,6 +264,8 @@ def _same_style(a: dict, b: dict) -> bool:
     if a.keys() != b.keys():
         return False
     for k in a:
+        if a[k] is b[k]:
+            continue  # one value, an expression too, is the same value
         va, vb = _style_value(a[k]), _style_value(b[k])
         if va is None or vb is None or va != vb:
             return False
@@ -286,7 +288,9 @@ class _Styled:
     def _submobjects(self) -> list:
         if self._members is None:
             member, count = self._each
-            self._members = [member] * count()
+            # Members painted as it is match as it does (a match pairs a member-less source
+            # with itself), so their number decides nothing and is not asked.
+            self._members = [] if _same_style(member.style, self.style) else [member] * count()
         return self._members
 
     submobjects = _submobjects
@@ -294,13 +298,19 @@ class _Styled:
     def _resolve_for_view(self) -> None:
         pass
 
+    def resolve(self) -> None:
+        """Asks now every number a match will read of it and its members, so a failure
+        to ask comes before anything is written."""
+        seen, stack = set(), [self]
+        while stack:
+            m = stack.pop()
+            if id(m) not in seen:
+                seen.add(id(m))
+                stack.extend(m._submobjects)
+
     def matched_member_style(self):
         """The one style a member matched to this one gives each of its glyphs (this one's
         members' style, or its own when it has none); None when they differ."""
-        if self._members is None and self._each is not None:
-            member = self._each[0]
-            if _same_style(member.style, self.style):
-                return self.style  # its members' number decides nothing: nothing is asked
         styles = [m.style for m in self._submobjects] or [self.style]
         return styles[0] if all(_same_style(styles[0], t) for t in styles[1:]) else None
 
@@ -655,6 +665,7 @@ class GlyphTypeset(Typeset):
             # glyphs, a part's glyphs), the source declaring nothing; each style is taken
             # before anything is written, so a match of itself reads what it was.
             source = vmobject._styled()
+            source.resolve()  # a provider that fails, fails before this one changes
             if not self._match_lazily(source):
                 guard_family(self)
                 self._resolve_for_view()
@@ -676,8 +687,13 @@ class GlyphTypeset(Typeset):
             glyph = _Styled(self.get_style(), [])
         if not self._PARTS:
             return _Styled(self.get_style(), each=(glyph, lambda: len(self._counted_structure(memo).items)))
-        parts = [_Styled(p.get_style(), each=(glyph, lambda p=p: len(self._found(p._find, memo))))
-                 for p in self._parts]
+        def counts() -> list:  # every part's, from one assignment of the parts
+            if "part counts" not in memo:
+                finds = [p._find for p in self._parts]
+                memo["part counts"] = self._found(lambda eq: [len(f(eq)) for f in finds], memo)
+            return memo["part counts"]
+
+        parts = [_Styled(p.get_style(), each=(glyph, lambda i=i: counts()[i])) for i, p in enumerate(self._parts)]
         return _Styled(self.get_style(), parts)
 
     def _match_lazily(self, source: _Styled) -> bool:
@@ -686,6 +702,10 @@ class GlyphTypeset(Typeset):
         own styles, and the one style its node gives its glyphs."""
         if self._glyphs is not None or self._submobjects:
             return False
+        if self._PARTS and not self._parts:  # no member: the declared match stops at its own style
+            _guard_edit(self)
+            self.set_style(**source.style, family=False)
+            return True
         if self._PARTS:
             pairs = list(zip(*mm.make_even(self._parts, source._submobjects or [source]), strict=True))
             glyph = [s.matched_member_style() for _, s in pairs]
