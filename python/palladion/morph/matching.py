@@ -52,11 +52,13 @@ as Manim's script font gives another shape; a rule is keyed by its outline whate
 spells it (`\\frac`, `\\dfrac`, `{a\\over b}`, a macro: one bar, one signature) and
 wherever it stands.
 
-A provider that reports no signature (the library's tool, `TypesetToolProvider`; a
-stand-in) leaves a glyph with no key: refused, naming the cause; a glyph keeps the
-structure its object was measured with, so the remedy is the objects made again with no
-provider set (`palladion.run` then measures them through the daemon) or
-`ReplacementTransform`. A frame or owner transform that varies in time, on the plane, is
+A provider that reports no signature leaves a glyph with no key: refused, naming the
+cause, with one remedy, `ReplacementTransform` (it reads no key, so it builds on the very
+objects refused; a glyph keeps the structure its object was measured with). Both of the
+library's providers report one, the daemon's measure and `TypesetToolProvider` (which asks
+`pld-measure`), so neither reaches this refusal: only a provider set by hand does, a
+`RecordedStructure` whose items carry no `shape` (the tests' stand-in) or one of the
+author's own. A frame or owner transform that varies in time, on the plane, is
 refused with its own message (a scale in depth is not read: the outline has none); one
 that follows a runtime input names making it independent of the input, or a fade.
 A `key_map` entry resolves each key on its own side, and one that names no key of its
@@ -312,19 +314,18 @@ class TransformMatchingShapes(ManimAnimation):
     def _shape_map(self, mobject) -> dict:
         """Manim's `get_shape_map`: each member with points under its shape key, or, for a
         member whose points Python does not hold, under itself (`_Unkeyed`), which only a
-        `key_map` entry naming it pairs. A glyph whose provider reported no signature is
-        refused here."""
+        `key_map` entry naming it pairs. A glyph whose provider reported no signature (one
+        set by hand: the library's providers report one) is refused here."""
         out: dict = {}
         for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
             k = shape_key(part)  # Manim's get_mobject_key
             if k is None and _is_glyph(part) and getattr(_glyph_item(part), "ink", None) is not None:
                 raise NotImplementedError(
                     f"{type(self).__name__}: {part!r} has no shape key: its outline is the build's, keyed by the "
-                    "outline signature the daemon's measure reports, and the provider its object was measured "
-                    "with reported none (the library's tool and a stand-in report none; a glyph keeps the "
-                    "structure its object was measured with). Make the two objects again with no measure "
-                    "provider set, so that palladion.run(scene) measures them through the daemon, or morph them "
-                    "with ReplacementTransform")
+                    "outline signature the measure reports, and the provider its object was measured with "
+                    "reported none (one set by hand, such as a RecordedStructure whose items carry no shape: the "
+                    "daemon's measure and TypesetToolProvider report one), which the glyph keeps. Morph the two "
+                    "objects with ReplacementTransform")
             out.setdefault(_Unkeyed(part) if k is None else k, []).append(part)
         return out
 
