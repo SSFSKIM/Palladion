@@ -3725,9 +3725,12 @@ TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
     s.pkg->composition->view_group = g;
     const ViewContent c = view_content(s, g, g, false);
     camera(s, g);
-    Subject x(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
-    ASSERT_TRUE(x.ok());
-    x.check(name, tally, {c.path, c.curve, c.follower});
+    auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    auto r = ranges(*built);
+    ASSERT_TRUE(e && r);
+    contain(*built, *e, *r, name, tally, {c.path, c.curve, c.follower});
   }
   EXPECT_GT(tally.answers, 0u);
   EXPECT_GT(tally.checks, 0u);
