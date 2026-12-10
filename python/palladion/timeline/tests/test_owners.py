@@ -993,3 +993,117 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
     for name, e in blocked.items():  # each remedied scene builds, but where a named limit of the SDK refuses it
         assert name in BLOCKED and BLOCKED[name] in str(e), f"{name}: the remedied scene does not build: {e!r}"
     assert set(BLOCKED) <= set(blocked), f"no longer blocked: {set(BLOCKED) - set(blocked)}"
+
+
+# -- the windows against the build's solve -------------------------------------------------
+def _offset(text: str, step: float) -> str:
+    """The script's timeline with each multi-leaf play's leaves after the first offset by
+    `Wait(step * k)` (`step` 0: the play's leaves as recorded)."""
+    import ast
+
+    lines = text.splitlines()
+    call = ast.parse(lines[-1]).body[0].value
+    args = []
+    for arg in call.args:
+        if step and isinstance(arg, ast.Call) and getattr(arg.func, "id", "") in ("Parallel", "Sequential"):
+            kids = [ast.unparse(a) if k == 0 else f"Sequential(Wait({step * k:.2f}), {ast.unparse(a)})"
+                    for k, a in enumerate(arg.args)]
+            args.append(f"Parallel({', '.join(kids)})")
+        else:
+            args.append(ast.unparse(arg))
+    lines[-1] = f"s.timeline = Sequential({', '.join(args)})"
+    return "\n".join(lines) + "\n"
+
+
+def _items(root):
+    stack, out = [root], []
+    while stack:
+        it = stack.pop()
+        out.append(it)
+        stack.extend(getattr(it, "items", ()))
+        stack.extend(getattr(it, "animations", ()))
+    return out
+
+
+def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
+    """The binding check of `scenelist._windows`: over the generated timelines as recorded
+    (a play's leaves that end apart, lagged groups whose lengths are not whole frames
+    among them) and with the leaves offset by waits (of whole frames, and not), each
+    scene is built with `pld-ir` and its solved intervals read: every event falls in its
+    window from its Parallel's start, every pair of events the model orders is in that
+    order on the solved frames, and every pair it puts on one frame for certain is on
+    one frame."""
+    import subprocess
+
+    from palladion.timeline import scenelist as SL
+
+    checked = pairs = 0
+    for case in [RECORD_CASES[n] for n in GENERATED] + MANIM["cases"]:
+        if not _writable(case):
+            continue
+        for step in (0, 0.1, 0.07):
+            path = tmp_path / f"{case['name']}_{int(step * 100)}.py"
+            path.write_text(_offset(Script(case).source()[0], step))
+            if not _built_today(path):
+                continue
+            s = runpy.run_path(str(path))["s"]
+            for k, it in enumerate(_items(s.timeline)):
+                it.key = f"i{k}"
+            order = SL._Order(SL.from_timeline(s.timeline, s.core.frame), float(s.frame_rate))
+            if not order.windows:
+                continue
+            wire, pkg = tmp_path / "s.wire", tmp_path / "s.pldn"
+            owners_table, owners_refuse = O.table, O.refuse
+            O.table, O.refuse = (lambda compiler: O.Owners()), (lambda compiler: None)
+            try:
+                wire.write_bytes(s.to_wire())
+            finally:
+                O.table, O.refuse = owners_table, owners_refuse
+            built = subprocess.run([pld_ir.exe, "build", str(wire), "-o", str(pkg)], capture_output=True, text=True)
+            assert built.returncode == 0, built.stderr
+            dump = json.loads(subprocess.run([pld_ir.exe, "dump", str(pkg)], capture_output=True, text=True,
+                                             check=True).stdout)
+            labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
+            span = dict(zip(labels, ((x["start"], x["end"]) for x in dump["baked"]["solved"]), strict=True))
+
+            def at(ev):
+                """The event's solved frame: its play's interval, or the member's (None
+                where a lagged group's member keeps no interval of its own)."""
+                items = [a.item for a in ev.play.animations]
+                if ev.kind == "begin":
+                    return span[items[0].key][0]
+                if ev.kind == "end":
+                    return max(span[it.key][1] for it in items)
+                _, _, succession, k = ev.data
+                got = span.get(succession.animations[k].item.key)
+                return None if got is None else got[0]
+
+            base = {}
+            for ev in order.events:
+                got = order.windows.get(id(ev))
+                if got is not None and got[1] == got[2] == 0 and ev.kind == "begin":
+                    base.setdefault(id(got[0]), at(ev))
+            times = {}
+            for ev in order.events:
+                got = order.windows.get(id(ev))
+                if got is None:
+                    continue
+                t = at(ev)
+                if t is None:
+                    continue
+                times[ev.index] = t
+                lo, hi = got[1] + base[id(got[0])], got[2] + base[id(got[0])]
+                assert lo <= t <= hi, f"{path.name}: {ev.kind} of {SL._label(ev.play)} at frame {t}, not in [{lo}, {hi}]"
+            for j, b in times.items():
+                for i, a in times.items():
+                    if i >= j or order.events[i].play is order.events[j].play:
+                        continue
+                    wa, wb = order.windows[id(order.events[i])], order.windows[id(order.events[j])]
+                    if order.anc[j] >> i & 1:
+                        pairs += 1
+                        assert a <= b, f"{path.name}: events {i} and {j} solved in the other order"
+                        if wa[0] is wb[0] and wa[1] == wa[2] == wb[1] == wb[2]:
+                            assert a == b, f"{path.name}: events {i} and {j} on one frame for certain, solved apart"
+            checked += 1
+    print(f"\n{checked} built scenes, {pairs} ordered pairs checked against the solve")
+    assert checked >= 200

@@ -265,6 +265,28 @@ def shared(s):
     return out
 
 
+def quiet(s):
+    """An `Indicate` of a group and a fade of one of its members, in either order, then a
+    replacement of the other member: the fade first splits `g` off the list and the
+    indication adds it back, so the replacement writes into `g`; the indication first
+    leaves `r` on the top level."""
+    out = {}
+    for order in ("fade_first", "indicate_first"):
+        sc = _Scene()
+        sc.setup()
+        p, r, t = M.Square(), M.Circle(), M.Triangle()
+        g = M.VGroup(p, r)
+        sc.add(g)
+        plays = [M.FadeOut(p), M.Indicate(g)]
+        for a in plays if order == "fade_first" else plays[::-1]:
+            sc.play(a)
+        sc.play(M.ReplacementTransform(r, t))
+        names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t"}
+        out[order] = {"mobjects": [names.get(id(x), type(x).__name__) for x in sc.mobjects],
+                      "g": [names.get(id(x), "?") for x in g.submobjects]}
+    return out
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -275,7 +297,7 @@ def moved_after(s):
 
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
-         moved_after, variadic, both, drawn, ordered_after, three_branches, shared]
+         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet]
 
 
 def _writable(case) -> bool:

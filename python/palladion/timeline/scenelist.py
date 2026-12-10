@@ -784,7 +784,10 @@ class Par:
 
 
 _TIMED = True  # a Parallel whose times are fixed before the solve is ordered by them (`Par.timed`)
-_TIMED_EVENTS = 400  # past this many events a timed Parallel is left to the solve (pairs of windows are compared)
+# An implementation limit, not part of the rule: a larger Parallel is left to the part rule
+# whole (untimed: more refusals, never fewer), as ordering it compares every pair of its
+# windows.
+_TIMED_EVENTS = 400
 
 
 def _frames(seconds: float, frame: int) -> tuple[int, int]:
@@ -925,6 +928,7 @@ class _Order:
         self.anc: list[int] = []
         self.concurrent = False
         self.plays: list[Play] = []
+        self.windows: dict[int, tuple] = {}  # id(event) -> (timed Par, lo, hi): its window of frames (`_windows`)
         if root is not None:
             self._build(root, fps)
 
@@ -941,6 +945,8 @@ class _Order:
                 w, first = _windows(node, t, node.timed), {id(e) for e in sources(node, t)}
                 got = timed[id(node)] = [x for _, x in sorted(
                     enumerate(w), key=lambda kx: (kx[1][1], id(kx[1][0]) not in first, kx[0]))]
+                for ev, lo, hi in got:
+                    self.windows.setdefault(id(ev), (node, lo, hi))  # the first timed Par to order it, from its start
             return got
 
         def is_timed(node, t):
@@ -1127,22 +1133,25 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     if marks is not None:
         scene.applied = order
     try:
-        results, per_event = _run(scene, order, fps)
+        results, per_event, present = _run(scene, order, fps, check)
     finally:
         scene._marks = None
     if check:
-        _check_order(order, scene, per_event, entries, foreground, name)
+        _check_order(order, scene, per_event, entries, foreground, name, present)
     return results
 
 
-def _run(scene: SceneList, order: _Order, fps: float) -> tuple[list[PlayResult], list[tuple]]:
+def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tuple:
     plans: dict = {}
+    present: dict[int, set] = {}  # a quiet play's begin (`_quiet`) -> the family members on the scene before it
     results: list[PlayResult] = []
     play_writes: dict[int, list] = {}
     per_event: list[tuple] = []  # per event, its writes
     for ev in order.events:
         n = len(scene.writes)
         scene._event = ev.index
+        if check and _QUIET and ev.kind == "begin" and _quiet(ev.play):
+            present[ev.index] = scene.get_mobject_family_members()
         try:
             _apply(ev, scene, plans, fps)
         except ManimRaises as e:
@@ -1155,11 +1164,11 @@ def _run(scene: SceneList, order: _Order, fps: float) -> tuple[list[PlayResult],
             results.append(PlayResult(ev.play, tuple(scene.mobjects), tuple(scene.foreground_mobjects),
                                       tuple(play_writes[id(ev.play)]),
                                       {k: tuple(v) for k, v in scene.edited.items()}, scene))
-    return results, per_event
+    return results, per_event, present
 
 
 def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list, foreground: list,
-                 name=None) -> None:
+                 name=None, present=None) -> None:
     """The order rule: two events the tree leaves unordered (in different plays, each
     able to change a list: `_inert`) are refused when the list edits of **both** involve
     one relevant replacement. Exactly:
@@ -1191,6 +1200,15 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
     raises, what every owner holds, which only writes change) is one replacement's. An
     owner Manim wrote into is in the part of the source it wrote over.
 
+    - A play that neither introduces, removes nor cleans up into a list (`_quiet`: an
+      `Indicate`, an `.animate`) makes no list edit when each of its subjects is on the
+      scene at its begin in the order applied and no event the tree leaves unordered
+      against it reaches the subjects' families: then in every order its subjects are on
+      the scene as it begins, and its begin adds nothing. (Its subject merely on the
+      scene, with no unordered edit removing it or a group holding it, is not enough: an
+      unordered removal of a member splits the group off the list, and the play adds it
+      back.)
+
     Not judged: whether the two orders differ. A refused scene whose answers do not
     depend on the order is an over-refusal: the edits share a part but happen to commute
     (two removals of one member, say). Its count on the generated timelines, by shape,
@@ -1198,6 +1216,14 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
     events = order.events
     inv = _involvement(order, scene, per_event, entries, foreground)
     involves, before, every = inv["involves"], inv["before"], inv["every"]
+    for k, got in (present or {}).items():  # a quiet play whose subjects stay on the scene in every order
+        subjects = [a.mobject for a in events[k].play.animations]
+        if not all(id(m) in got for m in subjects):
+            continue
+        fam = frozenset().union(*(inv["family"](m) for m in subjects))
+        if all(r is None or r.isdisjoint(fam) or order.anc[k] >> x & 1 or order.desc[k] >> x & 1
+               or events[x].play is events[k].play for x, r in enumerate(inv["reach"])):
+            involves[k] = 0
     cand = [k for k in range(len(events)) if involves[k]]
     for a_i, i in enumerate(cand):
         for j in cand[a_i + 1:]:
@@ -1325,6 +1351,16 @@ def _cleaned(a, remover: bool) -> list:
     if isinstance(a, Transform) and a.replace_mobject_with_target_in_scene:
         return out + [a.mobject, a.target_mobject]
     return out
+
+
+_QUIET = True  # a quiet play whose subjects stay on the scene in every order makes no list edit (`_check_order`)
+
+
+def _quiet(play: Play) -> bool:
+    """A play whose animations neither introduce, remove nor clean up into a list (an
+    `Indicate`, an `.animate`): its begin adds only a subject not on the scene."""
+    return all(type(a) in (Animation, Indicate, Transform) and not a.is_introducer() and not a.is_remover()
+               and not _cleans_up(a, False) and not isinstance(a, AnimationGroup) for a in play.animations)
 
 
 def _adds(ev: _Event) -> bool:

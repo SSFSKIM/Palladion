@@ -333,6 +333,43 @@ def test_a_replacement_in_one_of_the_two_branches_is_relevant():
         SL.run(scene, SL.from_timeline(tree))
 
 
+def _quiet_case():
+    p, r, t = P.Square(), P.Circle(), P.Triangle()
+    g = P.VGroup(p, r)
+    return SL.SceneList().add(g), (P.FadeOut(p), P.Indicate(g)), P.ReplacementTransform(r, t), (g, p, r, t)
+
+
+def test_an_indication_beside_a_fade_of_its_subjects_member_stays_refused():
+    """The fade of `p` splits `g` off the list, and the indication of `g` adds it back: the
+    replacement of `r` writes into `g` when the fade comes first and at the top level
+    otherwise (the pinned Manim's `quiet` record). The indication reaches `g`'s family,
+    which the fade edits, so it counts as an edit and the pair is refused."""
+    manim = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())["quiet"]
+    scene, (fade, ind), rt, _ = _quiet_case()
+    tree = P.Sequential(P.Parallel(P.Sequential(P.Wait(1), fade), P.Sequential(P.Wait(2), ind)), rt)
+    with pytest.raises(SL.OrderRefused):
+        SL.run(scene, SL.from_timeline(tree))
+    for order in ("fade_first", "indicate_first"):
+        scene, (fade, ind), rt, (g, p, r, t) = _quiet_case()
+        plays = (fade, ind) if order == "fade_first" else (ind, fade)
+        results = SL.run(scene, SL.from_timeline(P.Sequential(*plays, rt)))
+        names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t"}
+        assert [names[id(x)] for x in results[-1].members(g)] == manim[order]["g"]
+        assert [names.get(id(x), "?") for x in results[-1].mobjects if not isinstance(x, SL.Made)] == \
+            manim[order]["mobjects"]
+
+
+def test_an_indication_whose_subject_no_unordered_edit_reaches_is_no_edit():
+    """`s` is on the scene and the fade of `c` beside its indication reaches nothing of
+    `s`'s family, though both reach the part of `ReplacementTransform(s, t)` (through
+    `b`): the indication adds nothing in either order, so the pair builds."""
+    s_, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
+    E, m = P.VGroup(s_, b), P.VGroup(b, c)
+    tree = P.Sequential(P.Parallel(P.Sequential(P.Wait(1), P.Indicate(s_)), P.Sequential(P.Wait(2), P.FadeOut(c))),
+                        P.ReplacementTransform(s_, t))
+    SL.run(SL.SceneList().add(m, E), SL.from_timeline(tree))
+
+
 FRAME = 705_600_000 // 30
 
 
