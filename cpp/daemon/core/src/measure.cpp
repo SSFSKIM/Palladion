@@ -111,15 +111,23 @@ std::optional<wire::Ink> item_ink(const PldTsItem& item) {
 
 using Signature = std::array<std::uint8_t, 32>;
 
-// The item's shape signature: BLAKE3-256 of its outline resource as the build writes it.
-Signature signature_of(const PldTsResults& results, const PldTsItem& item) {
+// What the reply says of an item's outline, read from its outline resource as the build
+// writes it (item_outline): its shape signature, BLAKE3-256 of those bytes, and whether
+// those bytes are a plain rectangle.
+struct OutlineFacts {
+  Signature signature;
+  bool rectangle;
+};
+
+OutlineFacts outline_facts(const PldTsResults& results, const PldTsItem& item) {
   const std::vector<std::uint8_t> bytes = item_outline(results, item);
   blake3_hasher h;
   blake3_hasher_init(&h);
   blake3_hasher_update(&h, bytes.data(), bytes.size());
-  Signature sig;
-  blake3_hasher_finalize(&h, sig.data(), sig.size());
-  return sig;
+  OutlineFacts facts;
+  blake3_hasher_finalize(&h, facts.signature.data(), facts.signature.size());
+  facts.rectangle = outline_is_rectangle(bytes);
+  return facts;
 }
 
 // One successful item's structure, read from the library's result.
@@ -134,8 +142,8 @@ MeasureStructure structure_of(const PldTsResults& results, const PldTsContent& c
     if (fresh) st.kinds.emplace_back(kind);
     st.nodes.emplace_back(n.parent, n.source_start, n.source_end, it->second);
   }
-  // Many items share an outline (one glyph used again): each is hashed once.
-  std::unordered_map<std::uint32_t, Signature> signatures;
+  // Many items share an outline (one glyph used again): each is written and read once.
+  std::unordered_map<std::uint32_t, OutlineFacts> outlines;
   st.items.reserve(content.item_count);
   for (std::size_t i = 0; i < content.item_count; ++i) {
     const PldTsItem& item = content.items[i];
@@ -143,12 +151,13 @@ MeasureStructure structure_of(const PldTsResults& results, const PldTsContent& c
       throw JobError("the typesetting library returned an item whose outline " + std::to_string(item.outline) +
                      " is not in its table of " + std::to_string(results.outline_count));
     }
-    auto sig = signatures.find(item.outline);
-    if (sig == signatures.end()) sig = signatures.emplace(item.outline, signature_of(results, item)).first;
+    auto facts = outlines.find(item.outline);
+    if (facts == outlines.end()) facts = outlines.emplace(item.outline, outline_facts(results, item)).first;
     const std::optional<wire::Ink> ink = item_ink(item);
     st.items.emplace_back(item.node, item.source_start, item.source_end, item.transform[4], item.transform[5],
-                          (item.flags & PLD_TS_ITEM_RULE) != 0, ink.has_value(), ink.value_or(wire::Ink()),
-                          flatbuffers::span<const std::uint8_t, 32>(sig->second));
+                          (item.flags & PLD_TS_ITEM_RULE) != 0, facts->second.rectangle, ink.has_value(),
+                          ink.value_or(wire::Ink()),
+                          flatbuffers::span<const std::uint8_t, 32>(facts->second.signature));
   }
   return st;
 }
@@ -304,7 +313,8 @@ void TypesetCache::store(const CacheKey& key, const MeasureValue& value) const {
 
 void set_store_hook(StoreHook hook) noexcept { g_store_hook.store(hook); }
 
-std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs) {
+std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs,
+                                           std::vector<std::vector<ItemFace>>* faces, bool outlines) {
   std::vector<PldTsRequest> requests(inputs.size());
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     const MeasureInput& in = inputs[i];
@@ -326,6 +336,7 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
     throw JobError("the typesetting library refused the batch (status " + std::to_string(status) + ")");
   }
   std::vector<MeasureValue> out(inputs.size());
+  if (faces) faces->assign(inputs.size(), {});
   for (std::size_t i = 0; i < inputs.size(); ++i) {
     const PldTsResult& r = results->results[i];
     MeasureValue& v = out[i];
@@ -336,7 +347,24 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
       v.height = r.content.height;
       v.depth = r.content.depth;
       v.ink = {r.content.ink[0], r.content.ink[1], r.content.ink[2], r.content.ink[3]};
-      if (inputs[i].structure) v.structure = structure_of(*results, r.content);
+      if (inputs[i].structure) {
+        v.structure = structure_of(*results, r.content);
+        if (faces) {
+          std::vector<ItemFace>& f = (*faces)[i];
+          f.reserve(r.content.item_count);
+          for (std::size_t k = 0; k < r.content.item_count; ++k) {
+            const PldTsItem& item = r.content.items[k];
+            const PldTsOutline& o = results->outlines[item.outline];  // checked by structure_of
+            ItemFace& face = f.emplace_back();
+            face.glyph = o.glyph;
+            face.font.assign(o.font.ptr ? o.font.ptr : "", o.font.len);
+            if (outlines) {
+              face.outline = item_outline(*results, item);
+              std::copy(std::begin(item.transform), std::end(item.transform), face.transform.begin());
+            }
+          }
+        }
+      }
     }
     // The library's own output passes the check a cached entry does, or nothing is kept.
     if (const std::string why = check_value(inputs[i], v); !why.empty()) {
@@ -345,6 +373,32 @@ std::vector<MeasureValue> measure_uncached(std::span<const MeasureInput> inputs)
     }
   }
   return out;
+}
+
+MeasureInput measure_input(const wire::MeasureItem& item) {
+  MeasureInput in;
+  in.kind = static_cast<std::uint32_t>(item.kind());
+  in.flags = item.italic() ? PLD_TS_TEXT_ITALIC : 0u;
+  in.weight = item.weight();
+  in.wrap_width = item.wrap_width();
+  in.font = view(item.font());
+  in.source = view(item.source());
+  in.structure = item.structure();
+  return in;
+}
+
+std::optional<MeasureValue> refused_kind(const MeasureInput& in) {
+  if (in.kind == PLD_TS_MATH || in.kind == PLD_TS_TEXT) return std::nullopt;
+  return MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
+}
+
+std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values) {
+  flatbuffers::FlatBufferBuilder fbb;
+  std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
+  results.reserve(values.size());
+  for (const MeasureValue& v : values) results.push_back(build_result(fbb, v));
+  fbb.Finish(wire::CreateMeasureReplyDirect(fbb, &results));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
 
 void register_measure_job(JobRegistry& registry) {
@@ -411,18 +465,11 @@ void register_measure_job(JobRegistry& registry) {
     };
     for (std::size_t i = 0; i < n; ++i) {
       const wire::MeasureItem* item = request->items()->Get(i);
-      MeasureInput& in = inputs.emplace_back();
+      const MeasureInput& in = inputs.emplace_back(measure_input(*item));
       keys.emplace_back();
       std::optional<MeasureValue>& value = values.emplace_back();
-      in.kind = static_cast<std::uint32_t>(item->kind());
-      in.flags = item->italic() ? PLD_TS_TEXT_ITALIC : 0u;
-      in.weight = item->weight();
-      in.wrap_width = item->wrap_width();
-      in.font = view(item->font());
-      in.source = view(item->source());
-      in.structure = item->structure();
-      if (in.kind != PLD_TS_MATH && in.kind != PLD_TS_TEXT) {
-        value = MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
+      if (std::optional<MeasureValue> refused = refused_kind(in)) {
+        value = std::move(refused);
       } else {
         keys.back() = cache.key(in);
         value = cache.load(keys.back(), in);

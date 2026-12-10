@@ -90,14 +90,16 @@ def measured_record(client) -> dict:
         st = provider.structure(TypesetRequest("math", source))
         out[source] = {"syntax": [[n.parent, n.start, n.end, n.kind] for n in st.syntax],
                        "items": [{"source": it.source, "node": it.node, "origin": it.origin, "ink": it.ink,
-                                  "rule": it.rule, "shape": it.shape.hex()} for it in st.items]}
+                                  "rule": it.rule, "shape": it.shape.hex(), "rectangle": it.rectangle}
+                                 for it in st.items]}
     return json.loads(json.dumps(out))  # as the file reads back: lists for tuples
 
 
 def _measured(rec: dict) -> Structure:
     tup = lambda v: None if v is None else tuple(v)  # noqa: E731
     return Structure(tuple(Item(source=tup(it["source"]), node=it["node"], ink=tup(it["ink"]),
-                                origin=tuple(it["origin"]), rule=it["rule"], shape=bytes.fromhex(it["shape"]))
+                                origin=tuple(it["origin"]), rule=it["rule"], shape=bytes.fromhex(it["shape"]),
+                                rectangle=it["rectangle"])
                            for it in rec["items"]),
                      tuple(SyntaxNode(*n) for n in rec["syntax"]))
 

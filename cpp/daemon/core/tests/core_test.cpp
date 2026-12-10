@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/item_outline.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion_typeset.h"
@@ -390,6 +391,7 @@ TEST(MeasureStructure, CarriesTheLibrarysNodesAndEveryItemInItsOrder) {
   // Every item, in the library's order, its values bit for bit.
   ASSERT_EQ(st.items.size(), d.content->item_count);
   bool saw_rule = false;
+  int rectangles = 0;
   for (std::size_t i = 0; i < st.items.size(); ++i) {
     const PldTsItem& li = d.content->items[i];
     const wire::MeasuredItem& it = st.items[i];
@@ -406,9 +408,13 @@ TEST(MeasureStructure, CarriesTheLibrarysNodesAndEveryItemInItsOrder) {
     const float got[4] = {it.ink().x0(), it.ink().y0(), it.ink().x1(), it.ink().y1()};
     EXPECT_EQ(std::memcmp(want, got, sizeof want), 0) << "item " << i << "'s ink, bit for bit";
     EXPECT_NE(sig_of(it), Sig{}) << "item " << i << " has no signature";
+    // The flag is the one function's verdict on the bytes the signature hashes.
+    EXPECT_EQ(it.rectangle(), pd::outline_is_rectangle(pd::item_outline(*d.arena, li))) << i;
     saw_rule = saw_rule || it.rule();
+    rectangles += it.rectangle();
   }
   EXPECT_TRUE(saw_rule);  // the fraction bar and the radical's bar
+  EXPECT_EQ(rectangles, 2);  // the same two: every glyph here has curves
 }
 
 TEST(MeasureStructure, TextHasNoNodesAndAnItemPerCharacter) {
@@ -572,7 +578,7 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   };
   auto item = [](const wire::MeasuredItem& it, std::uint32_t node, std::uint32_t s, std::uint32_t e, bool inked,
                  wire::Ink ink) {
-    return wire::MeasuredItem(node, s, e, it.x(), it.y(), it.rule(), inked, ink,
+    return wire::MeasuredItem(node, s, e, it.x(), it.y(), it.rule(), it.rectangle(), inked, ink,
                               flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
   };
   EXPECT_EQ(pd::check_value(in, first), "");
