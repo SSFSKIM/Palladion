@@ -25,7 +25,10 @@ _TRACK_WORDS = {"auto": "auto", "min": "min_content", "max": "max_content"}
 
 def label(handle) -> str:
     n = handle.node
-    return repr(handle) if n is None else (n.type_name if n.key is None else f"{n.type_name} {n.key!r}")
+    if n is None:  # a collection: a keyed one (a table, a matrix, a brace label) by its class and key
+        k = getattr(handle, "key", None)
+        return repr(handle) if k is None else f"{type(handle).__name__} {k!r}"
+    return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
 
 def _unknown(what: str, given, allowed, extra: str = "") -> ValueError:
