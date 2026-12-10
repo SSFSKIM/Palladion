@@ -35,7 +35,8 @@ pytestmark = pytest.mark.skipif(not Path("/proc/self").is_dir(), reason="the sel
 
 
 def scan(script: str, root: Path, env: dict | None = None) -> list[str]:
-    r = subprocess.run(["bash", "-c", script + 'procs_under "$1"', "-", str(root)],
+    # under pipefail, as a caller's script may be: a check that relied on a pipe would misread it
+    r = subprocess.run(["bash", "-o", "pipefail", "-c", script + 'procs_under "$1"', "-", str(root)],
                        capture_output=True, text=True, check=True, env=env)
     return sorted(r.stdout.split("\n")[:-1])
 
@@ -63,7 +64,10 @@ def test_the_selected_scan_prints_what_reading_every_process_printed(tmp_path, n
         stub.mkdir(exist_ok=True)
         for body in ("echo \"find: unknown predicate '-lname'\" >&2; exit 1",  # it cannot select
                      "exit 1",  # it failed and said nothing
-                     "kill -9 $$"):  # it was killed
+                     "kill -9 $$",  # it was killed
+                     "echo \"find: '/proc/1': Permission denied\" >&2; exit 1",  # a pid it may not list
+                     # a complaint it should not have, then a long result: read in one pass, not a pipe
+                     "echo 'find: something else' >&2; seq 1 200000 | sed 's|.*|/proc/&/cwd|'; exit 1"):
             (stub / "find").write_text(f"#!/bin/sh\n{body}\n")
             (stub / "find").chmod(0o755)
             assert scan(on.PROCS_SH, root, {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) == old, body

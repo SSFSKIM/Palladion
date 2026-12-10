@@ -79,8 +79,9 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # characters escaped for -lname), and only those are read: a fork per process on the machine
 # cost a third of a second a scan where hundreds run, and every node start and reap scans.
 # find exits 1 for any process whose cwd it may not read, which the old loop skipped too. Only
-# that exit, with those complaints (or a process gone meanwhile) and nothing else, is taken as a
-# whole selection; any other end (a find without -lname, one killed, a silent failure) falls
+# that exit, with complaints about reading a /proc/<pid>/cwd link (or a process gone meanwhile)
+# and nothing else, is taken as a whole selection, checked in one pass with no pipe; any other
+# end (a find without -lname, one killed, a silent failure, a /proc/<pid> it may not list) falls
 # back to reading every process.
 # - name: on Linux the command line's first word (palladiond re-executes itself through
 #   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
@@ -95,11 +96,11 @@ procs_under() { local root=$1 p c n r t _s _b;
   if [ -d /proc/self ]; then
     t=$(printf '%sx' "$root" | sed 's/[][*?\\]/\\&/g'); t=${t%x};
     _b=0; _s=$(LC_ALL=C find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' \( -lname "$t" -o -lname "$t/*" \) 2>&1) || _b=$?;
-    if [ "$_b" != 0 ]; then
-      { [ "$_b" = 1 ] && printf '%s\n' "$_s" | grep -q -e ': Permission denied$' -e ': No such file or directory$'
-        && ! printf '%s\n' "$_s" | grep -q -v -e '^/proc/[0-9]*/cwd$' -e ': Permission denied$' -e ': No such file or directory$'; }
-        || _s=$(printf '%s\n' /proc/[0-9]*/cwd);
-    fi;
+    awk -v st="$_b" 'BEGIN { ok = 1; d = 0 } /^$/ || /^\/proc\/[0-9]+\/cwd$/ { next }
+      /^find: [^\/]*\/proc\/[0-9]+\/cwd[^\/:]*: Permission denied$/ { d = 1; next }
+      /^find: [^\/]*\/proc\/[0-9]+(\/cwd)?[^\/:]*: No such file or directory$/ { d = 1; next }
+      { ok = 0 } END { exit !(ok && (st == 0 || (st == 1 && d))) }' <<< "$_s"
+      || _s=$(printf '%s\n' /proc/[0-9]*/cwd);
     for p in $_s; do case "$p" in /proc/[0-9]*/cwd) ;; *) continue;; esac; p=${p%/cwd};
       c=$(readlink "$p/cwd" 2>/dev/null) || continue;
       case "$c/" in "$root"/*)
