@@ -61,15 +61,22 @@ static const int kLightsSpecialised = 2;
 
 // One directional light's term added to L.
 [ForceInline]
-void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 cDiff) {
+void addLight(inout float3 L, uint k, float3 n, float3 v, float nv, float a, float3 f0, float3 cDiff, bool metal0) {
     float3 l = gScene.step.lightDir[k].xyz;
     float nl = dot(n, l);
     if (!(nl <= 0.0)) {
         float3 h = normalize(v + l);
         float nh = saturate(dot(n, h));
         float vh = saturate(dot(v, h));
-        float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-        float3 brdf = (1.0 - F) * cDiff / kPi + F * (ggxD(nh, a) * smithV(nv, nl, a));
+        float3 brdf;
+        if (metal0 /* K6.f arm m0r (measurement only) */) {
+            float f0s = 0.04;
+            float Fs = f0s + (1.0 - f0s) * pow(1.0 - vh, 5.0);
+            brdf = (1.0 - Fs) * cDiff / kPi + float3(Fs * (ggxD(nh, a) * smithV(nv, nl, a)));
+        } else {
+            float3 F = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+            brdf = (1.0 - F) * cDiff / kPi + F * (ggxD(nh, a) * smithV(nv, nl, a));
+        }
         L += brdf * gScene.step.lightE[k].rgb * nl;
     }
 }
@@ -88,9 +95,9 @@ float3 sceneRadiance<let NL : int>(DrawRec d, float3 world, float3 nIn, bool fro
     float nv = max(dot(n, v), 1e-4);
     float3 L = d.emission.rgb + gScene.step.env.rgb * (cDiff * (1.0 - f0) + f0);
     if (NL == kLightsDynamic) {
-        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff);
+        for (uint k = 0; k < gScene.step.band.y; ++k) addLight(L, k, n, v, nv, a, f0, cDiff, metal == 0.0);
     } else {
-        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, cDiff);
+        [ForceUnroll] for (int k = 0; k < NL; ++k) addLight(L, uint(k), n, v, nv, a, f0, cDiff, metal == 0.0);
     }
     return L;
 }
