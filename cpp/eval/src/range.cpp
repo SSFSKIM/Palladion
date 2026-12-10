@@ -2144,7 +2144,7 @@ std::optional<SweptBox> RangeEvaluator::Impl::box(std::uint32_t node, std::int64
   auto& boxes = box_answers(node).boxes;
   if (auto it = boxes.find(key); it != boxes.end()) return it->second;
   const Link link(chain, std::string(anchors ? "the anchor box" : "the box") + " of " + name(node));
-  const auto busy_key = std::tuple{1, node, std::uint32_t(anchors), a, b};
+  const auto busy_key = std::tuple{anchors ? 2 : 1, node, stop, a, b};  // the cache key's: its frame included
   if (!busy.insert(busy_key).second)
     return refuse(d, ir::code("EXPR_READ_CYCLE"), node, name(node) + "'s box reads itself"), std::nullopt;
   struct Release {
