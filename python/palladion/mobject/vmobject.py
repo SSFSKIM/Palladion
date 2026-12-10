@@ -250,17 +250,19 @@ class VMobject(VectorFamily, Mobject):
     def _view(self) -> tuple[np.ndarray, tuple]:
         """The points with the node's constant transform applied (the path's own array
         when that is the identity), and the translation's expression parts."""
+        T = [split_constant(v)[0] for v in self.node.base("translation")]
+        return self._placed(self._pts), tuple(T)
+
+    def _placed(self, A: np.ndarray) -> np.ndarray:
+        """Rows of the path's own points with the node's constant transform applied (`A`
+        itself when that is the identity)."""
         node = self.node
-        T, c = [], np.zeros(3)
-        for i, v in enumerate(node.base("translation")):
-            e, c[i] = split_constant(v)
-            T.append(e)
-        A = self._pts
+        c = np.array([split_constant(v)[1] for v in node.base("translation")], dtype=float)
         if not _identity(node):
             A = map_rows(A, linear_of(node))
         if c.any():
             A = map_rows(A, None, c)
-        return A, tuple(T)
+        return A
 
     def _clear_transform(self) -> None:
         """Leaves the node only its translation's expression parts."""
@@ -485,9 +487,10 @@ class VMobject(VectorFamily, Mobject):
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
         """For `new`, an affine image of the path's own points index for index: each pair of
-        points the path compares (a curve's end and the next one's start, a subpath's ends,
-        the first curve's start and the last curve's end, which `is_closed` compares; a new
-        path's lone start is none) that is the same now (in 3D, or in the plane
+        points the path compares (a curve's end and the next one's start; a subpath's ends,
+        in 3D and in the plane, which a later subcurve may read as its own; and the first
+        and last point, a new path's pending start included, which `is_closed` compares)
+        that is the same now (in 3D, or in the plane
         when the map keeps z out of x and y) maps to components that are the same; those no
         rule could decide (not two numbers, not one object) are the aliases it gives, under
         the structure's rule and, for a subpath's ends, under the smoother's."""
@@ -499,7 +502,8 @@ class VMobject(VectorFamily, Mobject):
         spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
         pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
-        pairs.add((0, n - 1))
+        pairs |= {(i1, i2 - 1) for i1, i2 in self._structure(P)}
+        pairs.add((0, len(P) - 1))
 
         def undecided(a: int, b: int, dims: int) -> set:
             out = set()
@@ -760,10 +764,21 @@ class VMobject(VectorFamily, Mobject):
         return self._world_point(self._points[-1])
 
     def is_closed(self) -> bool:
-        """Manim's; on an expression path, on its own points (the values its aliases name;
-        the node's transform maps equal points to equal points)."""
-        P = self._pts if self._expression_path else self._points
-        return self.consider_points_equals(P[0], P[-1])
+        """Manim's, on the ends as they read (the node's constant transform applied), as
+        the engine's stroke reads them in the scene. On an expression path whose ends are
+        not both numbers, on its own points: the values its aliases name (the node's
+        transform maps equal points to equal points)."""
+        if not self._expression_path:
+            P = self._points
+            return self.consider_points_equals(P[0], P[-1])
+        P = self._pts
+        ends = np.array([P[0], P[-1]], dtype=object)
+        if any(isinstance(fold(c), Expr) for c in ends.reshape(-1)):
+            return self.consider_points_equals(P[0], P[-1])
+        placed = self._placed(np.array([[float(fold(c)) for c in p] for p in ends]))
+        if np.asarray(placed).dtype == object:  # a transform that is itself an expression
+            return self.consider_points_equals(P[0], P[-1])
+        return self.consider_points_equals(placed[0], placed[1])
 
     def close_path(self) -> None:
         """Manim's, with the subpath's start taken in the path's own frame (not through the
