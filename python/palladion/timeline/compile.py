@@ -192,7 +192,6 @@ class Compiler(PresenceMixin):
                         exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
             for r in _read_targets(exprs, walked):
                 top_of(r.node)
-        self.trees = [root, *out]  # what the scene holds, for the owners' refusal of live reads
         return out
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:

@@ -160,28 +160,9 @@ def row17(s):
 
 
 def _placed():
-    """The live cases' objects: `t` placed away from `p`, so following one or the other differs."""
+    """The placed cases' objects: `t` placed away from `p`, so following one or the other differs."""
     p, r, t = M.Square(), M.Circle().shift(3 * M.RIGHT), M.Triangle().shift(2 * M.UP + 3 * M.LEFT)
     return p, r, t, M.VGroup(p, r), M.Dot()
-
-
-def live_before(s):
-    p, r, t, g, d = _placed()
-    d.add_updater(lambda m: m.next_to(g, M.UP))
-    s.add(g, d)
-    s.play(M.ReplacementTransform(p, t))
-    _held("live_before", g, {"t": t, "g[1]": r})
-    s.play(M.FadeIn(M.Dot().shift(3 * M.DOWN)))  # a play, so the updater runs after the clean-up
-    return _centre(d)
-
-
-def live_after(s):
-    p, r, t, g, d = _placed()
-    s.add(g, d)
-    s.play(M.ReplacementTransform(p, t))
-    d.add_updater(lambda m: m.next_to(g, M.UP))
-    s.play(M.FadeIn(M.Dot().shift(3 * M.DOWN)))
-    return _centre(d)
 
 
 def read_after(s):
@@ -190,33 +171,6 @@ def read_after(s):
     s.add(g, d)
     s.play(M.ReplacementTransform(p, t))
     s.play(d.animate.next_to(g, M.UP))
-    return _centre(d)
-
-
-def live_in_a_later_item(s):
-    """A read of the owner in a play after the replacement (`.animate`'s target is built then)."""
-    p, r, t, g, d = _placed()
-    s.add(g, d)
-    s.play(M.ReplacementTransform(p, t))
-    s.play(d.animate.move_to(g.get_center()))
-    return _centre(d)
-
-
-def live_in_an_earlier_item(s):
-    """A read of the owner in a play before the replacement: what was authored."""
-    p, r, t, g, d = _placed()
-    s.add(g, d)
-    s.play(d.animate.move_to(g.get_center()))
-    s.play(M.ReplacementTransform(p, t))
-    return _centre(d)
-
-
-def live_before_first(s):
-    """`live_before`'s dot on the first frame: its updater follows what was authored."""
-    p, r, t, g, d = _placed()
-    d.add_updater(lambda m: m.next_to(g, M.UP))
-    s.add(g, d)
-    d.update()
     return _centre(d)
 
 
@@ -280,6 +234,37 @@ def three_branches(s):
     return _on(s, {"p": p, "q": q, "r": r, "t": t})
 
 
+def _shared(s, authored: bool, order: str) -> dict:
+    """`E = VGroup(s, b)` and `m`, which shares `b` with `E` (as authored, or after
+    `ReplacementTransform(q, b)` wrote `b` into `m`); `FadeOut(c)` and `FadeIn(m)` in
+    `order` ("xy": the fade out first), then `ReplacementTransform(s, t)`: where it
+    writes, and `E`'s members after it."""
+    s_, b, c, q, t = M.Square(), M.Circle(), M.Dot(), M.Star(), M.Triangle()
+    E = M.VGroup(s_, b)
+    m = M.VGroup(b, c) if authored else M.VGroup(q, c)
+    s.add(m, E)
+    if not authored:
+        s.play(M.ReplacementTransform(q, b))
+    for k in order:
+        s.play(M.FadeOut(c) if k == "x" else M.FadeIn(m))
+    s.play(M.ReplacementTransform(s_, t))
+    names = {id(E): "E", id(s_): "s", id(b): "b", id(t): "t", id(m): "m", id(c): "c"}
+    return {"mobjects": [names.get(id(x), type(x).__name__) for x in s.mobjects],
+            "E": [names.get(id(x), "?") for x in E.submobjects]}
+
+
+def shared(s):
+    """Two edits whose order decides where a later replacement writes, though one of them
+    involves no family that holds its source or target (`test_scenelist._shared`)."""
+    out = {}
+    for authored in (False, True):
+        for order in ("xy", "yx"):
+            sc = _Scene()
+            sc.setup()
+            out[f"{'authored' if authored else 'written'}_{order}"] = _shared(sc, authored, order)
+    return out
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -289,9 +274,8 @@ def moved_after(s):
     return {"t": _centre(t), "r": _centre(r), "p": _centre(p)}
 
 
-CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, live_before,
-         live_after, live_in_a_later_item, live_in_an_earlier_item, read_after, moved_after, live_before_first,
-         variadic, both, drawn, ordered_after, three_branches]
+CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
+         moved_after, variadic, both, drawn, ordered_after, three_branches, shared]
 
 
 def _writable(case) -> bool:

@@ -27,11 +27,10 @@ import pytest
 
 import palladion.timeline as TL
 from palladion import (
-    LEFT, RIGHT, UP, AnimationGroup, Circle, Circumscribe, Dot, FadeIn, FadeOut, FadeTransform, FadeTransformPieces,
+    LEFT, RIGHT, UP, AnimationGroup, Hold, Circle, Circumscribe, Dot, FadeIn, FadeOut, FadeTransform, FadeTransformPieces,
     Flash, Group, Indicate, LaggedStart, LaggedStartMap, MathTex, Parallel, ReplacementTransform, Sequential, Square,
     Star, Succession, TransformFromCopy, TransformMatchingShapes, Triangle, VGroup, Wait,
 )
-from palladion.mobject.animate import at_start
 from palladion.animation import Add
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
@@ -129,47 +128,6 @@ def same_play(fix=None):
     return scene(g, timeline=timeline), keyed(p=p, r=r, t=t), dict(rt=rt, out=out)
 
 
-SWAP = "Parallel(FadeOut(d, run_time=0), Add(d_after))"
-
-
-def _swapped(fix, ns: dict):
-    """A whole-scene read's remedy, as worded: its statements, and the play that swaps the
-    copy in, to play right after the replacement."""
-    exec(fix, globals(), ns)
-    ns["d_after"].node.key = "d_after"
-    return eval(SWAP, globals(), ns)
-
-
-def live_before(fix=None):
-    """Row 23: `always` written before the timeline. The remedy keeps the read until the
-    replacement ends and swaps in a copy that reads Manim's members from there."""
-    p, r, t, g, d = placed()
-    d.always.next_to(g, UP)
-    rt = ReplacementTransform(p, t)
-    swap = [_swapped(fix, dict(locals()))] if fix else []
-    return scene(g, d, timeline=Sequential(rt, *swap, Wait(1))), keyed(d=d), dict(rt=rt)
-
-
-def live_after(fix=None):
-    """`always` written after the timeline is set (after the edge, in the script's order):
-    a base edit, read for the whole scene as one written before it."""
-    p, r, t, g, d = placed()
-    rt = ReplacementTransform(p, t)
-    s = scene(g, d, timeline=Sequential(rt, Wait(1)))
-    d.always.next_to(g, UP)
-    if fix:
-        s.timeline = Sequential(rt, _swapped(fix, dict(locals())), Wait(1))
-    return s, keyed(d=d), dict(rt=rt)
-
-
-def live_in_a_later_item(fix=None):
-    """A `.live` read inside an item after the edge."""
-    p, r, t, g, d = placed()
-    rt = ReplacementTransform(p, t)
-    later = d.animate.move_to((eval(fix) if fix else g.live).get_center())
-    return scene(g, d, timeline=Sequential(rt, later)), keyed(d=d), dict(rt=rt, out=later)
-
-
 def read_after(fix=None):
     """Row 4: a placement that reads the owner after the edge."""
     p, r, t, g, d = placed()
@@ -249,15 +207,19 @@ def group_target(fix=None):
     return scene(g, timeline=Sequential(rt, out)), keyed(p=p, r=r, t=t, u=u), dict(rt=rt, out=out)
 
 
-def rebound(fix=None):
-    """The target's name bound to another object after the replacement: the remedy names
-    the replacement's target."""
+def rebound(bound=False, fix=None):
+    """The target's name bound to another object after the replacement (`bound`: the
+    target bound to a name of its own at its replacement, as the refusal asks)."""
     p, r, t = Square(), Circle(), Triangle()
     g = VGroup(p, r)
-    rt = ReplacementTransform(p, t)
+    if bound:
+        kept = t
+        rt = ReplacementTransform(p, kept)
+    else:
+        rt = ReplacementTransform(p, t)
     t = Star()  # noqa: F841 (the name no longer names the target)
     out = eval(fix) if fix else FadeOut(g)
-    return scene(g, timeline=Sequential(rt, out)), keyed(p=p, r=r), dict(rt=rt, out=out)
+    return scene(g, timeline=Sequential(rt, out)), dict(rt=rt, out=out)
 
 
 def _group_of(kind):
@@ -275,43 +237,6 @@ def _group_of(kind):
 
 
 flash, circumscribe, lagged_map = _group_of("flash"), _group_of("circumscribe"), _group_of("lagged_map")
-
-
-def two_moves(fix=None):
-    """Two moves written alike in one call, one before the edge and one after: each is read
-    while it plays."""
-    p, r, t, g, d = placed()
-    s = scene(g, d, timeline=Sequential(
-        d.animate.move_to(g.live.get_center()),
-        ReplacementTransform(p, t),
-        d.animate.move_to((eval(fix) if fix else g.live).get_center()),
-    ))
-    rt, out = s.timeline.items[1], s.timeline.items[2]
-    return s, keyed(d=d), dict(rt=rt, out=out)
-
-
-def through_a_made_group(fix=None):
-    """A read through a group made in the call and dropped: what it read is kept with the
-    expression, not with the group."""
-    import gc
-
-    p, r, t, g, d = placed()
-    x = Star()
-    rt = ReplacementTransform(p, t)
-    out = d.animate.move_to((eval(fix) if fix else Group(x, g).live).get_center())
-    gc.collect()
-    return scene(g, d, x, timeline=Sequential(rt, out)), keyed(d=d), dict(rt=rt, out=out)
-
-
-def at_start_after(fix=None):
-    """`at_start(g)` after the edge: read as its item starts."""
-    p, r, t, g, d = placed()
-    rt = ReplacementTransform(p, t)
-    if fix:
-        out = d.animate.move_to(at_start(eval(fix)).get_center())
-    else:
-        out = d.animate.move_to(at_start(g).get_center())
-    return scene(g, d, timeline=Sequential(rt, out)), keyed(d=d), dict(rt=rt, out=out)
 
 
 # The message's parts and the remedy as worded, per case: (what it names, the edge's words,
@@ -335,17 +260,6 @@ REFUSED = {
     "same_play": ("FadeOut at {out} names its subject `g`, which its clean-up takes off at the end of its play",
                   "before that clean-up, in the same play, the ReplacementTransform at {rt} wrote `t` into its slot 0",
                   "takes off what `g` holds by then, [t, g[1]]", "FadeOut(VGroup(t, g[1]))"),
-    "live_before": ("`g` is read live at {live} (`.always.next_to`, its argument 0), which holds for the whole scene",
-                    "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
-                    "Manim's reads of `g` follow what was authored until the ReplacementTransform at {rt} and "
-                    "[t, g[1]] from there", "d_after = d.copy(); d_after.always.next_to(VGroup(t, g[1]), UP)"),
-    "live_after": ("`g` is read live at {live} (`.always.next_to`, its argument 0), which holds for the whole scene",
-                   "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
-                   "Manim's reads of `g` follow what was authored until the ReplacementTransform at {rt} and "
-                   "[t, g[1]] from there", "d_after = d.copy(); d_after.always.next_to(VGroup(t, g[1]), UP)"),
-    "live_in_a_later_item": ("`g` is read live at {live} (`.live`)",
-                             "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
-                             "Manim's reads of `g` follow [t, g[1]]", "VGroup(t, g[1]).live"),
     "read_after": ("`.animate` at {out} names its argument `g`, a VGroup",
                    "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
                    "Manim's `g` holds [t, g[1]]", "d.animate.next_to(VGroup(t, g[1]), UP)"),
@@ -370,9 +284,6 @@ REFUSED = {
     "group_target": ("FadeOut at {out} names its subject `g`, a VGroup",
                      "the ReplacementTransform at {rt} wrote `Group(t, u)` into its slot 0, where `p` was",
                      "Manim's `g` holds [Group(t, u), g[1]]", "FadeOut(Group(Group(t, u), g[1]))"),
-    "rebound": ("FadeOut at {out} names its subject `g`, a VGroup",
-                "the ReplacementTransform at {rt} wrote `rt.target_mobject` into its slot 0, where `p` was",
-                "Manim's `g` holds [rt.target_mobject, g[1]]", "FadeOut(VGroup(rt.target_mobject, g[1]))"),
     "flash": ("Flash at {out} names its subject `g`, a VGroup",
               "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
               "Manim's `g` holds [t, g[1]]", "Flash(VGroup(t, g[1]))"),
@@ -382,25 +293,13 @@ REFUSED = {
     "lagged_map": ("LaggedStartMap at {out} names its subject `g`, a VGroup",
                    "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
                    "Manim's `g` holds [t, g[1]]", "LaggedStartMap(FadeOut, VGroup(t, g[1]))"),
-    "two_moves": ("`g` is read live at {live} (`.live`), in the `.animate` at {out}, which starts after",
-                  "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
-                  "Manim's reads of `g` follow [t, g[1]]", "VGroup(t, g[1]).live"),
-    "through_a_made_group": ("`Group(x, g)`, through its member `Group(x, g)[1]`, is read live at {live} (`.live`), "
-                             "in the `.animate` at {out}",
-                             "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
-                             "follow [t, Group(x, g)[1][1]]", "Group(x, VGroup(t, g[1])).live"),
-    "at_start_after": ("`g` is read at {live} (`at_start`, read as the item starts), in the `.animate` at {out}",
-                       "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
-                       "Manim's reads of `g` follow [t, g[1]]", "VGroup(t, g[1])"),
     "row17": ("FadeOut at {out} names its subject `g`, a VGroup",
               "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was; the ReplacementTransform "
               "at {ru} wrote `u` into its slot 1, where `r` was",
               "Manim's `g` holds [t, u]", "FadeOut(VGroup(t, u))"),
 }
-MAKERS = {f.__name__: f for f in (plain, nested, chain, equation, taken_out, same_play, live_before, live_after,
-                                  live_in_a_later_item, read_after, moved_after, row3, row9, row17, variadic, both,
-                                  drawn, group_target, rebound, flash, circumscribe, lagged_map, two_moves,
-                                  through_a_made_group, at_start_after)}
+MAKERS = {f.__name__: f for f in (plain, nested, chain, equation, taken_out, same_play, read_after, moved_after, row3,
+                                  row9, row17, variadic, both, drawn, group_target, flash, circumscribe, lagged_map)}
 
 
 def build_case(name, fix=None):
@@ -427,13 +326,11 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_and_its_remedy_buil
         s, handles, items = MAKERS[name]()
         err = refused(s)
     lead, edge, members, remedy = REFUSED[name]
-    sites = {k: at(v) for k, v in items.items()} | {"live": f"{err.site[0]}:{err.site[1]}"}
+    sites = {k: at(v) for k, v in items.items()}
     msg = str(err)
     for part in (lead.format(**sites), edge.format(**sites), members.format(**sites)):
         assert part in msg, f"{part!r} not in {msg!r}"
     assert err.rewritten == remedy and f"`{remedy}`" in msg
-    if err.swap is not None:
-        assert err.swap == SWAP and f"`{SWAP}`" in msg
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         assert f"[{', '.join(MANIM['held'][name])}]" in msg
     build_case(name, remedy)  # the remedy as worded builds
@@ -460,28 +357,14 @@ def test_a_remedied_scene_ends_with_manims_objects_on_screen(name, pld_ir):
     assert got == want
 
 
-@pytest.mark.parametrize("name", ["live_before", "live_after", "live_in_a_later_item", "read_after"])
-def test_a_remedied_read_places_the_dot_where_manim_does(name, pld_ir):
-    """Manim's reads after the edge follow `[t, r]`; so does the remedy (the unremedied
-    read follows `p`, 2 units lower)."""
-    s, _, _, _ = build_case(name, REFUSED[name][3])
+def test_a_remedied_read_places_the_dot_where_manim_does(pld_ir):
+    """Manim's placement after the edge follows `[t, r]`; so does the remedy (the
+    unremedied one follows `p`, 2 units lower)."""
+    s, _, _, _ = build_case("read_after", REFUSED["read_after"][3])
     ev, last = _evaluated(pld_ir, s)
-    pts = ev.points("d_after" if name in ("live_before", "live_after") else "d", last)
+    pts = ev.points("d", last)
     centre = 0.5 * (pts.min(axis=0) + pts.max(axis=0))
-    np.testing.assert_allclose(centre, MANIM[name], atol=1e-6)
-
-
-def test_a_remedied_read_for_the_whole_scene_is_manims_before_the_replacement_too(pld_ir):
-    """The read kept until the replacement starts, the copy from there: one dot is drawn
-    at a time, and it stands where Manim's does on the first frame (following what was
-    authored, as Manim's updater does) and on the last."""
-    s, _, _, _ = build_case("live_before", REFUSED["live_before"][3])
-    ev, last = _evaluated(pld_ir, s)
-    for frame, want in ((0, MANIM["live_before_first"]), (last, MANIM["live_before"])):
-        drawn = [k for k in ("d", "d_after") if ev.visible(k, frame)]
-        assert len(drawn) == 1, (frame, drawn)
-        pts = ev.points(drawn[0], frame)
-        np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), want, atol=1e-6, err_msg=f"{frame}")
+    np.testing.assert_allclose(centre, MANIM["read_after"], atol=1e-6)
 
 
 def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
@@ -495,23 +378,95 @@ def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
 
 # -- what is not refused ----------------------------------------------------------------------
 def test_an_empty_succession_builds():
-    """The SDK plays an empty group (Manim raises): it has no list effect."""
-    s = scene(Square(), timeline=Sequential(Succession(), Wait(1)))
+    """The SDK plays an empty group (Manim raises): it has no list effect, and the model
+    runs (a replacement is in the timeline) past it."""
+    p, r, t = Square(), Circle(), Triangle()
+    s = scene(VGroup(p, r), timeline=Sequential(Succession(), ReplacementTransform(p, t), Wait(1)))
+    assert Compiler(s).owners.scene_list is not None
     s.to_wire()
+
+
+def test_a_target_with_no_stable_name_is_asked_for_and_binding_one_builds():
+    """`t` names another object at the fade: no remedy is written with it (nor with an
+    expression standing in for the target); the message asks for the target bound to a
+    name at its replacement, and with it bound the remedy names it and builds."""
+    s, it = rebound()
+    err = refused(s)
+    assert err.rewritten is None
+    assert (f"write `VGroup(<the target of the ReplacementTransform at {at(it['rt'])}>, g[1])` in place of `g`, "
+            "binding each target named `<...>` to a name at its replacement and writing that name") in str(err)
+    s, it = rebound(bound=True)
+    err = refused(s)
+    assert err.rewritten == "FadeOut(VGroup(kept, g[1]))"
+    rebound(bound=True, fix=err.rewritten)[0].to_wire()
+
+
+def test_a_fade_of_an_owner_and_its_target_is_refused_when_the_source_may_come_back():
+    """`FadeOut(g, t)` of an owner that draws itself takes off what Manim's `FadeOut(g)`
+    does, unless the source the replacement took off is brought back after it (`FadeIn(p)`):
+    Manim's `g` holds `t`, so its fade leaves `p`. Refused, with the remedy for an owner
+    that draws itself; applied as worded (its drawing as a member), the next refusal's
+    remedy builds."""
+    def make(grouped, fix=None):
+        p, r, t = Square(), Circle(), Triangle()
+        g = VGroup(Square(), p, r) if grouped else Square().add(p, r)
+        out = eval(fix) if fix else FadeOut(g, t)
+        return scene(g, timeline=Sequential(ReplacementTransform(p, t), FadeIn(p), out))
+
+    err = refused(make(False))
+    assert err.rewritten is None and "write its own drawing as a member of a group" in str(err)
+    err = refused(make(True))
+    assert err.rewritten == "FadeOut(VGroup(g[0], t, g[2]), t)"
+    make(True, err.rewritten).to_wire()
+
+
+def test_a_fade_of_several_owners_rewrites_each():
+    """`FadeOut(g, h)` packs its operands into one group: each owner Manim wrote into is
+    rewritten in the one remedy, which builds."""
+    def make(fix=None):
+        p, r, q, w, t, u = Square(), Circle(), Square(), Circle(), Triangle(), Star()
+        g, h = VGroup(p, r), VGroup(q, w)
+        out = eval(fix) if fix else FadeOut(g, h)
+        return scene(g, h, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, u), out))
+
+    err = refused(make())
+    assert err.rewritten == "FadeOut(VGroup(t, g[1]), VGroup(u, h[1]))"
+    make(err.rewritten).to_wire()
+
+
+def test_a_replace_before_the_timeline_is_played_on_manims_list():
+    """`s.replace(a, b)` before the timeline is applied to Manim's list as `add` left it
+    (`eq` dissolved by `add(eq[1])`), not to the SDK's: the replacement of `eq[0]` finds it
+    on the top level, so `eq` is not written into and its fade builds."""
+    with using_measure_provider(FakeStructures()):
+        eq, t, a, b = MathTex("a", "+", "b"), Triangle(), Square(), Circle()
+        s = TL.Scene(fps=30)
+        s.add(eq)
+        s.add(eq[1])
+        s.add(a)
+        s.replace(a, b)
+        s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
+        s.to_wire()
+
+
+def test_the_foreground_list_is_manims():
+    """`remove_foreground_mobjects(eq[1])` breaks `eq` apart on Manim's foreground list,
+    and the next `add` breaks the scene list's `eq` apart, so the replacement of `eq[0]`
+    writes on the top level and the fade of `eq` builds."""
+    with using_measure_provider(FakeStructures()):
+        eq, t, a = MathTex("a", "+", "b"), Triangle(), Square()
+        s = TL.Scene(fps=30)
+        s.add_foreground_mobject(eq)
+        s.remove_foreground_mobjects(eq[1])
+        s.add(a)
+        s.timeline = Sequential(ReplacementTransform(eq[0], t), FadeOut(eq))
+        s.to_wire()
 
 
 def test_a_timeline_that_writes_into_no_list_runs_no_model():
     """Without a replacement the table is known empty: the model is not run."""
     s = scene(Square(), timeline=Sequential(*[Wait(1) for _ in range(1500)]))
     assert Compiler(s).owners.scene_list is None
-
-
-def test_a_read_made_and_dropped_does_not_reach_a_later_read_of_a_member():
-    """`g.live.get_center()` evaluated and dropped; the scene reads only `r`, whose
-    identity no replacement changed."""
-    p, r, t, g, d = placed()
-    g.live.get_center()
-    scene(g, d, timeline=Sequential(ReplacementTransform(p, t), d.animate.move_to(r.live.get_center()))).to_wire()
 
 
 def test_what_a_fade_only_reads_is_read_at_its_start():
@@ -533,98 +488,124 @@ def test_a_part_added_on_its_own_dissolves_manims_equation():
         s.to_wire()
 
 
-def test_an_unordered_use_is_remedied_with_the_members_after_that_replacement():
-    """Ordered after the first replacement and before the second, the indication reads
-    Manim's `g` between them."""
-    p, r, t, u = Square(), Circle(), Triangle(), Star()
-    g = VGroup(p, r)
-    rt, ind, ru = ReplacementTransform(p, t), Indicate(g), ReplacementTransform(t, u)
-    s = scene(g, timeline=Sequential(Parallel(Sequential(Wait(1), rt), Sequential(Wait(2), ind)), ru))
+def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_replacement():
+    """The solve places the replacement and the indication of `g` (each after an elastic
+    hold): the model refuses the pair, naming both and the Sequential that orders them.
+    Ordered as worded, the indication reads Manim's `g` between the two replacements, and
+    the owner's remedy, as worded, builds."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    def make(ordered: bool, fix=None):
+        p, r, t, u = Square(), Circle(), Triangle(), Star()
+        g = VGroup(p, r)
+        rt, ind, ru = ReplacementTransform(p, t), eval(fix) if fix else Indicate(g), ReplacementTransform(t, u)
+        first, second = Sequential(Hold(), rt), Sequential(Hold(), ind)
+        both = Sequential(first, second) if ordered else Parallel(first, second)
+        return scene(g, timeline=Sequential(both, ru)), (rt, ind, first, second, t, r)
+
+    s, (rt, ind, first, second, _, _) = make(False)
+    with pytest.raises(OrderRefused) as e:
+        s.to_wire()
+    msg = str(e.value)
+    assert f"ReplacementTransform at {at(rt)} and Indicate at {at(ind)}" in msg
+    assert f"Order them with a Sequential: Sequential(Sequential at {at(first)}, Sequential at {at(second)})" in msg
+    s, (_, _, _, _, t, r) = make(True)
     err = refused(s)
-    assert err.rewritten == "Indicate(VGroup(t, g[1]))" and [x for x in err.members] == [t, r]
+    assert err.rewritten == "Indicate(VGroup(t, g[1]))" and list(err.members) == [t, r]
     assert MANIM["held"]["ordered_after"] == ["t", "g[1]"]
-    p, r, t, u = Square(), Circle(), Triangle(), Star()
-    g = VGroup(p, r)
-    scene(g, timeline=Sequential(ReplacementTransform(p, t), Indicate(VGroup(t, g[1])),
-                                 ReplacementTransform(t, u))).to_wire()
+    make(True, err.rewritten)[0].to_wire()
 
 
-def three_branches(ordered: bool, fix=None):
+def three_branches(how: str, fix=None):
+    """Three edits of the lists before a replacement: `ordered` in a Sequential (1, 3, 5
+    s); `timed`, a Parallel whose waits fix the same times before the solve; `placed`, a
+    Parallel whose branches the solve places (each after an elastic hold)."""
     p, q, r, t = Square(), Circle(), Triangle(), Star()
     j, h = VGroup(r, t), VGroup(p, q)
-    if ordered:  # as the waits order them: 1, 3, 5
+    if how == "ordered":
         first = Sequential(Wait(1), Indicate(j, remover=True), Wait(2), Add(j), Wait(2), Add(h))
     else:
-        first = Parallel(Sequential(Wait(5), Add(h)), Sequential(Wait(1), Indicate(j, remover=True)),
-                         Sequential(Wait(3), Add(j)))
+        lead = (lambda k: Wait(k)) if how == "timed" else (lambda k: Hold())
+        first = Parallel(Sequential(lead(5), Add(h)), Sequential(lead(1), Indicate(j, remover=True)),
+                         Sequential(lead(3), Add(j)))
     out = eval(fix) if fix else FadeOut(j)
     return scene(j, q, timeline=Sequential(first, ReplacementTransform(p, t), out)), keyed(p=p, q=q, r=r, t=t)
 
 
-def test_three_unordered_branches_are_checked_in_every_order():
-    """No pair of the three, in the order written, changes where the replacement writes;
-    the order the waits give them does (Manim's replace takes `t` out of `j`)."""
+def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_order():
+    """Placed by the solve, the order of the three changes where the replacement writes
+    (Manim's replace takes `t` out of `j` when `j` is on the scene): refused, naming two
+    of them and the Sequential that orders them. Timed by their waits, the same Parallel
+    is played in the order of its times, as the Sequential is: the same refusal of the
+    fade, with the same remedy."""
     from palladion.timeline.scenelist import OrderRefused
 
-    s, _ = three_branches(False)
+    s, _ = three_branches("placed")
     with pytest.raises(OrderRefused, match="Order them with a Sequential"):
         s.to_wire()
+    assert refused(three_branches("timed")[0]).rewritten == refused(three_branches("ordered")[0]).rewritten
 
 
 def test_three_branches_ordered_draw_manims_picture(pld_ir):
     """Ordered as the waits order them, the fade of `j` is refused (Manim's `j` lost `t`),
     and its remedy, as worded, draws Manim's picture: `t` stays."""
-    s, _ = three_branches(True)
+    s, _ = three_branches("ordered")
     err = refused(s)
-    s, _ = three_branches(True, err.rewritten)
+    s, _ = three_branches("ordered", err.rewritten)
     ev, last = _evaluated(pld_ir, s)
     assert {k: ev.visible(k, last) for k in "pqrt"} == MANIM["three_branches"]
 
 
-# -- live reads: judged where they are held ------------------------------------------------
-def live_in_an_earlier_item():
-    """A `.live` read inside an item before the edge: read while it plays, before Manim's
-    clean-up writes into `g`."""
-    p, r, t, g, d = placed()
-    early = d.animate.move_to(g.live.get_center())
-    return scene(g, d, timeline=Sequential(early, ReplacementTransform(p, t), Wait(1))), keyed(d=d)
+# -- the order rule through the compile ----------------------------------------------------
+def shared(placed: bool, ordered: bool = False):
+    """`m` and `E` share `b`; `FadeOut(c)` and `FadeIn(m)`, then
+    `ReplacementTransform(s, t)`, which writes at the top level when the fade out comes
+    first and into `E` otherwise (the pinned Manim's dry run, `owners_manim.json`'s
+    `shared`). `placed`: each branch after an elastic hold, so the solve orders them;
+    else after waits of 1 and 3 s, whose times order them."""
+    s, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E = VGroup(s, b)
+    m = VGroup(b, c)
+    lead = (lambda k: Hold()) if placed else (lambda k: Wait(k))
+    first, second = Sequential(lead(1), FadeOut(c)), Sequential(lead(3), FadeIn(m))
+    both = Sequential(first, second) if ordered else Parallel(first, second)
+    sc = scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t)))
+    return sc, (first, second)
 
 
-def test_a_live_read_in_an_item_before_the_edge_is_not_refused():
-    s, _ = live_in_an_earlier_item()
-    s.to_wire()
+def test_edits_the_solve_orders_are_refused_naming_the_chain_that_joins_them_and_the_remedy_builds():
+    from palladion.timeline.scenelist import OrderRefused
+
+    sc, (first, second) = shared(placed=True)
+    with pytest.raises(OrderRefused) as e:
+        sc.to_wire()
+    msg = str(e.value)
+    assert f"FadeOut at {at(first.items[1])} through `c` and `b` in `m`, `b` and `s` in `VGroup(s, b)`" in msg
+    assert f"FadeIn at {at(second.items[1])} through `b` in `m`, `b` and `s` in `VGroup(s, b)`" in msg
+    assert e.value.remedy == f"Sequential(Sequential at {at(first)}, Sequential at {at(second)})"
+    assert f"Order them with a Sequential: {e.value.remedy}" in msg
+    shared(placed=True, ordered=True)[0].to_wire()  # the remedy, as worded
 
 
-def test_a_live_read_in_an_item_before_the_edge_places_the_dot_where_manim_does(pld_ir):
-    s, _ = live_in_an_earlier_item()
-    ev, last = _evaluated(pld_ir, s)
-    pts = ev.points("d", last)
-    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["live_in_an_earlier_item"],
-                               atol=1e-6)
+def test_edits_a_parallel_of_constant_lengths_orders_build():
+    """With waits (lengths of whole frames, no anchor) the Parallel is ordered by its
+    times, as Manim's play is: nothing is left to the solve, and it builds."""
+    shared(placed=False)[0].to_wire()
 
 
-@pytest.mark.parametrize("how", ["always", "live"])
-def test_a_live_read_another_scene_holds_leaves_this_scenes_build_as_it_is(how, monkeypatch):
-    """A build is a function of its scene: a live read through `g`, refused on the scene
-    that holds it, does not reach another scene that later takes `g` (and, for a `.live`
-    read an item holds, the dot that reads it): that scene builds, to the bytes it builds
-    to with no live read written anywhere."""
-    import palladion.mobject.animate as A
+def test_a_parallel_of_a_fade_and_a_create_that_share_nothing_with_the_replacement_builds():
+    """`FadeIn(eq)` reaches the replacement's part, `Create(axes)` does not: both orders
+    build, timed by constant lengths or placed by the solve."""
+    from palladion import Axes, Create
 
-    p, r, t, g, d = placed()
-    if how == "always":
-        d.always.next_to(g, UP)
-        first = scene(g, d, timeline=Sequential(ReplacementTransform(p, t), Wait(1)))
-    else:
-        first = scene(g, d, timeline=Sequential(ReplacementTransform(p, t), d.animate.move_to(g.live.get_center())))
-    refused(first)
-    first.remove(g, d)
-    second = scene(*((g,) if how == "always" else (g, d)),
-                   timeline=Sequential(ReplacementTransform(p, t), FadeOut(VGroup(t, g[1]))))
-    wire = second.to_wire()
-    monkeypatch.setattr(A, "_TRACED", {})
-    monkeypatch.setattr(A, "_SUBJECT_READS", {})
-    assert second.to_wire() == wire
+    with using_measure_provider(FakeStructures()):
+        for placed in (False, True):
+            eq, t, axes = MathTex("a^2", "+", "b^2"), MathTex("c"), Axes()
+            lead = (lambda: Hold()) if placed else (lambda: Wait(0))
+            s = scene(timeline=Sequential(Parallel(Sequential(lead(), FadeIn(eq, run_time=1)),
+                                                   Sequential(lead(), Create(axes, run_time=2))),
+                                          ReplacementTransform(eq[0], t)))
+            s.to_wire()
 
 
 # -- the table ------------------------------------------------------------------------------
@@ -773,23 +754,6 @@ def test_a_row_that_names_no_owner_manim_wrote_into_builds_to_the_same_bytes(row
     assert s.to_wire() == first
 
 
-def test_an_edge_the_solve_orders_against_a_use_is_refused_and_ordering_them_builds():
-    """In two branches of a Parallel the tree does not order the replacement's clean-up
-    against the indication of `g`: Manim's `g` differs before and after it."""
-    p, r, t = Square(), Circle(), Triangle()
-    g = VGroup(p, r)
-    rt, ind = ReplacementTransform(p, t), Indicate(g)
-    s = scene(g, timeline=Parallel(Sequential(Wait(1), rt), Sequential(Wait(2), ind)))
-    msg = str(refused(s))
-    assert f"Indicate at {at(ind)} names its subject `g`," in msg
-    assert f"the ReplacementTransform at {at(rt)} changes, in another branch of a Parallel" in msg
-    assert ("Order the two with a Sequential, and after the replacement (where Manim's `g` holds [t, g[1]]) name its "
-            "members as they are: write `Indicate(VGroup(t, g[1]))`") in msg
-    p, r, t = Square(), Circle(), Triangle()
-    g = VGroup(p, r)
-    scene(g, timeline=Sequential(Wait(1), ReplacementTransform(p, t), Wait(1), Indicate(VGroup(t, g[1])))).to_wire()
-
-
 # -- the generated check: every refused scene's remedy, as worded, builds ---------------------
 ANIMS = {"FadeIn": FadeIn, "FadeOut": FadeOut, "Indicate": Indicate, "Wait": Wait,
          "ReplacementTransform": ReplacementTransform, "TransformFromCopy": TransformFromCopy,
@@ -926,7 +890,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             script.ordered.add(label)
             met.append((label, err, ns))
             continue
-        assert label not in script.fixed or label in script.after, f"{name}: refused twice: {err}"
+        # an item refused again after an earlier item's remedy changed what Manim's owner holds by its start
+        assert script.fixed.get(label) != err.rewritten or label in script.after, f"{name}: refused twice: {err}"
         assert err.rewritten, f"{name}: no remedy as written: {err}"
         if "in the same play" in str(err):
             script.after.add(label)
