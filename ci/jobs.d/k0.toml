@@ -22,10 +22,17 @@ groups = ["premerge"]
 timeout = 90
 
 [[job]]
+# pytest's testpaths (pytest.ini) are the whole SDK and tools/tests; the SDK's tests run here and
+# nowhere else in premerge (c3-sdk keeps tests/parity). Under the two variables a test that
+# would skip for want of pld-ir, palladiond or pld-typeset-corpus fails instead: every host where
+# `unit` runs has all three from `needs = ["build"]` (the release build, the Rust crate's binary
+# included). They are on pytest alone, so ctest and ci-workflow --check never depend on them.
+# pytest runs whether ctest passed or not (the SDK's failures are reported in the same pass, as
+# c3-sdk's were beside unit's), and the job fails if either did.
 name = "unit"
 hosts = ["mac", "linux"]
 needs = ["build"]
-run = "ctest --preset release -LE gpu && python3 -m pytest -q && tools/gate ci-workflow --check"
+run = "c=0; ctest --preset release -LE gpu || c=$?; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q && tools/gate ci-workflow --check && exit $c"
 groups = ["premerge"]
 
 [[job]]
