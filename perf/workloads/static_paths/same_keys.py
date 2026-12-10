@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,9 +59,11 @@ def main() -> int:
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="pld-same-keys-") as d:
         tmp = Path(d)
-        env = dict(os.environ, PALLADION_RUNTIME_DIR=str(tmp / "runtime"), PALLADION_CACHE_DIR=str(tmp / "cache"),
+        # The daemon's socket path has a short bound (about 100 bytes on macOS, whose temporary
+        # directory is long): the runtime directory is a short one of this run's own under /tmp.
+        runtime = Path(tempfile.mkdtemp(prefix="pld-sk-", dir="/tmp"))
+        env = dict(os.environ, PALLADION_RUNTIME_DIR=str(runtime), PALLADION_CACHE_DIR=str(tmp / "cache"),
                    PYTHONPATH=str(ROOT / "python") + os.pathsep + os.environ.get("PYTHONPATH", ""))
-        (tmp / "runtime").mkdir(mode=0o700)
         packages, failed = ({}, []) if a.no_examples else examples(tmp / "examples", env)
         wire = tmp / "w_math_morph.wire"
         measure.w_math_morph(measure.load(ROOT / "cpp/ir/tests/py/bench_builder.py", "bench_builder")).write_wire(wire)
@@ -86,9 +89,11 @@ def main() -> int:
             if not a.no_examples:  # this run's own daemon, at its own runtime directory
                 subprocess.run([sys.executable, "-c", "from palladion.client import Client; Client().stop()"],
                                env=env, cwd=ROOT)
+            shutil.rmtree(runtime, ignore_errors=True)
     for f in failed:
         print(f"same_keys: FAILED {f}", flush=True)
-    print(f"same_keys: {'FAILED' if failed else 'passed'}: {len(packages)} packages at 1 and 8 steps", flush=True)
+    print(f"same_keys: {'FAILED' if failed else 'passed'}: {len(packages)} packages checked at 1 and 8 steps",
+          flush=True)
     return 1 if failed else 0
 
 
