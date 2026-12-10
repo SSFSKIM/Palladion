@@ -1,0 +1,152 @@
+{
+ "cases": [
+  {
+   "glyphs": [
+    4,
+    4
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "x^2 + y into y + x^2",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     2,
+     false
+    ],
+    [
+     1,
+     false,
+     3,
+     false
+    ],
+    [
+     2,
+     false,
+     1,
+     false
+    ],
+    [
+     3,
+     false,
+     0,
+     false
+    ]
+   ],
+   "source": "x^2 + y",
+   "target": "y + x^2"
+  },
+  {
+   "glyphs": [
+    5,
+    4
+   ],
+   "in": [],
+   "kind": "text",
+   "name": "hello into hole",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     3,
+     false
+    ],
+    [
+     2,
+     false,
+     2,
+     false
+    ],
+    [
+     3,
+     false,
+     2,
+     true
+    ],
+    [
+     4,
+     false,
+     1,
+     false
+    ]
+   ],
+   "source": "hello",
+   "target": "hole"
+  },
+  {
+   "glyphs": [
+    4,
+    3
+   ],
+   "in": [
+    1
+   ],
+   "kind": "math",
+   "name": "x^x + a into x - x",
+   "out": [
+    1,
+    2,
+    3
+   ],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     0,
+     true,
+     2,
+     false
+    ]
+   ],
+   "source": "x^x + a",
+   "target": "x - x"
+  },
+  {
+   "glyphs": [
+    3,
+    3
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "a over b into b over a",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     2,
+     false
+    ],
+    [
+     1,
+     false,
+     1,
+     false
+    ],
+    [
+     2,
+     false,
+     0,
+     false
+    ]
+   ],
+   "source": "\\frac{a}{b}",
+   "target": "\\frac{b}{a}"
+  }
+ ],
+ "generator": "tests/parity/generators/v5_transform_matching_typeset.py",
+ "manim": "0.20.1"
+}
