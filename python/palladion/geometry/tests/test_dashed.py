@@ -182,3 +182,18 @@ def test_the_dash_proportions_are_those_the_pieces_are_cut_at() -> None:
     for (a, b), piece in zip(line.get_dash_proportions(), line.get_dash_pieces(), strict=True):
         np.testing.assert_allclose(piece[0], mm.bezier(pts[:4])(a), atol=1e-12)
         np.testing.assert_allclose(piece[-1], mm.bezier(pts[:4])(b), atol=1e-12)
+
+
+def test_the_dash_cut_is_manims_from_when_the_shape_was_made() -> None:
+    made = G.DashedVMobject(G.Rectangle(), num_dashes=3)
+    cut = made.manim_dash_cut()
+    assert cut == made.get_dash_proportions()
+    for edit in (lambda m: m.shift((2, 1, 0)), lambda m: m.rotate(0.7), lambda m: m.scale(1.3)):
+        moved = edit(G.DashedVMobject(G.Rectangle(), num_dashes=3))
+        assert moved.manim_dash_cut() == cut  # the pieces Manim cut, moved; not cut again
+    changed = G.DashedVMobject(G.Rectangle(), num_dashes=3)
+    changed.node.dash_offset = 0.25
+    assert changed.manim_dash_cut() is None
+    assert G.DashedLine((0, 0, 0), (3 + X.time(), 0, 0)).manim_dash_cut() is None  # counted by the engine
+    copy = made.copy()
+    assert copy.manim_dash_cut() == cut

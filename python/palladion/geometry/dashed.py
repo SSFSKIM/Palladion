@@ -38,7 +38,7 @@ import sys
 import numpy as np
 
 from palladion.core import Dash
-from palladion.expr import _internal, call_site
+from palladion.expr import Expr, _internal, call_site
 from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
@@ -250,6 +250,26 @@ class _Dashed:
         self.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio),
                               equal_lengths=bool(equal_lengths))
         self.node.dash_offset = dash_offset
+        # Manim cuts its dashes here, once, and every later edit moves the pieces it cut: the
+        # curve each dash starts and ends on, which rounding decides where a dash meets a
+        # joint, holds from now on (a shift can move 0.25 to 0.2499999999999999, a sliver of
+        # the curve before). Kept for the reads that need that split (`manim_dash_cut`).
+        pts = self._pts
+        self._dash_cut_from = (np.array(pts, dtype=float), self.node.dash, dash_offset) \
+            if len(pts) and pts.dtype != object and not isinstance(dash_offset, Expr) else None
+
+    def manim_dash_cut(self) -> list[tuple[float, float]] | None:
+        """Each dash's `(a, b)` in the path's parameter as Manim cut it when the shape was
+        made (`get_dash_proportions` of the points then): the split among the path's curves
+        that its dashes keep through every edit since. None where that is not this shape's
+        dash now (no cut was taken, or its dash, offset or number of curves changed)."""
+        cut = getattr(self, "_dash_cut_from", None)
+        if cut is None:
+            return None
+        pts, dash, offset = cut
+        if self.node.dash != dash or self.node.dash_offset != offset or len(self._pts) != len(pts):
+            return None
+        return manim_dash_proportions(pts, dash.count, dash.ratio, offset, dash.equal_lengths)
 
     def _dash_placement(self):
         """The path's own points (numbers), the count, the ratio, the offset and equal
