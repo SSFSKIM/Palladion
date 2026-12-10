@@ -153,6 +153,10 @@ class _Generated:
 
     def _declare(self, scene, asset_id: str, kind: str, spec: dict, *, tier, conditioning, renditions,
                  attempt_cap) -> None:
+        """Declares the request in `scene` (`scene.generated`, `scene.requests`), whether made by
+        the scene's verb or constructed directly: its id unique in the scene, the request checked
+        by C6's validator, its binding read; nothing is declared when any of it is refused."""
+        scene._unique(asset_id)
         self.scene, self.asset_id = scene, asset_id
         request = {"id": asset_id, "kind": kind, "tier": tier, "spec": spec}
         if conditioning:
@@ -167,6 +171,8 @@ class _Generated:
         _validate(scene, request)
         self.request = request
         self._read_binding(file, line)
+        scene.generated.append(self)
+        scene._declared.append(self)
 
     def _read_binding(self, file: str, line: int) -> None:
         from palladion_materializer.plates import declared_size, plate
@@ -299,10 +305,10 @@ class GeneratedVideo(_Generated, Animation):
         first = placed.get(self.asset_id)
         if first is not None:
             file, line = self.site
-            raise ValueError(f"{file}:{line}: video {self.asset_id!r} is placed twice on the timeline (first by "
-                             f"{first[0].site[0]}:{first[0].site[1]}): a video's request is one clip on one "
-                             f"interval, so declare the second with its own id: "
-                             f"scene.video('{self.asset_id}-2', ...)")
+            raise DiagnosticError("GENERATED_CLIP_PLACED_TWICE", f"video {self.asset_id!r} is placed twice on the "
+                                  f"timeline (first by {first[0].site[0]}:{first[0].site[1]}): a video's request is "
+                                  "one clip on one interval, so declare the second with its own id: "
+                                  f"scene.video('{_unused_id(self.scene, self.asset_id)}', ...)", file, line)
         placed[self.asset_id] = (self, iv)
 
     def _copy_tree(self, made: dict):
@@ -344,3 +350,23 @@ def write_records(compiler) -> None:
         if got is not None:
             item, iv = got
             item._write_record(compiler, iv)
+
+
+def _unused_id(scene, asset_id: str) -> str:
+    """An id for a second declaration of `asset_id`: `<id>-2`, `-3`, ... with the stem trimmed
+    to C6's length limit, the first that meets the grammar and names no request of the scene."""
+    from palladion_materializer.codes import MANIFEST_INVALID, MaterializerError
+    from palladion_materializer.formats._check import ID_MAX, Checker
+
+    taken = {d.asset_id for d in scene._declared}
+    n = 2
+    while True:
+        suffix = f"-{n}"
+        candidate = asset_id[:ID_MAX - len(suffix)].rstrip("/") + suffix
+        try:
+            Checker(MANIFEST_INVALID).asset_id(candidate, "$")
+        except MaterializerError:
+            candidate = None
+        if candidate is not None and candidate not in taken:
+            return candidate
+        n += 1

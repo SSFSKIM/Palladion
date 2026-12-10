@@ -220,13 +220,74 @@ def test_a_second_placement_of_one_asset_is_refused_at_its_line_and_its_remedy_b
     line = here()
     again = vid.copy()
     s.timeline = Sequential(vid, again)
-    with pytest.raises(ValueError, match=rf"test_video_record\.py:{line}: video 'gen/clip' is placed twice") as e:
+    with pytest.raises(DiagnosticError, match=rf"test_video_record\.py:{line}: GENERATED_CLIP_PLACED_TWICE: "
+                       "video 'gen/clip' is placed twice") as e:
         s.to_wire()
+    assert (e.value.code, Path(e.value.file).name, e.value.line) == ("GENERATED_CLIP_PLACED_TWICE",
+                                                                    "test_video_record.py", line)
     assert "scene.video('gen/clip-2', ...)" in str(e.value)
     second = s.video("gen/clip-2", "push in", duration_s=2)  # the remedy
     s.timeline = Sequential(vid, second)
     _, _, clips = package(s)
     assert [c.Key() for c in clips] == [b"gen/clip", b"gen/clip-2"]
+
+
+def test_the_suggested_id_is_unused_and_meets_the_grammar(tmp_path) -> None:
+    from palladion_materializer.formats._check import ID_MAX
+
+    s = scene(tmp_path)
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    s.video("gen/clip-2", "push in", duration_s=2)  # taken
+    s.timeline = Sequential(vid, vid.copy())
+    with pytest.raises(DiagnosticError, match=r"scene\.video\('gen/clip-3', \.\.\.\)"):
+        s.to_wire()
+    s.timeline = Sequential(vid, s.video("gen/clip-3", "push in", duration_s=2))  # the remedy
+    package(s)
+
+    long = "gen/" + "c" * 195  # 199 characters: '-2' would make 201
+    s2 = scene(tmp_path / "long")
+    vid = s2.video(long, "push in", duration_s=2)
+    s2.timeline = Sequential(vid, vid.copy())
+    with pytest.raises(DiagnosticError) as e:
+        s2.to_wire()
+    suggested = str(e.value).split("scene.video('")[1].split("'")[0]
+    assert len(suggested) <= ID_MAX and suggested != long and suggested.endswith("-2")
+    s2.timeline = Sequential(vid, s2.video(suggested, "push in", duration_s=2))  # the remedy builds
+    package(s2)
+
+
+def test_a_video_constructed_directly_writes_its_record(tmp_path) -> None:
+    """`GeneratedVideo(scene, ...)` declares as `scene.video(...)` does: its request is the
+    scene's, its id is unique in it, and placed, it writes its record."""
+    from palladion.generation import GeneratedVideo
+
+    s = scene(tmp_path)
+    vid = GeneratedVideo(s, "gen/direct", "push in", duration_s=2)
+    assert [r["id"] for r in s.requests] == ["gen/direct"] and s.generated == [vid]
+    with pytest.raises(DiagnosticError, match="declared twice"):
+        GeneratedVideo(s, "gen/direct", "pull out", duration_s=2)
+    s.timeline = Sequential(Wait(1), vid)
+    _, _, [clip] = package(s)
+    assert clip.Key() == b"gen/direct"
+
+
+def test_a_video_placed_twice_is_the_failed_runs_report(tmp_path) -> None:
+    import json
+
+    from palladion import runner
+
+    (tmp_path / ".git").mkdir()  # a project: the runner writes its request manifest first
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "v3-test"}))
+    s = scene(tmp_path)
+    s.lock_dir = tmp_path / "probe.lock"  # the script's own, beside it
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    line = here()
+    s.timeline = Sequential(vid, vid.copy())
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    d = json.loads((out / "report.json").read_text())["diagnostic"]
+    assert d["code"] == "GENERATED_CLIP_PLACED_TWICE" and "scene.video('gen/clip-2', ...)" in d["message"], d
+    assert (Path(d["file"]).name, d["line"]) == ("test_video_record.py", line), d
 
 
 def test_a_copy_placed_instead_of_its_original_writes_the_one_record(tmp_path) -> None:

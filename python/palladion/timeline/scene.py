@@ -349,9 +349,8 @@ class Scene:
         `attempt_cap` (`{"draft": n, "final": n}`, either optional) are outside the identity."""
         from palladion.generation.generation import GeneratedImage
 
-        return self._generated(asset_id, lambda: GeneratedImage(
-            self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
-            references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra))
+        return GeneratedImage(self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
+                              references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra)
 
     def video(self, /, asset_id: str, prompt: str, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
               seed=None, references=(), reference_video=None, tier="draft", resolution=None, attempt_cap=None,
@@ -379,17 +378,9 @@ class Scene:
         are outside the identity."""
         from palladion.generation.generation import GeneratedVideo
 
-        return self._generated(asset_id, lambda: GeneratedVideo(
-            self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio, seed=seed,
-            references=references, reference_video=reference_video, tier=tier, resolution=resolution,
-            attempt_cap=attempt_cap, **extra))
-
-    def _generated(self, asset_id: str, make):
-        self._unique(asset_id)
-        g = make()
-        self.generated.append(g)
-        self._declared.append(g)
-        return g
+        return GeneratedVideo(self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio,
+                              seed=seed, references=references, reference_video=reference_video, tier=tier,
+                              resolution=resolution, attempt_cap=attempt_cap, **extra)
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
