@@ -19,7 +19,9 @@ description = "where comparisons run"
 
 
 def gate(root, *args, check=False):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    # not the gate run or the GitHub runner these tests may run inside (GITHUB_ACTIONS sets the
+    # hosted runner's own free-space floor: a test that wants it says so)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE") and k != "GITHUB_ACTIONS"}
     env["PALLADION_GATE_SLOTS_DIR"] = str(root / ".slots")  # never wait on the machine's real slots
     return run_group([str(root / "tools/gate"), *args], cwd=root, env=env, check=check)
 

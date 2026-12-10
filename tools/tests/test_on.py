@@ -34,7 +34,9 @@ def started_in(cwd: Path, exe: str = "sleep", name: str | None = None) -> subpro
         copy = cwd.parent / name
         shutil.copy(prog, copy)
         prog = str(copy)
-    return subprocess.Popen([prog, "60"], cwd=cwd)
+    # not as a process of the gate run these tests may themselves run inside
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    return subprocess.Popen([prog, "60"], cwd=cwd, env=env)
 
 
 def test_a_sync_into_a_checkout_with_a_process_in_it_is_refused_and_writes_nothing(machine):
@@ -72,7 +74,8 @@ def test_a_daemon_that_reexecuted_itself_is_still_named_as_one(machine):
     checkout, home, env, on = machine
     shutil.copy(shutil.which("sleep"), home / "c1/palladiond")
     (home / "c1/exe").symlink_to(home / "c1/palladiond")  # as /proc/self/exe: its command name is "exe"
-    p = subprocess.Popen([str(home / "c1/palladiond"), "60"], executable=str(home / "c1/exe"), cwd=home / "c1/wt")
+    p = subprocess.Popen([str(home / "c1/palladiond"), "60"], executable=str(home / "c1/exe"), cwd=home / "c1/wt",
+                         env={k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")})
     try:
         r = on("fakehost", "true")
     finally:
