@@ -483,6 +483,138 @@ TEST(ViewGroup, AContainerThatHoldsTheGroupOutOfItsFlow) {
   }
 }
 
+// The camera turns its content in the frame's plane, by Angle: the group and every node that holds
+// it have no Rotation but the constant identity (absent, or a constant whose matrix the evaluator
+// computes as exactly the identity: (0, 0, 0, 1) or (0, 0, 0, -1), properties.cpp unit_quaternion
+// and scene.cpp local_transform). Any other Rotation (a constant turn, one about Z included; a
+// clip or a spring on its track, the identity throughout included; an expression, a read or a
+// runtime input) is refused: a draw goes through the 2D rows of its world transform (scene.cpp
+// affine2), so a tilt would couple the content's z into the frame while nothing computed below the
+// group (its scene map, framed reads, warp captures) sees it. Content under the group keeps any
+// Rotation.
+TEST(ViewGroup, TheGroupAndItsHoldersHaveNoRotationButTheIdentity) {
+  struct Case {
+    const char* name;
+    /// Sets up the camera on `mark` (node 2) under `holder` (node 1), content `inside` (node 3).
+    std::function<void(Package&, std::uint32_t holder, std::uint32_t mark, std::uint32_t inside, std::uint32_t span)>
+        make;
+    const char* message;  // a part of the refusal; empty: accepted
+  };
+  const double h = std::sqrt(0.5);
+  const std::vector<Case> cases = {
+      {"no Rotation", [](Package&, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {}, ""},
+      {"a constant identity",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         s.base(mark, P::Rotation, constant({0, 0, 0, 1}));
+       },
+       ""},
+      {"a constant identity of the other sign",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         s.base(mark, P::Rotation, constant({0, 0, 0, -1}));
+       },
+       ""},
+      {"turned by Angle, animated",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t span) {
+         s.tween(mark, P::Angle, span, constant({0}), constant({1.1}));
+       },
+       ""},
+      {"content under it with a z translation and a 3D turn",
+       [=](Package& s, std::uint32_t, std::uint32_t, std::uint32_t inside, std::uint32_t span) {
+         s.base(inside, P::Translation, constant({0, 0, 2}));
+         s.tween(inside, P::Rotation, span, constant({0, 0, 0, 1}), constant({h, 0, 0, h}));
+       },
+       ""},
+      {"a constant tilt",
+       [=](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         s.base(mark, P::Rotation, constant({h, 0, 0, h}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (a constant ("},
+      {"a constant turn about Z",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         s.base(mark, P::Rotation, constant({0, 0, std::sin(0.15), std::cos(0.15)}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (a constant ("},
+      {"an unnormalized identity",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         s.base(mark, P::Rotation, constant({0, 0, 0, 2}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (a constant ("},
+      {"a tweened tilt",
+       [=](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t span) {
+         s.tween(mark, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, h, 0, h}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (a track of clips on it)"},
+      {"an animated identity throughout",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t span) {
+         s.tween(mark, P::Rotation, span, constant({0, 0, 0, 1}), constant({0, 0, 0, 1}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (a track of clips on it)"},
+      {"a runtime input",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         const E tilt = s.slider("tilt"), zero = s.b.constant(0.0), one = s.b.constant(1.0);
+         s.base(mark, P::Rotation, expr({tilt.id, zero.id, zero.id, one.id}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (an expression)"},
+      {"an expression of constants",
+       [](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t) {
+         const E zero = s.b.constant(0.0), one = s.b.constant(1.0);
+         s.base(mark, P::Rotation, expr({zero.id, zero.id, zero.id, one.id}));
+       },
+       "Group (node 2) has a Rotation other than the constant identity (an expression)"},
+      {"a holder tilted",
+       [=](Package& s, std::uint32_t holder, std::uint32_t, std::uint32_t, std::uint32_t) {
+         s.base(holder, P::Rotation, constant({h, 0, 0, h}));
+       },
+       "Group (node 1), which holds the view group Group (node 2), has a Rotation other than the constant "
+       "identity (a constant ("},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    const std::uint32_t span = s.frames(4);
+    s.t().root = span;
+    const std::uint32_t holder = s.group();      // 1
+    const std::uint32_t mark = s.group(holder);  // 2
+    s.pkg->composition->view_group = mark;
+    const std::uint32_t inside = s.path(mark, unit_square());  // 3
+    c.make(s, holder, mark, inside, span);
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!*c.message) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find(std::string("PACKAGE_INVALID: Composition.view_group: ") + c.message), std::string::npos)
+        << all;
+    EXPECT_NE(all.find("the camera would be tilted out of the frame's plane. Turn the camera with Angle, and leave "
+                       "Rotation unset"),
+              std::string::npos)
+        << all;
+  }
+}
+
+// The remedy as the refusal words it, applied to a camera turned by a Rotation about Z: the same
+// turn by Angle, Rotation unset, validates and builds.
+TEST(ViewGroup, ACameraTurnedByAngleInsteadOfRotationBuilds) {
+  for (const bool remedied : {false, true}) {
+    SCOPED_TRACE(remedied ? "by Angle" : "by Rotation");
+    Package s;
+    s.t().root = s.frames(4);
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    if (remedied)
+      s.base(mark, P::Angle, constant({0.3}));
+    else
+      s.base(mark, P::Rotation, constant({0, 0, std::sin(0.15), std::cos(0.15)}));
+    ir::Diagnostics d;
+    EXPECT_EQ(validate_expressions(s.pack(), d), remedied) << messages(d);
+    if (remedied) EXPECT_TRUE(build(s)) << "builds";
+  }
+}
+
 // ------------------------------------------------------------------ reads of the group's content
 
 struct ReadCase {
@@ -1089,7 +1221,7 @@ std::vector<Variant> variants() {
       {"a constant zoom, turn and move",
        [](Package& s, std::uint32_t mark, const ViewContent&) {
          s.base(mark, P::Scale, constant({1.7, 1.7, 1}));
-         s.base(mark, P::Rotation, constant({0, 0, std::sin(0.15), std::cos(0.15)}));
+         s.base(mark, P::Angle, constant({0.3}));  // the camera turns by Angle, its Rotation unset
          s.base(mark, P::Translation, constant({2, -1, 0}));
        }},
       {"a zoom of 1e-3 far off", constant_camera({1e-3, 1e-3, 1}, {500, -300, 0})},
