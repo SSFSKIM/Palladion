@@ -196,11 +196,13 @@ def test_the_nodes_transform_is_the_state_an_edit_starts_from(boxes) -> None:
 
 
 def test_an_edit_of_control_points_that_would_reach_glyphs_is_refused_before_anything_changes(boxes) -> None:
+    """`make_smooth` and `apply_function` reach them as a warp at the scene's start
+    (`test_base_warp.py`); the other edits of control points are refused."""
     path = VMobject().set_points_as_corners([ORIGIN, RIGHT, UP])
     before = path.points.copy()
     eq = MathTex("a+b")
-    for edit in (lambda: eq.make_smooth(), lambda: VGroup(path, eq).make_smooth(),
-                 lambda: VGroup(path, eq).apply_function(lambda p: p * 2)):
+    for edit in (lambda: eq.make_jagged(), lambda: VGroup(path, eq).make_jagged(),
+                 lambda: VGroup(path, eq).scale_handle_to_anchor_distances(2)):
         with pytest.raises(NotImplementedError, match="not available yet"):
             edit()
     assert np.array_equal(path.points, before)
@@ -217,8 +219,7 @@ def test_every_family_edit_of_control_points_is_preflighted(boxes, group) -> Non
     g = (VGroup if group == "VGroup" else Group)(path, MathTex("x"))
     edits = [lambda: g.reverse_points(), lambda: g.repeat(2)]
     if group == "VGroup":
-        edits += [lambda: g.make_smooth(), lambda: g.make_jagged(), lambda: g.scale_handle_to_anchor_distances(0.5),
-                  lambda: g.apply_function(lambda p: p), lambda: g.apply_complex_function(lambda z: z)]
+        edits += [lambda: g.make_jagged(), lambda: g.scale_handle_to_anchor_distances(0.5)]
     for edit in edits:
         with pytest.raises(NotImplementedError, match="not available yet"):
             edit()

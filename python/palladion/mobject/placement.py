@@ -769,6 +769,23 @@ class Placement:
                                           "not available yet (the engine's warp, C3 AD8, will carry it)")
         return members
 
+    def _warp_members(self, what: str) -> tuple[list, list]:
+        """The family's members with points for an edit that a warp at the scene's start
+        carries on content whose outlines the build draws (`apply_function`,
+        `make_smooth`): `(paths, warped)`, each warped member's entry made (and refused)
+        before any member changes (`Typeset._base_warp_entry`)."""
+        _guard_family(self)
+        paths, warped = [], []
+        for m in self.family_members_with_points():
+            if getattr(m, "_PATH", False):
+                paths.append(m)
+            elif hasattr(m, "_base_warp_entry"):
+                warped.append(m)
+            else:
+                raise NotImplementedError(f"{what} would edit the outlines of {m!r}, which the build draws: that is "
+                                          "not available yet (the engine's warp, C3 AD8, will carry it)")
+        return paths, warped
+
     def repeat(self, count: int) -> Placement:
         for m in self._path_members("repeat"):
             m._repeat_points(count)

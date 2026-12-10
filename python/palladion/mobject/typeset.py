@@ -325,6 +325,13 @@ class Typeset(VectorFamily, Mobject):
         return True
 
     def _point_groups(self, anchors: bool) -> list:
+        done = self.__dict__.get("_base_warp")
+        if done is not None and done[0] is not None:
+            raise NotImplementedError(f"{type(self).__name__} {self.node.source!r} has its outline bent by "
+                                      "apply_function before the timeline: where its points are, only the build "
+                                      "knows, so a base edit or read that needs them (a centre, a box, an edge) "
+                                      "is not available after it: give those first, or an about_point; on the "
+                                      "timeline, reads of it are the engine's")
         x0, y0, x1, y1 = self.ink_box()
         corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
         f = self._typeset_frame()
@@ -347,6 +354,96 @@ class Typeset(VectorFamily, Mobject):
         if L is None:
             raise TypeError(f"{type(self).__name__}: a map that is not linear bends the glyphs: a warp does (C3 AD8)")
         self._edit(L, about, None)
+
+    # -- control-point edits as a warp at the scene's start (C3 AD8; V5 M4) -----------------
+    # `apply_function` and `make_smooth` reach the outlines the build draws: each is kept
+    # here as a map of the node's own coordinates (where the outline is, beneath the node's
+    # transform), so a later base edit of the transform composes after it as Manim's does
+    # after its points are bent; the compile writes the composition as one warp at the
+    # scene's first instant (`Compiler._emit_base_warps`). The engine carries each handle
+    # with its anchor through the whole composition, which is Manim's carrying through each
+    # function in turn: `f(a) + 0.01 d` is `f(a + 0.01 d0)` by the same step. Its smoothing
+    # comes once, after the map, so a function after `make_smooth` is refused.
+    def _base_warp_entry(self, function, what: str):
+        """The edit `what` (`function`, or None for `make_smooth`) as a map of the node's
+        own coordinates: params 0 and 1, the point there now. Refuses before anything
+        changes."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
+        name = f"{what} on {type(self).__name__} {self.node.source!r}"
+        if self._in_container():
+            raise NotImplementedError(f"{name}, an item of a layout: the layout places it at build, so where its "
+                                      "outline stands when the edit maps it is not known here; edit it before it "
+                                      "joins the layout")
+        if function is None:
+            return None
+        done = self.__dict__.get("_base_warp")
+        if done is not None and done[1]:
+            raise NotImplementedError(f"{name} after make_smooth: the warp at the scene's start smooths the handles "
+                                      "once, after its map; apply the functions first")
+        from palladion import expr as X
+        from palladion.animation.pointwise import traced_point_map
+
+        C2, d2, z = self._plane_frame(name)
+        fx, fy = traced_point_map(function, name, z)  # refused where it would move z at that depth
+        inv = np.linalg.inv(C2)
+        x, y = X.param(0), X.param(1)
+        sx, sy = C2[0, 0] * x + C2[0, 1] * y + d2[0], C2[1, 0] * x + C2[1, 1] * y + d2[1]
+        qx, qy = X.substitute((fx, fy), {0: sx, 1: sy, 3: z})  # the function reads the plane's depth as z
+        qx, qy = qx - d2[0], qy - d2[1]
+        return inv[0, 0] * qx + inv[0, 1] * qy, inv[1, 0] * qx + inv[1, 1] * qy
+
+    def _add_base_warp(self, entry) -> None:
+        """Composes an entry of `_base_warp_entry` after the edits kept before it."""
+        from palladion import expr as X
+
+        done = self.__dict__.get("_base_warp")
+        if entry is None:  # make_smooth: once, after the map
+            self._base_warp = (None if done is None else done[0], True)
+        elif done is None or done[0] is None:
+            self._base_warp = (entry, False)
+        else:
+            self._base_warp = (X.substitute(entry, {0: done[0][0], 1: done[0][1]}), False)
+
+    def _plane_frame(self, what: str):
+        """`(C, d, z)`: the node's own plane in the scene, `x_scene = C x + d` for a point
+        `x` of its outline (2x2 and 2) at the depth `z`, as it stands now; numbers only."""
+        from .membership import scene_affine
+
+        f = self._typeset_frame()
+        M, t = np.asarray(f.M), list(f.t)
+        chain = scene_affine(self)
+        A, b = (np.identity(3), [0.0, 0.0, 0.0]) if chain is None else (np.asarray(chain[0]), list(chain[1]))
+        if any(is_expr(v) for v in [*M.reshape(-1), *t, *A.reshape(-1), *b]):
+            raise NotImplementedError(f"{what}: its place is an expression, so where its outline stands when the "
+                                      "edit maps it is not one point: give the edit before it follows a value")
+        C = A.astype(float) @ M.astype(float)
+        d = A.astype(float) @ np.asarray(t, dtype=float) + np.asarray(b, dtype=float)
+        if C[2, 0] != 0 or C[2, 1] != 0:
+            raise NotImplementedError(f"{what}: it is turned out of the scene's plane; a warp maps a plane's two "
+                                      "coordinates")
+        return C[:2, :2], d[:2], float(d[2])
+
+    def _base_warp_scene(self):
+        """What the compile writes at the scene's start: `(fn(p, x, y), smooth)` in the
+        scene's coordinates, from the node's own map through its place as handed over;
+        None where no edit was given."""
+        done = self.__dict__.get("_base_warp")
+        if done is None:
+            return None
+        from palladion import expr as X
+
+        local, smooth = done
+        if local is None:
+            return (lambda p, x, y: (x, y)), smooth
+        C2, d2, _ = self._plane_frame(f"{type(self).__name__} {self.node.source!r}'s edits of its outline")
+        inv = np.linalg.inv(C2)
+        x, y = X.param(0), X.param(1)
+        lx, ly = x - d2[0], y - d2[1]
+        ox, oy = X.substitute(local, {0: inv[0, 0] * lx + inv[0, 1] * ly, 1: inv[1, 0] * lx + inv[1, 1] * ly})
+        scene = (C2[0, 0] * ox + C2[0, 1] * oy + d2[0], C2[1, 0] * ox + C2[1, 1] * oy + d2[1])
+        return (lambda p, x, y: X.substitute(scene, {0: x, 1: y})), smooth
 
     def get_num_points(self) -> int:
         return 4
