@@ -259,3 +259,12 @@ EXTRA = [
      "AD3: `get_value()` returns the expression `tracker.value`, so what is built from it follows the tracker; "
      "using it as a number raises, naming that form"),
 ]
+
+# Texts the generated table exports beside its rows, by name, for a raiser outside the table
+# (V7's `CameraFrame` raises SAVE_STATE_FRAME for `save_state` and `Restore`: the general
+# `Restore` row's text speaks of a mobject on screen and a copy, which the frame has neither).
+TEXTS = {
+    "SAVE_STATE_FRAME": "`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height "
+                        "to come back to (`c, h = frame.get_center(), frame.height`) and play "
+                        "`frame.animate.move_to(c).set(height=h)`.",
+}
