@@ -228,9 +228,8 @@ def test_edits_the_solve_orders_must_commute():
     assert f"ReplacementTransform at {rt.site[0]}:{rt.site[1]}" in msg and f"FadeOut at {out.site[0]}:" in msg
     assert "Parallel at" in msg
     x, y = (f"the {type(i).__name__} at {i.site[0]}:{i.site[1]}" for i in (rt, out))
-    assert e.value.closing in (f"The timeline's structure orders {a} and {b}, one wholly before the other."
-                               for a, b in ((x, y), (y, x)))
-    assert msg.endswith(" " + e.value.closing) and " or " not in e.value.closing and "To build" not in msg
+    assert "the model cannot establish their order from the timeline's structure" in msg
+    assert not hasattr(e.value, "closing") and "To build" not in msg and "structure orders" not in msg
     assert "Sequential" not in msg
     scene, g, p, r, t, u = _owned()
     results = SL.run(scene, SL.from_timeline(P.Sequential(P.ReplacementTransform(p, t), P.FadeOut(g))))
@@ -267,8 +266,8 @@ def test_edits_that_reach_no_replacements_part_build_in_any_order():
 def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_the_remedy_builds():
     """`p` sits in `g` and in `h`. Whichever of them the branches bring on second
     breaks the first apart, so the later replacement writes into `h` in one order and into
-    `g` in the other. Refused, naming both edits and closing on the timeline's structure
-    ordering them; changed by hand so that holds, it builds and writes into `h`."""
+    `g` in the other. Refused, naming both edits, facts alone; in a Sequential, it builds
+    and writes into `h`."""
     p, r, q, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
     g, h = P.VGroup(p, r), P.VGroup(p, q)
     fade_g, fade_h = P.FadeIn(g), P.FadeIn(h)
@@ -281,9 +280,8 @@ def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_th
     msg = str(e.value)
     assert f"FadeIn at {fade_g.site[0]}:{fade_g.site[1]}" in msg and f"FadeIn at {fade_h.site[0]}:{fade_h.site[1]}" in msg
     x, y = (f"the FadeIn at {f.site[0]}:{f.site[1]}" for f in (fade_g, fade_h))
-    assert e.value.closing in (f"The timeline's structure orders {a} and {b}, one wholly before the other."
-                               for a, b in ((x, y), (y, x)))
-    assert msg.endswith(" " + e.value.closing) and "To build" not in msg and "Sequential" not in msg
+    assert "the model cannot establish their order from the timeline's structure" in msg
+    assert not hasattr(e.value, "closing") and "To build" not in msg and "Sequential" not in msg
     rt = P.ReplacementTransform(p, t)
     results = SL.run(SL.SceneList(), SL.from_timeline(P.Sequential(P.Sequential(first, second), rt)))
     [w] = results[-1].writes
@@ -309,7 +307,7 @@ def _shared(m_holds_b_from_the_start: bool):
 @pytest.mark.parametrize("authored", [False, True], ids=["written", "authored"])
 def test_an_edit_that_splits_a_group_sharing_a_member_with_the_replacements_part_is_refused(authored):
     scene, (lead, branches, rt), (E, s_, b, t) = _shared(authored)
-    with pytest.raises(SL.OrderRefused, match="The timeline.s structure orders .*, one wholly before the other.$"):
+    with pytest.raises(SL.OrderRefused, match="the model cannot establish their order from the timeline.s structure"):
         SL.run(scene, SL.from_timeline(P.Sequential(*lead, P.Parallel(*branches), rt)))
     manim = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())["shared"]
     for order in ("xy", "yx"):  # each order as a Sequential, against the pinned Manim's dry run

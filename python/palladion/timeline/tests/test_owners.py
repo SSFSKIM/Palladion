@@ -114,12 +114,18 @@ def _no_source(msg: str, *texts) -> None:
             assert not re.search(rf"(?<![\w.]){re.escape(t)}(?![\w])", bare), (t, msg)
 
 
-def _closes(e, sentence: str) -> None:
-    """The refusal ends on `sentence`, its one closing condition: no alternative in it, and
-    no "To build" anywhere (no rewrite, no promise of what builds)."""
-    assert e.closing == sentence, (e.closing, sentence)
-    assert str(e).endswith(" " + sentence), str(e)
-    assert " or " not in sentence and "To build" not in str(e) and "the refusal that follows" not in str(e), str(e)
+# What a closing sentence, a rewrite or a promise once said: no refusal of this head says any.
+_NOT_FACTS = ("To build", "names neither", "The timeline's structure orders", "when its timeline begins",
+              "begins after", "is made by one of those four", "the refusal that follows", "would draw a picture",
+              "no longer kept above", "in an order the solve decides", "draws itself beside")
+
+
+def _facts_only(e) -> None:
+    """The refusal states facts alone: no closing sentence, no rewrite, no claim about the
+    picture or a later refusal."""
+    assert not hasattr(e, "closing") and not hasattr(e, "remedy"), e
+    for bad in _NOT_FACTS:
+        assert bad not in str(e), (bad, str(e))
 
 
 def it(item) -> str:
@@ -131,29 +137,19 @@ def cap(text: str) -> str:
     return text[0].upper() + text[1:]
 
 
-def foreground_closing(*entries: str) -> str:
-    if len(entries) == 1:
-        return f"{cap(entries[0])} is not in the scene's foreground list when its timeline begins."
-    named = ", ".join(entries[:-1]) + " and " + entries[-1]
-    return f"None of {named} is in the scene's foreground list when its timeline begins."
+UNPROVEN = "the model cannot establish their order from the timeline's structure"
 
 
-def names_closing(item, owner) -> str:
-    return f"The {O._cls(item)} at {at(item)} names neither {made(owner)} nor any handle that holds it among its " \
-           "members, at any depth."
-
-
-def orders_closing(a: str, b: str) -> str:
-    return f"The timeline's structure orders {a} and {b}, one wholly before the other."
-
-
-def _order_property(e, first, then) -> None:
-    """An order refusal closes on the timeline's structure ordering the pair it names
-    (`first`, `then`, the two SDK items, by class and line), and names nothing of a
-    Sequential or an anchor."""
-    _closes(e, orders_closing(it(first), it(then)))
+def _order_facts(e, first, then) -> None:
+    """An order refusal names the pair (`first`, `then`, the two SDK items, by class and
+    line) and states that the model cannot establish their order from the timeline's
+    structure; nothing of a Sequential or an anchor, and facts alone."""
+    msg = str(e)
+    assert msg.startswith(f"{O._cls(first)} at {at(first)} and {O._cls(then)} at {at(then)} change Manim's scene list, "
+                          f"and {UNPROVEN}"), msg
+    _facts_only(e)
     for word in ("Sequential", ".at", ".until", "anchor", "pin"):
-        assert word not in str(e), (word, str(e))
+        assert word not in msg, (word, msg)
 
 
 def _by_hand(call: str, err: O.OwnerRefused, ns: dict) -> str:
@@ -398,7 +394,7 @@ CALLS = {"plain": "FadeOut(g)", "nested": "FadeOut(Group(a, g))", "chain": "Fade
 # Per case: the refusal's kind, the owner, Manim's members of it as the message lists them
 # (by the case's names; a member Manim also changed, `[name, [its members]]`), and the call
 # once every refusal met is satisfied by hand (None: the owner draws itself, so the
-# closing sentence holds and it is restructured by hand).
+# owner has a drawing of its own and it is restructured by hand).
 REFUSED = {
     "plain": ("ordered", "g", ["t", "r"], "FadeOut(VGroup(t, r))"),
     "nested": ("ordered", "g", ["t", "r"], "FadeOut(Group(a, VGroup(t, r)))"),
@@ -477,14 +473,14 @@ def _message_states_the_facts(err, items: dict, handles: dict, call: str) -> Non
 
 
 @pytest.mark.parametrize("name", list(REFUSED))
-def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts_and_its_closing(name):
+def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name):
     """The refusal states the facts (the item, the owner, Manim's members of it at the
     item's start and the replacement that wrote each, by class and line: checked against
-    the pinned Manim's members where recorded), with no source expression, and closes on
-    the item naming neither the owner nor a handle holding it. Changed by hand so that
-    holds (Manim's structure written in its place, and each further refusal it meets, an
-    owner the first did not name), the scene builds. An owner that draws itself is said
-    to; the fade of its members alone, written by hand, builds."""
+    the pinned Manim's members where recorded), facts alone, with no source expression.
+    Changed by hand (Manim's structure written in the owner's place, and each further
+    refusal it meets, an owner the first did not name), the scene builds. An owner with a
+    drawing of its own is said to have one; the fade of its members alone, written by
+    hand, builds."""
     import contextlib
 
     def provider():
@@ -497,18 +493,19 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts_and_
     assert err.kind == kind and err.owner is handles[owner], str(err)
     _no_source(str(err), *handles, *_texts(CALLS[name]))
     if kind == "restructure":
-        assert err.drawn == [handles[owner]] and f"{made(handles[owner])[4:]} draws itself beside its members" in str(err)
-        _closes(err, names_closing(err.item, handles[owner]))
-        MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # the closing holds: no such refusal
+        assert err.drawn == [handles[owner]]
+        assert f"{made(handles[owner])[4:]} has a drawing of its own, and Manim changed its own members" in str(err)
+        _facts_only(err)
+        MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # changed by hand: no such refusal
         return
     if kind == "in_play":
-        _closes(err, f"The FadeOut at {at(err.item)} begins after {it(items['rt'])} ends.")
+        _facts_only(err)
         with provider():
-            s, handles, items = MAKERS[name](CALLS[name])  # the closing holds: played after the replacement
+            s, handles, items = MAKERS[name](CALLS[name])  # changed by hand: played after the replacement
             err = refused(s)
         assert err.kind == "ordered"
     assert _tree(err.structure, handles) == members
-    _closes(err, names_closing(err.item, handles[owner]))
+    _facts_only(err)
     _message_states_the_facts(err, items, handles, CALLS[name])
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         want = [_manim_named(k, handles) for k in MANIM["held"][name]]
@@ -719,7 +716,7 @@ def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_r
         s.to_wire()
     msg = str(e.value)
     assert f"ReplacementTransform at {at(rt)} and Indicate at {at(ind)}" in msg
-    _order_property(e.value, rt, ind)
+    _order_facts(e.value, rt, ind)
     _no_source(msg, "first", "second", "ind", "rt")
     s, (_, _, _, _, t, r, ns) = make(True)
     err = refused(s)
@@ -757,7 +754,7 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
 
     for how in ("placed", "timed_add"):  # the solve's placing; a kind the windows are not allowed
         s, _ = three_branches(how)
-        with pytest.raises(OrderRefused, match="The timeline.s structure orders the .* one wholly before the other.$"):
+        with pytest.raises(OrderRefused, match="the model cannot establish their order from the timeline.s structure"):
             s.to_wire()
     timed, ordered = three_branches("timed"), three_branches("ordered")
     assert _tree(refused(timed[0]).structure, timed[1]) == _tree(refused(ordered[0]).structure, ordered[1])
@@ -805,7 +802,7 @@ def test_edits_the_solve_orders_are_refused_naming_the_chain_that_joins_them_and
            f"{h['E']}" in msg
     assert f"FadeIn at {at(second.items[1])} through {h['b']} in {h['m']}, {h['b']} and {h['s']} in {h['E']}" in msg
     _no_source(msg, *shared.handles, "VGroup(s, b)", "first", "second")
-    _order_property(e.value, first.items[1], second.items[1])
+    _order_facts(e.value, first.items[1], second.items[1])
 
 
 def test_the_order_remedy_as_worded_builds_a_package(pld_ir):
@@ -958,7 +955,7 @@ def test_c13_the_order_refusal_of_pinned_branches_states_the_property_and_no_pin
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
     assert not hasattr(e.value, "unpinned")
-    _order_property(e.value, *(i for x in (out, back) for i in x.items if not isinstance(i, Hold)))
+    _order_facts(e.value, *(i for x in (out, back) for i in x.items if not isinstance(i, Hold)))
     _no_source(str(e.value), "out", "back")
     assert pld_ir.build(_pinned(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
     _package(pld_ir, _pinned(True, unpin=True)[0])
@@ -1016,10 +1013,10 @@ def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where():
     assert f"at {at(tms)}" in str(e.value) or "TransformMatchingShapes" in str(e.value)
 
 
-def test_p1_1_a_stop_a_neighbour_causes_closes_on_the_structure_ordering_them(pld_ir):
-    """A stop a neighbour causes closes on the timeline's structure ordering the taker and
-    the TransformMatchingShapes' play; changed by hand so that holds (a Sequential of the
-    two), it builds a package: the model then plays the scene to its end."""
+def test_p1_1_a_stop_a_neighbour_causes_names_the_taker_and_changed_by_hand_builds(pld_ir):
+    """A stop a neighbour causes names the taker and the TransformMatchingShapes, facts
+    alone; changed by hand (a Sequential of the two), it builds a package: the model then
+    plays the scene to its end."""
     def make(ordered: bool):
         a, z, b, p, t, v = Square(), Dot(), Square(), Square(), Triangle(), Circle()
         E = VGroup(p, v)
@@ -1030,7 +1027,7 @@ def test_p1_1_a_stop_a_neighbour_causes_closes_on_the_structure_ordering_them(pl
     with pytest.raises(O.ModelStopped) as e:
         s.to_wire()
     assert e.value.kind == "neighbour" and e.value.taker is add.items[1]
-    _closes(e.value, orders_closing(it(add.items[1]), it(tms)))
+    _facts_only(e.value)
     _package(pld_ir, make(True)[0])
 
 
@@ -1093,7 +1090,7 @@ def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to
     e, script, path, _ = _stop("own0687", tmp_path)
     x3 = _made_in(path, "x3")
     assert e.kind == "foreground" and [made(x) for x in e.entries] == [x3]
-    _closes(e, foreground_closing(x3))
+    _facts_only(e)
     assert f"where {x3} of its source is in the foreground list" in str(e)
     assert f"Before the timeline the foreground list holds {x3}, whose family holds" in str(e)
     _no_source(str(e), "x3", "g0", "g1", "t1")
@@ -1113,7 +1110,7 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
 
     e, script, path, at_line = _stop("gen0538", tmp_path)
     assert e.kind == "foreground"
-    _closes(e, foreground_closing(_made_in(path, "g2")))
+    _facts_only(e)
     ns, met, other = _remedied(script, path, "gen0538")
     assert other is None
     built = pld_ir.build(ns["s"])
@@ -1197,7 +1194,8 @@ def test_a_stop_of_neither_cause_is_refused_as_the_sdks_defect():
     e = c.owners.stopped
     e.cause = (None, "")
     got = O._stopped(c, e)
-    assert got.kind == "internal" and got.closing is None
+    assert got.kind == "internal"
+    _facts_only(got)
     assert f"TransformMatchingShapes at {at(tms)}" in str(got) and "a defect of the SDK: report it" in str(got)
 
 
@@ -1209,7 +1207,7 @@ def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     tms, taker = (f"{path}:{k}" for k in sorted(at_line, key=lambda k: at_line[k]) if at_line[k] in ("a3", "a4"))
     assert e.kind == "neighbour"
     assert f"the start of the FadeTransform at {taker} takes them apart" in str(e)
-    _closes(e, orders_closing(f"the FadeTransform at {taker}", f"the TransformMatchingShapes at {tms}"))
+    _facts_only(e)
     ns, met, other = _remedied(script, path, "own0446")
     assert other is None
     _package(pld_ir, ns["s"])
@@ -1239,8 +1237,9 @@ def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir):
     with pytest.raises(O.ModelStopped) as e:
         s.to_wire()
     assert e.value.kind == "neighbour" and e.value.taker is ft
-    assert "may take them apart, in an order the solve decides" in str(e.value)
-    _closes(e.value, orders_closing(it(ft), it(branch.items[1])))
+    assert f"may take them apart while the play of {it(branch.items[1])} runs: the model cannot establish their " \
+           "order from the timeline's structure" in str(e.value)
+    _facts_only(e.value)
     assert ".at" not in str(e.value)
     _package(pld_ir, make(True)[0])
 
@@ -1292,8 +1291,9 @@ def test_an_ancestor_that_draws_itself_is_restructured_and_then_draws_manims_pic
     s, h = _ancestor()
     err = refused(s)
     assert err.kind == "restructure" and err.owner is h["inner"] and err.drawn == [h["outer"]]
-    assert f"{made(h['outer'])[4:]} draws itself beside its members, which Manim changed" in str(err)
-    _closes(err, names_closing(err.item, h["inner"]))
+    # `outer`'s own list is not what Manim edited (`inner`'s is): no member change is said of it
+    assert f"{made(h['outer'])[4:]} has a drawing of its own." in str(err)
+    _facts_only(err)
     assert f"in Manim, {made(h['inner'])} holds [{made(h['tgt'])}" in str(err)
     _no_source(str(err), *h, *_texts("FadeOut(outer)"))
     s, h = _ancestor(grouped=True)
@@ -1398,7 +1398,7 @@ def test_an_unordered_use_states_that_it_ends_before_the_replacement_and_names_n
     s, h, (rt, use) = make(False)
     err = refused(s)
     assert err.kind == "unordered" and err.edge.item is rt
-    _closes(err, orders_closing(it(err.item), it(rt)))
+    _facts_only(err)
     assert "Sequential" not in str(err) and ".at" not in str(err) and "anchor" not in str(err)
     _no_source(str(err), *h, *_texts("dot.animate.next_to(grp)"))
     _package(pld_ir, make(True)[0])
@@ -1426,7 +1426,7 @@ def test_a_foreground_stop_names_every_entry_in_the_source_family_and_the_proper
     s, h = make()
     e = _stopped(s)
     assert e.kind == "foreground" and e.entries == [h["left"], h["right"]]
-    _closes(e, foreground_closing(made(h["left"]), made(h["right"])))
+    _facts_only(e)
     _no_source(str(e), *h)
     s, h = make(["left"])
     assert _stopped(s).entries == [h["right"]]  # one taken out: the other still stops the same transform
@@ -1460,7 +1460,7 @@ def test_a_foreground_stop_names_the_entry_by_class_and_line_not_by_a_helpers_na
     s, h = make(False)
     e = _stopped(s)
     assert e.kind == "foreground"
-    _closes(e, foreground_closing(made(h["piece"])))
+    _facts_only(e)
     _no_source(str(e), *h, "sc", "entry", "local", "target")
     make(True)[0].to_wire()
 
@@ -1490,7 +1490,7 @@ def test_a_neighbours_stop_names_no_anchor_into_an_animation_group_member(pld_ir
     s, (tm, sg, w), h = make(False)
     e = _stopped(s)
     assert e.kind == "neighbour" and e.taker is sg  # the play the solve leaves unordered, not a member of it
-    _closes(e, orders_closing(it(sg), it(tm)))
+    _facts_only(e)
     assert ".at" not in str(e) and ".until" not in str(e)
     _no_source(str(e), *h)
     assert pld_ir.build(make(True)[0]).returncode != 0  # the anchors kept: the solve cannot meet them
@@ -1548,7 +1548,7 @@ def test_a_sibling_in_an_animation_group_is_named_as_the_taker(nested, pld_ir):
     assert e.kind == "neighbour" and e.taker is fade and e.play is both
     assert f"the start of the FadeIn at {at(fade)} takes them apart" in str(e)
     assert f"while the play of {it(tms)} runs (its play is {it(both)})" in str(e)
-    _closes(e, orders_closing(it(fade), it(both)))
+    _facts_only(e)
     _no_source(str(e), *h)
     _package(pld_ir, make(True)[0])
 
@@ -1654,23 +1654,33 @@ def _raised(s):
 
 
 def _signature(e) -> tuple:
-    return None if e is None else (type(e).__name__, getattr(e, "kind", ""), e.closing)
+    """A refusal's type, kind and subject (the owner, else the construct, else the pair),
+    each by how a message names it (the same lines in a scene made again)."""
+    if e is None:
+        return None
+    if getattr(e, "owner", None) is not None:
+        subject = made(e.owner)
+    elif getattr(e, "item", None) is not None:
+        subject = at(e.item)
+    else:
+        subject = tuple(at(i) for i in getattr(e, "items", ()) if i is not None)
+    return type(e).__name__, getattr(e, "kind", ""), subject
 
 
-CLOSING_KINDS = ["ordered", "restructure", "unordered", "in_play", "unfollowed", "foreground", "neighbour", "order"]
+KINDS = ["ordered", "restructure", "unordered", "in_play", "unfollowed", "foreground", "neighbour", "order"]
 
 
-@pytest.mark.parametrize("kind", CLOSING_KINDS)
-def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(kind):
-    """Each refusal of this head states facts and ends on one closing sentence: no "To
-    build", no " or " in it, nothing of what a later refusal does; the facts are asserted
-    on its shape. A scene changed by hand so the closing holds no longer raises that
-    refusal (it may raise another, or build)."""
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
+    """Each refusal of this head states facts alone: no closing sentence, no "To build",
+    no claim about the picture or a later refusal; the facts are asserted on its shape. A
+    scene changed by hand no longer raises a refusal of that type and kind about the same
+    subject (it may raise another, or build)."""
     if kind == "ordered":
         s, h, items = plain()
         e = refused(s)
         assert e.kind == "ordered"
-        _closes(e, names_closing(items["out"], h["g"]))
+        _facts_only(e)
         _message_states_the_facts(e, items, h, "FadeOut(g)")
         fixed = plain("FadeOut(VGroup(t, r))")[0]
     elif kind == "restructure":
@@ -1679,18 +1689,19 @@ def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(
         assert e.kind == "restructure" and e.owner is h["g"] and e.drawn == [h["h"]]
         assert _tree(e.structure, h) == [("q"), ["h", ["t"]]]
         assert (f"{made(h['h'])} (which the ReplacementTransform" not in str(e)
-                and f"{made(h['h'])}, which Manim's clean-up changed too, which draws itself beside its members and "
+                and f"{made(h['h'])}, which Manim's clean-up changed too, which has a drawing of its own and "
                     f"holds [{made(h['t'])}" in str(e))
-        assert f"{made(h['h'])[4:]} draws itself beside its members, which Manim changed" in str(e)
-        _closes(e, names_closing(out, h["g"]))
+        assert f"{made(h['h'])[4:]} has a drawing of its own, and Manim changed its own members" in str(e)
+        _facts_only(e)
         _no_source(str(e), *h, "hsq")
         fixed = _inner_drawn(True)[0]
     elif kind == "unordered":
         s, h, (rb, use) = _unordered_after_a_write()
         e = refused(s)
         assert e.kind == "unordered" and e.owner is h["g"] and [x.item for x in e.edges] == [rb]
-        assert f"whose members Manim's clean-up of {it(rb)} changes" in str(e)
-        _closes(e, orders_closing(it(e.item), it(rb)))
+        assert f"whose members Manim's clean-up of {it(rb)} changes: the model cannot establish the order of that " \
+               f"replacement against this .animate from the timeline's structure" in str(e)
+        _facts_only(e)
         _no_source(str(e), *h, "rb", "use", "dot")
         fixed = _unordered_after_a_write(True)[0]
     elif kind == "in_play":
@@ -1698,7 +1709,7 @@ def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(
         e = refused(s)
         assert e.kind == "in_play" and e.owner is h["g"]
         assert f"the clean-up of {it(timeline)} writes into it ({it(rt)} changing its members" in str(e)
-        _closes(e, f"The FadeOut at {at(e.item)} begins after {it(timeline)} ends.")
+        _facts_only(e)
         _no_source(str(e), *h, "rt", "out")
         fixed = _in_play(True)[0]
     elif kind == "unfollowed":
@@ -1706,9 +1717,10 @@ def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(
         e = refused(s)
         assert e.kind == "unfollowed" and e.owner is h["g"]
         call = f"the scene call at {__file__}:{line}"
-        assert str(e).startswith(f"{cap(call)} left {made(h['g'])}, in Manim, holding other members")
+        assert str(e).startswith(f"From {call} on, Manim's member list of {made(h['g'])} is tracked apart from the "
+                                 "SDK's")
         assert "made by add, add_to_back, insert and remove" in str(e)
-        _closes(e, f"Every edit of the members of {made(h['g'])} after {call} is made by one of those four methods.")
+        _facts_only(e)
         fixed = _unfollowed(True)[0]
     elif kind == "foreground":
         s, h = _foreground_through_a_write()
@@ -1716,15 +1728,15 @@ def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(
         assert e.kind == "foreground" and e.entries == [h["grp"]]
         assert f"where {made(h['t'])} of its source is in the foreground list" in str(e)
         assert f"Before the timeline the foreground list holds {made(h['grp'])}, whose family holds" in str(e)
-        _closes(e, foreground_closing(made(h["grp"])))
+        _facts_only(e)
         _no_source(str(e), *h)
         fixed = _foreground_through_a_write(True)[0]
     elif kind == "neighbour":
         s, h, (tms, add) = _neighbour()
         e = _stopped(s)
         assert e.kind == "neighbour" and e.taker is add and e.play is tms
-        assert f"the start of {it(add)} may take them apart" in str(e) and f"while the play of {it(tms)} runs" in str(e)
-        _closes(e, orders_closing(it(add), it(tms)))
+        assert f"the start of {it(add)} may take them apart while the play of {it(tms)} runs: {UNPROVEN}" in str(e)
+        _facts_only(e)
         _no_source(str(e), *h, "tms", "add")
         fixed = _neighbour(True)[0]
     else:
@@ -1734,10 +1746,63 @@ def test_every_refusal_closes_on_one_condition_and_holding_it_ends_that_refusal(
         with pytest.raises(OrderRefused) as got:
             s.to_wire()
         e = got.value
-        _order_property(e, out, back)
+        _order_facts(e, out, back)
         _no_source(str(e), *h, "out", "back")
         fixed = _order_by_times(True)[0]
     assert _signature(_raised(fixed)) != _signature(e)
+
+
+def test_the_reads_cases_state_only_what_the_detection_records():
+    """The deletion read's three false facts, each now what the detection records:
+    an order fixed by lengths but unproven by the model is "cannot establish their order
+    from the timeline's structure", in the order refusal and an unordered use alike; a
+    node whose list Manim emptied "has a drawing of its own" (nothing of drawing beside
+    members), with a member change said of it only where its own list was edited; and
+    an owner whose lists are equal but tracked apart names the call that started the
+    tracking, the first one where a later call snapshots it again."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    s_, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E, m = VGroup(s_, b), VGroup(b, c)
+    out, back = FadeOut(c), FadeIn(m)
+    s = scene(m, E, timeline=Sequential(Parallel(out, Sequential(Wait(3), back), Hold()), ReplacementTransform(s_, t)))
+    with pytest.raises(OrderRefused) as e:
+        s.to_wire()
+    _order_facts(e.value, out, back)
+
+    p, r, t, dot = Square(), Circle(), Triangle(), Dot()
+    g = VGroup(p, r)
+    rt = ReplacementTransform(p, t)
+    s = scene(g, dot, timeline=Parallel(rt, Sequential(Wait(3), dot.animate.next_to(g))))
+    e = refused(s)
+    assert e.kind == "unordered" and "the model cannot establish the order of that replacement against this " \
+        ".animate from the timeline's structure" in str(e)
+    _facts_only(e)
+
+    p, t = Square(), Triangle()
+    h = Square().add(t)
+    s = scene(h, VGroup(p), timeline=Sequential(ReplacementTransform(p, t), FadeOut(h)))
+    e = refused(s)
+    assert e.kind == "restructure" and e.drawn == [h] and e.members == ()
+    assert f"{made(h)[4:]} has a drawing of its own, and Manim changed its own members." in str(e)
+    _facts_only(e)
+
+    for again in (False, True):
+        p, t, q, u, w, z = Square(), Triangle(), Dot(), Star(), Circle(), Square()
+        g = VGroup(p, w) if again else VGroup(p)
+        s = TL.Scene(fps=30)
+        s.add(g)
+        s.replace(p, t), (line := sys._getframe().f_lineno)
+        g.submobjects.append(q)
+        if again:
+            s.replace(w, z)
+        s.timeline = Sequential(ReplacementTransform(q, u), FadeOut(g))
+        e = refused(s)
+        assert e.kind == "unfollowed" and str(e).startswith(
+            f"From the scene call at {__file__}:{line} on, Manim's member list of {made(g)} is tracked apart from "
+            "the SDK's"), str(e)
+        assert "holding other members" not in str(e)
+        _facts_only(e)
 
 
 def test_a_node_that_draws_itself_inside_the_listed_structure_is_restructured_and_the_correct_scene_draws_manims(
@@ -2002,7 +2067,7 @@ def test_p2_9_an_anchor_that_crosses_the_branches_is_not_named_by_the_order_refu
     s, (out, back) = _crossed(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    _order_property(e.value, *(i for x in (out, back) for i in x.items if not isinstance(i, Hold)))
+    _order_facts(e.value, *(i for x in (out, back) for i in x.items if not isinstance(i, Hold)))
     assert pld_ir.build(_crossed(True)[0]).returncode != 0
     _package(pld_ir, _crossed(True, unpin=True)[0])
 
@@ -2135,7 +2200,7 @@ def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_property_builds(pld_
     s, (out, back) = make(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    _order_property(e.value, out, back)
+    _order_facts(e.value, out, back)
     _no_source(str(e.value), "out", "back")
     assert pld_ir.build(make(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
     _package(pld_ir, make(True, unpin=True)[0])
@@ -2159,7 +2224,7 @@ def test_an_order_refusal_of_a_use_pinned_to_the_replacements_start_states_the_p
     s, (rt, out) = make(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    _order_property(e.value, rt, out)
+    _order_facts(e.value, rt, out)
     _no_source(str(e.value), "rt.start", "out", "rt", *_texts("FadeOut(g)"))
     _package(pld_ir, make(True)[0])
 
@@ -2472,7 +2537,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
                 named = {id(v): k for k, v in ns.items() if not k.startswith("_")}
                 for x in err.entries:
                     entry = named[id(x)]
-                    assert O._desc(x)[4:] in err.closing and entry not in script.unforeground, f"{name}: {err}"
+                    assert O._desc(x) in str(err) and entry not in script.unforeground, f"{name}: {err}"
                     script.unforeground.append(entry)
             else:  # the taker begins after the transform ends: the transform's item first
                 top = _top(script.case, label)
