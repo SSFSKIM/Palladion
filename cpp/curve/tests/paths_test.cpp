@@ -420,6 +420,19 @@ TEST(DashClosure, EndsMeetIsTheSdksTestRelativeToTheLastPoint) {
   PathD q = sdk_polygon({{x, 0}, {1, 0}, {1, 1}, {0, 1}}, false);
   q.points[q.points.size() - 2] = 0;
   EXPECT_FALSE(closed_for_dashing(Spline::of(q), Spline::of(q).subpaths()[0]));
+  // Drawn: the dash through p's seam is one run (one move), not two capped runs, though its ends
+  // fail the joint's test in the other order (previous end, next start); with no trim, and under a
+  // trim that leaves the joint whole. Just outside the tolerance, two.
+  const DashPattern pattern{{2.5, 1.0}, 0};
+  EXPECT_EQ(count(dash(p, pattern), Verb::Move), 1);
+  const Spline ps = Spline::of(p);
+  const auto dashes = pattern_dashes(ps, ArcLengths(ps), pattern);
+  ASSERT_EQ(dashes.size(), 1u);
+  const Span whole{{0, 0.0}, {std::uint32_t(ps.size() - 1), 1.0}};
+  PathD trimmed;
+  draw_dashes(ps, dashes, &whole, trimmed);
+  EXPECT_EQ(count(trimmed, Verb::Move), 1);
+  EXPECT_EQ(count(dash(q, pattern), Verb::Move), 2);
 }
 
 TEST(DashClosure, ASquareWithoutItsCloseIsOneDashThroughItsStartCorner) {
@@ -528,6 +541,25 @@ TEST(DashClosure, ManimsDashesAndCountDoNotReadIt) {
     EXPECT_EQ(manim_dash_count(Spline::of(open), 0.1, 0.5), manim_dash_count(Spline::of(closed), 0.1, 0.5));
     EXPECT_EQ(is_closed(Spline::of(open)), is_closed(Spline::of(closed)));
   }
+}
+
+TEST(DashClosure, ManimsDashesKeepManimsWholePathClosure) {
+  // Where the two rules disagree: a square whose ends meet, then a distant trailing move. The
+  // square is closed for a pattern's dashes; Manim's is_closed compares the path's first point
+  // with the trailing move and is false, so ManimDash lays the open path's dashes (the last one
+  // ending at the curves' end) and the DashedLine count is from the chord to (5, 5).
+  PathD p = sdk_polygon({{0, 0}, {1, 0}, {1, 1}, {0, 1}}, false);
+  p.verbs.push_back(std::uint8_t(Verb::Move));
+  p.points.insert(p.points.end(), {5, 5});
+  const Spline s = Spline::of(p);
+  EXPECT_TRUE(closed_for_dashing(s, s.subpaths()[0]));
+  EXPECT_FALSE(is_closed(s));
+  const auto dashes = manim_dashes(s, nullptr, ManimDash{4, 0.5, 0, false});
+  ASSERT_EQ(dashes.size(), 4u);
+  EXPECT_EQ(dashes.back().parts.size(), 1u);
+  EXPECT_EQ(dashes.back().parts.back().to.index, 3u);
+  EXPECT_EQ(dashes.back().parts.back().to.t, 1.0);
+  EXPECT_EQ(manim_dash_count(s, 0.1, 0.5), std::optional<std::uint32_t>(36));  // ceil(sqrt(50) / 0.1 * 0.5)
 }
 
 TEST(DashClosure, AMorphEndpointWithoutItsCloseHasTheSamePoints) {
