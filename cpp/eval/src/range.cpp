@@ -2666,11 +2666,16 @@ std::optional<std::vector<FootprintBox>> RangeEvaluator::Impl::footprint(std::ui
         return unsupported(d, m, "its stroke's width under the view group is not known in the group's units: " +
                                      stroke_problem),
                std::nullopt;
-      if (width->may_be_nan || width->empty() || !std::isfinite(width->lo) || !std::isfinite(width->hi))
+      if (stop == kWorldFrame && (width->may_be_nan || !std::isfinite(width->hi)))
         return unsupported(d, m,
-                           "its stroke's drawn width (its stroke_width times its inherited stroke_scale" +
-                               std::string(stop == kWorldFrame ? ", as f32" : " below the view group") +
-                               ") may be NaN or not finite over the range"),
+                           "its stroke's drawn width (its stroke_width times its inherited stroke_scale, as f32) may "
+                           "be NaN or not finite over the range"),
+               std::nullopt;
+      if (stop != kWorldFrame &&
+          (width->may_be_nan || width->empty() || !std::isfinite(width->lo) || !std::isfinite(width->hi)))
+        return unsupported(d, m,
+                           "its stroke's drawn width (its stroke_width times its stroke_scale below the view group) "
+                           "may be NaN or not finite over the range"),
                std::nullopt;
       reach = stop == kWorldFrame
                   ? above(width->hi * 0.5)

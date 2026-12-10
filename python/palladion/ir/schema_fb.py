@@ -3779,9 +3779,9 @@ class Avoid(object):
     # the instants it may be visible, by what it may draw: a path that cannot show a fill
     # by the hull box of each of its segments, a path whose fill may show by its whole
     # box, a sampled or function curve that does not vary in time by its chords, each
-    # inflated by half the stroke's width where a stroke may draw; a node with no drawing
-    # of its own by what is drawn beneath it, each part at the instants its own node may
-    # be visible.
+    # inflated by half the width its stroke is drawn at (StrokeWidth times the
+    # StrokeScale it inherits) where a stroke may draw; a node with no drawing of its own
+    # by what is drawn beneath it, each part at the instants its own node may be visible.
     # Avoid
     def Obstacles(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
