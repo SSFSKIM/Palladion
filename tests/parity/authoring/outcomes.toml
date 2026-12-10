@@ -235,11 +235,11 @@ dashed = "no-op"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "ApplyMatrix: a Flex node has no geometry to warp", saw = "TypeError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "ApplyMatrix: a Grid node has no geometry to warp", saw = "TypeError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -253,13 +253,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ApplyMatrix: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "ApplyMatrix: a InWorld node has no geometry to warp", saw = "TypeError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [ApplyMethod]
@@ -387,11 +387,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "ApplyWave: a Flex node has no geometry to warp", saw = "TypeError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "ApplyWave: a Grid node has no geometry to warp", saw = "TypeError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -405,13 +405,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ApplyWave: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "ApplyWave: a InWorld node has no geometry to warp", saw = "TypeError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [Blink]
@@ -615,11 +615,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {refused = "MORPH_ENDPOINT"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {refused = "MORPH_ENDPOINT"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -633,7 +633,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {refused = "MORPH_ENDPOINT"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
@@ -653,11 +653,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "ComplexHomotopy: a Flex node has no geometry to warp", saw = "TypeError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "ComplexHomotopy: a Grid node has no geometry to warp", saw = "TypeError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -671,13 +671,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ComplexHomotopy: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "ComplexHomotopy: a InWorld node has no geometry to warp", saw = "TypeError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [CounterclockwiseTransform]
@@ -691,11 +691,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {refused = "MORPH_ENDPOINT"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {refused = "MORPH_ENDPOINT"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -709,7 +709,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {refused = "MORPH_ENDPOINT"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
@@ -957,11 +957,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "reading the extent of Flex asks the layout measurement of the finished container Flex (a layout container: the build pla", saw = "TypeError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "reading the extent of Grid asks the layout measurement of the finished container Grid (a layout container: the build pla", saw = "TypeError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -975,7 +975,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ParametricSurface wraps a ParametricSurface node whose extent is the build's: Python cannot read it", saw = "TypeError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
@@ -995,11 +995,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "reading the extent of Flex asks the layout measurement of the finished container Flex (a layout container: the build pla", saw = "TypeError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "reading the extent of Grid asks the layout measurement of the finished container Grid (a layout container: the build pla", saw = "TypeError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -1013,7 +1013,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "ParametricSurface wraps a ParametricSurface node whose extent is the build's: Python cannot read it", saw = "TypeError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
@@ -1261,11 +1261,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "Homotopy: a Flex node has no geometry to warp", saw = "TypeError"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "Homotopy: a Grid node has no geometry to warp", saw = "TypeError"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -1279,13 +1279,13 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "Homotopy: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
 text = "builds"
 
-"world group" = {gap = "V5", why = "Homotopy: a InWorld node has no geometry to warp", saw = "TypeError"}
+"world group" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 
 [Indicate]
@@ -1527,11 +1527,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {refused = "MORPH_ENDPOINT"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {refused = "MORPH_ENDPOINT"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -1545,7 +1545,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {refused = "MORPH_ENDPOINT"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
@@ -2135,11 +2135,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {refused = "MORPH_ENDPOINT"}
+"flex layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 graph = "builds"
 
-"grid layout" = {refused = "MORPH_ENDPOINT"}
+"grid layout" = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 group = "builds"
 
@@ -2153,7 +2153,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {refused = "MORPH_ENDPOINT"}
+surface = {refused = "SUBJECT_GEOMETRY_UNAVAILABLE"}
 
 table = "builds"
 
