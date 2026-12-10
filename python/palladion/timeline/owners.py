@@ -153,6 +153,7 @@ class Owners:
     def __init__(self, scene_list: SL.SceneList | None = None, marks: dict | None = None,
                  stopped: Exception | None = None):
         self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
+        self.unfollowed: list = []  # owners whose members Manim keeps apart and the author edited unfollowably
         self.edges: list[Edge] = []
         # id(owner) -> ([edge count after each version], [(Held, {slot: Entry})]), in order
         self._versions: dict[int, tuple[list, list]] = {}
@@ -302,10 +303,15 @@ def table(compiler) -> Owners:
     if plays is None:
         return Owners()
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
+    for key in list(manim.members):  # follow the author's later edits of them (`_ManimLists.of`)
+        manim.of(manim.members[key][0])
+    if manim.unfollowed:
+        out = Owners()
+        out.unfollowed = list(manim.unfollowed.values())
+        return out
 
     def members(h) -> tuple:
-        got = manim.members.get(id(h))
-        return got[1] if got is not None else _members_now(h)
+        return tuple(manim.of(h)) if id(h) in manim.members else _members_now(h)
 
     sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
     marks: dict = {}
@@ -329,6 +335,8 @@ def refuse(compiler) -> None:
     """The refusal (the module's docstring), raising `OwnerRefused` at the first item, in
     authored order, that uses an owner Manim wrote into."""
     owners: Owners = compiler.owners
+    if owners.unfollowed:
+        raise _unfollowed(compiler, owners.unfollowed[0])
     if isinstance(owners.stopped, SL.Unmodelled):
         raise _stopped(compiler, owners.stopped)
     if not owners:
@@ -372,6 +380,21 @@ def refuse(compiler) -> None:
             if kind == "cleanup" and not (before is not None and before.changed):
                 raise _in_play(names, item, root, role, path, held, before, held_of)
             raise _later(names, item, root, role, path, held, held_of)
+
+
+def _unfollowed(compiler, owner) -> OwnerRefused:
+    """An owner whose members Manim keeps apart from the SDK's (its replace, or the SDK's,
+    edited them before the timeline), edited after by the author in a way the model cannot
+    follow: Manim makes the edit on its own members, and which edit it was is not known."""
+    names = _Names(compiler)
+    text = names.called(owner)
+    return OwnerRefused(
+        f"The members of `{text}` were edited after a scene call before the timeline left Manim's `{text}` holding "
+        f"other members than the SDK's (Manim's replace writes into its own lists), and the model cannot follow "
+        f"that edit: Manim makes it on its own members, and an edit through the members list or by any method "
+        f"but `add`, `add_to_back`, `insert` and `remove` does not say which edit it is. Write the edit with "
+        f"one of those four methods, which make the same edit on Manim's members.",
+        item=None, site=("", 0), owner=owner, members=())
 
 
 def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:

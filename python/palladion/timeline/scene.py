@@ -181,6 +181,7 @@ class Scene:
         manim = self._manim.copy()
         manim.add(*mobjects)
         self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        manim.settle()
         self._manim = manim
         return self
 
@@ -201,6 +202,7 @@ class Scene:
         manim.bring_to_back(*mobjects)
         self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
                    foreground=_restructured(self._foreground, gone))
+        manim.settle()
         self._manim = manim
         return self
 
@@ -228,6 +230,7 @@ class Scene:
         self._foreground = _restructured(self._foreground, _families(to_remove))
         manim = self._manim.copy()
         manim.foreground = manim.restructured(manim.foreground, manim.families(to_remove))
+        manim.settle()
         self._manim = manim
         return self
 
@@ -268,6 +271,7 @@ class Scene:
         manim.keep(h for h, _ in new_members)  # Manim's remove changes no member list
         # Manim restructures its foreground list the same way, in the same edit.
         self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        manim.settle()
         self._manim = manim
         return self
 
@@ -314,6 +318,7 @@ class Scene:
             raise ValueError(f"Could not find {old_mobject} in scene")
         manim.keep(h for h, _ in edits.values())  # the SDK's search edits these; Manim's has its own
         self._edit(lists["handles"], "Scene.replace", list(edits.values()), foreground=lists["foreground"])
+        manim.settle()
         self._manim = manim
 
     def clear(self) -> Scene:
@@ -321,6 +326,7 @@ class Scene:
         self._edit([], "Scene.clear", foreground=[])
         manim = self._manim.copy()
         manim.mobjects, manim.foreground = [], []
+        manim.settle()
         self._manim = manim
         return self
 
@@ -613,27 +619,61 @@ class _ManimLists:
     Manim dissolves an owner the SDK keeps whole, appends the foreground again on every
     `add` (one foreground mobject added is on the list twice), removes by identity, and
     searches its own lists to replace. Members are the handles' own, except those Manim's
-    replace edited (`members`)."""
+    replace edited, or the SDK edited where Manim's did not (`members`): those are kept
+    here, and the author's later edits of the handle's members (`add`, `add_to_back`,
+    `insert`, `remove`: the handle's `_member_log`) are made on them as Manim makes them.
+    Any other edit of such a handle's members cannot be followed: `unfollowed` names the
+    handle (the owners' table refuses then)."""
 
     def __init__(self):
         self.mobjects: list = []
         self.foreground: list = []
-        self.members: dict[int, tuple] = {}  # id(owner) -> (owner, its members as Manim's replace left them)
+        # id(owner) -> (owner, its members as kept, its `_member_log`'s length when kept; None
+        # until the scene's edit that kept it is done, `settle`)
+        self.members: dict[int, tuple] = {}
+        self.unfollowed: dict[int, object] = {}
 
     def copy(self) -> _ManimLists:
         out = _ManimLists()
         out.mobjects, out.foreground, out.members = list(self.mobjects), list(self.foreground), dict(self.members)
+        out.unfollowed = dict(self.unfollowed)
         return out
 
     def keep(self, handles) -> None:
         """The SDK is about to edit `handles`' members where Manim does not: Manim's stay
         as they are now."""
         for h in handles:
-            self.members.setdefault(id(h), (h, tuple(self.of(h))))
+            self.members[id(h)] = (h, tuple(self.of(h)), None)
+
+    def settle(self) -> None:
+        """The scene's edit is done: the author's edits of a kept handle's members from here
+        on are followed (`of`)."""
+        for key, (h, members, since) in list(self.members.items()):
+            if since is None:
+                self.members[key] = (h, members, len(h.__dict__.setdefault("_member_log", [])))
 
     def of(self, h) -> list:
+        from palladion.mobject import manim_math as mm
+        from palladion.mobject.handle import _without
+
         got = self.members.get(id(h))
-        return list(got[1]) if got is not None else list(h._submobjects)
+        if got is None:
+            return list(h._submobjects)
+        members, since = list(got[1]), got[2]
+        log = h.__dict__.get("_member_log", ()) if since is not None else ()
+        for op in log[since:] if since is not None else ():
+            if op[0] == "add":
+                members = mm.list_update(members, mm.remove_list_redundancies(list(op[1])))
+            elif op[0] == "add_to_back":
+                members = list(dict.fromkeys(op[1])) + _without(members, op[1])
+            elif op[0] == "insert":
+                members.insert(op[1], op[2])
+            elif op[0] == "remove":
+                members = _without(members, op[1])
+            else:
+                self.unfollowed[id(h)] = h
+                return list(h._submobjects)
+        return members
 
     def family(self, h) -> set[int]:
         out, stack = set(), [h]
@@ -696,7 +736,7 @@ class _ManimLists:
                     put(lst[:i] + [new] + lst[i + 1:])
                     return True
             for x in lst:
-                if search(self.of(x), lambda ms, x=x: self.members.__setitem__(id(x), (x, tuple(ms)))):
+                if search(self.of(x), lambda ms, x=x: self.members.__setitem__(id(x), (x, tuple(ms), None))):
                     return True
             return False
 

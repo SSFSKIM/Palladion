@@ -202,6 +202,17 @@ class Mobject(Placement, StyleMixin):
             link(self, members, old)
             self._sync_members_view()
             raise
+        log = self.__dict__.get("_member_log")
+        if log is not None:
+            log.append(_MEMBER_OP[0] or ("set",))
+
+    def _member_op(self, op: tuple, members: list) -> None:
+        """`_set_members` as Manim's member edit `op` (logged as such)."""
+        _MEMBER_OP[0] = op
+        try:
+            self._set_members(members)
+        finally:
+            _MEMBER_OP[0] = None
 
     def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
@@ -265,22 +276,24 @@ class Mobject(Placement, StyleMixin):
 
     def add(self, *mobjects) -> Mobject:
         self._assert_valid_submobjects(mobjects)
-        self._set_members(mm.list_update(self._submobjects, mm.remove_list_redundancies(list(mobjects))))
+        self._member_op(("add", tuple(mobjects)),
+                        mm.list_update(self._submobjects, mm.remove_list_redundancies(list(mobjects))))
         return self
 
     def insert(self, index: int, mobject) -> None:
         self._assert_valid_submobjects([mobject])
         members = list(self._submobjects)
         members.insert(index, mobject)
-        self._set_members(members)
+        self._member_op(("insert", index, mobject), members)
 
     def add_to_back(self, *mobjects) -> Mobject:
         self._assert_valid_submobjects(mobjects)
-        self._set_members(list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
+        self._member_op(("add_to_back", tuple(mobjects)),
+                        list(dict.fromkeys(mobjects)) + _without(self._submobjects, mobjects))
         return self
 
     def remove(self, *mobjects) -> Mobject:
-        self._set_members(_without(self._submobjects, mobjects))
+        self._member_op(("remove", tuple(mobjects)), _without(self._submobjects, mobjects))
         return self
 
     def replace_submobject(self, index: int, new_submob) -> Mobject:
@@ -583,6 +596,10 @@ def settling():
 
 
 _EMITTING = [0]  # > 0 while a scene's clips are written, after the hand-over settled its tree
+# The member edit of Manim's in progress (`("add", mobjects)`, ...), else None: a handle with a
+# `_member_log` (one whose members Manim's own lists keep apart, `timeline.scene._ManimLists`)
+# logs each change of its members as that edit, or as ("set",) where none is in progress.
+_MEMBER_OP: list = [None]
 
 
 @contextlib.contextmanager
