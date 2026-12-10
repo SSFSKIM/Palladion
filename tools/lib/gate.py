@@ -831,7 +831,8 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
         ended += now
         if i and not now:
             break
-    shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
+    if not any(k.endswith("(another checkout's executable)") for k in kept.values()):
+        shutil.rmtree(runtime_dir(run_id), ignore_errors=True)  # else the daemon left there keeps its socket
     gone = {int(x.split()[0]) for x in ended}
     return ended, [kept[pid] for pid in sorted(kept) if pid not in gone]
 
@@ -857,8 +858,9 @@ def reap_pass(root: Path, run_id: str, before: dict[int, str] | None, grace: flo
         for f in rows:  # the run's own, by its environment or runtime directory
             if not (f[1].isdigit() and int(f[1]) > 1) or int(f[1]) in found or int(f[1]) in kept:
                 continue  # never a group or init; a daemon of this checkout is decided above
-            if f[2] == on.DAEMON and not exe_of(int(f[1])).startswith(base):
-                kept[int(f[1])] = f"{f[1]} {f[2]} (another checkout's executable)"
+            if f[2] == on.DAEMON and not (exe := exe_of(int(f[1]))).startswith(base):
+                if exe:  # unreadable: gone since the scan, or not to be signalled unknown
+                    kept[int(f[1])] = f"{f[1]} {f[2]} (another checkout's executable)"
             else:
                 found[int(f[1])] = f[2]
         return found
@@ -1163,6 +1165,8 @@ class Machine:
         with self.reap_lock:
             if self.reaped or self.lost or not self.contacted:
                 return  # done; never contacted again; or not contacted at all (every node resumed)
+            if self.ssh is not None and STOPPING.is_set() and not stopping:
+                return  # the run is stopping: its own reaping goes there (an ssh now would be refused)
             if self.ssh is None:
                 ended, kept = reap_here(root, run_id, self.before)
             else:
@@ -1184,9 +1188,14 @@ class Machine:
         if kept:
             print(f"gate: {self.name}: left running: {', '.join(kept)}", flush=True)
 
-    def release(self, root: Path, run_id: str, hosts: dict[str, dict]) -> None:
-        """The run has no more nodes here: remove its line (release_here)."""
-        for path, (host, spec) in self.announced.items():
+    def release(self, root: Path, run_id: str, hosts: dict[str, dict], stopping: bool = False) -> None:
+        """The run has no more nodes here, or it was stopped (`stopping`, after its reaping):
+        remove its line (release_here), once."""
+        if self.ssh is not None and STOPPING.is_set() and not stopping:
+            return  # the run is stopping: its own release goes there (an ssh now would be refused)
+        with self.reap_lock:
+            todo, self.announced = self.announced, {}
+        for path, (host, spec) in todo.items():
             if self.ssh is None:
                 said = release_here(spec, run_id)
             elif self.lost:
@@ -1194,7 +1203,7 @@ class Machine:
             else:
                 r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
                              f"tools/gate release --host {shlex.quote(host)} --machine {shlex.quote(self.name)} "
-                             f"--run-id {shlex.quote(run_id)}"], 120)
+                             f"--run-id {shlex.quote(run_id)}"], 60 if stopping else 120, force=stopping)
                 said = next((x[len("gate-release: "):] for x in r.stdout.splitlines()
                              if x.startswith("gate-release: ")), None) \
                     or f"could not release {path} (exit {r.returncode}); its line expires on its own"
@@ -2195,8 +2204,12 @@ def cmd_run(a) -> int:
             stop_in_flight()  # stopped by a signal: nothing of this run writes there or runs after this
         if not finished:  # stopped (a signal, an error here): its workers' own reaping may never come;
             # a remote node whose ssh went is ended by that reaping (its command names the run)
-            stops = [threading.Thread(target=m.reap, args=(ROOT, run_id, True), daemon=True)
-                     for m in machines.values()]
+            def stop_there(m: Machine) -> None:  # its processes first, then its line: other CI yields to it
+                try:
+                    m.reap(ROOT, run_id, True)
+                finally:
+                    m.release(ROOT, run_id, cfg.hosts, True)
+            stops = [threading.Thread(target=stop_there, args=(m,), daemon=True) for m in machines.values()]
             for t in stops:
                 t.start()
             for t in stops:

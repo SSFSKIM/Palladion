@@ -746,6 +746,11 @@ def test_a_run_ends_a_daemon_its_build_runs_outside_its_runtime_directory_and_re
 def test_a_stopped_run_still_ends_the_daemons_and_records_them(world, tmp_path):
     checkout, machines, env = world
     fixture_daemon_jobs(checkout)
+    # the main machine announces the run, as the mini does to other projects' CI
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{tmp_path}/ci-quiet.d/palladion"'))
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
     rd = tmp_path / "run"
     p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
                           "g=main", "--run-dir", str(rd)], cwd=checkout, env={**env, "SLEEPER": SLEEPER, "HANG": "120"},
@@ -756,9 +761,12 @@ def test_a_stopped_run_still_ends_the_daemons_and_records_them(world, tmp_path):
         while time.time() < end and not (pid_file.exists() and pid_file.read_text()):
             time.sleep(0.2)
         pid = int(pid_file.read_text())
+        assert line.exists()
         p.send_signal(15)  # as the hosted runner's cancel, or a person's
         out, _ = p.communicate(timeout=120)
         assert gone(pid), f"{pid} still runs:\n{out}"
+        assert not line.exists(), out  # the line is taken down: other CI need not wait out its end
+        assert "could not end the run's processes" not in out, out
         said = f"{pid} palladiond build/release/bin/palladiond"
         # with the job still running there, which Linux also knows as the run's by its environment
         assert said in json.loads((rd / "ended.json").read_text())["ended"]["main"], out
