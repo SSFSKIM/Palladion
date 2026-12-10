@@ -113,6 +113,26 @@ TEST(Jobs, KeysRefusesADescriptorThatNamesNoFrame) {
   EXPECT_TRUE(says(m, "frame 30 is outside the scene's 30 frames")) << m;
 }
 
+// A descriptor that holds both forms, or an edge the schema does not name, names no frame
+// unambiguously: refused, not read as one of them.
+TEST(Jobs, KeysRefusesAnAmbiguousDescriptor) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "clip.pldn";
+  const std::string hash = write_package(pkg, square_with_clip());
+  auto keys = [&](flatbuffers::Offset<W::FrameDescriptor> (*make)(flatbuffers::FlatBufferBuilder&)) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames{make(b)};
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 64, 36),
+                                        &frames, hash.c_str()));
+    daemon.call<W::KeysReply>("keys", b);
+  };
+  expect_refused([&] { keys([](auto& b) { return W::CreateFrameDescriptorDirect(b, 3, "shots/mid"); }); }, "both forms");
+  expect_refused([&] { keys([](auto& b) { return W::CreateFrameDescriptorDirect(b, 0, "shots/mid", W::FrameEdge(7)); }); },
+                 "an edge the jobs schema does not name");
+  expect_refused([&] { keys([](auto& b) { return W::CreateFrameDescriptor(b, 3, 0, W::FrameEdge::End); }); },
+                 "index form holds an edge or an offset");
+}
+
 // The frame job checks its index with the same resolver, before the device.
 TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
   Daemon daemon;
@@ -130,6 +150,21 @@ TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
               std::string::npos);
   }
   EXPECT_FALSE(fs::exists(out));
+
+  // A frameless scene: frame 0 is off its grid, for frame and keys alike.
+  const fs::path empty = daemon.dir / "empty.pldn";
+  const std::string empty_hash = write_package(empty, sliding_square(0));
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateFrameRequestDirect(b, schema_id(), empty.c_str(), empty_hash.c_str(),
+                                       W::CreateRenderSettingsDirect(b, "preview", 64, 36), 0, out.c_str()));
+  const auto* r = daemon.call<W::FrameReply>("frame", b);
+  EXPECT_TRUE(says(diagnostics(r->outcome()), "frame 0 is outside the scene's 0 frames")) << diagnostics(r->outcome());
+  flatbuffers::FlatBufferBuilder k;
+  const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames{at_index(k, 0)};
+  k.Finish(W::CreateKeysRequestDirect(k, schema_id(), empty.c_str(), W::CreateRenderSettingsDirect(k, "preview", 64, 36),
+                                      &frames, empty_hash.c_str()));
+  const auto* kr = daemon.call<W::KeysReply>("keys", k);
+  EXPECT_TRUE(says(diagnostics(kr->outcome()), "frame 0 is outside the scene's 0 frames")) << diagnostics(kr->outcome());
 }
 
 TEST(Jobs, BlobsValidatesAsTheBuildDoes) {

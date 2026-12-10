@@ -117,7 +117,7 @@ TEST(FrameOf, AnOffsetPastInt64IsRefused) {
   const Built b = build();
   std::string m;
   EXPECT_FALSE(at(b, "shots/a", FrameEdge::End, std::numeric_limits<std::int64_t>::max(), &m));
-  EXPECT_TRUE(says(m, "past int64")) << m;
+  EXPECT_TRUE(says(m, "reaches frame 9223372036854775897 (past int64)")) << m;  // 90 + (2^63 - 1)
   EXPECT_FALSE(at(b, "shots/a", FrameEdge::Start, std::numeric_limits<std::int64_t>::min()));
 }
 

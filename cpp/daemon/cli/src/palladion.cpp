@@ -160,8 +160,10 @@ Args parse(int argc, char** argv) {
   if (pos.empty()) throw Usage("");
   a.command = pos[0];
   if (!a.descriptor.empty()) {
-    // pick takes a frame number; frame takes a frame number or a descriptor of the index form.
-    std::optional<std::int64_t> f = cli::args::whole(a.descriptor);
+    // pick takes a frame number; frame takes an index (a negative one too: the daemon refuses it
+    // as off the grid, as keys does) or a descriptor of the index form.
+    std::optional<std::int64_t> f =
+        a.command == "frame" ? cli::args::integer(a.descriptor) : cli::args::whole(a.descriptor);
     if (!f && a.command == "frame") {
       std::string error;
       const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
@@ -170,7 +172,7 @@ Args parse(int argc, char** argv) {
         throw Usage("palladion frame renders by index, and " + a.descriptor +
                     " is an anchor: palladion keys resolves it, and its row's \"index\" is the frame to render");
       if (d) f = d->frame;
-      if (!f || *f < 0) throw Usage("--frame takes a frame index or a descriptor {\"v\": 1, \"frame\": <index>}, got " + a.descriptor);
+      if (!f) throw Usage("--frame takes a frame index or a descriptor {\"v\": 1, \"frame\": <index>}, got " + a.descriptor);
     }
     if (!f) throw Usage("--frame takes a frame number, got " + a.descriptor);
     a.frame = *f;
@@ -353,8 +355,8 @@ int keys(cli::Client& c, const Args& a) {
   std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames;
   for (const auto& [_, d] : ds)
     frames.push_back(d.frame ? W::CreateFrameDescriptor(b, *d.frame)
-                             : W::CreateFrameDescriptorDirect(b, 0, d.anchor.c_str(),
-                                                              d.end ? W::FrameEdge::End : W::FrameEdge::Start, d.offset));
+                             : W::CreateFrameDescriptor(b, 0, b.CreateString(d.anchor),  // its length: a NUL is kept
+                                                        d.end ? W::FrameEdge::End : W::FrameEdge::Start, d.offset));
   b.Finish(W::CreateKeysRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
                                       &frames, package_hash(a).c_str()));
   const cli::Reply reply = c.call("keys", bytes(b));
@@ -403,7 +405,7 @@ int encode(cli::Client& c, const Args& a) {
 
 int frame(cli::Client& c, const Args& a) {
   if (!a.preset_given) throw Usage("palladion frame needs --preset");
-  if (a.frame < 0) throw Usage("palladion frame needs --frame DESCRIPTOR");
+  if (a.descriptor.empty()) throw Usage("palladion frame needs --frame DESCRIPTOR");
   if (a.png.empty()) throw Usage("palladion frame needs --png PATH");
   const fs::path out = fs::absolute(a.png);
   flatbuffers::FlatBufferBuilder b;
@@ -416,7 +418,7 @@ int frame(cli::Client& c, const Args& a) {
   // The frame as asked, written as JSON: the index parsed (000007 is 7), or the descriptor as
   // the parser validated it.
   std::string asked;
-  if (const std::optional<std::int64_t> n = cli::args::whole(a.descriptor)) {
+  if (const std::optional<std::int64_t> n = cli::args::integer(a.descriptor)) {
     asked = std::to_string(*n);
   } else {
     std::string error;

@@ -70,6 +70,9 @@ TEST(CliArgs, AFrameDescriptorIsExactlyOneOfTwoForms) {
   EXPECT_EQ(a->anchor, "shots/a");
   EXPECT_TRUE(a->end);
   EXPECT_EQ(a->offset, -1);
+  const auto z = desc(R"({"v": 1, "anchor": "a\u0000b", "edge": "start", "offset": 0})");  // a NUL is kept
+  ASSERT_TRUE(z);
+  EXPECT_EQ(z->anchor, std::string("a\0b", 3));
   const auto s = desc(R"({"edge": "start", "anchor": "x", "v": 1})");  // offset 0 when absent
   ASSERT_TRUE(s && !s->frame);
   EXPECT_FALSE(s->end);
@@ -80,7 +83,9 @@ TEST(CliArgs, AFrameDescriptorIsExactlyOneOfTwoForms) {
            R"({"v": 1, "frame": 3, "anchor": "a", "edge": "start"})",           // both forms
            R"({"v": 1, "anchor": "a"})", R"({"v": 1, "anchor": "a", "edge": "middle"})",
            R"({"v": 1, "anchor": 7, "edge": "start"})", R"({"v": 1, "anchor": "a", "edge": "start", "ofset": 2})",
-           R"({"v": 1, "anchor": "a", "edge": "start", "offset": 0.5})", R"({"v": 1})", R"([1])", R"(3)"})
+           R"({"v": 1, "anchor": "a", "edge": "start", "offset": 0.5})", R"({"v": 1})", R"([1])", R"(3)",
+           R"({"v": 1.0, "frame": 3})", R"({"v": 1.00000000000000001, "frame": 3})", R"({"v": 1, "frame": 07})",
+           R"({"v": 1, "anchor": "a", "edge": "start", "offset": -01})"})
     EXPECT_FALSE(desc(bad)) << bad;
 }
 

@@ -274,6 +274,12 @@ std::optional<std::vector<std::int64_t>> resolve_descriptors(
   }
   bool ok = true;
   for (const W::FrameDescriptor* x : *v) {
+    // One form or the other, never both, and an edge the schema knows: a client that sends either
+    // otherwise names no frame unambiguously.
+    if (x->anchor() && (x->frame() != 0 || (x->edge() != W::FrameEdge::Start && x->edge() != W::FrameEdge::End)))
+      throw JobError("a frame descriptor holds both forms, or an edge the jobs schema does not name");
+    if (!x->anchor() && (x->offset() != 0 || x->edge() != W::FrameEdge::Start))
+      throw JobError("a frame descriptor of the index form holds an edge or an offset");
     const std::optional<std::int64_t> f =
         x->anchor() ? eval::frame_of(package, x->anchor()->string_view(),
                                      x->edge() == W::FrameEdge::End ? eval::FrameEdge::End : eval::FrameEdge::Start,
@@ -943,8 +949,8 @@ JobReply frame_job(const JobRequest& q) {
     b.add_job_seconds(seconds_since(job_start));
     return reply_of(fbb, b.Finish());
   }
-  require_frames(*pkg, "frame");
-  // The index resolved as keys resolves a descriptor's (eval::frame_of), so the two agree.
+  // The index resolved as keys resolves a descriptor's (eval::frame_of), so the two agree; a
+  // frameless scene is refused there too, naming the index and the count.
   if (!eval::frame_of(*pkg->container().package(), r.frame(), d)) {
     const auto oc = outcome(fbb, false, d);
     W::FrameReplyBuilder b(fbb);

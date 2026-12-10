@@ -78,9 +78,13 @@ std::optional<FrameDescriptor> descriptor(const json::Value& v) {
   using T = json::Value::Type;
   if (v.type != T::Object) return std::nullopt;
   const json::Value* ver = v.get("v");
-  if (!ver || ver->type != T::Number || ver->number != 1) return std::nullopt;
+  if (!ver || ver->type != T::Number || ver->text != "1") return std::nullopt;
+  // An integer as JSON writes one: no leading zero, which the reply would echo as invalid JSON.
   auto integer_of = [](const json::Value* x) -> std::optional<std::int64_t> {
-    return x && x->type == T::Number ? integer(x->text) : std::nullopt;
+    if (!x || x->type != T::Number) return std::nullopt;
+    const std::string_view s = x->text[0] == '-' ? std::string_view(x->text).substr(1) : std::string_view(x->text);
+    if (s.size() > 1 && s[0] == '0') return std::nullopt;
+    return integer(x->text);
   };
   FrameDescriptor d;
   if (const json::Value* fr = v.get("frame")) {

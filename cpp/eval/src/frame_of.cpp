@@ -67,9 +67,14 @@ std::optional<std::int64_t> frame_of(const S::ScenePackage& package, std::string
   const std::int64_t base = edge == FrameEdge::Start ? span->start() : span->end();
   std::int64_t index = 0;
   if (__builtin_add_overflow(base, offset, &index)) {
-    diagnostics.add(ir::code("FRAME_UNRESOLVED"),
-                    what + ": the clip's " + (edge == FrameEdge::Start ? "start " : "end ") + std::to_string(base) +
-                        " plus the offset is past int64, outside " + frames_text(count));
+    // The sum fits in 128 bits; written out, it is the index reached.
+    __int128 sum = static_cast<__int128>(base) + offset;
+    const bool negative = sum < 0;
+    unsigned __int128 m = negative ? -static_cast<unsigned __int128>(sum) : static_cast<unsigned __int128>(sum);
+    std::string digits;
+    do digits.insert(digits.begin(), char('0' + int(m % 10))); while ((m /= 10) != 0);
+    diagnostics.add(ir::code("FRAME_UNRESOLVED"), what + " reaches frame " + (negative ? "-" : "") + digits +
+                                                      " (past int64), outside " + frames_text(count));
     return std::nullopt;
   }
   if (index >= 0 && index < count) return index;
