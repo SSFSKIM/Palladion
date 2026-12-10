@@ -6,8 +6,11 @@
 
 #include <array>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <sstream>
+#include <stdexcept>
+#include <string_view>
 
 #include "palladion/eval/validate.h"
 #include "palladion/ir/build.h"
@@ -109,38 +112,98 @@ struct IdVector {
   int line = 0;
 };
 
-std::vector<IdVector> id_vectors() {
-  std::ifstream in(PALLADION_ASSET_ID_VECTORS, std::ios::binary);
-  EXPECT_TRUE(in) << "cannot read " << PALLADION_ASSET_ID_VECTORS;
+// The file's id field decoded: "\\\\" is a backslash, "\\x" and exactly two lowercase hex digits one byte,
+// any other byte itself. Throws, naming `line`, on any other backslash sequence.
+// A lowercase hex digit's value, else -1.
+int hex_digit(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+
+std::string unescape_id(const std::string& f, int line) {
+  std::string id;
+  for (std::size_t i = 0; i < f.size(); ++i) {
+    if (f[i] != '\\') {
+      id += f[i];
+    } else if (i + 1 < f.size() && f[i + 1] == '\\') {
+      id += '\\';
+      ++i;
+    } else if (i + 3 < f.size() && f[i + 1] == 'x' && hex_digit(f[i + 2]) >= 0 && hex_digit(f[i + 3]) >= 0) {
+      id += char(hex_digit(f[i + 2]) * 16 + hex_digit(f[i + 3]));
+      i += 3;
+    } else {
+      throw std::runtime_error("asset_ids.txt line " + std::to_string(line) + ": a backslash not followed by \\\\ or \\xHH");
+    }
+  }
+  return id;
+}
+
+// Whether `s` is UTF-8 as a strict decoder (Python's) takes it: no overlong form, no surrogate,
+// nothing above U+10FFFF, no truncated sequence.
+bool valid_utf8(std::string_view s) {
+  for (std::size_t i = 0; i < s.size();) {
+    const unsigned char b = s[i];
+    int more = 0;
+    unsigned char lo = 0x80, hi = 0xBF;  // the bounds of the first continuation byte
+    if (b < 0x80) {
+      more = 0;
+    } else if (b >= 0xC2 && b <= 0xDF) {
+      more = 1;
+    } else if (b >= 0xE0 && b <= 0xEF) {
+      more = 2;
+      if (b == 0xE0) lo = 0xA0;
+      if (b == 0xED) hi = 0x9F;
+    } else if (b >= 0xF0 && b <= 0xF4) {
+      more = 3;
+      if (b == 0xF0) lo = 0x90;
+      if (b == 0xF4) hi = 0x8F;
+    } else {
+      return false;
+    }
+    if (more > static_cast<int>(s.size() - i - 1)) return false;  // truncated
+    for (int k = 1; k <= more; ++k) {
+      const unsigned char c = s[i + k];
+      if (c < (k == 1 ? lo : 0x80) || c > (k == 1 ? hi : 0xBF)) return false;
+    }
+    i += 1 + more;
+  }
+  return true;
+}
+
+// The vectors of the file's text. Throws, naming the line, on a malformed line, and when there are none.
+std::vector<IdVector> parse_id_vectors(std::istream& in) {
   std::vector<IdVector> out;
   std::string line;
   for (int n = 1; std::getline(in, line); ++n) {
+    // The file's contract, checked on every physical line, comments included.
+    for (const char c : line) {
+      if (static_cast<unsigned char>(c) >= 0x80)
+        throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": not ASCII");
+      if (c == '\r')
+        throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": a carriage return (lines end in LF alone)");
+    }
     if (line.empty() || line[0] == '#') continue;
     std::vector<std::string> fields;
-    std::stringstream ss(line);
-    for (std::string f; std::getline(ss, f, '\t');) fields.push_back(f);
-    if (line.back() == '\t') fields.emplace_back();  // an empty last field
+    std::size_t from = 0;
+    for (std::size_t tab; (tab = line.find('\t', from)) != std::string::npos; from = tab + 1)
+      fields.push_back(line.substr(from, tab - from));
+    fields.push_back(line.substr(from));
     IdVector v;
     v.line = n;
-    v.accept = fields.at(0) == "accept";
-    EXPECT_TRUE(v.accept ? fields.size() == 2 : fields.at(0) == "refuse" && fields.size() == 3) << "line " << n;
-    for (std::size_t i = 0; i < fields.at(1).size(); ++i) {
-      const std::string& f = fields[1];
-      if (f[i] != '\\') {
-        v.id += f[i];
-      } else if (f.at(i + 1) == '\\') {
-        v.id += '\\';
-        ++i;
-      } else {
-        EXPECT_EQ(f.at(i + 1), 'x') << "line " << n;
-        v.id += char(std::stoi(f.substr(i + 2, 2), nullptr, 16));
-        i += 3;
-      }
-    }
-    if (!v.accept) v.reason = fields.at(2);
+    v.accept = fields[0] == "accept";
+    if (!(v.accept ? fields.size() == 2 : fields[0] == "refuse" && fields.size() == 3))
+      throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": not accept<TAB>id or refuse<TAB>id<TAB>reason");
+    v.id = unescape_id(fields[1], n);
+    if (!valid_utf8(v.id))
+      throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": the unescaped id is not valid UTF-8");
+    if (!v.accept) v.reason = fields[2];
     out.push_back(std::move(v));
   }
+  if (out.empty()) throw std::runtime_error("asset_ids.txt holds no vectors");
   return out;
+}
+
+std::vector<IdVector> id_vectors() {
+  std::ifstream in(PALLADION_ASSET_ID_VECTORS, std::ios::binary);
+  if (!in) throw std::runtime_error(std::string("cannot read ") + PALLADION_ASSET_ID_VECTORS);
+  return parse_id_vectors(in);
 }
 
 TEST(GeneratedClip, TheIdGrammarHoldsToTheSharedVectors) {
@@ -149,6 +212,58 @@ TEST(GeneratedClip, TheIdGrammarHoldsToTheSharedVectors) {
   for (const IdVector& v : vectors)
     EXPECT_EQ(palladion::eval::is_asset_id(v.id), v.accept)
         << "asset_ids.txt line " << v.line << (v.accept ? ": accepted" : ": refused, " + v.reason);
+}
+
+// The reader's escapes are the materializer test's: a backslash, or \x and exactly two lowercase hex
+// digits; anything else fails at its line, as does a file of no vectors.
+TEST(GeneratedClip, TheVectorReaderTakesOnlyItsOwnEscapes) {
+  EXPECT_EQ(unescape_id("a\\\\b\\x0a\\xc3\\xa9", 1), "a\\b\n\xc3\xa9");
+  for (const char* bad : {"a\\x0g", "a\\x0", "a\\x", "a\\x0A", "a\\xA0", "a\\q", "a\\", "a\\x-1", "a\\x 1", "a\\x+1"}) {
+    std::istringstream in(std::string("# header\naccept\ta\n\nrefuse\t") + bad + "\twhy\n");
+    try {
+      parse_id_vectors(in);
+      ADD_FAILURE() << bad << " was read";
+    } catch (const std::exception& e) {
+      EXPECT_NE(std::string(e.what()).find("line 4"), std::string::npos) << bad << ": " << e.what();
+    }
+  }
+  for (const char* none : {"", "# only a comment\n\n"}) {
+    std::istringstream in(none);
+    EXPECT_THROW(parse_id_vectors(in), std::runtime_error) << "no vectors";
+  }
+}
+
+// The fixture's contract, failing at the named line: the file is ASCII (comments included), its lines
+// end in LF alone, and every unescaped id is valid UTF-8 (as Python's strict decoder takes it). The
+// materializer test feeds the same rows.
+TEST(GeneratedClip, TheVectorReaderHoldsTheFilesContract) {
+  struct Case {
+    const char* text;
+    int line;
+    const char* what;
+  };
+  for (const Case& c : std::initializer_list<Case>{
+      {"# header\naccept\ta\n\nrefuse\t\\xff\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\ta\\xc3\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\t\\xc0\\x80\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\t\\xed\\xa0\\x80\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\t\\xf4\\x90\\x80\\x80\twhy\n", 4, "UTF-8"},
+      {"# header\r\naccept\ta\n", 1, "carriage return"},
+      {"# header\naccept\ta\r\n", 2, "carriage return"},
+      {"# header\n\r\naccept\ta\n", 2, "carriage return"},
+      {"# caf\xe9" "\naccept\ta\n", 1, "ASCII"},
+      {"# header\naccept\ta\n\nrefuse\tb\twhy \xe9" "\n", 4, "ASCII"},
+       }) {
+    std::istringstream in{std::string(c.text)};
+    try {
+      parse_id_vectors(in);
+      ADD_FAILURE() << c.text << " was read";
+    } catch (const std::exception& e) {
+      const std::string m = e.what();
+      EXPECT_TRUE(m.find("line " + std::to_string(c.line) + ":") != std::string::npos && m.find(c.what) != std::string::npos)
+          << c.text << ": " << m;
+    }
+  }
 }
 
 TEST(GeneratedClip, ADuplicateKeyIsRefused) {
