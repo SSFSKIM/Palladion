@@ -122,11 +122,6 @@ class Transform(Morphing):
         standing.listed(self, transform=True)
         return super()._members_needed()
 
-    def _mark_read_only(self) -> None:
-        """The results' nodes are written by this transform and by what reads them through
-        the source (a `FadeOut` of it), and `standing.reads` refuses any other writer by
-        name; the drawn group's node stays read only (`morph`)."""
-
     def _set_up(self):
         standing.refuse_inner(self)
         standing.refuse_followers(self)
@@ -169,6 +164,7 @@ class Transform(Morphing):
     def _plan(self, compiler) -> None:
         super()._plan(compiler)
         standing.routes(self, compiler)
+        self._mark_read_only(standing.writers_of_results(self, compiler))
 
     def _check(self, compiler) -> None:
         standing.hold_still(self, compiler)  # first: a writer of the target beside the play, whatever it writes

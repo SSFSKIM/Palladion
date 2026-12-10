@@ -191,7 +191,7 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     """Paint written on a result after its morph would be dropped (the bake's paint
     overrides the node's at every progress, until V2's paint cure), so every way to it is
     refused by name: through the source (the per-item lens's refusal), through the drawn
-    handle `t.morph` (READ_ONLY_HANDLE), and on a pair's own node."""
+    handle `t.morph`, and on a pair's own node (READ_ONLY_HANDLE, both)."""
     from palladion import RED, Circle, ReplacementTransform, Square, Triangle, VGroup
     from palladion.morph import Transform
     from palladion.ir.diagnostics import DiagnosticError
@@ -211,7 +211,8 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     scene.to_wire()  # the pairs' nodes are made at the hand-over, and kept
     leaf = Mobject(t.morph.node.children[1])
     scene.timeline = Sequential(t, leaf.animate.set_fill(RED))
-    with pytest.raises(NotImplementedError, match=r"writing fill_color on a result, reaches a result.*" + REFUSED):
+    with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: \w+'s clip on fill_color writes .*results of "
+                                              r"Transform.*Write ReplacementTransform\(a, b\) and paint b"):
         scene.to_wire()
     a, b = Square(), Circle()
     built(ReplacementTransform(a, b), b.animate.set_color(RED), adds=[a])
@@ -221,8 +222,8 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
 def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls, built) -> None:
     """The drawn group's node and each pair's node are the morph's to write: a clip that
     reaches a pair's node by the node itself is refused, as one through `morph` is (a
-    `Transform`'s results are also written by a `FadeOut` of its source, and any other
-    writer is refused by name)."""
+    `Transform`'s results are written by it and by a `FadeOut` that reads them through its
+    source)."""
     import palladion.morph as A
     from palladion import FadeOut, Square, Triangle, VGroup
     from palladion.ir.diagnostics import DiagnosticError
@@ -234,12 +235,8 @@ def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls,
     scene.to_wire()
     leaf = Mobject(m.morph.node.children[0])
     scene.timeline = Sequential(m, FadeOut(leaf))
-    if cls == "Transform":
-        with pytest.raises(NotImplementedError, match=r"FadeOut at .*, writing opacity on a result, .*" + REFUSED):
-            scene.to_wire()
-    else:
-        with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: FadeOut's clip on .* writes"):
-            scene.to_wire()
+    with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: FadeOut's clip on .* writes"):
+        scene.to_wire()
     a, b = Square(), VGroup(Triangle(), Square(0.5))
     built(A.ReplacementTransform(a, b), FadeOut(b), adds=[a])
 
@@ -467,3 +464,42 @@ def test_a_target_group_one_member_of_which_is_shown_later_builds(built) -> None
     c.node.key = "c"
     ev = built(Transform(a, VGroup(b, c)), FadeIn(owner), adds=[a])
     assert ev.visible("owner", len(ev.frames) - 1) and not ev.visible("c", len(ev.frames) - 1)
+
+
+def test_a_fade_of_the_source_writes_its_results_and_a_clip_on_them_by_another_item_is_refused(built) -> None:
+    """The results' nodes are their transform's, read only, and the plain FadeOut that
+    reads them through the source writes their opacity as well (the read-only owner for
+    the compile is the item that holds both); any other item's clip on them is refused by
+    the one text."""
+    from palladion import RED, Circle, FadeOut, FadeToColor, Square, Triangle, VGroup
+    from palladion.mobject import Mobject
+    from palladion.morph import Transform
+
+    a = Square()
+    t = Transform(a, VGroup(Triangle(), Circle()))
+    built(t, FadeOut(a), adds=[a])
+    a = Square()
+    t = Transform(a, VGroup(Triangle(), Circle()))
+    scene = _scene(t, adds=[a])
+    scene.to_wire()
+    scene.timeline = Sequential(t, FadeOut(a), FadeToColor(Mobject(t._nodes[1]), RED))
+    with pytest.raises(NotImplementedError, match=r"FadeToColor at .*, writing fill_color on a result, .*" + REFUSED):
+        scene.to_wire()
+
+
+@pytest.mark.xfail(strict=True, reason="a base edit is guarded by its handle's own mark (`handle._guard_edit`), and a "
+                                       "new handle on a result's node has none: consulting the node's mark is "
+                                       "handle.py's, V3's")
+def test_a_base_edit_of_a_result_through_a_handle_on_its_node_is_refused() -> None:
+    from palladion import RIGHT, Circle, Square, Triangle, VGroup
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject import Mobject
+    from palladion.morph import Transform
+
+    for target in (Triangle(), VGroup(Triangle(), Circle())):
+        a = Square()
+        t = Transform(a, target)
+        _scene(t, adds=[a]).to_wire()
+        for node in t._nodes:
+            with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE.*results of Transform"):
+                Mobject(node).shift(RIGHT)

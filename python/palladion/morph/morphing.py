@@ -246,17 +246,19 @@ class Morphing(ManimAnimation):
             self._nodes[0].z_index = band
         return pairs
 
-    def _mark_read_only(self) -> None:
+    def _mark_read_only(self, owner=None) -> None:
         """Marks each pair's node read only, as the drawn group's is (`morph`): a clip that
         reaches a pair's node by the node itself, not through the group, is refused too
-        (`handle.read_only` marks a handle's own node; the pairs' nodes have none)."""
+        (`handle.read_only` marks a handle's own node; the pairs' nodes have none). Its
+        owner is `owner`, by default the item that writes the morph (`_owner`)."""
         from palladion.mobject.handle import read_only_node
 
         for node in self._nodes:
-            if read_only_node(node) is None:
+            h = read_only_node(node)
+            if h is None:
                 h = Mobject(node)
-                read_only(h, owner=self._owner(), why=self._why())
                 self._marked.append(h)
+            read_only(h, owner=self._owner() if owner is None else owner, why=self._why())
 
     def _one_band(self, replaced: list) -> None:
         """Refuses a replaced family drawn by scene objects (the root's children, or nodes

@@ -286,6 +286,27 @@ def hold_still(t, compiler) -> None:
                 "once (next_to before the timeline, not always), or follow it after the play")
 
 
+def writers_of_results(t, compiler):
+    """The item that owns `t`'s results' read-only nodes for this compile: `t`, or, where
+    a plain `FadeOut` reads them through the source, the nearest item of the tree that
+    holds `t` and every such fade, so the fade writes their opacity as well
+    (`handle.read_only`); `reads` refuses by name any other writer of them."""
+    readers = [it for it in compiler.items if it is not t and _reader_of(it, t) and _allowed(it, t, compiler)]
+    if not readers:
+        return t
+    chain, x = [], t
+    while x is not None:
+        chain.append(x)
+        x = compiler.places[id(x)].parent
+    k = 0
+    for it in readers:
+        x = it
+        while not any(x is c for c in chain):
+            x = compiler.places[id(x)].parent
+        k = max(k, next(i for i, c in enumerate(chain) if c is x))
+    return chain[k]
+
+
 def _allowed(item, t, compiler) -> bool:
     """Whether `item` is on the allow list for `t`'s results (the goldens cover it), and
     then names the source as that use only: a later `Transform` that takes the source as
@@ -408,5 +429,5 @@ def _at(item) -> str:
     return f" at {site[0]}:{site[1]}" if site is not None and site[1] > 0 else ""
 
 
-__all__ = ["Result", "hold_still", "listed", "prepared", "reads", "refuse_followers", "refuse_inner", "results",
+__all__ = ["Result", "hold_still", "writers_of_results", "listed", "prepared", "reads", "refuse_followers", "refuse_inner", "results",
            "results_tree", "routes", "stands_for"]
