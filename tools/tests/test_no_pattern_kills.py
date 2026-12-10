@@ -8,6 +8,7 @@ test started), or pids scoped by working directory to the caller's own directory
 test_gate_hosts.py's daemons_in does."""
 
 import ast
+import os
 import re
 from pathlib import Path
 
@@ -28,20 +29,29 @@ FIX = ("stop a process by its pid: the one its handle holds (Popen.kill, os.kill
        "session's processes on a shared machine (CLAUDE.md, Traps)")
 
 
+# not ours, or not source: build outputs (a standalone cargo test's target/), vendored upstream code
+SKIP_DIRS = {".venv", "node_modules", "__pycache__", "target", "build", "vendor", ".git"}
+
+
 def sources(root: Path):
     for d in DIRS:
-        for p in sorted((root / d).rglob("*")):
-            if not p.is_file() or any(x in p.parts for x in (".venv", "node_modules", "__pycache__")):
-                continue
-            if p.suffix in SUFFIXES:
-                yield p
-            elif not p.suffix:
-                try:
-                    with p.open("rb") as f:
-                        if f.read(2) == b"#!":
-                            yield p
-                except OSError:
-                    continue
+        for dp, dns, fns in os.walk(root / d):
+            dns[:] = sorted(n for n in dns if n not in SKIP_DIRS)  # pruned, never entered
+            for n in sorted(fns):
+                yield from candidate(Path(dp) / n)
+
+
+def candidate(p: Path):
+    """`p` if it is code: a source suffix, or a script with a shebang."""
+    if p.suffix in SUFFIXES:
+        yield p
+    elif not p.suffix and p.is_file():
+        try:
+            with p.open("rb") as f:
+                if f.read(2) == b"#!":
+                    yield p
+        except OSError:
+            pass
 
 
 def python_hits(text: str) -> list[tuple[int, str]]:
