@@ -1,0 +1,237 @@
+// The clip of a plotted curve to a box about the view (C3 V7, M2): a pole's far
+// vertices never reach the strip builder. Owner: C3's V7.
+//
+// A ParametricCurve's or SampledCurve's complete polyline, in its node's local units,
+// is cut to the box of half extents `half` (frame units) about the frame's centre, the
+// origin of Screen overlay coordinates (render/tier0/overlay.h): 2^7 frames each way,
+// grown, when a stroke's reach exceeds it, to the frame plus that reach
+// (curve_clip_half_extents; frame_snapshot.cpp drawn_half_extents), so a stroke whose
+// centerline lies beyond the box but whose width reaches the frame is drawn. The box is
+// taken through the node's world transform's 2D affine (x' = w0 x + w4 y + w12,
+// y' = w1 x + w5 y + w13, as the overlay draws it). A world half-plane is a local one,
+// so no inverse is taken. Each segment is decided on its ends' world images as the clip computes them
+// (binary64, in the order x' = w0 x + w4 y + w12): both in, it is kept as it is; both
+// beyond one edge, both far (beyond 2^48 half extents from the box's centre on an
+// axis), or either extreme (beyond 2^1016 half extents), nothing of it is drawn.
+// Otherwise the part in the box is found once, Liang–Barsky's way, on the original
+// ends' images held in double-double (each product split exactly by a fused
+// multiply-add): the largest entering and the smallest leaving crossing, each solved
+// from the end nearer its edge and never from an earlier cut, each parameter kept
+// relative to that end, and each cut written as the local ends combined at it, from
+// that end (curve_clip.cpp `span_in_box`, `at`). No step repeats and none is repaired
+// or clamped. Every cut written goes through one comparison: its binary64 image, taken
+// as the outcodes take theirs, must lie in the box grown by 2^-10 of its half extents,
+// or the segment is not drawn (a clamp would write a point off the chord; a drop keeps
+// every written point on it). An end the decision puts in the box is written as it is,
+// unless its segment is dropped. A point float32 cannot hold is not written: its
+// segment is dropped, as the snapshot, which narrows local points to float32, would
+// leave it out. A dropped segment, for any of these reasons, ends the run: the subpath
+// before it ends at its last written point and the next one starts after it, and
+// nothing joins across the gap (ACutTheArithmeticPutsBeyondTheGrownBoxIsDropped). The
+// 2D camera is the content group's transform, so the box follows the view.
+//
+// The far and extreme ratios and the grown box concern a segment that needs cutting,
+// and each segment is decided alone: a path whose bounds lie in the box is returned
+// whole whatever its size (ends 2e18 out in a box 3e18 wide), and a run elsewhere in the
+// polyline changes nothing of what is written for a chord. Far is a ratio to the box,
+// not a size: a cut solved from an end r half extents out is held to about 2^-52 r
+// units: measured with no far rule, the bounds below hold for a nearer end to 2^49 half
+// extents and fail from 2^50, at every frame size (V7 M2's report), so 2^48 keeps a
+// margin. Extreme bounds the ends' scale against the box: no box whose half extents are
+// 2^8 or more, the default composition's included, can see an end that far, since no
+// image exceeds 2^1024. It does not make every crossing's parameter normal (half extent
+// 1, ends nextafter(1, 0) and 2^1015: the exit's parameter from the nearer end is about
+// 2^-1068); a cut such a parameter misplaces beyond the grown box is not drawn, and one
+// inside it holds the bounds below. No half extent exceeds about 2^256
+// (curve_clip_half_extents: a frame float32 holds, a stroke the snapshot can emit), so
+// the ends' difference a cut is solved on does not overflow: of a segment that reaches
+// the cut one end is not far, its image within 2^48 half extents (about 2^304), and its
+// difference from any finite image, or the box's edge's, rounds to at most the largest
+// double (whose half spacing is 2^970). A crossing's parameter is not covered: on an
+// axis the chord barely moves along it can overflow (identity, chord (0, 0) to
+// (2^-1022, 2048) at the default box: the x edges), and there both ends lie inside on
+// that axis, whose crossings decide no cut.
+// A box near 2^1023 would let the ends' difference overflow, and the bounds below fail
+// there.
+//
+// Nothing that reads a clipped plot's geometry sees the cut (reads, captures, morph and
+// warp endpoints, bounds, layout): only the frame's drawing does. Within a frame, a
+// clipped plot whose path, world and box are unchanged between shutter steps is cut once;
+// across frames the clip runs on every frame, in constant time for a plot inside the box
+// and in one pass over its segments for one that reaches past it.
+//
+// The total bound: for every well-formed path (verbs and points that agree, a complete
+// polyline as the evaluator hands it; any doubles, infinities and NaN included), at
+// every frame size, every point the clip writes is finite in float32 and its image, as
+// computed in binary64, lies within the box grown by 2^-10 of its half extents; its exact
+// image differs from the computed one by the image's own rounding (the spacing of
+// doubles at the sum of its terms). Measured, the largest written image over the
+// sweeps' ordinary range (below) is 1 + 8.7e-5 half extents, at its hardest corner (a
+// frame of half extent 1, a zoom of 2^20, the node's origin 1e6 local units off: the
+// image's own rounding of terms near 1e12), eleven times under the margin, and the
+// comparison drops nothing there (TheSweepHoldsEveryProperty,
+// TheGrownBoxDropsNothingInAnAuthorsRange). The ordinary range, where a clipped plot
+// loses no segment to the comparison: ends' images within 1e15 of the box, a frame with
+// half extents between 1 and 1e4, local coordinates within 1e6 of the node's origin,
+// and a matrix of zoom 2^-20..2^20 (coefficients to 1e6), turned or sheared.
+//
+// A unit, on world axis k at local point (x, y): the spacing of doubles at
+// max(|x|, |y|) times |w_k| + |w_(4+k)|, plus the spacing of doubles at
+// |w_k x| + |w_(4+k) y| + |w_(12+k)| (the local doubles' spacing through the matrix, and
+// the image's own rounding). A segment's term on axis k: the larger rounding of its
+// ends' binary64 images on that axis (the spacing of doubles at the sum of each image's
+// terms: the decision is taken on those images, and where the terms cancel it can put
+// in the box an end that lies far out), plus 2^-104 of the larger magnitude of its
+// local ends' coordinates times |w_k| + |w_(4+k)| (a cut's local coordinates are each
+// the ends combined at a double-double parameter, to the rounding of the ends' size,
+// and the row multiplies that).
+//
+// Bounds, of a path the clip builds, for every well-formed path at every frame size,
+// every written point at its own (x, y), with its segment's term: its exact image lies
+// outside the box by at most 1 unit and the term on each axis, and off the exact
+// chord's line by at most 2 units and both axes' terms (summed); a cut lies within 1
+// unit and the term of the edge the exact chord crosses there, along that edge's axis
+// (along the chord a grazing crossing is ill-conditioned); the written piece runs in
+// the segment's direction, or is shorter than a unit and the term (both cuts rounded
+// onto about one point). Measured with the comparison off, the largest share of the
+// term the points used was about 2^-6; with it on, the worst is about 0.4 units outside,
+// at five frame sizes from half extents of 1e-16 to 3e18, ends out to the largest
+// double, and mixed-axis matrices with 2^60 and 2^108 coefficients (curve_clip_test.cpp,
+// the properties `by_frame_size` and `outside_by_farther_end`). Under the matrices an
+// author meets the term is far under a unit at the box; under x' = x / 2 + 2048,
+// y' = 2^108 (1.5 x - y) a cut computed as (0, -2^-95) for (0, 0) images 8192 out,
+// 2^50 units at the point but within the term, and beyond the grown box, so not drawn.
+// A chord with neither end far that lies wholly outside the box by more than the bound
+// writes nothing; one that grazes the box within it, or with a far end within the
+// double-double rounding of that end's image (2^-54 r units), writes the part its
+// double-double images put in the box, which may be a short piece or nothing, and what
+// it writes holds the bounds above.
+//
+// A path the clip returns whole is the caller's own object, its points as given, unread.
+// Returned so are: a path whose bounds' corners, through the matrix, lie in the box and
+// are held by float32 (its finite points are held by float32 and lie within the bound
+// of the box; the bounds skip a point that is not finite, so such a point between
+// in-box points comes back as it was given: AReturnedPathIsTheCallersOwnANaNIncluded);
+// an incomplete path, and one with a verb other than MoveTo and LineTo, of which nothing
+// is promised (an incomplete path holding 1e39 is returned with it). The snapshot's
+// writer leaves out a segment touching a point float32 does not hold
+// (frame_snapshot.cpp `geometry()`; TheSnapshotLeavesOutASegmentFloat32CannotHold). A
+// ParametricCurve's sampling and a SampledCurve's resource are written through
+// polyline.h's PolylineWriter, which drops a point that is not finite in binary64
+// (scene_test.cpp ASampledCurveEvaluatesFromItsResource,
+// ASampledPlotReachesTheClipWithFinitePointsOnly); it passes a finite point float32
+// cannot hold, which the clip then does not write. A warp writes what its map gives, a
+// point that is not finite included: as cubics, which the clip passes whole, and a lone
+// point as a MoveTo alone, so a warped plot of lone points only reaches the clip as
+// MoveTos and, with its finite points in the box, is returned whole, its NaN included;
+// the writer leaves such a point out (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
+// A morph is never clipped.
+//
+// Domain: a segment is drawn when neither end is extreme, at least one end is not far,
+// both ends and their images are finite doubles, its local ends differ by less than a
+// double holds, every point it would write is one float32 holds, and every cut's image
+// lies in the grown box; any other segment is not drawn. A pole's bridge, sampled
+// across it, has both ends far and is not drawn; so is a straight line sampled only at
+// two ends both far (y = 1e20 x at x = -1 and 1, at the default frame): what such a
+// plot shows comes from its samples within the far ratio. Nothing in view is dropped,
+// where the decision and the local doubles can say so: of a segment drawn, the part of
+// the exact chord in the box, less 5 units (at the box, each with the segment's term)
+// and twice the rounding of its ends' images on every side, lies within what is
+// written, in the segment's own direction, while the unit and the term at the box lie
+// under the box's margin over the frame and under half the grown box's margin (so a cut
+// on the edge to the bound is kept). So the frame's part is covered where, on each axis,
+// those fit between the frame and the box; otherwise the decision is taken on images
+// that may put the chord elsewhere, and nothing is promised. The size of an image does
+// not bound the rounding of the terms that made it: ends 1.5 * 2^64 out under
+// x' = (1 + 2^-52) x - y + 2048 image exactly to 2^-40 and in binary64 to 2048, and
+// nothing is written (ImagesRoundedPastTheMarginPromiseNoCoverage). Where the unit at
+// the box exceeds the margin (a node whose local origin lies so far off that its doubles
+// are coarser than the margin, as at 2^65), no point that a clip can write in local
+// units lies between the frame and the box's edge, and the frame's part may not be
+// covered (LocalDoublesCoarserThanTheMarginCannotCoverTheFrame).
+//
+// As displayed: the snapshot narrows a path's local points and its transform to
+// float32. Reach: the frame's part is covered on screen where float32's rounding of a
+// cut's terms through the matrix (about 2^-24 of |w_k x| + |w_(4+k) y| + |w_(12+k)|) is
+// also under the box's margin over the frame: terms up to about 3e10 world units at the
+// default frame (a local origin 1e10 off at a scale of 1). Beyond that a clipped chord
+// can lose what float32 happened to hold unclipped: under a translation of -2^40, the
+// chord from local 2^40 to 2^40 + 2^20 reaches world 2^20 unclipped, and clipped at
+// 2^40 + 1820 it narrows back to 2^40, both ends at the origin. Position: a cut is a new
+// vertex, placed to float32's spacing of the node's local coordinates through the
+// matrix, about 1.2e-7 of the local coordinate's size per unit of scale, which is what
+// any vertex of that node already has (a sampled point is rounded the same way): at a
+// local origin 2^19 off, a chord along y = x / 5, exact in float32, crosses x = 0 at
+// y = -1/64 once clipped and narrowed (WhatFloat32HoldsOfALocalCoordinateLimitsCoverage
+// pins both). These limits close when the snapshot's writer takes points through the
+// transform in binary64 and the clip moves into frame space.
+//
+// What the clip reads is the node's world matrix, the polyline as displayed (the cached
+// sampling, or its warp at this time) with its local bounds, and the half extents (from
+// the composition's frame size and the stroke the snapshot writes: its width and its
+// join's and cap's reach); and one fact fixed at preparation, whether the node
+// can show a fill or carries a trim or a dash (scene.cpp `clips_curve`). The result is
+// a function of those, in binary64 with a fixed order of operations. The snapshot's
+// writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
+// its warp, for each draw: the scene itself keeps the whole curve, and every reader of
+// it (a box or point read, a capture, a morph's or warp's endpoint, the node's bounds,
+// layout) reads that. The cut is never stored in the scene or the sampling, and never
+// kept past the frame (the writer's reuse within it: frame_snapshot.cpp drawn_once), so a
+// curve sampled once at rest is cut afresh under each view.
+//
+// Cut, where drawn: Screen content whose FillOpacity is a constant not above 0 with no
+// track, and that has no trim and no dash. The snapshot closes an outline to fill it, so
+// a curve that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
+// renderer whole, as it did before the clip. Nothing refuses it: through the CPU mirror
+// a filled 1/x on default axes draws, its outline closed from its end to its start (V7
+// M2's report). A trim and a dash are measured along the whole curve, so a trimmed or
+// dashed curve keeps its whole polyline too: cut first, its dashes would be laid along
+// the remainder in the box and slide as the view moves (ADashedPoleKeepsItsDashesAsTheViewMoves).
+// Left whole, then: a curve that can show a fill, a trimmed or dashed curve, and a
+// warped one (below).
+//
+// Open polylines only (MoveTo and LineTo): a path with any other verb passes as it is,
+// and a filled region is clipped where it is built (python/palladion/plot/graphing.py).
+// A warp writes its result as cubics (path_ops.h apply_warp), so a warped curve is not
+// clipped (one of lone points only, MoveTos alone, is): it reaches the renderer whole,
+// as it did before the clip. Nothing refuses
+// it: through the CPU mirror a warped 1/x on default axes, its cubics reaching 2.3e8
+// units, draws (V7 M2's report). Clipping cubic outlines (warped and filled plots,
+// expression paths) is on the Phase 1 backlog (issue #2).
+// A segment with an end that is not finite is dropped and the run starts again at the
+// next point, as the snapshot narrows such a point without the clip.
+#pragma once
+#include <array>
+#include <cstddef>
+#include <memory>
+
+#include "palladion/eval/scene.h"
+
+namespace palladion::eval {
+
+/// The clip box's half extents for a composition's frame size: 2^7 frames each way, so
+/// the box is 2^8 frames wide and high. A frame size that is not positive, or that the
+/// snapshot cannot write as a finite float32, is taken as the 8-unit-high frame the
+/// evaluator's curve tolerance falls back to.
+std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size);
+
+/// The same box for a stroke that reaches `reach` frame units from its centerline (half
+/// its width times its join's or cap's factor): on each axis the larger of 2^7 frames and
+/// half the frame plus `reach`, so it grows only when the reach exceeds 127.5 frame sizes
+/// on an axis. A `reach` that is not positive (NaN included) leaves the box as it is; one
+/// beyond the largest the snapshot can emit (a width and a miter limit of float32's
+/// largest: about 2^255) is taken as that, so no half extent exceeds about 2^256.
+std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size, double reach);
+
+/// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
+/// their corners lie in the box through `world`, `path` itself is returned. An
+/// incomplete path (PLOT_UNRESOLVED) is returned as it is: the clip never makes one
+/// drawable. A run that leaves the box and comes back becomes two runs. Where
+/// `grown_box_drops` is given, it counts the segments dropped because a cut imaged beyond
+/// the grown box (for the sweep, which asserts there are none in the ordinary range).
+std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
+                                                const Bounds& local_bounds, const Mat4& world,
+                                                const std::array<double, 2>& half,
+                                                std::size_t* grown_box_drops = nullptr);
+
+}  // namespace palladion::eval

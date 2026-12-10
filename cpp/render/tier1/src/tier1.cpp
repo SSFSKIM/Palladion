@@ -297,8 +297,12 @@ struct Tier1Pass::Impl {
   BindGroupLayout* opaque_layouts[1] = {};
   BindGroupLayout* build_layouts[2] = {};
   BindGroupLayout* resolve_layouts[2] = {};
-  RenderPipeline* opaque[3] = {};  // by CullMode
-  RenderPipeline* build[3] = {};
+  // By light form (detail::light_form: 0..kLightsSpecialised lights compiled in, then the loop over
+  // the step's count) and CullMode; a form's pipelines are made the first time a frame records it.
+  RenderPipeline* opaque[detail::kLightForms][3] = {};
+  RenderPipeline* build[detail::kLightForms][3] = {};
+  bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
+  bool dynamic_lights = false;  // Limits::test_dynamic_lights
   ComputePipeline* resolve = nullptr;
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
   BindGroupLayout* card_layouts[3] = {};  // the scene, the cards (gCard), the build (gBuild)
@@ -405,6 +409,7 @@ struct Tier1Pass::Impl {
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
+    dynamic_lights = lim.test_dynamic_lights;
     try {
       create_pipelines();
       create_targets();
@@ -454,33 +459,6 @@ struct Tier1Pass::Impl {
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
     resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
-    static const VertexAttribute attrs[] = {{0, VertexFormat::Float3, 0}, {1, VertexFormat::Float3, 12}};
-    const VertexBufferLayout vl[] = {{24, StepMode::Vertex, attrs}};
-    const CullMode culls[3] = {CullMode::None, CullMode::Front, CullMode::Back};
-    for (int c = 0; c < 3; ++c) {
-      ColorTargetState ct[2];
-      ct[0].format = Format::RGBA16Float;
-      ct[1].format = Format::R32Uint;
-      RenderPipelineDesc o;
-      o.vertex = {opaque_module, "vsMesh"};
-      o.fragment = {opaque_module, "fsOpaque"};
-      o.bindGroupLayouts = opaque_layouts;
-      o.vertexBuffers = vl;
-      o.colorTargets = ct;
-      o.depth = {Format::Depth32Float, CompareOp::GreaterEqual, true};
-      o.cullMode = culls[c];
-      o.sampleCount = 4;
-      o.label = "tier1.opaque";
-      if (!(opaque[int(culls[c])] = dev.createRenderPipeline(o))) throw std::runtime_error("Tier1Pass: opaque pipeline");
-      RenderPipelineDesc b = o;
-      b.vertex = {build_module, "vsMesh"};
-      b.fragment = {build_module, metal ? "fsBuildGated" : "fsBuild"};
-      b.bindGroupLayouts = build_layouts;
-      b.colorTargets = {};
-      b.depth = {Format::Depth32Float, CompareOp::Always, false};
-      b.label = "tier1.abuf_px_cs.build";
-      if (!(build[int(culls[c])] = dev.createRenderPipeline(b))) throw std::runtime_error("Tier1Pass: build pipeline");
-    }
     {  // cards: no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
       card_module = module(shaders::tier1_card_build(), card_layouts, 3);
       RenderPipelineDesc c;
@@ -498,6 +476,45 @@ struct Tier1Pass::Impl {
     r.bindGroupLayouts = resolve_layouts;
     r.label = "tier1.abuf_px_cs.resolve";
     if (!(resolve = dev.createComputePipeline(r))) throw std::runtime_error("Tier1Pass: resolve pipeline");
+  }
+
+  // The opaque and build pipelines of light form `form`, made on its first use (in record, on the
+  // recording thread): three cull modes each, from the modules made at construction. A creation that
+  // throws leaves the form not ready, and the next use makes only what is missing.
+  void ensure_light_form(uint32_t form) {
+    if (form_ready[form]) return;
+    const std::string suffix = detail::light_suffix(form);
+    const std::string fs_opaque = "fsOpaque" + suffix, fs_build = std::string(metal ? "fsBuildGated" : "fsBuild") + suffix;
+    static const VertexAttribute attrs[] = {{0, VertexFormat::Float3, 0}, {1, VertexFormat::Float3, 12}};
+    const VertexBufferLayout vl[] = {{24, StepMode::Vertex, attrs}};
+    const CullMode culls[3] = {CullMode::None, CullMode::Front, CullMode::Back};
+    for (int c = 0; c < 3; ++c) {
+      ColorTargetState ct[2];
+      ct[0].format = Format::RGBA16Float;
+      ct[1].format = Format::R32Uint;
+      RenderPipelineDesc o;
+      o.vertex = {opaque_module, "vsMesh"};
+      o.fragment = {opaque_module, fs_opaque.c_str()};
+      o.bindGroupLayouts = opaque_layouts;
+      o.vertexBuffers = vl;
+      o.colorTargets = ct;
+      o.depth = {Format::Depth32Float, CompareOp::GreaterEqual, true};
+      o.cullMode = culls[c];
+      o.sampleCount = 4;
+      o.label = "tier1.opaque";
+      RenderPipeline*& op = opaque[form][int(culls[c])];
+      if (!op && !(op = dev.createRenderPipeline(o))) throw std::runtime_error("Tier1Pass: opaque pipeline");
+      RenderPipelineDesc b = o;
+      b.vertex = {build_module, "vsMesh"};
+      b.fragment = {build_module, fs_build.c_str()};
+      b.bindGroupLayouts = build_layouts;
+      b.colorTargets = {};
+      b.depth = {Format::Depth32Float, CompareOp::Always, false};
+      b.label = "tier1.abuf_px_cs.build";
+      RenderPipeline*& bp = build[form][int(culls[c])];
+      if (!bp && !(bp = dev.createRenderPipeline(b))) throw std::runtime_error("Tier1Pass: build pipeline");
+    }
+    form_ready[form] = true;
   }
 
   Texture* texture(Format f, uint32_t samples, uint32_t usage, const char* label) {
@@ -568,10 +585,12 @@ struct Tier1Pass::Impl {
       if (l) dev.destroy(l);
     for (ShaderModule* m : {tile_depth_module})
       if (m) dev.destroy(m);
-    for (RenderPipeline* p : opaque)
-      if (p) dev.destroy(p);
-    for (RenderPipeline* p : build)
-      if (p) dev.destroy(p);
+    for (auto& form : opaque)
+      for (RenderPipeline* p : form)
+        if (p) dev.destroy(p);
+    for (auto& form : build)
+      for (RenderPipeline* p : form)
+        if (p) dev.destroy(p);
     if (resolve) dev.destroy(resolve);
     if (card_build) dev.destroy(card_build);
     for (BindGroupLayout* l : {opaque_layouts[0], build_layouts[0], build_layouts[1], resolve_layouts[0], resolve_layouts[1], card_layouts[0],
@@ -737,7 +756,7 @@ struct Tier1Pass::Impl {
 
   // Records step `step` of the tile variant, band by band (tile_mtl.mm).
   template <class SceneGroup>
-  void record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group);
+  void record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, uint32_t form, SceneGroup& scene_group, PassTimer* timer);
 
   // A buffer of at least `size` bytes, replaced (the old one released once its submissions complete).
   void ensure(Buffer*& b, uint64_t size, uint32_t usage, const char* label) {
@@ -749,7 +768,8 @@ struct Tier1Pass::Impl {
 };
 
 template <class SceneGroup>
-void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, SceneGroup& scene_group) {
+void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, uint32_t form, SceneGroup& scene_group,
+                                  PassTimer* timer) {
   enc.clearBuffer(resolve_counters, 0, 16);
   BindGroup* depth_group = nullptr;
   {
@@ -773,6 +793,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     else
       enc.clearBuffer(stripes, 0, stripe_bytes);
     detail::TileBindings t;
+    t.light_form = form;
     t.scene = scene_group(b, tile_layouts[0]);
     t.uniforms = S.uniforms;
     t.draws = S.draws;
@@ -789,7 +810,9 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     t.depth = tile_resolved_depth;
     t.y0 = y0;
     t.y1 = y1;
+    if (timer) timer->begin(enc, Phase::Tile);
     tile_pass->record(enc, p, step, t);
+    if (timer) timer->end(enc, Phase::Tile);
     enc.copyBufferToBuffer(stripes, 0, S.readback, S.rb.words.size() * 4, stripe_bytes);
     for (uint32_t k = 0; k < detail::kTileStripes; ++k) {
       S.rb.words.insert(S.rb.words.end(), {Readback::Nodes, Readback::RefusedLo, Readback::RefusedHi});
@@ -798,6 +821,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     // Sample 0 of the band's depth into Y10 before the next band's pass resolves its own over it.
     BindGroup* scene = scene_group(b, tile_depth_layouts[0]);
     BindGroup* groups[] = {scene, depth_group};
+    if (timer) timer->begin(enc, Phase::TileDepth);
     ComputePass* c = enc.beginComputePass({groups, "tier1.tile.depth"});
     if (!c) throw std::runtime_error("Tier1Pass: the tile depth pass was refused");
     c->setPipeline(tile_depth);
@@ -805,6 +829,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     c->setBindGroup(1, depth_group);
     c->dispatch((width + 7) / 8, (y1 - y0 + 7) / 8, 1);
     c->end();
+    if (timer) timer->end(enc, Phase::TileDepth);
   }
   enc.copyBufferToBuffer(resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Readback::Unresolved);
@@ -819,6 +844,7 @@ Tier1Pass::~Tier1Pass() = default;
 
 const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
 uint32_t Tier1Pass::bands() const { return impl_->bands; }
+expr::PrepassStats Tier1Pass::prepass_stats() const { return impl_->prepass ? impl_->prepass->stats() : expr::PrepassStats{}; }
 uint64_t Tier1Pass::node_capacity() const { return impl_->node_cap; }
 uint64_t Tier1Pass::store_capacity() const { return impl_->store_cap; }
 uint64_t Tier1Pass::device_bytes() const {
@@ -859,6 +885,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       per_step = per_step || (k->params() && k->params()->size() > k->leaf_count());
   }
   p->steps3d = per_step ? shutter_steps : 1;
+  p->lights = nlights;
 
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100())));
   const double aspect = double(I.width) / double(I.height);
@@ -1056,7 +1083,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   S.rb.words.clear();
 }
 
-const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepared& p, uint32_t step) {
+const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepared& p, uint32_t step, PassTimer* timer) {
   Impl& I = *impl_;
   Impl::Slot& S = I.slot.at(s);
   const uint32_t bands = S.bands;
@@ -1071,10 +1098,12 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     S.groups.push_back(g);
     return g;
   };
+  const uint32_t form = detail::light_form(p.lights, I.dynamic_lights);
   if (I.tile) {
-    I.record_tile(enc, S, p, step, scene_group);
+    I.record_tile(enc, S, p, step, form, scene_group, timer);
     return I.y10;
   }
+  I.ensure_light_form(form);
   BindGroup* scene0 = scene_group(0, I.opaque_layouts[0]);
 
   // Opaque pass: every target cleared, so a frame with no opaque draw still holds "nothing drawn".
@@ -1091,10 +1120,12 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     rp.vertexBuffers = p.vertex_buffers;
     rp.indexBuffers = p.index_buffers;
     rp.label = "tier1.opaque";
+    if (timer) timer->begin(enc, Phase::Opaque);
     RenderPass* pass = enc.beginRenderPass(rp);
     if (!pass) throw std::runtime_error("Tier1Pass: the opaque pass was refused");
-    detail::draw_list(*pass, p, step, p.opaque, I.opaque, groups);
+    detail::draw_list(*pass, p, step, p.opaque, I.opaque[form], groups);
     pass->end();
+    if (timer) timer->end(enc, Phase::Opaque);
   }
 
   enc.clearBuffer(I.heads, 0, uint64_t(I.width) * I.height * 4);
@@ -1146,10 +1177,11 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       rp.indexBuffers = p.index_buffers;
       rp.label = "tier1.abuf_px_cs.build";
       rp.raceFreeBuffers = {&I.nodes, 1};  // race-free (rhi.h): a fragment writes only its own atomically indexed node; none is read here
+      if (timer) timer->begin(enc, Phase::Build);
       RenderPass* pass = enc.beginRenderPass(rp);
       if (!pass) throw std::runtime_error("Tier1Pass: the build pass was refused");
       pass->setScissor(0, y0, I.width, y1 - y0);
-      detail::draw_list(*pass, p, step, p.translucent, I.build, std::span<BindGroup* const>(groups, 2));
+      detail::draw_list(*pass, p, step, p.translucent, I.build[form], std::span<BindGroup* const>(groups, 2));
       if (!p.cards.empty()) {
         // The cards' glyph quads, six vertices each, after the translucent meshes (FD10).
         pass->setPipeline(I.card_build);
@@ -1159,11 +1191,13 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
         for (const Prepared::Card& c : p.cards) pass->draw(6 * c.glyphs, 1, 6 * c.first_glyph, 0);
       }
       pass->end();
+      if (timer) timer->end(enc, Phase::Build);
       enc.copyBufferToBuffer(I.build_counter, 0, S.readback, S.rb.words.size() * 4, 12);
       S.rb.words.insert(S.rb.words.end(), {Impl::Readback::Nodes, Impl::Readback::RefusedLo, Impl::Readback::RefusedHi});
     }
     BindGroup* scene = scene_group(b, I.resolve_layouts[0]);
     BindGroup* groups[] = {scene, resolve_group};
+    if (timer) timer->begin(enc, Phase::Resolve);
     ComputePass* c = enc.beginComputePass({groups, "tier1.abuf_px_cs.resolve"});
     if (!c) throw std::runtime_error("Tier1Pass: the resolve pass was refused");
     c->setPipeline(I.resolve);
@@ -1171,6 +1205,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     c->setBindGroup(1, resolve_group);
     c->dispatch((I.width + 7) / 8, y1 - y0, 1);
     c->end();
+    if (timer) timer->end(enc, Phase::Resolve);
   }
   enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Impl::Readback::Unresolved);

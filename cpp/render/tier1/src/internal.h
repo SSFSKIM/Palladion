@@ -24,6 +24,17 @@ double srgb_decode(double e);
 // ---- GPU records (match shaders/tier1/tier1_scene.slang) ----------------------------------------
 
 inline constexpr std::uint32_t kMaxLights = 8;
+// The shading's light forms (shaders/tier1/tier1_geometry.slang, kLightsSpecialised): form n < kLightForms - 1
+// is compiled for n lights (entry points fsOpaqueL<n>, fsBuild[Gated]L<n>; the tile pass's function
+// constant n), the last loops over the step's count (no suffix; the tile pass's constant -1). The two
+// are bit-identical (FrameGpuTest.LightFormsAreBitIdentical), so the form enters no key.
+inline constexpr std::uint32_t kLightsSpecialised = 2;
+inline constexpr std::uint32_t kLightForms = kLightsSpecialised + 2;
+inline constexpr std::uint32_t kLightsDynamicForm = kLightForms - 1;
+inline std::uint32_t light_form(std::uint32_t lights, bool force_dynamic) {
+  return !force_dynamic && lights <= kLightsSpecialised ? lights : kLightsDynamicForm;
+}
+inline std::string light_suffix(std::uint32_t form) { return form == kLightsDynamicForm ? std::string() : "L" + std::to_string(form); }
 inline constexpr std::uint32_t kFlagTranslucent = 1, kFlagDisplay = 2;
 inline constexpr std::uint64_t kUniformStride = 512;
 
@@ -120,6 +131,7 @@ namespace palladion::render::tier1 {
 
 struct Prepared {
   std::uint32_t draw_count = 0, steps3d = 1;
+  std::uint32_t lights = 0;                         // directional lights, the same at every step
   std::vector<detail::StepUniforms> steps;          // per 3D step, band fields filled at begin
   std::vector<detail::DrawRecord> records;          // step-major: steps3d x draw_count
   std::vector<std::uint32_t> entities;              // the entity table: per mesh draw (slot = draw), then per card
@@ -186,6 +198,7 @@ inline constexpr std::uint64_t kTileStripeStride = 64;  // bytes between two str
 
 // What one band of one step of the tile pass reads and writes.
 struct TileBindings {
+  std::uint32_t light_form = kLightsDynamicForm;  // the shading's light form (kLightForms)
   rhi::BindGroup* scene = nullptr;  // group 0 of tier1_tile.slang: the step's (and band's) uniforms, the draws
   rhi::Buffer* uniforms = nullptr;  // the buffers behind `scene`, for the native declaration
   rhi::Buffer* draws = nullptr;

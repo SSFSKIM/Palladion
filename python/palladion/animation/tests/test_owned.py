@@ -180,18 +180,6 @@ def test_circumscribe_frames_a_part_by_its_box(fake) -> None:
                                    [*(S.max(axis=0) - S.min(axis=0) + 0.4)[:2], 1.0], rtol=0, atol=1e-9)
 
 
-def test_a_reveal_of_a_part_stays_refused(fake) -> None:
-    from palladion import Create
-
-    eq = _equation()
-    s = Scene(fps=30)
-    s.add(eq)
-    s.timeline = Sequential(Create(eq[1]))
-    with pytest.raises(NotImplementedError, match="cannot be revealed by proportion"):
-        s.to_wire()
-
-
-
 # -- where a member's map cannot be written in its owner's coordinates: refused ---------------
 def _member_scene(make, *, owner=None, pose=None):
     """`make(a, b, box)` on the timeline, `a` and `b` members of an owner (`golden.Owned`

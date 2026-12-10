@@ -36,7 +36,7 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.mobject import VMobject
-from palladion.mobject.values import Vector, as_point
+from palladion.mobject.values import Vector, as_point, split_constant
 from palladion.mobject.values import point as point_of
 from palladion.theme.colors import BLACK
 from palladion.theme.constants import DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DOWN, LEFT, ORIGIN, RIGHT, UP
@@ -190,6 +190,13 @@ def _quarter(point, k: int):
     return point_of([x, y, z])
 
 
+def _difference(a, b):
+    """`a - b`, a number where the two differ by a number (an expression they share
+    cancels: a target moved by an expression keeps its width)."""
+    (ea, ca), (eb, cb) = split_constant(a), split_constant(b)
+    return ca - cb if ea is eb else a - b
+
+
 class Brace(VMobject):
     """A curly brace on the `direction` side of `mobject`, `buff` from it, as wide as it;
     `sharpness` lengthens the straight runs (the tips stay the template's size).
@@ -239,8 +246,15 @@ class Brace(VMobject):
         self.shift(left - self.get_corner(UP + LEFT) + (Vector(DOWN) * buff if varies(buff) else buff * DOWN))
         if isinstance(angle, np.ndarray):  # a turn given by its matrix
             self.apply_matrix(angle, about_point=ORIGIN)
+            self._built_axis = None
         else:
             self.rotate(angle, about_point=ORIGIN)
+            # Built along an axis, the tip points straight out from the centre whatever the
+            # brace's width (the template is symmetric about its cusp): Manim's rounded
+            # direction is that axis while the brace keeps the shape it was built with.
+            axis = np.round(np.array([np.sin(angle), -np.cos(angle), 0.0]), 12)
+            self._built_axis = axis if np.count_nonzero(axis) == 1 else None
+        self._built_pts = self._pts
 
     def _measure(self, mobject, direction):
         """The lower left corner and the width of the target turned by `-angle` about the
@@ -255,7 +269,7 @@ class Brace(VMobject):
             turned.rotate(-angle, about_point=ORIGIN)
             left = turned.get_corner(DOWN + LEFT)
             right = turned.get_corner(DOWN + RIGHT)
-            return left, right[0] - left[0], angle
+            return left, _difference(right[0], left[0]), angle
         if direction[0] != 0 and direction[1] != 0:
             raise TypeError(f"{type(self).__name__}: a brace on a live view is measured along the view's box (a view "
                             "takes no turn), which is turned by quarter turns only, so its direction is UP, DOWN, LEFT "
@@ -264,7 +278,7 @@ class Brace(VMobject):
         k = int(round(angle / (np.pi / 2))) % 4  # quarter turns that take `direction` to DOWN
         left = _quarter(mobject.get_corner(_quarter(DOWN + LEFT, k)), -k)
         right = _quarter(mobject.get_corner(_quarter(DOWN + RIGHT, k)), -k)
-        return left, right[0] - left[0], angle
+        return left, _difference(right[0], left[0]), angle
 
     def generate_points(self) -> None:
         self._set_points(self._template_points)
@@ -276,13 +290,42 @@ class Brace(VMobject):
         """Puts `mob` beyond the brace's tip: `next_to` the tip in the rounded direction,
         or centred on the tip and moved out by half its width plus `buff`."""
         if use_next_to:
-            mob.next_to(self.get_tip(), np.round(self.get_direction()), **kwargs)
+            mob.next_to(self.get_tip(), self._rounded_direction(), **kwargs)
         else:
             mob.move_to(self.get_tip())
             buff = kwargs.get("buff", DEFAULT_MOBJECT_TO_MOBJECT_BUFFER)
             shift_distance = mob.width / 2.0 + buff
             mob.shift(self.get_direction() * shift_distance)
         return self
+
+    def _rounded_direction(self) -> np.ndarray:
+        """Manim's `np.round(get_direction())`, which picks the side of a mobject put at
+        the tip, so it is a number. Where only a translation varies it is the direction read
+        without it, unless a component is within 1e-9 of a half, where the translation's own
+        rounding decides Manim's side. Where the direction is an expression, it is the axis a
+        standard brace (Brace's own template) was built along while it keeps that shape, with
+        no owner. Otherwise it is refused, naming the form that follows the tip. Parity ends
+        where the coordinates no longer resolve the cusp's depth (a brace about 1e16 wide)."""
+        tip, center = self.get_tip(), self.get_center()
+        vect = tip - center
+        if not isinstance(vect, Vector) or vect.dtype != object:
+            return np.round(vect / np.linalg.norm(vect))
+        translated = self._translated_direction(tip, center)
+        if translated is not None:
+            d = translated / np.linalg.norm(translated)
+            if not np.any(np.abs(np.abs(d) - 0.5) < 1e-9):
+                return np.round(d)
+        else:
+            from palladion.mobject.membership import owner_of
+            from palladion.mobject.vmobject import _identity
+
+            if (self._built_axis is not None and self._pts is self._built_pts and _identity(self.node)
+                    and not self._submobjects and owner_of(self) is None
+                    and type(self).generate_points is Brace.generate_points):
+                return self._built_axis.copy()
+        raise TypeError(f"{type(self).__name__}.put_at_tip: the brace's direction varies here, and its rounding "
+                        "decides which side of the mobject meets the tip, which is fixed when the scene is written; "
+                        "use `put_at_tip(mob, use_next_to=False)`, which follows the tip along the direction")
 
     def get_text(self, *text: str, **kwargs):
         """A new `Tex` of `text` put at the tip (`put_at_tip`'s keywords)."""
@@ -305,9 +348,39 @@ class Brace(VMobject):
         return self.points[28]
 
     def get_direction(self) -> np.ndarray:
-        """The unit vector from the brace's centre to its tip."""
-        vect = self.get_tip() - self.get_center()
+        """The unit vector from the brace's centre to its tip: numbers where a translation
+        that varies (a `buff`, a target's place) moves the tip and the centre alike, else an
+        expression."""
+        tip, center = self.get_tip(), self.get_center()
+        vect = tip - center
+        if isinstance(vect, Vector) and vect.dtype == object:
+            vect = self._translated_direction(tip, center)
+            if vect is None:
+                vect = tip - center
+                return vect / norm(vect)
         return vect / np.linalg.norm(vect)
+
+    def _translated_direction(self, tip, center):
+        """`tip - center` as numbers where only a translation varies, else None: each
+        component's expression cancels, or the brace's own points are numbers and nothing
+        but a translation stands between them and the scene (no turn of its own or of an
+        owner), so the difference is read where the brace stands untranslated."""
+        parts = []
+        for t, c in zip(tip, center, strict=True):
+            (et, ct), (ec, cc) = split_constant(t), split_constant(c)
+            if et is not ec:
+                break
+            parts.append(ct - cc)
+        else:
+            return np.array(parts)
+        from palladion.mobject.membership import owner_of
+        from palladion.mobject.vmobject import _identity
+
+        if self._pts.dtype == object or not _identity(self.node) or self._submobjects or owner_of(self) is not None:
+            return None
+        local = VMobject()
+        local._set_points(self._pts)
+        return self._pts[28] - np.asarray(local.get_center(), dtype=float)
 
 
 class BraceBetweenPoints(Brace):
@@ -379,6 +452,7 @@ class ArcBrace(Brace):
             self.shift(RIGHT * np.log(0.3))
 
         self.apply_complex_function(np.exp)
+        self._built_axis = None  # mapped through exp: no longer the direction it was built with
         self.shift(arc.get_arc_center())
 
 

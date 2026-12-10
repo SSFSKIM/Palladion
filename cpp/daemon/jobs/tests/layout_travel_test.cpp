@@ -107,7 +107,7 @@ S::LayoutItemT& item(et::Package& p, std::uint32_t node) {
 // A pose of `node` at the end of `interval`, its provenance at line 40 + its index.
 S::LayoutPoseT& pose(et::Package& p, std::uint32_t node, std::uint32_t interval, std::uint32_t rate = kLinear) {
   auto x = std::make_unique<S::LayoutPoseT>();
-  x->container = node;
+  x->node = node;
   x->interval = interval;
   x->rate = rate;
   x->provenance = et::at_line(40 + std::uint32_t(p.pkg->composition->layout_poses.size()));

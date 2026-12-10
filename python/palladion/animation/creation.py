@@ -30,9 +30,10 @@ from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change, _handles_only
 
+from . import dashed_reveal
 from ._base import ManimAnimation
 from ._direct import placed
-from .reveal import drawn_members, refuse_typeset_items
+from .reveal import drawn_members, paint_nodes, refuse_typeset_items
 
 
 class _Prepared(ManimAnimation):
@@ -62,14 +63,15 @@ def _revealed(m, start, end, what: str) -> list:
     """`m._reveal(start, end)`, refused for a dashed path: Manim reveals a
     `DashedVMobject` dash after dash (its dashes are its members), and here its dashes
     are one path node's pattern laid along the whole path, which the trim cuts, gaps
-    included (the execution file's open decision on `Create` of a dashed shape)."""
-    node = m.node
-    if getattr(node, "dash", None) is not None:
+    included. `Create` draws one dash after another (`dashed_reveal.py`); the other
+    reveals (`DrawBorderThenFill`, `Write`, `ShowPassingFlash`) draw or style several
+    dashes at once, each its own way, which one path's trim and paint cannot hold."""
+    if dashed_reveal.is_dashed(m):
         raise NotImplementedError(
-            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, and here its dashes are one path's "
-            "pattern, which a reveal trims along the whole path, the gaps taking their share of the time. Until a "
-            "reveal by dash exists, reveal a VGroup of the dashes as separate paths (each a path of its own), or "
-            "fade the dashed shape in")
+            f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, several at once each its own way, "
+            "and here its dashes are one path's pattern, with one visible range and one paint. Create it (Create "
+            "draws the dashes one after another), reveal a VGroup of the dashes as separate paths (each a path of "
+            "its own), or fade the dashed shape in")
     return m._reveal(start, end)
 
 
@@ -79,9 +81,9 @@ class ShowPartial(_Prepared):
     `a`, which is the animation's under its rate function and lag (`alpha`), as the
     member answers for that part (`Mobject._reveal`: a path its trim).
 
-    The members are asked at the hand-over (`_prepare`), where an equation declares its
-    glyphs: a reveal of an equation is always per glyph, each with its own range under
-    the lag, as Manim's is.
+    The members are asked at the hand-over (`_prepare`), after it has declared the
+    glyphs of the subject this names (`_members_needed`): a reveal of an equation is
+    always per glyph, each with its own range under the lag, as Manim's is.
 
     Manim reveals the part of the member as it stands when the animation starts (a
     copy, `pointwise_become_partial` of it); here the part of the whole path. Where the
@@ -89,22 +91,51 @@ class ShowPartial(_Prepared):
     it partial, or one beside this changes it), the reveal is refused once the clips are
     written (`_check`)."""
 
+    def _members_needed(self) -> list:
+        """The subject, drawn by its members: an equation's or a text's glyphs."""
+        return [self.mobjects[0]]
+
     def _bounds(self, a) -> tuple:
         """`(start, end)` proportions at member progress `a`; None for an end that stays."""
         raise NotImplementedError
 
+    _by_dash = False  # whether a dashed path is drawn dash after dash (Create), else refused
+
     def _set_up(self) -> list:
         members = drawn_members(self.mobjects[0])
-        n = len(members)
         lo, hi = self._bounds(0.0)
         start = None if lo is None else (lambda a: self._bounds(a)[0])
         end = None if hi is None else (lambda a: self._bounds(a)[1])
         what = type(self).__name__
-        return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+        if not (self._by_dash and any(dashed_reveal.is_dashed(m) for m in members)):
+            n = len(members)
+            return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
+        # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
+        # each with its own slot in the lag; the shape itself has no points there.
+        plans = [dashed_reveal.plan(m, what) if dashed_reveal.is_dashed(m) else None for m in members]
+        total = sum(1 if p is None else len(p[0]) for p in plans)
+        out, k = [], 0
+        for m, p in zip(members, plans, strict=True):
+            if p is None:
+                out.append((_member(k, total), _revealed(m, start, end, what)))
+                k += 1
+            elif p[0]:
+                spans, offset, equal = p
+                out.append((dashed_reveal._ByDash(m, spans, k, total, offset, equal, what),
+                            m._reveal(None, lambda e: e)))
+                k += len(spans)
+        return out
 
     def _check(self, compiler) -> None:
         super()._check(compiler)
         _check_whole(self, compiler)
+        _check_dashes(self, compiler)
+
+
+# How far short of its side a range end may fall and still cover the path: the roundoff of
+# Manim's member progress, which at its end is `p · full - index · lag` (0.9999999999999999
+# for the last of three members at lag 0.2), kept as Manim computes it.
+_ROUNDOFF = 1e-12
 
 
 def _check_whole(anim, compiler) -> None:
@@ -115,41 +146,118 @@ def _check_whole(anim, compiler) -> None:
     What the author set is not refused: a forward reveal moves the end of the range and
     leaves a start the author set where it is. So an end is checked only where something
     before the reveal wrote it, and it covers the path where its value is known to reach
-    past its side (`trim_start <= 0`, `trim_end >= 1`: Manim's `pointwise_become_partial`
-    and the engine's trim both give the whole path there, as a lagged reveal whose rate
-    function overshoots leaves it)."""
+    past its side (`trim_start <= 0`, `trim_end >= 1`, each to within `_ROUNDOFF`:
+    Manim's `pointwise_become_partial` and the engine's trim both give the whole path
+    there, as a lagged reveal whose rate function overshoots leaves it)."""
     what = type(anim).__name__
+    start, end = (lambda v: v <= _ROUNDOFF), (lambda v: v >= 1.0 - _ROUNDOFF)
+    trim = (("trim_start", 0, "trim_start", start), ("trim_end", 0, "trim_end", end))
+    # A plot's reveal (V7) moves a tracker of its own whose two components are its range's ends; that
+    # tracker is the Change's node, and its `visible_range` is the curve node it reveals.
+    ranged = (("value", 0, "range's start", start), ("value", 1, "range's end", end))
     seen = set()
     for _, made in anim._ready():
         for c in made:
             node = c.node
-            if id(node) in seen or c.prop not in ("trim_start", "trim_end"):
+            ends = trim if c.prop in ("trim_start", "trim_end") else ranged if (
+                c.prop == "value" and getattr(node, "visible_range", False)) else None
+            if id(node) in seen or ends is None:
                 continue
             seen.add(id(node))
-            for prop, covers in (("trim_start", lambda v: v <= 0.0), ("trim_end", lambda v: v >= 1.0)):
+            for prop, k, name, covers in ends:
                 writers = [w for w in compiler.writers(node, prop) if w is not anim]
                 beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
                 if beside:
-                    why = f"{type(beside[0]).__name__} changes its {prop} beside it"
+                    why = f"{type(beside[0]).__name__} changes its {name} beside it"
                 elif any(compiler.before(w, anim) for w in writers):
                     held = compiler.held(node, prop, at=anim)
-                    if held is not None and covers(held[0]):
+                    if held is not None and covers(held[k]):
                         continue
-                    why = (f"its {prop} when it starts is "
-                           f"{'not known at compile' if held is None else f'{held[0]:g}'}, left by an animation "
+                    why = (f"its {name} when it starts is "
+                           f"{'not known at compile' if held is None else f'{held[k]:g}'}, left by an animation "
                            "before it")
                 else:
                     continue  # the author's value
+                shown = node if ends is trim else node.visible_range  # a plot's: the curve it reveals
                 raise NotImplementedError(
-                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
+                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {shown.type_name} {shown.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
                     "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
 
 
+def _check_dashes(anim, compiler) -> None:
+    """Refuses a dashed path drawn dash after dash whose dashes may not be where Manim's
+    are when the reveal plays. Manim cuts its dashes when the shape is made, and every
+    later edit moves the pieces it cut; the engine lays them again at each instant, on the
+    path as it then is. So refused: a dash offset changed beside the reveal, or before it to
+    another value; and a change of the path's points (a warp) beside it, or before it
+    unless it is a map that cutting commutes with (`_keeps_cut`). A node's own transform
+    (a shift, turn or scale, `.animate` or `Rotate`) is applied after the dashes are laid,
+    as Manim applies it to its pieces, and is never refused."""
+    what = type(anim).__name__
+    for f, _ in anim._ready():
+        if not isinstance(f, dashed_reveal._ByDash):
+            continue
+        node, why = f.node, None
+        for w in compiler.writers(node, "dash_offset"):
+            if w is anim or compiler.before(anim, w):
+                continue
+            if not compiler.before(w, anim):
+                why = f"{type(w).__name__} changes its dash offset beside it"
+            else:
+                held = compiler.held(node, "dash_offset", at=anim)
+                if held is None or held[0] != f.offset:
+                    why = f"{type(w).__name__} changes its dash offset before it"
+            if why:
+                break
+        for w in [] if why else compiler.writers(node, "geometry"):
+            if w is anim or compiler.before(anim, w):
+                continue
+            if not compiler.before(w, anim):
+                why = f"{type(w).__name__} changes its points beside it"
+            else:
+                why = _keeps_cut(w, f.equal_lengths)
+            if why:
+                break
+        if why:
+            raise NotImplementedError(
+                f"{what} at {anim.site[0]}:{anim.site[1]} draws {node.type_name} {node.key or ''}".rstrip()
+                + f" dash after dash, and {why}: Manim cuts the dashes when the shape is made and moves the "
+                "pieces it cut, where the engine lays them on the path as it is. Change the dash offset or the "
+                "points after the Create, move the shape by its own transform (shift, rotate, scale), or Create "
+                "a shape made as it will be drawn")
+
+
+def _keeps_cut(w, equal_lengths: bool) -> str | None:
+    """Why a warp `w` before the reveal moves Manim's dashes off the engine's, None where it
+    does not. An affine map takes the subcurve of an image to the image of the subcurve,
+    so dashes placed by proportion of curves stay Manim's under any; dashes placed by
+    equal lengths stay Manim's only under a similarity, which scales every length alike.
+    The affine maps the compile can prove are `ApplyMatrix`'s whose matrix is numbers."""
+    from .pointwise import ApplyMatrix
+
+    name = type(w).__name__
+    m = getattr(w, "matrix", None)
+    if not isinstance(w, ApplyMatrix) or m is None or m.dtype == object:
+        return (f"{name} changes its points before it by a map not proven affine (Manim maps each cut dash's "
+                "anchors and handles)")
+    if equal_lengths:
+        a = np.asarray(m, dtype=float)[:2, :2]
+        g = a.T @ a
+        k = max(abs(g[0, 0]), abs(g[1, 1]), 1e-300)
+        if abs(g[0, 0] - g[1, 1]) > 1e-12 * k or abs(g[0, 1]) > 1e-12 * k:
+            return (f"{name} changes its points before it by a map that is not a similarity, and its dashes are "
+                    "laid by equal lengths, which such a map makes unequal")
+    return None
+
+
 class Create(ShowPartial):
     """Draws `mobject` from the start of each of its paths to the end, one member after
-    another (`lag_ratio` 1), and puts it on screen."""
+    another (`lag_ratio` 1), and puts it on screen. A dashed path is drawn dash after
+    dash, each dash a member of the lag as in Manim (`dashed_reveal.py`)."""
+
+    _by_dash = True
 
     def __init__(self, mobject, lag_ratio: float = 1.0, introducer: bool = True, *, run_time=1.0, rate_func=smooth,
                  reverse_rate_function: bool = False, name: str | None = None, remover: bool = False,
@@ -224,6 +332,10 @@ class DrawBorderThenFill(_Prepared):
                          reverse_rate_function=reverse_rate_function, name=name, remover=remover,
                          suspend_mobject_updating=suspend_mobject_updating, introducer=introducer, key=key)
         self.stroke_width, self.stroke_color = stroke_width, stroke_color
+
+    def _members_needed(self) -> list:
+        """The subject, drawn by its members: an equation's or a text's glyphs."""
+        return [self.mobjects[0]]
 
     def _members(self) -> list:
         """The drawn members, in the order the lag takes them."""
@@ -332,7 +444,7 @@ class Write(DrawBorderThenFill):
         the first read and held."""
         held = self.__dict__.get("_defaults")
         if held is None:
-            length = len(drawn_members(self.mobjects[0]))
+            length = _drawn_count(self.mobjects[0])
             held = self.__dict__["_defaults"] = ((1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2))
         return held
 
@@ -360,6 +472,28 @@ class Write(DrawBorderThenFill):
 
     def _members(self) -> list:
         return drawn_members(self.mobjects[0], inverted=self.reverse)
+
+
+def _drawn_count(subject) -> int:
+    """`len(drawn_members(subject))` as it will be once the typesets in it are declared,
+    declaring nothing (a read decides no declaration): the members with points of a
+    family walk, each once, a typeset, a part or a glyph giving its glyphs as keys
+    (`_drawn_keys`, V6) instead of being walked, so a glyph a whole and its part both
+    reach counts once, as Manim's walk removes repeats."""
+    seen, keys, stack, memo = set(), {}, [subject], {}  # memo: one count's provider answers (V6)
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        own = getattr(m, "_drawn_keys", None)
+        if callable(own):
+            keys.update(dict.fromkeys(own(memo)))
+            continue
+        if m._has_own_points():
+            keys[id(m)] = None
+        stack.extend(reversed(m._submobjects))
+    return len(keys)
 
 
 class Unwrite(Write):
@@ -436,7 +570,7 @@ class SpiralIn(_Prepared):
             return value
 
         return [Change(node, prop, faded(o))
-                for m in drawn_members(shape) for node in m._paint_nodes()
+                for node in paint_nodes(shape)
                 for prop, o in (("fill_opacity", fill), ("stroke_opacity", stroke))]
 
 
@@ -451,7 +585,7 @@ def _center_of_mass(shape):
     its family's control points, each member's own points under its world transform
     then (captured reads, AD7)."""
     total, count = [0.0, 0.0, 0.0], 0
-    for m in drawn_members(shape):
+    for m in shape.family_members_with_points():  # what it holds now: no glyph is declared for it
         pts = getattr(m, "_pts", None)
         if pts is None or pts.dtype == object:
             raise NotImplementedError(f"SpiralIn turns each shape about its centre of mass, the mean of its control "
@@ -507,13 +641,20 @@ class ShowIncreasingSubsets(_Prepared):
         return X.where(i < self._count(p, n), 1.0, 0.0)
 
     def _set_up(self) -> list:
+        """The submobjects, counted here; the nodes that draw each one's paint are asked
+        when the clips are written (`changes`), as `_paint_nodes` is meant to be asked:
+        an equation among them that a later item declares at its own `_prepare` is then
+        drawn by its glyph nodes in every export, not by its own node in the first."""
         refuse_typeset_items(self.mobjects[0], type(self).__name__)
         subs = self._submobjects()
         n = len(subs)
-        return [(lambda anim, p, i=i: anim._opacity(p, i, n),
-                 [Change(node, prop, _shown) for m in drawn_members(s) for node in m._paint_nodes()
-                  for prop in ("fill_opacity", "stroke_opacity")])
-                for i, s in enumerate(subs)]
+        return [(lambda anim, p, i=i: anim._opacity(p, i, n), s) for i, s in enumerate(subs)]
+
+    def changes(self) -> list[Change]:
+        return [replace(c, value=lambda p, cur, c=c, f=f: c.value(f(self, p), cur))
+                for f, s in self._ready()
+                for c in [Change(node, prop, _shown) for node in paint_nodes(s)
+                          for prop in ("fill_opacity", "stroke_opacity")]]
 
 
 def _shown(opacity, cur):

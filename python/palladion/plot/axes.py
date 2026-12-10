@@ -21,7 +21,7 @@ that varies with time gives coordinates that do, never numbers.
 node: `x_axis` and `y_axis` (whose own parts are keyed from those keys, `number_line.py`),
 a polar plane's rays `ray<i>`, circles `ring<i>` and azimuth labels `azimuth<i>`.
 
-`plot` is the fixture's (AD12), kept as it was until V7's M2 gives the curves.
+Graphs, areas and the rest of the plotting family are `graphing.py`'s (M2).
 """
 
 from __future__ import annotations
@@ -32,28 +32,24 @@ import numbers
 import numpy as np
 
 from palladion import expr as X
-from palladion.core import Group, ParametricCurve, SampledCurve
+from palladion.core import Group
 from palladion.expr import Expr
 from palladion.geometry.arc import Circle
 from palladion.geometry.line import Arrow, Line
 from palladion.mobject import Mobject, VGroup
 from palladion.mobject.owner import Owner
-from palladion.mobject.placement import _numbers
-from palladion.mobject.style import apply_style
 from palladion.mobject.values import Vector, as_point, fold
 from palladion.mobject.values import point as make_point
-from palladion.theme.colors import BLUE_D, WHITE
+from palladion.theme.colors import BLUE_D, PURE_YELLOW
 from palladion.theme.constants import (DEFAULT_MOBJECT_TO_EDGE_BUFFER, DEGREES, DL, DOWN, LEFT, MED_SMALL_BUFF, RIGHT,
                                        SMALL_BUFF, TAU, UP, UR)
 from palladion.theme.default import current_theme
 
 from ._values import contains_expr, difference, expr_batch, has_expr, merge_dicts_recursively, update_dict_recursively
+from .functions import ParametricFunction
+from .graphing import GraphMethods, plot_line_graph
 from .number_line import NumberLine
 from .scale import LinearBase, LogBase
-
-PLOT_STROKE_WIDTH = 4.0
-DEFAULT_SAMPLES = 1024
-
 
 def _bind_coordinates(coords: tuple, keywords: tuple) -> tuple:
     """`coords` with the keywords `x`, `y`, `z` bound as Python binds parameters: each
@@ -99,7 +95,7 @@ def _shift_onto_screen(mob, **kwargs):
     return mob
 
 
-class CoordinateSystem:
+class CoordinateSystem(GraphMethods):
     """What every coordinate system has: conversions, its axes, labels and coordinates."""
 
     def __init__(self, x_range=None, y_range=None, x_length: float | None = None, y_length: float | None = None,
@@ -363,33 +359,19 @@ class Axes(Owner, CoordinateSystem):
         self.axis_labels = VGroup(self.get_x_axis_label(x_label), self.get_y_axis_label(y_label))
         return self.axis_labels
 
-    def plot(self, fn, x_range=None, *, samples: int | None = None, key: str | None = None, **style) -> Mobject:
-        """The graph of y = fn(x) over `x_range` (the axes' by default) in scene coordinates,
-        where the axes are when it is made (as in Manim, a plot is not part of the axes)."""
-        x0, x1 = (self.x_range[0], self.x_range[1]) if x_range is None else (float(x_range[0]), float(x_range[1]))
-        o = _numbers(self.c2p(0, 0), "plot")
-        ex, ey = _numbers(self.c2p(1, 0), "plot") - o, _numbers(self.c2p(0, 1), "plot") - o
-        # A y-axis turned a quarter turn holds cos(pi/2) ~ 6e-17 in its x: rounding, not a turn.
-        tol = 1e-12 * max(np.abs(ex).max(), np.abs(ey).max())
-        if abs(ex[1]) > tol or abs(ex[2]) > tol or abs(ey[0]) > tol or abs(ey[2]) > tol:
-            raise NotImplementedError("a plot on turned axes is V7's")
-        ux, uy = ex[0], ey[1]
-        mx, my = -o[0] / ux, -o[1] / uy
-        style = {"color": WHITE, "stroke_width": PLOT_STROKE_WIDTH, **style}
-        curve = None
-        if samples is None:
-            try:
-                curve = ParametricCurve(lambda t: ((t - mx) * ux, (fn(t) - my) * uy), (x0, x1), key=key)
-            except Exception:  # fn needs a number (float(), math, .real, ...): sample it; a real error shows there
-                curve = None
-        if curve is None:
-            sx = ((x0 - mx) * ux, (x1 - mx) * ux)
-            # fn is called inside its authored domain: the map back from scene x is clamped
-            # to it, so rounding cannot step past an endpoint (sqrt at -2e-16).
-            lo, hi = min(x0, x1), max(x0, x1)
-            curve = SampledCurve(lambda X: (float(fn(min(max(X / ux + mx, lo), hi))) - my) * uy, sx,
-                                 DEFAULT_SAMPLES if samples is None else int(samples), key=key)
-        return Mobject(apply_style(curve, **style))
+    def plot(self, fn, x_range=None, *, samples: int | None = None, key: str | None = None,
+             use_vectorized: bool = False, colorscale=None, colorscale_axis: int = 1, **kwargs) -> ParametricFunction:
+        """The graph of y = fn(x) over `x_range` (the axes' by default), where the axes are
+        when it is made (as in Manim, a plot is not part of the axes): Manim's `plot`.
+        `fn` is traced to a curve the engine samples, or, with `samples=n` or when it
+        cannot be traced, sampled at build (`functions.py`)."""
+        return self._plot(fn, x_range, use_vectorized=use_vectorized, colorscale=colorscale,
+                          colorscale_axis=colorscale_axis, samples=samples, key=key, **kwargs)
+
+    def plot_line_graph(self, x_values, y_values, z_values=None, line_color=PURE_YELLOW, add_vertex_dots: bool = True,
+                        vertex_dot_radius: float | None = None, vertex_dot_style: dict | None = None, **kwargs):
+        return plot_line_graph(self, x_values, y_values, z_values, line_color, add_vertex_dots, vertex_dot_radius,
+                               vertex_dot_style, **kwargs)
 
 
 class PolarPlane(Axes):

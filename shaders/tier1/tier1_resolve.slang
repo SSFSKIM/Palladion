@@ -13,11 +13,13 @@ struct ResolveParams {
     RWStructuredBuffer<Atomic<uint>> counters;  // [0] unresolved pixels asked for, [1] most layers at a sample,
                                                 // [2] non-zero when some pixel's list is longer than kMaxWalk
     RWStructuredBuffer<uint> store;    // per unresolved pixel, per sample: O.rg, O.b | W, S.rg, S.b (halves)
-    RWTexture2D<float4> outOW;         // rgba16f: O3, W3
-    RWTexture2D<float4> outS;          // rgba16f: S3, 0
-    RWTexture2D<uint> outEdge;         // r32uint: 0 samples equal, else 1 + the pixel's index in the store
-    RWTexture2D<uint> outEntity;       // r32uint: FD5 at sample 0, 0 for none
-    RWTexture2D<float> outDepth;       // r32f: the opaque depth at sample 0 (reversed: 0 far)
+    // Y10's textures, write-only: slangc 2026.23 fences every write to a read-write texture on Metal
+    // (twice per store), which cost the resolve about 6 ms at 8 steps on W-3d (K6.d, K6.f).
+    WTexture2D<float4> outOW;          // rgba16f: O3, W3
+    WTexture2D<float4> outS;           // rgba16f: S3, 0
+    WTexture2D<uint> outEdge;          // r32uint: 0 samples equal, else 1 + the pixel's index in the store
+    WTexture2D<uint> outEntity;        // r32uint: FD5 at sample 0, 0 for none
+    WTexture2D<float> outDepth;        // r32f: the opaque depth at sample 0 (reversed: 0 far)
 };
 ParameterBlock<ResolveParams> gRes;
 
@@ -137,10 +139,10 @@ void csResolve(uint3 gid : SV_GroupID) {
     uint most = WaveActiveMax(layers);
     if (WaveIsFirstLane() && most > 0) gRes.counters[1].max(most);
     if (s == 0) {
-        gRes.outOW[p] = ow;
-        gRes.outS[p] = float4(sm, 0.0);
-        gRes.outEdge[p] = edge;
-        gRes.outEntity[p] = front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u;
-        gRes.outDepth[p] = loadMS(gRes.opaqueDepth, p, 0);
+        gRes.outOW.Store(p, ow);
+        gRes.outS.Store(p, float4(sm, 0.0));
+        gRes.outEdge.Store(p, edge);
+        gRes.outEntity.Store(p, front0 != kNoDraw ? gRes.entities[entitySlot(front0)] : 0u);
+        gRes.outDepth.Store(p, loadMS(gRes.opaqueDepth, p, 0));
     }
 }

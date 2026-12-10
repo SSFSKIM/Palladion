@@ -48,7 +48,12 @@ struct HandEquation {
         const auto r = pb.add_resource(outlines[k]);
         result->items.emplace_back(S::ResourceRef(r), flatbuffers::span<const double, 6>(placements[k].data(), 6), k,
                                    k + 1, 0, 0);
-        nodes[glyphs[k]]->kind.AsGlyph()->item = k;
+      }
+      // Each key binds to the item of its source byte: a glyph's own and its alternates' (C3 AD9).
+      for (const std::uint32_t g : glyphs) {
+        S::GlyphT& glyph = *nodes[g]->kind.AsGlyph();
+        glyph.item = glyph.source_start;
+        for (S::GlyphAlt& a : glyph.alternates) a = S::GlyphAlt(a.source_start(), a.source_end(), a.ordinal(), a.source_start());
       }
     }
     if (!pb.object().baked) pb.object().baked = std::make_unique<S::BakedT>();
@@ -95,15 +100,16 @@ inline HandEquation hand_equation(Package& s, std::vector<std::vector<std::uint8
 }
 
 /// Builds through K1's stages with `typeset` (HandEquation::typeset, the typeset stage's stand-in)
-/// before the entity stage, as the build orders them; fails the test on any diagnostic.
+/// after validation, as the daemon's build orders them (the bakes see the package typeset);
+/// fails the test on any diagnostic.
 inline std::unique_ptr<Built> build_typeset(Package& p, const std::function<void(ir::PackageBuild&)>& typeset) {
   ir::Diagnostics d;
   const std::vector<std::uint8_t> wire = p.wire();  // the build keeps spans into it until finish
   std::optional<ir::BuiltPackage> built;
-  if (auto pb = ir::PackageBuild::from_wire(wire, d); pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) &&
-                                                       ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d)) {
+  if (auto pb = ir::PackageBuild::from_wire(wire, d); pb && ir::validate_stage(*pb, d)) {
     typeset(*pb);
-    if (ir::entity_stage(*pb, d)) built = pb->finish(d);
+    if (ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) && ir::bake_stage(*pb, d) && ir::entity_stage(*pb, d))
+      built = pb->finish(d);
   }
   EXPECT_TRUE(built) << messages(d);
   if (!built) return nullptr;
