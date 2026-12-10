@@ -102,9 +102,20 @@ Bounds world_bounds(const Bounds& local, const Mat4& m) {
 
 namespace {
 std::atomic<bool> g_curve_reuse{true};
+std::atomic<std::uint64_t> g_curve_samplings{0};  // curve_samplings
 }  // namespace
 
 void set_curve_reuse(bool on) { g_curve_reuse.store(on, std::memory_order_relaxed); }
+std::uint64_t curve_samplings() { return g_curve_samplings.load(std::memory_order_relaxed); }
+
+namespace {
+/// sample_curve, counted (curve_samplings).
+EvaluatedPath counted_sample(const Program& program, double t0, double t1, double seconds,
+                             std::span<const double> inputs, std::span<const double> reads, double tolerance) {
+  g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
+  return sample_curve(program, t0, t1, seconds, inputs, reads, tolerance);
+}
+}  // namespace
 
 namespace {
 
@@ -1647,7 +1658,7 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
         if (same(*p.last)) sampling = p.last->sampling;
       }
       if (!sampling.path) {
-        sampling.path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
+        sampling.path = std::make_shared<EvaluatedPath>(counted_sample(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
         sampling.bounds = path_bounds(*sampling.path);
         std::vector<double> values;
         values.reserve(p.curve_reads.size() + inputs.size());
@@ -1661,14 +1672,14 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
       local_bounds = sampling.bounds;
       n.geometry.path = std::move(sampling.path);
     } else if (p.curve_varies) {
-      auto path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
+      auto path = std::make_shared<EvaluatedPath>(counted_sample(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
       local_bounds = path_bounds(*path);
       n.geometry.path = std::move(path);
     } else {
       std::lock_guard lock(p.samplings->mutex);
       auto& slot = p.samplings->by_exponent[exponent];
       if (!slot.path) {
-        slot.path = std::make_shared<EvaluatedPath>(sample_curve(*p.curve, p.t_min, p.t_max, 0.0, inputs, {}, tolerance));
+        slot.path = std::make_shared<EvaluatedPath>(counted_sample(*p.curve, p.t_min, p.t_max, 0.0, inputs, {}, tolerance));
         slot.bounds = path_bounds(*slot.path);
       }
       local_bounds = slot.bounds;

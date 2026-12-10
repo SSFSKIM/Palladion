@@ -61,6 +61,70 @@ TEST(ViewGroupBuild, AnAvoiderUnderTheViewGroupIsRefused) {
   }
 }
 
+/// The origin avoidance chose at frame 0 for a group that holds a camera's content (zoomed by
+/// `zoom`) and avoids a sibling outside it, the view group set or not; nothing when the build
+/// refuses it (its reasons in `d`).
+std::optional<std::array<double, 2>> held_choice(double zoom, bool view, ir::Diagnostics& d) {
+  Package s;
+  s.t().root = s.frames(10);
+  const std::uint32_t holder = s.group();
+  const std::uint32_t mark = s.group(holder);
+  if (view) s.pkg->composition->view_group = mark;
+  s.base(mark, P::Scale, constant({zoom, zoom, 1}));
+  const std::uint32_t content = s.path(mark, unit_square());
+  s.base(content, P::Scale, constant({0.5, 0.5, 1}));
+  s.base(content, P::FillOpacity, constant({1}));
+  const std::uint32_t sibling = s.path(0, unit_square());
+  s.base(sibling, P::Translation, constant({1.5, 0, 0}));
+  s.base(sibling, P::Scale, constant({0.1, 0.1, 1}));
+  s.base(sibling, P::FillOpacity, constant({1}));
+  // The one obstacle is outside the camera: neither under the view group nor holding it.
+  const auto& nodes = s.pkg->composition->nodes;
+  for (std::int32_t a = std::int32_t(sibling); a >= 0; a = nodes[std::size_t(a)]->parent)
+    EXPECT_NE(std::uint32_t(a), mark);
+  EXPECT_NE(nodes[mark]->parent, std::int32_t(sibling));
+  EXPECT_NE(nodes[holder]->parent, std::int32_t(sibling));
+  auto a = std::make_unique<S::AvoidT>();
+  a->candidates.emplace_back(0, 0);  // the content's box, 0.5 * zoom about it, 0.9 clear at a zoom of 1
+  a->candidates.emplace_back(-5, 0);
+  a->obstacles = {sibling};
+  a->clearance = 0.2;
+  s.pkg->composition->nodes[holder]->avoid = std::move(a);
+  auto built = daemon::jobs::build_package(s.wire(), d);
+  if (!built) return std::nullopt;
+  const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  EXPECT_TRUE(c) << messages(d);
+  if (!c) return std::nullopt;
+  for (const S::LayoutBox* box : *c->package()->baked()->layout())
+    if (box->node() == holder && box->frame() == 0) return std::array<double, 2>{box->origin()->x(), box->origin()->y()};
+  ADD_FAILURE() << "no box for the holder";
+  return std::nullopt;
+}
+
+// A node that holds the view group (an ancestor of it) is not placed by avoidance, whatever its
+// obstacles: its footprint takes in camera content, so a zoom changes the choice. Without the
+// view group, the same scene shows the dependence the refusal closes: at a zoom of 3 the content
+// reaches the sibling and the second candidate is taken.
+TEST(ViewGroupBuild, AnAvoiderHoldingTheViewGroupIsRefused) {
+  {
+    ir::Diagnostics d1, d3;
+    const auto plain = held_choice(1, false, d1), zoomed = held_choice(3, false, d3);
+    ASSERT_TRUE(plain) << messages(d1);
+    ASSERT_TRUE(zoomed) << messages(d3);
+    EXPECT_EQ(*plain, (std::array<double, 2>{0, 0}));
+    EXPECT_EQ(*zoomed, (std::array<double, 2>{-5, 0}));
+  }
+  for (const double zoom : {1.0, 3.0}) {
+    SCOPED_TRACE(zoom);
+    ir::Diagnostics d;
+    EXPECT_FALSE(held_choice(zoom, true, d));
+    EXPECT_NE(messages(d).find("PACKAGE_INVALID: Composition.view_group: Group (node 1) is placed by avoidance and "
+                               "holds the view group Group (node 2)"),
+              std::string::npos)
+        << messages(d);
+  }
+}
+
 // A view group that is a child of a flex container and states no LayoutItem is the container's
 // item in its flow (an absent item is in flow), and the build refuses it.
 TEST(ViewGroupBuild, AViewGroupThatIsAnImplicitFlexItemIsRefused) {

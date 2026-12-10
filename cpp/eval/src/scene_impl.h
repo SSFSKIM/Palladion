@@ -530,6 +530,9 @@ std::uint64_t clip_entries();
 /// on by default), or samples at every instant, as before it. The same bytes either
 /// way; for tests (curve_reuse_test.cpp's cost row), which time the two.
 void set_curve_reuse(bool on);
+/// The number of times the scene evaluator has sampled a ParametricCurve (sample_curve, in any
+/// evaluator of the process), for tests that count samplings.
+std::uint64_t curve_samplings();
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);

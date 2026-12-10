@@ -795,8 +795,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   }
   // Avoidance (Node.avoid) measures its clearance in frame units: an avoider and every obstacle it
   // names are on one side of the group, all under it or none under it nor holding it (the group or
-  // an ancestor of it, whose footprint takes in camera content). And no avoider is under the group:
-  // it would measure through the camera (V8 measures below the group, and lifts this).
+  // an ancestor of it, whose footprint takes in camera content), so no avoider holds it. And no
+  // avoider is under the group: it would measure through the camera (V8 measures below the group,
+  // and lifts this).
   {
     std::vector<char> holds(count, 0);
     for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
@@ -806,6 +807,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       if (below[i])
         fail(i, name(i) + " is placed by avoidance under the view group " + group +
                     ": its clearance would be measured in frame units, through the camera");
+      if (holds[i])
+        fail(i, name(i) + " is placed by avoidance and holds the view group " + group +
+                    ": its footprint takes in camera content, so its clearance would be measured through the camera");
       if (const auto* obstacles = avoid->obstacles())
         for (const std::uint32_t o : *obstacles) {
           if (o >= count || (bool(below[o]) == bool(below[i]) && !holds[o])) continue;

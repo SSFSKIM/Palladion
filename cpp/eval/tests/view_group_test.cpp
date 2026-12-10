@@ -229,6 +229,15 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
          avoid(s, path(s, 0), {holder});
        },
        "which holds the view group Group (node"},
+      {"an avoider holding it, its obstacle beside it",
+       [&](Package& s, std::uint32_t) {
+         const std::uint32_t holder = s.group();
+         const std::uint32_t inner = s.group(holder);
+         s.pkg->composition->view_group = inner;
+         s.path(inner, unit_square());
+         avoid(s, holder, {path(s, 0)});
+       },
+       "is placed by avoidance and holds the view group Group (node"},
       {"an avoider beside it, its obstacle beside it",
        [&](Package& s, std::uint32_t) { avoid(s, path(s, 0), {path(s, 0)}); }, ""},
       {"the group's layout box", [](Package& s, std::uint32_t mark) { box(s, mark); }, "has a layout box"},
@@ -333,6 +342,7 @@ TEST(ViewGroup, AViewGroupInAContainersFlowIsRefused) {
     const bool ok = validate_expressions(s.pack(), d);
     const std::string all = messages(d);
     if (!c.refused) {
+      EXPECT_TRUE(ok) << all;
       EXPECT_EQ(all.find("Composition.view_group"), std::string::npos) << all;
       continue;
     }
@@ -923,9 +933,10 @@ TEST(ViewGroup, ACurvesEndsAreTheSameBitsAtEveryOctave) {
 }
 
 // A static curve through a zoom of 2^8 is sampled at most nine times: one sampling per octave,
-// kept (NodePrep::Samplings). Counted as the distinct sampled paths the evaluator hands out at
-// every shutter step of every frame (each held here, so none is freed and its address reused):
-// an evaluator that sampled again at each step would hand out a new one each time.
+// kept (NodePrep::Samplings). Counted as the evaluator's calls to sample_curve (curve_samplings;
+// the scene's one curve), from its creation through every shutter step of every frame, a frame
+// visited again, and snapshots: an evaluator that sampled before finding its kept one would count
+// each step.
 TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
   ViewContent c;
   auto b = camera_scene(
@@ -934,24 +945,25 @@ TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
       },
       &c);
   ASSERT_TRUE(b);
+  const std::uint64_t before = curve_samplings();
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  std::set<std::shared_ptr<const EvaluatedPath>> sampled;
   std::shared_ptr<const EvaluatedPath> at_zero;
   for (std::int64_t f = 0; f <= e->duration(); ++f)
     for (std::uint32_t steps : {1u, 4u, 8u})
       for (const std::int64_t t : e->step_times(f, steps)) {
         const auto path = e->evaluate(t).nodes[c.curve].geometry.path;
         ASSERT_TRUE(path);
-        sampled.insert(path);
         if (t == 0) at_zero = path;
       }
   // The octaves between a zoom of 1 and of 256 (2^0 to 2^8): at most nine samplings, and a frame
   // visited again takes the one it took before.
-  EXPECT_GE(sampled.size(), 8u);
-  EXPECT_LE(sampled.size(), 9u);
+  const std::uint64_t sampled = curve_samplings() - before;
+  EXPECT_GE(sampled, 8u);
+  EXPECT_LE(sampled, 9u);
   EXPECT_EQ(e->evaluate(0).nodes[c.curve].geometry.path, at_zero);
   for (std::uint32_t steps : {1u, 4u}) snapshot_of(*e, 3, steps);  // and through the snapshot
+  EXPECT_EQ(curve_samplings() - before, sampled);
 }
 
 // ------------------------------------------------------------------ the static path
@@ -1088,6 +1100,26 @@ TEST(ViewGroup, AWarpsCaptureDoesNotWaitForTheCamera) {
     auto e = SceneEvaluator::create(*c, v);
     ASSERT_TRUE(e) << messages(v);
     for (std::int64_t f = 4; f <= 15; ++f) snapshot_of(*e, f, 2);
+    if (!warp) continue;
+    // The capture is in the group's coordinates, the inner group's 1.5 included: the square's
+    // corners (+-1, +-1) are mapped there and carried back, so at the end each moves by
+    // 0.2 * 1.5 * y^2 = 0.3 (0.2 with the scale dropped).
+    const auto path = e->evaluate(e->step_times(15, 1).front()).nodes[warped].geometry.path;
+    ASSERT_TRUE(path);
+    std::size_t at = 0, anchors = 0;
+    for (const std::uint8_t v : path->verbs) {
+      const std::size_t n = v == std::uint8_t(S::PathVerb::Close)    ? 0
+                            : v == std::uint8_t(S::PathVerb::CubicTo) ? 3
+                            : v == std::uint8_t(S::PathVerb::QuadTo)  ? 2
+                                                                      : 1;
+      at += n;
+      if (!n) continue;
+      const double x = path->points[2 * (at - 1)], y = path->points[2 * (at - 1) + 1];
+      ++anchors;
+      EXPECT_NEAR(std::abs(y), 1, 1e-12) << x << ", " << y;
+      EXPECT_NEAR(x - (x > 0.5 ? 1 : -1), 0.3, 1e-12) << x << ", " << y;
+    }
+    EXPECT_GE(anchors, 4u);
   }
 }
 
