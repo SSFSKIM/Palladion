@@ -115,6 +115,10 @@ def main() -> None:
     pld_ir = str(HERE.parents[2] / "build" / "release" / "cpp" / "ir" / "pld-ir")
     got = grid.observe(pld_ir)
     got.update({key: {"outcome": "manim", "manim": t} for key, t in grid.manim_refuses().items()})
+    unseen = sorted(k for k, g in got.items() if g.get("uncompared"))
+    if unseen:  # a comparison that could not run is no observation of the cell: write nothing
+        sys.exit("the pixels of these cells could not be compared, so nothing is recorded:\n" +
+                 "\n".join(f"  {k}: {got[k]['uncompared']}" for k in unseen))
     old = grid.recorded() if grid.OUTCOMES.exists() else {}
     parts = [HEADER]
     parts.append(f"\n[{toml_str(grid.PROVIDER)}]\n")

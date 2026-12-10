@@ -113,7 +113,11 @@ def test_a_cell_at_its_place_only_in_pixels_reads_so_and_a_change_of_it_is_repor
     assert rec == {"Write x text": {"outcome": "builds", "by": "pixels"}, "Write x shape": {"outcome": "builds"}}
     worse, better, moved = grid.compare(rec, {"Write x text": {"outcome": "builds", "detail": "d"},
                                               "Write x shape": {"outcome": "builds", "by": "pixels", "detail": "d"}})
-    assert not worse and not better and len(moved) == 2
+    assert not worse and not better
+    assert moved == ["Write x text: builds (at its place by its draws) where outcomes.toml records builds "
+                     "(at its place in pixels). d",
+                     "Write x shape: builds (at its place in pixels) where outcomes.toml records builds "
+                     "(at its place by its draws). d"]
 
 
 def test_a_gap_keeps_its_owner_only_while_it_meets_what_it_met():
@@ -152,6 +156,11 @@ def test_the_position_control_sees_one_picture_in_other_draws_and_not_a_shifted_
 
         at_rest = last(still(0.0))
         assert grid.drawn_alike(pld_ir, at_rest, last(still(0.0))) == "structure"
-        # Write reveals the text glyph by glyph, each at its own scale; the still draws one path
-        assert grid.drawn_alike(pld_ir, last(cells.scene_for("Write", "text")), at_rest) == "pixels"
-        assert grid.drawn_alike(pld_ir, last(still(0.02)), at_rest) is None  # about 1.4 pixels off
+        # draws that read differently and draw the same picture: the pixels decide
+        assert grid.drawn_alike(pld_ir, dict(at_rest, picture="other draws"), at_rest) == "pixels"
+        assert grid.drawn_alike(pld_ir, dict(last(still(0.02)), picture="other draws"), at_rest) is None  # ~1.4 px off
+        assert grid.drawn_alike(pld_ir, last(still(0.02)), at_rest) is None
+        # Write ends with the text where the still scene draws it, by either route
+        assert grid.drawn_alike(pld_ir, last(cells.scene_for("Write", "text")), at_rest) in ("structure", "pixels")
+        with pytest.raises(grid._Uncompared):  # an image that cannot be had is no verdict
+            grid.drawn_alike(pld_ir, dict(at_rest, picture="other draws", package=b"no package"), at_rest)

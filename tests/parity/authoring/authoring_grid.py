@@ -244,7 +244,7 @@ def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0,
         package.unlink(missing_ok=True)
 
 
-PIXELS = "960x540"  # the CPU render `drawn_alike` compares at
+PIXELS = (960, 540)  # the CPU render `drawn_alike` compares at
 SHIFT = 0.1  # a channel apart by more than this is a different drawing: a shift of about a tenth of a pixel
 
 
@@ -252,27 +252,40 @@ def drawn_alike(pld_ir: str, a: dict, b: dict) -> str | None:
     """How two last frames are found to draw the same picture: "structure" when their `picture`s
     are equal, else "pixels" when both frames rendered on the CPU (`pld-overlay-pdl`, then
     `pld-tier0`) agree channel by channel within SHIFT, since one picture can be drawn as different
-    draws (a whole's path, or its glyphs' paths, each in its own units); None when they differ."""
+    draws (a whole's path, or its glyphs' paths, each in its own units); None when they differ.
+    _Uncompared when the pixels cannot be had (no tools, a tool that fails or overruns, an image
+    not of the expected size): that is no observation of the cell."""
     if a["picture"] == b["picture"]:
         return "structure"
-    tools = Path(pld_ir).resolve().parents[2] / "bin"
-    with tempfile.TemporaryDirectory(prefix="pld-grid-pixels-") as d:
-        images = []
-        for tag, got in (("a", a), ("b", b)):
-            package, pdl = Path(d) / f"{tag}.pldn", Path(d) / f"{tag}.pdl"
-            package.write_bytes(got["package"])
-            for cmd in ([str(tools / "pld-overlay-pdl"), str(package), "--frame", str(got["frame"]), "--size", PIXELS,
-                         "--out", str(pdl)],
-                        [str(tools / "pld-tier0"), "render", str(pdl), "--out", str(Path(d) / tag), "--frames", "0"]):
-                p = subprocess.run(cmd, capture_output=True, text=True, timeout=DEADLINE)
-                if p.returncode:
-                    raise _Unevaluated(f"evaluate render: {Path(cmd[0]).name}: {p.stderr.strip()[:200]}")
-            (image,) = Path(d).glob(f"{tag}_f*_s*.f32")
-            images.append(image.read_bytes())
-    if len(images[0]) != len(images[1]):
-        return None
+    tools = next((t for t in (Path(pld_ir).resolve().parents[2] / "bin", HERE.parents[2] / "build" / "release" / "bin")
+                  if (t / "pld-overlay-pdl").is_file() and (t / "pld-tier0").is_file()), None)
+    if tools is None:
+        raise _Uncompared(f"no pld-overlay-pdl and pld-tier0 beside {pld_ir} or in this checkout's build/release/bin")
+    size = PIXELS[0] * PIXELS[1] * 4 * 4  # premultiplied RGBA float32
+    try:
+        with tempfile.TemporaryDirectory(prefix="pld-grid-pixels-") as d:
+            images = []
+            for tag, got in (("a", a), ("b", b)):
+                package, pdl = Path(d) / f"{tag}.pldn", Path(d) / f"{tag}.pdl"
+                package.write_bytes(got["package"])
+                for cmd in ([str(tools / "pld-overlay-pdl"), str(package), "--frame", str(got["frame"]),
+                             "--size", f"{PIXELS[0]}x{PIXELS[1]}", "--out", str(pdl)],
+                            [str(tools / "pld-tier0"), "render", str(pdl), "--out", str(Path(d) / tag), "--frames", "0"]):
+                    p = subprocess.run(cmd, capture_output=True, text=True, timeout=DEADLINE)
+                    if p.returncode:
+                        raise _Uncompared(f"{Path(cmd[0]).name} exited {p.returncode}: {p.stderr.strip()[:200]}")
+                found = list(Path(d).glob(f"{tag}_f*_s*.f32"))
+                if len(found) != 1 or found[0].stat().st_size != size:
+                    raise _Uncompared(f"pld-tier0 wrote {[f.stat().st_size for f in found]} bytes, not one image of {size}")
+                images.append(found[0].read_bytes())
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _Uncompared(f"{type(e).__name__}: {e}") from e
     x, y = memoryview(images[0]).cast("f"), memoryview(images[1]).cast("f")
     return "pixels" if all(abs(u - v) <= SHIFT for u, v in zip(x, y)) else None
+
+
+class _Uncompared(Exception):
+    """The pixels of two frames could not be compared."""
 
 
 SELECTING = {  # each provider line's scene script: the selection an author writes, resolved, then a still scene
@@ -397,12 +410,12 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     found[key] = {"outcome": "gap", "saw": type(e).__name__,
                                   "detail": (str(e).splitlines() or [""])[0][:300]}
                     continue
-                alike = "structure"  # how a cell held to its place is found there
+                alike, uncompared = "structure", ""  # how a cell held to its place is found there
                 if not failed and not presence and placed and got["effect"] > base["effect"]:
                     try:
                         alike = drawn_alike(pld_ir, got, rest)
-                    except _Unevaluated as e:
-                        failed = str(e)
+                    except _Uncompared as e:  # the draws differ, and the pixels are no help: as the draws say
+                        alike, uncompared = None, str(e)
                 if failed:
                     found[key] = {"outcome": "gap", "saw": failed.split(":")[0], "detail": failed[:300]}
                 elif presence:  # Add's effect is its subject shown: its last frame is the still scene's that
@@ -414,6 +427,9 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                 elif alike is None:
                     found[key] = {"outcome": "gap", "saw": "misplaced",
                                   "detail": "its last frame does not draw its subject as the still scene of it at rest does"}
+                    if uncompared:
+                        found[key].update(uncompared=uncompared, detail="its last frame's draws differ from the still "
+                                          f"scene's at rest, and its pixels were not compared: {uncompared}"[:300])
                 elif got["effect"] > base["effect"]:
                     found[key] = {"outcome": "builds", "detail": f"draws {got['effect']}, control {base['effect']}"}
                     if alike == "pixels":  # at its place only as drawn: its draws differ from the still scene's
@@ -443,6 +459,9 @@ def compare(rec: dict, got: dict) -> tuple[list[str], list[str], list[str]]:
         owner = r.get("owner") or class_owner(name)
         was = r["outcome"] + (f" {r['code']}" if "code" in r else "") + (f" ({r['saw']}, {r['owner']})" if r["outcome"] == "gap" else "")
         now = g["outcome"] + (f" {g.get('code', g.get('saw', ''))}" if g["outcome"] != "builds" else "")
+        if g.get("by") != r.get("by"):  # at its place by its draws, or only in pixels
+            was, now = (f"{x} (at its place {'in pixels' if h.get('by') == 'pixels' else 'by its draws'})"
+                        for x, h in ((was, r), (now, g)))
         if RANK[g["outcome"]] < RANK[r["outcome"]]:
             worse.append(f"{key}: {now} where outcomes.toml records {was}; owner {owner}. {g['detail']}")
         elif RANK[g["outcome"]] > RANK[r["outcome"]]:
