@@ -26,7 +26,7 @@ struct ViewContent {
 
 /// The content under `group` (a node of `s`), with the scene's timing. The box read answers in
 /// `frame`'s coordinates (Read.frame): `group`'s own for the view group, so that it reads scene units.
-inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t frame, bool with_morph = true) {
+inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t frame) {
   using P = S::PropertyId;
   using V = S::PathVerb;
   ViewContent c;
@@ -90,7 +90,7 @@ inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t f
     s.clip(c.warped, P::Geometry, c.b, std::move(u));
   }
   // A morph from a square to a triangle over the first interval; its endpoints hidden.
-  if (with_morph) {
+  {
     c.source = s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
                                        {1, 1, 2, 1, 2, 2, 1, 2}));
     c.target = s.path(group, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {2.5, 1.5, 3.5, 1.2, 3, 2.4}));
