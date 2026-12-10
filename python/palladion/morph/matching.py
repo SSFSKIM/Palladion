@@ -62,7 +62,7 @@ from palladion.theme.constants import ORIGIN
 from palladion.timeline.animation import _handles_only
 
 from .fade import FadeTransformPieces, check_copied
-from .family import align, group, tree
+from .family import align, declare, group, tree
 from .morphing import Morphing, child_key
 
 _MEMBER_KEYWORDS = ("run_time", "rate_func", "lag_ratio", "path_arc", "path_arc_axis", "reverse_rate_function")
@@ -179,6 +179,7 @@ class TransformMatchingShapes(ManimAnimation):
 
     def _set_up(self):
         what = type(self).__name__
+        declare(self.mobject, self.target_mobject)  # an equation's glyphs are its parts (refused below)
         source, target = self._shape_map(self.mobject), self._shape_map(self.target_mobject)
         km_source, km_target = [], []
         for k1, k2 in self.key_map.items():  # an explicit pairing first: it may name a member with no key
