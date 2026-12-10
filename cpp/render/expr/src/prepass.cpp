@@ -342,6 +342,7 @@ struct Prepass::Impl {
     job[abi::kJobOutB] = o.derivatives ? static_cast<std::uint32_t>(o.derivative_offset(0) / kWord) : abi::kNoRegion;
     job[abi::kJobOutF] = static_cast<std::uint32_t>(o.flags_offset(0) / kWord);
     job[abi::kJobOutI] = static_cast<std::uint32_t>(o.index_offset(0) / kWord);
+    job[abi::kJobNoSeam] = options.bench.no_seam ? 1 : 0;
     dev.writeBuffer(b.job, 0, job, sizeof job);
     if (!leaves.empty()) dev.writeBuffer(b.leaves, 0, leaves.data(), leaves.size() * 4);
     if (!uv.empty()) dev.writeBuffer(b.uv, 0, uv.data(), uv.size() * 4);

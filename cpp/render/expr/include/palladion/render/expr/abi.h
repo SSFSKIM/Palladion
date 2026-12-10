@@ -138,6 +138,11 @@ inline constexpr std::uint32_t kJobOutA = 10;
 inline constexpr std::uint32_t kJobOutB = 11;    // kNoRegion: no derivative stream
 inline constexpr std::uint32_t kJobOutF = 12;
 inline constexpr std::uint32_t kJobOutI = 13;
+// Benchmarks and tests only, never set in a render (PrepassOptions::bench.no_seam): 0, as
+// every other recording writes it, welds a closed range (the grid, above); 1 leaves it as
+// evaluated, the reference the seam's tests compare with. The pre-pass writes only 0 or
+// 1; the flags pass welds only where the word is 0.
+inline constexpr std::uint32_t kJobNoSeam = 14;
 inline constexpr std::uint32_t kJobWords = 16;
 inline constexpr std::uint32_t kNoRegion = 0xFFFFFFFFu;
 

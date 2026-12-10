@@ -44,6 +44,7 @@ struct PrepassOptions {
     std::optional<std::uint32_t> nonce;  // every prepare compiles a never-seen kernel (EmitOptions::nonce)
     bool timestamps = false;              // Outputs::timestamps around the passes
     bool hold_compiles = false;           // tests: kernels wait for release_compiles()
+    bool no_seam = false;                 // tests: closed ranges left as evaluated (abi.h kJobNoSeam)
   } bench;
 };
 

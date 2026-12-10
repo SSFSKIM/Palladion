@@ -22,7 +22,7 @@ static const uint kCounters = 8;  // kTapeCounters
 // abi.h
 static const uint kJobCount = 0, kJobMode = 1, kJobGridU = 2, kJobGridV = 3, kJobU0 = 4, kJobU1 = 5, kJobV0 = 6,
                   kJobV1 = 7, kJobSurface = 8, kJobLeafStride = 9, kJobOutA = 10, kJobOutB = 11, kJobOutF = 12,
-                  kJobOutI = 13;
+                  kJobOutI = 13, kJobNoSeam = 14;
 static const uint kNoRegion = 0xFFFFFFFFu;
 static const uint kFlagNormalFallback = 1, kFlagDerivative = 2, kFlagPosition = 4, kFlagNormalUndetermined = 8;
 
@@ -427,7 +427,8 @@ void exprFlags(uint3 gid : SV_DispatchThreadID, uint3 grp : SV_GroupID, uint3 lt
     uint t = lt.x;
     if (t == 0u) gSeam = 0u;
     GroupMemoryBarrierWithGroupSync();
-    uint mu = (seam && gu >= 3u) ? gv : 0u, mv = (seam && gv >= 3u) ? gu : 0u;
+    bool weld = seam && gExpr.job[kJobNoSeam] == 0u;  // uniform over the dispatch
+    uint mu = (weld && gu >= 3u) ? gv : 0u, mv = (weld && gv >= 3u) ? gu : 0u;
     for (uint k = t; k < mu + mv; k += 64u) {
         uint bits = k < mu ? seamPair(a, f, gu, gv, true, k) : seamPair(a, f, gu, gv, false, k - mu);
         if (bits != 0u) InterlockedOr(gSeam, bits);
