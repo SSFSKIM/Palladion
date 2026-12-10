@@ -786,6 +786,21 @@ def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where():
     assert f"at {at(tms)}" in str(e.value) or "TransformMatchingShapes" in str(e.value)
 
 
+def test_p1_1_the_stop_remedy_as_worded_builds(pld_ir):
+    """The remedy of a stop, a `FadeTransform` in the place of the construct the model does
+    not port, builds a package: the model then plays the scene to its end."""
+    def make(fixed: bool):
+        a, z, b, p, t, v = Square(), Dot(), Square(), Square(), Triangle(), Circle()
+        E = VGroup(p, v)
+        tms = FadeTransform(a, b) if fixed else TransformMatchingShapes(a, b)
+        return scene(E, a, timeline=Sequential(Parallel(Sequential(Hold(), Add(VGroup(a, z))), tms),
+                                               ReplacementTransform(p, t)))
+    with pytest.raises(O.ModelStopped) as e:
+        make(False).to_wire()
+    assert e.value.rewritten == "FadeTransform(a, b)"
+    _package(pld_ir, make(True))
+
+
 def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
     """`g.add(q)` after `s.replace(p, t)`: Manim's `g` is `[t, r, q]`, and the replacement
     of `q` writes `u` into it, so the fade of `g` is refused with Manim's members."""
