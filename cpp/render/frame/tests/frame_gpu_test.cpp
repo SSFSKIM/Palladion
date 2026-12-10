@@ -1916,8 +1916,8 @@ TEST_P(FrameGpuTest, AKernelGeometryDrawMatchesTheCpuSurfaceAsAMeshUnderBothEval
 // FD15 of its CPU oracle: the mean absolute coverage error over the pixels either one inks is at most
 // 0.01. Coverage is read from Y10 (O3, half floats, the four samples averaged), where a display-
 // referred white card over black holds its alpha; the oracle is the exact area of the outlines as
-// delivered, so the conversion of cubics to Slug's quadratics is inside the bar. Sizes where
-// tier1_card.slang evaluates Slug on grids of 4, 3, 2 and 1 sub-pixels a side, two of them turned in
+// delivered, so the conversion of cubics to quadratics is inside the bar. Sizes from small text to
+// large (K6.b's Slug took grids of 4, 3, 2 and 1 sub-pixels a side at them), two of them turned in
 // the card's plane; a glyph's entity is its draw's, else the card's.
 TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverage) {
   const std::string text = "Sphinx of black quartz, judge my vow: 2026 & Palladion!";
@@ -1990,16 +1990,19 @@ TEST_P(FrameGpuTest, ASlugCardOfTypesetOutlinesIsWithinFD15OfItsExactAreaCoverag
 // tenth of a pixel); at every step each pixel's coverage, read from Y10 as the test above reads it, is
 // within kMost of the exact area of the outlines in that pixel, so between steps it can change only as
 // the area does, within twice that. The two-ray coverage this replaced (K6.b's) missed the area by up to
-// a quarter of a pixel at the ends of bars and at curves' extrema, and switched between those values as
-// a pixel's centre crossed a feature's end: a pop of every such pixel at once, the same on both backends,
-// which a comparison across backends cannot see. kMost: the outlines' cubics as Slug's quadratics (within
-// 1/8192 of a path's extent), the halves Y10 holds, and the oracle's flattening (0.001 px).
+// a quarter of a pixel at the ends of bars and at curves' extrema at every size (0.33 at 112 px/em),
+// and switched between those values as a pixel's centre crossed a feature's end: a pop of every such
+// pixel at once, the same on both backends, which a comparison across backends cannot see. kMost: the
+// outlines' cubics as quadratics (within 1/8192 of a path's extent), the halves Y10 holds, and the
+// oracle's flattening (0.001 px). Only pixels the oracle finds one glyph touching are held to it: two
+// glyphs in one pixel composite as layers, a + b - ab against the a + b of the area they cover
+// (tier1.h, Cards), which this test does not measure; their count is printed.
 TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) {
   constexpr double kMost = 0.02;
   const std::string text = "Ee = -7 + 3o x 4";
-  for (const double size : {7.0, 14.0}) {
+  for (const double size : {7.0, 14.0, 112.0}) {
     double worst = 0;
-    size_t n = 0;
+    size_t n = 0, shared = 0;
     for (int k = 0; k < 12; ++k) {
       const double degrees = 2.0 + 0.1 * k;
       SCOPED_TRACE(std::to_string(size) + " px/em, turned " + std::to_string(degrees) + " degrees");
@@ -2017,6 +2020,10 @@ TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) 
       double most = 0;
       size_t at = 0;
       for (size_t i = 0; i < O.coverage.size(); ++i) {
+        if (O.owner[i] == palladion::reference::CoverageResult::kSeveral) {
+          ++shared;
+          continue;
+        }
         const Y10Capture::Pixel p = y10.at(0, i);
         const double gpu = (p.O[0][0] + p.O[1][0] + p.O[2][0] + p.O[3][0]) / 4;
         const double e = std::abs(gpu - O.coverage[i]);
@@ -2027,8 +2034,9 @@ TEST_P(FrameGpuTest, ACardGlyphsCoverageIsTheExactAreaOfItsPixelAsTheCardTurns) 
                              << O.coverage[at];
       worst = std::max(worst, most);
     }
-    std::printf("[ slug ] %s: %.0f px/em over 12 steps of a tenth of a degree: largest |coverage - exact area| %.4f over %zu pixels\n",
-                rhi::backendName(backend()), size, worst, n);
+    std::printf("[ card ] %s: %.0f px/em over 12 steps of a tenth of a degree: largest |coverage - exact area| %.4f over %zu pixels"
+                " (%zu where two glyphs meet, not held)\n",
+                rhi::backendName(backend()), size, worst, n, shared);
   }
 }
 
@@ -2105,8 +2113,8 @@ TEST_P(FrameGpuTest, ACardGlyphMirroredByItsMapIsLitAsTheCardsFront) {
 // is smallest on screen needs (in path units, the largest), not the one of the step where it is
 // largest. Two steps, the square 40 pixels a side in one (left) and 4 in the other (right): every
 // pixel of the small square within FD15's mean of its exact area coverage. The large step is rendered
-// as it is when every step needs only its margin (tier1_card.slang's slugPixelCoverage chooses its
-// grid from the glyph's unpadded size): the left half, which sees only the large square, is
+// as it is when every step needs only its margin (a glyph's coverage reads its curves, never its
+// padded quad): the left half, which sees only the large square, is
 // byte-identical to that of the same card whose other step shows the square at the large scale too,
 // out of the left half (a quad of the single large step's margin; a single-step frame would differ
 // by the shutter average's rounding).
@@ -2143,9 +2151,9 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
   EXPECT_EQ(differ, 0u) << "the large step's pixels against a quad of its own margin";
 }
 
-// Slug's test for a curve that is a line is relative to the curve, so a path and the same path in
-// other units (its points scaled by k, its map by 1 / k: here powers of two, so every product is
-// exact) render the same.
+// A card's coverage has no constant in path units (its tests are relative to the footprint, and the
+// glyph's inverse map scales with its map), so a path and the same path in other units (its points
+// scaled by k, its map by 1 / k: here powers of two, so every product is exact) render the same.
 TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
   const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
   for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {

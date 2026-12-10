@@ -1,4 +1,4 @@
-// Slug data of a 2D path (slug.h). Band construction ported from S3's gen/slug_build.cpp.
+// The card data of a 2D path (slug.h). Band construction ported from S3's gen/slug_build.cpp.
 #include "slug.h"
 
 #include <algorithm>
@@ -17,7 +17,7 @@ struct Quad {
   P2 p1, p2, p3;
 };
 
-constexpr int kMaxBands = 8;  // per axis
+constexpr int kMaxBands = 8;
 
 double minx(const Quad& c) { return std::min({c.p1.x, c.p2.x, c.p3.x}); }
 double maxx(const Quad& c) { return std::max({c.p1.x, c.p2.x, c.p3.x}); }
@@ -113,6 +113,26 @@ SlugShape build_slug(std::span<const std::uint8_t> verbs, std::span<const double
   close();
   if (at != points.size()) throw std::invalid_argument("path points the verbs do not use");
 
+  // Every curve monotone in y (tier1_card.slang integrates each over the heights it spans): a quadratic
+  // whose y turns inside (0, 1) is cut there by de Casteljau, both halves' middle control point at the
+  // turn's height, so each half's y is monotone exactly, whatever the rounding of the turn's x.
+  {
+    std::vector<Quad> mono;
+    mono.reserve(curves.size());
+    for (const Quad& c : curves) {
+      const double den = c.p1.y - 2 * c.p2.y + c.p3.y;
+      const double t = den != 0 ? (c.p1.y - c.p2.y) / den : -1;
+      if (!(t > 0 && t < 1)) {
+        mono.push_back(c);
+        continue;
+      }
+      const P2 a = lerp(c.p1, c.p2, t), b = lerp(c.p2, c.p3, t), m = lerp(a, b, t);
+      mono.push_back({c.p1, {a.x, m.y}, m});
+      mono.push_back({m, {b.x, m.y}, c.p3});
+    }
+    curves.swap(mono);
+  }
+
   SlugShape s;
   if (curves.empty()) return s;
   double b[4] = {minx(curves[0]), miny(curves[0]), maxx(curves[0]), maxy(curves[0])};
@@ -132,46 +152,39 @@ SlugShape build_slug(std::span<const std::uint8_t> verbs, std::span<const double
   auto cmin = [&](uint32_t i, bool y) { return std::min({at_f(i, y), at_f(i, 2 + y), at_f(i, 4 + y)}); };
   auto cmax = [&](uint32_t i, bool y) { return std::max({at_f(i, y), at_f(i, 2 + y), at_f(i, 4 + y)}); };
   const double eps = std::max(b[2] - b[0], b[3] - b[1]) / 1024.0;  // bands overlap by this (Slug: 1/1024 em)
-  // Horizontal bands split y and leave out horizontal lines; vertical bands split x and leave out
-  // vertical lines. Lists by descending largest x (horizontal) or y (vertical), ties in curve order.
-  auto lists_of = [&](bool horizontal, int n) {
-    const double lo0 = horizontal ? b[1] : b[0], span = (horizontal ? b[3] : b[2]) - lo0;
+  // Horizontal bands split y and leave out horizontal lines, each list by descending largest x, ties in
+  // curve order.
+  const double lo0 = b[1], span = b[3] - b[1];
+  auto lists_of = [&](int n) {
     std::vector<std::vector<uint32_t>> lists(static_cast<size_t>(n));
     for (int j = 0; j < n; ++j) {
       const double lo = lo0 + span * j / n - eps, hi = lo0 + span * (j + 1) / n + eps;
       for (uint32_t i = 0; i < s.curve_count(); ++i) {
-        const bool flat = horizontal ? (at_f(i, 1) == at_f(i, 3) && at_f(i, 3) == at_f(i, 5))
-                                     : (at_f(i, 0) == at_f(i, 2) && at_f(i, 2) == at_f(i, 4));
-        if (flat) continue;
-        if (cmax(i, horizontal) >= lo && cmin(i, horizontal) <= hi) lists[size_t(j)].push_back(i);
+        if (at_f(i, 1) == at_f(i, 3) && at_f(i, 3) == at_f(i, 5)) continue;
+        if (cmax(i, true) >= lo && cmin(i, true) <= hi) lists[size_t(j)].push_back(i);
       }
       std::stable_sort(lists[size_t(j)].begin(), lists[size_t(j)].end(),
-                       [&](uint32_t a, uint32_t c) { return cmax(a, !horizontal) > cmax(c, !horizontal); });
+                       [&](uint32_t a, uint32_t c) { return cmax(a, false) > cmax(c, false); });
     }
     return lists;
   };
-  // The band count of an axis: the fewest bands whose longest list is shortest.
-  auto choose = [&](bool horizontal) {
-    const double span = horizontal ? b[3] - b[1] : b[2] - b[0];
-    int best = 1;
-    size_t best_max = SIZE_MAX;
-    for (int n = 1; n <= (span > 0 ? kMaxBands : 1); ++n) {
-      size_t m = 0;
-      for (const auto& l : lists_of(horizontal, n)) m = std::max(m, l.size());
-      if (m < best_max) {
-        best_max = m;
-        best = n;
-      }
+  // The band count: the fewest bands whose longest list is shortest.
+  int nh = 1;
+  size_t best_max = SIZE_MAX;
+  for (int n = 1; n <= (span > 0 ? kMaxBands : 1); ++n) {
+    size_t m = 0;
+    for (const auto& l : lists_of(n)) m = std::max(m, l.size());
+    if (m < best_max) {
+      best_max = m;
+      nh = n;
     }
-    return best;
-  };
-  const int nh = choose(true), nv = choose(false);
-  const auto hl = lists_of(true, nh), vl = lists_of(false, nv);
-  s.h_bands = uint32_t(nh);
-  s.v_bands = uint32_t(nv);
-  s.words.assign(size_t(nh + nv) * 2, 0);
+  }
+  const auto hl = lists_of(nh);
+  s.bands = uint32_t(nh);
+  s.words.assign(size_t(nh) * 2, 0);
   std::map<std::vector<uint32_t>, uint32_t> shared;
-  auto emit = [&](uint32_t header, const std::vector<uint32_t>& list) {
+  for (int j = 0; j < nh; ++j) {
+    const std::vector<uint32_t>& list = hl[size_t(j)];
     uint32_t offset = 0;
     if (!list.empty()) {
       auto it = shared.find(list);
@@ -183,16 +196,14 @@ SlugShape build_slug(std::span<const std::uint8_t> verbs, std::span<const double
         shared.emplace(list, offset);
       }
     }
-    s.words[size_t(header) * 2] = uint32_t(list.size());
-    s.words[size_t(header) * 2 + 1] = offset;
-  };
-  for (int j = 0; j < nh; ++j) emit(uint32_t(j), hl[size_t(j)]);
-  for (int j = 0; j < nv; ++j) emit(uint32_t(nh + j), vl[size_t(j)]);
-  const double sx = b[2] > b[0] ? nv / (b[2] - b[0]) : 0.0, sy = b[3] > b[1] ? nh / (b[3] - b[1]) : 0.0;
-  s.band_scale[0] = f32(sx);
-  s.band_scale[1] = f32(sy);
-  s.band_offset[0] = f32(-b[0] * sx);
-  s.band_offset[1] = f32(-b[1] * sy);
+    s.words[size_t(j) * 2] = uint32_t(list.size());
+    s.words[size_t(j) * 2 + 1] = offset;
+  }
+  const double sy = span > 0 ? nh / span : 0.0;
+  s.band[0] = f32(sy);
+  s.band[1] = f32(-b[1] * sy);
+  s.band[2] = f32(b[1]);
+  s.band[3] = f32(span > 0 ? span / nh : 0.0);
   return s;
 }
 

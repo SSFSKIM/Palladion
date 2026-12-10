@@ -17,6 +17,7 @@
 #include <string>
 
 #include "../src/internal.h"
+#include "../src/slug.h"
 
 namespace t1 = palladion::render::tier1::detail;
 
@@ -492,4 +493,170 @@ TEST(Tier1CardDepth, RandomCardsAreWithinTheBound) {
               r.worst_ulps, r.worst_s, (unsigned long long)r.beyond, (unsigned long long)r.fused_differ, r.worst_inputs.c_str(), r.worst_ulps_inputs.c_str());
   EXPECT_EQ(r.beyond, 0u);
   EXPECT_EQ(r.fused_differ, 0u);
+}
+
+// K6.h: a card's pixel map (internal.h, card_pixel_map) takes a pixel's centre back to the point of the
+// card that projects there, and gives that point's derivatives per pixel, evaluated in float as
+// tier1_card.slang's cardFootprint does: tilted cards under perspective at 640 x 360 and 4K, over a grid
+// of the card's points, each within 1e-3 of a pixel (its derivative within 1e-4 of itself, against
+// central differences of the projection in double). An edge-on card has no map (all zeros).
+TEST(Tier1CardPixelMap, TheMapTakesAPixelBackToTheCardPointThatProjectsThere) {
+  struct Case {
+    double ax, ay, tx, ty, tz;
+    uint32_t W, H;
+  };
+  const Case cases[] = {{0.3, 0.2, 0.1, -0.2, -4, 640, 360}, {1.2, -0.4, 0.5, 0.3, -6, 640, 360}, {1.45, 0.7, -1.5, 0.8, -9, 3840, 2160},
+                        {0.0, 0.0, 0.0, 0.0, -3, 3840, 2160}};
+  double worst_point = 0, worst_d = 0;
+  for (const Case& c : cases) {
+    const M pv = mul(perspective(0.8, double(c.W) / c.H, 0.1, 100), plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz));
+    const std::array<float, 16> m = floats(pv);
+    const t1::CardPixelMap h = t1::card_pixel_map(m.data(), c.W, c.H);
+    auto project = [&](double x, double y, double& X, double& Y) {
+      const double cx = m[0] * x + m[4] * y + m[12], cy = m[1] * x + m[5] * y + m[13], cw = m[3] * x + m[7] * y + m[15];
+      X = (cx / cw * 0.5 + 0.5) * c.W;
+      Y = (0.5 - cy / cw * 0.5) * c.H;
+      return cw > 0;
+    };
+    for (int i = 0; i <= 20; ++i)
+      for (int j = 0; j <= 12; ++j) {
+        const double x = -1 + 0.1 * i, y = -0.6 + 0.1 * j;
+        double X, Y;
+        ASSERT_TRUE(project(x, y, X, Y));
+        if (X < 0 || Y < 0 || X > c.W || Y > c.H) continue;
+        // The shader's arithmetic, in float.
+        const float px = float(X), py = float(Y);
+        const float w = h[8] * px + h[9] * py + h[10];
+        ASSERT_GT(w, 0.0f);
+        const float iw = 1.0f / w;
+        const float fx = (h[0] * px + h[1] * py + h[2]) * iw, fy = (h[4] * px + h[5] * py + h[6]) * iw;
+        const float jx[2] = {(h[0] - fx * h[8]) * iw, (h[4] - fy * h[8]) * iw}, jy[2] = {(h[1] - fx * h[9]) * iw, (h[5] - fy * h[9]) * iw};
+        // A pixel on the card here, and the derivatives, by central differences of the inverse in double:
+        // the card points that project to (X +- e, Y) and (X, Y +- e), solved by Newton from (x, y).
+        auto back = [&](double tX, double tY, double& bx, double& by) {
+          bx = x, by = y;
+          for (int it = 0; it < 8; ++it) {
+            double X0, Y0, Xa, Ya, Xb, Yb;
+            const double e = 1e-6;
+            project(bx, by, X0, Y0);
+            project(bx + e, by, Xa, Ya);
+            project(bx, by + e, Xb, Yb);
+            const double a = (Xa - X0) / e, b = (Xb - X0) / e, cc = (Ya - Y0) / e, d = (Yb - Y0) / e, det = a * d - b * cc;
+            const double rx = tX - X0, ry = tY - Y0;
+            bx += (d * rx - b * ry) / det;
+            by += (-cc * rx + a * ry) / det;
+          }
+        };
+        const double e = 0.25;
+        double x1, y1, x2, y2, x3, y3, x4, y4, x0, y0;
+        back(double(px), double(py), x0, y0);
+        back(px + e, py, x1, y1);
+        back(px - e, py, x2, y2);
+        back(px, py + e, x3, y3);
+        back(px, py - e, x4, y4);
+        const double dX[2] = {(x1 - x2) / (2 * e), (y1 - y2) / (2 * e)}, dY[2] = {(x3 - x4) / (2 * e), (y3 - y4) / (2 * e)};
+        const double pixel = std::max(std::hypot(dX[0], dX[1]), std::hypot(dY[0], dY[1]));
+        worst_point = std::max(worst_point, std::hypot(fx - x0, fy - y0) / pixel);
+        for (int a = 0; a < 2; ++a) {
+          worst_d = std::max(worst_d, std::abs(jx[a] - dX[a]) / pixel);
+          worst_d = std::max(worst_d, std::abs(jy[a] - dY[a]) / pixel);
+        }
+      }
+  }
+  std::printf("[ card map ] largest point error %.3g pixels, largest derivative error %.3g of a pixel's extent\n", worst_point, worst_d);
+  EXPECT_LE(worst_point, 1e-3);
+  EXPECT_LE(worst_d, 1e-4);
+  // Edge-on: the plane holds the eye (its y axis along the view's z, through (0, 0, -4)).
+  const M edge_plane = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -4, 1};
+  const std::array<float, 16> edge = floats(mul(perspective(0.8, 16.0 / 9, 0.1, 100), edge_plane));
+  const t1::CardPixelMap z = t1::card_pixel_map(edge.data(), 640, 360);
+  for (float v : z) EXPECT_EQ(v, 0.0f);
+}
+
+// K6.h: the card data of a path (slug.h): every curve monotone in y, the outline's area kept by the cut
+// at each extremum (the signed area of a quadratic, the integral of x y' over t, by Simpson's rule, exact
+// for its cubic integrand), and every curve that is not a horizontal line listed in each band whose
+// heights it meets. A circle of four cubics and an S of quadratics whose y turns inside each.
+TEST(Tier1CardData, EveryCurveIsMonotoneInYAndTheAreaAndBandsHold) {
+  std::vector<std::uint8_t> verbs;
+  std::vector<double> pts;
+  const double k = 0.5522847498;
+  auto pt = [&](double x, double y) { pts.push_back(x), pts.push_back(y); };
+  verbs = {0, 3, 3, 3, 3, 4};
+  pt(1, 0);
+  pt(1, k), pt(k, 1), pt(0, 1);
+  pt(-k, 1), pt(-1, k), pt(-1, 0);
+  pt(-1, -k), pt(-k, -1), pt(0, -1);
+  pt(k, -1), pt(1, -k), pt(1, 0);
+  // The S: quadratics whose control points overshoot in y.
+  verbs.insert(verbs.end(), {0, 2, 2, 1, 2, 2, 4});
+  pt(3, 0);
+  pt(4, -0.7), pt(5, 0.3);
+  pt(6, 1.6), pt(5, 2.2);
+  pt(4.6, 2.4);
+  pt(5.4, 1.0), pt(4.2, 0.6);
+  pt(3.1, 0.2), pt(3, 0);
+  auto area = [](double x1, double y1, double x2, double y2, double x3, double y3) {
+    auto f = [&](double t) {
+      const double u = 1 - t;
+      const double x = u * u * x1 + 2 * u * t * x2 + t * t * x3, dy = 2 * u * (y2 - y1) + 2 * t * (y3 - y2);
+      return x * dy;
+    };
+    return (f(0) + 4 * f(0.5) + f(1)) / 6;
+  };
+  // The area before the cut: the same outline, its cubics cut as build_slug cuts them, is not at hand,
+  // so the reference is the outline's own: the circle's four cubics and the S's quadratics and line,
+  // by the cubic's x y' (degree 5) on 64 Simpson panels.
+  double want = 0;
+  {
+    size_t at = 0;
+    double cx = 0, cy = 0;
+    for (std::uint8_t v : verbs) {
+      if (v == 0) cx = pts[at], cy = pts[at + 1], at += 2;
+      else if (v == 1) want += area(cx, cy, (cx + pts[at]) / 2, (cy + pts[at + 1]) / 2, pts[at], pts[at + 1]), cx = pts[at], cy = pts[at + 1], at += 2;
+      else if (v == 2) want += area(cx, cy, pts[at], pts[at + 1], pts[at + 2], pts[at + 3]), cx = pts[at + 2], cy = pts[at + 3], at += 4;
+      else if (v == 3) {
+        const double p[4][2] = {{cx, cy}, {pts[at], pts[at + 1]}, {pts[at + 2], pts[at + 3]}, {pts[at + 4], pts[at + 5]}};
+        auto g = [&](double t) {
+          const double u = 1 - t;
+          const double x = u * u * u * p[0][0] + 3 * u * u * t * p[1][0] + 3 * u * t * t * p[2][0] + t * t * t * p[3][0];
+          const double dy = 3 * u * u * (p[1][1] - p[0][1]) + 6 * u * t * (p[2][1] - p[1][1]) + 3 * t * t * (p[3][1] - p[2][1]);
+          return x * dy;
+        };
+        double s = 0;
+        const int n = 64;
+        for (int i = 0; i < n; ++i) s += (g(double(i) / n) + 4 * g((i + 0.5) / n) + g(double(i + 1) / n)) / 6 / n;
+        want += s;
+        cx = p[3][0], cy = p[3][1], at += 6;
+      }
+    }
+  }
+  const t1::SlugShape s = t1::build_slug(verbs, pts, 1e-6);
+  ASSERT_FALSE(s.empty());
+  double got = 0;
+  for (uint32_t i = 0; i < s.curve_count(); ++i) {
+    const float* c = &s.curves[size_t(i) * 8];
+    EXPECT_TRUE((c[1] <= c[3] && c[3] <= c[5]) || (c[1] >= c[3] && c[3] >= c[5])) << "curve " << i << ": y " << c[1] << ", " << c[3] << ", " << c[5];
+    got += area(c[0], c[1], c[2], c[3], c[4], c[5]);
+  }
+  EXPECT_NEAR(got, want, 1e-5) << "the outline's signed area";
+  // Bands: band j spans [y0 + j h, y0 + (j + 1) h]; index = y scale + offset agrees with it.
+  ASSERT_GE(s.bands, 1u);
+  for (uint32_t j = 0; j < s.bands; ++j) {
+    const double lo = s.band[2] + double(j) * s.band[3], hi = lo + s.band[3];
+    EXPECT_EQ(int(std::floor((lo + hi) / 2 * s.band[0] + s.band[1])), int(j));
+    const uint32_t count = s.words[size_t(j) * 2], offset = s.words[size_t(j) * 2 + 1];
+    std::vector<uint32_t> list(s.words.begin() + offset, s.words.begin() + offset + count);
+    for (uint32_t i = 0; i < s.curve_count(); ++i) {
+      const float* c = &s.curves[size_t(i) * 8];
+      const double y0 = std::min(c[1], c[5]), y1 = std::max(c[1], c[5]);
+      if (c[1] == c[3] && c[3] == c[5]) continue;
+      if (y1 > lo && y0 < hi) EXPECT_NE(std::find(list.begin(), list.end(), i), list.end()) << "curve " << i << " in band " << j;
+    }
+    for (size_t q = 1; q < list.size(); ++q) {
+      const float* a = &s.curves[size_t(list[q - 1]) * 8];
+      const float* b = &s.curves[size_t(list[q]) * 8];
+      EXPECT_GE(std::max({a[0], a[2], a[4]}), std::max({b[0], b[2], b[4]})) << "band " << j << " by descending largest x";
+    }
+  }
 }

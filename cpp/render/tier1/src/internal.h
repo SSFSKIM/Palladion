@@ -101,17 +101,34 @@ float card_centre_depth(const CardPlane& plane, int px, int py);
 // The slopes a sample's offset is taken with.
 inline std::array<float, 2> card_sample_slopes(const CardPlane& q) { return {q[12], q[13]}; }
 
+// ---- a card's pixel map (K6.h; shaders/tier1/tier1_card.slang, cardFootprint) ---------------------
+//
+// A card fragment's coverage is the area of its glyph's path inside the pixel's footprint on the card
+// (tier1_card.slang), so it needs the point of the card at the pixel's centre and how that point moves
+// per pixel. Both come from the inverse of the card's homography, framebuffer pixels (y down, a pixel's
+// centre at its integer corner + 1/2) to plane units, written per step into the card's depth-plane
+// record (card_depth_plane's), in that record's model:
+//   [0..2] row 0, [4..6] row 1, [8..10] row 2, of H with (x w, y w, w) = H (X, Y, 1), w = 1 / clip w
+//   scaled by a positive constant (the largest entry 1); [3], [7], [11]..[15] 0
+// so that w > 0 wherever the plane is in front of the camera. Every pixel's point and derivative are
+// then the same function of the same bits in both variants, not the rasteriser's interpolation and
+// quad differences, which differ between backends. A card whose plane holds the eye (edge-on) has no
+// inverse: all zeros, and its fragments cover nothing.
+using CardPixelMap = std::array<float, 16>;
+CardPixelMap card_pixel_map(const float mvp[16], std::uint32_t width, std::uint32_t height);
+
 // One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
 struct CardGlyph {
   float xf[4];    // a, b, c, d: path-local -> card plane
-  float xfe[4];   // e, f; the curves' bounds' width and height, path-local (Slug's grid: tier1_card.slang)
+  float xfe[4];   // e, f; 0, 0
+  float inv[4];   // the inverse of xf's linear part (card plane -> path-local, after subtracting e, f)
   float box[4];   // the quad, path-local: the curves' bounds, padded for the coverage filter
-  float band[4];  // band scale x, y; offset x, y
+  float band[4];  // horizontal bands: index = y scale + offset (scale, offset); band j from y0 + j h (y0, h)
   float color[4]; // display-linear colour (DisplayReferred) or base colour (SceneReferred); paint alpha x opacity
-  std::uint32_t loc[4];   // first curve, first band word, horizontal bands, vertical bands
+  std::uint32_t loc[4];   // first curve, first band word, horizontal bands, 0
   std::uint32_t meta[4];  // the card's draw, the sub-element, 1 for even-odd
 };
-static_assert(sizeof(CardGlyph) == 112);
+static_assert(sizeof(CardGlyph) == 128);
 
 // ---- meshes ---------------------------------------------------------------------------------
 

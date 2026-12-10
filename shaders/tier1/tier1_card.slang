@@ -1,20 +1,35 @@
 // In-world 2D content of Tier 1 (FD10; snapshot.fbs InWorldCard): each Draw2D of a card is a quad on
-// the card's plane whose coverage Slug computes from the path's curves, riding the transparency pass
-// with alpha = paint alpha x coverage and sub-element = its position in the card's draws. Included by
-// tier1_card_build (abuf_px_cs) and tier1_tile (tile), so both variants shade a card fragment alike.
+// the card's plane whose coverage is the area of the path inside the pixel's footprint, riding the
+// transparency pass with alpha = paint alpha x coverage and sub-element = its position in the card's
+// draws. Included by tier1_card_build (abuf_px_cs) and tier1_tile (tile), so both variants shade a card
+// fragment alike.
 //
-// Coverage is the Slug algorithm (Lengyel, JCGT 6(2), 2017), ported from the reference pixel shader:
+// Coverage (K6.h) is the exact area of the glyph's path inside the pixel's footprint on the card,
+// first-order: the parallelogram P = {at + s dX + t dY : |s|, |t| <= 1/2}, `at` the path-local point at
+// the pixel's centre and dX, dY its derivatives per pixel, all from the card's pixel map (internal.h,
+// card_pixel_map) and the glyph's inverse map, so neither the rasteriser's interpolation nor its
+// quad differences enter. Each curve, monotone in y (slug.cpp), adds the integral of F(x(t), y(t)) y'(t),
+// F(x, y) the length of P's slice at height y left of x: a curve right of P adds P's area between its
+// end heights (footArea), one left of it nothing, and one that crosses an edge of P the edge-wise form
+// F = -o sum_e sgn(dy_e) [y in e] ramp(x - x_e(y)) (footEdge). Each switch is between two values equal
+// but for rounding, so coverage is continuous in the card's pose: no discrete choice decides a pixel.
+// Its error against the exact area of the true footprint (the pixel's square through the card's
+// homography) is the parallelogram's, which is exact for an affine view and grows only near edge-on
+// (tier1.h, Cards).
+//
+// The curve data, the horizontal bands and the walk of a band's curves by descending largest x with its
+// break are Slug's (Lengyel, JCGT 6(2), 2017), ported from the reference pixel shader:
 //   Reference pixel shader for the Slug algorithm. This code is made available under the MIT
 //   License. Copyright 2017, by Eric Lengyel. (https://github.com/EricLengyel/Slug, MIT OR
 //   Apache-2.0; NOTICE: "Slug shader code Copyright 2017 by Eric Lengyel." The patent on the
 //   algorithm is dedicated to the public domain.) The MIT License's full text, with that notice, is
 //   in LICENSE-Slug.txt beside this file.
 // Changes from the reference: curves and bands come from linear storage buffers (one float4 pair a
-// curve, band headers and lists as words) instead of textures; the footprint of a pixel in path
-// units is an argument, taken by the fragment function in its own body (see tier1_tile.slang);
-// both fill rules; no SLUG_WEIGHT; a pixel's coverage averaged over sub-pixels for small glyphs
-// (slugPixelCoverage); the test for a curve that is a line relative to its own size (slugLinear).
-// The CPU builds the data (cpp/render/tier1/src/slug.cpp).
+// curve, band headers and lists as words) instead of textures; both fill rules; no SLUG_WEIGHT. K6.h:
+// the coverage is the footprint's area above, not the reference's two rays (slugRootCode,
+// slugSolveHoriz, slugSolveVert, slugCoverage and the sub-pixel grid of K6.b are gone); the walk covers
+// every band the footprint spans, each over its own heights; curves are monotone in y; vertical bands
+// are not built. The CPU builds the data (cpp/render/tier1/src/slug.cpp).
 #pragma once
 #include "tier1_geometry.slang"
 #include "tier1_depth.slang"
@@ -22,11 +37,12 @@
 // One Draw2D of a card at the frame (tier1 internal.h CardGlyph).
 struct CardGlyph {
     float4 xf;     // a, b, c, d of the path-local -> card-plane affine map (x' = a x + c y + e, y' = b x + d y + f)
-    float4 xfe;    // e, f; zw: the curves' bounds' width and height, path-local (unpadded)
+    float4 xfe;    // e, f; 0, 0
+    float4 inv;    // the inverse of xf's linear part: card plane (less e, f) -> path-local
     float4 box;    // the quad in path-local units: x0, y0, x1, y1 (the curves' bounds, padded)
-    float4 band;   // band scale x, y; band offset x, y
+    float4 band;   // horizontal bands: index = y scale + offset (scale, offset); band j from y0 + j h (y0, h)
     float4 color;  // rgb: display-linear (DisplayReferred) or the base colour (SceneReferred); a: paint alpha x opacity
-    uint4 loc;     // x: the first curve; y: the first band word; z: horizontal bands; w: vertical bands
+    uint4 loc;     // x: the first curve; y: the first band word; z: horizontal bands
     uint4 meta;    // x: the card's draw; y: the sub-element; z: 1 even-odd, 0 non-zero
 };
 
@@ -37,133 +53,229 @@ struct CardParams {
 };
 ParameterBlock<CardParams> gCard;
 
-static const float kSlugGridArea = 64.0;  // slugPixelCoverage: n = ceil(sqrt(this / glyph pixels))
+// A coverage within this of 0 or 1 is 0 or 1. Rounding gives a pixel that no curve of the glyph enters
+// a coverage of 0 or 1 exactly (a curve right of P adds P's area between its heights, which cancel
+// exactly over a closed path; one left of it nothing), but a pixel an edge only touches, an edge on
+// the footprint's boundary as a glyph's edge on a row of pixels is, takes a coverage of rounding's size
+// whose sign and value differ between backends, and a fragment of any alpha adds a layer and claims
+// the pixel's entity (tier1_list.slang's under). Near 0 and 1 the arithmetic's error stays below a
+// quarter of this (float32 against double over transformed glyphs, the K6.h report), so no rounding
+// decides it; 2^-14 is below what a stored half holds of a 1 code step.
+static const float kCardCoverageSnap = 1.0 / 16384.0;
 
-// [ForceInline] on what a tile fragment computes: Slang inlines it, so no call of it is left for the
-// Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
+// The area of P (normalized: P spans [-1/2, 1/2] in both axes, |det| in all) below height y: P's slice
+// width rises linearly over [-1/2, -m], is wmax to m, and falls over [m, 1/2].
 [ForceInline]
-uint slugRootCode(float y1, float y2, float y3) {
-    uint i1 = asuint(y1) >> 31U;
-    uint i2 = asuint(y2) >> 30U;
-    uint i3 = asuint(y3) >> 29U;
-    uint shift = (i2 & 2U) | (i1 & ~2U);
-    shift = (i3 & 4U) | (shift & ~4U);
-    return ((0x2E74U >> shift) & 0x0101U);
+float footArea(float y, float m, float wmax, float k, float total) {
+    float s = clamp(y + 0.5, 0.0, 1.0);
+    float h = min(s, 1.0 - s);
+    float r = 0.5 - m;
+    float base = h <= r ? k * h * h : wmax * (r * 0.5 + (h - r));
+    return s <= 0.5 ? base : total - base;
 }
 
-// Whether a curve is a line along the solved axis: its second difference a (p1 - 2 p2 + p3) small
-// against its two first differences b1 (p1 - p2) and b2 (p2 - p3), so the test is the same at any
-// scale of the path's units (Slug's reference compares a with 1/65536 in em units). A line's root
-// is p1 / (2 b1); where b1 is 0 the line lies along the ray (a = 0 and b2 = 0 with it: its root
-// code is 0) and t = 0 stands in.
+// t at which a curve monotone in y reaches height Y, clamped to [0, 1] (y(t) = a t^2 + b t + c0, y(1) = y1).
 [ForceInline]
-bool slugLinear(float a, float b1, float b2) { return abs(a) <= (1.0 / 65536.0) * max(abs(b1), abs(b2)); }
-
-[ForceInline]
-float2 slugSolveHoriz(float4 p12, float2 p3) {
-    float2 a = p12.xy - p12.zw * 2.0 + p3;
-    float2 b = p12.xy - p12.zw;
-    float t1, t2;
-    if (slugLinear(a.y, b.y, p12.w - p3.y)) {
-        t1 = b.y != 0.0 ? p12.y * (0.5 / b.y) : 0.0;
-        t2 = t1;
+float footT(float a, float b, float c0, float y1, float Y) {
+    float lo = min(c0, y1), hi = max(c0, y1);
+    if (Y <= lo) return c0 <= y1 ? 0.0 : 1.0;
+    if (Y >= hi) return c0 <= y1 ? 1.0 : 0.0;
+    float c = c0 - Y;
+    float t;
+    if (abs(a) <= 1e-7 * abs(b)) {
+        t = -c / b;
     } else {
-        float ra = 1.0 / a.y;
-        float d = sqrt(max(b.y * b.y - a.y * p12.y, 0.0));
-        t1 = (b.y - d) * ra;
-        t2 = (b.y + d) * ra;
+        float q = -0.5 * (b + (b >= 0.0 ? 1.0 : -1.0) * sqrt(max(b * b - 4.0 * a * c, 0.0)));
+        float t1 = q / a, t2 = c / q;
+        t = abs(t2 - 0.5) < abs(t1 - 0.5) ? t2 : t1;
     }
-    return float2((a.x * t1 - b.x * 2.0) * t1 + p12.x, (a.x * t2 - b.x * 2.0) * t2 + p12.x);
+    return clamp(t, 0.0, 1.0);
 }
 
+// The integral of ramp(x(t) - x_e(y(t))) y'(t) over the t where y(t) lies in [ylo, yhi] and on the
+// edge (vi, vj), x_e its line, for the curve (x, y)(t) = A t^2 + B t + C, evaluated about the
+// interval's start so that an edge near horizontal (a steep slope over a short height) loses nothing
+// to cancellation. `crossed`: set when the curve crosses the edge inside the interval.
 [ForceInline]
-float2 slugSolveVert(float4 p12, float2 p3) {
-    float2 a = p12.xy - p12.zw * 2.0 + p3;
-    float2 b = p12.xy - p12.zw;
-    float t1, t2;
-    if (slugLinear(a.x, b.x, p12.z - p3.x)) {
-        t1 = b.x != 0.0 ? p12.x * (0.5 / b.x) : 0.0;
-        t2 = t1;
+float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, float ylo, float yhi, inout bool crossed) {
+    float dy = vj.y - vi.y;
+    if (abs(dy) <= 1e-12) return 0.0;
+    float lo = max(min(vi.y, vj.y), ylo), hi = min(max(vi.y, vj.y), yhi);
+    if (!(hi > lo)) return 0.0;
+    float ta = footT(A.y, B.y, C.y, y1, lo), tb = footT(A.y, B.y, C.y, y1, hi);
+    float t0 = min(ta, tb), t1 = max(ta, tb);
+    if (!(t1 > t0)) return 0.0;
+    float al = (vj.x - vi.x) / dy;
+    float2 p = (A * t0 + B) * t0 + C;
+    float2 dp = A * (2.0 * t0) + B;
+    float g0 = (p.x - vi.x) - al * (p.y - vi.y);
+    float g1 = dp.x - al * dp.y;
+    float g2 = A.x - al * A.y;
+    float y0 = dp.y, yA = 2.0 * A.y;  // y'(t0 + u) = y0 + yA u
+    float L = t1 - t0;
+    float r1 = L, r2 = L;
+    if (abs(g2) <= 1e-7 * abs(g1)) {
+        if (g1 != 0.0) {
+            float u = -g0 / g1;
+            crossed = crossed || (u > 0.0 && u < L);
+            r1 = clamp(u, 0.0, L);
+            r2 = r1;
+        }
     } else {
-        float ra = 1.0 / a.x;
-        float d = sqrt(max(b.x * b.x - a.x * p12.x, 0.0));
-        t1 = (b.x - d) * ra;
-        t2 = (b.x + d) * ra;
+        float D = g1 * g1 - 4.0 * g2 * g0;
+        if (D >= 0.0) {
+            float q = -0.5 * (g1 + (g1 >= 0.0 ? 1.0 : -1.0) * sqrt(D));
+            float u1 = q / g2, u2 = q != 0.0 ? g0 / q : u1;
+            crossed = crossed || (u1 > 0.0 && u1 < L) || (u2 > 0.0 && u2 < L);
+            r1 = clamp(min(u1, u2), 0.0, L);
+            r2 = clamp(max(u1, u2), 0.0, L);
+        }
     }
-    return float2((a.y * t1 - b.y * 2.0) * t1 + p12.y, (a.y * t2 - b.y * 2.0) * t2 + p12.y);
+    float c0 = g0 * y0, c1 = (g0 * yA + g1 * y0) * 0.5, c2 = (g1 * yA + g2 * y0) * (1.0 / 3.0), c3 = g2 * yA * 0.25;
+    float h1 = (((c3 * r1 + c2) * r1 + c1) * r1 + c0) * r1;
+    float h2 = (((c3 * r2 + c2) * r2 + c1) * r2 + c0) * r2;
+    float h3 = (((c3 * L + c2) * L + c1) * L + c0) * L;
+    float m0 = r1 * 0.5, m1 = (r1 + r2) * 0.5, m2 = (r2 + L) * 0.5;
+    float sum = 0.0;
+    if ((g2 * m0 + g1) * m0 + g0 > 0.0) sum += h1;
+    if ((g2 * m1 + g1) * m1 + g0 > 0.0) sum += h2 - h1;
+    if ((g2 * m2 + g1) * m2 + g0 > 0.0) sum += h3 - h2;
+    return sum;
 }
 
-// Coverage of glyph g at path-local point rc, a pixel spanning unitsPerPixel path units.
+// The x of P's edge (vi, vj) at height y, and whether the edge spans y.
 [ForceInline]
-float slugCoverage(CardGlyph g, float2 rc, float2 unitsPerPixel) {
-    float2 pixelsPerUnit = 1.0 / unitsPerPixel;
-    int2 bandMax = int2(int(g.loc.w) - 1, int(g.loc.z) - 1);
-    int2 bandIndex = clamp(int2(rc * g.band.xy + g.band.zw), int2(0, 0), bandMax);
+bool footSlice(float2 vi, float2 vj, float y, out float x) {
+    x = 0.0;
+    if (vj.y == vi.y || y < min(vi.y, vj.y) || y > max(vi.y, vj.y)) return false;
+    x = vi.x + (y - vi.y) * (vj.x - vi.x) / (vj.y - vi.y);
+    return true;
+}
+
+// The coverage of glyph g's path over the footprint of the pixel at path-local `at`, d = (dX, dY) its
+// derivatives per pixel (P above). P is first sheared along x by the least-squares slope k of its two
+// sides, x' = x - k (y - at.y), which keeps horizontal lines (so the bands and their order hold) and
+// turns a long thin P near edge-on into one near the axes, then normalized to [-1/2, 1/2] on both axes.
+// A curve that meets P's strip of heights but crosses no edge of P is classified by one of its points,
+// left (nothing), right (P's area between its heights, as footArea's) or inside (the edge-wise form):
+// a curve that never enters P adds exactly what one wholly right or left of it adds, so a pixel that no
+// curve enters is 0 or 1 by construction, not by cancellation.
+[ForceInline]
+float cardCoverage(CardGlyph g, float2 at, float4 d) {
+    float2 a0 = d.xy, b0 = d.zw;
+    float den = a0.y * a0.y + b0.y * b0.y;
+    if (!(den > 0.0)) return 0.0;
+    float ks = (a0.x * a0.y + b0.x * b0.y) / den;
+    float2 as = float2(a0.x - ks * a0.y, a0.y), bs = float2(b0.x - ks * b0.y, b0.y);
+    float2 h = max(float2(abs(as.x) + abs(bs.x), abs(a0.y) + abs(b0.y)), float2(1e-30, 1e-30));
+    float2 ih = 1.0 / h;
+    float hx = 0.5 * (abs(a0.x) + abs(b0.x));  // P's half width before the shear: the lists' order is in x
+    float2 a = as * ih, b = bs * ih;
+    float det = a.x * b.y - a.y * b.x;
+    float adet = abs(det);
+    if (!(adet > 0.0)) return 0.0;
+    float o = det > 0.0 ? 1.0 : -1.0;
+    float m = abs(abs(a.y) - abs(b.y)) * 0.5;
+    float wmax = adet / (0.5 + m);
+    float r = 0.5 - m;
+    float kk = r > 0.0 ? wmax / (2.0 * r) : 0.0;
+    float2 V0 = (-a - b) * 0.5, V1 = (a - b) * 0.5, V2 = (a + b) * 0.5, V3 = (b - a) * 0.5;
+    float s0 = V1.y > V0.y ? 1.0 : -1.0, s1 = V2.y > V1.y ? 1.0 : -1.0, s2 = V3.y > V2.y ? 1.0 : -1.0, s3 = V0.y > V3.y ? 1.0 : -1.0;
+
+    int nh = int(g.loc.z);
+    float yl = at.y - 0.5 * h.y, yh = at.y + 0.5 * h.y;
+    int j0 = clamp(int(yl * g.band.x + g.band.y), 0, nh - 1);
+    int j1 = clamp(int(yh * g.band.x + g.band.y), 0, nh - 1);
     uint words = g.loc.y;
-
-    float xcov = 0.0;
-    float xwgt = 0.0;
-    uint hcount = gCard.words[words + uint(bandIndex.y) * 2u];
-    uint hlist = words + gCard.words[words + uint(bandIndex.y) * 2u + 1u];
-    for (uint k = 0u; k < hcount; ++k) {
-        uint c = (g.loc.x + gCard.words[hlist + k]) * 2u;
-        float4 p12 = gCard.curves[c] - float4(rc, rc);
-        float2 p3 = gCard.curves[c + 1u].xy - rc;
-        if (max(max(p12.x, p12.z), p3.x) * pixelsPerUnit.x < -0.5) break;
-        uint code = slugRootCode(p12.y, p12.w, p3.y);
-        if (code != 0U) {
-            float2 r = slugSolveHoriz(p12, p3) * pixelsPerUnit.x;
-            if ((code & 1U) != 0U) {
-                xcov += saturate(r.x + 0.5);
-                xwgt = max(xwgt, saturate(1.0 - abs(r.x) * 2.0));
+    float K = 0.0;
+    for (int j = j0; j <= j1; ++j) {  // at most the glyph's bands (slug.cpp: 8)
+        float Ylo = j == j0 ? -0.5 : (g.band.z + float(j) * g.band.w - at.y) * ih.y;
+        float Yhi = j == j1 ? 0.5 : (g.band.z + float(j + 1) * g.band.w - at.y) * ih.y;
+        uint count = gCard.words[words + uint(j) * 2u];
+        uint list = words + gCard.words[words + uint(j) * 2u + 1u];
+        for (uint q = 0u; q < count; ++q) {
+            uint c = (g.loc.x + gCard.words[list + q]) * 2u;
+            float4 p12 = gCard.curves[c] - float4(at, at);
+            float2 p3 = gCard.curves[c + 1u].xy - at;
+            if (max(max(p12.x, p12.z), p3.x) < -hx) break;  // this and every later curve lies left of P
+            float2 q1 = float2((p12.x - ks * p12.y) * ih.x, p12.y * ih.y);
+            float2 q2 = float2((p12.z - ks * p12.w) * ih.x, p12.w * ih.y);
+            float2 q3 = float2((p3.x - ks * p3.y) * ih.x, p3.y * ih.y);
+            float ymin = min(q1.y, q3.y), ymax = max(q1.y, q3.y);  // monotone in y
+            if (ymax <= Ylo || ymin >= Yhi) continue;
+            if (max(max(q1.x, q2.x), q3.x) < -0.5) continue;
+            float right = footArea(clamp(q3.y, Ylo, Yhi), m, wmax, kk, adet) - footArea(clamp(q1.y, Ylo, Yhi), m, wmax, kk, adet);
+            if (min(min(q1.x, q2.x), q3.x) >= 0.5) {
+                K += right;
+                continue;
             }
-            if (code > 1U) {
-                xcov -= saturate(r.y + 0.5);
-                xwgt = max(xwgt, saturate(1.0 - abs(r.y) * 2.0));
+            float2 A = q1 - q2 * 2.0 + q3, B = (q2 - q1) * 2.0, C = q1;
+            bool crossed = false;
+            float e = footEdge(A, B, C, q3.y, V0, V1, Ylo, Yhi, crossed) * s0 + footEdge(A, B, C, q3.y, V1, V2, Ylo, Yhi, crossed) * s1 +
+                      footEdge(A, B, C, q3.y, V2, V3, Ylo, Yhi, crossed) * s2 + footEdge(A, B, C, q3.y, V3, V0, Ylo, Yhi, crossed) * s3;
+            if (!crossed) {
+                // A point of the curve inside the strip: P's slice at its height decides left, right or inside.
+                float ym = (max(ymin, Ylo) + min(ymax, Yhi)) * 0.5;
+                float t = footT(A.y, B.y, C.y, q3.y, ym);
+                float px = (A.x * t + B.x) * t + C.x;
+                float xl = 1e30, xr = -1e30, x;
+                if (footSlice(V0, V1, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
+                if (footSlice(V1, V2, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
+                if (footSlice(V2, V3, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
+                if (footSlice(V3, V0, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
+                if (xl <= xr && px <= xl) continue;
+                if (xl <= xr && px >= xr) {
+                    K += right;
+                    continue;
+                }
             }
+            K -= o * e;
         }
     }
+    float coverage = abs(K) / adet;
+    coverage = g.meta.z != 0u ? 1.0 - abs(1.0 - frac(coverage * 0.5) * 2.0) : saturate(coverage);
+    return coverage < kCardCoverageSnap ? 0.0 : coverage > 1.0 - kCardCoverageSnap ? 1.0 : coverage;
+}
 
-    float ycov = 0.0;
-    float ywgt = 0.0;
-    uint vheader = words + (g.loc.z + uint(bandIndex.x)) * 2u;
-    uint vcount = gCard.words[vheader];
-    uint vlist = words + gCard.words[vheader + 1u];
-    for (uint k = 0u; k < vcount; ++k) {
-        uint c = (g.loc.x + gCard.words[vlist + k]) * 2u;
-        float4 p12 = gCard.curves[c] - float4(rc, rc);
-        float2 p3 = gCard.curves[c + 1u].xy - rc;
-        if (max(max(p12.y, p12.w), p3.y) * pixelsPerUnit.y < -0.5) break;
-        uint code = slugRootCode(p12.x, p12.z, p3.x);
-        if (code != 0U) {
-            float2 r = slugSolveVert(p12, p3) * pixelsPerUnit.y;
-            if ((code & 1U) != 0U) {
-                ycov -= saturate(r.x + 0.5);
-                ywgt = max(ywgt, saturate(1.0 - abs(r.x) * 2.0));
-            }
-            if (code > 1U) {
-                ycov += saturate(r.y + 0.5);
-                ywgt = max(ywgt, saturate(1.0 - abs(r.y) * 2.0));
-            }
-        }
-    }
+// The path-local point of glyph g at framebuffer point `pixel` (a pixel's centre) and its derivatives
+// per pixel in x and y, from the card's pixel map's rows m0, m1, m2 (internal.h, card_pixel_map).
+// False where the map puts the pixel behind the camera or the card is edge-on (a map of zeros).
+[ForceInline]
+bool cardFootprint(CardGlyph g, float3 m0, float3 m1, float3 m2, float2 pixel, out float2 at, out float4 d) {
+    at = float2(0.0, 0.0);
+    d = float4(0.0, 0.0, 0.0, 0.0);
+    float w = m2.x * pixel.x + m2.y * pixel.y + m2.z;
+    if (!(w > 0.0)) return false;
+    float iw = 1.0 / w;
+    float cx = (m0.x * pixel.x + m0.y * pixel.y + m0.z) * iw, cy = (m1.x * pixel.x + m1.y * pixel.y + m1.z) * iw;
+    float4 j = float4(m0.x - cx * m2.x, m1.x - cy * m2.x, m0.y - cx * m2.y, m1.y - cy * m2.y) * iw;  // d(cx, cy)/dX, d(cx, cy)/dY
+    float2 c = float2(cx - g.xfe.x, cy - g.xfe.y);
+    at = float2(g.inv.x * c.x + g.inv.z * c.y, g.inv.y * c.x + g.inv.w * c.y);
+    d = float4(g.inv.x * j.x + g.inv.z * j.y, g.inv.y * j.x + g.inv.w * j.y, g.inv.x * j.z + g.inv.z * j.w, g.inv.y * j.z + g.inv.w * j.w);
+    return true;
+}
 
-    float coverage = max(abs(xcov * xwgt + ycov * ywgt) / max(xwgt + ywgt, 1.0 / 65536.0), min(abs(xcov), abs(ycov)));
-    if (g.meta.z != 0u) return 1.0 - abs(1.0 - frac(coverage * 0.5) * 2.0);
-    return saturate(coverage);
+// The rows of the pixel map of card draw `draw`, from its plane record (the list variant reads them per
+// fragment; the tile variant's vertex passes them flat, tier1_tile.slang).
+[ForceInline]
+void cardPixelMap(uint draw, out float3 m0, out float3 m1, out float3 m2) {
+    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];
+    m0 = q.model[0].xyz;
+    m1 = q.model[1].xyz;
+    m2 = q.model[2].xyz;
 }
 
 struct CardVSOut {
     float4 pos : SV_Position;
     float3 world : WORLDPOS;
-    float2 local : PATHPOS;  // path-local position: Slug's sample point, at the pixel centre
     nointerpolation uint glyph : GLYPHIDX;
 };
 
 // Six vertices a glyph (two triangles over its quad), vertex v of glyph v / 6: the vertex range of a
-// card's glyphs is the range of its records, times six.
-[shader("vertex")]
-CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
+// card's glyphs is the range of its records, times six. Both variants' card vertex (vsCard; tile's
+// vsTileCard adds the card's plane and pixel map).
+[ForceInline]
+CardVSOut cardVertex(uint vid) {
     uint gi = vid / 6u;
     uint k = vid % 6u;
     CardGlyph g = gCard.glyphs[gi];
@@ -174,42 +286,24 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
     CardVSOut o;
     o.pos = mulCols(d.mvp, q, 1.0);
     o.world = mulCols(d.model, q, 1.0).xyz;
-    o.local = l;
     o.glyph = gi;
     return o;
 }
 
-// The coverage of a pixel: Slug's over an n x n grid of sub-pixels, each with its own footprint, n
-// from the glyph's size on screen. One evaluation filters a pixel along two rays through its centre,
-// which misses the area of an edge pixel by up to a quarter at small sizes; against the exact area
-// of typeset text its mean error over the inked pixels is about 0.5 / (pixels per em), and n x n
-// sub-pixels divide it by about n^2 (measured on the GPU test's text, frame_gpu_test.cpp). n holds
-// the mean under FD15's 0.01 down to text of about 8 pixels a glyph, and is 1 for glyphs over about
-// 64 pixels, so a glyph costs at most about what one of 64 pixels does. d: ddx(local), ddy(local).
-[ForceInline]
-float slugPixelCoverage(CardGlyph g, float2 local, float4 d) {
-    float2 upp = abs(d.xy) + abs(d.zw);
-    float2 extent = g.xfe.zw / max(upp, float2(1e-30, 1e-30));  // the curves' bounds, in pixels (not the padded quad)
-    float n = clamp(ceil(sqrt(kSlugGridArea / max(max(extent.x, extent.y), 1.0))), 1.0, 4.0);
-    if (n == 1.0) return slugCoverage(g, local, upp);
-    float inv = 1.0 / n;
-    float sum = 0.0;
-    for (float sy = 0.5; sy < n; sy += 1.0)
-        for (float sx = 0.5; sx < n; sx += 1.0)
-            sum += slugCoverage(g, local + (sx * inv - 0.5) * d.xy + (sy * inv - 0.5) * d.zw, upp * inv);
-    return sum * inv * inv;
-}
+[shader("vertex")]
+CardVSOut vsCard(uint vid : SV_VulkanVertexID) { return cardVertex(vid); }
 
 // A card fragment's premultiplied colour (display-linear, or pre-exposed radiance lit as a surface
 // of the paint's colour with the card's normal, roughness 1 and no metal), alpha = paint alpha x
-// coverage. d: ddx(local), ddy(local), taken by the fragment function in its own body (an Apple
-// GPU's derivatives are wrong inside a non-inlined callee of a per-sample fragment function). A
-// glyph whose path-to-card map mirrors (negative determinant) has its quad wound the other way, so
-// the rasteriser's facing is turned back to the card's before lighting.
+// coverage of the pixel whose centre is `pixel`; m0, m1, m2 the card's pixel map. A glyph whose
+// path-to-card map mirrors (negative determinant) has its quad wound the other way, so the
+// rasteriser's facing is turned back to the card's before lighting.
 [ForceInline]
-float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, bool front) {
+float4 cardColour<let NL : int>(uint gi, float2 pixel, float3 m0, float3 m1, float3 m2, float3 world, bool front) {
     CardGlyph g = gCard.glyphs[gi];
-    float a = g.color.a * slugPixelCoverage(g, local, d);
+    float2 at;
+    float4 d;
+    float a = cardFootprint(g, m0, m1, m2, pixel, at, d) ? g.color.a * cardCoverage(g, at, d) : 0.0;
     DrawRec r = gScene.draws[g.meta.x];
     if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
     r.base = float4(g.color.rgb, 1.0);

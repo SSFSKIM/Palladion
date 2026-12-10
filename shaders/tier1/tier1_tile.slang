@@ -77,43 +77,40 @@ T1_TILE_TRANSLUCENT(tileTranslucentL0, 0)
 T1_TILE_TRANSLUCENT(tileTranslucentL1, 1)
 T1_TILE_TRANSLUCENT(tileTranslucentL2, 2)
 
-// The depth of a card glyph's card at pixel p's centre and its slopes (tier1_card.slang's cardDepth):
-// (z, A, B), which tileSampleDepth takes to the fragment's sample.
-// The tile variant's card vertex: vsCard's outputs and the card's depth plane, read here once a vertex
-// from the record vsCard's card names (tier1_card.slang's cardDepth reads the same record per
-// fragment, which the list variant keeps) and passed flat, so that a tile card fragment reads no record
-// for its depth: A1..A4, B1..B4, (hi, lo, the sample slopes), the anchor's bits (internal.h's
-// card_depth_plane). The same bits as cardDepth's: cardPlaneDepth of the same record's floats.
+// The tile variant's card vertex: vsCard's (tier1_card.slang's cardVertex), with the card's depth plane
+// and pixel map, read here once a vertex from the plane record the card names (tier1_card.slang's
+// cardDepth and cardPixelMap read the same record per fragment, which the list variant keeps) and passed
+// flat, so that a tile card fragment reads no record for them: A1..A4, B1..B4, (hi, lo, the sample
+// slopes), the anchor's bits (internal.h's card_depth_plane); the map's rows (card_pixel_map). The same
+// bits as the list variant's: the same record's floats.
 struct TileCardVSOut {
     float4 pos : SV_Position;
     float3 world : WORLDPOS;
-    float2 local : PATHPOS;
     nointerpolation uint glyph : GLYPHIDX;
     nointerpolation float4 planeA : PLANEA;
     nointerpolation float4 planeB : PLANEB;
     nointerpolation float4 planeC : PLANEC;
     nointerpolation uint anchor : PLANEXY;
+    nointerpolation float3 map0 : CARDMAPX;
+    nointerpolation float3 map1 : CARDMAPY;
+    nointerpolation float3 map2 : CARDMAPW;
 };
 
 [shader("vertex")]
-TileCardVSOut vsTileCard(uint vid : SV_VulkanVertexID) {  // vsCard's body (tier1_card.slang), then the plane
-    uint gi = vid / 6u;
-    uint k = vid % 6u;
-    CardGlyph g = gCard.glyphs[gi];
-    uint corner = (k == 0u || k == 3u) ? 0u : k == 1u ? 1u : (k == 2u || k == 4u) ? 2u : 3u;
-    float2 l = float2(corner == 0u || corner == 3u ? g.box.x : g.box.z, corner < 2u ? g.box.y : g.box.w);
-    float3 q = float3(g.xf.x * l.x + g.xf.z * l.y + g.xfe.x, g.xf.y * l.x + g.xf.w * l.y + g.xfe.y, 0.0);
-    DrawRec d = gScene.draws[g.meta.x];
+TileCardVSOut vsTileCard(uint vid : SV_VulkanVertexID) {
+    CardVSOut c = cardVertex(vid);
     TileCardVSOut o;
-    o.pos = mulCols(d.mvp, q, 1.0);
-    o.world = mulCols(d.model, q, 1.0).xyz;
-    o.local = l;
-    o.glyph = gi;
-    DrawRec pl = gScene.draws[d.meta.w];
+    o.pos = c.pos;
+    o.world = c.world;
+    o.glyph = c.glyph;
+    DrawRec pl = gScene.draws[gScene.draws[gCard.glyphs[c.glyph].meta.x].meta.w];
     o.planeA = pl.mvp[0];
     o.planeB = pl.mvp[1];
     o.planeC = float4(pl.mvp[2].x, pl.mvp[2].y, pl.mvp[3].x, pl.mvp[3].y);
     o.anchor = asuint(pl.mvp[2].z);
+    o.map0 = pl.model[0].xyz;
+    o.map1 = pl.model[1].xyz;
+    o.map2 = pl.model[2].xyz;
     return o;
 }
 
@@ -124,10 +121,10 @@ float3 tileCardDepth(float4 a, float4 b, float4 c, uint anchor, int2 p) {
 }
 
 // A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
-// (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
-// ddy(local), taken in the fragment function's own body.
-uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
-    float4 c = cardColour<kLightsDynamic>(gi, local, d, world, front);  // cards are few pixels: one form
+// (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour at pixel p's centre,
+// m0, m1, m2 the card's pixel map from vsTileCard.
+uint4 tileCard(uint gi, int2 p, float3 m0, float3 m1, float3 m2, float3 world, bool front) {
+    float4 c = cardColour<kLightsDynamic>(gi, float2(p) + 0.5, m0, m1, m2, world, front);  // cards are few pixels: one form
     uint4 meta = gCard.glyphs[gi].meta;
     return uint4((meta.x << 16) | meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cardLayerKept(c) ? 1u : 0u);
 }
@@ -206,7 +203,7 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     float3 sm;
     uint differ;
     float4 r = tileCombine(w, w, w, w, sm, differ);
-    uint4 cd = tileCard(i.draw, i.world.xy, float4(i.nrm.xy, i.nrm.xy), i.world, front);
+    uint4 cd = tileCard(i.draw, int2(i.pos.xy), i.world, i.nrm, i.world, i.world, front);
     float3 cz = tileCardDepth(i.world.xyzz, i.world.xyzz, i.world.xyzz, i.draw, int2(i.pos.xy));
     return r + float4(sm, z + cz.x + cz.y + cz.z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
 }

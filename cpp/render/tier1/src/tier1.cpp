@@ -365,6 +365,45 @@ float card_centre_depth(const CardPlane& q, int px, int py) {
   return s + e;
 }
 
+CardPixelMap card_pixel_map(const float mvp[16], std::uint32_t width, std::uint32_t height) {
+  // A point (x, y) of the plane is clip = c0 x + c1 y + c3, and pixel (X, Y) = S (clip x, clip y,
+  // clip w) / clip w with S = [[W/2, 0, W/2], [0, -H/2, H/2], [0, 0, 1]]: (X, Y, 1) ~ F (x, y, 1),
+  // F = S N, N's rows clip x, y and w over the columns 0, 1 and 3. H is F's adjugate, times the sign of
+  // F's determinant (F^-1 up to a positive factor: its w is 1 / clip w times |det F|), scaled so that
+  // its largest entry is 1.
+  const double W = width, Hh = height;
+  double N[3][3];
+  for (int r = 0; r < 3; ++r) {
+    const int row = r < 2 ? r : 3;
+    N[r][0] = mvp[row];
+    N[r][1] = mvp[4 + row];
+    N[r][2] = mvp[12 + row];
+  }
+  double F[3][3];
+  for (int j = 0; j < 3; ++j) {
+    F[0][j] = 0.5 * W * N[0][j] + 0.5 * W * N[2][j];
+    F[1][j] = -0.5 * Hh * N[1][j] + 0.5 * Hh * N[2][j];
+    F[2][j] = N[2][j];
+  }
+  double A[3][3];
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) {
+      // adj(F)[r][c] is the cofactor of F at (c, r)
+      const int r0 = (c + 1) % 3, r1 = (c + 2) % 3, c0 = (r + 1) % 3, c1 = (r + 2) % 3;
+      A[r][c] = F[r0][c0] * F[r1][c1] - F[r0][c1] * F[r1][c0];
+    }
+  const double det = F[0][0] * A[0][0] + F[0][1] * A[1][0] + F[0][2] * A[2][0];
+  CardPixelMap m{};
+  double most = 0;
+  for (const auto& row : A)
+    for (double v : row) most = std::max(most, std::abs(v));
+  if (!(det != 0) || !std::isfinite(det) || !(most > 0) || !std::isfinite(most)) return m;
+  const double k = (det > 0 ? 1.0 : -1.0) / most;
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 3; ++c) m[size_t(r * 4 + c)] = float(A[r][c] * k);
+  return m;
+}
+
 uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {
   const uint64_t n = std::min<uint64_t>(limit, kMostNodeWords * 4) / node_bytes;
   return tile ? n / kTileStripes * kTileStripes : n;
@@ -781,7 +820,13 @@ struct Tier1Pass::Impl {
         const auto& m = *d->transform()->m();
         g.xf[0] = m[0], g.xf[1] = m[1], g.xf[2] = m[2], g.xf[3] = m[3];
         g.xfe[0] = m[4], g.xfe[1] = m[5];
-        g.xfe[2] = shape->box[2] - shape->box[0], g.xfe[3] = shape->box[3] - shape->box[1];
+        {
+          const double det = double(m[0]) * m[3] - double(m[1]) * m[2];
+          if (det != 0 && std::isfinite(det)) {
+            g.inv[0] = float(m[3] / det), g.inv[1] = float(-m[1] / det);
+            g.inv[2] = float(-m[2] / det), g.inv[3] = float(m[0] / det);
+          }
+        }
         // The quad: the curves' bounds and 1.5 pixels around them at every step's camera, for the
         // coverage filter's half pixel and the four samples' spread: the margin the step that needs
         // the most path units takes, at most half the shape's size.
@@ -812,11 +857,10 @@ struct Tier1Pass::Impl {
         double pad = seen ? std::min(need, 0.5 * size) : 0.5 * size;
         if (!std::isfinite(pad)) pad = 0;
         g.box[0] = float(b[0] - pad), g.box[1] = float(b[1] - pad), g.box[2] = float(b[2] + pad), g.box[3] = float(b[3] + pad);
-        g.band[0] = shape->band_scale[0], g.band[1] = shape->band_scale[1];
-        g.band[2] = shape->band_offset[0], g.band[3] = shape->band_offset[1];
+        for (int a = 0; a < 4; ++a) g.band[a] = shape->band[a];
         for (int a = 0; a < 3; ++a) g.color[a] = float(srgb_decode(double(a == 0 ? col.x() : a == 1 ? col.y() : col.z())));
         g.color[3] = col.w() * d->opacity();
-        g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->h_bands, g.loc[3] = shape->v_bands;
+        g.loc[0] = it->second.first, g.loc[1] = it->second.second, g.loc[2] = shape->bands;
         g.meta[0] = ndraws + c, g.meta[1] = j, g.meta[2] = d->fill_rule() == S::FillRule::EvenOdd ? 1u : 0u;
         p.glyphs.push_back(g);
       }
@@ -1145,6 +1189,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       std::memset(&plane, 0, sizeof plane);
       const detail::CardPlane q = detail::card_depth_plane(r.mvp, I.width, I.height);
       std::memcpy(plane.mvp, q.data(), sizeof q);
+      const detail::CardPixelMap pm = detail::card_pixel_map(r.mvp, I.width, I.height);
+      std::memcpy(plane.model, pm.data(), sizeof pm);
       p->cull[size_t(k) * nall + i] = CullMode::None;
     }
   }
