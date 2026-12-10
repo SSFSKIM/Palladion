@@ -2949,13 +2949,17 @@ TEST(MorphPaint, APaintClipsStartDependsOnTheProgressThen) {
 
 // A runtime input in a held morph's progress reaches the paint a clip starting from its style
 // holds, and a later morph that samples it is refused, though the progress clip is released by
-// then. A morph driven by a slider, with such a paint clip, that no morph names, builds.
+// then: the paint clip starts while the slider drives the progress and holds the colour it
+// captured there (a ProgressClip that returns its start), and the second morph samples the node
+// after the drive is released. A morph driven by a slider, with such a paint clip, that no
+// morph names, builds.
 TEST(MorphPaint, ARuntimeInputInTheProgressAPaintClipStartsFromIsRefusedWhereBaked) {
   for (const bool named : {true, false}) {
     SCOPED_TRACE(named ? "named by a later morph" : "standalone");
     Package s;
-    const auto first = s.frames(10), drive = s.frames(4), paint = s.frames(4), second = s.frames(10);
-    s.t().root = s.seq({s.frames(2), first, drive, paint, second, s.frames(2)});
+    const auto first = s.frames(10), drive = s.frames(6), paint = s.frames(2), second = s.frames(10);
+    s.t().root = s.seq({s.frames(2), first, s.par({drive, s.seq({s.frames(2), paint})}), s.frames(2), second,
+                        s.frames(2)});
     const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
                tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
     style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
@@ -2964,7 +2968,7 @@ TEST(MorphPaint, ARuntimeInputInTheProgressAPaintClipStartsFromIsRefusedWhereBak
     s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
     s.tween(one, P::MorphProgress, drive, from_current(), expr({s.slider("k").id}));
     s.track(one, P::MorphProgress).clips.back()->release = true;
-    s.tween(one, P::FillColor, paint, from_current(), constant({0, 0, 1}));
+    progress(s, one, P::FillColor, paint, {s.b.param(1), s.b.param(2), s.b.param(3)});
     if (named) {
       const auto two = morph(s, 0, one, tri, second);
       s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
