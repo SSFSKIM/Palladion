@@ -1,0 +1,151 @@
+"""Which leaf morphs into which: Manim's family alignment (C3 AD8; V5 M3).
+
+Ported from Manim CE 0.20.1 (MIT; licences and what changed in NOTICE.md beside this
+file): `Mobject.align_data`, `null_point_align`, `push_self_into_submobjects`,
+`align_submobjects`, `add_n_more_submobjects` and `get_point_mobject`
+(`manim/mobject/mobject.py`, `manim/mobject/types/vectorized_mobject.py`), on a tree
+read from the handles at the hand-over. Point alignment of each pair (subpaths, curve
+counts) is the build's: the engine's morph aligns each pair by Manim's `align_points`.
+
+`Transform.begin` aligns its subject with a copy of its target, then zips the two
+families' members with points: the i-th of one morphs into the i-th of the other.
+Aligning two families makes them the same shape, level by level:
+
+- a member with points facing one without (a group) is pushed into a group of itself
+  (`push_self_into_submobjects`: a copy of its own points becomes its last member, and
+  it keeps none);
+- the side with fewer members repeats them by `add_n_more_submobjects`'s distribution
+  (V6's `_distribute`, shared): each repeat is a faded copy of the member's whole
+  family (`copy().fade(1)`), so it starts or ends at opacity 0;
+- a side with no members at all, facing members, takes points of itself: Manim's
+  `VectorizedPoint` at its centre in its style (`get_point_mobject`; an empty group's
+  centre is the origin), which the engine morphs as a path of one null curve.
+
+So each aligned pair has two ends (`End`), each a leaf handle's node, a faded copy of
+it, or a point of it. V6's `_align` (`palladion.tex.matching`) aligns item trees for
+`TransformMatchingTex` and keeps what it needs there (a pair faded at both ends is
+dropped, an empty part is a faded point); this one keeps every pair, since Manim's lag
+counts them all, and keeps a point in its owner's style.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from palladion.tex.matching import _distribute
+
+
+@dataclass(frozen=True)
+class End:
+    """One end of an aligned pair. `handle` is the leaf whose own points the end is (for
+    a point, the handle whose centre and style it takes, None for a group an animation
+    makes); `faded`: a faded copy, at opacity 0 (Manim's repeated member); `point`:
+    Manim's `get_point_mobject` of it."""
+
+    handle: object
+    faded: bool = False
+    point: bool = False
+
+
+@dataclass
+class _Mob:
+    """A mobject of a family as `align_data` sees it: whose own points it draws, whether
+    it has any, its members, and whether it is a faded copy or a point."""
+
+    handle: object
+    points: bool
+    kids: list = field(default_factory=list)
+    faded: bool = False
+    point: bool = False
+
+
+def declare(*handles) -> None:
+    """Declares the typeset members of the families of `handles` (an equation's or a
+    text's glyphs, `_resolve_for_view`), so the walk sees what Manim's family holds: the
+    glyph paths, each a member with points, and the equation a group of them. Undeclared,
+    the equation is one node drawn by glyph children it does not yet list, which no morph
+    can take as an end. Called from the animation's own hand-over (`Morphing._set_up`,
+    `TransformMatchingShapes._set_up`); a kernel hook declaring what an animation's
+    families need at the hand-over's settle (`_members_needed`) would replace these calls."""
+    stack, seen = [h for h in handles if h is not None], set()
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        resolve = getattr(h, "_resolve_for_view", None)
+        if resolve is not None:
+            resolve()
+        stack.extend(h.submobjects)
+
+
+def tree(handle) -> _Mob:
+    """The family of `handle` as Manim holds it: each member's own points and members."""
+    return _Mob(handle, bool(handle._has_own_points()), [tree(k) for k in handle.submobjects])
+
+
+def group(*kids: _Mob) -> _Mob:
+    """A group of no points of its own (Manim's `VGroup()` made by an animation)."""
+    return _Mob(None, False, list(kids))
+
+
+def _faded(m: _Mob) -> _Mob:
+    """`m.copy().fade(1)`: the whole family at opacity 0."""
+    return _Mob(m.handle, m.points, [_faded(k) for k in m.kids], True, m.point)
+
+
+def _push(m: _Mob) -> None:
+    """`push_self_into_submobjects`: a copy of its own points, with no members, is added
+    last; it keeps no points."""
+    m.kids.append(_Mob(m.handle, True, [], m.faded, m.point))
+    m.points = False
+
+
+def _add_n_more(m: _Mob, n: int, what: str) -> None:
+    if n == 0:
+        return
+    if not m.kids:
+        # `get_point_mobject`: n points at its centre, in its style (a faded copy's faded);
+        # a group with no points has its centre at the origin
+        m.kids = [_Mob(m.handle, True, [], m.faded, True) for _ in range(n)]
+        return
+    out, seen = [], set()
+    for k, repeat in _distribute([(k, False) for k in m.kids], n):
+        out.append(_faded(k) if repeat and id(k) in seen else k)
+        seen.add(id(k))
+    m.kids = out
+
+
+def _align(m1: _Mob, m2: _Mob, what: str) -> None:
+    for a, b in ((m1, m2), (m2, m1)):  # null_point_align
+        if not a.points and b.points:
+            _push(b)
+    n1, n2 = len(m1.kids), len(m2.kids)  # align_submobjects
+    _add_n_more(m1, max(0, n2 - n1), what)
+    _add_n_more(m2, max(0, n1 - n2), what)
+    for k1, k2 in zip(m1.kids, m2.kids, strict=True):
+        _align(k1, k2, what)
+
+
+def _with_points(m: _Mob, out: list) -> list:
+    """`family_members_with_points`, in Manim's order (pre-order)."""
+    if m.points:
+        out.append(End(m.handle, m.faded, m.point))
+    for k in m.kids:
+        _with_points(k, out)
+    return out
+
+
+def align(mobject: _Mob, target: _Mob, what: str) -> list[tuple[End, End]]:
+    """`mobject.align_data(target)` (both trees are changed), then the two families'
+    members with points zipped: the aligned pairs, in Manim's order."""
+    _align(mobject, target, what)
+    a, b = _with_points(mobject, []), _with_points(target, [])
+    if len(a) != len(b):  # each level leaves both sides with points or both without
+        raise AssertionError(f"internal: {what}'s aligned families have {len(a)} and {len(b)} members with points")
+    if not a:
+        raise ValueError(f"{what}: neither family has a member with points, so nothing morphs")
+    return list(zip(a, b, strict=True))
+
+
+__all__ = ["End", "align", "group", "tree"]
