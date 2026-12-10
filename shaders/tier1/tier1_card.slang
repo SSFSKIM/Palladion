@@ -214,15 +214,16 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
     if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
     r.base = float4(g.color.rgb, 1.0);
     bool mirrored = g.xf.x * g.xf.w - g.xf.z * g.xf.y < 0.0;
-    return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
+    return float4(sceneRadiance<NL>(r, world, r.params.yzw, front != mirrored) * a, a);  // a card's normal (tier1.cpp)
 }
 
 // The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B)
 // (tier1_depth.slang's cardPlaneDepth says why and how).
 [ForceInline]
 float3 cardDepth(uint draw, int2 p) {
-    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane, in that record's mvp
-    return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
+    DrawRec q = gScene.draws[draw];  // a card's record holds its depth plane in place of a normal matrix
+    return cardPlaneDepth(q.normal[0], q.normal[1], float4(q.normal[2].x, q.normal[2].y, asfloat(q.meta.w), 0.0),
+                          float4(q.normal[2].z, q.normal[2].w, 0.0, 0.0), p);
 }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores

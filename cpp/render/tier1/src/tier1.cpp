@@ -1061,7 +1061,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const std::vector<uint32_t> card_slots = I.prepare_cards(*p, t1, ndraws, PVs, resources);
 
   p->steps.resize(p->steps3d);
-  p->record_count = nall + ncards;
+  p->record_count = nall;
   p->records.resize(size_t(p->steps3d) * p->record_count);
   for (uint32_t k = 0; k < p->steps3d; ++k) {
     const S::CameraStep& cam = *view.steps()->Get(std::min<uint32_t>(k, view.steps()->size() - 1));
@@ -1132,19 +1132,20 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       std::memset(&r, 0, sizeof r);
       put(r.mvp, mul(PV, P));
       put(r.model, P);
-      for (int a = 0; a < 3; ++a)
-        for (int j = 0; j < 3; ++j) r.normal[a * 4 + j] = float(N.at(a, j));
+      // A card's record holds its depth plane where a mesh's holds its normal matrix (internal.h,
+      // card_depth_plane): A1..A4, B1..B4, hi, lo, the sample slopes; the anchor in meta[3]; the card's
+      // one normal, +Z through the inverse transpose, in params[1..3].
+      const detail::CardPlane q = detail::card_depth_plane(r.mvp, I.width, I.height);
+      std::memcpy(r.normal, q.data(), 10 * sizeof(float));
+      r.normal[10] = q[12], r.normal[11] = q[13];
+      for (int j = 0; j < 3; ++j) r.params[1 + j] = float(N.at(2, j));
       r.base[3] = 1.0f;
       r.emission[3] = 1.0f;  // roughness 1, no metal, no emission: a SceneReferred card is lit paper
       const bool display = card->domain() == S::RadiometricDomain::DisplayReferred;
       r.meta[0] = kFlagTranslucent | (display ? kFlagDisplay : 0u);
       r.meta[1] = det3(mul(V, P)) < 0 ? 1u : 0u;
       r.meta[2] = card_slots[c];
-      r.meta[3] = nall + c;  // its depth plane's record (internal.h, card_depth_plane)
-      DrawRecord& plane = p->records[size_t(k) * p->record_count + nall + c];
-      std::memset(&plane, 0, sizeof plane);
-      const detail::CardPlane q = detail::card_depth_plane(r.mvp, I.width, I.height);
-      std::memcpy(plane.mvp, q.data(), sizeof q);
+      r.meta[3] = std::bit_cast<std::uint32_t>(q[10]);  // the plane's anchor
       p->cull[size_t(k) * nall + i] = CullMode::None;
     }
   }
