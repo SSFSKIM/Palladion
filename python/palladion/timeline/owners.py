@@ -1092,8 +1092,10 @@ def _args(item, call) -> dict:
             got = mobjects[k]
         return got
 
+    group = hasattr(item, "animations")  # its positional arguments are animations, not handles
     plain = [a for a in call.args if not isinstance(a, ast.Starred)]
-    if params and params[0].kind == inspect.Parameter.VAR_POSITIONAL and len(plain) == len(call.args) > 1 \
+    if not group and params and params[0].kind == inspect.Parameter.VAR_POSITIONAL \
+            and len(plain) == len(call.args) > 1 \
             and len(mobjects) == 1 and len(_members_now(mobjects[0])) == len(plain):
         # `FadeOut(g, d)`: the animation packs its arguments into one group of them
         for m, arg in zip(_members_now(mobjects[0]), plain, strict=True):
@@ -1109,7 +1111,7 @@ def _args(item, call) -> dict:
             break
         p = params[min(n, len(params) - 1)]
         if p.kind == inspect.Parameter.VAR_POSITIONAL:
-            got = mobjects[n] if n < len(mobjects) else None
+            got = mobjects[n] if n < len(mobjects) and not group else None
         elif p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
             got = value(p.name, k, n == 0)
         else:
