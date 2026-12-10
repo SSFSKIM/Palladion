@@ -325,6 +325,53 @@ class Node:
         self.layout_item = item or None
         return self
 
+    # -- placed by avoidance (C3 V8, package.fbs Avoid) -------------------------------
+    # Where the build may place the node and what it keeps clear of; None (the class's) when
+    # it states none, so a node that never avoids writes none.
+    avoid: Avoid | None = None
+
+    def set_avoid(self, candidates, obstacles=(), *, clearance=None) -> Node:
+        """States where the build places the node by avoidance (package.fbs Avoid): at frame
+        0 and at each re-choice pose (`Scene.rechoice`), the first of `candidates`, layout
+        origins `(x, y)` in its parent's coordinates in order of preference, that the build
+        proves keeps `clearance` (frame units, finite and positive) from every node of
+        `obstacles` over the time that choice determines. `set_avoid(None)` states none again.
+        A flex or grid container cannot avoid; an item of one avoids only out of its flow
+        (`in_flow=False`, set by no pose), and no obstacle may hold the node or be held by it,
+        which the engine refuses when it validates the package. Returns self."""
+        if candidates is None:
+            self.avoid = None
+            return self
+        if isinstance(self, _Container):
+            raise TypeError(f"a Flex or a Grid cannot avoid: its size is solved by the layout, and avoidance "
+                            f"places a node of one extent ({self.type_name})")
+        cands = []
+        for c in candidates:
+            if not isinstance(c, (tuple, list)) or len(c) != 2:
+                raise ValueError(f"an avoidance candidate is an (x, y) pair, not {c!r}")
+            xy = []
+            for v in c:
+                if isinstance(v, bool) or not isinstance(v, (int, float, np.integer, np.floating)):
+                    raise TypeError(f"an avoidance candidate's coordinate is a number, not {type(v).__name__}")
+                if not math.isfinite(v):
+                    raise ValueError(f"an avoidance candidate's coordinate is finite, not {v}")
+                xy.append(float(v))
+            cands.append(tuple(xy))
+        if not cands:
+            raise ValueError("avoidance takes at least one candidate")
+        obs = tuple(obstacles)
+        for o in obs:
+            if not isinstance(o, Node):
+                raise TypeError(f"an obstacle is a Node, not {type(o).__name__}")
+            if o is self:
+                raise ValueError(f"{self.type_name} names the node itself as an obstacle")
+        if isinstance(clearance, bool) or not isinstance(clearance, (int, float, np.integer, np.floating)):
+            raise TypeError(f"avoidance's clearance is a number, not {type(clearance).__name__}")
+        if not (math.isfinite(clearance) and clearance > 0):
+            raise ValueError(f"avoidance's clearance is finite and positive, not {clearance}")
+        self.avoid = Avoid(tuple(cands), obs, float(clearance))
+        return self
+
     def _prop(self, name: str) -> Prop:
         p = getattr(type(self), name, None)
         if not isinstance(p, Prop):
@@ -1007,13 +1054,25 @@ def field_id(table: str, member: str) -> int:
 
 
 @dataclass(frozen=True, eq=False)
+class Avoid:
+    """What a node states of its placement by avoidance (package.fbs Avoid; C3 V8), as
+    `Node.set_avoid` makes it: `candidates`, ((x, y), ...) floats in order of preference;
+    `obstacles`, the nodes it keeps clear of; `clearance`, the margin in frame units."""
+
+    candidates: tuple
+    obstacles: tuple
+    clearance: float
+
+
+@dataclass(frozen=True, eq=False)
 class LayoutPose:
     """A declared key pose of a container and its span (package.fbs LayoutPose; C3 Z6), as
     `Scene.layout_pose` makes it: from the solved end of `during` on, each node of `sets`
     (the container, or one of its children) has the members given set; with positive
     length `during` is the span the moved nodes travel over, shaped by `rate` (None:
     linear). `sets` is ((node, table, ((member, value), ...)), ...), the members in field
-    order."""
+    order. A re-choice (`Scene.rechoice`) has no sets, and its `container` is the node
+    that avoids, which the build places again at the pose."""
 
     container: Node
     during: object  # timing.Interval
