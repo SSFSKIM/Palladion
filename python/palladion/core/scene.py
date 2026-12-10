@@ -242,15 +242,36 @@ class Scene:
                                 f"{type(members).__name__}")
             named = N.layout_members(table, members, node, pose=True)
             out.append((node, table, tuple(sorted(named.items(), key=lambda m: N.field_id(table, m[0])))))
-        traced = None
-        if rate is not None:
-            outputs = trace(rate)
-            if len(outputs) != 1:
-                raise ValueError(f"a layout pose's rate returns one value, the shaped progress, not {len(outputs)}")
-            traced = outputs[0]
+        traced = self._pose_rate(rate, "a layout pose's")
         pose = N.LayoutPose(container, during, traced, tuple(out), site)
         self._layout_poses.append(pose)
         return pose
+
+    def rechoice(self, node: N.Node, *, during: T.Interval, rate: Callable | None = None, site=None) -> N.LayoutPose:
+        """Declares a re-choice of `node`, which states avoid (`Node.set_avoid`): a layout
+        pose with no sets (package.fbs LayoutPose). At the solved end of `during` the build
+        chooses the node's place again, the first of its candidates proven clear from then
+        on; with positive length `during` is the span over which it travels there, by `rate`
+        (a function of progress in [0, 1], traced, as a tween's; None is linear), and with
+        zero length it steps."""
+        site = T.site_of(site)
+        if not isinstance(node, N.Node) or node.avoid is None:
+            raise ValueError(f"a re-choice is of a node that states avoid, and {getattr(node, 'type_name', node)!r} "
+                             "states no avoid")
+        if not isinstance(during, T.Interval) or not any(during is x for x in self._intervals):
+            raise ValueError("a re-choice runs during an interval of this scene")
+        pose = N.LayoutPose(node, during, self._pose_rate(rate, "a re-choice's"), (), site)
+        self._layout_poses.append(pose)
+        return pose
+
+    @staticmethod
+    def _pose_rate(rate: Callable | None, what: str):
+        if rate is None:
+            return None
+        outputs = trace(rate)
+        if len(outputs) != 1:
+            raise ValueError(f"{what} rate returns one value, the shaped progress, not {len(outputs)}")
+        return outputs[0]
 
     # -- transactions ------------------------------------------------------------
     # The scene's own state a compile may change, restored by `compiling()`; the rest
@@ -736,9 +757,12 @@ class _Emitter:
         b = self.b
         where = f"the layout pose at {p.site[0]}:{p.site[1]}"
         if id(p.container) not in self.node_index:
-            raise ValueError(f"{where}: its container is not in this scene")
+            raise ValueError(f"{where}: its node is not in this scene")
         if id(p.during) not in self.interval_index:
             raise ValueError(f"{where} runs during an interval of another scene")
+        if not p.sets and not isinstance(p.container, N._Container) and p.container.avoid is None:
+            raise ValueError(f"{where}: {p.container.type_name} states no avoid, and a re-choice is of a node that "
+                             "does")
         sets = []
         for node, table, members in p.sets:
             if not (node is p.container or node.parent is p.container):
@@ -783,6 +807,7 @@ class _Emitter:
         label = self.string(n.label) if n.label else None
         prov = self.provenance(n.site)
         item = self.layout_table("LayoutItem", n.layout_item) if n.layout_item else None
+        avoid = self.avoid(n) if n.avoid is not None else None
         fb.NodeStart(b)
         fb.NodeAddId(b, 0)
         fb.NodeAddParent(b, parent)
@@ -799,7 +824,27 @@ class _Emitter:
             fb.NodeAddLabel(b, label)
         if item is not None:
             fb.NodeAddLayoutItem(b, item)
+        if avoid is not None:
+            fb.NodeAddAvoid(b, avoid)
         return fb.NodeEnd(b)
+
+    def avoid(self, n: N.Node) -> int:
+        """Node `n`'s Avoid: its candidates, its obstacles by node index, its clearance."""
+        b, a = self.b, n.avoid
+        for o in a.obstacles:
+            if id(o) not in self.node_index:
+                raise ValueError(f"{n.type_name}'s avoid names an obstacle that is not in this scene "
+                                 f"({o.type_name})")
+        fb.AvoidStartCandidatesVector(b, len(a.candidates))
+        for x, y in reversed(a.candidates):
+            fb.CreateVec2(b, x, y)
+        candidates = b.EndVector()
+        obstacles = b.CreateNumpyVector(np.asarray([self.node_index[id(o)] for o in a.obstacles], dtype=np.uint32))
+        fb.AvoidStart(b)
+        fb.AvoidAddCandidates(b, candidates)
+        fb.AvoidAddObstacles(b, obstacles)
+        fb.AvoidAddClearance(b, a.clearance)
+        return fb.AvoidEnd(b)
 
     def property(self, pid: int, v) -> int:
         key = None
