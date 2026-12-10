@@ -219,11 +219,6 @@ def _on_screen_target(cls_name: str, on_screen: bool):
     return scene
 
 
-@pytest.mark.xfail(not hasattr(__import__("palladion.timeline.animation", fromlist=["Animation"]).Animation,
-                               "places_at_end"), strict=True, raises=AssertionError,
-                   reason="V3's `Animation.places_at_end` (timeline/presence.py places it at the end), not on this "
-                          "base: patch v3-places-at-end.patch; until then a target already on screen keeps its "
-                          "place at the clean-up")
 @pytest.mark.parametrize("cls_name", ["FadeTransform", "TransformMatchingShapes"])
 def test_a_target_already_on_screen_comes_to_the_top_at_the_clean_up(cls_name, pld_ir, tmp_path) -> None:
     """Manim's clean-up `scene.add(target)` re-adds a target already on screen at the top,
@@ -273,3 +268,244 @@ def test_pieces_of_a_rigid_owner_fade_once_as_a_groups_do(pld_ir, tmp_path) -> N
     grouped = golden.Evaluated(pld_ir, _pieces_of(owned=False), tmp_path, name="grouped")
     for k in (4, 8, 12):
         assert abs(owned.style("s", k)[7] - grouped.style("s", k)[7]) <= golden.TOL, k
+
+
+# -- a clean-up's target drawn inside an owner (V3's `places_at_end`) ------------------------
+@pytest.fixture
+def fake():
+    """The typesetter's stand-in (test_owned.py's): an equation's glyphs without the daemon."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()) as p:
+        yield p
+
+
+def _owned_play(cls_name: str, kind: str, on_screen: bool):
+    """`cls_name` from a square onto a part drawn inside an owner: `kind` "part" (an
+    equation's `eq[2]`, its glyph `y`), "glyph" (that glyph declared) or "axes" (the
+    x axis's tip). The owner, keyed `own`, is on screen from the start where `on_screen`,
+    with the square `a` before it and a triangle `o` added after it (above it). Every
+    node that draws is keyed (`_painted`): the axes' `x.line`, `x.tick<i>`, `y.line`,
+    `y.tip`, `y.tick<i>` and the target `y`; the equation's glyphs `x`, `p`, `y`."""
+    import palladion
+    from palladion import MathTex, Square, Triangle, VGroup
+    from palladion.plot import Axes
+    from palladion.timeline import Scene, Sequential, Wait
+
+    if kind == "axes":
+        owner = Axes(x_range=(-2, 2, 1), y_range=(-1, 1, 1), x_length=4, y_length=2)
+        target = owner.x_axis.tip
+        for k, axis in (("x", owner.x_axis), ("y", owner.y_axis)):
+            axis.node.key, axis.tip.node.key = f"{k}.line", "y" if k == "x" else "y.tip"
+            for i, tick in enumerate(axis.ticks):
+                tick.node.key = f"{k}.tick{i}"
+    else:
+        owner = MathTex("x", "+", "y")
+        glyphs = owner.declare_glyphs()
+        glyphs[0].node.key, glyphs[1].node.key, glyphs[2].node.key = "x", "p", "y"
+        target = owner[2] if kind == "part" else glyphs[2]
+    owner.node.key = "own"
+    a, o = Square().shift([-3.0, 0.0, 0.0]), Triangle()
+    a.node.key, o.node.key = "a", "o"
+    scene = Scene(fps=30)
+    scene.add(a, *([owner, o] if on_screen else [o]))
+    src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
+    scene.timeline = Sequential(Wait(1 / 30), getattr(palladion, cls_name)(src, target, key="f"), Wait(1 / 30))
+    return scene
+
+
+EVALUATED = [("FadeTransform", "axes"), ("TransformMatchingShapes", "axes")]
+TYPESET = [("FadeTransform", "part"), ("FadeTransform", "glyph")]
+
+
+# Manim 0.20.1's draw of the axes scene, every mobject with points of the scene's list in
+# order (pinned venv): before the play, and after the clean-up with the axes on screen.
+MANIM_AXES_BEFORE = ["a", "x.line", "y", "x.tick0", "x.tick1", "x.tick2", "y.line", "y.tip", "y.tick0", "o"]
+MANIM_AXES_AFTER = ["x.tick0", "x.tick1", "x.tick2", "y.line", "y.tip", "y.tick0", "o", "y"]
+
+
+def built(make):
+    """`make()`, a build and its evaluation; a failure there fails the test outright, so
+    a strict xfail (`raises=AssertionError`) accepts only its own assertion."""
+    try:
+        return make()
+    except AssertionError as e:
+        pytest.fail(f"the build failed: {e}")
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="open, V3's (who holds a target after a clean-up): the tip stays drawn in the axes, below "
+                          "the triangle, the x axis's line still drawn, where Manim's scene.add draws the tip on top")
+@pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
+def test_a_target_inside_an_owner_on_screen_comes_out_on_top_at_the_clean_up(cls_name, kind, fake, pld_ir,
+                                                                             tmp_path) -> None:
+    """Manim 0.20.1, this scene: the clean-up's `scene.add(tip)` first removes the tip,
+    which restructures the axes (`restructure_mobjects`: each mobject whose family holds
+    the tip gives way to its members, in its place), then adds the tip at the top. So
+    after the play Manim draws the x axis's ticks, the y axis, the triangle, then the tip;
+    the x axis's own line, whose mobject gave way, is no longer drawn
+    (`MANIM_AXES_AFTER`). Before the play the draw is Manim's (checked outside the xfail)."""
+    ev = built(lambda: golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=True), tmp_path))
+    if _painted(ev, 0) != MANIM_AXES_BEFORE:
+        pytest.fail(f"before the play: {_painted(ev, 0)}")
+    assert _painted(ev, len(ev.frames) - 1) == MANIM_AXES_AFTER
+
+
+@pytest.mark.parametrize("cls_name, kind", EVALUATED, ids=[f"{c}-{k}" for c, k in EVALUATED])
+def test_a_target_inside_an_owner_off_screen_is_introduced_alone_at_the_top(cls_name, kind, fake, pld_ir,
+                                                                           tmp_path) -> None:
+    """The owner off screen until the clean-up: Manim's `scene.add(tip)` draws the tip
+    alone, above the triangle (Manim's draw after the play: the triangle, the tip). Here
+    the clean-up brings the tip on (the kernel's `introduces_at_end`) and the axes as its
+    frame, at the top: at the play's last frame and after it the draw is the triangle and
+    the tip, the source and the copy gone, the tip at its scene points, where the copy the
+    play faded in ends."""
+    ev = golden.Evaluated(pld_ir, _owned_play(cls_name, kind, on_screen=False), tmp_path)
+    end = len(ev.frames) - 1
+    assert ev.spans["f"][1] == end - 1  # the play ends a frame before the last, its clean-up there
+    copy = next(k for k in ev.ids if k.startswith("f.") and k.endswith("target.0"))
+    assert _painted(ev, 0) == ["a", "o"]
+    for k in (end - 1, end):
+        assert _painted(ev, k) == ["o", "y"], k
+    tip = _tip_points()
+    np.testing.assert_allclose(ev.points("y", end), tip, rtol=0, atol=golden.TOL)
+    np.testing.assert_allclose(ev.points(copy, end - 1), tip, rtol=0, atol=golden.TOL)
+
+
+def _tip_points() -> np.ndarray:
+    """The x axis's tip's points as Python builds them, in the scene (the axes unmoved)."""
+    from palladion.plot import Axes
+
+    owner = Axes(x_range=(-2, 2, 1), y_range=(-1, 1, 1), x_length=4, y_length=2)
+    return np.asarray(owner.x_axis.tip.points, dtype=float)
+
+
+def _effectively_visible(ev, nid: str, frame: int) -> bool:
+    """Whether node `nid` and every node that holds it are visible at `frame`."""
+    by_id = {str(n["id"]): n for n in ev.nodes}
+    n = by_id[nid]
+    while True:
+        if not ev.frames[frame][str(n["id"])]["visible"]:
+            return False
+        if n["parent"] <= 0:
+            return True
+        n = ev.nodes[n["parent"]]
+
+
+def _painted(ev, frame: int) -> list:
+    """What draws at `frame`, flattened, in paint order: every leaf node visible with every
+    node that holds it, siblings by `z_index` and then by their order (AD5), an owner's
+    members where the owner paints. Keys, or the type of an unkeyed node."""
+    children: dict[int, list] = {}
+    for i, n in enumerate(ev.nodes):
+        children.setdefault(n["parent"], []).append(i)
+    at = ev.frames[frame]
+    out = []
+
+    def walk(i: int) -> None:
+        n = ev.nodes[i]
+        if i and not at[str(n["id"])]["visible"]:
+            return
+        kids = children.get(i, [])
+        if not kids:
+            out.append(n.get("key", n["type_name"]))
+        z = {k: float.fromhex(at[str(ev.nodes[k]["id"])]["properties"].get("z_index", ["0x0p+0"])[0]) for k in kids}
+        for k in sorted(kids, key=lambda k: (z[k], k)):
+            walk(k)
+
+    walk(0)
+    return out
+
+
+# An equation drawn by its glyphs is built by the daemon's typeset stage (`pld-ir` refuses
+# it, K9.b): these cases read what the compile wrote, the wire, without building it.
+def _wire(scene):
+    from palladion.timeline.tests.wiremodel import Model
+
+    return Model(scene.to_wire())
+
+
+def _at_end(m, interval: int) -> bool:
+    """Whether interval `interval` is pinned to start where the play `f` ends."""
+    from palladion.ir import schema_fb as fb
+
+    t, play = m.comp.Timing(), m.labels.index("f")
+    for i in range(t.ConstraintsLength()):
+        c = t.Constraints(i)
+        a, b = c.A(), c.B()
+        if (a.Kind(), a.Index(), b.Kind(), b.Index(), c.Lo(), c.Hi()) == (
+                fb.TimeAnchorKind.IntervalEnd, play, fb.TimeAnchorKind.IntervalStart, interval, 0, 0):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
+def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_name, kind, fake) -> None:
+    """The equation off screen: where the play ends, the clean-up brings its glyph `y` on
+    (and the equation as its frame, above the triangle); its glyph `x` stays off."""
+    from palladion.ir import schema_fb as fb
+
+    m = _wire(_owned_play(cls_name, kind, on_screen=False))
+    vis, z = fb.PropertyId.Visible, fb.PropertyId.ZIndex
+    for key in ("y", "own"):
+        n = m.node(key)
+        clips = m.clips(n, vis)
+        assert m.base[(n, vis)] == (0.0,) and [(c.start, c.end) for c in clips] == [((1.0,), (1.0,))], key
+        assert _at_end(m, clips[0].interval), key
+    x = m.node("x")
+    assert m.base[(x, vis)] == (0.0,) and not m.clips(x, vis)
+    placed = m.clips(m.node("own"), z)
+    assert len(placed) == 1 and _at_end(m, placed[0].interval)
+    assert placed[0].end[0] > m.base[(m.node("o"), z)][0]
+
+
+@pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
+def test_an_equation_part_off_screen_stands_where_the_whole_equation_draws_it(cls_name, kind, fake) -> None:
+    """The clean-up brings on the part of an equation never on screen; Manim's equation is
+    centred at construction, on screen or not, so the part stands where the equation on
+    screen draws it (the kernel's owner hand-over, V3's #186). What places the glyph is the equation's translation and its own,
+    compared on the wire with the same play onto the equation on screen."""
+    from palladion.ir import schema_fb as fb
+
+    def placed(on_screen: bool) -> tuple:
+        m = built(lambda: _wire(_owned_play(cls_name, kind, on_screen=on_screen)))
+        return tuple(m.base.get((m.node(k), fb.PropertyId.Translation)) for k in ("own", "y"))
+
+    whole, alone = placed(True), placed(False)
+    if whole[0] is None:
+        pytest.fail("the equation on screen carries no translation: nothing to compare with")
+    assert alone == whole
+
+
+@pytest.mark.parametrize("cls_name, kind, refused", [
+    ("TransformMatchingShapes", "part", r"is a glyph of a typeset object, whose shape key is the build's outline"),
+    ("TransformMatchingShapes", "layout", r"has no shape key.*layout measurement of the finished container"),
+    ("FadeTransform", "layout", r"layout measurement of the finished container .* \(a layout container: the build places its items\)"),
+], ids=["TransformMatchingShapes-part", "TransformMatchingShapes-layout", "FadeTransform-layout"])
+def test_a_target_whose_shape_or_box_python_does_not_hold_is_refused(cls_name, kind, refused, fake) -> None:
+    """What these plays read of the target is not Python's until the build: a glyph's
+    shape key (its outline signature, K3.g and K9), refused, and a laid-out item's points
+    and box, the layout's solve, which the kernel's read asks V8's measurement for and
+    refuses where the measure provider does not answer it (FakeStructures; the daemon's
+    measure until K9 wires the layout request). With a measurement that answers what the
+    build solves, the plays build (test_transform_owned_build.py); the same plays onto an
+    equation part (`FadeTransform`) and an Axes member build (the tests above)."""
+    import palladion
+    from palladion import Circle, Square, VGroup
+    from palladion.layout import Flex
+    from palladion.timeline import Scene, Sequential
+
+    if kind == "layout":
+        target = Circle(radius=0.3)
+        owner = Flex(Square(0.5), target, gap=0.25)
+    else:
+        owner = palladion.MathTex("x", "+", "y")
+        target = owner[2]
+    a = Square()
+    scene = Scene(fps=30)
+    scene.add(a, owner)
+    with pytest.raises((NotImplementedError, TypeError), match=refused):
+        src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
+        scene.timeline = Sequential(getattr(palladion, cls_name)(src, target))
+        scene.to_wire()

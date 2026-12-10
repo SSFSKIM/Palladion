@@ -32,8 +32,12 @@ view cannot stagger (a node that carries its members); for the pieces, a member 
 points of its own and members too, and two families whose shapes do not zip (Manim
 raises `ValueError` there). Differences from Manim: the copy is made of the target as
 authored, where Manim copies it as it stands when the animation is built, so a target
-moved by an animation before this one is refused; a target already on screen keeps its
-place in the paint order at the end, where Manim's `scene.add` brings it to the top.
+moved by an animation before this one is refused. The clean-up's `scene.add(target)`
+brings a target of the scene's own to the top (`places_at_end`), and one drawn inside an
+owner off screen until then comes on with its owner, as its frame, at the top. Open (V3's
+question, who holds a target after a clean-up): a target drawn inside an owner already
+on screen stays in its owner's place, where Manim's `scene.add` takes it out of the owner
+and draws it above everything (`test_transform_fade.py`, a strict xfail).
 """
 
 from __future__ import annotations
