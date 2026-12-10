@@ -230,11 +230,36 @@ def test_a_call_the_provider_charged_and_then_failed_is_this_runs_call(tmp_path,
     with _materializer(tmp_path) as m:
         monkeypatch.setenv("PALLADION_MOCK_FAULTS", "job_fails")
         log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[]), m, lock)
-        [o] = _generation(log)
-        assert o["outcome"] == "failed" and o["called"] is True
+        [o] = log.outcomes  # the failed outcome stops the run
+        assert o.outcome == "failed" and o.called is True
         [u] = log.unused
-        assert (u["attempt"], u["paid_this_run"]) == (o["attempt"], True)
+        assert (u["attempt"], u["paid_this_run"]) == (o.attempt, True)
         assert len(_calls(m)) == 1
+
+
+def test_called_serializes_as_an_outcome_without_it(capsys):
+    """`called` is the run's own reading: materialize.json (the run log), a run-log step and the
+    CLI's JSON carry an outcome as they did before the field existed."""
+    import argparse
+
+    from palladion_materializer import cli
+    from palladion_materializer.core import Outcome
+    from palladion_materializer.formats.jsonio import dump_bytes
+    from palladion_materializer.orchestrate import RunLog
+
+    base = dict(asset="gen/a", outcome="failed", tier="draft", attempt="pldn-1", message="the job failed")
+    made, plain = Outcome(**base, called=True), Outcome(**base)
+    logs = []
+    for o in (made, plain):
+        log = RunLog()
+        log.step("generation", outcomes=[o.as_json()], walked=[])
+        log.stop("generation is not done", [o.asset], [o])
+        logs.append((log.steps, dump_bytes(log.as_json())))
+    assert logs[0] == logs[1] and b"called" not in logs[0][1]
+    for o in (made, plain):
+        cli._outcomes(argparse.Namespace(json=True), [o])
+    out = capsys.readouterr().out.splitlines()
+    assert len(out) == 2 and out[0] == out[1] and "called" not in out[0]
 
 
 def test_a_take_the_provider_refused_is_not_reported_unused(tmp_path, monkeypatch):
