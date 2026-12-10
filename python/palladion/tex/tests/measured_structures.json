@@ -44,7 +44,8 @@
      0.44200003147125244
     ],
     "rule": false,
-    "shape": "420158fd95110a028f4468cf231e1c3f684445f92b09e732988c754a1b5bfde8"
+    "shape": "420158fd95110a028f4468cf231e1c3f684445f92b09e732988c754a1b5bfde8",
+    "rectangle": false
    }
   ]
  },
@@ -123,7 +124,8 @@
      0.44200003147125244
     ],
     "rule": false,
-    "shape": "420158fd95110a028f4468cf231e1c3f684445f92b09e732988c754a1b5bfde8"
+    "shape": "420158fd95110a028f4468cf231e1c3f684445f92b09e732988c754a1b5bfde8",
+    "rectangle": false
    },
    {
     "source": [
@@ -142,7 +144,8 @@
      0.8776920437812805
     ],
     "rule": false,
-    "shape": "7175f90f69a0cd05d8c8d3b506de0d958b0700f1b3122250c3272c4f03a92ed2"
+    "shape": "7175f90f69a0cd05d8c8d3b506de0d958b0700f1b3122250c3272c4f03a92ed2",
+    "rectangle": false
    }
   ]
  },
@@ -221,7 +224,8 @@
      0.44200003147125244
     ],
     "rule": false,
-    "shape": "420158fd95110a028f4468cf231e1c3f684445f92b09e732988c754a1b5bfde8"
+    "shape": "420158fd95110a028f4468cf231e1c3f684445f92b09e732988c754a1b5bfde8",
+    "rectangle": false
    },
    {
     "source": [
@@ -240,7 +244,8 @@
      0.15870000422000885
     ],
     "rule": false,
-    "shape": "9bafd7dfb5f1ab75bc277334111bdab70457f232ef86873c32eaf60def9da216"
+    "shape": "9bafd7dfb5f1ab75bc277334111bdab70457f232ef86873c32eaf60def9da216",
+    "rectangle": false
    }
   ]
  },
@@ -343,7 +348,8 @@
      1.1190000772476196
     ],
     "rule": false,
-    "shape": "2b3aeb9f860cf24f49644506244e86b60c3931018d31623843162da9f0030b78"
+    "shape": "2b3aeb9f860cf24f49644506244e86b60c3931018d31623843162da9f0030b78",
+    "rectangle": false
    },
    {
     "source": [
@@ -362,7 +368,8 @@
      0.008000005967915058
     ],
     "rule": false,
-    "shape": "5bfe14384658d2bbac6295851d757dd922e8966616aa689a8840b582e3d31964"
+    "shape": "5bfe14384658d2bbac6295851d757dd922e8966616aa689a8840b582e3d31964",
+    "rectangle": false
    },
    {
     "source": [
@@ -381,7 +388,8 @@
      0.27000001072883606
     ],
     "rule": true,
-    "shape": "a1c5e143263c1d84993a90d2f95ab989aac34863037ae309f79cf7e7763eb62b"
+    "shape": "a1c5e143263c1d84993a90d2f95ab989aac34863037ae309f79cf7e7763eb62b",
+    "rectangle": true
    }
   ]
  }

@@ -9,11 +9,15 @@
 # the 100 malformed strings of our generator, one string at a time in a supervised
 # worker with a watchdog. Fails below 95% compiling on the public corpus, or on any
 # panic, hang or crash. About ten seconds after `build`, so it gates every merge.
-# The artifacts hold counts and statuses only, never corpus text.
+# Then (K3.i) the typesetting tool's provider against the daemon's `measure` over the same
+# corpus: every answer equal, every rectangle flag the outline's region, every flagged
+# item's ink its rectangle (cpp/daemon/core/tests/py/test_tool_provider.py; about 30 s).
+# The artifacts hold counts and statuses only, never corpus text. Not on `linux`: a job
+# that reads a blob runs on the owner's hosts only.
 name = "typeset-corpus"
 hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/k3.json"
-run = 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl "$PALLADION_ARTIFACTS"'
+run = 'build/release/cargo/release/pld-typeset-corpus run "$PALLADION_GATE_BLOBS/public.jsonl" rust/palladion_typeset/corpus/malformed.jsonl "$PALLADION_ARTIFACTS" && PALLADION_TYPESET_CORPUS="$PALLADION_GATE_BLOBS/public.jsonl" PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -p no:cacheprovider cpp/daemon/core/tests/py/test_tool_provider.py -k corpus'
 groups = ["premerge"]
 timeout = 20

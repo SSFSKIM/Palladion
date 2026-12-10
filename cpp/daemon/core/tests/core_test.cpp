@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "palladion/daemon/core/build_id.h"
+#include "palladion/daemon/core/item_outline.h"
 #include "palladion/daemon/core/jobs.h"
 #include "palladion/daemon/core/measure.h"
 #include "palladion_typeset.h"
@@ -390,6 +391,7 @@ TEST(MeasureStructure, CarriesTheLibrarysNodesAndEveryItemInItsOrder) {
   // Every item, in the library's order, its values bit for bit.
   ASSERT_EQ(st.items.size(), d.content->item_count);
   bool saw_rule = false;
+  int rectangles = 0;
   for (std::size_t i = 0; i < st.items.size(); ++i) {
     const PldTsItem& li = d.content->items[i];
     const wire::MeasuredItem& it = st.items[i];
@@ -406,9 +408,13 @@ TEST(MeasureStructure, CarriesTheLibrarysNodesAndEveryItemInItsOrder) {
     const float got[4] = {it.ink().x0(), it.ink().y0(), it.ink().x1(), it.ink().y1()};
     EXPECT_EQ(std::memcmp(want, got, sizeof want), 0) << "item " << i << "'s ink, bit for bit";
     EXPECT_NE(sig_of(it), Sig{}) << "item " << i << " has no signature";
+    // The flag is the one function's verdict on the bytes the signature hashes.
+    EXPECT_EQ(it.rectangle(), pd::outline_is_rectangle(pd::item_outline(*d.arena, li))) << i;
     saw_rule = saw_rule || it.rule();
+    rectangles += it.rectangle();
   }
   EXPECT_TRUE(saw_rule);  // the fraction bar and the radical's bar
+  EXPECT_EQ(rectangles, 2);  // the same two: every glyph here has curves
 }
 
 TEST(MeasureStructure, TextHasNoNodesAndAnItemPerCharacter) {
@@ -572,7 +578,7 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   };
   auto item = [](const wire::MeasuredItem& it, std::uint32_t node, std::uint32_t s, std::uint32_t e, bool inked,
                  wire::Ink ink) {
-    return wire::MeasuredItem(node, s, e, it.x(), it.y(), it.rule(), inked, ink,
+    return wire::MeasuredItem(node, s, e, it.x(), it.y(), it.rule(), it.rectangle(), inked, ink,
                               flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
   };
   EXPECT_EQ(pd::check_value(in, first), "");
@@ -585,6 +591,11 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 2, 1, true, {}); }), "");    // reversed range
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, false, wire::Ink(0, 0, 1, 1)); }), "");
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(1, 0, 0, 1)); }), "");
+  EXPECT_NE(broken([&](auto& st) {  // a rectangle with no ink
+    const wire::MeasuredItem& it = st.items[0];
+    st.items[0] = wire::MeasuredItem(it.node(), it.source_start(), it.source_end(), it.x(), it.y(), it.rule(), true,
+                                     false, wire::Ink(), flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
+  }), "");
   EXPECT_NE(broken([&](auto& st) {
     st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(0, 0, std::numeric_limits<float>::infinity(), 1));
   }), "");
@@ -661,4 +672,14 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
   const std::size_t before = count_files(dir.path() / "typeset", false);
   EXPECT_THROW(run_measure_bytes(r, roots, measure_payload(then)), pd::JobError);
   EXPECT_EQ(count_files(dir.path() / "typeset", false), before);
+  // The reply encoder without the daemon (pld-measure's) refuses at the same item, and a
+  // reply it is not told is structured is not held to the budget.
+  const std::vector<pd::MeasureValue> values(20, one);
+  try {
+    pd::encode_reply(values, true);
+    ADD_FAILURE() << "no refusal";
+  } catch (const pd::JobError& e) {
+    EXPECT_NE(std::string(e.what()).find("at request item 15 "), std::string::npos) << e.what();
+  }
+  EXPECT_GT(pd::encode_reply(std::vector<pd::MeasureValue>(2, one), true).size(), 0u);
 }
