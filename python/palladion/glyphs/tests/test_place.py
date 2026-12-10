@@ -296,3 +296,33 @@ def test_a_glyph_replaced_by_set_value_is_refused_and_its_number_left_as_a_still
     with pytest.raises(ValueError, match="replaced when its .*value was set"):
         s.to_wire()
     assert _number_state(d, provider) == want
+
+
+def _build(scene):
+    try:
+        return "built", scene.to_wire()
+    except ValueError as e:
+        return "refused", str(e)
+
+
+SECOND = {
+    "a part faded in alone": (Provider, lambda: (lambda w: (w, w[0]))(eq())),
+    "a part faded in alone, its whole in a Flex not added": (
+        Provider, lambda: (lambda wf: (wf[0], wf[0][0]))(_placed(eq, contained=True))),
+    "a letter read where a width reaches (t[1])": (Laid, lambda: (lambda m: (m[0], m[2]()))(_read_in_panel(1)())),
+}
+
+
+@pytest.mark.parametrize("case", SECOND, ids=list(SECOND))
+def test_the_same_scene_built_twice_gives_the_same_build(case) -> None:
+    """A scene object built a second time gives what its first build gave: the same bytes
+    where it builds, the same refusal where it refuses. The hand-over of a whole reached
+    through a part (and of a panel above it) is settled once, and what a build leaves for
+    the next one (a layout's declared poses) does not change the second."""
+    provider, make = SECOND[case]
+    with using_measure_provider(provider()):
+        _, part = make()
+        s = Scene(fps=30)
+        s.timeline = Sequential(FadeIn(part), Wait(0.5))
+        first, second = _build(s), _build(s)
+    assert second == first, (case, first[0], second[0])
