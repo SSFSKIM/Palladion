@@ -412,12 +412,43 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
   std::vector<Extent> extent(count);
   std::vector<double> scale(count, 1);  // a nested container's own uniform scale
   {
+    // An item whose measured box or layout lengths read the camera (the view group, or a node that
+    // holds it, other than inherited Visible and Opacity) is refused by name: its baked box would
+    // follow the camera (layout_avoid.h SinkReach).
+    std::optional<layout::SinkReach> sinks;
+    const auto camera_free = [&](std::uint32_t i, std::uint32_t container) {
+      if (pkg.composition()->view_group() >= count) return true;  // no camera
+      if (!sinks) sinks.emplace(pkg);
+      if (sinks->holds_camera(i)) return true;  // Items::measure refuses it, in V1's words
+      const auto c = sinks->camera_read(sinks->reach(sinks->subtree(i), sinks->item_lengths(i)));
+      if (!c) return true;
+      ir::Diagnostic& x = d.add(
+          ir::code("LAYOUT_UNSUPPORTED"),
+              sinks->named(i) + ", an in-flow item of " + sinks->named(container) + ": its measured box reads " +
+                  c->clause + ", so its baked box would follow the camera." +
+                  (c->stroke_scale && sinks->frame_of(i) != eval::kWorldFrame
+                       ? " The camera's zoom already reaches every stroke below the group through the inherited "
+                         "stroke_scale."
+                       : "") +
+                  " Take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)");
+      const S::Node& node = *pkg.composition()->nodes()->Get(i);
+      x.node_id = node.id();
+      if (const S::Provenance* pr = node.provenance()) {
+        if (pr->file()) x.file = pr->file()->str();
+        x.line = pr->line();
+      }
+      return false;
+    };
     std::vector<bool> measured(count, false);
     for (const Layout& L : states)
       for (std::size_t ci = 0; ci < container_nodes.size(); ++ci)
         for (const std::uint32_t i : L.flow[ci]) {
           if (measured[i]) continue;
           measured[i] = true;
+          if (!camera_free(i, container_nodes[ci])) {  // named before its measure refuses what it reads
+            ok = false;
+            continue;
+          }
           if (container_of[i] >= 0) {
             if (std::optional<double> s = items.container_scale(i, d))
               scale[i] = *s;

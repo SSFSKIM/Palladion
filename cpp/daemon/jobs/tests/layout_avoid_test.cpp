@@ -1750,6 +1750,9 @@ TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
     }
     return g;
   };
+  // "A pose sets it in the flow" is a stage-only shape: V1's validator refuses that package at V1's
+  // final head (a layout pose on a container that holds the view group), so it is not a supported
+  // package, only the stage's copy of the refusal on a build that skips validation.
   for (const auto& [by_pose, deep] : {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}}) {
     SCOPED_TRACE(std::string(by_pose ? "a pose sets it in the flow" : "in the flow from the start") +
                  (deep ? ", the group two levels below the item" : ""));
@@ -1820,6 +1823,306 @@ TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
     square(p, 0.5, {0, 0}, g);
     ir::Diagnostics d;
     EXPECT_TRUE(layout_only(p, d)) << et::messages(d);
+  }
+}
+
+// ------------------------------------------------------------------ the camera's reads (C3 AD4)
+
+// A read framed on `frame` (Read.frame): a World read's transform below the frame, a box read's
+// box in the frame's coordinates.
+ev::E framed(et::Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component, std::uint32_t frame,
+             bool captured = false) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = P::Translation;
+  r->component = component;
+  r->frame = frame;
+  r->captured = captured;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+// A camera that follows the label: the group's Translation reads the label's place framed on the
+// group, negated, a pan that keeps the label centred. What avoidance measures lies below the group,
+// whose own transform places none of it, so the follow changes nothing avoidance reads: the rows are
+// the same scene's without it. (What an obstacle reads stops at the group; it does not follow the
+// group's Translation back to the label on trial.)
+TEST(ViewGroupLayout, ACameraThatFollowsTheLabelBakesTheSameRows) {
+  const ViewCamera still{"a zoom of 2", true, [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
+                           p.base(g, P::Scale, et::constant({2, 2, 1}));
+                           sdk_stroke(p, g);
+                         }};
+  ViewLayout plain(still);
+  ir::Diagnostics d0;
+  auto x0 = run(plain.p, d0);
+  ASSERT_TRUE(x0) << et::messages(d0);
+  ViewLayout follow(still);
+  const ev::E x = framed(follow.p, follow.label, S::ReadChannel::World, 12, follow.group);
+  const ev::E y = framed(follow.p, follow.label, S::ReadChannel::World, 13, follow.group);
+  follow.p.base(follow.group, P::Translation, et::expr({(x * -2.0).id, (y * -2.0).id, follow.p.b.constant(0.0).id}));
+  ir::Diagnostics d;
+  auto x1 = run(follow.p, d);
+  ASSERT_TRUE(x1) << et::messages(d);
+  EXPECT_EQ(rows_of(*x1), rows_of(*x0));
+}
+
+// A layout sink whose inputs read a property of the view group or of a node that holds it, other
+// than inherited Visible and Opacity, is refused by name (LAYOUT_UNSUPPORTED): a measured item, an
+// avoider, a named obstacle, on either side of the group. Each remedy, as worded, builds.
+struct Camera {
+  et::Package p;
+  std::uint32_t g = 0;
+  Camera() {
+    p.t().root = p.frames(10);
+    g = p.group();
+    p.pkg->composition->nodes[g]->key = "view";
+    p.pkg->composition->view_group = g;
+    p.base(g, P::Scale, et::constant({2, 2, 1}));
+    sdk_stroke(p, g);
+  }
+  std::uint32_t keyed(std::uint32_t n, const char* key) {
+    p.pkg->composition->nodes[n]->key = key;
+    return n;
+  }
+  // A stroked square whose StrokeWidth follows the group's StrokeScale.
+  std::uint32_t stroke_follows(std::uint32_t parent, const char* key, XY at = {0, 0}) {
+    const std::uint32_t n = keyed(square(p, 0.3, at, parent), key);
+    p.base(n, P::StrokeWidth, et::expr({(read(p, g, S::ReadChannel::Property, 0, P::StrokeScale) * 0.02).id}));
+    return n;
+  }
+  // A square whose Scale follows the group's Scale.
+  std::uint32_t scale_follows(std::uint32_t parent, const char* key, XY at = {0, 0}) {
+    const std::uint32_t n = keyed(p.path(parent, et::unit_square()), key);
+    const ev::E k = read(p, g, S::ReadChannel::Property, 0, P::Scale) * 0.15;
+    p.base(n, P::Scale, et::expr({k.id, k.id, p.b.constant(1.0).id}));
+    if (at != XY{0, 0}) p.base(n, P::Translation, et::constant({at[0], at[1], 0}));
+    return n;
+  }
+};
+
+std::string refusal(et::Package& p) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  print(d);
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  EXPECT_EQ(said.size(), 1u) << et::messages(d);
+  return said.empty() ? et::messages(d) : said[0];
+}
+void builds(et::Package& p) {
+  ir::Diagnostics d;
+  EXPECT_TRUE(run(p, d)) << et::messages(d);
+}
+
+TEST(ViewGroupLayout, AnObstacleWhoseStrokeReadsTheCameraIsRefused) {
+  Camera c;
+  const std::uint32_t o = c.stroke_follows(c.g, "o");
+  const std::uint32_t other = c.keyed(square(c.p, 0.3, {0, -3}, c.g), "other");
+  const std::uint32_t label = c.keyed(square(c.p, 0.2, {0, 0}, c.g), "label");
+  avoid(c.p, label, {{0, 0}, {0, 2}}, {o, other});
+  const std::string m = refusal(c.p);
+  EXPECT_EQ(m, "Path[label] (node 4, scene.py:14): its obstacle Path[o] (node 2, scene.py:12)'s footprint reads the "
+               "stroke_scale of Group[view] (node 1, scene.py:11), a property of the camera's view group, through "
+               "Path[o] (node 2, scene.py:12) -> Group[view] (node 1, scene.py:11), so the choice would follow the "
+               "camera. The camera's zoom already reaches every stroke below the group through the inherited "
+               "stroke_scale. Drop Path[o] (node 2, scene.py:12) from its obstacles");
+  c.p.pkg->composition->nodes[label]->avoid->obstacles = {other};  // the remedy as worded
+  builds(c.p);
+}
+
+TEST(ViewGroupLayout, AnItemWhoseStrokeReadsTheCameraIsRefused) {
+  Camera c;
+  const std::uint32_t row = c.keyed(jt::flex(c.p, c.g, et::constant({0.5})), "row");
+  const std::uint32_t item = c.stroke_follows(row, "item");
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "plain");
+  const std::string m = refusal(c.p);
+  EXPECT_EQ(m, "Path[item] (node 3, scene.py:13), an in-flow item of Flex[row] (node 2, scene.py:12): its measured "
+               "box reads the stroke_scale of Group[view] (node 1, scene.py:11), a property of the camera's view "
+               "group, through Path[item] (node 3, scene.py:13) -> Group[view] (node 1, scene.py:11), so its baked box "
+               "would follow the camera. The camera's zoom already reaches every stroke below the group through the "
+               "inherited stroke_scale. Take the item out of the flow (LayoutItem.in_flow false, set by no layout "
+               "pose)");
+  auto out = std::make_unique<S::LayoutItemT>();
+  out->in_flow = false;
+  c.p.pkg->composition->nodes[item]->layout_item = std::move(out);
+  builds(c.p);
+}
+
+TEST(ViewGroupLayout, AnAvoiderWhoseBoxReadsTheCamerasScaleIsRefused) {
+  Camera c;
+  const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+  const std::uint32_t label = c.scale_follows(c.g, "label");
+  avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
+  const std::string m = refusal(c.p);
+  EXPECT_EQ(m, "Path[label] (node 3, scene.py:13): its box reads the scale of Group[view] (node 1, scene.py:11), a "
+               "property of the camera's view group, through Path[label] (node 3, scene.py:13) -> Group[view] (node 1, "
+               "scene.py:11), so its choice would follow the camera. Drop its avoid");
+  c.p.pkg->composition->nodes[label]->avoid.reset();
+  builds(c.p);
+}
+
+// The rule holds on the other side of the group too: a node outside it whose measured geometry
+// reads the camera's Scale, as an item, as an avoider and as an obstacle.
+TEST(ViewGroupLayout, ASinkOutsideTheGroupThatReadsTheCameraIsRefused) {
+  {  // an item
+    Camera c;
+    const std::uint32_t row = c.keyed(jt::flex(c.p, 0, et::constant({0.5})), "row");
+    const std::uint32_t item = c.scale_follows(row, "item");
+    c.keyed(square(c.p, 0.3, {0, 0}, row), "plain");
+    const std::string m = refusal(c.p);
+    EXPECT_TRUE(has(m, "Path[item] (node 3, scene.py:13), an in-flow item of Flex[row] (node 2, scene.py:12): its "
+                       "measured box reads the scale of Group[view] (node 1, scene.py:11), a property of the camera's "
+                       "view group"))
+        << m;
+    EXPECT_TRUE(has(m, ". Take the item out of the flow")) << m;
+    EXPECT_FALSE(has(m, "stroke_scale")) << m;  // the stroke fact is for what lies below the group
+    auto out = std::make_unique<S::LayoutItemT>();
+    out->in_flow = false;
+    c.p.pkg->composition->nodes[item]->layout_item = std::move(out);
+    builds(c.p);
+  }
+  {  // an avoider
+    Camera c;
+    const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, 0), "o");
+    const std::uint32_t label = c.scale_follows(0, "label");
+    avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
+    const std::string m = refusal(c.p);
+    EXPECT_TRUE(has(m, "Path[label] (node 3, scene.py:13): its box reads the scale of Group[view] (node 1")) << m;
+    EXPECT_TRUE(has(m, "Drop its avoid")) << m;
+    c.p.pkg->composition->nodes[label]->avoid.reset();
+    builds(c.p);
+  }
+  {  // an obstacle
+    Camera c;
+    const std::uint32_t o = c.scale_follows(0, "o");
+    const std::uint32_t other = c.keyed(square(c.p, 0.3, {0, -3}, 0), "other");
+    const std::uint32_t label = c.keyed(square(c.p, 0.2, {0, 0}, 0), "label");
+    avoid(c.p, label, {{0, 0}, {0, 2}}, {o, other});
+    const std::string m = refusal(c.p);
+    EXPECT_TRUE(has(m, "its obstacle Path[o] (node 2, scene.py:12)'s footprint reads the scale of Group[view] (node 1"))
+        << m;
+    EXPECT_TRUE(has(m, "Drop Path[o] (node 2, scene.py:12) from its obstacles")) << m;
+    c.p.pkg->composition->nodes[label]->avoid->obstacles = {other};
+    builds(c.p);
+  }
+}
+
+// A node that holds the group counts when a read reaches it, never by being an ancestor: a read of
+// the holder's Scale under the group is refused; a node outside the group under that holder, which
+// the holder places, avoids.
+TEST(ViewGroupLayout, AHolderCountsOnlyWhenAReadReachesIt) {
+  const auto scene = [](et::Package& p, bool reads_holder) {
+    p.t().root = p.frames(10);
+    const std::uint32_t h = p.group();
+    p.pkg->composition->nodes[h]->key = "holder";
+    p.base(h, P::Scale, et::constant({1, 1, 1}));
+    const std::uint32_t g = p.group(h);
+    p.pkg->composition->nodes[g]->key = "view";
+    p.pkg->composition->view_group = g;
+    sdk_stroke(p, g);
+    const std::uint32_t o = square(p, 0.3, {0, 0}, g);
+    p.pkg->composition->nodes[o]->key = "o";
+    const std::uint32_t label = p.path(g, et::unit_square());
+    p.pkg->composition->nodes[label]->key = "label";
+    const ev::E k = reads_holder ? read(p, h, S::ReadChannel::Property, 0, P::Scale) * 0.2 : p.b.constant(0.2);
+    p.base(label, P::Scale, et::expr({k.id, k.id, p.b.constant(1.0).id}));
+    avoid(p, label, {{0, 0}, {0, 2}}, {o});
+    // Outside the group, under the holder: placed by it, reading nothing of it.
+    const std::uint32_t a = square(p, 0.3, {5, 0}, h), b = square(p, 0.2, {5, 0}, h);
+    avoid(p, b, {{5, 0}, {5, 2}}, {a});
+  };
+  {
+    et::Package p;
+    scene(p, true);
+    const std::string m = refusal(p);
+    EXPECT_EQ(m, "Path[label] (node 4, scene.py:14): its box reads the scale of Group[holder] (node 1, scene.py:11), a "
+                 "property of a node that holds the camera's view group Group[view] (node 2, scene.py:12), through "
+                 "Path[label] (node 4, scene.py:14) -> Group[holder] (node 1, scene.py:11), so its choice would follow "
+                 "the camera. Drop its avoid");
+  }
+  et::Package p;
+  scene(p, false);
+  builds(p);
+}
+
+// What a sink may read: a sibling's box framed on the group, and the group's own Visible and
+// Opacity, which its content inherits (the rows the same as with neither).
+TEST(ViewGroupLayout, ASinkMayReadAFramedBoxAndInheritTheGroupsVisibility) {
+  {
+    Camera c;
+    const std::uint32_t sibling = c.keyed(square(c.p, 0.3, {-2, 0}, c.g), "sibling");
+    const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+    const ev::E right = framed(c.p, sibling, S::ReadChannel::AnchorBox, 3, c.g);
+    c.p.base(o, P::Translation, et::expr({(right + 1.0).id, c.p.b.constant(0.0).id, c.p.b.constant(0.0).id}));
+    const std::uint32_t label = c.keyed(square(c.p, 0.2, {0, 0}, c.g), "label");
+    avoid(c.p, label, {{-1, 0}, {0, 2}}, {o});
+    ir::Diagnostics d;
+    auto x = run(c.p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    EXPECT_TRUE(messages_of(d, "LAYOUT_UNSUPPORTED").empty()) << et::messages(d);
+  }
+  const ViewCamera faded{"a fading, shown group", true, [](et::Package& p, std::uint32_t g, std::uint32_t move, std::uint32_t) {
+                           p.base(g, P::Visible, et::constant({1}));
+                           p.tween(g, P::Opacity, move, et::constant({1}), et::constant({0.5}));
+                           sdk_stroke(p, g);
+                         }};
+  const ViewCamera plain{"the identity", true, [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
+                           sdk_stroke(p, g);
+                         }};
+  ViewLayout a(faded), b(plain);
+  ir::Diagnostics da, db;
+  auto xa = run(a.p, da), xb = run(b.p, db);
+  ASSERT_TRUE(xa) << et::messages(da);
+  ASSERT_TRUE(xb) << et::messages(db);
+  EXPECT_EQ(rows_of(*xa), rows_of(*xb));
+}
+
+// A named gap (C3's ruling): an unbaked Spring on the camera's transform still refuses avoidance
+// where an obstacle's clip captures a framed read, or where a constant trim is masked. The scene
+// evaluator's mask (scene.cpp, per node) covers every node below a node that reaches an unbaked
+// Spring, so the obstacle's capture and its trimmed points, though they take nothing above the
+// group, are refused while the Spring is unbaked. Pinned here as the refusal it gives today, beside
+// the same scenes with a still camera, which build.
+TEST(ViewGroupLayout, AnUnbakedSpringOnTheCameraStillRefusesACaptureOrATrimBelowIt) {
+  enum class Kind { Capture, Trim };
+  const auto scene = [](et::Package& p, Kind kind, bool spring) {
+    const std::uint32_t span = p.frames(20);
+    p.t().root = span;
+    const std::uint32_t g = p.group();
+    p.pkg->composition->nodes[g]->key = "view";
+    p.pkg->composition->view_group = g;
+    sdk_stroke(p, g);
+    if (spring) p.spring(g, P::Translation, span, et::constant({3, 0, 0}), 100, 10);
+    const std::uint32_t sibling = square(p, 0.3, {-2, 0}, g);
+    const std::uint32_t o = p.path(g, et::unit_square());
+    p.pkg->composition->nodes[o]->key = "o";
+    p.base(o, P::Scale, et::constant({0.3, 0.3, 1}));
+    if (kind == Kind::Capture) {
+      const ev::E x = framed(p, sibling, S::ReadChannel::World, 12, g, true);
+      progress(p, o, P::Translation, span, {x + 2.0, p.b.constant(0.0), p.b.constant(0.0)});
+    } else {  // the obstacle sits right of its trimmed sibling's box, framed on the group
+      p.base(sibling, P::TrimEnd, et::constant({0.5}));
+      const ev::E right = framed(p, sibling, S::ReadChannel::AnchorBox, 3, g);
+      p.base(o, P::Translation, et::expr({(right + 1.0).id, p.b.constant(0.0).id, p.b.constant(0.0).id}));
+    }
+    const std::uint32_t label = square(p, 0.2, {0, 0}, g);
+    avoid(p, label, {{0, 0}, {0, 2}}, {o});
+  };
+  for (const Kind kind : {Kind::Capture, Kind::Trim}) {
+    SCOPED_TRACE(kind == Kind::Capture ? "an obstacle's clip captures a read framed on the group"
+                                       : "an obstacle's constant trim");
+    {
+      et::Package p;
+      scene(p, kind, false);
+      builds(p);
+    }
+    et::Package p;
+    scene(p, kind, true);
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto said = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+    ASSERT_FALSE(said.empty()) << et::messages(d);
+    EXPECT_TRUE(has(said[0], "Group[view] (node 1).translation follows a Spring")) << said[0];
   }
 }
 
