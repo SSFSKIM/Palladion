@@ -118,7 +118,7 @@ SPECIALS = [0.0, -0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.5, 3.0, math.pi / 2, 1e300,
 # calls, which NumPy may route through its own SIMD code: within a few ulps.
 EXACT = {np.add, np.subtract, np.multiply, np.true_divide, np.negative, np.positive, np.absolute, np.fabs, np.sqrt,
          np.floor, np.ceil, np.minimum, np.maximum, np.square, np.less, np.less_equal, np.greater,
-         np.greater_equal, np.equal, np.logical_not, np.logical_and, np.logical_or, np.remainder, np.floor_divide}
+         np.greater_equal, np.equal, np.not_equal, np.logical_not, np.logical_and, np.logical_or, np.remainder, np.floor_divide}
 
 
 # NumPy's own result for an equal pair of zeros differs by host (arm64 orders -0 below
@@ -190,12 +190,30 @@ def test_constant_evaluation_agrees_with_the_cpp_evaluator(tmp_path: Path) -> No
             ca = E.const(a)
             exprs += [ca + b, ca - b, ca * b, ca / b, ca ** b, E.arctan2(a, b), E.minimum(a, b), E.maximum(a, b),
                       E.where(ca < b, 1.0, 0.0), E.where(ca <= b, 1.0, 0.0), E.where(E.eq(a, b), 1.0, 0.0),
+                      E.where(ca == b, 1.0, 0.0), E.where(ca != b, 1.0, 0.0), E.where(ca == ca, 1.0, 0.0),
                       ca % b, ca // b]
     exprs.append(E.loop(5, (1.0, 0.0), lambda k, p, s: (p * 0.5, s + p * k))[1])
     got = evaluate(exprs, [()], tmp_path)[0]
     want = np.array([float(e) for e in exprs])
     for i, e in enumerate(exprs):  # both call the same libm: bit for bit
         agree(got[i:i + 1], want[i:i + 1], True, repr(e))
+
+
+def test_equality_is_ieee_in_the_evaluator_as_in_the_constant_fold(tmp_path: Path) -> None:
+    """`==` and `!=` (conditions, root I1): where an operand is NaN, `==` is false and
+    `!=` true, `x == x` included; -0 equals +0. The engine's evaluator, the constant fold
+    behind bool() and Python's floats give one answer at every pair of specials."""
+    x, y = E.param(0), E.param(1)
+    exprs = [E.where(x == y, 1.0, 0.0), E.where(x != y, 1.0, 0.0), E.where(x == x, 1.0, 0.0),
+             E.where(x != x, 1.0, 0.0), E.where(0.5 == y, 1.0, 0.0), E.where(x != 0.5, 1.0, 0.0)]
+    pts = [(a, b) for a in SPECIALS for b in SPECIALS]
+    got = evaluate(exprs, pts, tmp_path)
+    for row, (a, b) in zip(got, pts):
+        ca, cb = E.const(a), E.const(b)
+        folded = [bool(ca == cb), bool(ca != cb), bool(ca == ca), bool(ca != ca), bool(0.5 == cb), bool(ca != 0.5)]
+        python = [a == b, a != b, a == a, a != a, 0.5 == b, a != 0.5]
+        assert [bool(v) for v in row] == folded == python, (a, b)
+    assert np.isnan(SPECIALS[-1]) and not bool(E.const(math.nan) == E.const(math.nan))
 
 
 def test_sampled_constants_agree_with_the_cpp_evaluator_bit_for_bit(tmp_path: Path) -> None:
