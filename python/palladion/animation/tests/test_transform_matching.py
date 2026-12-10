@@ -262,6 +262,37 @@ def test_a_glyph_is_refused_naming_the_signature_the_build_does_not_return_yet()
         scene.to_wire()
 
 
+def test_a_key_map_naming_equations_by_handle_still_matches_their_glyphs_by_shape() -> None:
+    """Manim's `key_map` holds shape keys: an equation, a group of glyphs, has none of its
+    own, so `{a: b}` pairs nothing there and Manim matches the glyphs by shape, which
+    needs the signature the build does not return yet: refused, naming it, as without a
+    key_map. The control: a handle of a shape names its shape key, so `{a[0]: b[0]}`
+    pairs both squares with both circles (Manim's members of those keys)."""
+    from palladion import Circle, MathTex, Square, TransformMatchingShapes, VGroup
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        a, b = MathTex("x"), MathTex("y")
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(TransformMatchingShapes(a, b, key_map={a: b}))
+        with pytest.raises(NotImplementedError, match=r"glyph of a typeset object.*`measure` does not return yet"):
+            scene.to_wire()
+
+    a = VGroup(Square(), Square().shift([2.0, 0.0, 0.0]))
+    b = VGroup(Circle(), Circle().shift([0.0, 2.0, 0.0]))
+    scene = Scene(fps=30)
+    scene.add(a)
+    t = TransformMatchingShapes(a, b, key_map={a[0]: b[0]}, key="t")
+    scene.timeline = Sequential(t, Wait(1 / 30))
+    scene.to_wire()
+    morphed, inner = t._ready()
+    assert not morphed and [type(x).__name__ for x in inner] == ["FadeTransformPieces"]
+    assert [m for g in inner[0].mobject.submobjects for m in g.submobjects] == list(a.submobjects)
+    assert [m for g in inner[0].target_mobject.submobjects for m in g.submobjects] == list(b.submobjects)
+
+
 def _signed(source: str):
     """A structure for `source` (one item per character, 0.5 em apart) whose items carry
     a shape signature, as the daemon's `measure` will report it: one per character."""

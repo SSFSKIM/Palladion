@@ -96,7 +96,7 @@ class _Fade(Recorded):
                                   (cur[0] * (1.0 - self.alpha(p, i, count)),)))
         out.extend(super().changes())
         if not self.fade_in:  # off screen, as `interpolate(0)` leaves it
-            whole = all(self.alpha(0.0, i, count) == 0 for _, i, count in faded)
+            whole = all(_is_zero(self.alpha(0.0, i, count)) for _, i, count in faded)
             out = [replace(c, tween=None, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
         return out
 
@@ -149,8 +149,52 @@ def _times(v, k: float):
     return as_point(v) * k
 
 
+def unwrapped(v):
+    """`v`, a 0-d NumPy array of numbers or of objects given as the number or the object it
+    holds (`.item()`); anything else, a higher-dimensional array included, as it is."""
+    import numpy as np
+
+    if isinstance(v, np.ndarray) and v.ndim == 0 and (v.dtype.kind in "iuf" or v.dtype == object):
+        return v.item()
+    return v
+
+
+def shown(v) -> str:
+    """`v` as a refusal shows it: an expression by its bounded rendering (deep or shared
+    graphs included), anything else by `repr`."""
+    from palladion import expr as X
+
+    v = unwrapped(v)
+    return v._shown() if isinstance(v, X.Expr) else repr(v)
+
+
+def known_number(v) -> float | None:
+    """`v` as a number where it is one known when the timeline is built: a Python or
+    NumPy real (`np.float32(0)` included), or an expression of no free variable (no time,
+    input, parameter or loop leaf: a constant); else None. Judged the same whether `==` of
+    an expression is identity or a traced condition (C1's K1.j)."""
+    import numbers
+
+    from palladion import expr as X
+
+    v = unwrapped(v)
+    if isinstance(v, X.Expr):
+        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+            return None
+        return float(v)
+    if isinstance(v, numbers.Real):
+        return float(v)
+    return None
+
+
+def _is_zero(v) -> bool:
+    """Whether `v` is known to be 0 (`known_number`); an expression that varies is not,
+    whatever its `==` builds."""
+    return known_number(v) == 0
+
+
 def _is_one(v) -> bool:
-    return isinstance(v, (int, float)) and v == 1
+    return known_number(v) == 1
 
 
 __all__ = ["FadeIn", "FadeOut"]

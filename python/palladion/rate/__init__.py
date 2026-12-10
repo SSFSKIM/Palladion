@@ -178,12 +178,23 @@ def wiggle(t, wiggles: float = 2):
     return there_and_back(t) * _sin(wiggles * _pi * t)
 
 
+def _varies(v) -> bool:
+    return _is(v) and (v.has_time or v.has_runtime_input or v.has_param or v.has_loop)
+
+
 def squish_rate_func(func, a: float = 0.4, b: float = 0.6):
     def result(t, *args, **kwargs):
-        if a == b:
-            return a
-        new_t = _if(t < a, lambda: 0.0, lambda: _if(t > b, lambda: 1.0, lambda: (t - a) / (b - a)))
-        return func(new_t, *args, **kwargs)
+        if a is b or not (_varies(a) or _varies(b)):  # bounds known now: Manim's branch, as a number
+            if a is b or a == b:
+                return a
+            new_t = _if(t < a, lambda: 0.0, lambda: _if(t > b, lambda: 1.0, lambda: (t - a) / (b - a)))
+            return func(new_t, *args, **kwargs)
+        # bounds that vary can coincide on a frame: there Manim's value is `a`, and the
+        # normalisation's divisor is kept off 0 so no NaN is computed beside it
+        same = X.eq(a, b)
+        new_t = _if(t < a, lambda: 0.0, lambda: _if(t > b, lambda: 1.0,
+                                                     lambda: (t - a) / X.where(same, 1.0, b - a)))
+        return X.where(same, a, func(new_t, *args, **kwargs))
 
     return result
 

@@ -47,7 +47,7 @@ def test_a_point_given_in_axis_coordinates_follows_its_tracker() -> None:
     axes = Axes(x_range=(-1, 5, 1), y_range=(-2, 3, 1), x_length=6, y_length=4)
     value = Tracker().read("value")
     p = axes.c2p(value, 0)
-    assert isinstance(p, Vector) and value in X.leaves(p[0])
+    assert isinstance(p, Vector) and any(leaf is value for leaf in X.leaves(p[0]))
     assert p[1] == pytest.approx(axes.c2p(0, 0)[1]) and p[2] == 0.0  # what the tracker does not move stays a number
     for v in (-1.0, 0.5, 4.25):
         np.testing.assert_allclose(at(p, v), axes.c2p(v, 0), rtol=0, atol=1e-12)
