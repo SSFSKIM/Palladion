@@ -106,11 +106,15 @@ class OrderRefused(ValueError):
     searches (`_check_order`). `items` are the two SDK items (None where not one),
     `write` the replacement's `Write`, `chains` per item the shortest chain of shared
     members from what it edits to the replacement's source or target (objects, each
-    joined to the next as owner and member), `remedy` the `Sequential` text."""
+    joined to the next as owner and member), `remedy` the `Sequential` text, `unpinned`
+    the SDK items under its second branch whose anchors (`.at`, `.until`) the remedy
+    takes off (a Sequential places that branch after the first)."""
 
-    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None):
+    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None,
+                 unpinned=()):
         super().__init__(message)
         self.items, self.write, self.chains, self.remedy = tuple(items), write, tuple(chains), remedy
+        self.unpinned = tuple(unpinned)
 
 
 # -- objects Manim makes ---------------------------------------------------------------
@@ -1548,13 +1552,33 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
         reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
     how = f" ({'; '.join(reached)})" if reached else ""
     remedy = f"Sequential({_label(bx)}, {_label(by)})"
+    pinned = _anchored(by)
+    unpin = "".join(
+        f", taking off the {' and '.join(f'`.{k}`' for k in ('at', 'until') if getattr(it, '_' + k) is not None)} "
+        f"of the {type(it).__name__} at {it.site[0]}:{it.site[1]}" for it in pinned)
+    if unpin:
+        unpin += " (in a Sequential the second branch follows the first, so it cannot keep a time of its own)"
     msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
            f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
            f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
            f"them. Order them with a Sequential: {remedy} plays the first branch before the second, in place of "
-           "those two branches of the Parallel (or the other way round, as Manim should play them)")
+           f"those two branches of the Parallel{unpin} (or the other way round, as Manim should play them)")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
-    return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy)
+    return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy, unpinned=pinned)
+
+
+def _anchored(node) -> list:
+    """The SDK items under the description `node` (a branch) that carry an anchor, in
+    authored order."""
+    roots = [node.item] if node.item is not None else [a.item for a in getattr(node, "animations", ())
+                                                         if a.item is not None]
+    out, stack = [], list(reversed(roots))
+    while stack:
+        it = stack.pop()
+        if getattr(it, "_at", None) is not None or getattr(it, "_until", None) is not None:
+            out.append(it)
+        stack.extend(reversed(getattr(it, "items", ())))
+    return out
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------
