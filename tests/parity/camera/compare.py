@@ -94,7 +94,7 @@ def as_examples_runs_it(env: dict, scratch: Path) -> tuple[Path, dict]:
     package = build(script, scratch / "camera", env, "--all", "--preset", "preview", *line[1:])
     seconds = time.perf_counter() - t0
     manifest = json.loads((scratch / "camera" / "frames.json").read_text())
-    return package, {"flags": line[1:], "seconds": round(seconds, 2), "frames": manifest["frames"],
+    return package, {"flags": line[1:], "seconds": round(seconds, 2), "frames": len(manifest["frames"]),
                      "device": manifest["device"]}
 
 
