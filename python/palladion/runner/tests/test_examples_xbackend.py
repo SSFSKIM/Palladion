@@ -1,8 +1,8 @@
-"""examples-xbackend (examples/tools/examples_xbackend.py) and the frames replay leaves for it
-(replay_check.xbackend_frames): every scene of examples/SUPPORTED is compared or fails; the
-frames compared are derived from the kept render's count and the choice rule, cover each class
-of frame present, and are matched by id; the reference comes from Metal and the candidate from
-Vulkan; a comparison that fails fails the job."""
+"""examples-xbackend (examples/tools/examples_xbackend.py) and the every-frame set replay leaves for it
+(replay_check.xbackend_frames, pack_frames, unpack_frames): every scene of examples/SUPPORTED is compared or
+fails; every frame of the kept render is carried, decoded to its recorded bytes and compared by id under the
+profile of its class, which comes from the render manifest's `tier1` and is never guessed; the reference comes
+from Metal and the candidate from Vulkan; a frame that fails fails the job, and the failures read as a table."""
 
 from __future__ import annotations
 
@@ -30,101 +30,106 @@ def _load(name: str):
 
 
 RC = _load("replay_check")
-COUNT = 100
-TIER1 = range(40, 46)  # a 3D stretch between the evenly spread frames (0, 33, 66, 99)
+COUNT = 12
+TIER1 = range(4, 8)
+W, H = 4, 2
 
 
-def _fake_engine(monkeypatch, mod, device: str, tier1=TIER1, renders=None, compares=None, compare_status=0):
-    """Fakes the subprocesses: `palladion frame` and `render --entity` (what xbackend_frames runs)
-    and pld-compare (one `subprocess` module serves both scripts, so one fake answers all)."""
+def _pixels(device: str, f: int, kind: str, differ: bool) -> bytes:
+    """A frame's buffer: the same on both hosts unless `differ`, then the Vulkan one is off by a code."""
+    base = bytes((f * 7 + i * (3 if kind == "rgba" else 1)) % 251 for i in range(W * H * 4))
+    if differ and device.startswith("vulkan") and kind == "rgba":
+        return bytes((b + 1) % 256 for b in base)
+    return base
+
+
+def _fake_engine(monkeypatch, mod, device: str, tier1=TIER1, renders=None, compares=None, compare_status=0,
+                 differ=True, classed=True, report=None):
+    """Fakes the subprocesses: `palladion render --entity` (what render_every runs) and pld-compare (one `subprocess`
+    module serves both scripts, so one fake answers all)."""
 
     def run(cmd, **_kw):
         if cmd[0].endswith("pld-compare"):
             if compares is not None:
                 compares.append(cmd)
-            return subprocess.CompletedProcess(cmd, compare_status, "", "")
+            ent = {"pixels": W * H, "differing": 0, "fraction": 0.0} if "--entity" in cmd else None
+            rep = report or {"size": [W, H], "max_abs_code": 1, "pixels_over": {"0": 8, "1": 0, "3": 0, "8": 0},
+                             **({"entity": ent} if ent else {}),
+                             "checks": [{"name": "max_abs_code <= 1", "pass": compare_status == 0, "value": "1"}]}
+            return subprocess.CompletedProcess(cmd, compare_status, json.dumps(rep), "")
         if renders is not None:
             renders.append(cmd)
         assert Path(cmd[2]).is_absolute(), f"the native renderer runs at cwd=/ and needs an absolute package: {cmd}"
-        if cmd[1] == "frame":
-            f = int(cmd[cmd.index("--frame") + 1])
-            Path(cmd[cmd.index("--png") + 1]).write_bytes(b"png")
-            reply = {"frame": f, "index": f, "source": "rendered", "tier1": f in tier1}
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(reply), "")
-        if cmd[1] == "render":
-            f = int(cmd[cmd.index("--frames") + 1])
-            d = Path(cmd[cmd.index("--out") + 1])
-            (d / "frames").mkdir(parents=True)
-            (d / "frames" / f"{f:06d}.entity").write_bytes(b"\0" * 4)
-            (d / "frames.json").write_text(json.dumps({"device": device}))
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-        raise AssertionError(cmd)
+        assert cmd[1] == "render" and "--entity" in cmd and "--no-cache" in cmd and "--no-reuse" in cmd, cmd
+        d = Path(cmd[cmd.index("--out") + 1])
+        (d / "frames").mkdir(parents=True)
+        frames = []
+        for f in range(COUNT):
+            (d / "frames" / f"{f:06d}.rgba").write_bytes(_pixels(device, f, "rgba", differ))
+            (d / "frames" / f"{f:06d}.entity").write_bytes(_pixels(device, f, "entity", differ))
+            frames.append({"frame": f, "file": f"frames/{f:06d}.rgba", **({"tier1": f in tier1} if classed else {})})
+        (d / "frames.json").write_text(json.dumps({"device": device, "width": W, "height": H, "frames": frames}))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(mod.subprocess, "run", run)
 
 
-def test_the_choice_covers_each_class_present_within_the_budget():
-    probes = RC.xbackend_probes(COUNT)
-    classes = {f: f in TIER1 for f in probes}
-    chosen = RC.xbackend_choice(COUNT, classes)
-    assert len(chosen) == RC.XBACKEND_FRAMES and any(f in TIER1 for f in chosen)
-    assert any(f not in TIER1 for f in chosen)
-    assert RC.xbackend_choice(COUNT, {f: False for f in probes}) == RC.xbackend_indices(COUNT)
-    with pytest.raises(ValueError):
-        RC.xbackend_choice(COUNT, {0: False})
+# --- the reference side (replay) ------------------------------------------------------------------
 
 
-def test_xbackend_frames_classifies_chooses_and_keeps_entity_buffers_for_3d_frames(monkeypatch, tmp_path):
+def test_every_frame_is_carried_with_its_class_and_decodes_to_its_bytes(monkeypatch, tmp_path):
     renders: list = []
     _fake_engine(monkeypatch, RC, "metal Apple M2 Pro", renders=renders)
     result: dict = {"failures": []}
-    RC.xbackend_frames(tmp_path / "scene.pldn", COUNT, ["--preset", "preview"], {}, tmp_path / "x", result)
-    assert result["failures"] == []
+    RC.xbackend_frames(tmp_path / "scene.pldn", COUNT, ["--preset", "preview"], {}, tmp_path / "s", tmp_path / "x",
+                       result)
+    assert result["failures"] == [] and len(renders) == 1
+    assert not (tmp_path / "s").exists(), "the raw frames are removed once packed"
     m = json.loads((tmp_path / "x" / "frames.json").read_text())
-    assert m["count"] == COUNT and m["device"] == "metal Apple M2 Pro"
-    assert [p["frame"] for p in m["probes"]] == RC.xbackend_probes(COUNT)
-    assert [f["frame"] for f in m["frames"]] == RC.xbackend_choice(COUNT, {p["frame"]: p["tier1"] for p in m["probes"]})
-    for f in m["frames"]:
-        assert ("entity" in f) == f["tier1"] == (f["frame"] in TIER1)
-        assert (tmp_path / "x" / f["file"]).is_file()
-    assert all("--no-cache" in c for c in renders)
+    assert m["count"] == COUNT and m["device"] == "metal Apple M2 Pro" and m["format"] == RC.XB_FORMAT
+    assert [f["frame"] for f in m["frames"]] == list(range(COUNT))
+    decoded = list(RC.unpack_frames(tmp_path / "x", m))
+    for f, rgba, ent in decoded:
+        assert f["tier1"] == (f["frame"] in TIER1) == ("entity" in f) == (ent is not None)
+        assert rgba == _pixels("metal", f["frame"], "rgba", True)
+        if ent is not None:
+            assert ent == _pixels("metal", f["frame"], "entity", True)
 
 
-@pytest.mark.parametrize("reply", [
-    {"index": 7, "source": "rendered", "tier1": False},  # another frame
-    {"index": 0, "source": "cached", "tier1": False},  # served, though --no-cache asks for a render
-    {"index": 0, "source": "rendered", "tier1": 0},  # a class that is not a JSON boolean
-    {"index": 0, "source": "rendered"},
-])
-def test_a_frame_reply_that_is_not_the_frame_rendered_is_refused(monkeypatch, tmp_path, reply):
-    monkeypatch.setattr(RC.subprocess, "run",
-                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(reply), ""))
-    with pytest.raises(RuntimeError):
-        RC.frame_tier1(tmp_path / "p", 0, [], {}, tmp_path / "0.png")
+def test_a_render_manifest_without_the_class_is_refused_by_name(monkeypatch, tmp_path):
+    _fake_engine(monkeypatch, RC, "metal Apple M2 Pro", classed=False)
     result: dict = {"failures": []}
-    RC.xbackend_frames(tmp_path / "p", COUNT, [], {}, tmp_path / "x", result)
+    RC.xbackend_frames(tmp_path / "p", COUNT, [], {}, tmp_path / "s", tmp_path / "x", result)
+    assert result["failures"] and '"tier1"' in result["failures"][0] and "guessed" in result["failures"][0]
+    assert not (tmp_path / "x" / "frames.json").exists()
+
+
+def test_a_render_of_other_frames_is_refused(monkeypatch, tmp_path):
+    _fake_engine(monkeypatch, RC, "metal Apple M2 Pro")
+    result: dict = {"failures": []}
+    RC.xbackend_frames(tmp_path / "p", COUNT + 1, [], {}, tmp_path / "s", tmp_path / "x", result)
     assert result["failures"] and not (tmp_path / "x" / "frames.json").exists()
 
 
-def test_a_failing_frame_job_is_a_failure_not_a_manifest(monkeypatch, tmp_path):
+def test_a_failing_render_is_a_failure_not_a_manifest(monkeypatch, tmp_path):
     monkeypatch.setattr(RC.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom"))
     result: dict = {"failures": []}
-    RC.xbackend_frames(tmp_path / "p", COUNT, [], {}, tmp_path / "x", result)
+    RC.xbackend_frames(tmp_path / "p", COUNT, [], {}, tmp_path / "s", tmp_path / "x", result)
     assert result["failures"] and not (tmp_path / "x" / "frames.json").exists()
 
 
-# --- the cross job ---------------------------------------------------------------------------
+# --- the cross job ---------------------------------------------------------------------------------
 
 
-def _mac(root: Path, scenes, monkeypatch, device="metal Apple M2 Pro", edit=None) -> Path:
+def _mac(root: Path, scenes, monkeypatch, device="metal Apple M2 Pro", edit=None, differ=True) -> Path:
     for s in scenes:
         d = root / s
         (d / "run").mkdir(parents=True)
         (d / "run" / "frames.json").write_text(json.dumps({"frames": [{"frame": i} for i in range(COUNT)]}))
-        (d / "run" / "report.json").write_text(json.dumps({"preset": "preview", "size": [640, 360]}))
-        _fake_engine(monkeypatch, RC, device)
+        (d / "run" / "report.json").write_text(json.dumps({"preset": "preview", "size": [W, H]}))
+        _fake_engine(monkeypatch, RC, device, differ=differ)
         result: dict = {"failures": []}
-        RC.xbackend_frames(d / "run" / "scene.pldn", COUNT, [], {}, d / "xbackend", result)
+        RC.xbackend_frames(d / "run" / "scene.pldn", COUNT, [], {}, root / f"{s}.scratch", d / "xbackend", result)
         assert not result["failures"]
         if edit:
             m = json.loads((d / "xbackend" / "frames.json").read_text())
@@ -133,42 +138,84 @@ def _mac(root: Path, scenes, monkeypatch, device="metal Apple M2 Pro", edit=None
     return root
 
 
-def _cross(monkeypatch, tmp_path, mac: Path, scenes, device="vulkan NVIDIA L4", compare_status=0):
+def _cross(monkeypatch, tmp_path, mac: Path, scenes, device="vulkan NVIDIA L4", **kw):
     xb = _load("examples_xbackend")
     compares: list = []
-    _fake_engine(monkeypatch, xb.replay_check, device, compares=compares, compare_status=compare_status)
+    _fake_engine(monkeypatch, xb.replay_check, device, compares=compares, **kw)
     monkeypatch.setattr(xb.replay_check, "daemon", lambda env, *a: None)
     monkeypatch.setattr(xb.replay_check, "supported", lambda: [(s, []) for s in scenes])
     monkeypatch.setattr(xb.replay_check, "scene_name", lambda s: s)
-    monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out")])
+    monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out"), "--workers", "3"])
     status = xb.main()
     return status, compares, json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())
 
 
-def test_every_chosen_frame_is_compared_by_id_under_its_profile(monkeypatch, tmp_path):
+def test_every_frame_is_compared_by_id_under_its_profile(monkeypatch, tmp_path):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
     status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"])
-    assert status == 0 and len(compares) == RC.XBACKEND_FRAMES
-    for cmd, r in zip(compares, results):
-        f = r["frame"]
-        assert cmd[2].endswith(f"/s/xbackend/{f:06d}.png") and cmd[3].endswith(f"/s/{f:06d}.png")
+    assert status == 0 and len(compares) == COUNT and [r["frame"] for r in results] == list(range(COUNT))
+    by_frame = {int(Path(c[2]).stem): c for c in compares}
+    assert sorted(by_frame) == list(range(COUNT))
+    for f, cmd in by_frame.items():
+        assert cmd[3].endswith(f"/s/frames/{f:06d}.rgba")
         assert cmd[cmd.index("--profile") + 1] == ("xbackend-3d" if f in TIER1 else "within-1")
         assert ("--entity" in cmd) == (f in TIER1)
+        assert cmd[cmd.index("--size") + 1] == f"{W}x{H}"
+    for r in results:
+        assert r["pass"] and r["max_code"] == 1 and r["beyond_1"] == 0.0
+        assert (r["entity_fraction"] is None) == (r["frame"] not in TIER1)
 
 
-def test_a_failing_comparison_fails_the_job(monkeypatch, tmp_path):
+def test_identical_frames_pass_without_a_comparison(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, differ=False)
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"], differ=False)
+    assert status == 0 and compares == [] and all(r["identical"] and r["pass"] for r in results)
+
+
+def test_failing_frames_fail_the_job_and_read_as_a_table(monkeypatch, tmp_path, capsys):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
-    status, _, results = _cross(monkeypatch, tmp_path, mac, ["s"], compare_status=1)
-    assert status == 1 and not any(r["pass"] for r in results)
+    report = {"size": [W, H], "max_abs_code": 107, "pixels_over": {"0": 8, "1": 2, "3": 1, "8": 1},
+              "entity": {"pixels": W * H, "differing": 1, "fraction": 0.125},
+              "checks": [{"name": "max_abs_code <= 8", "pass": False, "value": "107"}]}
+    status, _, results = _cross(monkeypatch, tmp_path, mac, ["s"], compare_status=1, report=report)
+    assert status == 1 and not any(r["pass"] for r in results) and len(results) == COUNT
+    assert results[0]["beyond_1"] == 0.25 and results[0]["max_code"] == 107 and results[0]["entity_fraction"] == 0.125
+    assert (tmp_path / "out" / "s-000000.json").is_file()
+    out = capsys.readouterr().out
+    table = [line for line in out.splitlines() if line.startswith("s ")]
+    assert len(table) == COUNT and "107" in table[0] and "0.125" in table[0]
+
+
+def test_hosts_that_class_a_frame_differently_fail_that_frame(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"], tier1=range(4, 9))
+    assert status == 1 and len(compares) == COUNT - 1
+    assert [r["frame"] for r in results if not r["pass"]] == [8]
+
+
+def test_a_candidate_without_the_class_is_refused_by_name(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"], classed=False)
+    assert status == 1 and compares == [] and '"tier1"' in results[0]["why"]
+
+
+def test_a_payload_that_does_not_decode_to_its_hash_fails(monkeypatch, tmp_path):
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    m = json.loads((mac / "s" / "xbackend" / "frames.json").read_text())
+    m["frames"][5]["rgba"][2] = "0" * 64
+    (mac / "s" / "xbackend" / "frames.json").write_text(json.dumps(m))
+    status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"])
+    assert status == 1 and len(compares) == 5
+    assert any("frame 5's colour does not decode to its recorded SHA-256" in r.get("why", "") for r in results)
 
 
 def test_a_malformed_scene_fails_and_the_next_is_still_compared(monkeypatch, tmp_path):
     mac = _mac(tmp_path / "mac", ["a", "b"], monkeypatch)
     m = json.loads((mac / "a" / "xbackend" / "frames.json").read_text())
-    m["probes"][0].pop("frame")
+    m["frames"][0].pop("frame")
     (mac / "a" / "xbackend" / "frames.json").write_text(json.dumps(m))
     status, compares, results = _cross(monkeypatch, tmp_path, mac, ["a", "b"])
-    assert status == 1 and len(compares) == RC.XBACKEND_FRAMES
+    assert status == 1 and len(compares) == COUNT
     assert [r["pass"] for r in results if r["scene"] == "a"] == [False]
     assert all(r["pass"] for r in results if r["scene"] == "b")
 
@@ -184,11 +231,13 @@ def test_a_supported_scene_without_artifacts_fails(monkeypatch, tmp_path):
     lambda m: m.update(frames=[]),  # compares nothing
     lambda m: m["frames"].pop(),  # one frame short
     lambda m: m["frames"].append(dict(m["frames"][0])),  # one frame twice
+    lambda m: m["frames"].reverse(),  # out of order
     lambda m: m.update(count=COUNT - 1),  # not the kept render's count
-    lambda m: m["probes"].pop(),  # a probe missing
-    lambda m: m["frames"][1].update(file=m["frames"][0]["file"]),  # two rows open one PNG
-    lambda m: [f.update(tier1=False) for f in m["frames"]],  # a 3D frame's class contradicts its probe
-    lambda m: m["probes"][0].pop("tier1"),  # a malformed probe row
+    lambda m: m.update(format="palladion.xbackend-frames/1"),  # the four-frame format
+    lambda m: m.update(codec="zlib"),  # another codec
+    lambda m: m["frames"][0].update(tier1=1),  # a class that is not a boolean
+    lambda m: m["frames"][4].pop("entity"),  # a 3D frame without its entity ids
+    lambda m: m["frames"][0].update(entity=m["frames"][4]["entity"]),  # a 2D-only frame with entity ids
 ])
 def test_a_reference_manifest_that_is_not_the_rule_fails_uncompared(monkeypatch, tmp_path, edit):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch, edit=edit)
@@ -202,18 +251,6 @@ def test_the_reference_must_be_metal_and_the_candidate_vulkan(monkeypatch, tmp_p
     mac2 = _mac(tmp_path / "mac2", ["s"], monkeypatch)
     status, compares, _ = _cross(monkeypatch, tmp_path / "b", mac2, ["s"], device="metal Apple M2 Pro")
     assert status == 1 and compares == []
-
-
-def test_hosts_that_disagree_on_a_probes_class_fail(monkeypatch, tmp_path):
-    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
-    xb = _load("examples_xbackend")
-    monkeypatch.setattr(xb.replay_check, "supported", lambda: [("s", [])])
-    monkeypatch.setattr(xb.replay_check, "scene_name", lambda s: s)
-    monkeypatch.setattr(xb.replay_check, "daemon", lambda env, *a: None)
-    compares: list = []
-    _fake_engine(monkeypatch, xb.replay_check, "vulkan NVIDIA L4", tier1=range(36, 47), compares=compares)
-    monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out")])
-    assert xb.main() == 1 and compares == []
 
 
 def test_a_relative_mac_dir_is_resolved(monkeypatch, tmp_path):
