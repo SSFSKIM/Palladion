@@ -62,6 +62,31 @@ C1's condition on the glyph-choice member: a package without alternates keeps it
 
 **Reading.** The whole form has no `Glyph` node, so the change cannot reach it, and it serves as the control. It moves with the glyph form in each half of the block: both slower in the 715 runs, both faster in the 7143 runs, by similar fractions. In every cell the before and after ranges overlap. So no cost of the per-choice vector shows beyond the run-to-run spread, and choice 0 stays in the vector.
 
+**C1's second look at 715 equations, on the mini.** C1 asked for the 715 cell to be timed again, because its L4 ranges were wide. The L4 had no capacity at its provider, so the rerun went to the mini.
+- **The run:** the mini, 2026-12-10, 06:04:23Z to 06:04:57Z, as the command of `tools/gate hold mac --timed` (the mini's gate slot, its 90 s settle, no foreign job waited for), under the measurement lock. Same arms and binaries' commits as above.
+- **The method:** `GlyphCost.DISABLED_ManyEquations` at 715 equations, 1 shutter step. 32 pairs interleaved run by run, ABBA (B A, then A B, alternating). Each process times the glyph form and its control, the whole form, so there are 32 runs per arm and form.
+- **The load:** the mini's 1-minute load was 6 to 7.5 during the hold, falling from the job that had just ended there. The ABBA order is what makes the ratios sound; the absolute medians are not quiet-machine figures.
+- **The values:** milliseconds as Q1 / median / Q3, before → after.
+
+| Column | Form | Before (cff4a786) | After (a5253263) |
+|---|---|---|---|
+| Build | glyph | 112.50 / 112.75 / 113.07 | 112.30 / 112.50 / 112.77 |
+| | whole (control) | 15.80 / 15.80 / 15.90 | 15.72 / 15.80 / 15.80 |
+| Evaluator | glyph | 69.93 / 70.10 / 70.30 | 69.20 / 69.30 / 69.57 |
+| | whole (control) | 7.20 / 7.30 / 7.30 | 7.20 / 7.30 / 7.30 |
+| Snapshot | glyph | 5.40 / 5.50 / 5.50 | 5.40 / 5.40 / 5.50 |
+| | whole (control) | 0.30 / 0.40 / 0.40 | 0.40 / 0.40 / 0.40 |
+
+**C1's test.** The row stands if the glyph form's after/before ratio of medians lies within the control's ratio, give or take the larger of the control's two quartile spreads (IQR over median).
+
+| Column | Glyph ratio | Control ratio | Control band | Result |
+|---|---|---|---|---|
+| Build | 0.998 | 1.000 | [0.994, 1.006] | inside |
+| Evaluator | 0.989 | 1.000 | [0.986, 1.014] | inside |
+| Snapshot | 0.982 | 1.000 | [0.750, 1.250] | inside |
+
+The snapshot band is wide only because the control's snapshot, 0.3 to 0.4 ms, is at the timer's 0.1 ms resolution; the glyph form's own spread there is under 2%. In every column the after arm is equal or very slightly faster, so the per-choice vector stays, and C1 accepted the row on these figures.
+
 ### Hidden glyphs (C3 `V6`'s numbers that follow a value)
 
 These rows were measured by `V6`'s executor, using the `PLD_GLYPH_CANDIDATES` and `PLD_GLYPH_STEPS` variant of `GlyphCost.DISABLED_ManyEquations`. That variant is `V6`'s and is committed here by `V2`.

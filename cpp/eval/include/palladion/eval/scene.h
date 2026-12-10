@@ -70,6 +70,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include "palladion/eval/time.h"
@@ -95,6 +96,11 @@ struct Bounds {
                             -std::numeric_limits<double>::infinity()};
   bool empty() const { return !(min[0] <= max[0]); }
 };
+
+/// A local box's bounds through `m`, axis by axis: each axis sums the local extents its
+/// matrix row weighs, skipping zero weights, so an infinite extent (unbounded geometry)
+/// stays infinite where it reaches and makes no NaN where it does not.
+Bounds world_bounds(const Bounds& local, const Mat4& m);
 
 /// Path data evaluated for an instant: PathVerb values, and x, y per point in local units.
 struct EvaluatedPath {
@@ -128,8 +134,8 @@ struct NodeGeometry {
 
 struct EvaluatedNode {
   Mat4 world{};
-  /// The node's transform in its parent's frame (its layout origin included):
-  /// world = parent's world * local.
+  /// The node's transform in its parent's frame (its layout origin and a Glyph's item
+  /// placement included): world = parent's world * local.
   Mat4 local{};
   /// Every property's value (properties.h order), the unset value where none is set;
   /// a property of n components uses the first n entries.
@@ -145,7 +151,9 @@ struct EvaluatedNode {
   NodeGeometry geometry;
   /// The geometry's bounds in world coordinates (control points; strokes not included).
   Bounds bounds;
-  /// The same in local units, before the world transform (`geometry.path`'s, when it is a Path).
+  /// The same in the node's local units (`geometry.path`'s, when it is a Path): `bounds` is
+  /// this box carried through `world` (world_bounds), and a read in a frame carries it
+  /// through the frame's product.
   Bounds local_bounds;
 
   const std::array<double, 4>& operator[](schema::PropertyId id) const { return properties[std::size_t(id)]; }
@@ -159,6 +167,10 @@ struct EvaluatedScene {
   /// (a captured one, say) holds 0 and is unmarked.
   std::vector<double> reads;
   std::vector<char> has_read;
+  /// R(n) of the reads in a frame (Read.frame) taken in this state, by frame << 32 | n:
+  /// the evaluator's, dropped with the reads taken (a copy for another instant, a
+  /// scratch scene given back), so no two states share one.
+  std::unordered_map<std::uint64_t, Mat4> in_frame;
 };
 
 struct Memo;  // captures.h
