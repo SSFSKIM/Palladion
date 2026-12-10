@@ -2052,9 +2052,10 @@ TEST_P(FrameGpuTest, AGlyphOnThePixelGridClaimsNoPixelOutsideItAtAnyDistance) {
     SCOPED_TRACE(std::to_string(W) + "x" + std::to_string(H));
     std::vector<SquareGlyph> g;
     std::vector<std::array<int, 2>> at;  // each square's lower-left corner, pixels from the frame's lower-left
-    for (int d = 0; d + 12 < int(W); d = d < 16 ? d + 16 : d * 3 / 2) at.push_back({4 + d, 4});
-    for (int d = 16; d + 12 < int(H); d = d * 3 / 2) at.push_back({4, 4 + d});
-    for (int d = 16; d + 12 < int(H); d = d * 3 / 2) at.push_back({4 + d * int(W) / int(H), 4 + d});
+    const auto next = [](int d) { return d < 16 ? 16 : std::max(d * 3 / 2, d + 12); };  // squares and rings apart
+    for (int d = 0; d + 12 < int(W); d = next(d)) at.push_back({4 + d, 4});
+    for (int d = 16; d + 12 < int(H); d = next(d)) at.push_back({4, 4 + d});
+    for (int d = 16; d + 12 < int(H); d = next(d)) at.push_back({4 + d * int(W) / int(H), 4 + d});
     for (const auto& a : at) g.push_back({{8, 0, 0, 8, float(a[0]), float(a[1])}, {1, 1, 1}});
     const cf::Built b = square_card(W, H, {{1.0, 0.0, 0.0}}, S::RadiometricDomain::DisplayReferred, g);
     uint32_t seen = dev_->errorCount();
