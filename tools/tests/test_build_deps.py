@@ -125,6 +125,7 @@ def platform_stdio() -> str:
 SHADOW_PROJECT = """
 cmake_minimum_required(VERSION 3.28)
 project(t CXX)
+include("{repo}/cmake/Palladion.cmake")
 add_executable(t main.cpp)
 target_include_directories(t SYSTEM PRIVATE "{shadow}")
 """
@@ -138,7 +139,7 @@ def test_a_header_read_from_outside_the_four_places_is_named_with_its_object(tmp
     src.mkdir()
     shadow.mkdir()
     (shadow / "pld_shadow.h").write_text("constexpr int kShadow = 3;\n")
-    (src / "CMakeLists.txt").write_text(SHADOW_PROJECT.format(shadow=shadow))
+    (src / "CMakeLists.txt").write_text(SHADOW_PROJECT.format(shadow=shadow, repo=REPO))
     (src / "main.cpp").write_text('#include <cstdio>\n#include <string>\n#include <pld_shadow.h>\n'
                                   'int main() { std::printf("%d\\n", kShadow); }\n')
     for cmd in (["cmake", "-S", src, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -155,7 +156,7 @@ def test_a_header_read_from_outside_the_four_places_is_named_with_its_object(tmp
     assert check_build_deps.foreign(src, build) == []
     # another object reading the listed file does not inherit the exception
     (src / "other.cpp").write_text("#include <pld_shadow.h>\nint other() { return kShadow; }\n")
-    (src / "CMakeLists.txt").write_text(SHADOW_PROJECT.format(shadow=shadow).replace("main.cpp)", "main.cpp other.cpp)"))
+    (src / "CMakeLists.txt").write_text(SHADOW_PROJECT.format(shadow=shadow, repo=REPO).replace("main.cpp)", "main.cpp other.cpp)"))
     r = subprocess.run(["cmake", "--build", build], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert check_build_deps.foreign(src, build) == [("CMakeFiles/t.dir/other.cpp.o", header)]
@@ -164,6 +165,21 @@ def test_a_header_read_from_outside_the_four_places_is_named_with_its_object(tmp
                        env={**os.environ, "CPATH": str(shadow), "CPLUS_INCLUDE_PATH": str(shadow)},
                        capture_output=True, text=True)
     assert r.stdout.split() == ["unset", "unset"], r.stdout + r.stderr
+    machine_env = tmp_path / "machine.env"
+    machine_env.write_text(f"CPATH={shadow}\n")  # a machine's settings cannot bring one back
+    printed = subprocess.run([str(REPO / "tools/env"), "--print"], capture_output=True, text=True,
+                             env={**os.environ, "CPATH": str(shadow), "PALLADION_MACHINE_ENV": str(machine_env)}).stdout
+    r = subprocess.run(["bash", "-c", printed + "\necho ${CPATH-unset}"], capture_output=True, text=True,
+                       env={**os.environ, "CPATH": str(shadow)})
+    assert r.stdout.split() == ["unset"], printed
+    r = subprocess.run([str(REPO / "tools/env"), "bash", "-c", "echo ${CPATH-unset}"], capture_output=True, text=True,
+                       env={**os.environ, "PALLADION_MACHINE_ENV": str(machine_env)})
+    assert r.stdout.split() == ["unset"], r.stdout + r.stderr
+    # a lock change forgets find results, not the compiler the check judges by
+    r = subprocess.run(["cmake", "-S", src, "-B", build, "-DPALLADION_CONFIGURED_INSTALL=/elsewhere"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0 and "dependencies found again" in r.stdout, r.stdout + r.stderr
+    assert check_build_deps.cache_value(build, "PALLADION_COMPILER"), (build / "CMakeCache.txt").read_text()
     if sys.platform == "darwin":  # the SDK is named outright, so Apple clang adds no -I/usr/local/include
         cache = (build / "CMakeCache.txt").read_text()
         assert "CMAKE_OSX_SYSROOT:PATH=/" in cache, cache
