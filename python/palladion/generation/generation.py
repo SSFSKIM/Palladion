@@ -72,6 +72,9 @@ def _source(scene, ref, role: str) -> dict:
             raise ValueError(f"{role} {ref!r} is a frame of another scene: a conditioning frame is this scene's "
                              "(scene.frame)")
         return {"kind": "render", "frame": ref.descriptor}
+    if role in ("first", "last") and isinstance(ref, GeneratedVideo):
+        raise TypeError(f"{role}= takes an image of the frame, not a video: for a frame of {ref.asset_id!r} give "
+                        f"scene.frame({ref.asset_id!r}, 'end', -1) (its last frame), or another edge and offset")
     if isinstance(ref, _Generated):
         if ref.scene is not scene:
             raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene: a conditioning asset is "
@@ -79,6 +82,9 @@ def _source(scene, ref, role: str) -> dict:
         return {"kind": "asset", "id": ref.asset_id}
     if isinstance(ref, str):
         return {"kind": "blob", "blob": ref}  # C6's validator checks the form, sha256:<64 hex>
+    if role in ("first", "last"):
+        raise TypeError(f"{role}= is True, a frame (scene.frame; for a video's last frame, scene.frame(video, "
+                        f"'end', -1)), a GeneratedImage or a blob id 'sha256:...', not {type(ref).__name__}")
     raise TypeError(f"a {role} is a frame (scene.frame), a GeneratedImage, a GeneratedVideo or a blob id "
                     f"'sha256:...', not {type(ref).__name__}")
 
@@ -88,7 +94,11 @@ def _conditioning(scene, references, reference_video, first=None, last=None, ass
     the frame just before the clip's span starts, `last=True` the one just after it ends."""
     out = []
     for role, edge, ref in (("first_frame", "start", first), ("last_frame", "end", last)):
-        if ref is None or ref is False:
+        if ref is False:
+            name = role.removesuffix("_frame")
+            raise TypeError(f"{name}=False: omit {name}= (None) for no {name} frame, or give True for the frame "
+                            f"{'before' if edge == 'start' else 'after'} the clip")
+        if ref is None:
             continue
         src = (_render(asset_id, edge, -1 if edge == "start" else 0) if ref is True
                else _source(scene, ref, role.removesuffix("_frame")))
@@ -454,10 +464,11 @@ def _refuse_own_span(asset_id: str, frames: int, conditioning: list[dict]) -> No
         rel = d["offset"] if d["edge"] == "start" else frames + d["offset"]
         if 0 <= rel < frames:
             file, line = call_site()
+            remedy = ("first=True, the frame before it (start, -1)" if item["role"] == "first_frame" else
+                      "last=True, the frame after it (end, 0)")
             raise RequestRefused("CONDITIONING_CYCLE", f"{asset_id}: its {item['role']} ({d['edge']}, "
                                  f"{d['offset']}) is frame {rel} of its own span [0, {frames}), which shows the clip "
-                                 "itself: condition on the frame before it (first=True, which is start, -1) or "
-                                 "after it (last=True, end, 0), or on another clip's frame", file, line)
+                                 f"itself: give {remedy}, or a frame of another clip", file, line)
 
 
 def check_conditioning(compiler) -> None:
@@ -502,17 +513,23 @@ def check_conditioning(compiler) -> None:
                 raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} ({d['edge']}, {d['offset']} of "
                                  f"{d['anchor']}) is after the scene's last frame, since {d['anchor']} ends the "
                                  "scene: place something after it, or condition on a frame inside the scene")
-            shown = shape.within(anchor, rel, placed.values())
-            if shown is not None:
+            for shown in shape.within(anchor, rel, placed.values()):
                 out.append((shown, f"its {role} is a frame of {shown}"))
     ring = _ring(edges)
     if ring:
-        last = max(ring, key=lambda a: list(edges).index(a))
+        order = list(edges)
+        last = max(ring, key=order.index)
         steps = "; ".join(f"{a} ({_at(_find(generated, a))}) {why}" for a, _, why in _ring_steps(ring, edges))
+        # The rewrite: the ring's first-declared request takes nothing from the next one in it;
+        # a last frame cannot stay alone (C6), so with its first frame gone it goes too.
+        first = min(ring, key=order.index)
+        after = ring[(ring.index(first) + 1) % len(ring)]
         file, line = _find(generated, last).declared_at
         raise RequestRefused("CONDITIONING_CYCLE", f"{' -> '.join(ring + [ring[0]])} is a ring, so each waits on "
-                             f"its own output: {steps}. Condition forward only: a clip may take a frame of a clip "
-                             "before it, not of one after it (drop one of these frames)", file, line)
+                             f"its own output: {steps}. Condition forward only: rewrite {first} to take nothing "
+                             f"from {after} (drop its inputs that are {after}'s frames or output, and its last= too "
+                             "if its first= goes, since a last frame needs a first; text-only if nothing is left); "
+                             f"{after} keeps what it takes from {first}", file, line)
 
 
 def _find(generated, asset_id):
@@ -526,31 +543,29 @@ def _at(g) -> str:
 
 def _ring(edges: dict[str, list[tuple[str, str]]]) -> list[str]:
     """A cycle of `edges` (ids in order), or [] when there is none; an id no request carries
-    is not a node (C6-D10)."""
-    state: dict[str, int] = {}
-    stack: list[str] = []
-
-    def visit(a: str):
-        state[a] = 1
-        stack.append(a)
-        for b, _ in edges.get(a, ()):
-            if b not in edges:
-                continue
-            if state.get(b) == 1:
-                return stack[stack.index(b):]
-            if b not in state:
-                got = visit(b)
-                if got:
-                    return got
-        stack.pop()
-        state[a] = 2
-        return None
-
-    for a in edges:
-        if a not in state:
-            got = visit(a)
-            if got:
-                return list(got)
+    is not a node (C6-D10). A depth-first search on an explicit stack, so a chain of any length
+    is walked."""
+    state: dict[str, int] = {}  # 1 on the path, 2 done
+    for root in edges:
+        if root in state:
+            continue
+        path: list[str] = [root]
+        nexts = [iter(edges[root])]
+        state[root] = 1
+        while path:
+            for b, _ in nexts[-1]:
+                if b not in edges:
+                    continue
+                if state.get(b) == 1:
+                    return path[path.index(b):]
+                if b not in state:
+                    state[b] = 1
+                    path.append(b)
+                    nexts.append(iter(edges[b]))
+                    break
+            else:
+                state[path.pop()] = 2
+                nexts.pop()
     return []
 
 
@@ -608,19 +623,21 @@ class _Shape:
         before = self._climb(b)
         return before is not None and before is not False and self._ends_with(before, a)
 
-    def within(self, anchor, rel: int, clips) -> str | None:
-        """The asset id of the clip proved to show frame `rel` of `anchor`'s span (counted from
-        its start), or None."""
+    def within(self, anchor, rel: int, clips) -> list[str]:
+        """The asset ids of every clip proved to show frame `rel` of `anchor`'s span (counted
+        from its start): the anchor's own, or each clip that meets it there (siblings that start
+        or end together all do)."""
         if 0 <= rel < anchor.frames:
-            return anchor.asset_id
+            return [anchor.asset_id]
+        out = []
         for v in clips:
             if v is anchor:
                 continue
             if rel < 0 and -rel <= v.frames and self.meets(v, anchor):
-                return v.asset_id
+                out.append(v.asset_id)
             if rel >= anchor.frames and rel - anchor.frames < v.frames and self.meets(anchor, v):
-                return v.asset_id
-        return None
+                out.append(v.asset_id)
+        return out
 
 
 def write_records(compiler) -> None:
