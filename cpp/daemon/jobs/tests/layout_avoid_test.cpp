@@ -1638,26 +1638,71 @@ TEST(ViewGroupLayout, AContainerAndAvoidanceBakeTheSameRowsUnderEveryCamera) {
   EXPECT_EQ(refused, cameras);
 }
 
-// The stage's own copy of the cross-group refusal (validation's check_view_group refuses the same
-// first): the avoidance pass called on a build no validation stage has read.
-TEST(ViewGroupLayout, TheStageRefusesAcrossTheGroupWithoutValidation) {
-  et::Package p;
-  const std::uint32_t g = p.group();
-  p.pkg->composition->view_group = g;
-  p.t().root = p.frames(10);
-  const std::uint32_t inside = square(p, 0.3, {0, 0}, g);
-  const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
-  avoid(p, label, {{3, 0}}, {inside});
-  ir::Diagnostics d;
+// The avoidance pass alone, on a build no validation stage has read (solved and resolved).
+bool stage_only(et::Package& p, ir::Diagnostics& d) {
   const std::vector<std::uint8_t> wire = p.wire();
   auto build = ir::PackageBuild::from_wire(wire, d);
-  ASSERT_TRUE(build) << et::messages(d);
-  ASSERT_TRUE(ir::solve_stage(*build, d) && ir::resolve_stage(*build, d)) << et::messages(d);
-  EXPECT_FALSE(jl::layout_avoid(*build, d, true));
-  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
-  ASSERT_EQ(said.size(), 1u) << et::messages(d);
-  EXPECT_TRUE(has(said[0], "lies under the camera's view group")) << said[0];
-  EXPECT_TRUE(has(said[0], "put both under the group, or both outside it")) << said[0];
+  if (!build || !ir::solve_stage(*build, d) || !ir::resolve_stage(*build, d)) {
+    ADD_FAILURE() << et::messages(d);
+    return false;
+  }
+  return jl::layout_avoid(*build, d, true);
+}
+
+// The stage's own copy of the cross-group refusals (validation's check_view_group refuses the same
+// first), each on a build no validation stage has read, and each remedy as worded building:
+// an obstacle on the other side of the group, an obstacle that holds it, an avoider that holds it.
+TEST(ViewGroupLayout, TheStageRefusesAcrossTheGroupWithoutValidation) {
+  struct Scene {
+    et::Package p;
+    std::uint32_t g = 0, inside = 0, outside = 0, label = 0;
+    Scene() {
+      g = p.group();
+      p.pkg->composition->view_group = g;
+      p.t().root = p.frames(10);
+      inside = square(p, 0.3, {0, 0}, g);
+      outside = square(p, 0.3, {-3, 0}, 0);
+      label = square(p, 0.2, {0, 0}, 0);
+    }
+  };
+  const auto refused = [](et::Package& p, const char* part) {
+    ir::Diagnostics d;
+    EXPECT_FALSE(stage_only(p, d));
+    const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(said.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(said[0], part)) << said[0];
+  };
+  const auto builds = [](et::Package& p) {
+    ir::Diagnostics d;
+    EXPECT_TRUE(stage_only(p, d)) << et::messages(d);
+  };
+  {  // an obstacle under the group for a node outside it; remedy: both under the group
+    Scene s;
+    avoid(s.p, s.label, {{3, 0}}, {s.inside});
+    refused(s.p, "lies under the camera's view group");
+    refused(s.p, "put both under the group, or both outside it");
+    s.p.pkg->composition->nodes[s.label]->parent = std::int32_t(s.g);
+    builds(s.p);
+  }
+  {  // an obstacle that holds the group; remedy: an obstacle on the node's side (both outside)
+    Scene s;
+    avoid(s.p, s.label, {{3, 0}}, {s.g});
+    refused(s.p, "holds the camera's view group");
+    s.p.pkg->composition->nodes[s.label]->avoid->obstacles = {s.outside};
+    builds(s.p);
+  }
+  {  // an avoider that holds the group; remedy: a node that does not hold the group states avoid
+    Scene s;
+    avoid(s.p, 0, {{0, 0}}, {});
+    s.p.pkg->composition->nodes[0]->avoid->obstacles = {};
+    ir::Diagnostics d;
+    EXPECT_FALSE(stage_only(s.p, d));
+    EXPECT_TRUE(has(et::messages(d), "states avoid and holds the camera's view group")) << et::messages(d);
+    EXPECT_TRUE(has(et::messages(d), "let a node that does not hold the group state avoid")) << et::messages(d);
+    s.p.pkg->composition->nodes[0]->avoid.reset();
+    avoid(s.p, s.label, {{3, 0}}, {s.outside});
+    builds(s.p);
+  }
 }
 
 }  // namespace

@@ -647,7 +647,8 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
   };
   // The 2D camera's view group: the range evaluator answers a node below it in the group's
   // coordinates (range.h), so the node and its obstacles are measured in one frame only where
-  // all lie below it or none does, and no obstacle holds the group. Validation refuses any other
+  // all lie below it or none does, and neither the node nor an obstacle holds the group. Validation
+  // refuses any other
   // case first (check_view_group, PACKAGE_INVALID); this copy holds for a build that skips it,
   // as the stage's other refusals of an Avoid do.
   const std::uint32_t view = pkg.composition()->view_group();
@@ -692,6 +693,13 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
     }
     a.clearance = av.clearance();
     if (!(std::isfinite(a.clearance) && a.clearance > 0)) invalid("clearance " + exact(a.clearance) + " is not a finite positive length");
+    if (view < count && ancestor_of(i, view)) {
+      at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), i,
+         me + " states avoid and holds the camera's view group " + named(pkg, view) +
+             ": avoidance would measure the group's content through the camera, in another frame than the node's "
+             "own placement; let a node that does not hold the group state avoid");
+      ok = false;
+    }
     if (is_container(i)) {
       at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), i,
          me + " states avoid and is a flex or grid container, whose size the layout solves, while avoidance places "
