@@ -202,6 +202,7 @@ class Typeset(VectorFamily, Mobject):
     _BOUNDARY_ANCHORS = True
     _VECTOR = True
     _KIND = "math"
+    _READ_SETTLED = ("_correction", "_ink")  # a read centres it at first need, and keeps its ink box
 
     def _request(self) -> TypesetRequest:
         node = self.node

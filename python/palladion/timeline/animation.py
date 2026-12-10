@@ -44,6 +44,7 @@ import contextvars
 import copy as _copy
 import functools
 import math
+import numbers
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -77,7 +78,9 @@ def _length(run_time, what: str):
         if len(run_time) != 2:
             raise ValueError(f"{what}: an elastic run_time is (lo, hi)")
         lo = _seconds(run_time[0], what)
-        hi = None if run_time[1] is None or run_time[1] == math.inf else _seconds(run_time[1], what)
+        hi = run_time[1]  # the unbounded sentinel is a number's: an expression is never compared
+        unbounded = hi is None or isinstance(hi, numbers.Real) and not isinstance(hi, bool) and hi == math.inf
+        hi = None if unbounded else _seconds(hi, what)
         if hi is not None and hi < lo:
             raise ValueError(f"{what}: run_time (lo, hi) needs lo <= hi, got {run_time!r}")
         return ("elastic", lo, hi)
@@ -331,13 +334,30 @@ class Animation(Item):
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
         `handle` comes on in its paint slot (a morph node, which draws its source from then
-        on: Manim's `Transform` animates the source in place)."""
+        on: Manim's `Transform` animates the source in place). A source drawn inside an
+        owner (a part of an equation) leaves alone and the handle takes the outermost
+        owner's slot, directly above it. Named difference: Manim's clean-up `scene.add`
+        draws the target again on top of everything, while here a target drawn inside an
+        owner keeps its owner's place in the paint order."""
         return ()
 
     def places(self):
         """`(handle, "front" | "back")` pairs this animation moves, at its start, to the top
         or the bottom of the paint order among nodes of its `z_index` (Manim's
         `bring_to_front` and `bring_to_back`)."""
+        return ()
+
+    def places_at_end(self):
+        """`(handle, "front" | "back")` pairs this animation moves, at its end, to the top
+        or the bottom of the paint order among nodes of its `z_index`: a clean-up's
+        `scene.add` of a handle already on screen (Manim's `Scene.add` re-adds it on top),
+        which `introduces_at_end` does not place. Only a node of the scene's own is placed,
+        and only one on screen there or one this animation introduces at its end (the
+        introduction and the placement are then one, the one asked for); one off screen is
+        left alone. Named difference: Manim's `scene.add(part)`
+        draws a part again on top of everything, while here a node drawn inside an owner (a
+        part of an equation, an `InWorld` member, a laid-out item) keeps its owner's place
+        in the paint order."""
         return ()
 
     # -- change (AD7) ------------------------------------------------------------------
@@ -430,6 +450,12 @@ class Animation(Item):
         that plays what it holds answers with what it holds (or stands for it,
         `_stands_for`). The compile adds what the nodes draw."""
         return list(self.subjects()) if self.suspend_mobject_updating else []
+
+    def _grouped_mobjects(self) -> list:
+        """The handles a group holding this animation gathers into its group (Manim's
+        `AnimationGroup.group` of its members' `mobject`), whose updaters it suspends: its
+        subjects, or the one Manim animates where that differs (`TransformFromCopy`'s target)."""
+        return list(self.mobjects)
 
     def _groupable(self) -> bool:
         """Whether a lagged group can compose this animation's changes (its `emit` is the base's)."""

@@ -514,3 +514,24 @@ def test_a_mobject_class_default_is_set_and_restored() -> None:
     finally:
         VMobject.set_default()
     assert VMobject().get_stroke_width() != 9
+
+
+def test_an_elastic_run_times_upper_bound_given_as_an_expression_is_refused_by_name() -> None:
+    """The unbounded sentinel (None, inf) is tested on numbers only, so an expression bound
+    reaches the named refusal and is never compared (a traced `==` would branch on it)."""
+    from palladion import expr as X
+    from palladion.animation import FadeOut
+    from palladion.geometry import Square
+
+    with pytest.raises(TypeError, match=r"FadeOut\.run_time: seconds, not Expr"):
+        FadeOut(Square(), run_time=(1, X.time()))
+
+
+@pytest.mark.parametrize("inf", ["float16", "float32", "float64", "longdouble"])
+def test_an_elastic_run_times_upper_bound_may_be_a_numpy_infinity(inf) -> None:
+    import numpy as np
+
+    from palladion.animation import FadeOut
+    from palladion.geometry import Square
+
+    assert FadeOut(Square(), run_time=(1, getattr(np, inf)("inf"))).length == ("elastic", 1, None)
