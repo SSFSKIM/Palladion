@@ -227,9 +227,6 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
          avoid(s, avoider, {obstacle});
        },
        "which lies outside the view group Group (node 1), while it lies under it"},
-      {"an avoider under it, its obstacle the group",
-       [&](Package& s, std::uint32_t mark) { avoid(s, path(s, mark), {mark}); },
-       "which is the view group Group (node 1), while it lies under it"},
       {"an avoider beside it, its obstacle under it",
        [&](Package& s, std::uint32_t mark) { avoid(s, path(s, 0), {path(s, mark)}); },
        "which lies under the view group Group (node 1), while it lies outside it"},
@@ -295,6 +292,20 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
     const std::string all = messages(d);
     EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
     EXPECT_NE(all.find(c.message), std::string::npos) << all;
+  }
+  // An avoider under the group that names the group as its obstacle names its own ancestor, which
+  // the Avoid rule refuses for every node before the view group is read.
+  {
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    path(s, mark);
+    avoid(s, path(s, mark), {mark});
+    ir::Diagnostics d;
+    EXPECT_FALSE(validate_expressions(s.pack(), d));
+    const std::string all = messages(d);
+    EXPECT_NE(all.find("as an obstacle, which is the node, its ancestor or its descendant"), std::string::npos) << all;
   }
 }
 
