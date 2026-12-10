@@ -52,8 +52,9 @@
 // style, its MorphProgress's as well); a world
 // read, that of the transform properties of the node and its ancestors (a Glyph's
 // Choice among them; and time
-// where an ancestor lays out its children, a re-choice pose names it or an ancestor
-// that states avoid, or a travel places it or an ancestor: Baked.layout_travel); a box
+// where a node on its chain that states no avoid is a child of a flex or grid container,
+// whose key poses lay it out; where a re-choice pose names a node on its chain that states
+// avoid; or where a travel places a node on its chain: Baked.layout_travel); a box
 // read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree. In a
 // frame, only the node and its ancestors below the frame count for the transform; a
@@ -112,6 +113,17 @@ class ValueRoots {
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
+
+/// What a read's value is computed from, as facts_through_reads carries its binding times:
+/// each (node, property) whose base value and clips it carries, and each node whose
+/// geometry's own expressions it carries (`property` empty), with a frame's boundary and a
+/// box's curve and warp terms as the header says. For a diagnostic that follows a read to
+/// the value that carries an input. Nothing for a read out of range.
+struct ReadSource {
+  std::uint32_t node = 0;
+  std::optional<schema::PropertyId> property;
+};
+std::vector<ReadSource> read_sources(const schema::Composition& composition, std::uint32_t read);
 
 /// The Read leaves an expression reaches, by Composition.reads index (sorted, unique).
 std::vector<std::uint32_t> reads_of(const Graph& graph, std::span<const std::uint32_t> roots);

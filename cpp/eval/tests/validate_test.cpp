@@ -939,6 +939,16 @@ struct AvoidPkg : LayoutPkg {
     pkg->composition->nodes[n]->properties.push_back(std::move(prop));
   }
 
+  /// A box read of `n` (min x) in the frame of `frame`.
+  E box_in(std::uint32_t n, std::uint32_t frame) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = n;
+    r->channel = S::ReadChannel::PointsBox;
+    r->frame = frame;
+    pkg->composition->reads.push_back(std::move(r));
+    return b.read(std::uint32_t(pkg->composition->reads.size() - 1));
+  }
+
   /// A read of `n`'s `property` (component 0).
   E read(std::uint32_t n, S::PropertyId property) {
     auto r = std::make_unique<S::ReadT>();
@@ -1189,6 +1199,28 @@ TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
     const ir::Diagnostics d = p.validate();
     EXPECT_TRUE(d.items().empty()) << dump(d);
   }
+}
+
+/// The message follows a read to the value that carries the input as the binding times do: a box read in a
+/// node's own frame carries what is under the node, not what places the node itself.
+TEST(Avoid, TheChainNamesTheInputTheReadCarries) {
+  using P = S::PropertyId;
+  AvoidPkg p;
+  auto slot = std::make_unique<S::RuntimeInputSlotT>();
+  slot->name = "pan";
+  slot->max = 1;
+  p.pkg->runtime_inputs.push_back(std::move(slot));
+  const std::uint32_t g = p.add(group(), 0);
+  const std::uint32_t child = p.path(std::int32_t(g));
+  p.base(g, P::Translation, {p.b.runtime_input(1), p.b.constant(0), p.b.constant(0)});      // B: places g
+  p.base(child, P::Translation, {p.b.runtime_input(0), p.b.constant(0), p.b.constant(0)});  // A: under g
+  p.base(9, P::Visible, {p.box_in(g, g)});
+  const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
+  ASSERT_EQ(m.size(), 1u);
+  EXPECT_TRUE(has(m, "it reads the visible of N (node 9), under its obstacle N (node 8), which depends on the "
+                     "translation of N (node " + std::to_string(child) + "), which depends on runtime input 'slider'"))
+      << m[0];
+  EXPECT_EQ(m[0].find("'pan'"), std::string::npos) << m[0];
 }
 
 /// An obstacle obstructs by the untrimmed segments of what it draws (range.h footprint), so its trim and dash are

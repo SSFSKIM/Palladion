@@ -1022,24 +1022,10 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
           const ExprNode& n = graph.nodes[e];
           for (std::uint32_t op : n.operands()) stack.push_back(op);
           if (n.op != ExprOp::Read || n.index >= reads->size()) continue;
-          const schema::Read& r = *reads->Get(n.index);
-          if (r.node() >= count) continue;
-          std::vector<std::pair<std::uint32_t, std::optional<P>>> candidates;
-          if (r.channel() == schema::ReadChannel::Property) {
-            candidates.push_back({r.node(), r.property()});
-          } else {
-            const bool box = r.channel() != schema::ReadChannel::World;
-            for (std::uint32_t m : box ? subtree(r.node()) : std::vector<std::uint32_t>{r.node()}) {
-              for (std::uint32_t y : chain_of(m))
-                for (P q : transform_of(y)) candidates.push_back({y, q});
-              if (box) {
-                candidates.push_back({m, std::nullopt});
-                for (P q : kTrimmed) candidates.push_back({m, q});
-              }
-            }
-          }
-          for (const auto& [y, q] : candidates)
-            if (auto in = through(y, q, depth)) return in;
+          // What the read is computed from, as the binding times above carried it (its frame's
+          // boundary, a box's curve and warp terms, a morph's progress).
+          for (const ReadSource& src : read_sources(comp, n.index))
+            if (auto in = through(src.node, src.property, depth)) return in;
         }
       }
       return std::string("a runtime input, through what it reads of another node");
