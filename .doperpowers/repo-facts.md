@@ -73,6 +73,12 @@ requirements and never relaxes a plan.
     that one test on Apple, with the reason in a comment.
   Build directories are `build/<preset>/`.
 - Test: `tools/env ctest --preset release` and `tools/env python3 -m pytest -q`.
+  - Every ctest test has a time bound, by whatever route it runs: its own `TIMEOUT`, or 600 s in
+    the release build and 1800 s in the sanitize build (`cmake/Palladion.cmake`). ctest ends a
+    test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
+    `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
+  - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
+    by name, with every thread's stack (`TEST_BOUND`, `cpp/daemon/core/tests/py/test_daemon.py`).
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
   `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
   only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;
