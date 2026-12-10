@@ -3,9 +3,10 @@
 import json
 import os
 import subprocess
+import time
 
 import pytest
-from conftest import REPO, sh, write
+from conftest import REPO, run_group, sh, write
 
 HOSTS = """
 [host.a]
@@ -18,10 +19,11 @@ description = "where comparisons run"
 
 
 def gate(root, *args, check=False):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}
+    # not the gate run or the GitHub runner these tests may run inside (GITHUB_ACTIONS sets the
+    # hosted runner's own free-space floor: a test that wants it says so)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE") and k != "GITHUB_ACTIONS"}
     env["PALLADION_GATE_SLOTS_DIR"] = str(root / ".slots")  # never wait on the machine's real slots
-    return subprocess.run([str(root / "tools/gate"), *args], cwd=root, capture_output=True, text=True, env=env,
-                          check=check)
+    return run_group([str(root / "tools/gate"), *args], cwd=root, env=env, check=check)
 
 
 def run(root, tmp_path, *args):
@@ -124,6 +126,97 @@ def test_consumer_is_skipped_when_a_consumed_host_is_not_run(repo, tmp_path):
     assert "b is not among the hosts run" in r.stdout
     r, status, _ = run(repo, tmp_path, "compare", "--host", "a,c", "--strict")
     assert r.returncode == 1
+
+
+FILTERED = {"ci/jobs.d/k0.toml": """
+        [[job]]
+        name = "unit"
+        hosts = ["a", "b"]
+        run = "true"
+        groups = ["premerge"]
+        [[job]]
+        name = "examples"
+        hosts = ["b", "c"]
+        run = "true"
+        groups = ["premerge"]
+    """, "ci/jobs.d/k1.toml": """
+        [[job]]
+        name = "unit"
+        hosts = ["c"]
+        run = "true"
+        groups = ["premerge"]
+    """}
+
+
+def test_a_named_job_with_no_entry_on_the_chosen_hosts_is_refused(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    r, status, rd = run(repo, tmp_path, "unit", "examples", "--host", "a")
+    assert r.returncode != 0 and not (rd / "summary.json").exists(), r.stdout + r.stderr
+    assert "examples has no entry on a: its entries run on b, c" in r.stderr
+
+
+def test_a_job_whose_entries_the_host_filter_leaves_out_names_them(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    r, status, rd = run(repo, tmp_path, "unit", "--host", "a")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert status == {("unit", "a"): "pass"}
+    assert "1 left out by --host (unit from ci/jobs.d/k1.toml on c)" in r.stdout
+    left = json.loads((rd / "summary.json").read_text())["left_out"]
+    assert left == [{"job": "unit", "entry": "ci/jobs.d/k1.toml", "hosts": ["c"]}]
+    # with every host of the job chosen, nothing is left out and nothing is said
+    r, _, rd = run(repo, tmp_path, "unit", "--host", "a,c")
+    assert "left out" not in r.stdout
+    assert json.loads((rd / "summary.json").read_text())["left_out"] == []
+
+
+def test_a_group_narrowed_by_the_host_filter_reports_what_it_left_out(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    r, status, rd = run(repo, tmp_path, "premerge", "--host", "a")
+    assert r.returncode == 0, r.stdout + r.stderr  # a narrowed group is not a failure
+    assert status == {("unit", "a"): "pass"}
+    assert (r.stdout.splitlines()[-1] ==
+            "gate: 2 left out by --host (unit from ci/jobs.d/k1.toml on c; examples from ci/jobs.d/k0.toml on b, c)")
+    left = json.loads((rd / "summary.json").read_text())["left_out"]
+    assert {(e["job"], e["entry"]) for e in left} == {("unit", "ci/jobs.d/k1.toml"), ("examples", "ci/jobs.d/k0.toml")}
+
+
+def test_a_group_that_the_host_filter_empties_still_ends_on_what_it_left_out(repo, tmp_path):
+    for path, text in FILTERED.items():
+        write(repo, path, text)
+    write(repo, "ci/jobs.d/k2.toml", '[[job]]\nname = "late"\nhosts = ["c"]\nrun = "true"\ngroups = ["xb"]\n')
+    r, status, _ = run(repo, tmp_path, "xb", "--host", "a")
+    assert r.returncode == 0 and status == {}, r.stdout + r.stderr
+    assert r.stdout.splitlines()[-1] == "gate: 1 left out by --host (late from ci/jobs.d/k2.toml on c)"
+
+
+def test_the_hosted_runner_keeps_its_own_free_space_floor(repo, tmp_path):
+    write(repo, "ci/hosts.toml", HOSTS.replace("[host.b]", 'machine = "big"\n[machine.big]\nssh = "nowhere"\n'
+                                               'min_free_gb = 1000000\n[host.b]'))
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["a"]\nrun = "true"\n')
+    r, status, _ = run(repo, tmp_path, "build")
+    assert status[("build", "a")] == "fail" and "needs 1e+06" in r.stdout  # here, a's machine's floor
+    env = {"GITHUB_ACTIONS": "true"}
+    rd = tmp_path / "hosted"
+    r = run_group([str(repo / "tools/gate"), "run", "build", "--as", "a", "--no-remote", "--run-dir", str(rd)],
+                  cwd=repo,
+                  env={**{k: v for k, v in os.environ.items() if not k.startswith("PALLADION_GATE")}, **env,
+                       "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+    assert r.returncode == 0, r.stdout + r.stderr  # on GitHub's runner, the runner's own floor
+
+
+def test_a_later_run_in_the_same_directory_leaves_no_earlier_pass_to_resume(repo, tmp_path):
+    write(repo, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["a"]\nrun = "true"\n')
+    r, status, rd = run(repo, tmp_path, "build")
+    assert status[("build", "a")] == "pass"
+    write(repo, "ci/hosts.toml", HOSTS.replace("[host.b]", "min_free_gb = 1000000\n[host.b]"))
+    r, status, rd = run(repo, tmp_path, "build")  # fails before it runs: nothing of its own is written
+    assert status[("build", "a")] == "fail"
+    write(repo, "ci/hosts.toml", HOSTS)
+    r, status, rd = run(repo, tmp_path, "build", "--resume")
+    assert status[("build", "a")] == "pass" and "resumed" not in r.stdout, r.stdout
 
 
 def test_timeout_fails_the_job(repo, tmp_path):
@@ -325,8 +418,8 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
     seen = {}
     for extra in (0, 10):
         rd = tmp_path / f"run{extra}"
-        r = subprocess.run(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
-                            "--run-dir", str(rd)], cwd=repo, env=env, capture_output=True, text=True)
+        r = run_group(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
+                       "--run-dir", str(rd)], cwd=repo, env=env)
         level = min(os.nice(0) + extra, 19)
         server = (rd / "a/build/artifacts/server.txt").read_text().split()
         if level == 0:
@@ -367,12 +460,12 @@ def test_a_remote_machine_without_the_install_fails_before_any_job(monkeypatch):
     sys.path.insert(0, str(REPO / "tools/lib"))
     import gate as gate_mod
     df = "/dev/disk 100000000 1 90000000 1% /home/x/c1\n"
-    for out, want in ((df + "install-ok\n", ""),
-                      (df, "host l4 has no dependency install for this lock (abc123): run `tools/on l4 tools/bootstrap`"),
-                      ("/dev/disk 1 1 1000 1% /x\ninstall-ok\n", "host l4 has 0 GB free, needs 20")):
+    for out, want in ((df + "install-ok\n", ("", "")),
+                      (df, ("fail", "l4 has no dependency install for this lock (abc123): run `tools/on l4 tools/bootstrap`")),
+                      ("/dev/disk 1 1 1000 1% /x\ninstall-ok\n", ("fail", "some-alias has 0 GB free, needs 20"))):
         monkeypatch.setattr(gate_mod, "bounded", lambda cmd, t, out=out: subprocess.CompletedProcess(cmd, 0, out, ""))
-        got = gate_mod.Machine("some-alias").preflight(20, "l4", "abc123")
-        assert got.startswith(want) and (want or got == ""), got
+        kind, why = gate_mod.Machine("some-alias", "some-alias").preflight(20, "l4", "abc123", reach="l4")
+        assert kind == want[0] and why.startswith(want[1]) and (want[1] or why == ""), why
 
 
 def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, tmp_path):
@@ -386,8 +479,7 @@ def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, t
     env["HOME"] = str(home)
 
     def on(*args, **extra):
-        return subprocess.run([str(repo / "tools/on"), *args], cwd=repo, capture_output=True, text=True,
-                              env={**env, **extra}, timeout=120)
+        return run_group([str(repo / "tools/on"), *args], cwd=repo, env={**env, **extra}, timeout=120)
 
     with open(lock, "w") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -402,8 +494,8 @@ def test_a_sync_is_refused_while_a_gate_run_uses_the_worktrees_checkouts(repo, t
         assert "is using" not in on("a", "--no-sync", "true").stderr
         assert "is using" not in on("a", "true", PALLADION_GATE_LIVE_RUN="20261208-000000-wt-abc-1").stderr
         # a second gate run from this worktree is refused before it reaches any machine
-        r = subprocess.run([str(repo / "tools/gate"), "run", "x", "--run-dir", str(tmp_path / "run")], cwd=repo,
-                           capture_output=True, text=True, env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
+        r = run_group([str(repo / "tools/gate"), "run", "x", "--run-dir", str(tmp_path / "run")], cwd=repo,
+                      env={**env, "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")})
         assert r.returncode != 0 and "run 20261208-000000-wt-abc-1 is using this worktree's checkouts" in r.stderr
     r = on("a", "true")  # free again: the sync starts (and cannot reach the machine)
     assert r.returncode != 0 and "is using" not in r.stderr
@@ -447,3 +539,17 @@ def test_a_stopped_run_kills_its_transfers_in_flight():
         assert gate_mod.bounded(["true"], 10).stderr == "the run is stopping\n"
     finally:
         gate_mod.STOPPING.clear()
+
+
+def test_a_tool_under_test_leaves_nothing_of_its_group_behind(tmp_path):
+    pid_file = tmp_path / "pid"
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_group(["bash", "-c", f'sleep 60 & echo $! > "{pid_file}"; wait'], timeout=2)
+    pid = int(pid_file.read_text())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"the tool's child {pid} outlived its call")
