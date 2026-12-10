@@ -522,6 +522,7 @@ class _Views:
 
     def __init__(self, *, captured: bool, builder: AnimationBuilder | None = None):
         self.captured, self.builder = captured, builder
+        self.reading = None  # an author's read (`_author_read`): its reads are traced (`traced`)
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
         self.reading_ends = False  # a line's ends being read for `put_start_and_end_on` (`_View._captured_ends`)
@@ -1020,19 +1021,19 @@ class _View:
         boxes = self._boxes("anchor" if self._BOUNDARY_ANCHORS else "points")
         if not boxes:
             return np.zeros(3)
-        return point([_extremum(boxes, d, direction[d]).value() for d in range(3)])
+        return _trace(self, point([_extremum(boxes, d, direction[d]).value() for d in range(3)]))
 
     def get_extremum_along_dim(self, points=None, dim: int = 0, key: float = 0):
         if points is not None:
             return super().get_extremum_along_dim(points, dim, key)
-        return _extremum(self._boxes("anchor" if self._BOUNDARY_ANCHORS else "points"), dim, key).value()
+        return _trace(self, _extremum(self._boxes("anchor" if self._BOUNDARY_ANCHORS else "points"), dim, key).value())
 
     def _reduce_across_dimension(self, take_min: bool, dim: int, skip: frozenset = frozenset()):
         values = [(lo if take_min else hi)[dim] for lo, hi in self._boxes("points")]
         # Manim's reduce_across_dimension: a member with no points contributes 0
         values += [Lin(0.0) for m in self._real._geometry_family()
                    if not m._carries() and not m._geometry_children()]
-        return lin_reduce(values, take_min) if values else Lin(0.0)
+        return _trace(self, lin_reduce(values, take_min) if values else Lin(0.0))
 
     # -- what edits do -----------------------------------------------------------------------
     def _shift_in(self, v):
@@ -1190,7 +1191,8 @@ class _View:
             raise NotImplementedError(f"{_caller_name()} under `.animate` reads the colour {self._real!r} has when "
                                       "the animation starts, which a colour of the SDK cannot hold: set the colour "
                                       "outright")
-        v = self._real.node.read(MATERIAL_PAINT[name] if material else name, 0, captured=self._vs.captured)
+        v = _trace(self, self._real.node.read(MATERIAL_PAINT[name] if material else name, 0,
+                                              captured=self._vs.captured))
         return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v
 
     def fade_to(self, color, alpha, family: bool = True):
@@ -1289,7 +1291,7 @@ class _View:
         if "value" in self._values:
             return self._values["value"]
         node = self._real.node
-        return tuple(node.read("value", i, captured=self._vs.captured) for i in range(2))
+        return _trace(self, tuple(node.read("value", i, captured=self._vs.captured) for i in range(2)))
 
     def _set_tracked(self, components: tuple) -> None:
         self._values["value"] = tuple(fold(c) for c in components)
@@ -1486,53 +1488,106 @@ def _caller_name() -> str:
 
 def live(handle):
     """`handle.live`: its view through the engine (`_LiveView`)."""
-    _record_live(handle, ("live", None, None), "its read")
-    return _Views(captured=False).view(handle)
+    vs = _Views(captured=False)
+    vs.reading = _author_read(("live", None, None))
+    return vs.view(handle)
 
 
-# The live reads the author wrote (`mob.live`, `a.always.<method>(...)`), for the refusal of
-# one through an owner whose members Manim's clean-up changes (`timeline/owners.py`), which
-# judges only those the compiling scene holds. id(handle read) -> (a weak reference to it,
-# [(site, what, role, the `.always` subject's weak reference or None)]), dropped with the
-# handle. The SDK's own reads, made at a hand-over or a compile, are not the author's and
-# are not kept.
-_LIVE_READS: dict[int, tuple] = {}
+# The author's reads through a view (`mob.live`, `at_start(mob)`, `a.always.<method>(...)`),
+# for the refusal of one through an owner whose members Manim's clean-up changes
+# (`timeline/owners.py`), which judges a read where an item or a node of the compiling
+# scene holds an expression it gave. id(expression) -> (a weak reference to it,
+# [(handle read, site, what, role)]): kept with the expression, and holding the handle,
+# for as long as anything holds the expression. The SDK's own reads, made at a hand-over
+# or a compile, are not the author's and are not kept.
+_TRACED: dict[int, tuple] = {}
+# id(subject) -> (a weak reference to it, [(site, what, role)]): an `.always` method's
+# subject, whose base edit the method makes, for as long as the subject lives.
+_SUBJECT_READS: dict[int, tuple] = {}
 
 
-def _record_live(handle, what: tuple, role: str, subject=None) -> None:
-    import weakref
-
+def _author_read(what: tuple, args: dict | None = None):
+    """What a view's reads are traced as: `(site, what, {id(handle): what})`, `args` the
+    `.always` arguments' own; None for the SDK's own reads."""
     from palladion.expr import call_site
     from palladion.timeline.animation import _STAND_INS
 
     from .handle import _EMITTING, _QUIET
 
     if _QUIET[0] or _EMITTING[0] or _STAND_INS.get() is not None:
-        return
-    handle = handle.__dict__.get("_real", handle)
-    key = id(handle)
-    got = _LIVE_READS.get(key)
-    if got is None or got[0]() is not handle:
-        got = _LIVE_READS[key] = (weakref.ref(handle, lambda _r, key=key: _LIVE_READS.pop(key, None)), [])
-    sub = None if subject is None else weakref.ref(subject.__dict__.get("_real", subject))
-    got[1].append((call_site(), what, role, sub))
+        return None
+    return call_site(), what, args or {}
 
 
-def live_reads() -> list[tuple]:
-    """`(handle, site, what, role, subject)` of every live read the author wrote whose
-    handles are alive: `what` is `("live", None, None)` or `("always", method, index)`,
-    `index` None for the subject, else the argument's position or keyword; `subject` is
-    the handle an `.always` method edits (whose base holds the read), None for `.live`."""
+def _trace(view, value):
+    """`value`, each expression of which keeps the author's read it came from."""
+    import weakref
+
+    from palladion.expr import Expr
+
+    reading = view._vs.reading
+    if reading is None:
+        return value
+    real = view._real
+    site, what, args = reading
+    record = (real, site, args.get(id(real), what), "its read" if what[0] != "always" else "its argument")
+    stack = [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, Lin):
+            v = v.e
+        if isinstance(v, Expr):
+            key = id(v)
+            got = _TRACED.get(key)
+            if got is None or got[0]() is not v:
+                def gone(r, key=key):
+                    if (cur := _TRACED.get(key)) is not None and cur[0] is r:
+                        del _TRACED[key]
+
+                got = _TRACED[key] = (weakref.ref(v, gone), [])
+            if not any(r[0] is real and r[1] == site and r[2] == record[2] for r in got[1]):
+                got[1].append(record)
+        elif isinstance(v, (tuple, list)) or (isinstance(v, np.ndarray) and v.dtype == object):
+            stack.extend(v)
+    return value
+
+
+def traced(e) -> tuple:
+    """`(handle, site, what, role)` of each author's read expression `e` came from: `what`
+    is `("live" | "at_start", None, None)` or `("always", method, index)`, `index` the
+    argument's position or keyword."""
+    got = _TRACED.get(id(e))
+    return tuple(got[1]) if got is not None and got[0]() is e else ()
+
+
+def subject_reads() -> list[tuple]:
+    """`(subject, site, what, role)` of each `.always` method whose subject lives: the
+    subject's base holds what the method made of its live reads."""
     out = []
-    for ref, reads in list(_LIVE_READS.values()):
+    for ref, reads in list(_SUBJECT_READS.values()):
         h = ref()
-        if h is None:
-            continue
-        for site, what, role, sub in reads:
-            subject = None if sub is None else sub()
-            if sub is None or subject is not None:
-                out.append((h, site, what, role, subject))
+        if h is not None:
+            out.extend((h, *r) for r in reads)
     return out
+
+
+def _record_subject(subject, what: tuple) -> None:
+    import weakref
+
+    if _author_read(what) is None:
+        return
+    from palladion.expr import call_site
+
+    subject = subject.__dict__.get("_real", subject)
+    key = id(subject)
+    got = _SUBJECT_READS.get(key)
+    if got is None or got[0]() is not subject:
+        def gone(r, key=key):
+            if (cur := _SUBJECT_READS.get(key)) is not None and cur[0] is r:
+                del _SUBJECT_READS[key]
+
+        got = _SUBJECT_READS[key] = (weakref.ref(subject, gone), [])
+    got[1].append((call_site(), what, "its subject"))
 
 
 def at_start(handle):
@@ -1542,7 +1597,9 @@ def at_start(handle):
     stood when the animation began, whatever moves it during it. Its edits are refused,
     as `.live`'s are. Read outside a clip's expression it means nothing: hand its reads
     to a change."""
-    return _Views(captured=True).view(handle)
+    vs = _Views(captured=True)
+    vs.reading = _author_read(("at_start", None, None))
+    return vs.view(handle)
 
 
 class Always:
@@ -1564,12 +1621,14 @@ class Always:
         def update(*args, **kwargs):
             from .handle import Mobject
 
-            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
-            _record_live(self._handle, ("always", name, None), "its subject", self._handle)
+            index_of = {}
             for index, a in [*enumerate(args), *kwargs.items()]:
                 for h in (a if isinstance(a, (list, tuple)) else (a,)):
                     if isinstance(h, Mobject):
-                        _record_live(h, ("always", name, index), "its argument", self._handle)
+                        index_of.setdefault(id(h.__dict__.get("_real", h)), ("always", name, index))
+            views.reading = _author_read(("always", name, None), index_of)
+            method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            _record_subject(self._handle, ("always", name, None))
             return self
 
         return update

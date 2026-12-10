@@ -75,6 +75,10 @@ class Scene:
         self.generated: list = []  # images and videos (`image`, `video`), in declaration order
         self._declared: list = []  # narrations and generated assets, in declaration order
         self._handles: list = []  # what `add` was given, in Manim's order of `scene.mobjects`
+        # Manim's `scene.mobjects` itself, where it differs: Manim dissolves an owner that a
+        # later `add` or `remove` reaches into, which `_handles` keeps whole (its node draws
+        # its members). Only the owners' table reads it (`owners.table`).
+        self._manim_list: list = []
         self._foreground: list = []  # Manim's foreground mobjects: painted above the rest of their z_index
         self._placed: set[int] = set()  # the root's children those handles put there
         script = scene_script()  # the scene script, as the runner and the materializer name it
@@ -173,7 +177,10 @@ class Scene:
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
         moved = [m for m in mobjects if not any(m is f for f in self._foreground)] + list(self._foreground)
-        return self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        manim = _restructured(self._manim_list, _families(moved), manim=True) + moved
+        self._edit(_restructured(self._handles, _families(moved)) + moved, "Scene.add")
+        self._manim_list = manim
+        return self
 
     # -- layers (Manim's `Scene` methods, ported from Manim CE 0.20.1, `scene/scene.py`) ----
     def bring_to_front(self, *mobjects) -> Scene:
@@ -188,8 +195,11 @@ class Scene:
 
         family_nodes(mobjects, "Scene.bring_to_back")
         gone = _families(mobjects)
-        return self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
-                          foreground=_restructured(self._foreground, gone))
+        manim = list(mobjects) + _restructured(self._manim_list, gone, manim=True)
+        self._edit(list(mobjects) + _restructured(self._handles, gone), "Scene.bring_to_back",
+                   foreground=_restructured(self._foreground, gone))
+        self._manim_list = manim
+        return self
 
     def add_foreground_mobjects(self, *mobjects) -> Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
@@ -242,10 +252,13 @@ class Scene:
                     edits.append((h, h._submobjects))
                 stack.extend(m for m in h._submobjects if id(m) not in gone)
 
+        manim = _restructured(self._manim_list, gone, manim=True)
         handles = _restructured(self._handles, gone, take_out)
         new_members = [(h, [m for m in old if id(m) not in gone]) for h, old in edits]
         # Manim restructures its foreground list the same way, in the same edit.
-        return self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
+        self._manim_list = manim
+        return self
 
     def replace(self, old_mobject, new_mobject) -> None:
         """Puts `new_mobject` where `old_mobject` is, as Manim's `Scene.replace` does
@@ -286,10 +299,13 @@ class Scene:
         if not (search(lists["handles"], keep("handles")) or search(lists["foreground"], keep("foreground"))):
             raise ValueError(f"Could not find {old_mobject} in scene")
         self._edit(lists["handles"], "Scene.replace", list(edits.values()), foreground=lists["foreground"])
+        self._manim_list = list(self._handles)  # not mirrored: the list as the scene keeps it
 
     def clear(self) -> Scene:
         """Takes everything off the scene, the foreground mobjects too."""
-        return self._edit([], "Scene.clear", foreground=[])
+        self._edit([], "Scene.clear", foreground=[])
+        self._manim_list = []
+        return self
 
     def _edit(self, handles: list, what: str, members=(), *, foreground: list | None = None) -> Scene:
         """One edit of the scene: the handles' members (`members`, pairs of a handle and
@@ -561,23 +577,23 @@ def _families(mobjects) -> set[int]:
     return {id(f) for m in mobjects for f in m.get_family()}
 
 
-def _restructured(handles: list, gone: set, on_owner=None) -> list:
+def _restructured(handles: list, gone: set, on_owner=None, *, manim: bool = False) -> list:
     """Manim's `get_restructured_mobject_list` over `handles`: those in `gone` (ids) are
     dropped, and a collection whose family holds one of them is replaced, in its place,
     by its members restructured the same way. An owner is kept whole (`on_owner` is
-    told of it: its node draws its members)."""
+    told of it: its node draws its members), unless `manim` (Manim's list itself)."""
     out = []
     for h in handles:
         if id(h) in gone:
             continue
         if not any(id(f) in gone for f in h.get_family()):
             out.append(h)
-        elif h._owns_members():
+        elif h._owns_members() and not manim:
             if on_owner is not None:
                 on_owner(h)
             out.append(h)
         else:
-            out.extend(_restructured(h._submobjects, gone, on_owner))
+            out.extend(_restructured(h._submobjects, gone, on_owner, manim=manim))
     return out
 
 

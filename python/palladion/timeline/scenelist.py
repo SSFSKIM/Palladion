@@ -1256,6 +1256,68 @@ def _check_order(order: _Order, scene: SceneList, states: list, ev_writes: list,
             b = run_from(states[i][0], states[i][1], pulled + [y, x] + rest + events[j + 1:])
             if a[0] != b[0] or a[1] != b[1] or not _same_members(a[2], b[2]):
                 raise OrderRefused(_order_message(order, x, y, a, b))
+    _check_threes(order, scene, states, ev_writes, live, comps, run_from)
+
+
+_THREES = 256  # the orders of three branches checked at most: past it the check stops (the table stays)
+
+
+def _check_threes(order: _Order, scene: SceneList, states: list, ev_writes: list, live: list, comps: dict,
+                  run_from) -> None:
+    """Three events no two of which the tree orders, each of which can change a list, all
+    reaching a common part of the scene, where a replacement writes at or after the first:
+    a pair checked in the canonical context misses an order that moves two of them past
+    the third, so every order of the three is run with the rest of the timeline after it
+    and must write what the canonical order writes."""
+    import itertools
+
+    events = order.events
+    n = len(events)
+    writes_from = [False] * (n + 1)
+    for k in range(n - 1, -1, -1):
+        writes_from[k] = writes_from[k + 1] or bool(ev_writes[k])
+
+    def free(i, j):
+        return not ((order.anc[j] >> i) & 1 or (order.desc[j] >> i) & 1) and events[i].play is not events[j].play \
+            and comps[id(events[i].play)] & comps[id(events[j].play)]
+
+    cand = [k for k in range(n) if live[k]]
+    checked = 0
+    for a_i, i in enumerate(cand):
+        if not writes_from[i]:
+            break
+        for b_i in range(a_i + 1, len(cand)):
+            j = cand[b_i]
+            if not free(i, j):
+                continue
+            for k in cand[b_i + 1:]:
+                if not (free(i, k) and free(j, k)):
+                    continue
+                if checked >= _THREES:
+                    return
+                checked += 1
+                canonical = (sorted((id(e), ev_writes[e.index]) for e in events[i:]), None, states[-1][0][2])
+                for perm in itertools.permutations((i, j, k)):
+                    if perm == (i, j, k):
+                        continue
+                    seq, done = [], {i, j, k}
+                    for m in perm:
+                        need = order.anc[m] & ~((1 << (i + 1)) - 1) & ((1 << m) - 1)
+                        for q in range(i + 1, m):
+                            if need >> q & 1 and q not in done:
+                                done.add(q)
+                                seq.append(events[q])
+                        seq.append(events[m])
+                    rest = [events[q] for q in range(i + 1, n) if q not in done]
+                    got = run_from(states[i][0], states[i][1], seq + rest)
+                    if canonical[0] != got[0] or canonical[1] != got[1] or not _same_members(canonical[2], got[2]):
+                        x, y, z = (events[m] for m in (i, j, k))
+                        raise OrderRefused(
+                            f"{_label(x.play)}, {_label(y.play)} and {_label(z.play)} change Manim's scene list in an "
+                            "order the solve decides (each in a branch of a Parallel that leaves it unordered against "
+                            "the others), and one of their orders makes a later replacement write elsewhere than the "
+                            "order written does. Order them with a Sequential of those branches, in the order Manim "
+                            "should play them")
 
 
 def _inert(ev: _Event) -> bool:
@@ -1339,6 +1401,8 @@ def animation_of(item, label=None):
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
     if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:
         return TransformMatchingShapes(item.mobject, item.target_mobject, run_time=run_time, **common)
+    if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group (Manim raises): no list effect
+        return Wait(run_time, **common)
     if "AnimationGroup" in names:
         members = [animation_of(a) for a in item.animations]
         cls = Succession if "Succession" in names else AnimationGroup
@@ -1361,6 +1425,24 @@ def animation_of(item, label=None):
                          replace_mobject_with_target_in_scene=bool(replace), **flags, **common)
     return Animation(item.mobject if getattr(item, "mobjects", None) else None, run_time=run_time, **flags,
                      **common)
+
+
+def may_replace(item) -> bool:
+    """Whether the model animation for the SDK's animation `item` (`animation_of`) can
+    write into a list (`Scene.replace`): a `Transform` whose clean-up replaces."""
+    from .animation import played
+
+    item = played(item)
+    names = _names(item)
+    if any(n in names for n in ("TransformMatchingShapes", "TransformMatchingTex", "AnimationGroup", "Wait", "Hold",
+                                "Add")):
+        return False
+    replace = getattr(item, "replace_mobject_with_target_in_scene", None)
+    for name in ("ReplacementTransform", "TransformFromCopy", "FadeTransformPieces", "FadeTransform"):
+        if name in names:
+            return name == "ReplacementTransform" and replace is not False or (
+                name == "TransformFromCopy" and bool(replace))
+    return "Transform" in names and hasattr(item, "target_mobject") and bool(replace)
 
 
 def from_timeline(root):
