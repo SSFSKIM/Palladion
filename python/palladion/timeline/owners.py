@@ -160,7 +160,6 @@ class Owners:
                  stopped: Exception | None = None):
         self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
         self.unfollowed: list = []  # owners whose members Manim keeps apart and the author edited unfollowably
-        self.unfollowed_at: dict = {}  # id(owner) -> the scene call whose snapshot the unfollowed edit came after
         self.edges: list[Edge] = []
         # id(owner) -> ([edge count after each version], [(Held, {slot: Entry})]), in order
         self._versions: dict[int, tuple[list, list]] = {}
@@ -340,7 +339,6 @@ def table(compiler) -> Owners:
     if manim.unfollowed:
         out = Owners()
         out.unfollowed = list(manim.unfollowed.values())
-        out.unfollowed_at = dict(manim.unfollowed_at)
         return out
 
     def members(h) -> tuple:
@@ -362,7 +360,7 @@ def refuse(compiler) -> None:
     authored order, that uses an owner Manim wrote into."""
     owners: Owners = compiler.owners
     if owners.unfollowed:
-        raise _unfollowed(owners.unfollowed[0], owners.unfollowed_at.get(id(owners.unfollowed[0])))
+        raise _unfollowed(owners.unfollowed[0])
     if isinstance(owners.stopped, SL.Unmodelled):
         raise _stopped(compiler, owners.stopped)
     if not owners:
@@ -404,16 +402,14 @@ def refuse(compiler) -> None:
             raise _later(item, root, role, path, held, held_of)
 
 
-def _unfollowed(owner, kept_at) -> OwnerRefused:
+def _unfollowed(owner) -> OwnerRefused:
     """An owner whose members Manim tracks apart from the SDK's (its replace, or the SDK's,
     edited them before the timeline), edited after by the author in a way the model cannot
-    follow: Manim makes the edit on its own members, and which edit it was is not known.
-    `kept_at` is the line of the scene call whose snapshot of the members that edit came
-    after (`scene._ManimLists.unfollowed_at`)."""
-    text, call = _desc(owner), (f"the scene call at {_site(kept_at)}" if kept_at else "a scene call")
+    follow: Manim makes the edit on its own members, and which edit it was is not known."""
+    text = _desc(owner)
     return OwnerRefused(
-        f"From {call} on, Manim's member list of {text} is tracked apart from the SDK's (Manim's replace writes into "
-        f"its own lists), and its members were edited after that call in a way the model cannot follow. Manim makes "
+        f"Manim's member list of {text} is tracked apart from the SDK's (Manim's replace writes into its own lists), "
+        f"and its members were edited in a way the model cannot follow. Manim makes "
         f"an edit on its own members, and the model follows one made by add, add_to_back, insert and remove, each of "
         f"which says which edit it is; this one was made another way (through the members list, or by another "
         f"method), which does not.",
@@ -465,13 +461,10 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
            "not known."
     origins = list(getattr(e, "origins", None) or ())
     if fg and not other and origins:
-        listed = _and([_desc(m) for m in fg])
         named = _and([_desc(x) for x in origins])
         one = len(origins) == 1
         return ModelStopped(
-            f"{lead}{cause} takes them apart, where {listed} of its source {'is' if len(fg) == 1 else 'are'} in the "
-            f"foreground list (Manim puts the foreground back on top at every add, taking it out of the groups that "
-            f"hold it). Before the timeline the foreground list holds {named}, whose "
+            f"{lead}{cause} takes them apart. Before the timeline the foreground list holds {named}, whose "
             f"{'family holds' if one else 'families hold'}, then or at that add, a member of the source or what "
             f"Manim's replacements put one in place of. {stop}",
             item=item, site=site, kind="foreground", entries=origins)
@@ -488,7 +481,7 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
                             item=item, site=site, kind="neighbour", taker=taker, play=holder)
     return ModelStopped(
         f"internal: {lead}{cause} takes them apart, a step that is neither another item's beside it nor an add "
-        "through a member of its source the foreground holds, the two kinds this refusal states a condition for. "
+        "through a member of its source the foreground holds. "
         "The scene is refused; this is a defect of the SDK: report it with this scene.",
         item=item, site=site, kind="internal")
 
@@ -592,34 +585,23 @@ def _chain(owner, m, edges) -> list:
     return list(reversed(run))
 
 
-def _structure(held: Held, held_of, depth: int = 0) -> tuple[str, list, list]:
-    """Manim's members of `held.owner` as the message lists them, as data (per member
-    `(member, the edges that wrote it, its own structure where Manim wrote into it too)`),
-    and the members of that structure, at any depth, that Manim wrote into and that have a
-    drawing of their own."""
-    parts, data, drawn = [], [], []
+def _structure(held: Held, held_of, depth: int = 0) -> tuple[list, list]:
+    """Manim's members of `held.owner` as data (per member `(member, the edges that wrote
+    it, its own structure where Manim wrote into it too)`), and the members of that
+    structure, at any depth, that Manim wrote into and that draw something of their own
+    (`_draws_itself`). No message states them."""
+    data, drawn = [], []
     for m in held.members:
-        text, run = _desc(m), _chain(held.owner, m, held.edges)
-        if len(run) == 1:
-            text += f" (which the {_cls(run[0].item)} at {_site(run[0].item)} wrote in place of {_desc(run[0].source)})"
-        elif run:
-            sites = ", ".join(_site(e.item) for e in run)
-            text += f" (which the replacements at {sites} wrote in turn in place of {_desc(run[0].source)})"
+        run = _chain(held.owner, m, held.edges)
         inner = held_of(m) if depth < 8 else None
         sub = None
         if inner is not None and inner.changed:
-            sub_text, sub, inside = _structure(inner, held_of, depth + 1)
-            itself = _draws_itself(m)
-            if itself:
+            sub, inside = _structure(inner, held_of, depth + 1)
+            if _draws_itself(m):
                 drawn.append(m)
             drawn += inside
-            text += (f", which Manim's clean-up changed too, which {'has a drawing of its own and ' if itself else ''}"
-                     f"holds {sub_text}")
-        elif _draws_itself(m) and _members_now(m):
-            text += ", which has a drawing of its own"
-        parts.append(text)
         data.append((m, tuple(run), sub))
-    return "[" + "; ".join(parts) + "]", data, drawn
+    return data, drawn
 
 
 def _taken(held: Held) -> str:
@@ -646,17 +628,11 @@ def _path(root, path) -> list:
 
 def _later(item, root, role, path, held: Held, held_of) -> OwnerRefused:
     owner = held.owner
-    listed, data, inside = _structure(held, held_of)
+    data, inside = _structure(held, held_of)
     on_path = [h for h in _path(root, path) if _draws_itself(h)]
     drawn = on_path + [h for h in inside if all(h is not x for x in on_path)]
     msg = (f"{_lead(item, root, role, path, owner)}, whose members Manim's clean-up changed before it starts"
-           f"{_taken(held)}. At its start, in Manim, {_desc(owner)} holds {listed}, while the SDK's holds what was "
-           "authored (a handle's members never change).")
-    for h in drawn:  # a member change is said only of the owner whose own list Manim edited
-        mine = h is owner or any(h is x for x in inside)
-        text = _desc(h)
-        msg += (f" {text[0].upper() + text[1:]} has a drawing of its own"
-                f"{', and Manim changed its own members' if mine else ''}.")
+           f"{_taken(held)}.")
     return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=held.members,
                         kind="restructure" if drawn else "ordered", root=root, path=path, structure=data, drawn=drawn)
 

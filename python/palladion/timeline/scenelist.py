@@ -1599,30 +1599,6 @@ def _made_text(h) -> str | None:
     return f"<the {h.kind}{where}>"
 
 
-def _chain_text(chain: tuple, members: dict, name) -> str:
-    """`c` and `b` in `m`, `b` and `s` in `E`: each owner on the chain with the members
-    it joins (each as `name` gives it: its class and the line that made it)."""
-    def text(h):
-        return _made_text(h) or (name(h) if name is not None else repr(h))
-
-    def owns(o, m):
-        return any(x is m for x in members.get(id(o), ()))
-
-    parts, k = [], 0
-    while k + 1 < len(chain):
-        a, b = chain[k], chain[k + 1]
-        if owns(b, a) and k + 2 < len(chain) and owns(b, chain[k + 2]):
-            parts.append(f"{text(a)} and {text(chain[k + 2])} in {text(b)}")
-            k += 2
-        elif owns(b, a):
-            parts.append(f"{text(a)} in {text(b)}")
-            k += 1
-        else:
-            parts.append(f"{text(b)} in {text(a)}")
-            k += 1
-    return ", ".join(parts)
-
-
 def _branches(order: _Order, x_node, y_node) -> tuple:
     """`(common, bx, by)`: the nearest node holding both `x_node` and `y_node` (None where
     none does), and its two children holding each (the nodes themselves where none does)."""
@@ -1645,19 +1621,9 @@ def _branches(order: _Order, x_node, y_node) -> tuple:
 def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tuple, members: dict,
                    name) -> OrderRefused:
     common = _branches(order, x.node, y.node)[0]
-    by_what = _label(write.animation) if write.animation is not None and write.animation.item is not None \
-        else "a replacement"
     where = f"the {_label(common)}" if common is not None and common.item is not None else "a Parallel"
-    reached = []
-    for ev, ch in ((x, chains[0]), (y, chains[1])):
-        if len(ch) <= 1:
-            continue
-        reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
-    how = f" ({'; '.join(reached)})" if reached else ""
-    msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list, and the model cannot establish their "
-           f"order from the timeline's structure (they are in different branches of {where}); the lists both change "
-           f"reach the part of the scene that holds the source or target of {by_what}{how}, whose search reads those "
-           "lists as the two leave them.")
+    msg = (f"The model cannot establish the order of {_label(x.play)} and {_label(y.play)} from the timeline's "
+           f"structure (they are in different branches of {where}).")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
     return OrderRefused(msg, items=items, write=write, chains=chains)
 

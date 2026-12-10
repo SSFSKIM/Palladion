@@ -117,7 +117,9 @@ def _no_source(msg: str, *texts) -> None:
 # What a closing sentence, a rewrite or a promise once said: no refusal of this head says any.
 _NOT_FACTS = ("To build", "names neither", "The timeline's structure orders", "when its timeline begins",
               "begins after", "is made by one of those four", "the refusal that follows", "would draw a picture",
-              "no longer kept above", "in an order the solve decides", "draws itself beside")
+              "no longer kept above", "in an order the solve decides", "draws itself beside", "holds [",
+              "wrote in place of", "has a drawing of its own", "change Manim's scene list", "as the two leave them",
+              "From the scene call")
 
 
 def _facts_only(e) -> None:
@@ -145,8 +147,8 @@ def _order_facts(e, first, then) -> None:
     line) and states that the model cannot establish their order from the timeline's
     structure; nothing of a Sequential or an anchor, and facts alone."""
     msg = str(e)
-    assert msg.startswith(f"{O._cls(first)} at {at(first)} and {O._cls(then)} at {at(then)} change Manim's scene list, "
-                          f"and {UNPROVEN}"), msg
+    assert msg.startswith(f"The model cannot establish the order of {O._cls(first)} at {at(first)} and "
+                          f"{O._cls(then)} at {at(then)} from the timeline's structure"), msg
     _facts_only(e)
     for word in ("Sequential", ".at", ".until", "anchor", "pin"):
         assert word not in msg, (word, msg)
@@ -455,20 +457,13 @@ def _manim_named(name: str, handles: dict):
 
 
 def _message_states_the_facts(err, items: dict, handles: dict, call: str) -> None:
-    """The message names the item by its class and line, the owner and each of Manim's
-    members by its class and the line that made it, each replacement by its line; and no
-    source expression."""
+    """The message names the item by its class and line and the owner by its class and the
+    line that made it; it lists none of Manim's members and no replacement, and no source
+    expression."""
     msg = str(err)
     assert f"at {at(err.item)}" in msg and made(err.owner) in msg, msg
-    for m, run, _ in err.structure:
-        assert made(m) in msg, (made(m), msg)
-        for e in run:
-            assert at(e.item) in msg, msg
-        if run:
-            assert made(run[0].source) in msg, msg
-    for k, it in items.items():  # each replacement that wrote into it
-        if k != "out":
-            assert at(it) in msg, (k, msg)
+    for gone in ("holds [", "wrote in place of", "wrote in turn", "has a drawing of its own"):
+        assert gone not in msg, (gone, msg)
     _no_source(msg, *handles, *_texts(call))
 
 
@@ -479,8 +474,8 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     the pinned Manim's members where recorded), facts alone, with no source expression.
     Changed by hand (Manim's structure written in the owner's place, and each further
     refusal it meets, an owner the first did not name), the scene builds. An owner with a
-    drawing of its own is said to have one; the fade of its members alone, written by
-    hand, builds."""
+    drawing of its own is restructured (`drawn`); the fade of its members alone, written
+    by hand, builds."""
     import contextlib
 
     def provider():
@@ -494,7 +489,6 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts(name
     _no_source(str(err), *handles, *_texts(CALLS[name]))
     if kind == "restructure":
         assert err.drawn == [handles[owner]]
-        assert f"{made(handles[owner])[4:]} has a drawing of its own, and Manim changed its own members" in str(err)
         _facts_only(err)
         MAKERS[name]("FadeOut(VGroup(t, r))")[0].to_wire()  # changed by hand: no such refusal
         return
@@ -575,13 +569,14 @@ def test_an_empty_succession_builds():
     s.to_wire()
 
 
-def test_a_target_whose_name_names_another_object_is_named_by_its_class_and_line():
-    """`t` names another object at the fade: the message names the target by its class
-    and the line that made it, never by a name; written by hand with a name that names
-    it (`kept`), the scene builds."""
+def test_a_target_whose_name_names_another_object_is_carried_as_the_object():
+    """`t` names another object at the fade: the refusal carries the target itself (the
+    Triangle, not what `t` names now) and the replacement that wrote it, and the message
+    names no name; written by hand with a name that names it (`kept`), the scene builds."""
     s, it = rebound()
     err = refused(s)
-    assert "the Triangle made at" in str(err) and f"which the ReplacementTransform at {at(it['rt'])} wrote" in str(err)
+    (m, run, _), _ = err.structure
+    assert type(m).__name__ == "Triangle" and [e.item for e in run] == [it['rt']], str(err)
     _no_source(str(err), "kept")
     rebound(bound=True, fix="FadeOut(VGroup(kept, g[1]))")[0].to_wire()
 
@@ -754,7 +749,7 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
 
     for how in ("placed", "timed_add"):  # the solve's placing; a kind the windows are not allowed
         s, _ = three_branches(how)
-        with pytest.raises(OrderRefused, match="the model cannot establish their order from the timeline.s structure"):
+        with pytest.raises(OrderRefused, match="cannot establish the order of .* from the timeline.s structure"):
             s.to_wire()
     timed, ordered = three_branches("timed"), three_branches("ordered")
     assert _tree(refused(timed[0]).structure, timed[1]) == _tree(refused(ordered[0]).structure, ordered[1])
@@ -788,19 +783,18 @@ def shared(placed: bool, ordered: bool = False):
     return sc, (first, second)
 
 
-def test_edits_the_solve_orders_are_refused_naming_the_chain_that_joins_them_and_the_remedy_builds():
-    """The chain that joins the two edits to the replacement's part names each handle by
-    its class and the line that made it."""
+def test_edits_the_solve_orders_are_refused_carrying_the_chain_that_joins_them_and_the_remedy_builds():
+    """The refusal carries, per edit, the chain of shared members that joins it to the
+    replacement's part, as data; the message names the two edits alone."""
     from palladion.timeline.scenelist import OrderRefused
 
     sc, (first, second) = shared(placed=True)
     with pytest.raises(OrderRefused) as e:
         sc.to_wire()
     msg = str(e.value)
-    h = {k: made(v) for k, v in shared.handles.items()}
-    assert f"FadeOut at {at(first.items[1])} through {h['c']} and {h['b']} in {h['m']}, {h['b']} and {h['s']} in " \
-           f"{h['E']}" in msg
-    assert f"FadeIn at {at(second.items[1])} through {h['b']} in {h['m']}, {h['b']} and {h['s']} in {h['E']}" in msg
+    name = {id(v): k for k, v in shared.handles.items()}
+    assert [[name.get(id(o)) for o in c] for c in e.value.chains] == [list("cmbEs"), list("mbEs")]
+    assert " through " not in msg
     _no_source(msg, *shared.handles, "VGroup(s, b)", "first", "second")
     _order_facts(e.value, first.items[1], second.items[1])
 
@@ -1091,7 +1085,6 @@ def test_a_stop_where_the_sources_member_is_in_the_foreground_names_the_entry_to
     x3 = _made_in(path, "x3")
     assert e.kind == "foreground" and [made(x) for x in e.entries] == [x3]
     _facts_only(e)
-    assert f"where {x3} of its source is in the foreground list" in str(e)
     assert f"Before the timeline the foreground list holds {x3}, whose family holds" in str(e)
     _no_source(str(e), "x3", "g0", "g1", "t1")
     ns, met, other = _remedied(script, path, "own0687")
@@ -1197,6 +1190,7 @@ def test_a_stop_of_neither_cause_is_refused_as_the_sdks_defect():
     assert got.kind == "internal"
     _facts_only(got)
     assert f"TransformMatchingShapes at {at(tms)}" in str(got) and "a defect of the SDK: report it" in str(got)
+    assert "the two kinds this refusal states a condition for" not in str(got)
 
 
 def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
@@ -1291,10 +1285,8 @@ def test_an_ancestor_that_draws_itself_is_restructured_and_then_draws_manims_pic
     s, h = _ancestor()
     err = refused(s)
     assert err.kind == "restructure" and err.owner is h["inner"] and err.drawn == [h["outer"]]
-    # `outer`'s own list is not what Manim edited (`inner`'s is): no member change is said of it
-    assert f"{made(h['outer'])[4:]} has a drawing of its own." in str(err)
+    assert _tree(err.structure, h) == ["tgt"]
     _facts_only(err)
-    assert f"in Manim, {made(h['inner'])} holds [{made(h['tgt'])}" in str(err)
     _no_source(str(err), *h, *_texts("FadeOut(outer)"))
     s, h = _ancestor(grouped=True)
     err = refused(s)
@@ -1312,9 +1304,9 @@ def test_an_ancestor_that_draws_itself_is_restructured_and_then_draws_manims_pic
                                                                       "src": want["p"]}
 
 
-def test_a_target_whose_own_members_manim_changed_is_listed_with_them_and_draws_manims_picture(pld_ir):
-    """`grp` gets `held` in `src`'s slot, then `held` gets `tgt` in `first`'s: the message
-    lists `grp`'s members with `held`'s own, each with the replacement that wrote it, so
+def test_a_target_whose_own_members_manim_changed_is_carried_with_them_and_draws_manims_picture(pld_ir):
+    """`grp` gets `held` in `src`'s slot, then `held` gets `tgt` in `first`'s: the refusal
+    carries `grp`'s members with `held`'s own, each with the replacement that wrote it, so
     naming that structure names no owner Manim changed (the read's remedy named `held` and
     was refused again). Satisfied by hand it builds, and draws Manim's picture."""
     def make(fix=None):
@@ -1336,9 +1328,9 @@ def test_a_target_whose_own_members_manim_changed_is_listed_with_them_and_draws_
     want = R4["nested_target"]
     assert [want["g"], want["h"]] == [["h", "r"], ["t", "b"]]
     msg = str(err)
-    assert (f"{made(h['held'])} (which the ReplacementTransform at {at(rp)} wrote in place of {made(h['src'])}), "
-            f"which Manim's clean-up changed too, which holds [{made(h['tgt'])} (which the ReplacementTransform at "
-            f"{at(ra)} wrote in place of {made(h['first'])}); {made(h['second'])}]") in msg
+    (_, run, sub), _ = err.structure
+    assert [e.item for e in run] == [rp] and [[e.item for e in r] for _, r, _ in sub] == [[ra], []]
+    _facts_only(err)
     _no_source(msg, *h, *_texts("FadeOut(grp)"))
     call = _by_hand("FadeOut(grp)", err, h)
     assert call == "FadeOut(VGroup(VGroup(tgt, second), rest))"
@@ -1688,10 +1680,6 @@ def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
         e = refused(s)
         assert e.kind == "restructure" and e.owner is h["g"] and e.drawn == [h["h"]]
         assert _tree(e.structure, h) == [("q"), ["h", ["t"]]]
-        assert (f"{made(h['h'])} (which the ReplacementTransform" not in str(e)
-                and f"{made(h['h'])}, which Manim's clean-up changed too, which has a drawing of its own and "
-                    f"holds [{made(h['t'])}" in str(e))
-        assert f"{made(h['h'])[4:]} has a drawing of its own, and Manim changed its own members" in str(e)
         _facts_only(e)
         _no_source(str(e), *h, "hsq")
         fixed = _inner_drawn(True)[0]
@@ -1716,9 +1704,8 @@ def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
         s, h, line = _unfollowed()
         e = refused(s)
         assert e.kind == "unfollowed" and e.owner is h["g"]
-        call = f"the scene call at {__file__}:{line}"
-        assert str(e).startswith(f"From {call} on, Manim's member list of {made(h['g'])} is tracked apart from the "
-                                 "SDK's")
+        assert str(e).startswith(f"Manim's member list of {made(h['g'])} is tracked apart from the SDK's")
+        assert f"{__file__}:{line}" not in str(e)
         assert "made by add, add_to_back, insert and remove" in str(e)
         _facts_only(e)
         fixed = _unfollowed(True)[0]
@@ -1726,7 +1713,6 @@ def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
         s, h = _foreground_through_a_write()
         e = _stopped(s)
         assert e.kind == "foreground" and e.entries == [h["grp"]]
-        assert f"where {made(h['t'])} of its source is in the foreground list" in str(e)
         assert f"Before the timeline the foreground list holds {made(h['grp'])}, whose family holds" in str(e)
         _facts_only(e)
         _no_source(str(e), *h)
@@ -1753,13 +1739,11 @@ def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
 
 
 def test_the_reads_cases_state_only_what_the_detection_records():
-    """The deletion read's three false facts, each now what the detection records:
-    an order fixed by lengths but unproven by the model is "cannot establish their order
-    from the timeline's structure", in the order refusal and an unordered use alike; a
-    node whose list Manim emptied "has a drawing of its own" (nothing of drawing beside
-    members), with a member change said of it only where its own list was edited; and
-    an owner whose lists are equal but tracked apart names the call that started the
-    tracking, the first one where a later call snapshots it again."""
+    """The deletion read's three false facts, each now what the detection records or
+    gone: an order fixed by lengths but unproven by the model is "cannot establish the
+    order", in the order refusal and an unordered use alike; a node whose list Manim
+    emptied is restructured with no claim about its drawing; and an owner whose lists are
+    tracked apart names no call that started the tracking."""
     from palladion.timeline.scenelist import OrderRefused
 
     s_, b, c, t = Square(), Circle(), Dot(), Triangle()
@@ -1784,7 +1768,6 @@ def test_the_reads_cases_state_only_what_the_detection_records():
     s = scene(h, VGroup(p), timeline=Sequential(ReplacementTransform(p, t), FadeOut(h)))
     e = refused(s)
     assert e.kind == "restructure" and e.drawn == [h] and e.members == ()
-    assert f"{made(h)[4:]} has a drawing of its own, and Manim changed its own members." in str(e)
     _facts_only(e)
 
     for again in (False, True):
@@ -1799,8 +1782,8 @@ def test_the_reads_cases_state_only_what_the_detection_records():
         s.timeline = Sequential(ReplacementTransform(q, u), FadeOut(g))
         e = refused(s)
         assert e.kind == "unfollowed" and str(e).startswith(
-            f"From the scene call at {__file__}:{line} on, Manim's member list of {made(g)} is tracked apart from "
-            "the SDK's"), str(e)
+            f"Manim's member list of {made(g)} is tracked apart from the SDK's"), str(e)
+        assert f"{__file__}:{line}" not in str(e)
         assert "holding other members" not in str(e)
         _facts_only(e)
 
@@ -2025,10 +2008,10 @@ def test_p2_7_the_structure_stands_for_the_owner_wherever_the_call_names_it(writ
     _package(pld_ir, _two_owners(written, fixed=True))
 
 
-def test_p2_8_an_unnamed_target_is_named_by_its_class_and_line():
+def test_p2_8_an_unnamed_target_is_carried_as_the_replacements_member():
     """`h`'s new member is a `Star()` the author gave no name: once `g` is satisfied by
-    hand, the refusal of `h` names that star by its class and the line that made it (the
-    replacement's), and says nothing of an owner drawing itself."""
+    hand, the refusal of `h` carries the replacement that wrote that star as data, and
+    says nothing of an owner drawing itself."""
     def make(fix=None):
         p, r, q, w, t = Square(), Circle(), Square(), Circle(), Triangle()
         g, h = VGroup(p, r), VGroup(q, w)
@@ -2044,7 +2027,7 @@ def test_p2_8_an_unnamed_target_is_named_by_its_class_and_line():
     err = refused(s)
     msg = str(err)
     assert err.owner is ns["h"] and "draws itself" not in msg
-    assert f"the Star made at {at(rq)} (which the ReplacementTransform at {at(rq)} wrote in place of" in msg
+    assert [e.item for _, run, _ in err.structure for e in run] == [rq], msg
 
 
 def _crossed(ordered: bool, unpin: bool = False):

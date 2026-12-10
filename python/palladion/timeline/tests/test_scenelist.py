@@ -228,7 +228,7 @@ def test_edits_the_solve_orders_must_commute():
     assert f"ReplacementTransform at {rt.site[0]}:{rt.site[1]}" in msg and f"FadeOut at {out.site[0]}:" in msg
     assert "Parallel at" in msg
     x, y = (f"the {type(i).__name__} at {i.site[0]}:{i.site[1]}" for i in (rt, out))
-    assert "the model cannot establish their order from the timeline's structure" in msg
+    assert f"The model cannot establish the order of {x[4:]} and {y[4:]} from the timeline's structure" in msg
     assert not hasattr(e.value, "closing") and "To build" not in msg and "structure orders" not in msg
     assert "Sequential" not in msg
     scene, g, p, r, t, u = _owned()
@@ -274,13 +274,13 @@ def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_th
     first, second = P.Sequential(P.Wait(1), fade_g), P.Sequential(P.Wait(2), fade_h)
     rt = P.ReplacementTransform(p, t)
     tree = P.Sequential(P.Parallel(first, second), rt)
-    with pytest.raises(SL.OrderRefused, match="reach the part of the scene that holds the source or target of "
-                                              f"ReplacementTransform at {rt.site[0]}:{rt.site[1]}") as e:
+    with pytest.raises(SL.OrderRefused) as e:
         SL.run(SL.SceneList(), SL.from_timeline(tree))
+    assert e.value.write.animation.item is rt
     msg = str(e.value)
     assert f"FadeIn at {fade_g.site[0]}:{fade_g.site[1]}" in msg and f"FadeIn at {fade_h.site[0]}:{fade_h.site[1]}" in msg
     x, y = (f"the FadeIn at {f.site[0]}:{f.site[1]}" for f in (fade_g, fade_h))
-    assert "the model cannot establish their order from the timeline's structure" in msg
+    assert f"The model cannot establish the order of {x[4:]} and {y[4:]} from the timeline's structure" in msg
     assert not hasattr(e.value, "closing") and "To build" not in msg and "Sequential" not in msg
     rt = P.ReplacementTransform(p, t)
     results = SL.run(SL.SceneList(), SL.from_timeline(P.Sequential(P.Sequential(first, second), rt)))
@@ -307,7 +307,7 @@ def _shared(m_holds_b_from_the_start: bool):
 @pytest.mark.parametrize("authored", [False, True], ids=["written", "authored"])
 def test_an_edit_that_splits_a_group_sharing_a_member_with_the_replacements_part_is_refused(authored):
     scene, (lead, branches, rt), (E, s_, b, t) = _shared(authored)
-    with pytest.raises(SL.OrderRefused, match="the model cannot establish their order from the timeline.s structure"):
+    with pytest.raises(SL.OrderRefused, match="The model cannot establish the order of .* from the timeline.s structure"):
         SL.run(scene, SL.from_timeline(P.Sequential(*lead, P.Parallel(*branches), rt)))
     manim = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())["shared"]
     for order in ("xy", "yx"):  # each order as a Sequential, against the pinned Manim's dry run
