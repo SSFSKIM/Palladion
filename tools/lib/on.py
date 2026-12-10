@@ -78,6 +78,8 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 # `find` selects the processes whose working directory is DIR or inside it (DIR's glob
 # characters escaped for -lname), and only those are read: a fork per process on the machine
 # cost a third of a second a scan where hundreds run, and every node start and reap scans.
+# find exits 1 for any process whose cwd it may not read, which the old loop skipped too; any
+# other complaint (a find without -lname, say) falls back to reading every process.
 # - name: on Linux the command line's first word (palladiond re-executes itself through
 #   /proc/self/exe, so its command name is "exe", and a rebuilt binary's file is gone or
 #   renamed, as NFS's .nfsXXXX); on macOS lsof's command name;
@@ -87,10 +89,13 @@ LIVE_ENV = "PALLADION_GATE_LIVE_RUN"  # set by a gate run for its own syncs
 #   decides alone): the <tag> of a `--socket /tmp/pld-run-<tag>/...` argument, which a
 #   daemon a gate job started carries (tools/lib/gate.py runtime_dir).
 PROCS_SH = " ".join(line.strip() for line in r"""
-procs_under() { local root=$1 p c n r t;
+procs_under() { local root=$1 p c n r t _s _b;
   if [ -d /proc/self ]; then
-    t=$(printf '%s' "$root" | sed 's/[][*?\\]/\\&/g');
-    for p in $(find /proc/[0-9]*/cwd -maxdepth 0 \( -lname "$t" -o -lname "$t/*" \) 2>/dev/null); do p=${p%/cwd};
+    t=$(printf '%sx' "$root" | sed 's/[][*?\\]/\\&/g'); t=${t%x};
+    _s=$(LC_ALL=C find /proc -mindepth 2 -maxdepth 2 -path '/proc/[0-9]*/cwd' \( -lname "$t" -o -lname "$t/*" \) 2>&1)
+      && _b= || _b=$(printf '%s\n' "$_s" | grep -v -e '^/proc/[0-9]*/cwd$' -e ': Permission denied$' -e ': No such file or directory$');
+    [ -z "$_b" ] || _s=$(printf '%s\n' /proc/[0-9]*/cwd);
+    for p in $_s; do case "$p" in /proc/[0-9]*/cwd) ;; *) continue;; esac; p=${p%/cwd};
       c=$(readlink "$p/cwd" 2>/dev/null) || continue;
       case "$c/" in "$root"/*)
         n=$(tr '\0' '\n' < "$p/cmdline" 2>/dev/null | head -n 1); n=${n##*/};

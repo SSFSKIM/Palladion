@@ -34,16 +34,17 @@ procs_under() { local root=$1 p c n r t;
 pytestmark = pytest.mark.skipif(not Path("/proc/self").is_dir(), reason="the selection step is Linux's (/proc)")
 
 
-def scan(script: str, root: Path) -> list[str]:
+def scan(script: str, root: Path, env: dict | None = None) -> list[str]:
     r = subprocess.run(["bash", "-c", script + 'procs_under "$1"', "-", str(root)],
-                       capture_output=True, text=True, check=True)
-    return sorted(r.stdout.splitlines())
+                       capture_output=True, text=True, check=True, env=env)
+    return sorted(r.stdout.split("\n")[:-1])
 
 
-def test_the_selected_scan_prints_what_reading_every_process_printed(tmp_path):
+@pytest.mark.parametrize("name", ["wt [a]*? b", "wt\n"])  # glob characters and a space; a trailing newline
+def test_the_selected_scan_prints_what_reading_every_process_printed(tmp_path, name):
     base = tmp_path / "c1"
-    root = base / "wt [a]*? b"  # glob characters and a space: find's -lname must not read them as a pattern
-    places = [root, root / "sub", base / "wt [a]*? b-other", base / "wt xa? b", tmp_path]
+    root = base / name  # find's -lname must not read the name as a pattern, nor lose its newline
+    places = [root, root / "sub", base / f"{name}-other", base / "wt xa? b", tmp_path]
     for p in places:
         p.mkdir(parents=True, exist_ok=True)
     gone = root / "gone"
@@ -56,8 +57,18 @@ def test_the_selected_scan_prints_what_reading_every_process_printed(tmp_path):
         time.sleep(0.2)
         new, old = scan(on.PROCS_SH, root), scan(REFERENCE, root)
         assert new == old
+        # a find that cannot select (no -lname, say) is not taken for "nothing works here": every
+        # process is read, as before
+        stub = tmp_path / "bin"
+        stub.mkdir(exist_ok=True)
+        (stub / "find").write_text("#!/bin/sh\necho \"find: unknown predicate '-lname'\" >&2\nexit 1\n")
+        (stub / "find").chmod(0o755)
+        assert scan(on.PROCS_SH, root, {**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}) == old
         found = {x.split("\t")[1] for x in new if x.startswith("proc\t")}
-        assert found == {str(p.pid) for p in (procs[0], procs[1], procs[5])}, new
+        # both read a working directory with $(readlink), which drops a trailing newline, so a
+        # process in such a root itself is missed by both alike; those inside it are found
+        inside = (procs[1], procs[5]) if name.endswith("\n") else (procs[0], procs[1], procs[5])
+        assert found == {str(p.pid) for p in inside}, new
         assert new[-1] == "scan-ok"
     finally:
         for p in procs:
