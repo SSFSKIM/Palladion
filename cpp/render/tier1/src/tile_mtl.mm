@@ -178,7 +178,7 @@ static inline TileOut tileAppend(TileIn fb, float zs, uint draw, uint3 t, device
     return tileAppend(fb, tileSampleDepth_0(zc, slope, sid), in.draw, t, stripes, nodes, pos.xy, &kc);
 }
 
-// vsCard's outputs, matched by their user() names.
+// vsTileCard's outputs (tier1_tile.slang), matched by their user() names.
 struct TileCardVaryings {
     float3 world [[user(WORLDPOS)]];
     float2 local [[user(PATHPOS)]];
@@ -328,7 +328,7 @@ class MtlTilePass final : public TilePass {
 
     lib_ = lib;
     compiler_ = compiler;
-    card_ = render("vsCard", "fsTileCard", 0b11u, -1);  // cards shade through the loop (tier1_tile.slang)
+    card_ = render("vsTileCard", "fsTileCard", 0b11u, -1);  // cards shade through the loop (tier1_tile.slang)
     MTL4TileRenderPipelineDescriptor* td = [MTL4TileRenderPipelineDescriptor new];
     td.label = @"tier1.tile.resolve";
     td.tileFunctionDescriptor = function(lib, "tkTileResolve");

@@ -158,12 +158,6 @@ struct CardVSOut {
     float3 world : WORLDPOS;
     float2 local : PATHPOS;  // path-local position: Slug's sample point, at the pixel centre
     nointerpolation uint glyph : GLYPHIDX;
-    // The card's depth plane (internal.h's card_depth_plane), read once a vertex and passed flat, so a
-    // fragment reads no record for its depth: A1..A4, B1..B4, (hi, lo, sample slopes), the anchor's bits.
-    nointerpolation float4 planeA : PLANEA;
-    nointerpolation float4 planeB : PLANEB;
-    nointerpolation float4 planeC : PLANEC;
-    nointerpolation uint anchor : PLANEXY;
 };
 
 // Six vertices a glyph (two triangles over its quad), vertex v of glyph v / 6: the vertex range of a
@@ -182,11 +176,6 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
     o.world = mulCols(d.model, q, 1.0).xyz;
     o.local = l;
     o.glyph = gi;
-    DrawRec pl = gScene.draws[d.meta.w];
-    o.planeA = pl.mvp[0];
-    o.planeB = pl.mvp[1];
-    o.planeC = float4(pl.mvp[2].x, pl.mvp[2].y, pl.mvp[3].x, pl.mvp[3].y);
-    o.anchor = asuint(pl.mvp[2].z);
     return o;
 }
 
@@ -228,11 +217,12 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
     return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
 }
 
-// The depth of a card's plane at the centre of pixel p, and its slopes per pixel: (z, A, B), from the
-// plane vsCard passes (tier1_depth.slang's cardPlaneDepth says why and how).
+// The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B)
+// (tier1_depth.slang's cardPlaneDepth says why and how).
 [ForceInline]
-float3 cardDepth(float4 a, float4 b, float4 c, uint anchor, int2 p) {
-    return cardPlaneDepth(a, b, float4(c.x, c.y, asfloat(anchor), 0.0), float4(c.z, c.w, 0.0, 0.0), p);
+float3 cardDepth(uint draw, int2 p) {
+    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane, in that record's mvp
+    return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
 }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores
