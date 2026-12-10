@@ -188,8 +188,13 @@ class Scene:
                 raise ValueError(f"{where}: blob {sha256} is already named with role {held[1]!r}, not generated-video")
             if held is not None and held[0] and size and held[0] != size:
                 raise ValueError(f"{where}: blob {sha256} is already named with size {held[0]}, not {size}")
-            # A size left unstated (0) keeps the one the table already holds for the digest.
-            self.blob(sha256, size=size or (held[0] if held else 0), role="generated-video")
+            # A size left unstated (0) keeps the one the table already holds for the digest; that
+            # one came through `Scene.blob`, which takes any int, so it is checked here too.
+            effective = size or (held[0] if held else 0)
+            if not 0 <= effective < 1 << 64:
+                raise ValueError(f"{where}: size is a whole number of bytes in uint64, not {effective} (the size "
+                                 f"blob {sha256} is already named with)")
+            self.blob(sha256, size=effective, role="generated-video")
             digest = bytes.fromhex(sha256)
         self._generated.append((key, interval, duration, digest))
 

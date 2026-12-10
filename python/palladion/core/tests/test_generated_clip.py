@@ -199,6 +199,19 @@ def test_values_the_wire_cannot_hold_are_refused_at_the_call(kw, what):
     assert s._generated == [] and s.blobs == ()
 
 
+@pytest.mark.parametrize("held", [-1, 1 << 64])
+def test_an_inherited_size_the_wire_cannot_hold_is_refused_at_the_call(held):
+    """`Scene.blob` takes any int as a size (that predates generated clips); a clip that names
+    such a digest without a size of its own would inherit it, so the size it would write is
+    checked before the blob's role changes or the clip is appended."""
+    s = Scene(fps=30)
+    iv = leaf(s, F30)
+    s.blob(VIDEO, size=held)
+    with pytest.raises(ValueError, match=rf"at scene\.py:7: size is a whole number of bytes in uint64, not {held}"):
+        s.generated_clip("v", iv, duration_flicks=F30, sha256=VIDEO, site=SITE)
+    assert s._generated == [] and [(b.size, b.role) for b in s.blobs] == [(held, "")]
+
+
 def test_representable_durations_pass_to_the_engine():
     s = Scene(fps=30)
     iv = leaf(s, F30)
