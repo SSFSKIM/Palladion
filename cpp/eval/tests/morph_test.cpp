@@ -2699,6 +2699,86 @@ TEST(MorphPaint, AChainAlignsThePaintTheHeldMorphShows) {
   });
 }
 
+// A paint clip that starts from a held morph's style depends on what its progress depends on at
+// the clip's start, though the clip reads nothing: here A's progress follows B's stroke width
+// through a released clip, a paint clip holds A's colour from inside it, and B, a morph from A,
+// samples A after the progress clip is over. B's stroke width is B's bake, so B would be baked
+// from itself: a cycle, refused naming both, nothing baked.
+TEST(MorphPaint, APaintClipsStartDependsOnTheProgressThen) {
+  Package s;
+  const auto first = s.frames(10), drive = s.frames(6), paint = s.frames(2), second = s.frames(10);
+  s.t().root = s.seq({s.frames(2), first, s.par({drive, s.seq({s.frames(2), paint})}), s.frames(2), second,
+                      s.frames(2)});
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
+             tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+  style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+  style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+  const auto one = morph(s, 0, a, z, first);
+  s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
+  const auto two = morph(s, 0, one, tri, second);
+  s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+  // A's progress: B's stroke width, while `drive` runs; released at its end.
+  progress(s, one, P::MorphProgress, drive, {read(s, two, C::Property, 0, P::StrokeWidth)});
+  s.track(one, P::MorphProgress).clips.back()->release = true;
+  // A's colour held from inside `drive`: its current value, at every progress of the clip.
+  progress(s, one, P::FillColor, paint, {s.b.param(1), s.b.param(2), s.b.param(3)});
+  const ir::Diagnostics d = refused(s);
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(one) + ")"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(two) + ")"), std::string::npos) << messages(d);
+}
+
+// A runtime input in a held morph's progress reaches the paint a clip starting from its style
+// holds, and a later morph that samples it is refused, though the progress clip is released by
+// then. A morph driven by a slider, with such a paint clip, that no morph names, builds.
+TEST(MorphPaint, ARuntimeInputInTheProgressAPaintClipStartsFromIsRefusedWhereBaked) {
+  for (const bool named : {true, false}) {
+    SCOPED_TRACE(named ? "named by a later morph" : "standalone");
+    Package s;
+    const auto first = s.frames(10), drive = s.frames(4), paint = s.frames(4), second = s.frames(10);
+    s.t().root = s.seq({s.frames(2), first, drive, paint, second, s.frames(2)});
+    const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)),
+               tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    const auto one = morph(s, 0, a, z, first);
+    s.tween(one, P::MorphProgress, first, constant({0}), constant({1}));
+    s.tween(one, P::MorphProgress, drive, from_current(), expr({s.slider("k").id}));
+    s.track(one, P::MorphProgress).clips.back()->release = true;
+    s.tween(one, P::FillColor, paint, from_current(), constant({0, 0, 1}));
+    if (named) {
+      const auto two = morph(s, 0, one, tri, second);
+      s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    } else {
+      EXPECT_TRUE(build(s));
+    }
+  }
+}
+
+// The daemon's check of a built package refuses a Spring on a morph's paint as the build does:
+// here one baked on another path's fill opacity, moved onto the held morph's after its end.
+TEST(MorphPaint, ABuiltPackagesSpringOnAMorphsPaintIsRefused) {
+  Held f(1, 0);
+  const auto other = f.s.path(0, data_of(kTriangle));
+  f.s.base(other, P::FillOpacity, constant({1}));
+  f.s.spring(other, P::FillOpacity, f.paint, constant({0}), 100, 20);
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  ASSERT_TRUE(built->container->package()->baked()->tracks() &&
+              built->container->package()->baked()->tracks()->size() == 1);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  for (auto& tr : t->composition->tracks)
+    if (tr->node == other && tr->property == P::FillOpacity) tr->node = f.m;
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("BAKE_INPUT_UNAVAILABLE")) << messages(d);
+  EXPECT_NE(messages(d).find("starts from that Morph's style"), std::string::npos) << messages(d);
+}
+
 // What the morph bakes cost: N morphs between N pairs of shapes under one parent, each
 // endpoint a node of its own. Prints the stage's time and the time to create an evaluator.
 TEST(MorphCost, DISABLED_ManyMorphs) {
