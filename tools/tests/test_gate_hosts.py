@@ -665,3 +665,16 @@ def test_a_resume_of_a_dirty_run_refuses_a_moved_head_and_an_unrecorded_run_is_n
     r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
     assert r.returncode != 0 and "does not record what its run tested" in r.stderr, r.stderr
     assert "Traceback" not in r.stderr
+
+
+def test_a_run_naming_another_machine_never_contacts_the_roles_own(world, tmp_path):
+    # the landing runs l4 and cross on l40s with the L4 down: nothing of the run may reach it
+    checkout, machines, _ = world
+    (machines / "main.down").touch()  # a contact would fail; the logs show whether one was tried
+    r, s, _ = run(world, tmp_path, "compare", "gpu-test", "--host", "g,x", "--machine", "g=pref")
+    assert {n["status"] for n in s["nodes"]} == {"pass"}, r.stdout + r.stderr
+    assert {n["machine"] for n in s["nodes"]} == {"pref"} and s["picks"][0]["how"] == "named"
+    assert ssh_calls(machines, "main") == [], ssh_calls(machines, "main")
+    rsync_log = machines / "rsync.log"
+    assert "main:" not in (rsync_log.read_text() if rsync_log.exists() else "")
+    assert "main" not in s["lost"]
