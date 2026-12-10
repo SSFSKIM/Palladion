@@ -1037,9 +1037,9 @@ TEST(Morph, AChainBakesLinkByLinkAndAnEditReachesEveryLaterLink) {
   EXPECT_NE(b1->file, b2->file);
 }
 
-// Under the held rule two morphs can name each other only at zero length: refused as the read
-// cycle the build refuses, naming both, and neither is baked. A morph of itself likewise, and
-// one of itself over a span of its own is not held.
+// Under the held rule two morphs can name each other only at zero length: refused as a read
+// cycle, naming both, and neither is baked. A morph of itself likewise, at any length. And on a
+// built package that carries both bakes, by the daemon's validation.
 TEST(Morph, MorphsThatNameEachOtherAreRefused) {
   {
     Package s;
@@ -1064,8 +1064,31 @@ TEST(Morph, MorphsThatNameEachOtherAreRefused) {
     const auto m = morph(s, 0, a, a, iv);
     s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = m;
     const ir::Diagnostics d = refused(s);
-    EXPECT_TRUE(d.contains(length == 0 ? "EXPR_READ_CYCLE" : "MORPH_ENDPOINT")) << messages(d);
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("is the morph itself"), std::string::npos) << messages(d);
   }
+  // The daemon's validation, on a built package that carries both bakes: a held chain whose
+  // intervals are made zero length at one instant, the first then naming the second.
+  Chain f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  auto& nodes = t->composition->nodes;
+  const std::uint32_t first = nodes[f.one]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::uint32_t second = nodes[f.two]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::int64_t at = t->baked->solved[second].start();
+  t->baked->solved[first] = S::SolvedInterval(at, at);
+  t->baked->solved[second] = S::SolvedInterval(at, at);
+  nodes[f.one]->kind.AsPath2D()->source.AsMorph()->source = f.two;
+  ASSERT_EQ(t->baked->morphs.size(), 2u);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  EXPECT_FALSE(d.contains("MORPH_ENDPOINT")) << messages(d);  // both held, at zero length
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.one)), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.two)), std::string::npos) << messages(d);
 }
 
 // A closed contour whose ends, part way, are apart by more than manim_points' 1e-4 (they are
@@ -1092,6 +1115,35 @@ TEST(Morph, AHeldMorphsClosedContourGainsNoClosingCurve) {
   const std::vector<double> held = curve::aligned_manim_points(drawn);
   EXPECT_EQ(curve::manim_points(drawn).size(), held.size() + 8);  // what manim_points would add
   EXPECT_EQ(second->source, curve::align(held, curve::manim_points(kTriangle), curve::MorphRule::Manim).source);
+}
+
+// A trim of a held morph that is not whole exposes the closing edge of a contour that stops short
+// of its start as a Line: raised to a cubic as manim_points raises one, so the morph that names
+// it aligns the trimmed shape Manim's object would hold.
+TEST(Morph, ATrimmedHeldMorphsLineIsRaisedToACubic) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  const curve::PathD from{{0, 1, 1, 1, 1}, {-1, -1, 1, -1, 1, 1, -1, 1, -1, -0.5}};
+  const curve::PathD to{{0, 1, 1, 1, 1}, {-2, -2, 2, -2, 2, 2, -2, 2, -2, -1}};
+  const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to)), tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, 0, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({1}));
+  s.base(one, P::TrimStart, constant({0.1}));  // to the end: the closing edge, not the whole contour
+  const auto two = morph(s, 0, one, tri, iv2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedPath& drawn = geometry(e->evaluate(10 * s.frame), one);  // as held at the second's start
+  ASSERT_NE(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Line)), drawn.verbs.end());
+  ASSERT_EQ(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Close)), drawn.verbs.end());
+  const auto second = bake_of(*built, two);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->source,
+            curve::align(curve::manim_points({drawn.verbs, drawn.points}), curve::manim_points(kTriangle),
+                         curve::MorphRule::Manim)
+                .source);
 }
 
 // Chains of Transforms of one object against the pinned Manim's (tests/parity/goldens/
@@ -1151,7 +1203,7 @@ TEST(MorphParity, AChainEqualsManimsChainOfTransforms) {
       ++samples;
     }
   }
-  EXPECT_EQ(samples, 21);
+  EXPECT_EQ(samples, 24);
   std::printf("largest deviation from Manim's chain of Transforms: %.3g units\n", worst);
 }
 
@@ -1324,6 +1376,42 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
     EXPECT_EQ(built, !c.refused) << messages(d);
     EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), c.refused) << messages(d);
   }
+}
+
+// A held morph read as an endpoint (C3 AD15) is its points and style at its progress, so a
+// runtime input in that progress (its base value, a clip, or a node it reads) would be baked into
+// the morph that names it: refused. The same morph with no morph naming it is accepted, as a
+// morph's own progress may follow a slider.
+TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
+  for (const char* how : {"base", "clip", "read"})
+    for (const bool named : {true, false}) {
+      SCOPED_TRACE(std::string(how) + (named ? ", named" : ", not named"));
+      Package s;
+      const auto iv1 = s.frames(10), iv2 = s.frames(10);
+      s.t().root = s.seq({iv1, iv2, s.frames(2)});
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+      const auto one = morph(s, 0, a, z, iv1);
+      const std::string h = how;
+      if (h == "base") {
+        s.base(one, P::MorphProgress, expr({s.slider("k").id}));
+      } else if (h == "clip") {
+        s.tween(one, P::MorphProgress, iv1, constant({0}), expr({s.slider("k").id}));
+      } else {
+        const auto t = tracker(s);
+        s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
+        s.base(one, P::MorphProgress, expr({read(s, t, C::Property, 0, P::Value).id}));
+      }
+      const auto two = morph(s, 0, named ? one : z, tri, iv2);
+      ir::Diagnostics d;
+      const bool built = ir::build_package(s.wire(), d).has_value();
+      EXPECT_EQ(built, !named) << messages(d);
+      EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), named) << messages(d);
+      if (named)
+        EXPECT_NE(messages(d).find("node " + std::to_string(two) + "): a Morph is baked at build, but its source Morph (node " +
+                                   std::to_string(one) + ")'s progress"),
+                  std::string::npos)
+            << messages(d);
+    }
 }
 
 // ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)

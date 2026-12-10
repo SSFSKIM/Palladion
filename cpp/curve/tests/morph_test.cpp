@@ -721,6 +721,7 @@ TEST(MorphCheck, OrientationAcrossTheExponentRange) {
 // C3 AD15: a path drawn under aligned verbs comes back in Manim's layout a curve per cubic, the
 // pen as each curve's start and a close dropped; so the aligned source of every golden pair
 // comes back a curve per Cubic verb, and no closing curve is added where manim_points adds one.
+// A line or a quad comes back as manim_points gives it.
 TEST(Morph, AlignedManimPointsIsTheResultsLayoutBack) {
   // A contour closed short of its start, then an open one.
   const PathD square{{0, 3, 3, 4, 0, 3}, {0, 0, 1, 0, 2, 0, 3, 0, 3, 1, 3, 2, 0, 0.5, 5, 5, 6, 5, 7, 5, 8, 5}};
@@ -735,7 +736,11 @@ TEST(Morph, AlignedManimPointsIsTheResultsLayoutBack) {
     ASSERT_EQ(back.size(), std::size_t(count(out.verbs, Verb::Cubic)) * 8);
     EXPECT_EQ(taken(out.verbs, back), out.source);  // every point the path holds, as it holds it
   }
-  EXPECT_THROW(aligned_manim_points({{0, 1}, {0, 0, 1, 1}}), std::invalid_argument);  // a line
+  // A line and a quad (what a trim can expose) are raised as manim_points raises them.
+  const PathD open{{0, 1, 2, 3}, {0, 0, 3, 0, 4, 1, 3, 3, 2, 3, 1, 3, 0, 3}};
+  EXPECT_EQ(aligned_manim_points(open), manim_points(open));
   EXPECT_THROW(aligned_manim_points({{3}, {0, 0, 1, 1, 2, 2}}), std::invalid_argument);  // no pen
+  EXPECT_THROW(aligned_manim_points({{1}, {0, 0}}), std::invalid_argument);              // no pen
+  EXPECT_THROW(aligned_manim_points({{0, 9}, {0, 0}}), std::invalid_argument);           // no such verb
   EXPECT_THROW(aligned_manim_points({{0, 3}, {0, 0, 1, 1}}), std::invalid_argument);  // too few points
 }

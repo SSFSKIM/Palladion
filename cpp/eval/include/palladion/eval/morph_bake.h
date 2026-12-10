@@ -63,9 +63,10 @@ namespace palladion::eval {
 /// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT, on
 /// a package that carries solved intervals: an endpoint that is a Morph not held at its end
 /// (its interval ends after the start of the morph that names it; plan_morphs decides it at
-/// build). RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
+/// build). EXPR_READ_CYCLE: morphs that name one another as source or target round a cycle,
+/// or one that names itself. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
 /// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
-/// dash offset, warps), its fill and stroke, or a transform property of an endpoint, of the
+/// dash offset, warps), its fill and stroke, a held morph endpoint's progress, or a transform property of an endpoint, of the
 /// morph's parent or of a node above either; directly, or through what such a value reads
 /// (reads.h: a read carries the binding times of what it reads, a captured one at every
 /// instant, since this runs before the solve). A runtime input in a value the bake does not

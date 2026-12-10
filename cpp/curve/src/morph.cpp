@@ -968,8 +968,26 @@ std::vector<double> aligned_manim_points(const PathD& path) {
         y = path.points[k - 1];
         pen = true;
         break;
+      case Verb::Line: {  // raised to a cubic as manim_points raises it (shape_key.cpp)
+        if (!pen) throw std::invalid_argument("morph: a segment before any move");
+        take(1);
+        const double ex = path.points[k - 2], ey = path.points[k - 1];
+        out.insert(out.end(), {x, y, (x + x + ex) / 3, (y + y + ey) / 3, (x + ex + ex) / 3, (y + ey + ey) / 3, ex, ey});
+        x = ex;
+        y = ey;
+        break;
+      }
+      case Verb::Quad: {
+        if (!pen) throw std::invalid_argument("morph: a segment before any move");
+        take(2);
+        const double cx = path.points[k - 4], cy = path.points[k - 3], ex = path.points[k - 2], ey = path.points[k - 1];
+        out.insert(out.end(), {x, y, (x + cx + cx) / 3, (y + cy + cy) / 3, (cx + cx + ex) / 3, (cy + cy + ey) / 3, ex, ey});
+        x = ex;
+        y = ey;
+        break;
+      }
       case Verb::Cubic:
-        if (!pen) throw std::invalid_argument("morph: a cubic before any move");
+        if (!pen) throw std::invalid_argument("morph: a segment before any move");
         take(3);
         out.insert(out.end(), {x, y});
         out.insert(out.end(), path.points.begin() + std::ptrdiff_t(k - 6), path.points.begin() + std::ptrdiff_t(k));
@@ -977,7 +995,7 @@ std::vector<double> aligned_manim_points(const PathD& path) {
         y = path.points[k - 1];
         break;
       case Verb::Close: break;
-      default: throw std::invalid_argument("morph: a verb aligned verbs do not hold");
+      default: throw std::invalid_argument("morph: an unknown verb");
     }
   }
   if (k != path.points.size()) throw std::invalid_argument("morph: points do not match the verbs");

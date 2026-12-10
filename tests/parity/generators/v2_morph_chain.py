@@ -89,6 +89,8 @@ CHAINS = [
     ("first_rate_ends_at_half", [circle, square, tri], [(0, half, 0.5), (0, linear, 1.0)], [1]),
     ("three_links", [circle, square, tri, pair], [(0, linear, 1.0)] * 3, [1, 2]),
     ("path_arcs", [circle, square, tri], [(PI / 2, linear, 1.0), (-PI / 3, linear, 1.0)], [1]),
+    # the held circle carries the null curves of the pair's unmatched subpath into the next link
+    ("pair_circle_pair", [pair, circle, pair], [(0, linear, 1.0), (0, linear, 1.0)], [1]),
 ]
 
 
