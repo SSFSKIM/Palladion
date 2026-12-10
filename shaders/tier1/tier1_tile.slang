@@ -77,6 +77,10 @@ T1_TILE_TRANSLUCENT(tileTranslucentL0, 0)
 T1_TILE_TRANSLUCENT(tileTranslucentL1, 1)
 T1_TILE_TRANSLUCENT(tileTranslucentL2, 2)
 
+// The depth of a card glyph's card at pixel p's centre and its slopes (tier1_card.slang's cardDepth):
+// (z, A, B), which tileSampleDepth takes to the fragment's sample.
+float3 tileCardDepth(uint gi, int2 p) { return cardDepth(gCard.glyphs[gi].meta.x, p); }
+
 // A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
 // (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
 // ddy(local), taken in the fragment function's own body.
@@ -161,5 +165,6 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     uint differ;
     float4 r = tileCombine(w, w, w, w, sm, differ);
     uint4 cd = tileCard(i.draw, i.world.xy, float4(i.nrm.xy, i.nrm.xy), i.world, front);
-    return r + float4(sm, z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
+    float3 cz = tileCardDepth(i.draw, int2(i.pos.xy));
+    return r + float4(sm, z + cz.x + cz.y + cz.z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
 }
