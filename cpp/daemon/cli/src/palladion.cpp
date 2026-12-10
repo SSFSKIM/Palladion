@@ -3,8 +3,11 @@
 // device, the pipelines and the caches, and one rendering executable keeps FD6's build id true).
 //
 //   palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST]
-//                    [--no-reuse] [--entity]
-//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG]
+//                    [--no-reuse] [--entity] [--no-cache]
+//   palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]
+//   palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12]
+//                    [--frames LIST] [--no-cache] [--cache-write]
+//   palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]
 //   palladion keys   <package> --preset NAME [--size WxH] --frames FILE
 //   palladion lint   <package>
 //   palladion dump   <package> [--out FILE] [--frames LIST]
@@ -14,9 +17,16 @@
 //   palladion daemon start|stop|status [--wait SECONDS]
 //
 // render writes raw frames to DIR/frames/ and DIR/frames.json (default <package>.render/).
-// keys prints {"render_epoch", "preset_key", "frames": [{"frame": <descriptor>, "frame_key",
-// "render_key"}]} and renders nothing; FILE holds a JSON array of frame descriptors
-// {"v": 1, "frame": <index on the package's frame grid>} (fields are added, never changed).
+// encode writes a video (default <package>.mp4 from the hardware sink, <package>.mkv from the
+// readback sink, lossless) and FILE.json listing each frame's render key.
+// frame renders one frame, by its index, to a PNG and prints {"frame", "index", "png",
+// "frame_key", "render_key", "render_epoch", "preset_key", "source", "tier1"}; DESCRIPTOR is an
+// index or a descriptor {"v": 1, "frame": N}.
+// --no-cache: the job neither reads nor writes the frame cache under the cache root (FD14).
+// keys prints {"render_epoch", "preset_key", "frames": [{"frame": <descriptor>, "index",
+// "frame_key", "render_key"}]} and renders nothing; FILE holds a JSON array of frame descriptors
+// {"v": 1, "frame": <index on the package's frame grid>} (fields are added, never changed), and
+// `index` is the frame index the descriptor resolves to.
 // blobs prints {"store", "blobs": [{"id", "size", "role", "present", "stored"}]}: every blob
 // the package names, looked up in the blob store. LIST is frames and ranges: 0,5,10-20.
 // Every command takes --blob-root DIR, the blob store (default: C6's, default_blob_root());
@@ -57,8 +67,11 @@ constexpr int kOk = 0, kError = 1, kUsage = 2, kDaemon = 3;
 
 const char* kUsageText =
     "usage: palladion render <package> [--preset NAME] [--size WxH] [--out DIR] [--frames LIST] [--no-reuse] "
-    "[--entity]\n"
-    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG]\n"
+    "[--entity] [--no-cache]\n"
+    "       palladion sheet  <package> [--preset NAME] [--size WxH] [--out PNG] [--no-cache]\n"
+    "       palladion encode <package> [--preset NAME] [--size WxH] [--out FILE] [--sink hardware|readback|nv12] "
+    "[--frames LIST] [--no-cache] [--cache-write]\n"
+    "       palladion frame  <package> --preset NAME [--size WxH] --frame DESCRIPTOR --png PATH [--no-cache]\n"
     "       palladion keys   <package> --preset NAME [--size WxH] --frames FILE\n"
     "       palladion lint   <package>\n"
     "       palladion dump   <package> [--out FILE] [--frames LIST]\n"
@@ -73,8 +86,10 @@ struct Usage : std::runtime_error {
 
 struct Args {
   std::string command, sub;
-  fs::path package, out, frames_file, blob_root;
-  std::string preset = "preview", frames;
+  fs::path package, out, frames_file, blob_root, png;
+  std::string preset = "preview", frames, sink = "hardware", descriptor;
+  bool cache = true;
+  bool cache_write = false;  // encode: also write the frame cache (it reads it whenever on)
   std::uint32_t width = 0, height = 0;
   bool reuse = true, entity = false, preset_given = false;
   double wait = 10;
@@ -98,6 +113,14 @@ Args parse(int argc, char** argv) {
       return argv[++i];
     };
     if (s == "--preset") a.preset = value(), a.preset_given = true;
+    else if (s == "--no-cache") a.cache = false;
+    else if (s == "--cache-write") a.cache_write = true;
+    else if (s == "--png") a.png = value();
+    else if (s == "--sink") {
+      a.sink = value();
+      if (a.sink != "hardware" && a.sink != "readback" && a.sink != "nv12")
+        throw Usage("--sink takes hardware, readback or nv12, got " + a.sink);
+    }
     else if (s == "--size") {
       const std::string v = value();
       const auto x = v.find('x');
@@ -107,10 +130,7 @@ Args parse(int argc, char** argv) {
     } else if (s == "--out") a.out = value();
     else if (s == "--blob-root") a.blob_root = value();
     else if (s == "--frame") {
-      const std::string v = value();
-      const std::optional<std::int64_t> f = cli::args::whole(v);
-      if (!f) throw Usage("--frame takes a frame number, got " + v);
-      a.frame = *f;
+      a.descriptor = value();
     } else if (s == "--at") {
       const std::string v = value();
       const auto p = cli::args::point(v);
@@ -132,13 +152,30 @@ Args parse(int argc, char** argv) {
   }
   if (pos.empty()) throw Usage("");
   a.command = pos[0];
+  if (!a.descriptor.empty()) {
+    // pick takes a frame number; frame takes a descriptor or a frame number.
+    std::optional<std::int64_t> f = cli::args::whole(a.descriptor);
+    if (!f && a.command == "frame") {
+      std::string error;
+      const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
+      const auto* ver = v ? v->get("v") : nullptr;
+      const auto* fr = v ? v->get("frame") : nullptr;
+      if (v && v->type == cli::json::Value::Type::Object && ver && ver->type == cli::json::Value::Type::Number &&
+          ver->number == 1 && fr && fr->type == cli::json::Value::Type::Number)
+        f = cli::args::integer(fr->text);
+      if (!f || *f < 0) throw Usage("--frame takes a frame index or a descriptor {\"v\": 1, \"frame\": <index>}, got " + a.descriptor);
+    }
+    if (!f) throw Usage("--frame takes a frame number, got " + a.descriptor);
+    a.frame = *f;
+  }
   if (a.command == "blob-root") {
     if (pos.size() != 1) throw Usage("palladion blob-root takes no argument");
   } else if (a.command == "daemon") {
     if (pos.size() != 2) throw Usage("palladion daemon takes start, stop or status");
     a.sub = pos[1];
   } else if (a.command == "render" || a.command == "sheet" || a.command == "keys" || a.command == "lint" ||
-             a.command == "dump" || a.command == "blobs" || a.command == "pick") {
+             a.command == "dump" || a.command == "blobs" || a.command == "pick" || a.command == "encode" ||
+             a.command == "frame") {
     if (pos.size() != 2) throw Usage("palladion " + a.command + " takes one package");
     a.package = fs::absolute(pos[1]).lexically_normal();
   } else {
@@ -273,14 +310,15 @@ int render(cli::Client& c, const Args& a) {
   const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateRenderRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str()));
+                                        out.c_str(), &frames, a.reuse, a.entity, package_hash(a).c_str(), a.cache));
   const cli::Reply reply = c.call("render", bytes(b));
   const auto* r = reply_as<W::RenderReply>(reply);
   const bool ok = print_outcome(r->outcome());
   if (ok)
-    std::printf("rendered %llu of %llu frames (%llu reused) at %ux%u on %s into %s; typeset calls %llu, backend "
-                "errors %u\n",
+    std::printf("rendered %llu of %llu frames (%llu reused, %llu cached) at %ux%u on %s into %s; typeset calls %llu, "
+                "backend errors %u\n",
                 (unsigned long long)r->rendered(), (unsigned long long)r->frames(), (unsigned long long)r->reused(),
+                (unsigned long long)r->cached(),
                 r->width(), r->height(), r->device() ? r->device()->c_str() : "", out.c_str(),
                 (unsigned long long)r->typeset_calls(), r->backend_errors());
   return ok && r->backend_errors() == 0 ? kOk : kError;
@@ -290,7 +328,7 @@ int sheet(cli::Client& c, const Args& a) {
   const fs::path out = a.out.empty() ? fs::path(a.package.string() + ".sheet.png") : fs::absolute(a.out);
   flatbuffers::FlatBufferBuilder b;
   b.Finish(W::CreateSheetRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(), settings(b, a),
-                                       out.c_str(), 12, 4, 480, package_hash(a).c_str()));
+                                       out.c_str(), 12, 4, 480, package_hash(a).c_str(), a.cache));
   const cli::Reply reply = c.call("sheet", bytes(b));
   const auto* r = reply_as<W::SheetReply>(reply);
   const bool ok = print_outcome(r->outcome());
@@ -314,16 +352,71 @@ int keys(cli::Client& c, const Args& a) {
   const cli::Reply reply = c.call("keys", bytes(b));
   const auto* r = reply_as<W::KeysReply>(reply);
   if (!print_outcome(r->outcome())) return kError;
-  if (!r->frame_keys() || !r->render_keys() || r->frame_keys()->size() != ds.size() || r->render_keys()->size() != ds.size())
+  if (!r->frames() || !r->frame_keys() || !r->render_keys() || r->frames()->size() != ds.size() ||
+      r->frame_keys()->size() != ds.size() || r->render_keys()->size() != ds.size())
     throw cli::DaemonError("the keys reply does not hold one key per frame");
   std::string o = "{\"render_epoch\": " + escape(r->render_epoch()->str()) + ", \"preset_key\": " +
                   escape(r->preset_key()->str()) + ", \"frames\": [";
   for (std::size_t i = 0; i < ds.size(); ++i)
-    o += std::string(i ? ", " : "") + "{\"frame\": " + write_json(ds[i]) + ", \"frame_key\": " +
+    o += std::string(i ? ", " : "") + "{\"frame\": " + write_json(ds[i]) + ", \"index\": " +
+         std::to_string(r->frames()->Get(std::uint32_t(i))) + ", \"frame_key\": " +
          escape(r->frame_keys()->Get(std::uint32_t(i))->str()) + ", \"render_key\": " +
          escape(r->render_keys()->Get(std::uint32_t(i))->str()) + "}";
   std::printf("%s]}\n", o.c_str());
   return kOk;
+}
+
+int encode(cli::Client& c, const Args& a) {
+  const fs::path out = a.out.empty() ? fs::path(a.package.string() + (a.sink == "readback" ? ".mkv" : a.sink == "nv12" ? ".nv12" : ".mp4"))
+                                     : fs::absolute(a.out);
+  const std::vector<std::int64_t> frames = a.frames.empty() ? std::vector<std::int64_t>{} : frame_list(a.frames);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateEncodeRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                        package_hash(a).c_str(), settings(b, a), out.c_str(), a.sink.c_str(), &frames,
+                                        a.cache, a.cache_write));
+  const cli::Reply reply = c.call("encode", bytes(b));
+  const auto* r = reply_as<W::EncodeReply>(reply);
+  const bool ok = print_outcome(r->outcome());
+  if (ok)
+    std::printf("encoded %llu frames (%llu rendered, %llu reused, %llu cached) at %ux%u, %u/%u fps, through the %s "
+                "sink on %s into %s; frame bytes read on the CPU %llu, cache readback bytes %llu, typeset calls %llu, "
+                "backend errors %u\n",
+                (unsigned long long)r->frames(), (unsigned long long)r->rendered(), (unsigned long long)r->reused(),
+                (unsigned long long)r->cached(), r->width(), r->height(), r->rate_num(), r->rate_den(),
+                r->sink() ? r->sink()->c_str() : "", r->device() ? r->device()->c_str() : "", out.c_str(),
+                (unsigned long long)r->frame_bytes_read_on_cpu(), (unsigned long long)r->cache_readback_bytes(),
+                (unsigned long long)r->typeset_calls(), r->backend_errors());
+  return ok && r->backend_errors() == 0 ? kOk : kError;
+}
+
+int frame(cli::Client& c, const Args& a) {
+  if (!a.preset_given) throw Usage("palladion frame needs --preset");
+  if (a.frame < 0) throw Usage("palladion frame needs --frame DESCRIPTOR");
+  if (a.png.empty()) throw Usage("palladion frame needs --png PATH");
+  const fs::path out = fs::absolute(a.png);
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(W::CreateFrameRequestDirect(b, palladion::daemon::jobs::kJobsSchemaId, a.package.c_str(),
+                                       package_hash(a).c_str(), settings(b, a), a.frame, out.c_str(), a.cache));
+  const cli::Reply reply = c.call("frame", bytes(b));
+  const auto* r = reply_as<W::FrameReply>(reply);
+  if (!print_outcome(r->outcome())) return kError;
+  auto str = [](const flatbuffers::String* s) { return escape(s ? s->str() : std::string()); };
+  // The frame as asked, written as JSON: the index parsed (000007 is 7), or the descriptor as
+  // the parser validated it.
+  std::string asked;
+  if (const std::optional<std::int64_t> n = cli::args::whole(a.descriptor)) {
+    asked = std::to_string(*n);
+  } else {
+    std::string error;
+    const std::optional<cli::json::Value> v = cli::json::parse(a.descriptor, error);
+    asked = v ? write_json(*v) : "null";
+  }
+  std::printf("{\"frame\": %s, \"index\": %lld, \"png\": %s, \"frame_key\": %s, \"render_key\": %s, "
+              "\"render_epoch\": %s, \"preset_key\": %s, \"source\": %s, \"tier1\": %s}\n",
+              asked.c_str(), (long long)r->frame(), str(r->out()).c_str(), str(r->frame_key()).c_str(),
+              str(r->render_key()).c_str(), str(r->render_epoch()).c_str(), str(r->preset_key()).c_str(),
+              str(r->source()).c_str(), r->tier1() ? "true" : "false");
+  return r->backend_errors() == 0 ? kOk : kError;
 }
 
 int lint(cli::Client& c, const Args& a) {
@@ -444,6 +537,8 @@ int main(int argc, char** argv) {
     if (a.command == "dump") return dump(c, a);
     if (a.command == "blobs") return blobs(c, a);
     if (a.command == "pick") return pick(c, a);
+    if (a.command == "encode") return encode(c, a);
+    if (a.command == "frame") return frame(c, a);
     return daemon(c, a);
   } catch (const Usage& u) {
     std::fprintf(stderr, "palladion: %s\n%s", u.what(), kUsageText);

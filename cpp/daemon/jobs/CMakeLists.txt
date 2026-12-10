@@ -1,6 +1,6 @@
 # cpp/daemon/jobs/ — owner K9 (C1 FD2, FD3, FD14): the build job's stages (pld_daemon_build: K1's
 # stages with the typeset and blob stages among them, no daemon needed) and palladiond's jobs
-# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, registered through
+# (pld_daemon_jobs: build, render, sheet, keys, lint, dump, blobs, pick, encode, frame, registered through
 # PALLADION_DAEMON_JOBS and linked whole into palladiond by cpp/daemon/core). The Python runner's
 # generated module (python/palladion/runner/jobs_fb.py) comes from the same schema.
 find_package(flatbuffers CONFIG REQUIRED)
@@ -41,14 +41,15 @@ target_include_directories(pld_daemon_jobs_wire INTERFACE "${_gen}")
 target_link_libraries(pld_daemon_jobs_wire INTERFACE flatbuffers::flatbuffers)
 
 pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
-  PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire)
+  PUBLIC_DEPS pld_daemon_build pld_daemon_core pld_render_delegate pld_daemon_lint pld_daemon_jobs_wire pld_media)
 
 # The jobs in process: refusals that come before a device (jobs_test) and the render-side ones
 # (jobs_gpu_test, on this host's device).
 pld_test(pld_daemon_jobs_test SOURCES tests/jobs_test.cpp DEPS pld_daemon_jobs pld_ir_build)
 target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_CURRENT_SOURCE_DIR}/src")  # frame_files.h
-pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp DEPS pld_daemon_jobs pld_ir_build pld_typeset LABELS gpu)
+pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
+  DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests")
 if(APPLE)
