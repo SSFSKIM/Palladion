@@ -1089,6 +1089,19 @@ TEST(Morph, MorphsThatNameEachOtherAreRefused) {
   EXPECT_FALSE(d.contains("MORPH_ENDPOINT")) << messages(d);  // both held, at zero length
   EXPECT_NE(messages(d).find("node " + std::to_string(f.one)), std::string::npos) << messages(d);
   EXPECT_NE(messages(d).find("node " + std::to_string(f.two)), std::string::npos) << messages(d);
+  // A morph of itself over a span of its own, on a built package: the cycle alone, not also an
+  // endpoint that has not ended by its own start.
+  {
+    std::unique_ptr<S::ScenePackageT> u(built->container->package()->UnPack());
+    u->composition->nodes[f.one]->kind.AsPath2D()->source.AsMorph()->target = f.one;
+    flatbuffers::FlatBufferBuilder self;
+    self.Finish(S::ScenePackage::Pack(self, u.get()));
+    ir::Diagnostics e;
+    EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(self.GetBufferPointer()), e));
+    EXPECT_TRUE(e.contains("EXPR_READ_CYCLE")) << messages(e);
+    EXPECT_FALSE(e.contains("MORPH_ENDPOINT")) << messages(e);
+    EXPECT_EQ(e.items().size(), 1u) << messages(e);
+  }
 }
 
 // A closed contour whose ends, part way, are apart by more than manim_points' 1e-4 (they are
@@ -1418,6 +1431,16 @@ TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
                   std::string::npos)
             << messages(d);
     }
+  // A plain path may carry a progress (it does nothing there): on a slider it is no refusal of
+  // the morph that names the path, whose bake does not read it.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto a = s.path(0, data_of(kSquare)), tri = s.path(0, data_of(kTriangle));
+  s.base(a, P::MorphProgress, expr({s.slider("k").id}));
+  morph(s, 0, a, tri, iv);
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
 }
 
 // ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)

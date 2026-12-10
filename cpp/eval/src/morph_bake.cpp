@@ -91,12 +91,14 @@ constexpr const char* kRootNames[3] = {"source", "target", "parent"};
 /// `node`, itself a Morph, has not ended by then: still playing, or not yet started, where its
 /// shape is not one Manim's object holds. True where it has, and where the package holds no
 /// solved intervals to tell by (the wire form: the build decides it after the solve, in
-/// plan_morphs). An interval that does not exist is reported by check_morphs.
+/// plan_morphs), and where the endpoint is the morph itself (a cycle, no_endpoint_cycle's). An
+/// interval that does not exist is reported by check_morphs.
 bool held_endpoint(const S::ScenePackage& pkg, std::uint32_t node, std::size_t k, ir::Diagnostics& d) {
   const S::Composition& comp = *pkg.composition();
   const S::Morph& m = *morph_of(*comp.nodes()->Get(node));
   const std::uint32_t end = k == 0 ? m.source() : m.target();
-  const S::Morph* e = end < comp.nodes()->size() ? morph_of(*comp.nodes()->Get(end)) : nullptr;
+  // The morph itself is a cycle, which check_morphs' walk over endpoints reports alone.
+  const S::Morph* e = end < comp.nodes()->size() && end != node ? morph_of(*comp.nodes()->Get(end)) : nullptr;
   const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
   if (e == nullptr || solved == nullptr || m.interval() >= solved->size() || e->interval() >= solved->size())
     return true;
@@ -481,8 +483,11 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
     for (std::size_t k = 0; k < roots.size() && !found; ++k) {
       // An endpoint's points, style and transform; of every node above it, and of the
       // morph's parent, the transform.
-      // A morph endpoint, held at its end (C3 AD15), is its points and style at its progress.
-      std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartProgress | kPartTransform : kPartTransform;
+      // A morph endpoint, held at its end (C3 AD15), is its points and style at its progress;
+      // any other node's progress (a plain path may carry one) is not read.
+      const bool held_morph = k < 2 && roots[k] >= 0 && morph_of(*comp.nodes()->Get(std::uint32_t(roots[k])));
+      std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
+      if (held_morph) held |= kPartProgress;
       for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
         const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
         held = kPartTransform;
@@ -552,9 +557,9 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       const S::Node& e = *nodes->Get(ends[k]);
       const S::NodeKind kind = e.kind_type();
       auto what = [&] { return std::string(kRootNames[k]) + " " + name_of(*comp, ends[k]) + " is "; };
-      if (morph_of(e))  // a morph held at its end (C3 AD15), where the package is solved
+      if (morph_of(e)) {  // a morph held at its end (C3 AD15), where the package is solved
         ok = held_endpoint(pkg, i, k, d) && ok;
-      else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
+      } else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
                kind != S::NodeKind::Glyph)
         ok = bad(what() + "a " + std::string(S::EnumNameNodeKind(kind)) + ", which has no control points to morph") &&
              ok;
