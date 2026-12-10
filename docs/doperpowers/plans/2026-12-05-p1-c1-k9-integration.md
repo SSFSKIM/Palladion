@@ -15,7 +15,10 @@ When `K9` is on trunk, an agent's scene script travels the path Phase 1 is built
 
   Passing on Metal (this Mac) and on Vulkan (the L4), with validation on. Both fixes it waited on, K3.c's detach and K6's resolve, are on trunk. It lands as `c1/k9a`'s pull request.
 - [x] M2 — the fixture (gate `K9.b`). On trunk in the tenth landing (2026-12-09, pull request #105, merge 33d77ccf), with `G5` on the fixture (#106) at 61.58 dB on both backends against `FD15`'s 48. The report's hand-off section says what of M3 is already on trunk.
-- [ ] M3 — keys, encode, examples, measurements (gate `K9.c`); whole-branch review at `high`.
+- [ ] M3 — keys, encode, examples, measurements (gate `K9.c`); whole-branch review at `high`. In part on trunk:
+  - The frame cache and the `encode` and `frame` jobs (#138) and the examples (#149) landed in the twelfth landing (2026-12-10, merge b6f793b6). `examples-xbackend` was reported, not gated, and rendered one package on both backends (#197, thirteenth landing, merge dfd17249).
+  - `G4`'s encode rows and `G6`'s rows are in the report, as are the writer sweep on both hosts and the edit-loop rows. `G7`'s clips were produced; the owner accepted them.
+  - Left: PR 3 (the anchor form of the frame descriptor, `eval::frame_of` and `"within"`, with C6's end-to-end conditioning test), which waits for `Read.frame` and `GeneratedClip` in the schema; then the whole-branch review at `high`.
 
 ## Plan of Work
 
