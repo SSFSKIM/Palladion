@@ -40,13 +40,12 @@ class GenerationWarning(UserWarning):
     request or conditioning changed since it was made (C6's `STALE_CONDITIONING`), a draft is
     bound where the scene wants final (`DRAFT_ASSET_BOUND`), or a video is declared and placed
     on no timeline (`GENERATED_VIDEO_UNPLACED`). The runner reports each as a builder
-    diagnostic (`code`, `asset_id`, `text`)."""
+    diagnostic (`code`, `asset_id`, `text`); its code is registered as a warning
+    (cpp/ir/diagnostics/), which the tests check and the constructor does not."""
 
     def __init__(self, code: str, asset_id: str, message: str):
-        from palladion.ir.diagnostics import registry
-
-        if registry()[code].severity != "warning":  # a KeyError for a code no registry file defines
-            raise ValueError(f"{code} is not a warning code")
+        # Never consults the registry: a code no registry file defines still reaches the runner,
+        # which records it as an error (tests hold every code the SDK uses to the registry).
         self.code, self.asset_id, self.text = code, asset_id, message
         self.reissued = False  # True for a declaration's warning given again with the requests
         super().__init__(f"{code}: {asset_id}: {message}")
@@ -656,7 +655,7 @@ def check_requests(scene) -> None:
     declared and placed on no timeline as authored (main's ruling): its declaration still
     orders it, so the materializer would buy a draft no frame shows. A copy of a video placed
     on the timeline places it."""
-    placed = {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo)}
+    placed = {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo) and it.scene is scene}
     for g in scene.generated:
         for code, message, file, line in g.__dict__.get("_warned", ()):
             again = GenerationWarning(code, g.asset_id, message)
