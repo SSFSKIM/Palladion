@@ -1,8 +1,10 @@
 """A path whose control points are expressions (C3 AD6; V3's M5): the node is an
 `ExprPath`, chosen at construction; the base state holds numbers and `Expr`s; the
-structure (subpath splits, closes) is decided by equal numbers or by the same
-expression object; reads reduce to expressions, and a read that needs a number raises
-root I1's guard at the author's line."""
+structure (where subpaths split) and the path's own closure reads (`is_closed`, the
+smoother's) are decided by equal numbers or by the same expression object; reads reduce
+to expressions, and a read that needs a number raises root I1's guard at the author's
+line. The node states no Close: whether a stroked subpath closes is the engine's, in
+scene units (C3 AD4; C1's K5.c)."""
 
 from __future__ import annotations
 
@@ -90,11 +92,11 @@ def test_the_node_is_an_expression_path_chosen_at_construction_and_never_swapped
     assert isinstance(Ring().node, ExprPath) and isinstance(Ring(expression_points=False).node, CorePath)
 
 
-def test_an_arc_of_a_trackers_radius_emits_cubics_closed_where_its_numbers_were_equal() -> None:
+def test_an_arc_of_a_trackers_radius_emits_cubics_and_reads_closed_where_its_numbers_were_equal() -> None:
     t = ValueTracker(1.0)
     c = circle(t.value)
     n = c.node
-    assert list(n.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+    assert list(n.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and c.is_closed()
     assert len(n.points) == 2 * (1 + 3 * 8) and all(isinstance(x, X.Expr) for x in n.points)
     reads = {leaf.owner for x in n.points for leaf in X.leaves(x) if leaf.op == Op.Read}
     assert {(r.node, r.captured) for r in reads} == {(t.node, False)}
@@ -106,7 +108,7 @@ def test_an_arc_of_a_trackers_radius_emits_cubics_closed_where_its_numbers_were_
 def test_a_constant_leaf_is_emitted_and_read_as_a_number() -> None:
     p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UR, ORIGIN])
     n = p.node
-    assert isinstance(n, ExprPath) and list(n.verbs) == [V.MoveTo] + [V.CubicTo] * 3 + [V.Close]
+    assert isinstance(n, ExprPath) and list(n.verbs) == [V.MoveTo] + [V.CubicTo] * 3
     assert all(x.op == Op.Const for x in n.points)
     ref = VMobject().set_points_as_corners([ORIGIN, RIGHT, UR, ORIGIN]).node.points
     assert [x.value for x in n.points] == list(ref)
@@ -118,7 +120,7 @@ def test_a_constant_leaf_is_emitted_and_read_as_a_number() -> None:
 
 # -- structure, decided without evaluating -------------------------------------------------
 
-def test_a_rectangle_around_a_live_target_closes_by_the_identity_of_its_corners() -> None:
+def test_a_rectangle_around_a_live_target_reads_closed_by_the_identity_of_its_corners() -> None:
     target = square().shift(RIGHT * 2)
     live = target.live
     buff = 0.25
@@ -126,7 +128,7 @@ def test_a_rectangle_around_a_live_target_closes_by_the_identity_of_its_corners(
     dr, dl = live.get_corner(DR) + buff * DR, live.get_corner(DL) + buff * DL
     rect = VMobject(expression_points=True).set_points_as_corners([ul, ur, dr, dl, ul])
     n = rect.node
-    assert list(n.verbs) == [V.MoveTo] + [V.CubicTo] * 4 + [V.Close]
+    assert list(n.verbs) == [V.MoveTo] + [V.CubicTo] * 4 and rect.is_closed()
     reads = {leaf.owner for x in n.points if isinstance(x, X.Expr) for leaf in X.leaves(x) if leaf.op == Op.Read}
     assert reads and all(r.node is target.node and not r.captured for r in reads)
 
@@ -146,7 +148,7 @@ def test_a_surrounding_rectangle_built_as_manim_builds_it_follows_its_target() -
     rect = VMobject(expression_points=True).set_points_as_corners([UR, UL, DL, DR, UR])
     rect.stretch_to_fit_width(target.live.width + 0.5).stretch_to_fit_height(target.live.height + 0.5)
     rect.move_to(target.live)
-    assert list(rect.node.verbs) == [V.MoveTo] + [V.CubicTo] * 4 + [V.Close]
+    assert list(rect.node.verbs) == [V.MoveTo] + [V.CubicTo] * 4 and rect.is_closed()
 
     def box(e):
         lo, hi = (-1.0, 2.0, 0.0), (3.0, 3.0, 0.0)  # the target as the engine reads it later
@@ -162,14 +164,15 @@ def test_points_equal_only_at_some_instants_leave_the_path_open_and_split() -> N
     assert list(p.node.verbs) == [V.MoveTo, V.CubicTo, V.CubicTo]  # equal when R >= 0 only: open
     assert not p.is_closed()
     p.close_path()  # the author closes it: a line back to the very first point
-    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3 + [V.Close] and p.is_closed()
+    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3 and p.is_closed()
+    assert p.points[-1][0] is p.points[0][0]  # the line ends on that very expression object
 
     q = VMobject(expression_points=True)
     q.add_cubic_bezier_curve(ORIGIN, UP, point([R, 1, 0]), point([R, 0, 0]))
     q.add_cubic_bezier_curve(point([R, 0, 0]), RIGHT, RIGHT, point([R * 2, 0, 0]))  # the same Expr: continues
     q.add_cubic_bezier_curve(point([R * 2, 0.0, 0]), DOWN, DOWN, ORIGIN)  # an equal Expr is the same object
     q.add_cubic_bezier_curve(point([R - abs(R), 0.0, 0]), DOWN, DOWN, ORIGIN)  # 0 only while R >= 0: a new subpath
-    assert list(q.node.verbs) == [V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo, V.Close, V.MoveTo, V.CubicTo]
+    assert list(q.node.verbs) == [V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo, V.MoveTo, V.CubicTo]
     assert len(q.get_subpaths()) == 2
 
 
@@ -177,7 +180,7 @@ def test_close_path_closes_a_path_moved_by_an_expression() -> None:
     p = VMobject(expression_points=True).set_points_as_corners([point([R, 0, 0]), UP, RIGHT])
     p.shift(point([0, R, 0]))  # the translation, not the points
     p.close_path()
-    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3 + [V.Close]
+    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3 and p.is_closed()
 
 
 # -- edits -----------------------------------------------------------------------------------
@@ -186,16 +189,16 @@ def test_an_expression_scale_and_stretch_map_the_points_by_object_arithmetic() -
     p = square().copy()
     e = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UR, UP, ORIGIN])
     e.stretch(R, 0).scale(R, about_point=ORIGIN).shift(RIGHT)
-    assert list(e.node.verbs) == [V.MoveTo] + [V.CubicTo] * 4 + [V.Close]
+    assert list(e.node.verbs) == [V.MoveTo] + [V.CubicTo] * 4 and e.is_closed()
     for r in (0.5, 2.0):
         ref = p.copy().stretch(r, 0).scale(r, about_point=ORIGIN).shift(RIGHT)
         assert np.allclose(at(e.points, radius(r)), ref.points)
         assert ev(e.width, radius(r)) == pytest.approx(r * r) and ev(e.height, radius(r)) == pytest.approx(r)
     t = ValueTracker(2.0)
     e.stretch(t.value, 1, about_edge=DOWN)  # a tracker's value, about an edge that is an expression
-    assert e.node.points and list(e.node.verbs)[-1] == V.Close
+    assert e.node.points and list(e.node.verbs) == [V.MoveTo] + [V.CubicTo] * 4 and e.is_closed()
     e.apply_matrix(np.array([[R, 0], [0, 1]], dtype=object))
-    assert list(e.node.verbs)[-1] == V.Close
+    assert list(e.node.verbs) == [V.MoveTo] + [V.CubicTo] * 4 and e.is_closed()
 
 
 def test_a_group_of_expression_paths_takes_an_expression_scale() -> None:
@@ -332,16 +335,16 @@ def test_a_circle_of_a_tweened_trackers_radius_builds_and_evaluates(pld_ir) -> N
 # -- review findings (af9de5dc..7d0726c8), each as it was met ---------------------------------
 
 def test_the_structure_is_decided_without_moving_a_point() -> None:
-    # Manim considers these ends equal (within 1e-5 of 1e6), so the path closes; an
+    # Manim considers these ends equal (within 1e-5 of 1e6), so the path is closed; an
     # expression map keeps the decision and leaves every coordinate where it was.
     p = VMobject(expression_points=True).set_points_as_corners([(1e6, 0, 0), (1000001, 2, 0), (1000005, 0, 0)])
-    assert list(p.node.verbs)[-1] == V.Close
+    assert p.is_closed()
     p.stretch(R, 1, about_point=ORIGIN)
-    assert list(p.node.verbs)[-1] == V.Close
+    assert p.is_closed() and list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 2
     assert p.points[-1][0] == 1000005.0 and p.points[0][0] == 1e6
     # a circle scaled by an expression: its seam differs by 1e-16 times the radius
     c = circle(R)
-    assert list(c.node.verbs)[-1] == V.Close and c.points[-1][1] is not c.points[0][1]
+    assert c.is_closed() and c.points[-1][1] is not c.points[0][1]
 
 
 def test_an_expression_map_about_the_origin_leaves_no_zero_product_in_the_translation() -> None:
@@ -378,7 +381,7 @@ def test_a_layout_items_points_are_admitted_and_keep_their_structure() -> None:
     with pytest.raises(TypeError, match="captured"):
         p.stretch(ValueTracker(2.0).node.read("value", 0, captured=True), 0, about_point=ORIGIN)
     p.scale(ValueTracker(2.0).value, about_point=ORIGIN)
-    assert list(p.node.verbs)[-1] == V.Close
+    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and p.is_closed()
 
 
 def test_the_center_of_mass_reduces_to_an_expression() -> None:
@@ -512,11 +515,11 @@ def test_independently_written_expressions_join_by_identity_only() -> None:
     # equal coefficients up to Manim's tolerance, yet five units apart at R = 1
     p = VMobject(expression_points=True).set_points_as_corners(
         [point([R * 1e6 - 1e6, 0, 0]), UP * 5, point([R * 1e6 - 999995, 0, 0])])
-    assert list(p.node.verbs)[-1] != V.Close and not p.is_closed()
+    assert not p.is_closed()
     # equal by exact algebra, not in f64
     q = VMobject(expression_points=True).set_points_as_corners(
         [point([(R + 2.0 ** 54) - 2.0 ** 54, 0, 0]), UP, point([R, 0, 0])])
-    assert list(q.node.verbs)[-1] != V.Close
+    assert not q.is_closed()
 
 
 def test_a_shared_doubling_is_compared_in_constant_time() -> None:
@@ -527,18 +530,20 @@ def test_a_shared_doubling_is_compared_in_constant_time() -> None:
         v = v + v
     start = time.perf_counter()
     p = VMobject(expression_points=True).set_points_as_corners([point([v, 0, 0]), UP, point([v * 1.5, 0, 0])])
-    assert time.perf_counter() - start < 1.0 and list(p.node.verbs)[-1] != V.Close
+    assert not p.is_closed() and time.perf_counter() - start < 1.0
 
 
 def test_a_circle_stays_closed_through_many_expression_scales_and_a_reversal() -> None:
     c = circle(1.0)
     for _ in range(40):
         c.scale(R, about_point=ORIGIN)
-    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close] and c.is_closed()
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and c.is_closed()
     c.shift(RIGHT).reverse_points()
-    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
-    c.make_smooth()
-    assert list(c.node.verbs)[-1] == V.Close
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and c.is_closed()
+    c.make_smooth()  # smoothed as closed (`_alias_closed`): the constant circle's handles at the seam
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and c.is_closed()
+    ref = circle(1.0, expression_points=False).shift(RIGHT).reverse_points().make_smooth()
+    assert np.allclose(at(c.points, radius(1.0)), ref.points, atol=1e-12)
 
 
 def test_a_refused_layout_edit_leaves_the_node_as_it_was() -> None:
@@ -597,8 +602,25 @@ def test_numbers_are_decided_afresh_as_on_a_constant_path(build) -> None:
 def test_a_circle_of_an_expression_radius_stays_closed_where_its_anchors_stay(edit) -> None:
     out = edit(circle(R))
     verbs = list(out.node.verbs)
-    assert verbs[0] == V.MoveTo and V.Close in verbs  # the circle's subpath, closed
-    assert set(verbs[1:verbs.index(V.Close)]) == {V.CubicTo} and verbs.index(V.Close) >= 9
+    end = verbs.index(V.MoveTo, 1) if V.MoveTo in verbs[1:] else len(verbs)
+    assert verbs[0] == V.MoveTo and set(verbs[1:end]) == {V.CubicTo} and end >= 9  # the circle's subpath, whole
+    first = out.get_subpaths()[0]
+    assert first[-1][1] is not first[0][1]  # the seam is two expressions, known as one
+    assert out.consider_points_equals(first[0], first[-1])  # the circle's subpath, closed
+
+
+def test_is_closed_keeps_its_ends_through_an_expression_map_where_no_subpath_has_them_both() -> None:
+    # Manim's `is_closed` compares the first and the last point; here they are 1e-12 apart
+    # and in two subpaths (2 apart in z), so the ends' alias is the path's own pair to learn.
+    def build(mk):
+        p = mk()
+        p.add_cubic_bezier_curve((1, 1, 0), UP, UP, (2, 0, 0))
+        p.add_cubic_bezier_curve((2, 0, 2), UP, UP, (1 + 1e-12, 1, 0))
+        return p
+    e, c = _both(build)
+    e.scale(R, about_point=ORIGIN)
+    assert len(e.get_subpaths()) == 2 and e.points[-1][0] is not e.points[0][0]
+    assert e.is_closed() and c.scale(1.0, about_point=ORIGIN).is_closed()
 
 
 def test_put_start_and_end_on_refuses_a_captured_end_before_moving_anything() -> None:
@@ -626,20 +648,20 @@ def test_a_refused_transform_writes_no_style() -> None:
 
 # -- review round 4 (9712fbd5) ----------------------------------------------------------------
 
-def test_an_appended_circle_drawn_through_an_owner_keeps_its_close() -> None:
+def test_an_appended_circle_drawn_through_an_owner_stays_closed() -> None:
     c = circle(R)
     InWorld(c).shift(2 * UP)  # appending bakes the owner's transform into the points
     d = VMobject(expression_points=True)
     d.append_vectorized_mobject(c)
-    assert list(d.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+    assert list(d.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and d.is_closed()
 
 
-def test_reads_agree_with_the_verbs_under_a_node_translation_set_directly() -> None:
+def test_close_path_agrees_with_is_closed_under_a_node_translation_set_directly() -> None:
     c = circle(R)
     c.node.translation = (0.0, 2.0, 0.0)
-    assert list(c.node.verbs)[-1] == V.Close and c.is_closed()
-    c.close_path()
-    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+    assert c.is_closed()
+    c.close_path()  # closed already: no line is added
+    assert list(c.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8
 
 
 def test_the_smoother_keeps_its_own_closure_predicate_through_an_expression_scale() -> None:
@@ -659,12 +681,12 @@ def test_new_points_give_the_same_verbs_on_a_reused_path_and_a_fresh_one() -> No
 
 # -- review round 5 (b93a8e60) ----------------------------------------------------------------
 
-def test_a_constant_circle_drawn_through_an_expression_owner_keeps_its_close_when_appended() -> None:
+def test_a_constant_circle_drawn_through_an_expression_owner_stays_closed_when_appended() -> None:
     src = circle(1.0, expression_points=False)
     InWorld(src).shift(point([0, R, 0]))
     d = VMobject(expression_points=True)
     d.append_vectorized_mobject(src)
-    assert list(d.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 + [V.Close]
+    assert list(d.node.verbs) == [V.MoveTo] + [V.CubicTo] * 8 and d.is_closed()
 
 
 def test_a_constant_path_reads_its_closure_through_its_node() -> None:

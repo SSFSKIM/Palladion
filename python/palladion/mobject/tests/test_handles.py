@@ -3,6 +3,10 @@ how a path's control points reach its node, and what a copy is."""
 
 from __future__ import annotations
 
+import os
+import subprocess
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -13,7 +17,7 @@ from palladion.layout import Flex
 from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject, point
 from palladion.plot import Axes
 from palladion.theme import DOWN, ORIGIN, RIGHT, UP
-from palladion.timeline import Scene
+from palladion.timeline import Scene, Sequential, Wait
 
 V = fb.PathVerb
 
@@ -28,11 +32,59 @@ def test_a_path_reaches_its_node_as_cairo_is_told() -> None:
     p.start_new_path((3, 0, 0)).add_line_to((4, 0, 0)).add_line_to((4, 1, 0)).close_path()
     n = p.node
     assert isinstance(n, CorePath) and n.type_name == "VMobject" and n.key == "p"
-    assert list(n.verbs) == [V.MoveTo, V.CubicTo, V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo, V.Close]
+    # no Close: whether a stroked subpath closes is the engine's, in scene units (C3 AD4)
+    assert list(n.verbs) == [V.MoveTo, V.CubicTo, V.MoveTo, V.CubicTo, V.CubicTo, V.CubicTo]
     pts = n.points.reshape(-1, 2)
     assert np.allclose(pts[:4], [(0, 0), (0.4, 2.2), (1.7, -1.6), (2, 0.3)]) and np.allclose(pts[4], (3, 0))
+    assert np.array_equal(pts[-1], pts[4])  # close_path's line ends on the subpath's start
     p.shift(UP)
     assert np.allclose(n.points.reshape(-1, 2)[0], (0, 1))
+
+
+# Ends 5e-7 apart: one point by Manim's `consider_points_equals_2d` (1e-6 + 1e-5 |x|) in
+# the path's own units, two once a scale of 100 takes them to the scene.
+SEAM = [ORIGIN, 0.02 * UP, 0.02 * RIGHT, (5e-7, 0, 0)]
+
+
+def test_a_path_whose_ends_meet_only_in_its_own_units_states_no_close() -> None:
+    # The engine decides closure on the points in scene units (C1's K5.c); a Close the SDK
+    # wrote from its own units would reach the stroker closed where Manim leaves it open.
+    p = VMobject(key="p").set_points_as_corners(SEAM)
+    ends = p.node.points.reshape(-1, 2)[[0, -1]]
+    assert p.consider_points_equals_2d(*ends)  # the ends meet in the path's own units
+    p.node.scale = (100.0, 100.0, 1.0)
+    assert not p.is_closed()  # Manim's own test, on the points as read in the scene
+    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3
+
+
+def test_the_engine_leaves_a_seam_open_that_is_apart_in_scene_units(pld_ir) -> None:
+    # The stroke's outline as the renderer draws it (`pld-overlay-pdl`, the renderer's own
+    # stroker), against the same path given an explicit Close: alike where the ends meet in
+    # the scene (the engine joins them itself), different where they do not.
+    tool = Path(pld_ir.exe).parents[2] / "bin" / "pld-overlay-pdl"
+    if not tool.is_file():
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail(f"PALLADION_REQUIRE_PLD_IR=1 and no {tool}: build the release preset")
+        pytest.skip(f"no {tool} (build the release preset)")
+
+    def outline(end, closed: bool, name: str) -> bytes:
+        s = Scene()
+        p = VMobject(key="p").set_points_as_corners([*SEAM[:-1], end])
+        p.node.scale = (100.0, 100.0, 1.0)
+        if closed:
+            p.node.verbs = np.append(p.node.verbs, V.Close).astype(np.uint8)
+        s.add(p)
+        s.timeline = Sequential(Wait(0.1))
+        built = pld_ir.build(s, name)
+        assert built.returncode == 0, built.stderr
+        out = pld_ir.tmp / f"{name}.pdl"
+        run = subprocess.run([str(tool), str(pld_ir.tmp / f"{name}.pldn"), "--frame", "0", "--size", "640x360",
+                              "--out", str(out)], capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        return out.read_bytes()
+
+    assert outline(ORIGIN, False, "met") == outline(ORIGIN, True, "met_closed")
+    assert outline(SEAM[-1], False, "apart") != outline(SEAM[-1], True, "apart_closed")
 
 
 def test_manims_style_defaults_and_keywords() -> None:
