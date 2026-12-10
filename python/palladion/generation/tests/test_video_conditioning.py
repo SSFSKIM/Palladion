@@ -247,3 +247,30 @@ def test_the_runner_writes_the_descriptors_c6_reads(tmp_path) -> None:
         {"role": "first_frame", "source": render("gen/b", "start", -1)},
         {"role": "last_frame", "source": render("gen/a", "start", 0)}]]
     assert doc is not None
+
+
+CONDITIONING_REFUSALS = [
+    ("first= of no kind", lambda s, o: s.video("gen/v", "p", duration_s=2, first=42)),
+    ("last= without first=", lambda s, o: s.video("gen/v", "p", duration_s=2, last=True)),
+    ("a frame inside its own span", lambda s, o: s.video("gen/v", "p", duration_s=2,
+                                                         first=s.frame("gen/v", "end", -1))),
+    ("a frame of another scene", lambda s, o: s.video("gen/v", "p", duration_s=2, first=o.frame("gen/x"))),
+    ("an image of another scene as first=", lambda s, o: s.video("gen/v", "p", duration_s=2, first=o.image(
+        "gen/o", "p", model=IMAGE_MODEL))),
+    ("a duplicate id with a bad first=", lambda s, o: s.video("gen/taken", "p", duration_s=2, first=42)),
+    ("a rendered frame as reference video", lambda s, o: s.video("gen/v", "p", duration_s=2,
+                                                                 reference_video=s.frame("gen/taken"))),
+]
+
+
+@pytest.mark.parametrize("name, how", CONDITIONING_REFUSALS, ids=[r[0] for r in CONDITIONING_REFUSALS])
+def test_a_refused_conditioned_declaration_leaves_its_scene_as_it_was(tmp_path, name, how) -> None:
+    from palladion.generation.tests.test_video_record import _state
+
+    s = scene(tmp_path)
+    s.video("gen/taken", "a clip", duration_s=2)
+    other = scene(tmp_path / "other")
+    before = _state(s)
+    with pytest.raises(Exception):
+        how(s, other)
+    assert _state(s) == before, name

@@ -213,10 +213,9 @@ class _Generated:
 
     def _declare(self, scene, asset_id: str, kind: str, spec: dict, *, tier, conditioning, renditions,
                  attempt_cap) -> None:
-        """Declares the request in `scene` (`scene.generated`, `scene.requests`), whether made by
-        the scene's verb or constructed directly: its id unique in the scene, the request checked
-        by C6's validator, its binding read; nothing is declared when any of it is refused."""
-        scene._unique(asset_id)
+        """The request, checked by C6's validator (the last check of a declaration), and its
+        binding read. The constructor checks the id's uniqueness first, makes every other check
+        before this, and registers the asset last (`_register`)."""
         self.scene, self.asset_id = scene, asset_id
         request = {"id": asset_id, "kind": kind, "tier": tier, "spec": spec}
         if conditioning:
@@ -232,8 +231,13 @@ class _Generated:
         _validate(scene, request)
         self.request = request
         self._read_binding(file, line)
-        scene.generated.append(self)
-        scene._declared.append(self)
+
+    def _register(self) -> None:
+        """Declares the asset in its scene (`scene.generated`, `scene.requests`), whether made
+        by the scene's verb or constructed directly: the last step of a construction that
+        succeeded, so one that raised leaves nothing behind and its id free."""
+        self.scene.generated.append(self)
+        self.scene._declared.append(self)
 
     def _read_binding(self, file: str, line: int) -> None:
         from palladion_materializer.plates import declared_size, plate
@@ -294,6 +298,7 @@ class GeneratedImage(_Generated):
 
     def __init__(self, scene, /, asset_id: str, prompt: str, *, model, aspect=None, background=None, seed=None,
                  references=(), tier="draft", quality=None, attempt_cap=None, **extra):
+        scene._unique(asset_id)  # before anything else the call could refuse
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "aspect": _aspect(scene, aspect)}
         if background is not None:
             spec["background"] = background
@@ -304,6 +309,7 @@ class GeneratedImage(_Generated):
                       conditioning=_conditioning(scene, references, None),
                       renditions={"final": {"quality": quality}} if quality is not None else None,
                       attempt_cap=attempt_cap)
+        self._register()
 
     def __repr__(self) -> str:
         return f"GeneratedImage({self.asset_id!r}, {self.status.status})"
@@ -323,6 +329,7 @@ class GeneratedVideo(_Generated, Animation):
     def __init__(self, scene, /, asset_id: str, prompt: str, *, duration_s, model=VIDEO_MODEL, aspect=None,
                  audio=False, seed=None, first=None, last=None, references=(), reference_video=None, tier="draft",
                  resolution=None, attempt_cap=None, **extra):
+        scene._unique(asset_id)  # before anything else the call could refuse
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "duration_s": duration_s,
                 "aspect": _aspect(scene, aspect), "audio": audio}
         if seed is not None:
@@ -334,13 +341,16 @@ class GeneratedVideo(_Generated, Animation):
         frames = (math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
                   if isinstance(duration_s, int) and not isinstance(duration_s, bool) else 0)
         _refuse_own_span(asset_id, frames, conditioning)
-        self._declare(scene, asset_id, "video", spec, tier=tier, conditioning=conditioning,
-                      renditions={"final": {"resolution": resolution}} if resolution is not None else None,
-                      attempt_cap=attempt_cap)
+        # Everything that can refuse runs before the binding is read (it reads the scene's lock
+        # directory, after which the author cannot set it) and before the asset is registered.
         Animation.__init__(self, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
                            key=asset_id)
         self._declared_length = self.length
         self.frames = frames
+        self._declare(scene, asset_id, "video", spec, tier=tier, conditioning=conditioning,
+                      renditions={"final": {"resolution": resolution}} if resolution is not None else None,
+                      attempt_cap=attempt_cap)
+        self._register()
 
     def _plan(self, compiler) -> None:
         """Refuses, at the compile, a video on another scene's timeline (its request is that
@@ -369,12 +379,16 @@ class GeneratedVideo(_Generated, Animation):
         placed = compiler.__dict__.setdefault("generated_placed", {})
         first = placed.get(self.asset_id)
         if first is not None:
-            file, line = self.site
-            raise DiagnosticError("GENERATED_CLIP_PLACED_TWICE", f"video {self.asset_id!r} is placed twice on the "
-                                  f"timeline (first by {first[0].site[0]}:{first[0].site[1]}): a video's request is "
-                                  "one clip on one interval, so declare the second with its own id: "
-                                  f"scene.video('{_unused_id(self.scene, self.asset_id)}', ...)", file, line)
+            raise self.placed_twice(first[0].site, self.site)
         placed[self.asset_id] = (self, iv)
+
+    def placed_twice(self, first, second) -> DiagnosticError:
+        """GENERATED_CLIP_PLACED_TWICE at `second`, the (file, line) of the second placement (a
+        copy's `.copy()`, or the group that holds the same handle a second time)."""
+        return DiagnosticError("GENERATED_CLIP_PLACED_TWICE", f"video {self.asset_id!r} is placed twice on the "
+                               f"timeline (first by {first[0]}:{first[1]}): a video's request is one clip on one "
+                               "interval, so declare the second with its own id: "
+                               f"scene.video('{_unused_id(self.scene, self.asset_id)}', ...)", *second)
 
     def _copy_tree(self, made: dict):
         """A copy is a second placement of the same request: its site is where it was copied,
