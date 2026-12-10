@@ -100,9 +100,9 @@ requirements and never relaxes a plan.
     (Cargo's own jobs do not follow it); without a limit a dozen builds at once each take ten
     times as long. One build or test run per checkout at a time: ninja does not lock a build
     directory, and a remote run outlives a local command that timed out or was stopped, so look
-    for processes under your checkout first and wait for them or stop them by pid. Never stop
-    processes or delete files by a pattern that does not name your own checkout or directory:
-    `pkill -f` on a command name, or `rm -rf /dev/shm/tmp*`, reaches every session's.
+    for processes under your checkout first and wait for them or stop them by pid. The rule
+    against stopping processes or deleting files by a pattern holds here as on every machine
+    (`CLAUDE.md`, Traps).
 - `tools/gate sweep <machine|host|all>... [--remove [--fresh]]` lists, per machine, the checkouts
   in `~/c1` that `tools/on` made (they hold `.pld-sync-manifest`) whose worktree is gone, with
   sizes. It is a dry run by default. With `--remove` it deletes them, except:
@@ -288,11 +288,17 @@ requirements and never relaxes a plan.
   - detached work of a checkout or a gate run, or on the GPU, for its lifetime; any other
     detached process of ours (a tmux or screen server, `nohup sleep`, a process run as root) only
     while it uses CPU. When it sits idle, the machine pauses under it and the process is gone.
+    The engine's daemon (`palladiond`) and the compiler-cache server are of that second kind
+    wherever they were started, a gate run or the GPU included: each waits for work and ends on
+    its own idle limit (an hour for the daemon), so an idle one does not keep the machine up.
   It pauses after 20 idle minutes (the machine-local config sets the figure).
-- Keep it up deliberately with a hold: `tools/l4 hold --for 2h --reason "<why>"` (or
-  `--until 2026-12-08T18:00Z`). A hold expires on its own and reaches at most 12 hours ahead.
-  `tools/l4 release <id>` ends it early. `tools/l4 status` shows what keeps it up, the holds, and
-  any failed pause. `tools/l4 pause` lets it pause as soon as nothing is in use.
+- Keep it up deliberately with a hold: `tools/l4 hold --for 40m --reason "<why>"` (or
+  `--until 2026-12-08T18:00Z`). Size it to the work's planned length plus ten minutes, and take
+  another if the work runs over: a long hold keeps a rented machine up after its holder has died
+  or stalled. A hold expires on its own and reaches at most 12 hours ahead.
+  `tools/l4 release <id>` ends it early, and whoever took it releases it when the work ends.
+  `tools/l4 status` shows what keeps it up, the holds, and any failed pause. `tools/l4 pause` lets
+  it pause as soon as nothing is in use.
 - A resume may land on other hardware, so a timing comparison never spans one:
   - `tools/l4 token` prints the uptime token (the kernel's boot id).
   - A timed run records the token beside its figures.
