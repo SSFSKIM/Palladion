@@ -674,9 +674,72 @@ def test_the_smoother_keeps_its_own_closure_predicate_through_an_expression_scal
 
 def test_new_points_give_the_same_verbs_on_a_reused_path_and_a_fresh_one() -> None:
     points = circle(R).points  # equal expressions are one object: the same values as below
-    reused = circle(R)._set_points(points)
+    reused = circle(R)
+    assert reused.is_closed()  # by the seam's alias
+    reused._set_points(points)
     fresh = VMobject(expression_points=True)._set_points(points)
     assert list(reused.node.verbs) == list(fresh.node.verbs)
+    assert not reused.is_closed() and not fresh.is_closed()  # new points drop the alias
+
+
+# -- review of the Close removal (a276ce1e): closure reads with no Close to lean on -------------
+# Each is the pinned Manim's answer (0.20.1, the numbers of `_seam_paths` on a constant path).
+
+def _cubic(p, start, h1, h2, end):
+    return p.start_new_path(start).add_cubic_bezier_curve_to(h1, h2, end)
+
+
+def test_close_path_reads_numeric_ends_where_the_node_places_them() -> None:
+    # Ends 5e-7 apart, 5e-5 once the node's scale of 100 takes them to the scene: open there,
+    # so `close_path` adds the line Manim adds (a fourth curve) and the engine strokes it.
+    corners = [ORIGIN, 0.02 * UP, 0.02 * RIGHT, (5e-7, 0, 0)]
+    for p in (VMobject(expression_points=True), VMobject()):
+        p.set_points_as_corners(corners)
+        p.node.scale = (100.0, 100.0, 1.0)
+        assert not p.is_closed()
+        p.close_path()
+        assert len(p.points) == 16 and p.is_closed()
+
+
+def test_is_closed_reads_a_pending_start_as_the_last_point() -> None:
+    # a planar loop split in z, a curve apart, then a new path started at the loop's end
+    def build(mk):
+        p = mk()
+        _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
+        _cubic(p, (2, 0, 2), UP, UP, (1 + 1e-12, 1, 0))
+        _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (6, 5, 0))
+        return p.start_new_path((1 + 1e-12, 1, 0))
+    e, c = _both(build)
+    e.scale(R, about_point=ORIGIN)
+    assert len(e.points) == len(c.points) == 13 and e.points[-1][0] is not e.points[0][0]
+    assert e.is_closed() and c.scale(1.0, about_point=ORIGIN).is_closed()
+
+    # no subpath ends near the start: the pending start is the only point paired with it
+    def lone(mk):
+        p = mk()
+        _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
+        _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (6, 5, 0))
+        return p.start_new_path((1 + 1e-12, 1, 0))
+    e, c = _both(lone)
+    e.scale(R, about_point=ORIGIN)
+    assert len(e.points) == len(c.points) == 9
+    assert e.is_closed() and c.scale(1.0, about_point=ORIGIN).is_closed()
+
+
+def test_a_subcurve_reads_the_planar_seam_of_the_path_it_was_cut_from() -> None:
+    # a curve apart, then two that meet in the plane (2 apart in z) and come back within 1e-12
+    def build(mk):
+        p = mk()
+        _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (6, 5, 0))
+        _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
+        return _cubic(p, (2, 0, 2), UP, UP, (1 + 1e-12, 1, 0))
+    e, c = _both(build)
+    e.scale(R, about_point=ORIGIN)
+    for p in (e, c):
+        s = p.get_subcurve(1 / 3, 1)
+        assert s.is_closed()
+        s.close_path()  # closed already: Manim keeps its two curves
+        assert len(s.points) == 8
 
 
 # -- review round 5 (b93a8e60) ----------------------------------------------------------------

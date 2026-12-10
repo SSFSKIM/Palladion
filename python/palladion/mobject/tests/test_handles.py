@@ -11,12 +11,13 @@ import numpy as np
 import pytest
 
 from palladion.animation import FadeIn
+from palladion.core import Dash
 from palladion.core import Path as CorePath
 from palladion.ir import schema_fb as fb
 from palladion.layout import Flex
 from palladion.mobject import Group, InWorld, Mobject, VGroup, VMobject, point
 from palladion.plot import Axes
-from palladion.theme import DOWN, ORIGIN, RIGHT, UP
+from palladion.theme import DOWN, ORIGIN, RIGHT, UP, UR
 from palladion.timeline import Scene, Sequential, Wait
 
 V = fb.PathVerb
@@ -57,34 +58,67 @@ def test_a_path_whose_ends_meet_only_in_its_own_units_states_no_close() -> None:
     assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3
 
 
-def test_the_engine_leaves_a_seam_open_that_is_apart_in_scene_units(pld_ir) -> None:
-    # The stroke's outline as the renderer draws it (`pld-overlay-pdl`, the renderer's own
-    # stroker), against the same path given an explicit Close: alike where the ends meet in
-    # the scene (the engine joins them itself), different where they do not.
+def _outline(pld_ir, name: str, corners, *, closed: bool, scale=(1.0, 1.0, 1.0), dash=None) -> bytes:
+    """The stroke's outline as the renderer draws it: `pld-overlay-pdl` (the renderer's own
+    stroker, after the evaluator's dashing) on frame 0 of a scene holding the path built
+    from `corners`, given an explicit Close where `closed`."""
     tool = Path(pld_ir.exe).parents[2] / "bin" / "pld-overlay-pdl"
     if not tool.is_file():
         if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
             pytest.fail(f"PALLADION_REQUIRE_PLD_IR=1 and no {tool}: build the release preset")
         pytest.skip(f"no {tool} (build the release preset)")
+    s = Scene()
+    p = VMobject(key="p").set_points_as_corners(corners)
+    p.node.scale = scale
+    if dash is not None:
+        p.node.dash = dash
+    if closed:
+        p.node.verbs = np.append(p.node.verbs, V.Close).astype(np.uint8)
+    s.add(p)
+    s.timeline = Sequential(Wait(0.1))
+    built = pld_ir.build(s, name)
+    assert built.returncode == 0, built.stderr
+    out = pld_ir.tmp / f"{name}.pdl"
+    run = subprocess.run([str(tool), str(pld_ir.tmp / f"{name}.pldn"), "--frame", "0", "--size", "640x360",
+                          "--out", str(out)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    return out.read_bytes()
 
-    def outline(end, closed: bool, name: str) -> bytes:
-        s = Scene()
-        p = VMobject(key="p").set_points_as_corners([*SEAM[:-1], end])
-        p.node.scale = (100.0, 100.0, 1.0)
-        if closed:
-            p.node.verbs = np.append(p.node.verbs, V.Close).astype(np.uint8)
-        s.add(p)
-        s.timeline = Sequential(Wait(0.1))
-        built = pld_ir.build(s, name)
-        assert built.returncode == 0, built.stderr
-        out = pld_ir.tmp / f"{name}.pdl"
-        run = subprocess.run([str(tool), str(pld_ir.tmp / f"{name}.pldn"), "--frame", "0", "--size", "640x360",
-                              "--out", str(out)], capture_output=True, text=True)
-        assert run.returncode == 0, run.stderr
-        return out.read_bytes()
 
-    assert outline(ORIGIN, False, "met") == outline(ORIGIN, True, "met_closed")
-    assert outline(SEAM[-1], False, "apart") != outline(SEAM[-1], True, "apart_closed")
+def test_the_engine_leaves_a_seam_open_that_is_apart_in_scene_units(pld_ir) -> None:
+    # Against the same path given an explicit Close: alike where the ends meet in the scene
+    # (the engine joins them itself), different where they do not.
+    met, apart, scale = [*SEAM[:-1], ORIGIN], SEAM, (100.0, 100.0, 1.0)
+    assert _outline(pld_ir, "met", met, closed=False, scale=scale) == _outline(pld_ir, "met_c", met, closed=True,
+                                                                               scale=scale)
+    assert _outline(pld_ir, "apart", apart, closed=False, scale=scale) != _outline(pld_ir, "apart_c", apart,
+                                                                                   closed=True, scale=scale)
+
+
+# A unit square from its corner at the origin, stated with no Close (perimeter 4).
+SQUARE = [ORIGIN, RIGHT, UR, UP, ORIGIN]
+
+
+def test_a_dash_pattern_clear_of_the_seam_draws_alike_with_or_without_a_close(pld_ir) -> None:
+    # Dashes on [0, 1] and [2, 3]: none crosses the start corner, so the Close changes nothing
+    # drawn (what makes the test below about the seam).
+    dash = Dash(pattern=(1.0, 1.0))
+    assert _outline(pld_ir, "clear", SQUARE, closed=False, dash=dash) == _outline(pld_ir, "clear_c", SQUARE,
+                                                                                  closed=True, dash=dash)
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "the engine merges a closed seam's head and tail dashes only from a Close verb (cpp/curve/src/dash.cpp "
+    "pattern_dashes, Spline::Subpath::closed); V2's head makes dashing decide closure in the engine, as the "
+    "stroke does (C1's K5.c), and this test flips to passing at the merge of V2's branch"))
+def test_a_dash_across_the_seam_of_a_closed_path_is_one_joined_dash(pld_ir) -> None:
+    # Pattern 2.5 on, 1 off on the square of perimeter 4: dashes on [0, 2.5] and [3.5, 4], the
+    # second running into the first at the start corner. Manim's closed path draws them as one
+    # dash turning the corner with a join; the SDK states no Close (C3 AD4), so the engine
+    # must find the seam closed itself and draw what the explicit Close draws.
+    dash = Dash(pattern=(2.5, 1.0))
+    assert _outline(pld_ir, "seam", SQUARE, closed=False, dash=dash) == _outline(pld_ir, "seam_c", SQUARE,
+                                                                                 closed=True, dash=dash)
 
 
 def test_manims_style_defaults_and_keywords() -> None:
