@@ -50,11 +50,11 @@
 //   force; or a trial's origin), world = parent world * local, all mirrored op for op through
 //   the table's rules. A trial origin reaches everything that reads the node on trial;
 //   what may depend on it is cached apart (Impl::Trial).
-// - The view group (Composition.view_group, the 2D camera's): world() composes up to a stop,
-//   the root or the group, as scene.cpp's relative() does, and every answer that composes keys
-//   it by its stop. A World or box read framed on the group (Read.frame) composes below it,
-//   one unframed composes to the root (the camera included); one framed on any other node is
-//   refused (framed()). A box or footprint asked of a node below the group is answered in the
+// - Frames and the view group (Read.frame; Composition.view_group, the 2D camera's): world()
+//   composes up to a stop, the root or any frame a read names, as scene.cpp's relative() does, and every answer that composes keys
+//   it by its stop. A World or box read in a frame (Read.frame, the node or an ancestor)
+//   composes below that frame; one unframed composes to the root (validation refuses that for
+//   camera content). A box or footprint asked of a node below the group is answered in the
 //   group's coordinates (frame_of): its points, its stroke's reach (StrokeWidth times the
 //   StrokeScale below the group, which the group's own factor cancels by the structure
 //   view_group_stroke_problem checks) and a function curve's chords, so no answer for camera
@@ -332,7 +332,7 @@ struct ReadInfo {
   S::PropertyId property = S::PropertyId::Translation;
   std::uint32_t component = 0;
   bool captured = false;
-  std::uint32_t frame = kWorldFrame;  // Read.frame: the world, or the view group (framed() refuses any other)
+  std::uint32_t frame = kWorldFrame;  // Read.frame: the world, or the node or an ancestor answers are composed below
 };
 
 using RangeKey = std::tuple<std::uint32_t, std::int64_t, std::int64_t>;
@@ -494,36 +494,6 @@ struct RangeEvaluator::Impl {
   }
   bool unavailable(ir::Diagnostics& d, std::uint32_t node, const std::string& what) const {
     return refuse(d, ir::code("BAKE_INPUT_UNAVAILABLE"), node, name(node) + ": " + what);
-  }
-  /// Whether a read's frame is one this file encloses: none (the world), or the view group,
-  /// in whose coordinates its answers compose the locals below the group (scene.cpp relative).
-  bool enclosed_frame(const ReadInfo& e) const {
-    return e.channel == S::ReadChannel::Property || e.frame == kWorldFrame ||
-           (view_group != kWorldFrame && e.frame == view_group);
-  }
-  /// A World or box read in a frame other than the view group (Read.frame): refused where it
-  /// is used, naming what to write instead. A world box carried back through a turned frame
-  /// is wider than the box in that frame.
-  bool framed(ir::Diagnostics& d, const ReadInfo& e) const {
-    const std::string what = "a read in a frame (Read.frame) other than the view group is not enclosed yet; ";
-    if (e.channel == S::ReadChannel::World)
-      return unsupported(d, e.node,
-                         what + "read its world transform with no frame, in world coordinates, and compose the "
-                                "frame's inverse (from the frame's own World read) in the expression, or keep "
-                                "the node out of layout's avoidance");
-    return unsupported(d, e.node,
-                       what + "the world box does not give the box in a turned frame: where the frame only "
-                              "translates or scales by positive factors, read the " + channel_name(e.channel) +
-                           " with no frame and carry it into the frame in the expression (an empty box is zero "
-                           "in every frame); where it turns, keep the node out of layout's avoidance");
-  }
-  /// Refuses the first read of `rs` in a frame this file does not enclose: checked before a
-  /// trial origin is, so such a read is refused with what to write instead, whatever else it
-  /// reaches.
-  bool unframed(std::span<const std::uint32_t> rs, ir::Diagnostics& d) const {
-    for (std::uint32_t r : rs)
-      if (!enclosed_frame(reads[r])) return framed(d, reads[r]);
-    return true;
   }
   /// The frame `node`'s box and footprint are answered in: the view group for a node strictly
   /// below it, else the world (kWorldFrame).
@@ -1401,7 +1371,7 @@ std::optional<std::vector<double>> RangeEvaluator::Impl::captures_point(std::uin
   const RangeClip& ce = tr.clips[c];
   const ClipInfo& ci = tracks[k].info[c];
   const Link link(chain, "the captures of " + ci.what);
-  if (!unframed(ci.captured, d) || !trial_free(ci.captured, tr.node, d)) return std::nullopt;
+  if (!trial_free(ci.captured, tr.node, d)) return std::nullopt;
   if (auto it = captures.find({k, c}); it != captures.end()) return it->second;
   // State 2 at its start, the clip itself left out (captures.h).
   const At at{ce.start, 2, self_of(k, c)};
@@ -1427,7 +1397,7 @@ std::optional<Vec4> RangeEvaluator::Impl::start_point(std::uint32_t k, std::uint
     std::copy(base.v.values.begin(), base.v.values.end(), out.begin());
     return out;
   }
-  if (!unframed(base.live, d) || !trial_free(base.live, tr.node, d)) return std::nullopt;
+  if (!trial_free(base.live, tr.node, d)) return std::nullopt;
   if (auto it = starts.find({k, c}); it != starts.end()) return it->second;
   const At at{ce.start, 2, self_of(k, c)};
   for (std::uint32_t r : base.live)
@@ -1508,7 +1478,7 @@ std::optional<Vec4> RangeEvaluator::Impl::end_point(std::uint32_t k, std::uint32
   const ClipInfo& ci = tracks[k].info[c];
   const Link link(chain, "the end value of " + ci.what);
   if (!kind_enclosed(k, c, d)) return std::nullopt;
-  if (!unframed(ci.live, d) || !trial_free(ci.live, tr.node, d)) return std::nullopt;
+  if (!trial_free(ci.live, tr.node, d)) return std::nullopt;
   // What it is computed from (make_end): its start and captures, and its live reads in
   // state 1 at its end (a step's in state 2), the clip itself left out.
   std::optional<Vec4> start;
@@ -1539,7 +1509,6 @@ bool RangeEvaluator::Impl::instant_read(std::uint32_t r, const At& at, ir::Diagn
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
-  if (!enclosed_frame(e)) return framed(d, e);
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
@@ -1954,7 +1923,10 @@ std::optional<Interval> RangeEvaluator::Impl::read_range(std::uint32_t r, std::i
   const ReadInfo& e = reads[r];
   const Link link(chain, "read " + std::to_string(r) + " (the " + channel_name(e.channel) + " of " + name(e.node) +
                              ")");
-  if (!enclosed_frame(e)) return framed(d, e), std::nullopt;
+  // A World or box read in its frame (Read.frame): the locals below the frame, as scene.cpp's
+  // relative() composes them; with none, to the root, as playback answers it. In a package with
+  // a view group, validation refuses an unframed read of the group or of camera content, so
+  // that branch never reaches the camera.
   switch (e.channel) {
     case S::ReadChannel::Property: {
       const PropertyInfo* info = property_info(e.property);
@@ -2443,11 +2415,12 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
   // |StrokeWidth * B| in the group's units (B the product strictly below it) where, by the
   // package's structure and at every instant:
   // - every ancestor of the group adds nothing: its StrokeScale a constant 1 and its linear part
-  //   a similarity of magnification 1 (a constant Scale whose x and y are 1 or -1, a constant
-  //   Rotation about z alone, any Angle), nothing writing either;
+  //   a similarity of magnification 1 (a constant Scale whose x and y are 1 or -1, a Rotation
+  //   about z alone, any Angle), nothing writing its StrokeScale or Scale;
   // - the group's transform is a similarity of magnification |g|, g its Scale's x: its Scale's x
   //   and y are one expression's output (or one constant) in its base and in every clip that
-  //   writes it, and its Rotation is a constant about z alone (its Angle turns in the plane);
+  //   writes it, and its Rotation turns about z alone (x and y a constant 0 in its base and in
+  //   every clip that writes it; its Angle turns in the plane);
   // - the group's StrokeScale is g or |g|: a live read of its own Scale's x, or the abs of one,
   //   in its base, which nothing else writes; or, with nothing writing its Scale either, the
   //   constant c or |c| where its Scale is the constant (c, c, z).
@@ -2498,9 +2471,60 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
     }
     return false;
   };
+  // Whether a Rotation value turns about z alone by structure: its x and y a constant 0 (a
+  // Constant's components, or an expression's outputs that are Const nodes of 0). Slerp between
+  // two such ends and their normalization keep x and y 0 (properties.cpp tween_value).
+  const auto zero_xy = [&](S::Value type, const void* v) {
+    switch (type) {
+      case S::Value::Constant: {
+        const auto* values = static_cast<const S::Constant*>(v)->values();
+        return values && values->size() >= 2 && values->Get(0) == 0 && values->Get(1) == 0;
+      }
+      case S::Value::ExprRef: {
+        const auto* o = static_cast<const S::ExprRef*>(v)->outputs();
+        if (!o || o->size() < 2) return false;
+        for (std::uint32_t j = 0; j < 2; ++j)
+          if (o->Get(j) >= graph.nodes.size() || graph.nodes[o->Get(j)].op != ExprOp::Const ||
+              graph.nodes[o->Get(j)].value != 0)
+            return false;
+        return true;
+      }
+      case S::Value::FromCurrent:
+        return true;  // the value before it, itself checked
+      case S::Value::NONE:
+        return false;
+    }
+    return false;
+  };
+  // A turn about z alone at every instant (an Angle is one by definition): the base Rotation and
+  // every clip of its track, a tween's ends or a progress or expression clip's value; a Spring's
+  // or a warp's is not checked by structure, and refused.
   const auto about_z = [&](std::uint32_t n) {
-    const Vec4* q = constant(n, S::PropertyId::Rotation);
-    return q && (*q)[0] == 0 && (*q)[1] == 0 && !written(n, S::PropertyId::Rotation);
+    const S::Property* r = prop(*comp->nodes()->Get(n), S::PropertyId::Rotation);
+    if (r && !zero_xy(r->value_type(), r->value())) return false;
+    if (const S::Track* t = written(n, S::PropertyId::Rotation))
+      for (const S::Clip* clip : *t->clips()) switch (clip->content_type()) {
+          case S::ClipContent::Tween: {
+            const S::Tween& tw = *clip->content_as_Tween();
+            if (!zero_xy(tw.from_type(), tw.from()) || !zero_xy(tw.to_type(), tw.to())) return false;
+            break;
+          }
+          case S::ClipContent::ExprClip:
+            if (!clip->content_as_ExprClip()->value() ||
+                !zero_xy(S::Value::ExprRef, clip->content_as_ExprClip()->value()))
+              return false;
+            break;
+          case S::ClipContent::ProgressClip:
+            if (!clip->content_as_ProgressClip()->value() ||
+                !zero_xy(S::Value::ExprRef, clip->content_as_ProgressClip()->value()))
+              return false;
+            break;
+          case S::ClipContent::Spring:
+          case S::ClipContent::WarpClip:
+          case S::ClipContent::NONE:
+            return false;
+        }
+    return true;
   };
 
   for (std::int32_t a = nodes[g].parent; a >= 0; a = nodes[std::size_t(a)].parent) {
@@ -2513,7 +2537,9 @@ std::string RangeEvaluator::Impl::view_group_stroke_problem() const {
       return group + " lies under " + name(n) + ", whose scale or rotation is not a constant of magnification 1" +
              kRemedy;
   }
-  if (!about_z(g)) return group + "'s rotation is not a constant turn about z alone" + kRemedy;
+  if (!about_z(g))
+    return group + "'s rotation is not a turn about z alone by structure (x and y a constant 0 in its base and in "
+                   "every tween's ends and clip's value; a Spring is not checked)" + kRemedy;
   if (written(g, S::PropertyId::StrokeScale)) return group + "'s stroke_scale is written by a track" + kRemedy;
   const S::Property* sp = prop(gn, S::PropertyId::StrokeScale);
   const S::Track* scale_track = written(g, S::PropertyId::Scale);

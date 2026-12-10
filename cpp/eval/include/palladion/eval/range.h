@@ -38,9 +38,9 @@
 // local transforms below the group composed as scene.cpp's relative() composes them, so that
 // no answer for camera content depends on the camera's value (constant, animated or driven by
 // a runtime input); of any other node, in world coordinates. A read keeps what playback
-// answers: an unframed World or box read is in world coordinates (the camera included), one
-// framed on the view group (Read.frame) in the group's, and one framed on any other node is
-// refused (LAYOUT_UNSUPPORTED). Avoid.clearance is a length in the frame its answers share:
+// answers: a World or box read in a frame (Read.frame: the node or an ancestor) is the
+// product of the locals below that frame, and an unframed one is in world coordinates
+// (validation refuses an unframed read of camera content). Avoid.clearance is a length in the frame its answers share:
 // the group's units under the group, frame units elsewhere.
 //
 // Limits of the enclosure (accepted at the edge of f64 and f32): a function curve whose
