@@ -403,7 +403,9 @@ TEST(ViewGroup, ANodeThatHoldsTheGroupIsNoLayoutItem) {
        },
        "Group (node 2), which holds the view group Group (node 3), is set by a layout pose "
        "(Composition.layout_poses[0]) as an item of Flex (node 1): the item's box would be measured through the "
-       "camera"},
+       "camera. Remove the pose\n"},
+      // Its remedy as worded: the pose removed, the item stays out of the flow and validates.
+      {"out of the flow, the pose removed", 0, 0, none, ""},
       {"out of the flow, a layout box",
        0, 0, [](Package& s, std::uint32_t, std::uint32_t item, std::uint32_t) { box(s, item); },
        "Group (node 2), which holds the view group Group (node 3), has a layout box"},
@@ -487,6 +489,82 @@ TEST(ViewGroup, AContainerThatHoldsTheGroupOutOfItsFlow) {
                        "(node 4), is an in-flow item of Outer (node 1)"),
               std::string::npos)
         << all;
+  }
+}
+
+// No layout pose is on the view group or a node that holds it, nor names one in its sets (C3: a
+// pose sets a node when it is on that node or one of its sets names it). A root container holding
+// the group out of its flow, posed in any way, is refused, naming the pose and the node: its own
+// direction set, a re-layout with no sets, a set of an in-flow sibling's item. With the pose
+// removed it validates; so does a pose on a container that neither holds the group nor lies under
+// it.
+TEST(ViewGroup, NoPoseIsOnANodeThatHoldsTheGroup) {
+  enum class Case { OwnSet, NoSets, SiblingSet, Unposed, ContainerApart };
+  for (const Case c : {Case::OwnSet, Case::NoSets, Case::SiblingSet, Case::Unposed, Case::ContainerApart}) {
+    SCOPED_TRACE(c == Case::OwnSet       ? "a set of the holding container's direction"
+                 : c == Case::NoSets     ? "a re-layout of the holding container, no sets"
+                 : c == Case::SiblingSet ? "a set of an in-flow sibling's item"
+                 : c == Case::Unposed    ? "the pose removed"
+                                         : "a pose on a container apart");
+    Package s;
+    const std::uint32_t span = s.frames(2);
+    s.t().root = span;
+    const std::uint32_t outer = s.group();  // 1: an ordinary group
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t flex = s.add(std::move(k), outer, "Flex");  // 2
+    const std::uint32_t sibling = s.path(flex, unit_square());      // 3: an in-flow item beside the group
+    const std::uint32_t mark = s.group(flex);                       // 4
+    auto li = std::make_unique<S::LayoutItemT>();
+    li->in_flow = false;
+    s.pkg->composition->nodes[mark]->layout_item = std::move(li);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());  // 5
+    S::NodeKindUnion k2;
+    k2.Set(S::FlexContainerT{});
+    const std::uint32_t apart = s.add(std::move(k2), 0, "Apart");  // 6
+    s.path(apart, unit_square());                                  // 7
+    if (c != Case::Unposed) {
+      auto pose = std::make_unique<S::LayoutPoseT>();
+      pose->node = c == Case::ContainerApart ? apart : flex;
+      pose->interval = span;
+      if (c == Case::OwnSet || c == Case::ContainerApart) {
+        auto set = std::make_unique<S::LayoutSetT>();
+        set->node = pose->node;
+        S::FlexContainerT column;
+        column.direction = S::FlexDirection::Column;
+        set->state.Set(std::move(column));
+        set->fields = {0};  // direction
+        pose->sets.push_back(std::move(set));
+      } else if (c == Case::SiblingSet) {
+        auto set = std::make_unique<S::LayoutSetT>();
+        set->node = sibling;
+        S::LayoutItemT grow;
+        grow.grow = 2;
+        set->state.Set(std::move(grow));
+        set->fields = {2};  // grow
+        pose->sets.push_back(std::move(set));
+      }
+      s.pkg->composition->layout_poses.push_back(std::move(pose));
+    }
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (c == Case::Unposed || c == Case::ContainerApart) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: Composition.layout_poses[0] is on Flex (node 2), "
+                       "which holds the view group Group (node 4): a layout pose cannot be on the view group or a "
+                       "node that holds it. Remove the pose\n"),
+              std::string::npos)
+        << all;
+    std::size_t reported = 0;  // the pose once
+    for (std::size_t at = all.find("Composition.layout_poses[0]"); at != std::string::npos;
+         at = all.find("Composition.layout_poses[0]", at + 1))
+      ++reported;
+    EXPECT_EQ(reported, 1u) << all;
   }
 }
 

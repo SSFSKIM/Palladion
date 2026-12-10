@@ -2,6 +2,7 @@
 # build: each pinned library is found, linked and called, each pinned tool runs.
 find_package(flatbuffers CONFIG REQUIRED)
 find_package(blake3 CONFIG REQUIRED)
+find_package(zstd CONFIG REQUIRED)
 find_package(OpenColorIO CONFIG REQUIRED)
 find_package(Vulkan REQUIRED)
 find_package(slang CONFIG REQUIRED)
@@ -13,7 +14,7 @@ find_program(PLD_SLANGC slangc PATHS "${PALLADION_ENV_SLANG_DIR}/bin" REQUIRED N
 
 pld_test(pld_deps_probe SOURCES probe.cpp LABELS deps
   DEPS flatbuffers::flatbuffers BLAKE3::blake3 OpenColorIO::OpenColorIO Vulkan::Vulkan
-       slang::slang PkgConfig::FFMPEG "${PLD_SPIRV_CROSS_C}")
+       slang::slang PkgConfig::FFMPEG zstd::libzstd_static "${PLD_SPIRV_CROSS_C}")
 target_include_directories(pld_deps_probe PRIVATE "$ENV{VULKAN_SDK}/include")
 target_compile_definitions(pld_deps_probe PRIVATE
   "PLD_EXPECT_FFMPEG_HW_ENCODER=\"$<IF:$<PLATFORM_ID:Darwin>,hevc_videotoolbox,hevc_nvenc>\"")

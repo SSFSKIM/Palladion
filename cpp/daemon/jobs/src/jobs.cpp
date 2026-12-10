@@ -26,6 +26,7 @@
 #include "palladion/media/sink.h"
 #include "palladion/media/video.h"
 #include "palladion/render/delegate/delegate.h"
+#include "encode_seam.h"
 #include "frame_files.h"
 #include "png.h"
 
@@ -191,6 +192,11 @@ void write(const fs::path& path, std::span<const std::uint8_t> bytes) {
 }  // namespace
 
 namespace detail {
+
+EncodeSinkWrapper& encode_sink_wrapper() {
+  static EncodeSinkWrapper w;
+  return w;
+}
 
 void link_frame(const fs::path& existing, const fs::path& path, std::span<const std::uint8_t> bytes) {
   std::error_code ec;
@@ -656,6 +662,21 @@ fs::path temporary_beside(const fs::path& out) {
   return out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
 }
 
+// The way out when an encode finds the device holding an open encoder it cannot end. The queue
+// is serial, so every later job on this device would be refused, and the daemon is crash-only:
+// it ends, and its client starts a fresh one. The job's temporary is removed first, since no
+// unwinding will run its guard, and nothing here touches the device, which may never answer.
+// _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
+// socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
+[[noreturn]] void end_daemon_on_open_encoder(const fs::path& tmp, const char* what, const char* detail) {
+  std::error_code e;
+  fs::remove(tmp, e);
+  if (detail) std::fprintf(stderr, "palladiond: %s (%s); exiting\n", what, detail);
+  else std::fprintf(stderr, "palladiond: %s; exiting\n", what);
+  std::fflush(stderr);
+  std::_Exit(EXIT_FAILURE);
+}
+
 JobReply encode_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::EncodeRequest& r = request<W::EncodeRequest>(q);
@@ -694,6 +715,16 @@ JobReply encode_job(const JobRequest& q) {
   std::error_code ec;
   fs::create_directories(out.parent_path(), ec);
   const fs::path tmp = temporary_beside(out);
+  // The temporary goes on every exit but the publishing rename (which disarms this), however the
+  // job leaves: declared before the sink and the NV12 stream, it is removed after both are gone.
+  struct RemoveTemporary {
+    const fs::path& path;
+    bool armed = true;
+    ~RemoveTemporary() {
+      std::error_code e;
+      if (armed) fs::remove(path, e);
+    }
+  } remove_tmp{tmp};
   std::string error;
   std::unique_ptr<media::FrameSink> sink;
   std::unique_ptr<std::ofstream> nv12;
@@ -721,6 +752,7 @@ JobReply encode_job(const JobRequest& q) {
     };
     sink = media::createRawSink(*g.device, o, &error);
   }
+  if (sink && detail::encode_sink_wrapper()) sink = detail::encode_sink_wrapper()(std::move(sink));
   if (!sink) throw JobError("encode: no " + sink_kind + " sink on this device: " + error);
 
   // A frame that is not on the GPU (served from the cache) is uploaded into this texture for the
@@ -761,7 +793,27 @@ JobReply encode_job(const JobRequest& q) {
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
-      const bool ok = sink->record(*enc, *target);
+      // Null only while another encoder is open on the device: the job queue is serial, so one
+      // was left open (a submit that threw before ending it, say).
+      if (!enc)
+        end_daemon_on_open_encoder(tmp, "the device refused an encode's command encoder (one was left open)",
+                                   nullptr);
+      bool ok = false;
+      try {
+        ok = sink->record(*enc, *target);
+      } catch (...) {
+        // A device records one encoder at a time and only submit ends one: the open encoder is
+        // submitted (with whatever record left in it) before the sink and its tickets go, or the
+        // next job's beginCommands is refused. A submit that throws here leaves it open.
+        try {
+          g.device->submit(enc);
+        } catch (const std::exception& e) {
+          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", e.what());
+        } catch (...) {
+          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", nullptr);
+        }
+        throw;
+      }
       const rhi::SubmitSerial serial = g.device->submit(enc);
       if (!ok) throw JobError("encode: frame " + std::to_string(f.frame) + ": " + sink->error());
       sink->submitted(serial);
@@ -773,13 +825,11 @@ JobReply encode_job(const JobRequest& q) {
   } catch (const render::frame::Refused& e) {
     sink.reset();
     release();
-    fs::remove(tmp, ec);
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
     sink.reset();
     release();
-    fs::remove(tmp, ec);
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
@@ -793,7 +843,6 @@ JobReply encode_job(const JobRequest& q) {
     if (!*nv12) finished = false, sink_error = "writing " + tmp.string() + " failed";
   }
   if (!finished) {
-    fs::remove(tmp, ec);
     // A final drain that failed on the GPU leaves the renderers as any backend error does.
     if (drop_renderers_on_backend_errors(g, errors))
       throw JobError("encode: the " + sink_kind + " sink failed (" + sink_error + ") and the GPU backend reported " +
@@ -801,7 +850,6 @@ JobReply encode_job(const JobRequest& q) {
                      " error(s) during this job (see palladiond's log); nothing was published");
     throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
   }
-  if (backend_errors(g) != errors) fs::remove(tmp, ec);
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
@@ -809,16 +857,11 @@ JobReply encode_job(const JobRequest& q) {
   const fs::path sidecar(out.string() + ".json");
   fs::remove(sidecar, ec);
   if (ec) {
-    const std::string why = ec.message();
-    fs::remove(tmp, ec);
-    throw JobError("encode: removing the old " + sidecar.string() + ": " + why);
+    throw JobError("encode: removing the old " + sidecar.string() + ": " + ec.message());
   }
   fs::rename(tmp, out, ec);
-  if (ec) {
-    const std::string why = ec.message();
-    fs::remove(tmp, ec);
-    throw JobError("encode: renaming the stream to " + out.string() + ": " + why);
-  }
+  if (ec) throw JobError("encode: renaming the stream to " + out.string() + ": " + ec.message());
+  remove_tmp.armed = false;
   write(sidecar,
         "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink_kind + "\",\n  \"width\": " +
             std::to_string(format.width) + ",\n  \"height\": " + std::to_string(format.height) + ",\n  \"rate\": \"" +

@@ -1,31 +1,16 @@
 # C3's jobs (docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md, AD1).
 #
-# The authoring SDK's tests also run in `unit`; this job runs C3's packages with
-# pld-ir required, so the tests that build packages can never skip for want of it. A child
-# adds its subpackage's directory to the list, one line.
+# The authoring SDK's tests run in `unit` (k0.toml: pytest's testpaths are the whole SDK), under
+# PALLADION_REQUIRE_PLD_IR=1 and PALLADION_REQUIRE_TYPESET_TOOL=1, so a test that builds packages
+# or measures with the typesetting tool can never skip for want of them. A new subpackage's tests
+# need no line anywhere: being under python/palladion is enough. `c3-sdk` runs only tests/parity,
+# which is outside pytest's testpaths, under the same two variables.
 
 [[job]]
 name = "c3-sdk"
 hosts = ["mac", "linux"]
 needs = ["build"]
-run = """\
-PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q \
-  python/palladion/theme \
-  python/palladion/rate \
-  python/palladion/mobject \
-  python/palladion/timeline \
-  python/palladion/compat \
-  python/palladion/tex \
-  python/palladion/table \
-  python/palladion/text \
-  python/palladion/layout \
-  python/palladion/plot \
-  python/palladion/narration \
-  python/palladion/animation \
-  python/palladion/three_d \
-  python/palladion/geometry \
-  tests/parity \
-"""
+run = "PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q tests/parity"
 groups = ["premerge"]
 timeout = 10
 

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import threading
 
-from palladion.client import DaemonError, Math, MeasureStatus, ProtocolError, Text
+from palladion.client import DaemonError, MeasureStatus, ProtocolError, measure_item
 from palladion.expr import call_site
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.glyphs.structure import from_measure
@@ -48,16 +48,10 @@ class DaemonMeasure:
         return from_measure(self._measure(request, structure=True).structure)
 
     def _measure(self, request, structure: bool = False):
-        if request.kind == "math":
-            if request.engine != "typst":
-                raise DiagnosticError("TYPESET_INVALID", f'engine="{request.engine}" is not built in Phase 1\'s '
-                                      "foundation, so the build refuses it; use the default engine", *call_site())
-            item = Math(request.source, structure=structure)
-        elif request.kind == "text":
-            item = Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic,
-                        structure=structure)
-        else:
-            raise ValueError(f"a measure request is math or text, not {request.kind!r}")
+        if request.kind == "math" and request.engine != "typst":
+            raise DiagnosticError("TYPESET_INVALID", f'engine="{request.engine}" is not built in Phase 1\'s '
+                                  "foundation, so the build refuses it; use the default engine", *call_site())
+        item = measure_item(request, structure)
         try:
             with self._lock:
                 [m] = self._connect().measure([item])
