@@ -217,6 +217,31 @@ def test_a_range_that_reaches_past_the_path_covers_it() -> None:
     s.to_wire()
 
 
+@pytest.mark.parametrize("lag", [0.2, None], ids=["lag 0.2", "the default lag"])
+def test_a_lagged_reveal_ends_each_member_whole_so_a_later_reveal_builds(lag) -> None:
+    """Each member's progress is 1 from its end on, before the rate function: under
+    `lag_ratio=0.2` the last of three members' `p * full - index * lag` at the end is
+    0.9999999999999999 in floating point, which left its trim_end short of the whole
+    path and refused the `Uncreate` after it. The default lag (1) is the control."""
+    from palladion.animation import Uncreate
+
+    g = VGroup(Square(), Square(), Square())
+    kw = {} if lag is None else {"lag_ratio": lag}
+    s = Scene(fps=30)
+    s.timeline = Sequential(Create(g, rate_func=R.linear, **kw), Uncreate(g))
+    s.to_wire()
+
+
+def test_a_member_past_its_end_keeps_manims_progress() -> None:
+    """From its end on a member's progress is at least 1, exactly 1 at the end, and
+    beyond it what Manim's `get_sub_alpha` gives (no clip there: an overshoot stays)."""
+    anim = Create(VGroup(Square(), Square(), Square()), lag_ratio=0.2, rate_func=lambda t: t)
+    assert anim.alpha(1.0, 2, 3) == 1.0
+    assert anim.alpha(1.0, 0, 3) == pytest.approx(1.4)
+    assert anim.alpha(1.0 / 1.4, 0, 3) == 1.0
+    assert anim.alpha(0.5, 2, 3) == pytest.approx(0.5 * 1.4 - 0.4)
+
+
 def test_reveals_of_different_paths_side_by_side_build() -> None:
     """The control of the refusal beside: two reveals in parallel, each of its own path."""
     s = Scene(fps=30)

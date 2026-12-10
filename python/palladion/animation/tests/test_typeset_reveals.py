@@ -266,3 +266,18 @@ def test_the_inverted_walk_inverts_a_shared_part_once_per_visit(fake) -> None:
 
     p = MathTex("xy")[0]
     assert [g.index for g in drawn_members(VGroup(VGroup(p), VGroup(p)), inverted=True)] == [0, 1]
+
+
+def test_a_lagged_create_of_an_equation_ends_each_glyph_whole(fake, monkeypatch) -> None:
+    """`Create(MathTex("x+y"), lag_ratio=0.2, rate_func=linear)`, then `Uncreate` of it:
+    the last glyph's progress is exactly 1 at the end (`ManimAnimation.alpha`), so its
+    range ends whole and the reveal after it builds, as a plain path's does."""
+    from palladion.animation import Create, Uncreate
+    from palladion.rate import linear
+    from palladion.tex import MathTex
+
+    _stand_in(monkeypatch)
+    eq = MathTex("x+y")
+    s = Scene(fps=30)
+    s.timeline = Sequential(Create(eq, lag_ratio=0.2, rate_func=linear), Uncreate(eq))
+    s.to_wire()
