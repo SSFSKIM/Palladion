@@ -221,6 +221,35 @@ def test_the_refused_form_raises_naming_why_and_the_nearest_legitimate_form_buil
     build(control())
 
 
+@pytest.mark.parametrize("refused", [r[1] for r in ROWS if "loop of the field" in r[0]],
+                         ids=[r[0] for r in ROWS if "loop of the field" in r[0]])
+def test_a_fields_loop_over_the_point_is_refused_at_the_authors_line(refused) -> None:
+    """Refused when the PhaseFlow is made, not later at the compile."""
+    with pytest.raises(NotImplementedError, match="holds a loop"):
+        refused()
+
+
+def test_a_field_closing_over_a_finished_loops_index_is_not_named_a_loop_over_the_point() -> None:
+    """The probe tries only the substitution: a field with no loop of its own is never
+    told it has one, whatever else in it the flow's compile refuses later."""
+    saved = []
+    X.loop(1, 0.0, lambda k, s: (saved.append(k), s)[1])
+    try:
+        PhaseFlow(lambda p: np.array([p[1] + saved[0], -p[0], 0.0]), Square())
+    except NotImplementedError as e:
+        assert "holds a loop" not in str(e)
+    except Exception:
+        pass
+
+
 @pytest.mark.parametrize("control", [r[2] for r in ROWS], ids=[r[0] for r in ROWS])
 def test_the_nearest_legitimate_form_builds_a_package_the_engine_accepts(control, pld_ir, tmp_path) -> None:
     build(control(), pld_ir, tmp_path)
+
+
+def test_a_homotopy_that_never_reads_its_progress_builds_under_any_rate() -> None:
+    """A map of (x, y, z, t) that reads no t: its progress is never substituted, so a rate
+    whose value is a boolean builds, as it did before the warps used C1's substitute."""
+    from palladion import Homotopy
+
+    build(Homotopy(lambda x, y, z, t: (x + 1, y, z), Square(), rate_func=lambda t: t >= 0.5))

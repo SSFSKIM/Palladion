@@ -37,9 +37,13 @@ from palladion import expr as X
 Z = X.param(3)
 
 
-# `roots` with domain parameter `i` replaced by `params[i]` (C1's `substitute`), under the
-# name the warps and their tests import.
-bind = X.substitute
+def bind(roots, params: dict) -> tuple:
+    """`roots` with domain parameter `i` replaced by `params[i]`, all at once (C1's
+    `substitute`), for the parameters `roots` read: a value for one they do not read is
+    not asked of them (a warp's progress where its map never reads it may be any value,
+    a boolean rate's included)."""
+    used = {i: v for i, v in params.items() if reads(roots, i)}
+    return X.substitute(roots, used) if used else tuple(roots)
 
 
 def zero(e) -> bool:
