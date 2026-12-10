@@ -117,17 +117,45 @@ def test_a_revealed_glyph_draws_part_of_its_outline_then_its_resource(tmp_path, 
     assert 0.0 < prop(mid, "fill_opacity") < 1.0 and 0.04 < prop(mid, "stroke_width") < 0.08
 
 
-CURVES = {fb.PathVerb.LineTo, fb.PathVerb.QuadTo, fb.PathVerb.CubicTo}
+CURVES = {fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3}
+ARITY = {fb.PathVerb.MoveTo: 1, fb.PathVerb.Close: 0, **CURVES}
 
 
-def test_a_glyph_held_at_half_its_trim_draws_half_its_curves(tmp_path, runtime) -> None:
+def curves_of(outline) -> list[list[tuple[float, float]]]:
+    """Each curve of a PathData as its control points, its start point first."""
+    pts = outline.PointsAsNumpy().reshape(-1, 2)
+    out, at, start = [], 0, None
+    for v in outline.VerbsAsNumpy():
+        n = ARITY[int(v)]
+        if int(v) in CURVES:
+            out.append([start, *map(tuple, pts[at:at + n])])
+        if n:
+            start = tuple(pts[at + n - 1])
+        at += n
+    return out
+
+
+def point_at(curve: list[tuple[float, float]], t: float) -> tuple[float, float]:
+    """De Casteljau at `t` on a line, quadratic or cubic."""
+    while len(curve) > 1:
+        curve = [((1 - t) * a[0] + t * b[0], (1 - t) * a[1] + t * b[1]) for a, b in zip(curve, curve[1:])]
+    return curve[0]
+
+
+@pytest.mark.parametrize("end", [0.5, 0.3])
+def test_a_glyph_held_at_a_trim_ends_at_that_proportion_of_its_curves(tmp_path, runtime, end) -> None:
+    """By proportion of curves (#134), not of arc length: a trim ending at `end` of n curves
+    draws floor(end n) curves whole and ends at parameter end n - floor(end n) of the next."""
     whole, gw, resources = evaluated(scene(partial=1.0), tmp_path / "whole")
     geometry = whole[0][gw]["geometry"]
     assert geometry["kind"] == "PathResource", geometry
-    outline = fb.PathData.GetRootAs(resources[geometry["resource"]], 0)
-    total = sum(1 for v in outline.VerbsAsNumpy() if v in CURVES)
-    half, g, _ = evaluated(scene(partial=0.5), tmp_path / "half")
-    drawn = half[0][g]["geometry"]
+    curves = curves_of(fb.PathData.GetRootAs(resources[geometry["resource"]], 0))
+    assert len(curves) > 2
+    k, t = divmod(end * len(curves), 1.0)
+    want = point_at(curves[int(k)], t) if t else curves[int(k) - 1][-1]
+    part, g, _ = evaluated(scene(partial=end), tmp_path / f"part{end}")
+    drawn = part[0][g]["geometry"]
     assert drawn["kind"] == "Path", drawn["kind"]
-    curves = sum(1 for v in drawn["verbs"] if v in ("LineTo", "QuadTo", "CubicTo"))
-    assert total > 2 and abs(curves - total / 2) <= 1, (curves, total)
+    points = [float.fromhex(v) for v in drawn["points"]]
+    last = (points[-2], points[-1])
+    assert abs(last[0] - want[0]) < 1e-9 and abs(last[1] - want[1]) < 1e-9, (last, want, len(curves))
