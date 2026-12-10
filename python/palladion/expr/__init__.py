@@ -827,13 +827,21 @@ def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
             done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
     looped = {k for k, r in got.items() if r.has_loop}  # replacements that read a loop variable
     if looped:
+        # Each loop variable the replacements read belongs to a loop being traced here; one
+        # walk over all of them, so replacements that share a part walk it once.
         active = _ACTIVE_LOOPS.get()
-        for k in looped:
-            r = got[k]
-            if not all(any(x.owner is t for t in active) for x in _free_leaves([r])):
+        seen: set[int] = set()
+        walk = [(got[k], got[k]) for k in looped]
+        while walk:
+            e, r = walk.pop()
+            if id(e) in seen or not e.has_loop:
+                continue
+            seen.add(id(e))
+            if e.op in _LOOP_LEAVES and not any(e.owner is t for t in active):
                 raise ValueError(f"replace_leaves(): the replacement {r._shown()} reads a loop variable outside "
                                  "its loop: only a variable of a loop whose body is being traced here is read")
-        seen: set[int] = set()
+            walk.extend((a, r) for a in _reach(e))
+        seen = set()
         stack = [u for e in loops for u in e.args[len(e.args) // 2:]]
         while stack:
             e = stack.pop()

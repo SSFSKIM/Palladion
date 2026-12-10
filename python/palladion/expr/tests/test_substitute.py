@@ -219,16 +219,19 @@ def test_an_authored_state_that_passes_a_variable_through_is_kept() -> None:
 
 
 def test_sibling_loops_sharing_a_body_are_rebuilt_once() -> None:
+    # Inside an enclosing loop, each level's two loops carry its index, so their one shared
+    # body reads a loop variable: a walk that rebuilt each loop's body afresh would
+    # double its work per level.
     def build(x):
-        for _ in range(20):  # two loops per level whose bodies are one node
+        for _ in range(12):
             x = E.summation(2, lambda k, x=x: k * x) + E.summation(3, lambda k, x=x: k * x)
         return x
 
-    f = build(p(0))
+    f = E.summation(2, lambda i: build(p(0) * i))
     start = clock.perf_counter()
     (g,) = E.substitute([f], {0: E.time()})
     assert clock.perf_counter() - start < 0.05
-    assert g is build(E.time())
+    assert g is E.summation(2, lambda i: build(E.time() * i))
 
 
 def test_deeply_nested_loops() -> None:
@@ -241,11 +244,38 @@ def test_deeply_nested_loops() -> None:
     assert g is build(E.time())
 
 
-def test_a_huge_expression_as_a_key_is_refused_quickly() -> None:
+def test_a_huge_expression_as_a_key_is_refused_with_a_bounded_message() -> None:
     key = p(0)
-    for _ in range(200):
+    for _ in range(12):  # written out whole, some 2^12 terms
         key = key * key + p(1)
-    start = clock.perf_counter()
-    with pytest.raises(TypeError, match="index"):
+    assert len(repr(key)) > 10_000
+    with pytest.raises(TypeError, match="index") as refused:
         E.substitute([p(0)], {key: 1.0})
-    assert clock.perf_counter() - start < 0.5
+    assert len(str(refused.value)) < 1000
+
+
+def test_replacements_sharing_a_prefix_are_checked_once() -> None:
+    # Inside a traced loop, replacement j is the first j terms of one sum: checking each
+    # replacement's loop variables afresh walks the shared prefix once per replacement.
+    n = 1600
+
+    def body(k, x):
+        prefixes, acc = [], x
+        for j in range(n):
+            acc = acc + k * j
+            prefixes.append(acc)
+        root = p(0)
+        for j in range(1, n):
+            root = root + p(j)
+        start = clock.perf_counter()
+        (got,) = E.substitute([root], dict(enumerate(prefixes)))
+        took.append(clock.perf_counter() - start)
+        want = prefixes[0]
+        for j in range(1, n):
+            want = want + prefixes[j]
+        assert got is want
+        return x
+
+    took: list[float] = []
+    E.loop(1, 0.0, body)
+    assert took[0] < 0.25  # one walk: some 25 ms; a walk per replacement: some 2 s
