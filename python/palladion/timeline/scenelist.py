@@ -1366,9 +1366,19 @@ def _check_open_groups(order: _Order, inv: dict, skipped: int = 0) -> None:
                 if r.isdisjoint(fam):
                     continue
                 ev = events[x]
-                doing = next((d for d in ev.play.animations
-                              if any(not inv["family"](h).isdisjoint(fam) for h in d._handles() if h is not None)),
-                             ev.play.animations[0])
+
+                def meets(d):
+                    return any(not inv["family"](h).isdisjoint(fam) for h in d._handles() if h is not None)
+
+                doing = next((d for d in ev.play.animations if meets(d)), ev.play.animations[0])
+                # The step's cause is the innermost member that meets the source (a sibling's
+                # step is the sibling's), down to an animation the author made as one item.
+                while isinstance(doing, AnimationGroup) and not isinstance(doing, TransformMatchingShapes):
+                    inner = next((d for d in doing.animations if meets(d) and getattr(d, "item", None) is not None),
+                                 None)
+                    if inner is None:
+                        break
+                    doing = inner
                 out = Unmodelled(f"{_label(ev.play)} may take apart the internal groups of {_label(b.play)} in an "
                                  "order the solve decides (Manim's TransformMatchingShapes' groups depend on shape "
                                  "matching, which this model does not port)")
@@ -1580,9 +1590,9 @@ def _made_text(h) -> str | None:
 
 def _chain_text(chain: tuple, members: dict, name) -> str:
     """`c` and `b` in `m`, `b` and `s` in `E`: each owner on the chain with the members
-    it joins."""
+    it joins (each as `name` gives it: its class and the line that made it)."""
     def text(h):
-        return f"`{_made_text(h) or (name(h) if name is not None else repr(h))}`"
+        return _made_text(h) or (name(h) if name is not None else repr(h))
 
     def owns(o, m):
         return any(x is m for x in members.get(id(o), ()))

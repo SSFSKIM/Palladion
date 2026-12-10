@@ -29,7 +29,10 @@ from .vmobject import VMobject
 
 class Group(Mobject):
     def __init__(self, *mobjects):
+        from palladion.expr import call_site
+
         self.node = None
+        self._made_at = call_site()  # the line that made it, which a message names it by (a group has no node)
         self._init_family()
         if mobjects:
             self.add(*mobjects)
