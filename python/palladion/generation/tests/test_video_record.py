@@ -174,3 +174,50 @@ def test_a_scene_without_a_video_writes_no_generated_member(tmp_path) -> None:
     assert clips == [] and comp.GeneratedIsNone()
     tab = comp._tab
     assert tab.Get(N.VOffsetTFlags, tab.Pos - tab.Get(N.SOffsetTFlags, tab.Pos)) <= 4 + 2 * 10
+
+
+def test_records_are_in_declaration_order_each_on_its_own_interval(tmp_path) -> None:
+    """Composition.generated is in `scene.video()` call order, whatever order the timeline
+    plays them in; each record keeps the interval its clip is placed on."""
+    s = scene(tmp_path)
+    a = s.video("gen/a", "push in", duration_s=2)
+    b = s.video("gen/b", "pull out", duration_s=3)
+    s.timeline = Sequential(b, a)
+    _, comp, clips = package(s)
+    assert [c.Key() for c in clips] == [b"gen/a", b"gen/b"]
+    t = comp.Timing()
+    assert [t.Intervals(c.Interval()).Min() for c in clips] == [2 * FLICKS_PER_SECOND, 3 * FLICKS_PER_SECOND]
+
+
+def test_pld_ir_solves_records_in_declaration_order_on_their_own_spans(pld_ir, tmp_path) -> None:
+    s = scene(tmp_path)
+    a = s.video("gen/a", "push in", duration_s=2)
+    b = s.video("gen/b", "pull out", duration_s=3)
+    s.timeline = Sequential(b, a)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = {label: (lo, hi) for label, lo, hi in pld_ir.spans()}
+    assert got["gen/b"] == (0, 90) and got["gen/a"] == (90, 150)  # b's interval first in time
+
+
+def test_a_second_placement_of_one_asset_is_refused_at_its_line_and_its_remedy_builds(tmp_path) -> None:
+    s = scene(tmp_path)
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    line = here()
+    again = vid.copy()
+    s.timeline = Sequential(vid, again)
+    with pytest.raises(ValueError, match=rf"test_video_record\.py:{line}: video 'gen/clip' is placed twice") as e:
+        s.to_wire()
+    assert "scene.video('gen/clip-2', ...)" in str(e.value)
+    second = s.video("gen/clip-2", "push in", duration_s=2)  # the remedy
+    s.timeline = Sequential(vid, second)
+    _, _, clips = package(s)
+    assert [c.Key() for c in clips] == [b"gen/clip", b"gen/clip-2"]
+
+
+def test_a_copy_placed_instead_of_its_original_writes_the_one_record(tmp_path) -> None:
+    s = scene(tmp_path)
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    s.timeline = Sequential(Wait(1, key="before"), vid.copy())
+    _, comp, [clip] = package(s)
+    assert clip.Key() == b"gen/clip" and comp.Timing().Intervals(clip.Interval()).Min() == 2 * FLICKS_PER_SECOND
