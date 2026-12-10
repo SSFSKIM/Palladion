@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from palladion import rate as R
@@ -214,6 +215,55 @@ def test_a_range_that_reaches_past_the_path_covers_it() -> None:
     g = VGroup(a, b)
     s = Scene(fps=30)
     s.timeline = Sequential(Create(g, rate_func=lambda t: t), Uncreate(a))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("lag", [0.2, None], ids=["lag 0.2", "the default lag"])
+def test_a_lagged_reveal_that_ends_a_roundoff_short_of_whole_covers_the_path(lag) -> None:
+    """Under `lag_ratio=0.2` the last of three members' progress at the end is Manim's
+    `p · full - index · lag`, 0.9999999999999999 in floating point: its trim_end covers
+    the path to within roundoff, so the `Uncreate` after it builds. The default lag (1)
+    is the control."""
+    from palladion.animation import Uncreate
+
+    g = VGroup(Square(), Square(), Square())
+    kw = {} if lag is None else {"lag_ratio": lag}
+    s = Scene(fps=30)
+    s.timeline = Sequential(Create(g, rate_func=R.linear, **kw), Uncreate(g))
+    s.to_wire()
+
+
+def _manims_sub_alpha(rate, p, index, count, lag, reverse=False) -> float:
+    """Manim's `Animation.get_sub_alpha`, operation for operation."""
+    full = (count - 1) * lag + 1
+    value = p * full
+    lower = index * lag
+    return rate(1 - (value - lower)) if reverse else rate(value - lower)
+
+
+@pytest.mark.parametrize(("rate", "count", "lag"), [
+    (R.smooth, 3, -1.0),  # a negative lag: Manim's first member is at 0 halfway, not whole
+    (R.smooth, 2, -1.0),  # full length 0: no division
+    (np.floor, 3, 0.2),  # the last member's 0.9999999999999999 floors to 0, as Manim's
+    (lambda t: t, 3, 0.2),
+    (R.linear, 4, 0.5),
+], ids=["negative lag", "full length zero", "floor at the roundoff", "unclipped", "linear"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reversed"])
+def test_each_members_progress_is_manims_sub_alpha(rate, count, lag, reverse) -> None:
+    anim = Create(VGroup(*[Square() for _ in range(count)]), lag_ratio=lag, rate_func=rate,
+                  reverse_rate_function=reverse)
+    for p in np.linspace(0.0, 1.0, 11):
+        for i in range(count):
+            assert anim.alpha(float(p), i, count) == _manims_sub_alpha(rate, float(p), i, count, lag, reverse)
+    if rate is np.floor and not reverse:
+        assert anim.alpha(1.0, count - 1, count) == 0.0  # Manim leaves the last square undrawn
+
+
+def test_a_reveal_with_a_negative_lag_builds() -> None:
+    """`Create(VGroup(Square(), Square()), lag_ratio=-1)`: Manim's full length is 0, which
+    divides nothing."""
+    s = Scene(fps=30)
+    s.timeline = Sequential(Create(VGroup(Square(), Square()), lag_ratio=-1))
     s.to_wire()
 
 
