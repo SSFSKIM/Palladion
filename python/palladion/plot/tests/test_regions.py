@@ -14,6 +14,7 @@ import struct
 import numpy as np
 import pytest
 
+from palladion import expr as X
 from palladion.core import ExprPath, Tracker
 from palladion.geometry import Dot
 from palladion.ir.schema_fb import PathVerb as V
@@ -267,6 +268,51 @@ def test_a_rigid_owner_places_by_the_regions_box_and_refuses_its_points() -> Non
     assert float(at_base([x], "x")[0]) == pytest.approx(hi[0] + 0.5, abs=1e-12)  # k at its base, 0.5
     with pytest.raises(TypeError, match=r"\.live"):
         world.get_all_points()
+
+
+def test_an_offset_that_reads_live_geometry_is_followed_through_every_container() -> None:
+    """A region shifted by another node's live position: the kernel asks `_base_box` only
+    whether a box exists, which needs no number of that offset; the reads keep it."""
+    from palladion.mobject import Group, ValueTracker
+    from palladion.mobject.embed import InWorld
+    from palladion.mobject.values import split_constant
+
+    ax = Axes()
+    g = ax.plot(np.sin)
+    area = ax.get_area(g, x_range=(0, ValueTracker(2).get_value()))
+    marker = Dot()
+    x = marker.live.get_center()[0]
+    area.shift((x, 0, 0))
+    lo, hi = area._base_vertices().min(axis=0), area._base_vertices().max(axis=0)
+    for holder in (area, VGroup(area), InWorld(VGroup(area))):
+        cx, cy, _ = holder.get_center()
+        core, c = split_constant(cx)
+        assert core is x and c == pytest.approx((lo[0] + hi[0]) / 2, abs=1e-12)  # the base centre + x
+        assert cy == pytest.approx((lo[1] + hi[1]) / 2, abs=1e-12)
+    cx = Group(ax, g, area).get_center()[0]  # the axes' box and the region's, which reads x
+    assert isinstance(cx, type(x)) and any(a is b for a in X.leaves(cx) for b in X.leaves(x))
+
+
+def test_the_base_box_is_the_box_of_the_placed_groups_and_a_turn_takes_the_polygons() -> None:
+    """V3's pin (contract (b)): at base values `_base_box` is the box of what placement
+    reduces; a turn boxes the turned polygon, not the turned box."""
+    from palladion.mobject import ValueTracker
+
+    k = ValueTracker(0.5).get_value()
+    ax = Axes()
+    for shift in (None, (k, 0.0, 0.0)):
+        area = ax.get_area(ax.plot(np.sin), x_range=(0, ValueTracker(2).get_value()))
+        if shift is not None:
+            area.shift(shift)
+        for which, anchors in (("points", False), ("anchor", True)):
+            ((pts, off),) = area._placed_local_groups(anchors)
+            pts = pts + at_base([0.0 if o is None else o for o in off], "offset")
+            lo, hi = area._base_box(which)
+            np.testing.assert_allclose((lo, hi), (pts.min(axis=0), pts.max(axis=0)), atol=1e-12)
+    j = ValueTracker(1.0).get_value()
+    turned = ax.get_area(ax.plot(lambda x: j * x, x_range=(0, 2)), x_range=(0, 2))
+    turned.rotate(np.pi / 4, about_point=np.zeros(3))
+    assert turned.get_left()[0] == pytest.approx(0.0, abs=1e-12)  # the turned box's would be -1.06
 
 
 def test_a_region_is_revealed_by_its_trim_and_takes_a_paths_keywords() -> None:

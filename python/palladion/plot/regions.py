@@ -144,34 +144,47 @@ class MovingRegion(Mobject):
         pole's vertex is not finite)."""
         return at_base(self._vertices, type(self).__name__)
 
-    def _drawn_vertices(self) -> list:
-        """The finite vertices at their base values (a pole's vertex, not drawn, is not
-        placed either), mapped through the node's transform into the coordinates it is
-        drawn in, as one point group: an offset that is an expression stays one."""
+    # -- placement: V3's box hooks -------------------------------------------------------
+    # The contract with V3's kernel (python/palladion/mobject/placement.py):
+    # (a) `_base_box` gates the box path: it is never None for a region, since the kernel's
+    #     `_reads_own`, `_gives_boxes`, `replace` and the refusal walk ask only whether it is.
+    # (b) At base values `_base_box(which)` is the box of `_placed_local_groups(anchors)`.
+    # (c) The groups are in the region's own coordinates: where its node is drawn.
+    # (d) An expression offset in the groups stays one.
+    def _placed_local_groups(self, anchors: bool) -> list:
+        """What placement reduces, its own and an owner's that holds it (`get_center`,
+        `next_to`, `width`, ...): the finite vertices at their base values (a pole's
+        vertex, not drawn, is not placed either) mapped through the node's transform, as
+        one point group whose offset, an expression where the transform's is, stays one.
+        These are the vertices, not the eight corners of `_base_box`, so a turn takes the
+        box of the turned polygon, as Manim's points give it. A polygon's anchors are its
+        points: `anchors` names the same group."""
         pts = self._base_vertices()
         pts = pts[np.all(np.isfinite(pts), axis=1)]
         return frame_of(self).map_groups([(pts, _NONE3)]) if len(pts) else []
 
-    # -- placement: V3's box hooks -------------------------------------------------------
     def _base_box(self, which: str = "points"):
-        """V3's hook: the box (lo, hi) placement reads, in the coordinates the node is drawn
-        in, with every value at its base value (an expression offset too). A polygon's
-        anchors are its points, so `which` names the same box. Placement itself reads
-        `_placed_local_groups`, which keeps more."""
-        groups = self._drawn_vertices()
+        """The box (lo, hi) of `_placed_local_groups` with the group's offset at its base
+        value (contract (b)). A component of the offset whose base value Python does not
+        hold (it reads another node's geometry, `marker.live`, or a run-time input) is
+        taken at its constant part (the expression's core at 0): that box serves only as
+        the gate (contract (a)), since every number a placement read gives comes from the
+        groups, where the offset stays an expression. Building the gate needs no number
+        of such an offset."""
+        groups = self._placed_local_groups(which == "anchor")
         if not groups:
             return [0.0] * 3, [0.0] * 3
         pts, off = groups[0]
-        pts = pts + at_base([0.0 if o is None else o for o in off], type(self).__name__)
+        pts = pts + [self._offset_at_base(o) for o in off]
         return list(pts.min(axis=0)), list(pts.max(axis=0))
 
-    def _placed_local_groups(self, anchors: bool) -> list:
-        """What placement reduces, its own and an owner's that holds it (`get_center`,
-        `next_to`, `width`, ...): the drawn vertices (`_drawn_vertices`) rather than the
-        eight corners of `_base_box`, so an expression offset of the region's own
-        transform is followed, and a turn takes the box of the turned vertices, as a
-        turned polygon's points give it."""
-        return self._drawn_vertices()
+    def _offset_at_base(self, o) -> float:
+        if o is None:
+            return 0.0
+        try:
+            return float(at_base([o], type(self).__name__)[0])
+        except (NotImplementedError, ValueError):  # no base value Python holds: the core at 0
+            return 0.0
 
     def _refuses_point_reads(self) -> str:
         """V3's hook: a read that hands points out, on the region or on a group holding it,
