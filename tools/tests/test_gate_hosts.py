@@ -3,6 +3,7 @@ mid-run, first contact with a machine that sleeps, and the node's record. Every 
 is this one at a home of its own (fake_remote/ssh with $FAKE_MACHINES); the driver has
 its own home too, so nothing here takes a real live lock or slot."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -591,6 +592,216 @@ def on_tag(run_id):
     return on.run_tag(run_id)
 
 
+# ------------------------------------------------------------------ daemons the checkout's build runs
+
+SLEEPER = "#include <stdlib.h>\n#include <unistd.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 60); return 0; }\n"
+
+
+def sleeper(path: Path) -> Path:
+    """A program at `path` that sleeps (a copied system binary is killed on macOS, so it is built)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    src = path.parent / "sleeper.c"
+    src.write_text(SLEEPER)
+    subprocess.run(["cc", "-o", str(path), str(src)], check=True, capture_output=True)
+    return path
+
+
+def detached(exe: Path, cwd: Path) -> subprocess.Popen:
+    """As a test's fixture starts the daemon: its own session, an environment of its own (no
+    gate run id, no runtime directory), working outside any checkout."""
+    return subprocess.Popen([str(exe), "60"], cwd=cwd, env={"PATH": "/usr/bin:/bin"}, start_new_session=True)
+
+
+# The job builds a daemon into the checkout's build and starts it as C6's engine fixture does:
+# detached, an environment of its own, working in a scratch directory outside the checkout.
+FIXTURE_SH = """set -e
+touch "$FAKE_MACHINES/job.started"
+sleep "${PRE:-0}"
+mkdir -p build/release/bin
+printf '%s' "$SLEEPER" > build/release/bin/s.c
+cc -o build/release/bin/palladiond build/release/bin/s.c
+python3 -c 'import subprocess, sys, tempfile
+p = subprocess.Popen([sys.argv[1], "60"], cwd=tempfile.gettempdir(), env={"PATH": "/usr/bin:/bin"},
+                     start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(sys.argv[2], "w").write(str(p.pid))' "$PWD/build/release/bin/palladiond" "$FAKE_MACHINES/daemon.pid"
+sleep "${HANG:-0}"
+"""
+
+
+def fixture_daemon_jobs(checkout):
+    write(checkout, "fixture.sh", FIXTURE_SH)
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "bash fixture.sh"\n')
+
+
+def gone(pid: int, within: float = 20) -> bool:
+    end = time.time() + within
+    while time.time() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+        if r.stdout.strip().startswith("Z"):  # ended, and not yet waited for
+            return True
+        time.sleep(0.2)
+    return False
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_a_daemon_the_checkouts_build_runs_is_ended_and_another_checkouts_is_not(tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    root, other, scratch = tmp_path / "wt", tmp_path / "other", tmp_path / "scratch"
+    scratch.mkdir()
+    mine = detached(sleeper(root / "build/release/bin/palladiond"), scratch)
+    theirs = detached(sleeper(other / "build/release/bin/palladiond"), scratch)
+    named = detached(sleeper(root / "build/release/bin/helper"), scratch)  # in the checkout, not a daemon
+    (root / ".pld-sync-commit").write_text("worktree\n")  # a checkout tools/on made
+    try:
+        time.sleep(0.3)
+        assert gate_mod.daemons_from(root) == {mine.pid: "palladiond build/release/bin/palladiond"}
+        ended, kept = gate_mod.reap_here(root, "20261210-000000-wt-abc-1", grace=2)
+        assert ended == [f"{mine.pid} palladiond build/release/bin/palladiond"] and kept == []
+        assert mine.wait(timeout=10) is not None
+        assert theirs.poll() is None and named.poll() is None  # another checkout's daemon, and no daemon
+    finally:
+        for p in (mine, theirs, named):
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
+
+def fake_table(monkeypatch, gate_mod, table, git):
+    """A process table: pid -> start of this checkout's daemons; nothing is signalled."""
+    monkeypatch.setattr(gate_mod, "daemons_from", lambda root: {pid: "palladiond build/release/bin/palladiond"
+                                                                 for pid in table})
+    monkeypatch.setattr(gate_mod, "started_at", lambda pid: table.get(pid, ""))
+    monkeypatch.setattr(gate_mod, "procs_in_checkout", lambda root: [])
+    monkeypatch.setattr(gate_mod, "synced_checkout", lambda root: not git)
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: (_ for _ in ()).throw(ProcessLookupError()),
+                        raising=False)  # every one gone before a signal: none is sent
+
+
+def test_in_a_git_checkout_only_daemons_the_run_started_are_its_to_end(monkeypatch, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    fake_table(monkeypatch, gate_mod, {101: "t1", 102: "t2"}, git=True)
+    before = gate_mod.daemons_before(tmp_path)  # a person's daemon, and one other clients share
+    fake_table(monkeypatch, gate_mod, {101: "t1", 102: "t9", 103: "t3"}, git=True)  # 102 is a reused pid
+    picked = {}
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: picked.setdefault(pid, None) or
+                        (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    ended, kept = gate_mod.reap_here(tmp_path, "20261210-000000-wt-abc-1", before, grace=0)
+    assert sorted(picked) == [102, 103]  # only what is new since the run began is taken to end
+    assert kept == ["101 palladiond build/release/bin/palladiond (running before the run began: not the run's)"]
+    _, kept = gate_mod.reap_here(tmp_path, "20261210-000000-wt-abc-1", None, grace=0)  # nothing to tell them by
+    assert [k.split(" (")[1] for k in kept] == ["not a synced checkout, and no record of what ran before the run)"] * 3
+
+
+def test_a_daemon_the_run_started_from_another_checkouts_build_is_left(monkeypatch, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    run_id = "20261210-000000-wt-abc-1"
+    fake_table(monkeypatch, gate_mod, {}, git=False)
+    monkeypatch.setattr(gate_mod, "procs_in_checkout", lambda root: [
+        f"proc\t201\tpalladiond\t{root}\t{run_id}\t", f"proc\t202\tbash\t{root}\t{run_id}\t"])
+    monkeypatch.setattr(gate_mod, "exe_of", lambda pid: "/elsewhere/build/release/bin/palladiond")
+    picked = {}
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: picked.setdefault(pid, None) or
+                        (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    _, kept = gate_mod.reap_here(tmp_path, run_id, None, grace=0)
+    assert sorted(picked) == [202] and kept == ["201 palladiond (another checkout's executable)"]
+
+
+def test_in_a_synced_checkout_every_daemon_of_its_build_is_the_runs_to_end(monkeypatch, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    fake_table(monkeypatch, gate_mod, {101: "t1", 103: "t3"}, git=False)
+    picked = {}
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: picked.setdefault(pid, None) or
+                        (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    ended, kept = gate_mod.reap_here(tmp_path, "20261210-000000-wt-abc-1", {101: "t1"}, grace=0)
+    assert sorted(picked) == [101, 103] and kept == []  # an earlier run's leak included
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_a_run_ends_a_daemon_its_build_runs_outside_its_runtime_directory_and_records_it(world, tmp_path):
+    checkout, machines, _ = world
+    fixture_daemon_jobs(checkout)
+    r, s, rd = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", extra={"SLEEPER": SLEEPER})
+    pid = int((machines / "daemon.pid").read_text())
+    try:
+        assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(pid), f"{pid} still runs"
+        said = f"{pid} palladiond build/release/bin/palladiond"
+        assert s["ended"] == {"main": [said]} and s["kept"] == {}, (s.get("ended"), s.get("kept"))
+        assert json.loads((rd / "ended.json").read_text()) == {"ended": {"main": [said]}}
+        assert f"main: ended the run's own processes: {said}" in r.stdout, r.stdout
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, 9)
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_a_stopped_run_still_ends_the_daemons_and_records_them(world, tmp_path):
+    checkout, machines, env = world
+    fixture_daemon_jobs(checkout)
+    # the main machine announces the run, as the mini does to other projects' CI
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{tmp_path}/ci-quiet.d/palladion"'))
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
+    rd = tmp_path / "run"
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(rd)], cwd=checkout, env={**env, "SLEEPER": SLEEPER, "HANG": "120"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    pid_file, pid = machines / "daemon.pid", None
+    try:
+        end = time.time() + 120
+        while time.time() < end and not (pid_file.exists() and pid_file.read_text()):
+            time.sleep(0.2)
+        pid = int(pid_file.read_text())
+        assert line.exists()
+        p.send_signal(15)  # as the hosted runner's cancel, or a person's
+        out, _ = p.communicate(timeout=120)
+        assert gone(pid), f"{pid} still runs:\n{out}"
+        assert not line.exists(), out  # the line is taken down: other CI need not wait out its end
+        assert "could not end the run's processes" not in out, out
+        said = f"{pid} palladiond build/release/bin/palladiond"
+        # with the job still running there, which Linux also knows as the run's by its environment
+        assert said in json.loads((rd / "ended.json").read_text())["ended"]["main"], out
+    finally:
+        if pid:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, 9)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+
+
+@pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
+def test_a_run_stopped_before_its_job_starts_the_daemon_leaves_no_job_to_start_it(world, tmp_path):
+    checkout, machines, env = world
+    fixture_daemon_jobs(checkout)
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout,
+                         env={**env, "SLEEPER": SLEEPER, "PRE": "8"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        end = time.time() + 120
+        while time.time() < end and not (machines / "job.started").exists():
+            time.sleep(0.2)
+        p.send_signal(15)  # while the job is still on its way to starting the daemon
+        out, _ = p.communicate(timeout=120)
+        time.sleep(12)  # past when the job would have started it
+        assert not (machines / "daemon.pid").exists(), out  # the job was ended with the run
+    finally:
+        if (machines / "daemon.pid").exists():
+            with contextlib.suppress(ProcessLookupError, ValueError):
+                os.kill(int((machines / "daemon.pid").read_text()), 9)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+
+
 # ------------------------------------------------------------------ what a run tests
 
 def commit_all(checkout, env):
@@ -765,3 +976,54 @@ def test_a_context_with_no_job_planned_is_not_posted(world, monkeypatch, capsys)
     gate_mod.post_statuses(cfg, {}, ["g", "x"], ["c"], "abc", {}, {})
     assert posted == [] and "not posting 'premerge (g)': no job of g was planned" in capsys.readouterr().out
 
+
+
+# ------------------------------------------------------------------ a synced checkout, a stop on macOS
+
+def test_a_synced_checkout_records_the_commit_its_sync_carried(tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    (tmp_path / ".pld-sync-commit").write_text(sha + "\n")
+    assert gate_mod.head_and_dirty(tmp_path) == (sha, False)
+    (tmp_path / ".pld-sync-commit").write_text("worktree\n")  # a dirty worktree's files: no commit says them
+    assert gate_mod.head_and_dirty(tmp_path) == ("unknown", True)
+    (tmp_path / ".pld-sync-commit").write_text("syncing\n")  # a sync cut short
+    assert gate_mod.head_and_dirty(tmp_path) == ("unknown", True)
+    (tmp_path / ".pld-sync-commit").unlink()
+    assert gate_mod.head_and_dirty(tmp_path) == ("unknown", True)
+
+
+def test_a_synced_checkouts_run_names_the_commit_and_may_not_post(world, tmp_path):
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", JOBS.replace('name = "build"\n', 'name = "build"\ngroups = ["premerge"]\n'))
+    head = commit_all(checkout, env)
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main")
+    assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
+    wt = machines / "main/c1/wt"  # what tools/on made: the commit's files, no git
+    r = run_group([str(wt / "tools/gate"), "run", "build", "--as", "c", "--no-remote", "--run-dir",
+                   str(tmp_path / "there")], cwd=wt, env=env, timeout=120)
+    s = json.loads((tmp_path / "there/summary.json").read_text())
+    assert s["commit"] == head and s["dirty"] is False and head[:7] in s["run_id"], r.stdout + r.stderr
+    r = run_group([str(wt / "tools/gate"), "run", "premerge", "--post"], cwd=wt, env=env, timeout=60)
+    assert r.returncode != 0 and "--post needs a clean worktree (a git checkout" in r.stderr, r.stdout + r.stderr
+
+
+def test_a_stop_kills_every_group_in_flight_though_one_cannot_be_signalled(monkeypatch):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    killed = []
+
+    def killpg(pgid, sig):
+        killed.append(pgid)
+        if pgid == 1001:  # macOS: a group left with only zombies
+            raise PermissionError(1, "Operation not permitted")
+        if pgid == 1002:
+            raise ProcessLookupError(3, "No such process")
+    monkeypatch.setattr(gate_mod.os, "killpg", killpg)
+    monkeypatch.setattr(gate_mod, "IN_FLIGHT", {1001, 1002, 1003})
+    try:
+        gate_mod.stop_in_flight()
+    finally:
+        gate_mod.STOPPING.clear()
+    assert sorted(killed) == [1001, 1002, 1003]
