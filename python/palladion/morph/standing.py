@@ -8,17 +8,24 @@ cut answers for two kinds of item that name the handle `a` itself (`stands_for`)
 `Transform` of it, whose source is the earlier transform's results (`results_tree`), pair
 by pair in that transform's aligned tree, so the build aligns the earlier morph's aligned
 points (V2's held endpoint); and a plain `FadeOut(a)`, which fades the results by their
-node opacity (`results`). Every other item that names a member of `a`'s family after the
-transform, or beside it, is refused by name (`check`), as is any write on a result's node
-by another item: what such an item reads of `a` is the results, and reading them is the
-per-item lens's (V3's table: `m -> its results` for each item).
+node opacity (`results`).
+
+**Closed by default.** Until the per-item lens (V3's table: `m -> its results` for each
+item), every route by which something after the transform reaches a member of `a`'s
+family is refused by one text (`_refuse`), unless the use is on the allow list the goldens
+cover (`_allowed`): an item that names the member (its subject, its target, a point or a
+path it reads, a collection that holds it, a wrapper's stand-in: `routes`, before any clip
+is written), an expression that reads it (a follow, `always`, a live read in a base or a
+clip: `reads`, after), and a writer of a result's node. Around the play itself: the target
+holds still while it runs (`hold_still`), and the source is drawn by the scene, not inside
+an owner with a node (`refuse_inner`), and follows nothing (`refuse_followers`).
 
 **Order at the hand-over.** The hand-over prepares the timeline's items in authored
 order (preorder), after a pass that asks every item `_members_needed`, and with no
 compiler. An item that asks is stamped when that pass lists it (`listed`), and a transform also
 when it is set up (`prepared`), from one counter; a transform of the same handle set up
 after the asking item was listed was set up in this hand-over, before it, so it is the
-one the handle stands for (the latest such). The compile then proves the order from the tree (`check`): a link the tree
+one the handle stands for (the latest such). The compile then proves the order from the tree (`routes`): a link the tree
 does not order after the one it follows is refused, naming both.
 """
 
@@ -130,59 +137,230 @@ def results_tree(t) -> _Mob:
     return out
 
 
-def check(t, compiler) -> None:
-    """After emission, for `t`, a `Transform` of `a`: the link it follows is ordered before
-    it by the tree, and every other item that names a member of `a`'s family is ordered
-    before `t` (the module's docstring), else refused, naming both."""
+def routes(t, compiler) -> None:
+    """Before any clip is written, for `t`, a `Transform` of `a`: every item that names a
+    member of `a`'s family (a subject, a target, a point or path it reads, a collection
+    that holds the member, a wrapper's or group's stand-in) is ordered before `t`, or is
+    on the allow list the goldens cover and names it only as that use (`_allowed`); else
+    refused by the one text (`_refuse`). The link `t` follows is ordered before it."""
     from palladion.mobject.handle import Mobject, family_nodes
     from palladion.timeline.animation import Animation
 
-    what = type(t).__name__
     a = t.mobject
-    here = _at(t)
     prior = t.__dict__.get("_earlier")
     if prior is not None and not compiler.before(prior, t):
         _unordered(t, prior)
-    family = {id(n) for n in family_nodes([a], what)}
+    family = _family(t)
+    for it in compiler.items:
+        if it is t or not isinstance(it, Animation):
+            continue
+        if getattr(it, "animations", None) is not None:  # a group: its members are items too; its own group
+            handles = [g for g in (getattr(it, "group", None),) if isinstance(g, Mobject)]
+        else:
+            handles = [h for h in it._handles() if isinstance(h, Mobject)]
+        exempt = a if _allowed(it, t, compiler) else None
+        for h in handles:
+            if h is exempt:
+                continue
+            hit = next((n for n in family_nodes([h], type(it).__name__) if id(n) in family), None)
+            if hit is None:
+                continue
+            if compiler.before(it, t):
+                break
+            if not compiler.before(t, it):
+                _unordered(it, t)
+            _refuse(t, f"{type(it).__name__}{_at(it)}", family[id(hit)])
+        else:
+            if exempt is not None and not compiler.before(it, t) and not compiler.before(t, it):
+                _unordered(it, t)
+
+
+def reads(t, compiler) -> None:
+    """After every clip is written, for `t`: nothing reads a member of `a`'s family
+    through an expression (a follow, `always`, a live read in a base, or in a clip that
+    the tree does not order before `t`), and nothing but `t` and the items on the allow
+    list writes a result's node; else refused by the one text (`_refuse`)."""
+    from palladion.timeline.presence import _read_targets, _stated_exprs
+
+    family = _family(t)
     mine = {id(n) for n in t._nodes}
-    for (nid, prop), writers in compiler.authors.items():  # a result's node is written by its reader only
-        if nid not in mine:
+    for (nid, prop), writers in compiler.authors.items():  # a result's node: its transform and its readers
+        if nid in mine:
+            for w in writers:
+                if w is not t and not (w is not None and _allowed(w, t, compiler)):
+                    _refuse(t, f"{type(w).__name__}{_at(w)}, writing {prop} on a result,", "a result")
+    for n in _scanned(compiler):
+        if id(n) in family or n.type_name in _OWN:
+            continue  # the source's own (`refuse_followers`), and the morph's own ends
+        for r in _read_targets(_stated_exprs(n)):
+            if id(r.node) in family:
+                _refuse(t, f"the base of {_name(n)} (a follow, or a live read)", family[id(r.node)])
+        names = n._prop_names()
+        for c in n.clips():
+            hit = next((r.node for r in _read_targets(_clip_exprs(c)) if id(r.node) in family), None)
+            if hit is None:
+                continue
+            prop = names.get(c.prop.pid)
+            same = n.clips(prop)
+            recs = compiler.written.get((id(n), prop), [])
+            k = next(i for i, x in enumerate(same) if x is c)
+            by = recs[k][1] if k < len(recs) and len(recs) == len(same) else ()
+            if by and all(w is t or compiler.before(w, t) for w in by):
+                continue
+            who = ", ".join(f"{type(w).__name__}{_at(w)}" for w in by) or f"a clip on {_name(n)}"
+            _refuse(t, f"{who}, reading it live,", family[id(hit)])
+
+
+def refuse_followers(t) -> None:
+    """At the hand-over: a member of the source's family that follows something (an
+    `always` placement, a live read in its base) is refused. Manim resumes the source's
+    updaters on its new shape; a result does not inherit the binding."""
+    from palladion.mobject.handle import family_nodes
+    from palladion.timeline.compile import _follows, _followed
+
+    what = type(t).__name__
+    for n in family_nodes([t.mobject], what):
+        props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+        if props:
+            raise NotImplementedError(
+                f"{what}{_at(t)}: {_name(n)}, of its source {t.mobject!r}, follows something ({', '.join(props)}: "
+                "an always placement, or a live read in its base), which Manim keeps on the source's new shape and "
+                "a result does not inherit. Write ReplacementTransform(a, b) and put the binding on b "
+                "(b.always.next_to(...))")
+
+
+def refuse_inner(t) -> None:
+    """At the hand-over: a member of the source's family drawn inside an owner that has a
+    node of its own (a part or letter of an equation or text, a member of a card, a layout
+    container or axes) is refused: that node does not parent the results. A plain group
+    has no node, so its members are the scene's."""
+    from palladion.mobject.handle import family_nodes
+    from palladion.mobject.membership import _is_root
+
+    what = type(t).__name__
+    nodes = family_nodes([t.mobject], what)
+    ids = {id(n) for n in nodes}
+    for n in nodes:
+        p = n.parent
+        if p is not None and not _is_root(p) and id(p) not in ids:
+            raise NotImplementedError(
+                f"{what}{_at(t)}: {_name(n)}, of its source {t.mobject!r}, is drawn inside {_name(p)}, an owner with "
+                "a node of its own (a part or letter of an equation or text, a member of a card, a layout container "
+                "or axes), which would not parent the results. Write ReplacementTransform(a, b)")
+
+
+def hold_still(t, compiler) -> None:
+    """After every clip is written: the target holds still while `t` plays. Manim copies
+    it when the play begins and the build reads it where the play ends, so a clip on a
+    node of its family, or of an owner that draws it, that the tree does not order before
+    or after `t` is refused, whatever writes it, and so is one of those nodes following
+    something (a live read in its base)."""
+    from palladion.mobject.handle import family_nodes
+    from palladion.mobject.membership import _is_root
+    from palladion.timeline.compile import _follows, _followed
+
+    what = type(t).__name__
+    held, seen = [], set()
+    for n in family_nodes([t.target_mobject], what):
+        while n is not None and not _is_root(n) and n.type_name not in _OWN_GROUPS and id(n) not in seen:
+            seen.add(id(n))
+            held.append(n)
+            n = n.parent
+    ids = {id(n): n for n in held}
+    for (nid, prop), writers in compiler.authors.items():
+        if nid not in ids:
             continue
         for w in writers:
-            if w is t or (w is not None and _reader_of(w, t)):
+            if w is t or w is None or compiler.before(w, t) or compiler.before(t, w):
                 continue
-            paint = prop in ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
-            why = ("paint written on a result after its morph waits for the engine to keep it (V2's paint cure): "
-                   "write ReplacementTransform(a, b) and paint b, its target") if paint else (
-                "a result is reached through its source, which stands for it, and an item other than FadeOut or a "
-                "later Transform of the source waits for the per-item lens (C3 AD15, V3's table): write "
-                "ReplacementTransform(a, b) and animate b, its target")
-            raise NotImplementedError(f"{type(w).__name__}{_at(w)} writes {prop} on a result of {what}{here} "
-                                      f"(of {a!r}): {why}")
-    for it in compiler.items:
-        if it is t or not isinstance(it, Animation) or getattr(it, "animations", None):
+            raise NotImplementedError(
+                f"{type(w).__name__}{_at(w)} changes {_name(ids[nid])} ({prop}) while {what}{_at(t)} plays, and that "
+                f"is its target {t.target_mobject!r}, which Manim copies when the play begins: hold the target still "
+                f"while it plays; change it before the {what} or after it, in a Sequential")
+    for n in held:
+        props = _followed(n) + (["points"] if _follows(n, "geometry") else [])
+        if props:
+            raise NotImplementedError(
+                f"{what}{_at(t)}: its target {t.target_mobject!r} follows something ({_name(n)}: {', '.join(props)}), "
+                "so it may move while the play runs, and Manim copies it when the play begins: place the target "
+                "once (next_to before the timeline, not always), or follow it after the play")
+
+
+def _allowed(item, t, compiler) -> bool:
+    """Whether `item` is on the allow list for `t`'s results (the goldens cover it), and
+    then names the source as that use only: a later `Transform` that takes the source as
+    its source, or a plain `FadeOut` that reads `t`'s results (`stands_for`), played as it
+    was written (no wrapper's stand-in) and not a member of a lagged group."""
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    if isinstance(item, type(t)) and item.mobject is t.mobject:
+        return True
+    if not _reader_of(item, t) or item.__dict__.get("_copy_of") is not None:
+        return False
+    place = compiler.places.get(id(item))
+    parent = None if place is None else place.parent
+    return isinstance(parent, Succession) or not isinstance(parent, AnimationGroup)
+
+
+def _refuse(t, use: str, member) -> None:
+    a = t.mobject
+    member = member if isinstance(member, str) else repr(member)
+    raise NotImplementedError(
+        f"{use} reaches {member}, of {a!r}, after Transform{_at(t)}: from then on {a!r} stands for that "
+        "Transform's results, and until the per-item lens (C3 AD15, V3's table) only a later Transform of it and a "
+        "plain FadeOut of it read them. Write ReplacementTransform(a, b) for the morph and name b afterwards")
+
+
+def _family(t) -> dict:
+    """Node id -> the handle of `t.mobject`'s family that draws it."""
+    from palladion.mobject.handle import Mobject, family_nodes
+
+    out, stack = {}, [t.mobject]
+    while stack:
+        h = stack.pop()
+        if not isinstance(h, Mobject):
             continue
-        handles = [h for h in it._handles() if isinstance(h, Mobject)]
-        if not any(id(n) in family for n in family_nodes(handles, type(it).__name__)):
-            continue
-        if compiler.before(it, t):
-            continue
-        if isinstance(it, type(t)) and it.mobject is a:  # a link of the chain
-            if not compiler.before(t, it):
-                _unordered(it, t)
-            continue
-        if _reader_of(it, t):  # a FadeOut of the source, of these results
-            if not compiler.before(t, it):
-                _unordered(it, t)
-            continue
-        if not compiler.before(t, it):
-            _unordered(it, t)
-        name = type(it).__name__
-        raise NotImplementedError(
-            f"{name}{_at(it)} names {a!r}, or a member of its family, after {what}{here} morphed it: from then on "
-            f"{a!r} stands for that morph's results, and an item that reads them, other than a later {what} of "
-            f"the same source, waits for the per-item lens (C3 AD15, V3's table). Write ReplacementTransform(a, b) "
-            f"for the morph and then {name} on b, its target, which stands where the results do")
+        if h.node is not None:
+            out.setdefault(id(h.node), h)
+        stack.extend(h.submobjects)
+    for n in family_nodes([t.mobject], type(t).__name__):
+        out.setdefault(id(n), t.mobject)
+    return out
+
+
+def _scanned(compiler) -> list:
+    """Every node the compile may emit: the scene's tree and the trees outside it that
+    the timeline names (`Compiler.outside`), once per compile."""
+    from palladion.timeline.presence import _subtree
+
+    got = compiler.__dict__.get("_standing_scanned")
+    if got is None:
+        got, seen = [], set()
+        for top in [compiler.core.root, *compiler.outside()]:
+            for n in _subtree(top):
+                if id(n) not in seen:
+                    seen.add(id(n))
+                    got.append(n)
+        compiler.__dict__["_standing_scanned"] = got
+    return got
+
+
+def _clip_exprs(c) -> list:
+    from palladion.expr import Expr
+
+    out = []
+    for v in (c.start, c.end, c.expr, c.rate, c.spring):
+        out.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+    return out
+
+
+def _name(n) -> str:
+    return n.key or n.type_name or type(n).__name__
+
+
+# The morph's own nodes that read its ends (a point at a member's centre, a faded copy).
+_OWN = ("MorphPoint", "MorphFaded")
+_OWN_GROUPS = ("MorphPoints",)
 
 
 def _reader_of(item, t) -> bool:
@@ -204,4 +382,5 @@ def _at(item) -> str:
     return f" at {site[0]}:{site[1]}" if site is not None and site[1] > 0 else ""
 
 
-__all__ = ["Result", "check", "listed", "prepared", "results", "results_tree", "stands_for"]
+__all__ = ["Result", "hold_still", "listed", "prepared", "reads", "refuse_followers", "refuse_inner", "results",
+           "results_tree", "routes", "stands_for"]

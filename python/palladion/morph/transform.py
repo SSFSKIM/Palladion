@@ -78,11 +78,11 @@ class Transform(Morphing):
     results, pair by pair in the aligned tree, as Manim's second play aligns what the first
     left (`standing.py`).
 
-    This first cut builds that chain and refuses the rest by name, each naming the form to
-    write (`standing.check`): any other item naming the source or a member of its family
-    after it (an `Indicate`, a `FadeOut`, an `.animate`), or beside it; and a write on a
-    result's node (READ_ONLY_HANDLE: paint written after a morph waits for the engine to
-    keep it). `remover=True` and `replace_mobject_with_target_in_scene=True` are refused,
+    This first cut builds that chain and a plain `FadeOut` of the source, and refuses
+    every other route to the source after it, or beside it, by one text naming
+    `ReplacementTransform` (`standing.py`); also a target that changes while the play runs,
+    and a source drawn inside an owner with a node of its own or following something.
+    `remover=True` and `replace_mobject_with_target_in_scene=True` are refused,
     naming what to write. The script's own reads of the source (`a.get_center()`) are the
     source as authored (AD15)."""
 
@@ -122,10 +122,12 @@ class Transform(Morphing):
 
     def _mark_read_only(self) -> None:
         """The results' nodes are written by this transform and by what reads them through
-        the source (a `FadeOut` of it), and `standing.check` refuses any other writer by
+        the source (a `FadeOut` of it), and `standing.reads` refuses any other writer by
         name; the drawn group's node stays read only (`morph`)."""
 
     def _set_up(self):
+        standing.refuse_inner(self)
+        standing.refuse_followers(self)
         self._earlier = standing.stands_for(self, self.mobject)
         pairs = super()._set_up()
         if any(_top(n).parent is None for n in family_nodes([self.target_mobject], type(self).__name__)):
@@ -162,9 +164,14 @@ class Transform(Morphing):
     def removes(self):
         return self._point_group()
 
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        standing.routes(self, compiler)
+
     def _check(self, compiler) -> None:
+        standing.hold_still(self, compiler)  # first: a writer of the target beside the play, whatever it writes
         super()._check(compiler)
-        standing.check(self, compiler)
+        standing.reads(self, compiler)
         self._keep_target(compiler)
 
     def _keep_target(self, compiler) -> None:

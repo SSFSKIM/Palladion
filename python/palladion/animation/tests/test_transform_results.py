@@ -12,6 +12,7 @@ from palladion.mobject import using_measure_provider
 from palladion.timeline import Scene, Sequential
 
 from . import golden
+from .test_transform_routes import REFUSED
 
 
 def _scene(*items, adds=()) -> Scene:
@@ -123,8 +124,7 @@ def test_an_item_naming_the_source_after_a_transform_is_refused_and_its_remedy_b
     name, item, beside = _later_items()[index]
     a = Square()
     refused = _scene(Transform(a, Circle()), item(a), adds=[a, *beside])
-    with pytest.raises(NotImplementedError, match=r"names .* after Transform at .*per-item lens.*Write "
-                                                  r"ReplacementTransform\(a, b\) for the morph and then \w+ on b"):
+    with pytest.raises(NotImplementedError, match=REFUSED):
         refused.to_wire()
     name, item, beside = _later_items()[index]
     a, b = Square(), Circle()
@@ -137,7 +137,7 @@ def test_a_transform_of_a_member_of_the_source_after_it_is_refused_and_its_remed
 
     x, y = Square(), Circle()
     g = VGroup(x, y)
-    with pytest.raises(NotImplementedError, match=r"Transform at .* names .* after Transform at .*per-item lens"):
+    with pytest.raises(NotImplementedError, match=REFUSED):
         _scene(Transform(g, VGroup(Triangle(), Square(0.5))), Transform(x, Circle(0.2)), adds=[g]).to_wire()
     x, y = Square(), Circle()
     g, b = VGroup(x, y), VGroup(Triangle(), Square(0.5))
@@ -181,7 +181,7 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     from palladion.mobject import Mobject
 
     a = Square()
-    with pytest.raises(NotImplementedError, match=r"per-item lens"):
+    with pytest.raises(NotImplementedError, match=REFUSED):
         _scene(Transform(a, Circle()), a.animate.set_color(RED), adds=[a]).to_wire()
     a = Square()
     t = Transform(a, Circle())
@@ -194,8 +194,7 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     scene.to_wire()  # the pairs' nodes are made at the hand-over, and kept
     leaf = Mobject(t.morph.node.children[1])
     scene.timeline = Sequential(t, leaf.animate.set_fill(RED))
-    with pytest.raises(NotImplementedError, match=r"writes fill_color on a result of Transform.*V2's paint cure.*"
-                                                  r"write ReplacementTransform\(a, b\) and paint b"):
+    with pytest.raises(NotImplementedError, match=r"writing fill_color on a result, reaches a result.*" + REFUSED):
         scene.to_wire()
     a, b = Square(), Circle()
     built(ReplacementTransform(a, b), b.animate.set_color(RED), adds=[a])
@@ -219,8 +218,7 @@ def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls,
     leaf = Mobject(m.morph.node.children[0])
     scene.timeline = Sequential(m, FadeOut(leaf))
     if cls == "Transform":
-        with pytest.raises(NotImplementedError, match=r"FadeOut at .* writes opacity on a result of Transform.*"
-                                                      r"write ReplacementTransform\(a, b\) and animate b"):
+        with pytest.raises(NotImplementedError, match=r"FadeOut at .*, writing opacity on a result, .*" + REFUSED):
             scene.to_wire()
     else:
         with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: FadeOut's clip on .* writes"):
@@ -327,3 +325,93 @@ def test_the_target_shown_and_moved_after_the_chain_leaves_its_results_alone(bui
     assert shown.visible("b", last) and not any(alone.visible("b", f) for f in range(end + 1))
     np.testing.assert_allclose(shown.points("b", last), shown.points("b", end) + [2.0, 0.0, 0.0], rtol=0, atol=1e-12)
     np.testing.assert_array_equal(alone.points("t1.morph", end), shown.points("t1.morph", last))
+
+
+# -- the target holds still; the source is the scene's and follows nothing ------------------
+
+def _movers():
+    """Ways to change the target, or what draws it, while the play runs."""
+    from palladion import RED, RIGHT, FadeIn, Indicate, Rotate, VGroup
+    from palladion.mobject import Owner
+    from palladion.core import Group as CoreGroup
+
+    def owned(b):
+        owner = Owner(CoreGroup(), b)
+        return [owner], owner.animate.shift(RIGHT)
+
+    return {
+        "a move": lambda b: ([], b.animate.shift(RIGHT)),
+        "a paint": lambda b: ([], b.animate.set_fill(RED, opacity=1.0)),
+        "a fade": lambda b: ([], FadeIn(b)),
+        "a turn": lambda b: ([], Rotate(b)),
+        "an Indicate of a group holding it": lambda b: ([], Indicate(VGroup(b))),
+        "a move of its owner": owned,
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_movers()))
+def test_a_target_changed_while_the_play_runs_is_refused_and_after_it_builds(name, built) -> None:
+    from palladion import Circle, Square
+    from palladion.morph import Transform
+    from palladion.timeline import Parallel
+
+    a, b = Square(), Circle()
+    adds, mover = _movers()[name](b)
+    with pytest.raises(NotImplementedError, match=r"changes .* while Transform at .* plays, and that is its target "
+                                                  r".*hold the target still while it plays; change it before the "
+                                                  r"Transform or after it, in a Sequential"):
+        _scene(Parallel(Transform(a, b), mover), adds=[a, *adds]).to_wire()
+    a, b = Square(), Circle()
+    adds, mover = _movers()[name](b)
+    built(Transform(a, b), mover, adds=[a, *adds])
+
+
+def test_a_target_that_follows_something_is_refused_and_placed_once_builds(built) -> None:
+    from palladion import UP, Circle, Dot, Square
+    from palladion.morph import Transform
+
+    a, b, dot = Square(), Circle(), Dot()
+    b.always.next_to(dot, UP)
+    with pytest.raises(NotImplementedError, match=r"its target .* follows something .*place the target once "
+                                                  r"\(next_to before the timeline, not always\)"):
+        _scene(Transform(a, b), adds=[a, dot]).to_wire()
+    a, b, dot = Square(), Circle(), Dot()
+    b.next_to(dot, UP)
+    built(Transform(a, b), adds=[a, dot])
+
+
+def test_a_source_drawn_inside_an_owner_with_a_node_is_refused_and_a_replacement_builds(built) -> None:
+    """A part of an owner (here a rigid owner's member, as a part of an equation is) is
+    drawn by its owner's node, which would not parent the results, so a later move of the
+    owner would leave them behind. A member of a plain group is the scene's, and builds."""
+    from palladion import RIGHT, Circle, ReplacementTransform, Square, VGroup
+    from palladion.morph import Transform
+
+    from .golden import Owned
+
+    p, q = Square(), Circle(0.3)
+    owner = Owned(p, q)
+    with pytest.raises(NotImplementedError, match=r"of its source .* is drawn inside .*an owner with a node of its "
+                                                  r"own .*Write ReplacementTransform\(a, b\)"):
+        _scene(Transform(p, Circle()), owner.animate.shift(RIGHT), adds=[owner]).to_wire()
+    p, q = Square(), Circle(0.3)
+    owner = Owned(p, q)
+    built(ReplacementTransform(p, Circle()), owner.animate.shift(RIGHT), adds=[owner])
+    p, q = Square(), Circle(0.3)
+    group = VGroup(p, q)
+    built(Transform(p, Circle()), adds=[group])
+
+
+def test_a_source_that_follows_something_is_refused_and_the_binding_on_a_replacements_target_builds(built) -> None:
+    from palladion import UP, Circle, Dot, ReplacementTransform, Square
+    from palladion.morph import Transform
+
+    a, dot = Square(), Dot()
+    a.always.next_to(dot, UP)
+    with pytest.raises(NotImplementedError, match=r"of its source .* follows something .*Write "
+                                                  r"ReplacementTransform\(a, b\) and put the binding on b"):
+        _scene(Transform(a, Circle()), adds=[a, dot]).to_wire()
+    a, b, dot = Square(), Circle(), Dot()
+    a.always.next_to(dot, UP)
+    b.always.next_to(dot, UP)
+    built(ReplacementTransform(a, b), adds=[a, dot])

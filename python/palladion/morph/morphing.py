@@ -312,7 +312,7 @@ class Morphing(ManimAnimation):
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's. A morph's
         node is an end only as a `Transform`'s result (`standing.Result`), held at its end
-        (the build's held endpoint, V2's; the order is proved by `standing.check`)."""
+        (the build's held endpoint, V2's; the order is proved by `standing.routes`)."""
         from .standing import Result
 
         node = None if end.handle is None else end.handle.node
