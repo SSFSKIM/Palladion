@@ -2,7 +2,9 @@
 (C3 V3; C6's `palladion.requests/1`, C6-D6, and its binding status, C6-D10).
 
 `scene.image(...)` returns a `GeneratedImage`, a plain handle (C2's image layer takes it);
-`scene.video(...)` returns a `GeneratedVideo`, a fixed leaf of the timeline. Each writes one
+`scene.video(...)` returns a `GeneratedVideo`, a fixed leaf of the timeline, conditioned on
+frames of the scene (`first=`, `last=`, `scene.frame`, C1's anchor descriptor) when the
+author names them, and writing its record (package.fbs GeneratedClip). Each writes one
 request, checked by C6's validator at the author's line, and reads its binding from the
 scene's lock directory (`scene.lock_dir`) and store (`scene.blob_store`), as a narration
 does. Unlike speech, an unbound image or video does not stop the build: it carries C6's
@@ -63,7 +65,13 @@ class RejectedAssetBlob(DiagnosticError, ValueError):
 
 
 def _source(scene, ref, role: str) -> dict:
-    """A conditioning source: an image or video of this scene (`asset`) or a blob id (`blob`)."""
+    """A conditioning source: a frame of this scene (`render`), an image or video of this scene
+    (`asset`) or a blob id (`blob`)."""
+    if isinstance(ref, ConditioningFrame):
+        if ref.scene is not scene:
+            raise ValueError(f"{role} {ref!r} is a frame of another scene: a conditioning frame is this scene's "
+                             "(scene.frame)")
+        return {"kind": "render", "frame": ref.descriptor}
     if isinstance(ref, _Generated):
         if ref.scene is not scene:
             raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene: a conditioning asset is "
@@ -71,17 +79,69 @@ def _source(scene, ref, role: str) -> dict:
         return {"kind": "asset", "id": ref.asset_id}
     if isinstance(ref, str):
         return {"kind": "blob", "blob": ref}  # C6's validator checks the form, sha256:<64 hex>
-    raise TypeError(f"a {role} is a GeneratedImage, a GeneratedVideo or a blob id 'sha256:...', "
-                    f"not {type(ref).__name__}")
+    raise TypeError(f"a {role} is a frame (scene.frame), a GeneratedImage, a GeneratedVideo or a blob id "
+                    f"'sha256:...', not {type(ref).__name__}")
 
 
-def _conditioning(scene, references, reference_video) -> list[dict]:
-    if isinstance(references, (str, _Generated)):
+def _conditioning(scene, references, reference_video, first=None, last=None, asset_id=None) -> list[dict]:
+    """The inputs in order: the first and last frames, then the references. `first=True` is
+    the frame just before the clip's span starts, `last=True` the one just after it ends."""
+    out = []
+    for role, edge, ref in (("first_frame", "start", first), ("last_frame", "end", last)):
+        if ref is None or ref is False:
+            continue
+        src = (_render(asset_id, edge, -1 if edge == "start" else 0) if ref is True
+               else _source(scene, ref, role.removesuffix("_frame")))
+        out.append({"role": role, "source": src})
+    if isinstance(references, (str, _Generated, ConditioningFrame)):
         references = (references,)
-    out = [{"role": "reference", "source": _source(scene, r, "reference")} for r in references]
+    out += [{"role": "reference", "source": _source(scene, r, "reference")} for r in references]
     if reference_video is not None:
         out.append({"role": "reference_video", "source": _source(scene, reference_video, "reference_video")})
     return out
+
+
+def _render(anchor: str, edge: str, offset: int) -> dict:
+    return {"kind": "render", "frame": {"v": 1, "anchor": anchor, "edge": edge, "offset": offset}}
+
+
+class ConditioningFrame:
+    """A frame of the scene named by `scene.frame(anchor, edge, offset)`: C1's frame descriptor
+    in its anchor form, `{"v": 1, "anchor", "edge", "offset"}`, which the daemon resolves after
+    the solve to the anchor clip's solved start or end plus `offset` frames, over the half-open
+    span [start, end): `start, -1` is the frame before the clip, `end, -1` its last frame and
+    `end, 0` the frame after it. The anchor is a generated video's asset id (narrations and other
+    items are not anchors until the package records their intervals). Its text is outside the
+    request's identity, so moving it changes no request."""
+
+    def __init__(self, scene, anchor, edge: str = "start", offset: int = 0):
+        if isinstance(anchor, _Generated):
+            if anchor.scene is not scene:
+                raise ValueError(f"{anchor.asset_id!r} is an asset of another scene: anchor on a video of this "
+                                 "scene")
+            declared, anchor = anchor, anchor.asset_id
+        elif isinstance(anchor, str):
+            declared = next((d for d in scene._declared if d.asset_id == anchor), None)
+        else:
+            raise TypeError(f"an anchor is a GeneratedVideo of this scene or its asset id, not "
+                            f"{type(anchor).__name__}")
+        if declared is not None and not isinstance(declared, GeneratedVideo):
+            kind = declared.request["kind"]
+            raise ValueError(f"{anchor!r} is {'an' if kind == 'image' else 'a'} {kind} request: a frame is named "
+                             "from a generated clip's span, so anchor on a generated video of this scene (an "
+                             "image or a narration is not an anchor)")
+        if edge not in ("start", "end"):
+            raise ValueError(f"a frame's edge is 'start' or 'end' (of the anchor clip's span), not {edge!r}")
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            raise TypeError(f"a frame's offset is a whole number of frames from its edge, not {offset!r}")
+        self.scene, self.anchor, self.edge, self.offset = scene, anchor, edge, offset
+
+    @property
+    def descriptor(self) -> dict:
+        return {"v": 1, "anchor": self.anchor, "edge": self.edge, "offset": self.offset}
+
+    def __repr__(self) -> str:
+        return f"scene.frame({self.anchor!r}, {self.edge!r}, {self.offset})"
 
 
 def _aspect(scene, aspect):
@@ -162,6 +222,7 @@ class _Generated:
         if attempt_cap is not None:
             request["attempt_cap"] = attempt_cap
         file, line = call_site()
+        self.declared_at = (file, line)
         if line > 0:
             request["origin"] = {"file": relpath(file), "line": line}
         _validate(scene, request)
@@ -254,22 +315,26 @@ class GeneratedVideo(_Generated, Animation):
     binds it. A video declared and not placed writes none. Carries what a `GeneratedImage` does."""
 
     def __init__(self, scene, /, asset_id: str, prompt: str, *, duration_s, model=VIDEO_MODEL, aspect=None,
-                 audio=False, seed=None, references=(), reference_video=None, tier="draft", resolution=None,
-                 attempt_cap=None, **extra):
+                 audio=False, seed=None, first=None, last=None, references=(), reference_video=None, tier="draft",
+                 resolution=None, attempt_cap=None, **extra):
         spec = {"provider": PROVIDER, "model": model, "prompt": prompt, "duration_s": duration_s,
                 "aspect": _aspect(scene, aspect), "audio": audio}
         if seed is not None:
             spec["seed"] = seed
         _extend(spec, extra)
-        self._declare(scene, asset_id, "video", spec, tier=tier,
-                      conditioning=_conditioning(scene, references, reference_video),
+        conditioning = _conditioning(scene, references, reference_video, first, last, asset_id)
+        frame = scene.core.frame  # flicks per frame
+        # a duration C6 refuses is refused by the declaration below; until then any number counts no frames
+        frames = (math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
+                  if isinstance(duration_s, int) and not isinstance(duration_s, bool) else 0)
+        _refuse_own_span(asset_id, frames, conditioning)
+        self._declare(scene, asset_id, "video", spec, tier=tier, conditioning=conditioning,
                       renditions={"final": {"resolution": resolution}} if resolution is not None else None,
                       attempt_cap=attempt_cap)
-        frame = scene.core.frame  # flicks per frame
-        frames = math.ceil(Fraction(duration_s * FLICKS_PER_SECOND, frame))
         Animation.__init__(self, run_time=Fraction(frames * frame, FLICKS_PER_SECOND), rate_func=linear,
                            key=asset_id)
         self._declared_length = self.length
+        self.frames = frames
 
     def _plan(self, compiler) -> None:
         """Refuses, at the compile, a video on another scene's timeline (its request is that
@@ -308,3 +373,185 @@ class GeneratedVideo(_Generated, Animation):
     def __repr__(self) -> str:
         return f"GeneratedVideo({self.asset_id!r}, {self.status.status})"
 
+
+
+def _refuse_own_span(asset_id: str, frames: int, conditioning: list[dict]) -> None:
+    """A frame of the requesting clip's own span shows the clip itself (its plate before it is
+    bound): C6-D10's CONDITIONING_CYCLE, refused at the author's line, which the descriptor alone
+    proves."""
+    for item in conditioning:
+        d = item["source"].get("frame") if item["source"]["kind"] == "render" else None
+        if d is None or d.get("anchor") != asset_id:
+            continue
+        rel = d["offset"] if d["edge"] == "start" else frames + d["offset"]
+        if 0 <= rel < frames:
+            file, line = call_site()
+            raise RequestRefused("CONDITIONING_CYCLE", f"{asset_id}: its {item['role']} ({d['edge']}, "
+                                 f"{d['offset']}) is frame {rel} of its own span [0, {frames}), which shows the clip "
+                                 "itself: condition on the frame before it (first=True, which is start, -1) or "
+                                 "after it (last=True, end, 0), or on another clip's frame", file, line)
+
+
+def check_conditioning(compiler) -> None:
+    """At the compile, what the timeline proves about the scene's conditioning frames, each
+    refused at the line of the request that names it: an anchor that is no video on this
+    timeline, a frame before the scene's first frame or after its last (C1 refuses an index
+    off the grid, never clamps it), and a ring (C6-D10's CONDITIONING_CYCLE) over frames proved
+    within a clip and over `asset` sources. A frame is proved within a clip by its offset into
+    the anchor's span, or into a clip that meets the anchor in a Sequential with nothing
+    between; a ring the solve alone would show is C6's, at materialize."""
+    generated = getattr(compiler.s, "generated", ())
+    if not any(item["source"]["kind"] in ("render", "asset") for g in generated
+               for item in g.request.get("conditioning", ())):
+        return
+    shape = _Shape(compiler)
+    videos = {g.asset_id: g for g in generated if isinstance(g, GeneratedVideo)}
+    placed = {a: v for a, v in videos.items() if shape.placed(v)}
+    edges: dict[str, list[tuple[str, str]]] = {}  # request id -> (the id it waits on, why)
+    for g in generated:
+        out = edges.setdefault(g.asset_id, [])
+        for item in g.request.get("conditioning", ()):
+            src, role = item["source"], item["role"]
+            if src["kind"] == "asset":
+                out.append((src["id"], f"takes {src['id']}'s output as its {role}"))
+                continue
+            if src["kind"] != "render":
+                continue
+            d = src["frame"]
+            anchor = placed.get(d["anchor"])
+            if anchor is None:
+                where = ("not on this scene's timeline: place it" if d["anchor"] in videos
+                         else "no video of this scene: anchor on one")
+                raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} is anchored on {d['anchor']!r}, which is {where} "
+                                 "(a frame is resolved from a placed clip's solved span)")
+            rel = d["offset"] if d["edge"] == "start" else anchor.frames + d["offset"]
+            if rel < 0 and shape.starts_scene(anchor):
+                raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} ({d['edge']}, {d['offset']} of "
+                                 f"{d['anchor']}) is before the scene's first frame, since {d['anchor']} starts the "
+                                 "scene: place something before it, or condition on a frame inside the scene")
+            if rel >= anchor.frames and shape.ends_scene(anchor):
+                raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} ({d['edge']}, {d['offset']} of "
+                                 f"{d['anchor']}) is after the scene's last frame, since {d['anchor']} ends the "
+                                 "scene: place something after it, or condition on a frame inside the scene")
+            shown = shape.within(anchor, rel, placed.values())
+            if shown is not None:
+                out.append((shown, f"its {role} is a frame of {shown}"))
+    ring = _ring(edges)
+    if ring:
+        last = max(ring, key=lambda a: list(edges).index(a))
+        steps = "; ".join(f"{a} ({_at(_find(generated, a))}) {why}" for a, _, why in _ring_steps(ring, edges))
+        file, line = _find(generated, last).declared_at
+        raise RequestRefused("CONDITIONING_CYCLE", f"{' -> '.join(ring + [ring[0]])} is a ring, so each waits on "
+                             f"its own output: {steps}. Condition forward only: a clip may take a frame of a clip "
+                             "before it, not of one after it (drop one of these frames)", file, line)
+
+
+def _find(generated, asset_id):
+    return next(g for g in generated if g.asset_id == asset_id)
+
+
+def _at(g) -> str:
+    file, line = g.declared_at
+    return f"{file}:{line}"
+
+
+def _ring(edges: dict[str, list[tuple[str, str]]]) -> list[str]:
+    """A cycle of `edges` (ids in order), or [] when there is none; an id no request carries
+    is not a node (C6-D10)."""
+    state: dict[str, int] = {}
+    stack: list[str] = []
+
+    def visit(a: str):
+        state[a] = 1
+        stack.append(a)
+        for b, _ in edges.get(a, ()):
+            if b not in edges:
+                continue
+            if state.get(b) == 1:
+                return stack[stack.index(b):]
+            if b not in state:
+                got = visit(b)
+                if got:
+                    return got
+        stack.pop()
+        state[a] = 2
+        return None
+
+    for a in edges:
+        if a not in state:
+            got = visit(a)
+            if got:
+                return list(got)
+    return []
+
+
+def _ring_steps(ring: list[str], edges):
+    for k, a in enumerate(ring):
+        b = ring[(k + 1) % len(ring)]
+        yield a, b, next(why for c, why in edges[a] if c == b)
+
+
+class _Shape:
+    """What the timeline's structure alone proves about where clips sit, from the compiler's
+    tree (`compiler.places`): an item with no `.at` or `.until` of its own in a Sequential
+    starts where the item before it ends, a Sequential ends where its last item does, and a
+    Parallel's items start where it does. Anything else proves nothing."""
+
+    def __init__(self, compiler):
+        from palladion.timeline.animation import Parallel, Sequential
+
+        self.places, self.root = compiler.places, compiler.root_item
+        self.Sequential, self.Parallel = Sequential, Parallel
+
+    def placed(self, item) -> bool:
+        return id(item) in self.places
+
+    def _climb(self, item):
+        """The item before which `item`'s start lies, structurally: (the item that ends where
+        `item` starts, or None at the scene's start); False when nothing is proved."""
+        x = item
+        while True:
+            if x._at is not None or x._until is not None:
+                return False
+            place = self.places[id(x)]
+            parent = place.parent
+            if parent is None:
+                return None if x is self.root else False
+            if isinstance(parent, self.Sequential):
+                if place.index > 0:
+                    return parent.items[place.index - 1]
+            elif not isinstance(parent, self.Parallel):
+                return False
+            x = parent
+
+    def _ends_with(self, item, clip) -> bool:
+        while item is not clip:
+            if (not isinstance(item, self.Sequential) or not item.items or item._until is not None):
+                return False
+            item = item.items[-1]
+        return True
+
+    def starts_scene(self, clip) -> bool:
+        return self._climb(clip) is None
+
+    def ends_scene(self, clip) -> bool:
+        return self.root is not None and self.root._until is None and self._ends_with(self.root, clip)
+
+    def meets(self, a, b) -> bool:
+        """Whether `a` ends exactly where `b` starts."""
+        before = self._climb(b)
+        return before is not None and before is not False and self._ends_with(before, a)
+
+    def within(self, anchor, rel: int, clips) -> str | None:
+        """The asset id of the clip proved to show frame `rel` of `anchor`'s span (counted from
+        its start), or None."""
+        if 0 <= rel < anchor.frames:
+            return anchor.asset_id
+        for v in clips:
+            if v is anchor:
+                continue
+            if rel < 0 and -rel <= v.frames and self.meets(v, anchor):
+                return v.asset_id
+            if rel >= anchor.frames and rel - anchor.frames < v.frames and self.meets(anchor, v):
+                return v.asset_id
+        return None

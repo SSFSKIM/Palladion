@@ -246,6 +246,7 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
+            self._check_conditioning()
             self.trackers()
             return
         self.present = self._present_now()
@@ -277,6 +278,7 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._check_conditioning()
         self.presence_items: list = []
         self.presence_methods: dict[int, frozenset] = {}  # a group's own presence methods, layered on its members
         self.presence_trackers: list = []
@@ -975,6 +977,14 @@ class Compiler(PresenceMixin):
         for it in self.items:
             if isinstance(it, Animation):
                 getattr(it, name)(self)
+
+    def _check_conditioning(self) -> None:
+        """The scene's generated requests' conditioning frames against the timeline (anchors
+        placed, frames on the grid, no ring the structure proves): `generation`'s."""
+        if getattr(self.s, "generated", None):
+            from palladion.generation.generation import check_conditioning
+
+            check_conditioning(self)
 
     def before(self, a: Item, b: Item) -> bool:
         """Whether `a` is proved to end no later than `b` starts by the timeline's structure
