@@ -100,6 +100,12 @@ severity = "warning"
 summary = "An obstacle of a node placed by avoidance has an unbounded footprint (a plane with no ranges), so it is taken as background and obstructs nothing."
 fix = "Name the bounded things drawn on it as obstacles instead; the message names the obstacle and the node."
 
+# generation (V3): a generated video's placement on the timeline.
+[GENERATED_CLIP_PLACED_TWICE]
+severity = "error"
+summary = "A generated video is placed on the timeline more than once (a copy beside its original): its request is one clip on one interval."
+fix = "Place it once, or declare the second with its own asset id: the message names an unused one, scene.video('<that id>', ...)."
+
 # -- V5, the animations: a subject whose points or box an animation needs are not there to use.
 
 [SUBJECT_GEOMETRY_UNAVAILABLE]

@@ -115,6 +115,26 @@ class Scene:
             self._lock_dir, self._lock_read = Path(self._lock_dir).absolute(), True  # `..` kept: looked up as written
         return self._lock_dir
 
+    def _lock_sources(self):
+        """`(lock_dir, store)` as `_lock_dir_read()` and `blob_store` would give them, changing
+        nothing: what a generated asset's declaration reads its binding from before it may still
+        be refused. `_lock_sources_read` records them once it is not."""
+        lock_dir = self._lock_dir if self._lock_read else Path(self._lock_dir).absolute()
+        store = self._blob_store
+        if store is None:
+            from palladion_materializer.blobstore.local import BlobStore
+
+            store = BlobStore.default()
+        return lock_dir, store
+
+    def _lock_sources_read(self, lock_dir, store) -> None:
+        """Records what `_lock_sources` gave, as reading them through `_lock_dir_read()` and
+        `blob_store` would have: the lock directory fixed, the store selected."""
+        if not self._lock_read:
+            self._lock_dir, self._lock_read = lock_dir, True
+        if self._blob_store is None:
+            self._blob_store = store
+
     @property
     def blob_store(self):
         if self._blob_store is None:
@@ -349,9 +369,8 @@ class Scene:
         `attempt_cap` (`{"draft": n, "final": n}`, either optional) are outside the identity."""
         from palladion.generation.generation import GeneratedImage
 
-        return self._generated(asset_id, lambda: GeneratedImage(
-            self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
-            references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra))
+        return GeneratedImage(self, asset_id, prompt, model=model, aspect=aspect, background=background, seed=seed,
+                              references=references, tier=tier, quality=quality, attempt_cap=attempt_cap, **extra)
 
     def video(self, /, asset_id: str, prompt: str, *, duration_s, model="alibaba/wan-3.0", aspect=None, audio=False,
               seed=None, references=(), reference_video=None, tier="draft", resolution=None, attempt_cap=None,
@@ -379,17 +398,9 @@ class Scene:
         are outside the identity."""
         from palladion.generation.generation import GeneratedVideo
 
-        return self._generated(asset_id, lambda: GeneratedVideo(
-            self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio, seed=seed,
-            references=references, reference_video=reference_video, tier=tier, resolution=resolution,
-            attempt_cap=attempt_cap, **extra))
-
-    def _generated(self, asset_id: str, make):
-        self._unique(asset_id)
-        g = make()
-        self.generated.append(g)
-        self._declared.append(g)
-        return g
+        return GeneratedVideo(self, asset_id, prompt, duration_s=duration_s, model=model, aspect=aspect, audio=audio,
+                              seed=seed, references=references, reference_video=reference_video, tier=tier,
+                              resolution=resolution, attempt_cap=attempt_cap, **extra)
 
     def _unique(self, asset_id: str) -> None:
         """Asset ids are unique across every kind of request in a scene: a second one is C6's
@@ -399,7 +410,7 @@ class Scene:
 
             file, line = call_site()
             raise RequestRefused("MANIFEST_INVALID", f"asset {asset_id!r} is declared twice in this scene: an id "
-                                 "names one request of any kind", file, line)
+                                 "names one request of any kind: give each its own id", file, line)
 
     @property
     def requests(self) -> list[dict]:
