@@ -501,7 +501,7 @@ TEST(Tier1CardDepth, RandomCardsAreWithinTheBound) {
 // from the card's origin, over pixels across the whole frame. The point is held within 1e-9 of a pixel
 // (against the projection in long double; before K6.h's precision arm a float32 point erred by up to
 // about 1e-3 pixels at 4K, growing with the distance from the anchor), the derivatives within 1e-6 of a
-// pixel's extent against the projection's Jacobian inverted (measured 1.6e-10 and 1.7e-7; without the
+// pixel's extent against the projection's Jacobian inverted (measured 1.6e-10 px and 1.7e-7 of the extent; without the
 // rows' renormalisation the derivative erred by 7e-4 near the horizon at 4K, where w's gathered error
 // was 7e-4 of its high part). An edge-on card has no map.
 TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
@@ -515,10 +515,15 @@ TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
                         {1.2, -0.4, 0.5, 0.3, -6, false, 640, 360, {0.031f, 0.012f, -0.012f, 0.031f, 0.7f, -0.2f}},
                         {1.45, 0.7, -1.5, 0.8, -9, false, 3840, 2160, {0.02f, 0, 0, 0.02f, 1.3f, 0.4f}},
                         {0.0, 0.0, 0.0, 0.0, -3, false, 3840, 2160, {0.01f, 0, 0, 0.01f, -1.6f, -0.9f}},
-                        {0.0, 0.0, -0.9, -0.5, -3, true, 3840, 2160, {1.0f / 1024, 0, 0, 1.0f / 1024, 1.75f, 0.875f}}};
+                        {0.0, 0.0, -0.9, -0.5, -3, true, 3840, 2160, {1.0f / 1024, 0, 0, 1.0f / 1024, 1.75f, 0.875f}},
+                        // The x row's zero line on a column of pixel centres (path x = 0 at X = 323.5, a column
+                        // sampled below): where cardRow's sum cancels and its renormalisation meets |s| < |e|.
+                        {0.0, 0.0, 0.0, 0.0, -3, false, 640, 360,
+                         {1.0f / 64, 0, 0, 1.0f / 64, float(3.5 / 320 * 3 * (640.0 / 360) * std::tan(0.4)), 0.2f}}};
   long double worst_point = 0, worst_d = 0;
   char where[256] = "";
   for (const Case& c : cases) {
+    size_t compared = 0, on_zero_line = 0;
     const double aspect = double(c.W) / c.H;
     M proj = perspective(0.8, aspect, 0.1, 100);
     if (c.ortho) proj = {1.0 / aspect, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.01, 0, 0, 0, 0.5, 1};
@@ -568,8 +573,12 @@ TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
         worst_point = std::max(worst_point, std::hypot(rx, ry));
         const long double inv[4] = {dd / det, -cc / det, -b / det, a / det};  // d(x, y)/dX, then d(x, y)/dY
         const long double ext = std::max(std::abs(inv[0]) + std::abs(inv[2]), std::abs(inv[1]) + std::abs(inv[3]));
+        ++compared;
+        if (std::abs(P[0]) < 1e-4L * (std::abs(inv[0]) + std::abs(inv[2]))) ++on_zero_line;
+        EXPECT_TRUE(std::isfinite(std::hypot(rx, ry))) << "case " << int(&c - cases) << " pixel " << px << ", " << py;
         for (int k = 0; k < 4; ++k) {
           const long double err = std::abs(inv[k] - q.d[size_t(k)]) / ext;
+          EXPECT_TRUE(std::isfinite(err)) << "case " << int(&c - cases) << " pixel " << px << ", " << py << " d" << k;
           if (err > worst_d) {
             worst_d = err;
             std::snprintf(where, sizeof where, "case %d pixel (%u, %u) d%d: shader %.9g, exact %.9Lg (extent %.3Lg)", int(&c - cases), px, py, k,
@@ -577,11 +586,16 @@ TEST(Tier1CardGlyphMap, TheMapTakesAPixelBackToThePathPointThatProjectsThere) {
           }
         }
       }
+    // Every case is in front of the camera over most of the frame: a map that marks the pixels behind it
+    // (or none visible) compares nothing and fails here.
+    EXPECT_GE(compared, 300u) << "case " << int(&c - cases);
+    if (&c == &cases[5]) EXPECT_GE(on_zero_line, 20u) << "pixel centres within 1e-4 pixels of the x row's zero line";
+    std::printf("[ card map ] case %d: %zu pixels compared, %zu on the x row's zero line\n", int(&c - cases), compared, on_zero_line);
   }
   std::printf("[ card map ] largest point error %.3Lg pixels, largest derivative error %.3Lg of a pixel's extent (%s)\n", worst_point, worst_d,
               where);
-  EXPECT_LE(worst_point, 1e-9L);
-  EXPECT_LE(worst_d, 1e-6L);
+  EXPECT_TRUE(worst_point <= 1e-9L);  // written so that a NaN fails
+  EXPECT_TRUE(worst_d <= 1e-6L);
   // Edge-on: the plane holds the eye (its y axis along the view's z, through (0, 0, -4)).
   const M edge_plane = {1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, -4, 1};
   const std::array<float, 16> edge = floats(mul(perspective(0.8, 16.0 / 9, 0.1, 100), edge_plane));

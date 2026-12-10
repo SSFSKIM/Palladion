@@ -9,8 +9,8 @@
 //
 // CardMapGpu (K6.h): a glyph's pixel map (shaders/tier1/tier1_card_map.slang) on the device against the
 // CPU's mirror (internal.h, card_glyph_point) over a block of pixels: the three rows' hi + lo (exact
-// products and TwoSums) bit for bit, and the path point and its derivatives, which divide, as the
-// report below says.
+// products and TwoSums) bit for bit, and the path point and its derivatives, which divide, bit for bit
+// on Metal and within bounds derived from Vulkan's stated precision there (below).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -164,8 +164,35 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
 }
 
 
-// CardMapGpu: the rows bit for bit; the point's hi and lo, the derivatives and ok are compared bit for
-// bit too, and their differences are reported apart, since they rest on the device's division.
+// CardMapGpu: per backend, as a named difference.
+//
+// Rows (hi, lo) and ok: bit for bit on both backends (exact products, TwoSums, every operation precise).
+//
+// Metal: the point's hi and lo and the four derivatives bit for bit too: the division and the fma give
+// the CPU's correctly rounded results, as measured on the M2 Pro (not taken from the Metal
+// specification).
+//
+// Vulkan: the specification's precision table (Vulkan Environment for SPIR-V, "Precision of Core SPIR-V
+// Instructions") states OpFAdd, OpFSub and OpFMul "Correctly rounded." and OpFDiv(x, y) "2.5 ULP for
+// |y| = 0 or |y| in the range [2^-126, 2^126]"; GLSL.std.450 fma is "Inherited from OpFMul followed by
+// OpFAdd." (so an implementation may round its product). So the point is compared as a value, its gap
+// (hi_g - hi_c) + (lo_g - lo_c) against a bound derived from those rules with the fma fused, and not
+// word by word: a quotient q1 2.5 ULP off may legally move a near-tie hi by one ulp with lo compensating.
+// The derivation, with u = 2^-24, ulp(x) <= 2u|x|, |P| the point, cardDiv's steps (x = xh + xl and
+// w = wh + wl renormalised, |xl| <= u|xh|, |wl| <= u|wh|), every term in units of 2^-47 |P|:
+//   device: |q1 - xh/wh| <= 2.5 ulp, so |r1|/wh <= 5u|P| (rounded at most once: 2.5); |r2|/wh <= 6u|P|
+//   (its rounding 3); |r3|/wh <= 7u|P| (3.5); q2 = r3/wh off by 2.5 ulp(q2) <= 2.5 * 2u * 7u|P| (17.5);
+//   wl left out of q2's divisor, 7u|P| u (3.5); total 30.
+//   CPU (q1 correctly rounded): r1 exact, |r2|/wh <= 2u|P| (1), |r3|/wh <= 3u|P| (1.5), q2's 0.5 ulp (1.5),
+//   wl left out (1.5); total 5.5.
+//   The gap is within 35.5 x 2^-47 |P|; the bound is 36 x 2^-47 |P| (about 2^-41.8 of |P|). An unfused fma
+//   leaves r1 with the product's rounding, about 2^-24 |P| in lo, some five orders above it, so this
+//   assertion fails on any device whose fma rounds its product.
+// The derivatives: cardSlope's four roundings on each side, each within u of T = |a| + |P| |aw| (a and aw
+// the axis's coefficients of the row and of w, the four pieces summed), the reciprocal 1/wh (2.5 ULP on
+// the device, 0.5 on the CPU: 6u relative), the product's rounding on each side (2u), and the point's gap
+// through aw (negligible beside them): |d_g - d_c| <= 17u T / |wh|. Every comparison is written so that
+// a NaN fails it.
 TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
 #if defined(__APPLE__)
   const rhi::Backend backend = rhi::Backend::Metal;
@@ -181,6 +208,7 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
     GTEST_SKIP() << "no " << rhi::backendName(backend) << " device";
   }
   constexpr uint32_t kWords = 15;  // tier1_card_map_check.slang
+  const double kPointBound = 36 * std::ldexp(1.0, -47), kSlopeBound = 17 * std::ldexp(1.0, -24);  // derived above
   rhi::Device& d = *dev;
   rhi::ShaderModule* m = rhi::createShaderModule(d, t1s::tier1_card_map_check());
   rhi::BindGroupLayout* layout = rhi::createBindGroupLayout(d, t1s::tier1_card_map_check(), 0);
@@ -250,7 +278,8 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
     d.wait(d.submit(e));
     const uint32_t* got = static_cast<const uint32_t*>(d.mapRead(rb));
     ASSERT_TRUE(got);
-    size_t rows_differ = 0, point_differ = 0, d_differ = 0, ok_count = 0, shown = 0;
+    size_t rows_differ = 0, point_differ = 0, d_differ = 0, ok_count = 0, shown = 0, ok_differ = 0, point_beyond = 0, d_beyond = 0;
+    double worst_point = 0, worst_d = 0;  // the largest gap over its bound
     for (uint32_t y = 0; y < bh; ++y)
       for (uint32_t x = 0; x < bw; ++x) {
         const int px = int(x0 + x), py = int(y0 + y);
@@ -265,7 +294,7 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
           }
         const t1::CardGlyphPoint q = t1::card_glyph_point(g, px, py);
         if (w[14] != (q.ok ? 1u : 0u)) {
-          ++point_differ;
+          ++ok_differ;
           continue;
         }
         if (!q.ok) continue;
@@ -276,13 +305,39 @@ TEST(CardMapGpu, TheDeviceComputesTheGlyphMapBitForBitAsTheCpu) {
           if (w[6 + k] != std::bit_cast<uint32_t>(want[k])) (k < 4 ? pd_ : dd_) = true;
         point_differ += pd_;
         d_differ += dd_;
+        float f[8];
+        std::memcpy(f, w + 6, sizeof f);
+        const double iw = 1.0 / std::abs(double(r[2][0]));
+        for (int a = 0; a < 2; ++a) {
+          const double gap = std::abs((double(f[a]) - double(q.hi[size_t(a)])) + (double(f[2 + a]) - double(q.lo[size_t(a)])));
+          const double P = std::abs(double(q.hi[size_t(a)]) + double(q.lo[size_t(a)]));
+          const double ratio = gap / (kPointBound * P);
+          if (!(gap <= kPointBound * P)) ++point_beyond;
+          if (gap > 0) worst_point = std::max(worst_point, ratio);
+        }
+        for (int k = 0; k < 4; ++k) {
+          const int row = k % 2, at = k < 2 ? 0 : 4;  // d/dX of x, y, then d/dY of x, y
+          double A = 0, Aw = 0;
+          for (int j = 0; j < 4; ++j) A += g[size_t(row)][size_t(at + j)], Aw += g[2][size_t(at + j)];
+          const double T = std::abs(A) + std::abs(double(q.hi[size_t(row)]) + double(q.lo[size_t(row)])) * std::abs(Aw);
+          const double bound = kSlopeBound * T * iw, gap = std::abs(double(f[4 + k]) - double(q.d[size_t(k)]));
+          if (!(gap <= bound)) ++d_beyond;
+          if (gap > 0) worst_d = std::max(worst_d, gap / bound);
+        }
       }
-    std::printf("[ card map gpu ] %s: block at (%u, %u), %zu pixels in front of the camera, rows differ at %zu, point at %zu, derivatives at %zu\n", c.name, x0, y0,
-                ok_count, rows_differ, point_differ, d_differ);
-    EXPECT_GT(ok_count, 0u);
+    std::printf("[ card map gpu ] %s: block at (%u, %u), %zu pixels in front of the camera; rows differ at %zu, ok at %zu; the point's "
+                "words differ at %zu, beyond the bound at %zu (largest gap %.3g of the bound); derivatives' words at %zu, beyond at %zu "
+                "(largest %.3g of the bound)\n",
+                c.name, x0, y0, ok_count, rows_differ, ok_differ, point_differ, point_beyond, worst_point, d_differ, d_beyond, worst_d);
+    EXPECT_GE(ok_count, size_t(bw) * bh / 2);
     EXPECT_EQ(rows_differ, 0u);
-    EXPECT_EQ(point_differ, 0u);
-    EXPECT_EQ(d_differ, 0u);
+    EXPECT_EQ(ok_differ, 0u);
+    if (backend == rhi::Backend::Metal) {
+      EXPECT_EQ(point_differ, 0u);
+      EXPECT_EQ(d_differ, 0u);
+    }
+    EXPECT_EQ(point_beyond, 0u);
+    EXPECT_EQ(d_beyond, 0u);
   }
   d.destroy(group);
   d.destroy(rb);
