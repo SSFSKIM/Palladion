@@ -1,0 +1,176 @@
+"""A generated video writes its record into the package (C3 V3 over V1's `Scene.generated_clip`;
+package.fbs `GeneratedClip`): one per video on the timeline, keyed by its asset id, on its own
+leaf, with its declared length, and its blob (role generated-video) when the lock binds it.
+Bound or not, the timing is the same; the engine's refusals of a clip's key, which report a
+clip index, are met first at the author's line."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from flatbuffers import number_types as N
+
+from palladion.core.timing import FLICKS_PER_SECOND
+from palladion.generation.tests.test_generation import IMAGE_MODEL, _bind, _request, here
+from palladion.ir import schema_fb as fb
+from palladion.ir.container import read
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.timeline import Parallel, Scene, Sequential, Wait
+from palladion_materializer.blobstore.local import BlobStore
+
+UNBOUND = 0xFFFFFFFF
+
+
+def scene(tmp_path: Path) -> Scene:
+    s = Scene(fps=30)
+    s.lock_dir, s.blob_store = tmp_path / "scene.lock", BlobStore(tmp_path / "blobs")
+    return s
+
+
+def package(s: Scene):
+    pkg = fb.ScenePackage.GetRootAs(read(s.to_wire()).ir)
+    comp = pkg.Composition()
+    return pkg, comp, [comp.Generated(i) for i in range(comp.GeneratedLength())]
+
+
+def timing(comp) -> list[tuple]:
+    t = comp.Timing()
+    out = []
+    for i in range(t.IntervalsLength()):
+        iv = t.Intervals(i)
+        out.append((iv.Min(), iv.Preferred(), iv.Max(), iv.Weight(), iv.Group(),
+                    tuple(iv.Children(j) for j in range(iv.ChildrenLength()))))
+    return out
+
+
+def blobs(pkg) -> list[tuple[str, int, str]]:
+    return [("sha256:" + bytes(b.Digest().Bytes(j) for j in range(32)).hex(), b.Size(), (b.Role() or b"").decode())
+            for b in (pkg.Blobs(i) for i in range(pkg.BlobsLength()))]
+
+
+def two_videos(tmp_path: Path, *, bind: bool):
+    """Two videos in a Sequential, the first bound when `bind` (its entry written first)."""
+    s = scene(tmp_path)
+    entry = None
+    if bind:
+        entry = _bind(s, s.blob_store, _request("video", "gen/intro", "draft", prompt="push in", duration_s=5),
+                      tier="draft", rendition={"resolution": "480p"})
+    intro = s.video("gen/intro", "push in", duration_s=5)
+    outro = s.video("gen/outro", "pull out", duration_s=3)
+    s.timeline = Sequential(Wait(1, key="before"), intro, outro)
+    return s, intro, outro, entry
+
+
+def test_a_bound_and_an_unbound_video_write_their_records_with_the_same_timing(tmp_path) -> None:
+    s, intro, outro, entry = two_videos(tmp_path / "bound", bind=True)
+    u, _, _, _ = two_videos(tmp_path / "unbound", bind=False)
+    assert intro.bound and not outro.bound
+    pkg, comp, clips = package(s)
+    upkg, ucomp, uclips = package(u)
+    assert timing(comp) == timing(ucomp)  # binding moves nothing
+    for got in (clips, uclips):
+        assert [(c.Key(), c.Duration()) for c in got] == [(b"gen/intro", 5 * FLICKS_PER_SECOND),
+                                                          (b"gen/outro", 3 * FLICKS_PER_SECOND)]
+    assert [c.Interval() for c in clips] == [c.Interval() for c in uclips]
+    t = comp.Timing()
+    for c, seconds in zip(clips, (5, 3)):
+        iv = t.Intervals(c.Interval())
+        assert (iv.Min(), iv.Preferred(), iv.Max(), iv.Group()) == (seconds * FLICKS_PER_SECOND,) * 3 + (
+            fb.IntervalGroup.Leaf,)
+    assert clips[0].Blob() != UNBOUND and clips[1].Blob() == UNBOUND
+    assert [c.Blob() for c in uclips] == [UNBOUND, UNBOUND]
+    assert s.to_wire() == s.to_wire()  # a compile writes its records afresh, never twice
+
+
+def test_the_bound_videos_blob_is_in_the_blob_table_as_a_generated_video(tmp_path) -> None:
+    s, intro, _, entry = two_videos(tmp_path, bind=True)
+    pkg, _, clips = package(s)
+    table = blobs(pkg)
+    assert table[clips[0].Blob()] == (entry["blob"], entry["size"], "generated-video") == (intro.blob,
+                                                                                           entry["size"],
+                                                                                           "generated-video")
+    assert len(table) == 1  # the unbound one names none (its plate is the player's, not the package's)
+
+
+def test_pld_ir_builds_a_scene_with_a_bound_video_and_an_unbound_one(pld_ir, tmp_path) -> None:
+    s, _, _, _ = two_videos(tmp_path, bind=True)
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = {label: (a, b) for label, a, b in pld_ir.spans()}
+    assert got["before"] == (0, 30) and got["gen/intro"] == (30, 180) and got["gen/outro"] == (180, 270)
+
+
+def test_a_video_whose_length_is_off_the_grid_builds_on_its_rounded_leaf(pld_ir, tmp_path) -> None:
+    """At 24000/1001 fps five seconds is not whole frames: the record carries the declared
+    length and the leaf its rounding up, which is what the engine checks."""
+    from fractions import Fraction
+
+    s = Scene(fps=Fraction(24000, 1001))
+    s.lock_dir, s.blob_store = tmp_path / "scene.lock", BlobStore(tmp_path / "blobs")
+    vid = s.video("gen/clip", "push in", duration_s=5)
+    s.timeline = Parallel(vid, Wait(1, key="bed"))
+    _, comp, [clip] = package(s)
+    assert clip.Duration() == 5 * FLICKS_PER_SECOND
+    assert comp.Timing().Intervals(clip.Interval()).Min() > clip.Duration()
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_duplicate_asset_id_is_refused_at_the_authors_line_and_its_remedy_builds(tmp_path) -> None:
+    s = scene(tmp_path)
+    first = s.video("gen/clip", "push in", duration_s=2)
+    line = here(2)
+    with pytest.raises(DiagnosticError, match="declared twice") as e:
+        s.video("gen/clip", "pull out", duration_s=2)
+    assert (e.value.code, Path(e.value.file).name, e.value.line) == ("MANIFEST_INVALID", "test_video_record.py",
+                                                                    line)
+    assert "give each its own id" in str(e.value)
+    second = s.video("gen/clip-2", "pull out", duration_s=2)  # the remedy
+    s.timeline = Sequential(first, second)
+    _, _, clips = package(s)
+    assert [c.Key() for c in clips] == [b"gen/clip", b"gen/clip-2"]
+
+
+MALFORMED = [
+    ("Gen/Clip", "gen/clip"),  # upper case
+    ("gen//clip", "gen/clip-2"),  # an empty segment
+    ("gen/clip.json", "gen/clip-json"),  # a lock entry's own file name
+    ("gen/" + "c" * 200, "gen/" + "c" * 196),  # over 200 characters
+]
+
+
+@pytest.mark.parametrize("bad, good", MALFORMED)
+def test_a_malformed_asset_id_is_refused_at_the_authors_line_and_its_remedy_builds(tmp_path, bad, good) -> None:
+    s = scene(tmp_path)
+    line = here(2)
+    with pytest.raises(DiagnosticError) as e:
+        s.video(bad, "push in", duration_s=2)
+    assert (e.value.code, Path(e.value.file).name, e.value.line) == ("MANIFEST_INVALID", "test_video_record.py",
+                                                                    line)
+    assert "an asset id is one or more '/'-separated segments" in str(e.value) and s.requests == []
+    s.timeline = s.video(good, "push in", duration_s=2)  # the remedy
+    _, _, [clip] = package(s)
+    assert clip.Key() == good.encode()
+
+
+def test_pld_ir_builds_the_remedied_ids(pld_ir, tmp_path) -> None:
+    """The engine's own grammar and uniqueness check accept what the remedies above write."""
+    s = scene(tmp_path)
+    s.timeline = Sequential(*(s.video(good, "push in", duration_s=2) for _, good in MALFORMED))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_scene_without_a_video_writes_no_generated_member(tmp_path) -> None:
+    """No video on the timeline, no field: Composition's vtable ends at layout_poses (id 9), as
+    before the member existed. An image is a handle, and a video declared but not placed has
+    no leaf: neither writes a record."""
+    s = scene(tmp_path)
+    s.image("gen/sky", "a nebula", model=IMAGE_MODEL)
+    s.video("gen/unplaced", "push in", duration_s=2)
+    s.timeline = Wait(1, key="only")
+    _, comp, clips = package(s)
+    assert clips == [] and comp.GeneratedIsNone()
+    tab = comp._tab
+    assert tab.Get(N.VOffsetTFlags, tab.Pos - tab.Get(N.SOffsetTFlags, tab.Pos)) <= 4 + 2 * 10

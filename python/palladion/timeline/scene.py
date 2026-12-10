@@ -399,7 +399,7 @@ class Scene:
 
             file, line = call_site()
             raise RequestRefused("MANIFEST_INVALID", f"asset {asset_id!r} is declared twice in this scene: an id "
-                                 "names one request of any kind", file, line)
+                                 "names one request of any kind: give each its own id", file, line)
 
     @property
     def requests(self) -> list[dict]:

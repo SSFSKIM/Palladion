@@ -29,6 +29,8 @@ from palladion.timeline.animation import Animation
 
 PROVIDER = "openrouter"
 VIDEO_MODEL = "alibaba/wan-3.0"
+ASSET_ID = ("an asset id is one or more '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters, "
+            "none ending in .json (C6's grammar)")
 
 
 class GenerationWarning(UserWarning):
@@ -101,8 +103,11 @@ def _validate(scene, request: dict) -> None:
         validate_requests(requests)
     except MaterializerError as e:
         where = (e.where or "").replace(f"$.requests[{len(requests) - 1}]", "request")
+        message = e.message
+        if where == "request.id":  # the engine checks a clip's key by this grammar too, naming only its index
+            message += f"; {ASSET_ID}"
         file, line = call_site()
-        raise RequestRefused(e.code, f"{request['id']}: {where + ': ' if where else ''}{e.message}",
+        raise RequestRefused(e.code, f"{request['id']}: {where + ': ' if where else ''}{message}",
                              file, line) from None
 
 
@@ -244,8 +249,9 @@ class GeneratedVideo(_Generated, Animation):
     seconds rounded up to the scene's frame grid, from the declaration whether or not it is
     bound, so the solve is the same before and after; fitting the clip's own 30 fps frames
     to that slot is C7's.
-    It draws nothing and writes nothing of its own into the package yet (the package's
-    member for it, GeneratedClip, is being drafted). Carries what a `GeneratedImage` does."""
+    It draws nothing; on the timeline it writes its record (package.fbs GeneratedClip): its
+    asset id, its leaf, its declared length, and its blob (role generated-video) when the lock
+    binds it. A video declared and not placed writes none. Carries what a `GeneratedImage` does."""
 
     def __init__(self, scene, /, asset_id: str, prompt: str, *, duration_s, model=VIDEO_MODEL, aspect=None,
                  audio=False, seed=None, references=(), reference_video=None, tier="draft", resolution=None,
@@ -271,7 +277,7 @@ class GeneratedVideo(_Generated, Animation):
         build the video's own interval, under its asset id, at its declared length on the
         grid: an animation group that absorbs or retimes it, or a wrapper that takes its
         place under another key or length. A Sequential, a Parallel, a Succession that plays
-        it at its length, or `.at`, builds it."""
+        it at its length, or `.at`, builds it. Then writes the clip's record on that interval."""
         if compiler.s is not self.scene:
             raise ValueError(f"video {self.asset_id!r} belongs to another scene: declare it with this scene's "
                              "video()")
@@ -285,6 +291,13 @@ class GeneratedVideo(_Generated, Animation):
             raise ValueError(f"video {self.asset_id!r} is built as {got}: its length is fixed by its request, and "
                              "an animation group or a wrapper that absorbs, retimes or relabels it is refused; "
                              "place it in a Sequential or Parallel (or with .at)")
+        # The clip's record (package.fbs GeneratedClip), bound or not: its key is the asset id
+        # (its grammar and its uniqueness in the scene refused at the declaration, where the
+        # author's line is known), its blob the bound entry's (role generated-video).
+        e = self.entry
+        compiler.core.generated_clip(self.asset_id, iv, duration_flicks=self.duration_flicks,
+                                     sha256=None if e is None else e["blob"].removeprefix("sha256:"),
+                                     size=0 if e is None else e["size"], site=self.site)
 
     @property
     def duration_flicks(self) -> int:
