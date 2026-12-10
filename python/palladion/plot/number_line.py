@@ -48,7 +48,6 @@ import weakref
 
 import numpy as np
 
-from palladion.core import Node
 from palladion.expr import Expr
 from palladion.geometry.arc import TipableVMobject
 from palladion.geometry.line import Line
@@ -76,7 +75,7 @@ def _math_tex():
 _ON = [True]
 HITS = [0]  # reads the cache served (the differential test asks that it served)
 _ENDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # line -> [state, start, end]
-_T, _R, _A, _S = (getattr(Node, p).pid for p in ("translation", "rotation", "angle", "scale"))
+_TRANSFORM = ("translation", "rotation", "angle", "scale")  # read through `Node.stored`: the object each write replaces
 ref = weakref.ref
 
 
@@ -139,8 +138,8 @@ def _handle_state(h, out: list, line: bool) -> bool:
     node, pts = h.node, d.get("_pts")
     if node is None or not isinstance(pts, np.ndarray) or pts.dtype != np.float64:
         return False
-    get = node._props.get
-    out += (ref(h), ref(node), pts.tobytes(), get(_T), get(_R), get(_A), get(_S))
+    st = node.stored
+    out += (ref(h), ref(node), pts.tobytes(), *map(st, _TRANSFORM))
     while True:
         parent = node.parent
         o = None if parent is None else owner_of(h)
@@ -152,8 +151,7 @@ def _handle_state(h, out: list, line: bool) -> bool:
         out += (ref(parent), ref(o), o.RIGID)
         h, node = o, o.node
         if o.RIGID:
-            get = node._props.get
-            out += (get(_T), get(_R), get(_A), get(_S))
+            out += tuple(map(node.stored, _TRANSFORM))
 
 
 def _placement_state(line) -> list | None:
