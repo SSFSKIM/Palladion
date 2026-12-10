@@ -1260,8 +1260,10 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
       subjects). A part is closed: an object whose family meets it is in it.
     - An event's **reach**: the families of the handles its list edits are given
       (`_edited`: what a begin or a member's set-up can add, what an end's clean-ups and
-      finishes add, remove or replace), and, where it can add (`_adds`), the families of
-      the foreground entries, which each `add` takes out and puts back on top.
+      finishes add, remove or replace), and the families of the foreground entries: an
+      `add` takes them out and puts them back on top, and a removal can change the
+      foreground list every later `add` reads (closed by default: no live event is
+      proved apart from the foreground).
     - A replacement `R` (each write of the run, source `s`, target `t`) is **relevant**
       to the pair when the tree puts it before neither of the two (it is one of them,
       after them, or unordered against them). An event **involves** `R` when its reach
@@ -1402,8 +1404,10 @@ def _involvement(order: _Order, scene: SceneList, per_event: list, entries: list
         if not _inert(ev):
             hs = _edited(ev)
             got = frozenset().union(*(family(h) for h in hs))
-            reach[k] = got | fg_reach if _adds(ev) else got
-            starts[k] = tuple(hs) + (tuple(fg) if _adds(ev) else ())
+            # Every live event reaches the foreground's families: an add puts them back on top,
+            # and a removal may change the foreground list every later add reads (A.1).
+            reach[k] = got | fg_reach
+            starts[k] = tuple(hs) + tuple(fg)
     parent: dict[int, int] = {}  # the parts of the scene joined through members, in any state
 
     def find(x: int) -> int:
@@ -1480,16 +1484,6 @@ def _quiet(play: Play) -> bool:
     `Indicate`, an `.animate`): its begin adds only a subject not on the scene."""
     return all(type(a) in (Animation, Indicate, Transform) and not a.is_introducer() and not a.is_remover()
                and not _cleans_up(a, False) and not isinstance(a, AnimationGroup) for a in play.animations)
-
-
-def _adds(ev: _Event) -> bool:
-    """Whether the event can `add` (which takes the foreground list out and puts it back
-    on top): a play's begin, a member's set-up, or an end whose clean-up adds
-    (`FadeTransform`'s, TransformMatchingShapes') or whose finish sets a member up."""
-    if ev.kind != "end":
-        return True
-    return any(isinstance(a, (FadeTransform, TransformMatchingShapes)) or _finishes(a)
-               for a in _all_animations(ev.play.animations))
 
 
 def _sets_up(a) -> bool:
