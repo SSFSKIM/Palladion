@@ -28,7 +28,7 @@ from palladion.mobject import at_start
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _paint_color
 from palladion.rate import double_smooth, linear, smooth
 from palladion.theme import constants as C
-from palladion.timeline.animation import Animation, Change, _handles_only
+from palladion.timeline.animation import Change, _handles_only
 
 from ._base import ManimAnimation
 from ._direct import placed
@@ -53,42 +53,9 @@ class _Prepared(ManimAnimation):
                 for f, made in self._ready() for c in made]
 
 
-def _member_at(i: int, n: int):
-    """`(animation, p, member i's progress)`: what a change that needs the play's end too reads."""
-    return lambda anim, p: (anim, p, anim.alpha(p, i, n))
-
-
 def _member(i: int, n: int):
     """Member `i` of `n`'s own progress (`alpha`, rate function, lag and reversal applied)."""
     return lambda anim, p: anim.alpha(p, i, n)
-
-
-def _closed_at(m, b: float) -> bool:
-    """Whether Manim's camera closes the partial path `[0, b]` of `m`
-    (`Camera.set_cairo_context_path`: a subpath whose last point is within
-    `consider_points_equals_2d` of its first is closed, drawn with a join where an open one
-    has two caps), for `b` on `m`'s last curve and short of 1: its end point by Manim's
-    `pointwise_become_partial` arithmetic (`integer_interpolate`, the last row of
-    `partial_bezier_points`). False where that cannot be said: `m`'s points are not
-    numbers, form several subpaths, or `b` is elsewhere."""
-    from palladion.ir.diagnostics import DiagnosticError
-
-    if not hasattr(m, "consider_points_equals_2d"):  # a glyph: its outline is the build's
-        return False
-    try:
-        pts = np.asarray(m.points, dtype=float).reshape(-1, 3)
-    except (TypeError, ValueError, AttributeError, NotImplementedError, DiagnosticError):  # not numbers here
-        return False
-    n = len(pts) // 4
-    if n == 0 or not np.isfinite(pts).all() or not (n - 1) / n <= b < 1.0:
-        return False
-    pts = pts[:4 * n]
-    if any(not m.consider_points_equals_2d(pts[4 * k - 1], pts[4 * k]) for k in range(1, n)):
-        return False  # several subpaths: the first one's start is not the partial end's partner
-    i, r = int(n * b), (n * b) % 1
-    mr = 1 - r
-    end = np.array([mr * mr * mr, 3 * mr * mr * r, 3 * mr * r * r, r * r * r]) @ pts[4 * i:4 * i + 4]
-    return bool(m.consider_points_equals_2d(pts[0], end))
 
 
 def _revealed(m, start, end, what: str) -> list:
@@ -130,69 +97,10 @@ class ShowPartial(_Prepared):
         members = drawn_members(self.mobjects[0])
         n = len(members)
         lo, hi = self._bounds(0.0)
-        start = None if lo is None else (lambda pa: self._bounds(pa[2])[0])
+        start = None if lo is None else (lambda a: self._bounds(a)[0])
+        end = None if hi is None else (lambda a: self._bounds(a)[1])
         what = type(self).__name__
-        return [(_member_at(i, n), _revealed(m, start, None if hi is None else self._end(m, i, n, lo is None), what))
-                for i, m in enumerate(members)]
-
-    def _end(self, m, i: int, n: int, from_0: bool):
-        """Member `i`'s end at `(anim, p, a)`: `_bounds(a)`'s, except the value it holds at
-        the play's end (`p` 1, and the hold after it), written 1 where it is short of 1 and
-        Manim's camera closes the partial path there (`_closed_at`): a lagged member's
-        progress can end a roundoff short (`1.4 - 0.4`), which Manim draws joined and a
-        trim would leave open, two caps at the seam. Only for a range from 0, and a path
-        nothing else scales, reshapes or moves before or during the play (`_plan`):
-        anything else is written as computed."""
-        held = self._held_end(i, n)
-        closes = from_0 and held is not None and _closed_at(m, held)
-
-        def end(pa):
-            anim, p, a = pa
-            e = self._bounds(a)[1]
-            if not (closes and self.__dict__.get("_still", {}).get(id(m.node)) and self._held_end(i, n, anim) == held):
-                return e
-            if isinstance(p, X.Expr) or isinstance(e, X.Expr):
-                return X.where(p >= 1.0, 1.0, e)
-            return 1.0 if p >= 1.0 else e
-        return end
-
-    def _held_end(self, i: int, n: int, anim=None) -> float | None:
-        """Member `i`'s end at the play's end under `anim`'s rate and lag (this one's), as
-        a number; None where it is not one."""
-        from palladion.ir.diagnostics import DiagnosticError
-
-        try:
-            return float(self._bounds((anim or self).alpha(1.0, i, n))[1])
-        except (TypeError, ValueError, DiagnosticError):
-            return None
-
-    def _plan(self, compiler) -> None:
-        """Which members' paths nothing else may scale, reshape or move before or during
-        the play, decided from the tree before any clip is written, conservatively: no
-        other animation that the tree does not prove to start after this one ends carries
-        the member's node or a node that draws it, and no transform of those follows an
-        expression (`compiler.may_change_during`). Those, and only those, may have the
-        end they hold written whole (`_end`)."""
-        mine = set()
-        x = self
-        while x is not None:
-            mine.add(id(x))
-            x = compiler.places[id(x)].parent
-        still = {}
-        for _, made in self._ready():
-            for c in made:
-                node = c.node
-                if id(node) in still:
-                    continue
-                chain, k = set(), node
-                while k is not None:
-                    chain.add(id(k))
-                    k = k.parent
-                still[id(node)] = not compiler.may_change_during(node, self) and not any(
-                    {id(y) for y in other.subjects()} & chain for other in compiler.items
-                    if isinstance(other, Animation) and id(other) not in mine and other is not self
-                    and not compiler.before(self, other))
-        self._still = still
+        return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
 
     def _check(self, compiler) -> None:
         super()._check(compiler)
