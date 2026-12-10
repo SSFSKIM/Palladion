@@ -114,11 +114,13 @@ def _no_source(msg: str, *texts) -> None:
 
 
 def _order_property(e, first, then) -> None:
-    """An order refusal states the property for the pair it names (`first`, `then`, the
-    two SDK items), by class and line, and nothing of a Sequential or an anchor."""
+    """An order refusal states one order-neutral property for the pair it names (`first`,
+    `then`, the two SDK items), by class and line, with no alternative, and nothing of a
+    Sequential or an anchor."""
     x, y = (f"the {type(i).__name__} at {at(i)}" for i in (first, then))
-    assert e.remedy == f"{x} ends before {y} begins", e.remedy
-    assert f"To build it, {e.remedy}, or {y} ends before {x} begins" in str(e)
+    assert e.remedy == (f"{x} and {y} do not overlap: one of them ends before the other begins, in the order Manim "
+                        "should play them"), e.remedy
+    assert str(e).endswith(f" To build it, {e.remedy}.") and " or " not in e.remedy
     for word in ("Sequential", ".at", ".until", "anchor", "pin"):
         assert word not in str(e), (word, str(e))
 

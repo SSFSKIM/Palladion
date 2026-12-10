@@ -106,8 +106,8 @@ class OrderRefused(ValueError):
     `write` the replacement's `Write`, `chains` per item the shortest chain of shared
     members from what it edits to the replacement's source or target (objects, each
     joined to the next as owner and member), `remedy` the property that orders them
-    (the first ends before the second begins; the message offers the other way round),
-    naming each by its class and line."""
+    (they do not overlap, in the order the author chooses), naming each by its class
+    and line."""
 
     def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None):
         super().__init__(message)
@@ -1641,12 +1641,12 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
         reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
     how = f" ({'; '.join(reached)})" if reached else ""
     first, then = (f"the {_label(ev.play)}" for ev in (x, y))
-    remedy = f"{first} ends before {then} begins"
+    remedy = f"{first} and {then} do not overlap: one of them ends before the other begins, in the order Manim " \
+             "should play them"
     msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
            f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
            f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
-           f"them. To build it, {remedy}, or {then} ends before {first} begins: whichever order Manim should "
-           "play them in.")
+           f"them. To build it, {remedy}.")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
     return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy)
 

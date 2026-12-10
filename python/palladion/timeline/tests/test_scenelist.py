@@ -228,7 +228,8 @@ def test_edits_the_solve_orders_must_commute():
     assert f"ReplacementTransform at {rt.site[0]}:{rt.site[1]}" in msg and f"FadeOut at {out.site[0]}:" in msg
     assert "Parallel at" in msg
     x, y = (f"the {type(i).__name__} at {i.site[0]}:{i.site[1]}" for i in (rt, out))
-    assert e.value.remedy in (f"{x} ends before {y} begins", f"{y} ends before {x} begins")
+    assert e.value.remedy.startswith((f"{x} and {y} do not overlap: ", f"{y} and {x} do not overlap: "))
+    assert " or " not in e.value.remedy
     assert "Sequential" not in msg
     scene, g, p, r, t, u = _owned()
     results = SL.run(scene, SL.from_timeline(P.Sequential(P.ReplacementTransform(p, t), P.FadeOut(g))))
@@ -279,8 +280,9 @@ def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_th
     msg = str(e.value)
     assert f"FadeIn at {fade_g.site[0]}:{fade_g.site[1]}" in msg and f"FadeIn at {fade_h.site[0]}:{fade_h.site[1]}" in msg
     x, y = (f"the FadeIn at {f.site[0]}:{f.site[1]}" for f in (fade_g, fade_h))
-    assert e.value.remedy in (f"{x} ends before {y} begins", f"{y} ends before {x} begins")
-    assert f"To build it, {e.value.remedy}, or " in msg and "Sequential" not in msg
+    assert e.value.remedy.startswith((f"{x} and {y} do not overlap: one of them ends before the other begins",
+                                      f"{y} and {x} do not overlap: one of them ends before the other begins"))
+    assert msg.endswith(f"To build it, {e.value.remedy}.") and " or " not in e.value.remedy and "Sequential" not in msg
     rt = P.ReplacementTransform(p, t)
     results = SL.run(SL.SceneList(), SL.from_timeline(P.Sequential(P.Sequential(first, second), rt)))
     [w] = results[-1].writes
