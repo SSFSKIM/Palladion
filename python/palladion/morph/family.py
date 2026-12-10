@@ -59,6 +59,26 @@ class _Mob:
     point: bool = False
 
 
+def declare(*handles) -> None:
+    """Declares the typeset members of the families of `handles` (an equation's or a
+    text's glyphs, `_resolve_for_view`), so the walk sees what Manim's family holds: the
+    glyph paths, each a member with points, and the equation a group of them. Undeclared,
+    the equation is one node drawn by glyph children it does not yet list, which no morph
+    can take as an end. Called from the animation's own hand-over (`Morphing._set_up`,
+    `TransformMatchingShapes._set_up`); a kernel hook declaring what an animation's
+    families need at the hand-over's settle (`_members_needed`) would replace these calls."""
+    stack, seen = [h for h in handles if h is not None], set()
+    while stack:
+        h = stack.pop()
+        if id(h) in seen:
+            continue
+        seen.add(id(h))
+        resolve = getattr(h, "_resolve_for_view", None)
+        if resolve is not None:
+            resolve()
+        stack.extend(h.submobjects)
+
+
 def tree(handle) -> _Mob:
     """The family of `handle` as Manim holds it: each member's own points and members."""
     return _Mob(handle, bool(handle._has_own_points()), [tree(k) for k in handle.submobjects])
