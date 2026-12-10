@@ -187,7 +187,13 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
   if (geometry_of >= 0) {  // what the node's geometry step waits for, and its placement
     const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
-    seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
+    // Under the view group, its placement is its warp_waits' (ReadGraph::capture_in_view): not
+    // its transform step, whose world holds the camera.
+    const bool in_view = !steps_.capture_in_view.empty() && steps_.capture_in_view[std::size_t(geometry_of)];
+    const std::uint32_t own =
+        in_view ? steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Transform)] : ~0u;
+    for (std::uint32_t w : steps_.waits[g])
+      if (w != own) seeds.push_back(w);
     if (!steps_.warp_waits.empty()) {
       const auto& w = steps_.warp_waits[std::size_t(geometry_of)];
       seeds.insert(seeds.end(), w.begin(), w.end());

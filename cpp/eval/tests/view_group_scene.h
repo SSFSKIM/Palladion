@@ -19,6 +19,7 @@ inline double curve_y(double t) { return 0.6 * (t - t * t * t * (1.0 / 6)) + 0.1
 
 struct ViewContent {
   std::uint32_t a = 0, b = 0;  // the scene's two intervals, in sequence: 20 frames each
+  std::uint32_t holder = 0;  // the moving path's group
   std::uint32_t path = 0, dashed = 0, curve = 0, warped = 0, source = 0, target = 0, morph = 0, follower = 0;
   HandEquation glyphs;
 };
@@ -41,7 +42,7 @@ inline ViewContent view_content(Package& s, std::uint32_t group, std::uint32_t f
   };
   auto node = [&](S::NodeKindUnion kind, const char* type) { return s.add(std::move(kind), group, type); };
   // A path resource that moves, turns and scales under a group of its own.
-  const std::uint32_t holder = s.group(group);
+  const std::uint32_t holder = c.holder = s.group(group);
   s.base(holder, P::Translation, constant({0.75, -0.5, 0}));
   s.base(holder, P::Scale, constant({1.25, 0.8, 1}));
   c.path = s.path(holder, path_data({V::MoveTo, V::LineTo, V::CubicTo, V::Close}, {0, 0, 1.5, 0.25, 1.7, 1, 0.4, 1.3, -0.3, 0.9}));

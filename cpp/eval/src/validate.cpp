@@ -760,8 +760,22 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                            " content; the view group is Screen content outside any in-world card");
       break;
     }
-  if (n.layout_item())
+  // An item of a container in its flow, stated or not (a child of a flex or grid container is its
+  // item, and an absent LayoutItem is in flow): its layout origin would be in the camera's transform.
+  const std::int64_t up = parent(g);
+  const schema::NodeKind holder = up >= 0 ? nodes->Get(std::uint32_t(up))->kind_type() : schema::NodeKind::NONE;
+  const bool contained = holder == schema::NodeKind::FlexContainer || holder == schema::NodeKind::GridContainer;
+  if (const auto* item = n.layout_item(); (item && item->in_flow()) || (contained && !item))
     fail(g, group + " is an item of a layout container; the view group's transform is the camera's alone");
+  if (const auto* poses = comp->layout_poses())  // out of the flow, until a pose sets its item
+    for (std::uint32_t k = 0; k < poses->size(); ++k) {
+      const auto* sets = poses->Get(k)->sets();
+      if (sets && std::any_of(sets->begin(), sets->end(), [&](const schema::LayoutSet* x) { return x->node() == g; })) {
+        fail(g, group + ": a layout pose sets its item's members (Composition.layout_poses[" + std::to_string(k) +
+                    "]); the view group's transform is the camera's alone");
+        break;
+      }
+    }
   if (n.avoid()) fail(g, group + " is placed by avoidance; the view group's transform is the camera's alone");
   if (const schema::Baked* baked = pkg.baked()) {
     if (const auto* boxes = baked->layout())
@@ -800,6 +814,31 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       fail(i, name(i) + " is " + schema::EnumNameEmbedding(embedding[i]) + " content under the view group " + group +
                   ", which holds groups, trackers and Screen 2D draws only");
   }
+  // A World or box read of the group or of anything under it answers at the group or below it:
+  // unframed, or framed at an ancestor of the group (Read.frame is the node read or an ancestor of
+  // it), its value holds the camera's transform, and so would whatever it places, directly or
+  // through a node outside the group that a node under it reads. A Property read is left alone.
+  // A writer outside the view group that reads camera content in world coordinates (a label fixed
+  // to the screen) is refused; it is opened by whoever adds content fixed to the frame (`C5`), with
+  // the flow analysis it needs.
+  if (const auto* reads = comp->reads())
+    for (std::uint32_t r = 0; r < reads->size(); ++r) {
+      const schema::Read& e = *reads->Get(r);
+      if (e.channel() == schema::ReadChannel::Property || e.node() >= count) continue;
+      if (e.node() != g && !below[e.node()]) continue;
+      const std::uint32_t f = e.frame();
+      if (f != kWorldFrame && f < count && (f == g || below[f])) continue;
+      const std::string what = "Composition.reads[" + std::to_string(r) + "]: a " +
+                               schema::EnumNameReadChannel(e.channel()) + " read of " + name(e.node());
+      const std::string remedy =
+          ": its value holds the camera's transform. A read of the view group or of anything under it is framed "
+          "(Read.frame) at the group or below it";
+      if (f == kWorldFrame)
+        fail(e.node(), what + " is unframed, in world coordinates, under the view group " + group + remedy);
+      else
+        fail(e.node(), what + " is framed at " + (f < count ? name(f) : "node " + std::to_string(f)) +
+                           ", which is not the view group " + group + " or under it" + remedy);
+    }
   return ok;
 }
 

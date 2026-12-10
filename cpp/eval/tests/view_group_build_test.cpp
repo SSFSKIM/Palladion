@@ -58,5 +58,25 @@ TEST(ViewGroupBuild, ExpectedFailureAvoidanceMeasuresThroughTheCamera) {
                                 "range.cpp's world; turn this test into the property";
 }
 
+// A view group that is a child of a flex container and states no LayoutItem is the container's
+// item in its flow (an absent item is in flow), and the build refuses it.
+TEST(ViewGroupBuild, AViewGroupThatIsAnImplicitFlexItemIsRefused) {
+  Package s;
+  s.t().root = s.frames(4);
+  S::NodeKindUnion k;
+  k.Set(S::FlexContainerT{});
+  const std::uint32_t flex = s.add(std::move(k), 0, "Flex");
+  const std::uint32_t mark = s.group(flex);
+  s.pkg->composition->view_group = mark;
+  const std::uint32_t inside = s.path(mark, unit_square());
+  s.base(inside, P::FillOpacity, constant({1}));
+  ASSERT_FALSE(s.pkg->composition->nodes[mark]->layout_item);
+  ir::Diagnostics d;
+  EXPECT_FALSE(daemon::jobs::build_package(s.wire(), d));
+  EXPECT_NE(messages(d).find("PACKAGE_INVALID: Composition.view_group: Group (node 2) is an item of a layout container"),
+            std::string::npos)
+      << messages(d);
+}
+
 }  // namespace
 }  // namespace palladion::eval::test

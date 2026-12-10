@@ -11,9 +11,10 @@
 // - a function curve's sampling, which follows the octave of its drawn stretch and nothing finer
 //   (scene.cpp run_geometry: the tolerance rounds down to a power of two), so that a zoomed curve
 //   stays within the frame's tolerance; its ends are the same bits at every octave
-//   (ACurvesSampling* below);
-// - an unframed World or box read, which answers in world coordinates by definition: camera
-//   content is read framed (Read.frame, V3's SDK).
+//   (ACurvesSampling* below).
+// A World or box read of content under the group is framed at the group or below it, or the
+// package is refused (AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow), so no read takes the
+// camera in.
 // Sites of other owners that break it are strict expected failures here (each names its site and
 // owner): it fails when the site is fixed, and the owner turns it into the property.
 #include <gtest/gtest.h>
@@ -28,6 +29,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -56,6 +58,24 @@ std::unique_ptr<Built> camera_scene(const Camera& camera, ViewContent* content =
   s.pkg->composition->nodes[mark]->key = "view";
   s.pkg->composition->view_group = mark;
   ViewContent c = view_content(s, mark, mark, morph);
+  // Two dots under the group placed by World reads of the moving path, one framed at the group and
+  // one below it (at the path's own group): framed reads that cross into the group's content.
+  for (const std::uint32_t frame : {mark, c.holder}) {
+    auto read = [&](std::uint32_t component) {
+      auto r = std::make_unique<S::ReadT>();
+      r->node = c.path;
+      r->channel = S::ReadChannel::World;
+      r->component = component;
+      r->frame = frame;
+      s.pkg->composition->reads.push_back(std::move(r));
+      return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+    };
+    const std::uint32_t dot = s.path(mark, unit_square());
+    s.base(dot, P::FillOpacity, constant({1}));
+    s.base(dot, P::Scale, constant({0.05, 0.05, 1}));
+    const E x = read(12) - 0.3, y = read(13), z = s.b.constant(0.0);
+    s.base(dot, P::Translation, expr({x.id, y.id, z.id}));
+  }
   if (camera) camera(s, mark, c);
   if (content) *content = c;
   if (mark_out) *mark_out = mark;
@@ -199,6 +219,201 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
     const std::string all = messages(d);
     EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
     EXPECT_NE(all.find(c.message), std::string::npos) << all;
+  }
+}
+
+// A child of a flex or grid container is its item, in its flow, whether or not it states a
+// LayoutItem (an absent one is in flow): as the view group, its layout origin would enter the
+// camera's transform. Out of the flow, with no pose that sets its members, it is placed by its
+// own transform alone, and may be the group.
+TEST(ViewGroup, AViewGroupInAContainersFlowIsRefused) {
+  struct Case {
+    const char* name;
+    bool grid;
+    int in_flow;  // -1: no LayoutItem
+    bool posed;   // a pose sets its item's members
+    bool refused;
+  };
+  for (const Case& c : {Case{"an implicit flex item", false, -1, false, true},
+                        Case{"an implicit grid item", true, -1, false, true},
+                        Case{"a stated item in flow", false, 1, false, true},
+                        Case{"out of the flow", true, 0, false, false},
+                        Case{"out of the flow, set by a pose", false, 0, true, true}}) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    const std::uint32_t span = s.frames(2);
+    s.t().root = span;
+    S::NodeKindUnion k;
+    if (c.grid)
+      k.Set(S::GridContainerT{});
+    else
+      k.Set(S::FlexContainerT{});
+    const std::uint32_t container = s.add(std::move(k), 0, c.grid ? "Grid" : "Flex");
+    const std::uint32_t mark = s.group(container);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    if (c.in_flow >= 0) {
+      auto item = std::make_unique<S::LayoutItemT>();
+      item->in_flow = c.in_flow == 1;
+      s.pkg->composition->nodes[mark]->layout_item = std::move(item);
+    }
+    if (c.posed) {
+      auto pose = std::make_unique<S::LayoutPoseT>();
+      pose->node = container;
+      pose->interval = span;
+      auto set = std::make_unique<S::LayoutSetT>();
+      set->node = mark;
+      S::LayoutItemT in_flow;  // in_flow (field 0) set to true from the pose on
+      set->state.Set(std::move(in_flow));
+      set->fields = {0};
+      pose->sets.push_back(std::move(set));
+      s.pkg->composition->layout_poses.push_back(std::move(pose));
+    }
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!c.refused) {
+      EXPECT_EQ(all.find("Composition.view_group"), std::string::npos) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
+    EXPECT_NE(all.find(c.posed ? "a layout pose sets its item" : "is an item of a layout container"), std::string::npos)
+        << all;
+  }
+}
+
+// ------------------------------------------------------------------ reads of the group's content
+
+struct ReadCase {
+  const char* name;
+  /// Adds the read to `s` (mark: the view group; a, b: paths under it, a in a group `inner`;
+  /// hud: a path beside the group); returns its expression, which places b, or nothing when the
+  /// case places what it reads itself.
+  std::function<void(Package&, std::uint32_t mark, std::uint32_t inner, std::uint32_t a, std::uint32_t b,
+                     std::uint32_t hud)>
+      make;
+  const char* message;  // a part of the refusal; empty: accepted
+};
+
+E add_read(Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component, std::uint32_t frame,
+           S::PropertyId property = P::Translation) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = property;
+  r->component = component;
+  r->frame = frame;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+void place(Package& s, std::uint32_t node, E x) {
+  const E zero = s.b.constant(0.0);
+  s.base(node, P::Translation, expr({x.id, zero.id, zero.id}));
+}
+
+// A World or box read of the view group or of anything under it answers at the group or below it:
+// unframed, or framed above the group, its value holds the camera's transform, which moves what it
+// places a second time (and through a tracker outside the group, whatever reads that). Refused,
+// naming the read, its frame and the node it reads; a Property read, a read of a node outside the
+// group, and a package with no view group are left alone.
+TEST(ViewGroup, AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow) {
+  using C = S::ReadChannel;
+  constexpr std::uint32_t kWorld = 0xFFFFFFFFu;
+  const std::vector<ReadCase> cases = {
+      {"framed at the group",
+       [](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t a, std::uint32_t b, std::uint32_t) {
+         place(s, b, add_read(s, a, C::World, 12, mark));
+       },
+       ""},
+      {"framed below the group",
+       [](Package& s, std::uint32_t, std::uint32_t inner, std::uint32_t a, std::uint32_t b, std::uint32_t) {
+         place(s, b, add_read(s, a, C::PointsBox, 3, inner));
+       },
+       ""},
+      {"a box of the group in its own frame",
+       [](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t hud) {
+         place(s, hud, add_read(s, mark, C::AnchorBox, 0, mark));
+       },
+       ""},
+      {"the group's own stroke scale, a Property read",
+       [](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t, std::uint32_t b, std::uint32_t) {
+         const E k = add_read(s, mark, C::Property, 0, kWorld, P::StrokeScale);
+         s.base(b, P::StrokeWidth, expr({(k * 0.04).id}));
+       },
+       ""},
+      {"a node beside the group, unframed",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t b, std::uint32_t hud) {
+         place(s, b, add_read(s, hud, C::World, 12, kWorld));
+       },
+       ""},
+      {"a node beside the group, framed at the root",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t b, std::uint32_t hud) {
+         place(s, b, add_read(s, hud, C::PointsBox, 0, 0));
+       },
+       ""},
+      {"unframed",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t a, std::uint32_t b, std::uint32_t) {
+         place(s, b, add_read(s, a, C::World, 12, kWorld));
+       },
+       "Composition.reads[0]: a World read of Path (node 4) is unframed"},
+      {"framed at the root, above the group",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t a, std::uint32_t b, std::uint32_t) {
+         place(s, b, add_read(s, a, C::World, 12, 0));
+       },
+       "Composition.reads[0]: a World read of Path (node 4) is framed at Scene (node 0), which is not the view group Group[view] (node 1) or under it"},
+      {"a box of the group itself, unframed",
+       [](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t hud) {
+         place(s, hud, add_read(s, mark, C::PointsBox, 0, kWorld));
+       },
+       "Composition.reads[0]: a PointsBox read of Group[view] (node 1) is unframed"},
+      // Not a read of the group or of anything under it, so the rule as package.fbs states it leaves
+      // it alone, though its box takes in the group's content through the camera (reported to C3).
+      {"a box of an ancestor of the group",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
+         const std::uint32_t apart = s.path(0, unit_square());  // a root of its own: not in the box it reads
+         s.pkg->composition->nodes[apart]->parent = -1;
+         place(s, apart, add_read(s, 0, C::AnchorBox, 0, 0));
+       },
+       ""},
+      {"unframed, through a tracker beside the group",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t a, std::uint32_t b, std::uint32_t) {
+         S::NodeKindUnion k;
+         k.Set(S::TrackerT{});
+         const std::uint32_t tracker = s.add(std::move(k), 0, "ValueTracker");
+         const E x = add_read(s, a, C::World, 12, kWorld), zero = s.b.constant(0.0);
+         s.base(tracker, P::Value, expr({x.id, zero.id}));
+         place(s, b, add_read(s, tracker, C::Property, 0, kWorld, P::Value));
+       },
+       "Composition.reads[0]: a World read of Path (node 4) is unframed"},
+  };
+  for (const bool marked : {true, false}) {
+    for (const ReadCase& c : cases) {
+      SCOPED_TRACE(std::string(c.name) + (marked ? "" : ", with no view group"));
+      Package s;
+      s.t().root = s.frames(2);
+      const std::uint32_t mark = s.group();  // node 1
+      s.pkg->composition->nodes[mark]->key = "view";
+      if (marked) s.pkg->composition->view_group = mark;
+      s.base(mark, P::Scale, constant({2, 2, 1}));
+      const std::uint32_t inner = s.group(mark);        // 2
+      const std::uint32_t b = s.path(mark, unit_square());  // 3
+      const std::uint32_t a = s.path(inner, unit_square());  // 4
+      const std::uint32_t hud = s.path(0, unit_square());    // 5
+      ASSERT_EQ(a, 4u);
+      c.make(s, mark, inner, a, b, hud);
+      ir::Diagnostics d;
+      const bool ok = validate_expressions(s.pack(), d);
+      const std::string all = messages(d);
+      if (!marked || !*c.message) {
+        EXPECT_TRUE(ok) << all;
+        continue;
+      }
+      EXPECT_FALSE(ok);
+      EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
+      EXPECT_NE(all.find(c.message), std::string::npos) << all;
+    }
   }
 }
 
@@ -648,7 +863,9 @@ TEST(ViewGroup, ACurvesEndsAreTheSameBitsAtEveryOctave) {
 }
 
 // A static curve through a zoom of 2^8 is sampled at most nine times: one sampling per octave,
-// kept (NodePrep::Samplings), counted here.
+// kept (NodePrep::Samplings). Counted as the distinct sampled paths the evaluator hands out at
+// every shutter step of every frame (each held here, so none is freed and its address reused):
+// an evaluator that sampled again at each step would hand out a new one each time.
 TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
   ViewContent c;
   auto b = camera_scene(
@@ -659,12 +876,22 @@ TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
+  std::set<std::shared_ptr<const EvaluatedPath>> sampled;
+  std::shared_ptr<const EvaluatedPath> at_zero;
   for (std::int64_t f = 0; f <= e->duration(); ++f)
-    for (std::uint32_t steps : {1u, 4u}) snapshot_of(*e, f, steps);
-  const auto& samplings = *impl_of(*e).nodes[c.curve].samplings;
-  // The octaves the frames' shutter steps reach between 1 and 256 (2^0 to 2^8), at most nine.
-  EXPECT_GE(samplings.by_exponent.size(), 5u);
-  EXPECT_LE(samplings.by_exponent.size(), 9u);
+    for (std::uint32_t steps : {1u, 4u, 8u})
+      for (const std::int64_t t : e->step_times(f, steps)) {
+        const auto path = e->evaluate(t).nodes[c.curve].geometry.path;
+        ASSERT_TRUE(path);
+        sampled.insert(path);
+        if (t == 0) at_zero = path;
+      }
+  // The octaves between a zoom of 1 and of 256 (2^0 to 2^8): at most nine samplings, and a frame
+  // visited again takes the one it took before.
+  EXPECT_GE(sampled.size(), 8u);
+  EXPECT_LE(sampled.size(), 9u);
+  EXPECT_EQ(e->evaluate(0).nodes[c.curve].geometry.path, at_zero);
+  for (std::uint32_t steps : {1u, 4u}) snapshot_of(*e, 3, steps);  // and through the snapshot
 }
 
 // ------------------------------------------------------------------ the static path
@@ -689,7 +916,9 @@ TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
       if (impl.order[k].node == node && impl.order[k].kind == kind) return std::optional<std::uint32_t>(k);
     return std::optional<std::uint32_t>();
   };
-  const std::int64_t f = 30;  // in the second interval: the camera moves, the content's tweens hold
+  // In the second interval, where the camera's zoom runs from 1 to 40: frame 27's shutter steps run
+  // from a zoom of 14.65 to 16.36, across the octave at 16, so the curve's sampling changes within it.
+  const std::int64_t f = 27;
   const auto times = e->step_times(f, 8);
   const auto rerun = impl.varying_steps(times.front(), times.back());
   auto reruns = [&](std::uint32_t node, EvalStep::Kind kind) {
@@ -703,16 +932,103 @@ TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
   }
   EXPECT_TRUE(reruns(c.curve, EvalStep::Kind::Geometry));
   // A curve whose octave changes within the frame is sampled again at the later step: the frame's
-  // shutter steps hold more than one sampling of it, as the reference path takes them.
+  // first and last steps, each evaluated on its own, sample it differently, and the static path's
+  // last step holds the last one's sampling, as the reference path takes it.
   const EvaluatedScene first = e->evaluate(times.front()), last = e->evaluate(times.back());
+  ASSERT_NE(first.nodes[c.curve].geometry.path->points, last.nodes[c.curve].geometry.path->points);
   std::vector<EvaluatedScene> steps;
   impl.evaluate_steps(times, steps);
+  EXPECT_NE(steps.front().nodes[c.curve].geometry.path->points, steps.back().nodes[c.curve].geometry.path->points);
   EXPECT_EQ(steps.back().nodes[c.curve].geometry.path->points, last.nodes[c.curve].geometry.path->points);
   for (std::int64_t g = 20; g <= 41; ++g) snapshot_of(*e, g, 8);  // the self-check compares both paths
   // The scene's bounds follow the transform where the geometry did not run again.
   EXPECT_EQ(steps.back().nodes[c.path].bounds.min, last.nodes[c.path].bounds.min);
   EXPECT_EQ(steps.back().nodes[c.path].bounds.max, last.nodes[c.path].bounds.max);
   EXPECT_NE(first.nodes[c.path].bounds.max, last.nodes[c.path].bounds.max);
+}
+
+// A held warp under the group keeps the points and frame it captured at its clip's start: a pan of
+// the camera after the warp's end reruns its node's transform at each shutter step and not its
+// geometry.
+TEST(ViewGroup, AHeldWarpThroughAPanRerunsNoGeometry) {
+  Package s;
+  const std::uint32_t warp_span = s.frames(10), pan = s.frames(10);
+  s.t().root = s.seq({warp_span, pan});
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  s.tween(mark, P::Translation, pan, constant({0, 0, 0}), constant({3, -1, 0}));
+  const std::uint32_t warped = s.path(mark, unit_square());
+  s.base(warped, P::FillOpacity, constant({1}));
+  const E p = s.b.param(0), x = s.b.param(1), y = s.b.param(2);
+  S::WarpClipT w;
+  w.map = std::make_unique<S::ExprRefT>();
+  const E wx = x + p * 0.2 * y * y, wy = y;
+  w.map->outputs = {wx.id, wy.id};
+  S::ClipContentUnion u;
+  u.Set(std::move(w));
+  s.clip(warped, P::Geometry, warp_span, std::move(u));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto& impl = impl_of(*e);
+  ASSERT_FALSE(impl.static_plan.off);
+  auto step_of = [&](EvalStep::Kind kind) {
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k)
+      if (impl.order[k].node == warped && impl.order[k].kind == kind) return k;
+    ADD_FAILURE();
+    return 0u;
+  };
+  for (std::int64_t f = 11; f < 20; ++f) {
+    const auto times = e->step_times(f, 8);
+    const auto rerun = impl.varying_steps(times.front(), times.back());
+    EXPECT_TRUE(std::count(rerun.begin(), rerun.end(), step_of(EvalStep::Kind::Transform))) << f;
+    EXPECT_FALSE(std::count(rerun.begin(), rerun.end(), step_of(EvalStep::Kind::Geometry))) << f;
+    snapshot_of(*e, f, 8);  // the self-check compares the static path with the reference
+  }
+}
+
+// A warp's start captures its node's place in the group's coordinates (captures.cpp
+// embedding_frame), so its capture waits for the locals below the group and not for the camera:
+// two camera steps of different values at the warp's start, superseded there by a pan (so which of
+// them holds is never asked by a frame), do not refuse it.
+TEST(ViewGroup, AWarpsCaptureDoesNotWaitForTheCamera) {
+  for (const bool warp : {false, true}) {
+    SCOPED_TRACE(warp ? "with the warp" : "without it");
+    Package s;
+    const std::uint32_t z1 = s.elastic(0), z2 = s.elastic(0), warp_span = s.frames(10);
+    s.t().root = s.seq({s.frames(5), s.par({z1, z2}), warp_span});
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    s.tween(mark, P::Translation, z1, constant({0, 0, 0}), constant({1, 0, 0}));
+    s.tween(mark, P::Translation, z2, constant({0, 0, 0}), constant({2, 0, 0}));
+    // A pan from the same instant: every frame shows it, so neither step is ever held; the warp's
+    // capture, at its start with the steps there applied and the pan left out, would see the two.
+    s.tween(mark, P::Translation, warp_span, constant({0, 0, 0}), constant({3, 0, 0}));
+    const std::uint32_t inner = s.group(mark);
+    s.base(inner, P::Scale, constant({1.5, 1.5, 1}));
+    const std::uint32_t warped = s.path(inner, unit_square());
+    s.base(warped, P::FillOpacity, constant({1}));
+    if (warp) {
+      const E p = s.b.param(0), x = s.b.param(1), y = s.b.param(2);
+      S::WarpClipT w;
+      w.map = std::make_unique<S::ExprRefT>();
+      const E wx = x + p * 0.2 * y * y, wy = y;
+      w.map->outputs = {wx.id, wy.id};
+      S::ClipContentUnion u;
+      u.Set(std::move(w));
+      s.clip(warped, P::Geometry, warp_span, std::move(u));
+    }
+    ir::Diagnostics d;
+    const auto built = ir::build_package(s.wire(), d);
+    ASSERT_TRUE(built) << messages(d);
+    ir::Diagnostics v;
+    auto c = ir::parse_container(built->file, ir::Verify::Full, v);
+    ASSERT_TRUE(c) << messages(v);
+    auto e = SceneEvaluator::create(*c, v);
+    ASSERT_TRUE(e) << messages(v);
+    for (std::int64_t f = 4; f <= 15; ++f) snapshot_of(*e, f, 2);
+  }
 }
 
 // ------------------------------------------------------------------ other owners' sites: expected failures
