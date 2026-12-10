@@ -1,0 +1,2542 @@
+# The authoring grid's record (C3 composite, V10; tests/parity/authoring/test_authoring.py reads it).
+# A head that changes a cell's outcome edits that cell's line and nothing else in this directory, and lists it among other owners' files in its facts.
+# A new cell, a new kind or class, or a change to what an outcome means is V10's alone.
+#
+# Each cell is "builds"; "no-op" (it builds and changes nothing, as the pinned release's own
+# run of the cell changes nothing drawn; owned by no one); {refused = "<diagnostic code>"} (the
+# SDK refuses at the author's line, naming its fix); or {gap = "<owning head or lane>", why =
+# "...", saw = "<what the probe met>"}. In order, builds and no-op > refused > gap: a cell that
+# falls below its line fails the test; one that rises above it fails it too, until its line is
+# flipped in the same head. {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself
+# refuses (the golden goldens/v10_authoring.json, from generators/v10_authoring.py): set apart
+# from that order, owned by no one, and not observed; only V10 records it, from that golden.
+# A class that introduces its subject and ends with it at rest is also held to its place: its
+# last frame against a still scene of the subject at rest (for a part or a letter, its whole with
+# the other glyphs hidden), where the pinned release's own run of the cell leaves its subject as a
+# fresh one at rest (`rests` in the golden). The two frames agree when their draws do, to a
+# thousandth, or else when both rendered on the CPU (pld-overlay-pdl, then pld-tier0, which the
+# record and its test need built) agree within 0.1 in every channel: the same picture drawn as
+# other draws (a whole's glyphs one by one at their own scale, against one path for the whole).
+# Such a cell reads {builds = "pixels"}: at its place only as drawn. The release does not, so the
+# control does not reach: AddTextLetterByLetter on axes, dashed, flex layout, grid layout, group,
+# group with text, table and world group; SpiralIn on axes, brace, equation, group with text and table.
+# Cells are one to a line with a blank line between, so two heads that flip neighbouring
+# cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
+# runner's default provider does is the two lines below, each a scene script that resolves the
+# selection and plays nothing, and no cell depends on them. Until "selects a part of an equation"
+# reads "builds", an author's run fails where it first resolves a part of an equation or a
+# number's digits (a part or number cell's subject, once an animation reaches its glyphs); until
+# "selects a letter of a text" does, where it first resolves a letter of a text.
+
+["the runner's default provider"]
+"selects a part of an equation" = "builds"
+
+"selects a letter of a text" = "builds"
+
+
+[Add]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[AddTextLetterByLetter]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[AddTextWordByWord]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ApplyComplexFunction]
+arrow = "builds"
+
+axes = {gap = "V5", why = "ApplyComplexFunction: <Axes> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the", saw = "NotImplementedError"}
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "ApplyComplexFunction: <Flex> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the", saw = "NotImplementedError"}
+
+graph = {gap = "V5", why = "ApplyComplexFunction: <ParametricFunction> is not a VMobject, so Manim's apply_function maps its members' handles as poi", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "ApplyComplexFunction: <Grid> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ApplyComplexFunction: <ParametricSurface> is not a VMobject, so Manim's apply_function maps its members' handles as poin", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "ApplyComplexFunction: <InWorld> is not a VMobject, so Manim's apply_function maps its members' handles as points, where ", saw = "NotImplementedError"}
+
+
+[ApplyFunction]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[ApplyMatrix]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "no-op"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "ApplyMatrix: a Flex node has no geometry to warp", saw = "TypeError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "ApplyMatrix: a Grid node has no geometry to warp", saw = "TypeError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ApplyMatrix: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "ApplyMatrix: a InWorld node has no geometry to warp", saw = "TypeError"}
+
+
+[ApplyMethod]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[ApplyPointwiseFunction]
+arrow = "builds"
+
+axes = {gap = "V5", why = "ApplyPointwiseFunction: <Axes> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "ApplyPointwiseFunction: <Flex> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+
+graph = {gap = "V5", why = "ApplyPointwiseFunction: <ParametricFunction> is not a VMobject, so Manim's apply_function maps its members' handles as p", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "ApplyPointwiseFunction: <Grid> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ApplyPointwiseFunction: <ParametricSurface> is not a VMobject, so Manim's apply_function maps its members' handles as po", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "ApplyPointwiseFunction: <InWorld> is not a VMobject, so Manim's apply_function maps its members' handles as points, wher", saw = "NotImplementedError"}
+
+
+[ApplyPointwiseFunctionToCenter]
+arrow = {manim = "TypeError"}
+
+axes = {manim = "TypeError"}
+
+brace = {manim = "TypeError"}
+
+dashed = {manim = "TypeError"}
+
+equation = {manim = "TypeError"}
+
+"flex layout" = {manim = "TypeError"}
+
+graph = {manim = "TypeError"}
+
+"grid layout" = {manim = "TypeError"}
+
+group = {manim = "TypeError"}
+
+"group with text" = {manim = "TypeError"}
+
+letter = {manim = "TypeError"}
+
+number = {manim = "TypeError"}
+
+part = {manim = "TypeError"}
+
+shape = {manim = "TypeError"}
+
+surface = {manim = "TypeError"}
+
+table = {manim = "TypeError"}
+
+text = {manim = "TypeError"}
+
+"world group" = {manim = "TypeError"}
+
+
+[ApplyWave]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "ApplyWave: a Flex node has no geometry to warp", saw = "TypeError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "ApplyWave: a Grid node has no geometry to warp", saw = "TypeError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ApplyWave: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "ApplyWave: a InWorld node has no geometry to warp", saw = "TypeError"}
+
+
+[Blink]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[Broadcast]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = {gap = "V5", why = "Broadcast of <TextGlyph 0 'H' of Text>: a copy of it is drawn inside Text (a copy of a part stays in its owner), and Bro", saw = "NotImplementedError"}
+
+number = "builds"
+
+part = {gap = "V5", why = "Broadcast of TexSelection(part 0 'a^2' of MathTex): a copy of it is drawn inside MathTex (a copy of a part stays in its ", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[ChangeDecimalToValue]
+arrow = {manim = "AttributeError"}
+
+axes = {manim = "AttributeError"}
+
+brace = {manim = "AttributeError"}
+
+dashed = {manim = "AttributeError"}
+
+equation = {manim = "AttributeError"}
+
+"flex layout" = {manim = "AttributeError"}
+
+graph = {manim = "AttributeError"}
+
+"grid layout" = {manim = "AttributeError"}
+
+group = {manim = "AttributeError"}
+
+"group with text" = {manim = "AttributeError"}
+
+letter = {manim = "AttributeError"}
+
+number = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {manim = "AttributeError"}
+
+shape = {manim = "AttributeError"}
+
+surface = {manim = "AttributeError"}
+
+table = {manim = "AttributeError"}
+
+text = {manim = "AttributeError"}
+
+"world group" = {manim = "AttributeError"}
+
+
+[ChangingDecimal]
+arrow = {manim = "TypeError"}
+
+axes = {manim = "TypeError"}
+
+brace = {manim = "TypeError"}
+
+dashed = {manim = "TypeError"}
+
+equation = {manim = "TypeError"}
+
+"flex layout" = {manim = "TypeError"}
+
+graph = {manim = "TypeError"}
+
+"grid layout" = {manim = "TypeError"}
+
+group = {manim = "TypeError"}
+
+"group with text" = {manim = "TypeError"}
+
+letter = {manim = "TypeError"}
+
+number = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {manim = "TypeError"}
+
+shape = {manim = "TypeError"}
+
+surface = {manim = "TypeError"}
+
+table = {manim = "TypeError"}
+
+text = {manim = "TypeError"}
+
+"world group" = {manim = "TypeError"}
+
+
+[Circumscribe]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[ClockwiseTransform]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+
+
+[ComplexHomotopy]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "ComplexHomotopy: a Flex node has no geometry to warp", saw = "TypeError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "ComplexHomotopy: a Grid node has no geometry to warp", saw = "TypeError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ComplexHomotopy: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "ComplexHomotopy: a InWorld node has no geometry to warp", saw = "TypeError"}
+
+
+[CounterclockwiseTransform]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+
+
+[Create]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {builds = "pixels"}
+
+dashed = "builds"
+
+equation = {builds = "pixels"}
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {builds = "pixels"}
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = {builds = "pixels"}
+
+text = {builds = "pixels"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
+
+
+[CyclicReplace]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[DrawBorderThenFill]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {builds = "pixels"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {builds = "pixels"}
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {builds = "pixels"}
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = {builds = "pixels"}
+
+text = {builds = "pixels"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
+
+
+[FadeIn]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[FadeOut]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[FadeToColor]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[FadeTransform]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "reading the extent of Flex asks the layout measurement of the finished container Flex (a layout container: the build pla", saw = "TypeError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "reading the extent of Grid asks the layout measurement of the finished container Grid (a layout container: the build pla", saw = "TypeError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ParametricSurface wraps a ParametricSurface node whose extent is the build's: Python cannot read it", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[FadeTransformPieces]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "reading the extent of Flex asks the layout measurement of the finished container Flex (a layout container: the build pla", saw = "TypeError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "reading the extent of Grid asks the layout measurement of the finished container Grid (a layout container: the build pla", saw = "TypeError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "ParametricSurface wraps a ParametricSurface node whose extent is the build's: Python cannot read it", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "`.animate` moves <Square>, drawn on the in-world plane of InWorld, by an amount read at the start, which cannot be prove", saw = "NotImplementedError"}
+
+
+[Flash]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[FocusOn]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[GrowArrow]
+arrow = "builds"
+
+axes = {manim = "Exception"}
+
+brace = {manim = "Exception"}
+
+dashed = {manim = "TypeError"}
+
+equation = {manim = "Exception"}
+
+"flex layout" = {manim = "Exception"}
+
+graph = {manim = "TypeError"}
+
+"grid layout" = {manim = "Exception"}
+
+group = {manim = "Exception"}
+
+"group with text" = {manim = "Exception"}
+
+letter = {manim = "TypeError"}
+
+number = {manim = "Exception"}
+
+part = {manim = "Exception"}
+
+shape = {manim = "TypeError"}
+
+surface = {manim = "Exception"}
+
+table = {manim = "Exception"}
+
+text = {manim = "Exception"}
+
+"world group" = {manim = "Exception"}
+
+
+[GrowFromCenter]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[GrowFromEdge]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[GrowFromPoint]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[Homotopy]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "Homotopy: a Flex node has no geometry to warp", saw = "TypeError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "Homotopy: a Grid node has no geometry to warp", saw = "TypeError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "Homotopy: a ParametricSurface node has no geometry to warp", saw = "TypeError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "Homotopy: a InWorld node has no geometry to warp", saw = "TypeError"}
+
+
+[Indicate]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[MaintainPositionRelativeTo]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[MoveAlongPath]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[MoveToTarget]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[PhaseFlow]
+arrow = "builds"
+
+axes = {gap = "V5", why = "PhaseFlow: <Axes> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carri", saw = "NotImplementedError"}
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "PhaseFlow: <Flex> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carri", saw = "NotImplementedError"}
+
+graph = {gap = "V5", why = "PhaseFlow: <ParametricFunction> is not a VMobject, so Manim's apply_function maps its members' handles as points, where ", saw = "NotImplementedError"}
+
+"grid layout" = {gap = "V5", why = "PhaseFlow: <Grid> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carri", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "PhaseFlow: <ParametricSurface> is not a VMobject, so Manim's apply_function maps its members' handles as points, where t", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "PhaseFlow: <InWorld> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp ca", saw = "NotImplementedError"}
+
+
+[RemoveTextLetterByLetter]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[ReplacementTransform]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+
+
+[Restore]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[Rotate]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[Rotating]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[ScaleInPlace]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[ShowIncreasingSubsets]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
+
+equation = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters a", saw = "NotImplementedError"}
+
+"flex layout" = "builds"
+
+graph = "no-op"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "no-op"
+
+number = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: let", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "ShowIncreasingSubsets shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are its ", saw = "NotImplementedError"}
+
+shape = "no-op"
+
+surface = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
+
+table = "builds"
+
+text = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters and ", saw = "NotImplementedError"}
+
+"world group" = "builds"
+
+
+[ShowPartial]
+arrow = {manim = "NotImplementedError"}
+
+axes = {manim = "NotImplementedError"}
+
+brace = {manim = "NotImplementedError"}
+
+dashed = {manim = "NotImplementedError"}
+
+equation = {manim = "NotImplementedError"}
+
+"flex layout" = {manim = "NotImplementedError"}
+
+graph = {manim = "NotImplementedError"}
+
+"grid layout" = {manim = "NotImplementedError"}
+
+group = {manim = "NotImplementedError"}
+
+"group with text" = {manim = "NotImplementedError"}
+
+letter = {manim = "NotImplementedError"}
+
+number = {manim = "NotImplementedError"}
+
+part = {manim = "NotImplementedError"}
+
+shape = {manim = "NotImplementedError"}
+
+surface = {manim = "NotImplementedError"}
+
+table = {manim = "NotImplementedError"}
+
+text = {manim = "NotImplementedError"}
+
+"world group" = {manim = "NotImplementedError"}
+
+
+[ShowPassingFlash]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
+
+
+[ShowPassingFlashWithThinningStrokeWidth]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
+
+
+[ShowSubmobjectsOneByOne]
+arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.fill_opacity (the node at <line>): the clip at <line> [0, 30) overlaps t", saw = "build PROPERTY_CONFLICT"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters", saw = "NotImplementedError"}
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: l", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are it", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V5", why = "Surface has no animatable property 'fill_opacity'", saw = "AttributeError"}
+
+table = "builds"
+
+text = {gap = "V5", why = "ShowSubmobjectsOneByOne shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters an", saw = "NotImplementedError"}
+
+"world group" = "builds"
+
+
+[ShrinkToCenter]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[SmoothedVectorizedHomotopy]
+arrow = {manim = "NameError"}
+
+axes = {manim = "NameError"}
+
+brace = {manim = "NameError"}
+
+dashed = {manim = "NameError"}
+
+equation = {manim = "NameError"}
+
+"flex layout" = {manim = "NameError"}
+
+graph = {manim = "NameError"}
+
+"grid layout" = {manim = "NameError"}
+
+group = {manim = "NameError"}
+
+"group with text" = {manim = "NameError"}
+
+letter = {manim = "NameError"}
+
+number = {manim = "NameError"}
+
+part = {manim = "NameError"}
+
+shape = {manim = "NameError"}
+
+surface = {manim = "NameError"}
+
+table = {manim = "NameError"}
+
+text = {manim = "NameError"}
+
+"world group" = {manim = "NameError"}
+
+
+[SpinInFromNothing]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[SpiralIn]
+arrow = {gap = "V5", why = "build PROPERTY_CONFLICT: ArrowTriangleFilledTip.translation (the node at <line>): the clip at <line> [0, 30) overlaps th", saw = "build PROPERTY_CONFLICT"}
+
+axes = "builds"
+
+brace = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+dashed = "builds"
+
+equation = {gap = "V5", why = "SpiralIn shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters and glyphs as ", saw = "NotImplementedError"}
+
+"flex layout" = "builds"
+
+graph = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+letter = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+number = {gap = "V5", why = "SpiralIn shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: letters and glyp", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "SpiralIn shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are its letters or gl", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+table = {gap = "V5", why = "SpiralIn turns each shape about its centre of mass, the mean of its control points, and Python does not hold the points ", saw = "NotImplementedError"}
+
+text = {gap = "V5", why = "SpiralIn shows the members of <Text> one by one, and in Manim those are its letters or glyphs: letters and glyphs as mem", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "SpiralIn moves <Square>, drawn on the in-world plane of InWorld: this form does not move a member of an in-world card, e", saw = "NotImplementedError"}
+
+
+[Swap]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[Transform]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[TransformFromCopy]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "NotImplementedError"}
+
+
+[TransformMatchingShapes]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'x' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+
+dashed = "builds"
+
+equation = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'a' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+
+"flex layout" = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'x' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+
+letter = {gap = "V5", why = "TransformMatchingShapes: <TextGlyph 0 'H' of Text> is a glyph of a typeset object, whose shape key is the build's outlin", saw = "NotImplementedError"}
+
+number = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 '3' of DecimalNumber> is a glyph of a typeset object, whose shape key is the build'", saw = "NotImplementedError"}
+
+part = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'a' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+
+shape = "builds"
+
+surface = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
+
+table = {gap = "V5", why = "TransformMatchingShapes: <TextGlyph 0 '1' of Text> is a glyph of a typeset object, whose shape key is the build's outlin", saw = "NotImplementedError"}
+
+text = {gap = "V5", why = "TransformMatchingShapes: <TextGlyph 0 'H' of Text> is a glyph of a typeset object, whose shape key is the build's outlin", saw = "NotImplementedError"}
+
+"world group" = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
+
+
+[TransformMatchingTex]
+arrow = {manim = "AssertionError"}
+
+axes = {manim = "AssertionError"}
+
+brace = {manim = "AssertionError"}
+
+dashed = {manim = "AssertionError"}
+
+equation = {gap = "V6", why = "the class is not on trunk", saw = "NotExported"}
+
+"flex layout" = {manim = "AssertionError"}
+
+graph = {manim = "AssertionError"}
+
+"grid layout" = {manim = "AssertionError"}
+
+group = {manim = "AssertionError"}
+
+"group with text" = {manim = "AssertionError"}
+
+letter = {manim = "AssertionError"}
+
+number = {manim = "AssertionError"}
+
+part = {manim = "AttributeError"}
+
+shape = {manim = "AssertionError"}
+
+surface = {manim = "AssertionError"}
+
+table = {manim = "AssertionError"}
+
+text = {manim = "AssertionError"}
+
+"world group" = {manim = "AssertionError"}
+
+
+[TypeWithCursor]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {manim = "IndexError"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {manim = "IndexError"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {manim = "IndexError"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Uncreate]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
+
+
+[UntypeWithCursor]
+arrow = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+axes = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+brace = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+dashed = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+equation = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"flex layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+graph = {manim = "IndexError"}
+
+"grid layout" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+group = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"group with text" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+letter = {manim = "IndexError"}
+
+number = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+part = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+shape = {manim = "IndexError"}
+
+surface = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+table = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+text = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+"world group" = {gap = "V5", why = "the class is not on trunk", saw = "NotExported"}
+
+
+[Unwrite]
+arrow = "builds"
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = "builds"
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = "builds"
+
+text = "builds"
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}
+
+
+[UpdateFromAlphaFunc]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[UpdateFromFunc]
+arrow = {refused = "MANIM_IDIOM"}
+
+axes = {refused = "MANIM_IDIOM"}
+
+brace = {refused = "MANIM_IDIOM"}
+
+dashed = {refused = "MANIM_IDIOM"}
+
+equation = {refused = "MANIM_IDIOM"}
+
+"flex layout" = {refused = "MANIM_IDIOM"}
+
+graph = {refused = "MANIM_IDIOM"}
+
+"grid layout" = {refused = "MANIM_IDIOM"}
+
+group = {refused = "MANIM_IDIOM"}
+
+"group with text" = {refused = "MANIM_IDIOM"}
+
+letter = {refused = "MANIM_IDIOM"}
+
+number = {refused = "MANIM_IDIOM"}
+
+part = {refused = "MANIM_IDIOM"}
+
+shape = {refused = "MANIM_IDIOM"}
+
+surface = {refused = "MANIM_IDIOM"}
+
+table = {refused = "MANIM_IDIOM"}
+
+text = {refused = "MANIM_IDIOM"}
+
+"world group" = {refused = "MANIM_IDIOM"}
+
+
+[Wiggle]
+arrow = {gap = "V4", why = "a scale-based animation of a class that overrides scale", saw = "NotImplementedError"}
+
+axes = "builds"
+
+brace = "builds"
+
+dashed = "builds"
+
+equation = "builds"
+
+"flex layout" = "builds"
+
+graph = "builds"
+
+"grid layout" = "builds"
+
+group = "builds"
+
+"group with text" = "builds"
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = "builds"
+
+table = "builds"
+
+text = "builds"
+
+"world group" = "builds"
+
+
+[Write]
+arrow = "builds"
+
+axes = "builds"
+
+brace = {builds = "pixels"}
+
+dashed = {gap = "V5", why = "a reveal of a dashed path, dash after dash", saw = "NotImplementedError"}
+
+equation = {builds = "pixels"}
+
+"flex layout" = {gap = "V5", why = "<Flex> cannot be revealed by proportion: it is a Flex node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+graph = "builds"
+
+"grid layout" = {gap = "V5", why = "<Grid> cannot be revealed by proportion: it is a Grid node, and the engine's trim (a visible range, C3 AD8) is a Path2D'", saw = "NotImplementedError"}
+
+group = "builds"
+
+"group with text" = {builds = "pixels"}
+
+letter = "builds"
+
+number = "builds"
+
+part = "builds"
+
+shape = "builds"
+
+surface = {gap = "V5", why = "<ParametricSurface> cannot be revealed by proportion: it is a ParametricSurface node, and the engine's trim (a visible r", saw = "NotImplementedError"}
+
+table = {builds = "pixels"}
+
+text = {builds = "pixels"}
+
+"world group" = {gap = "V5", why = "<InWorld> cannot be revealed by proportion: it is a InWorld node, and the engine's trim (a visible range, C3 AD8) is a P", saw = "NotImplementedError"}

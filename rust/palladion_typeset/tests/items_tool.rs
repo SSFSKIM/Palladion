@@ -2,12 +2,15 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+mod common;
+use common::corpus_tool;
+
 use palladion_typeset::{Output, Request, TextRequest, typeset_batch};
 use serde_json::Value;
 
 /// One `items` reply per JSON line written to the tool.
 fn tool(lines: &[Value]) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_pld-typeset-corpus"))
+    let mut child = Command::new(corpus_tool())
         .arg("items")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -238,6 +238,133 @@ void draw_list(RenderPass& pass, const Prepared& p, uint32_t step, std::span<con
   }
 }
 
+namespace {
+// x truncated (toward zero) to `bits` significant bits, in double; 0 stays 0.
+double trunc_bits(double x, int bits) {
+  if (x == 0) return 0;
+  int e = 0;
+  const double m = std::frexp(x, &e);
+  return std::ldexp(std::trunc(std::ldexp(m, bits)), e - bits);
+}
+// Double-double (hi + lo, about 106 bits): the plane is made from the float matrix to well past
+// float's precision, so a card nearly edge-on, whose normal's z is the difference of near-equal
+// products, keeps its slopes and depth (in double alone, they lost about an ulp of the depth).
+struct DD {
+  double hi = 0, lo = 0;
+};
+DD two_sum(double a, double b) {
+  const double s = a + b, bv = s - a;
+  return {s, (a - (s - bv)) + (b - bv)};
+}
+DD dd(double a) { return {a, 0}; }
+DD operator+(DD a, DD b) {
+  DD s = two_sum(a.hi, b.hi);
+  s.lo += a.lo + b.lo;
+  return two_sum(s.hi, s.lo);
+}
+DD operator-(DD a) { return {-a.hi, -a.lo}; }
+DD operator-(DD a, DD b) { return a + -b; }
+DD operator*(DD a, DD b) {
+  const double p = a.hi * b.hi, e = std::fma(a.hi, b.hi, -p) + (a.hi * b.lo + a.lo * b.hi);
+  return two_sum(p, e);
+}
+DD operator/(DD a, DD b) {
+  const double q1 = a.hi / b.hi;
+  const DD r = a - b * dd(q1);
+  const double q2 = r.hi / b.hi;
+  const DD r2 = r - b * dd(q2);
+  return two_sum(q1, q2) + dd(r2.hi / b.hi);
+}
+}  // namespace
+
+CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height) {
+  // A point of the card is clip = c0 x + c1 y + c3; the clip-space normal n of the span of c0, c1, c3
+  // (n . v = det[c0 c1 c3 v]) holds n . (ndc, 1) = 0 for every point, so z_ndc is affine in x_ndc,
+  // y_ndc: z = -(n0 xn + n1 yn + n3) / n2, xn = 2 X / W - 1, yn = 1 - 2 Y / H at framebuffer X, Y.
+  // Each minor's products of three floats are exact in double-double (two of them exact in double).
+  double c[3][4];
+  for (int i = 0; i < 4; ++i) {
+    c[0][i] = mvp[i];
+    c[1][i] = mvp[4 + i];
+    c[2][i] = mvp[12 + i];
+  }
+  DD n[4];
+  for (int i = 0; i < 4; ++i) {
+    int r[3], k = 0;
+    for (int j = 0; j < 4; ++j)
+      if (j != i) r[k++] = j;
+    auto p3 = [](double a, double b, double d) { return dd(a * b) * dd(d); };
+    const DD det = (p3(c[0][r[0]], c[1][r[1]], c[2][r[2]]) - p3(c[0][r[0]], c[1][r[2]], c[2][r[1]])) -
+                   (p3(c[1][r[0]], c[0][r[1]], c[2][r[2]]) - p3(c[1][r[0]], c[0][r[2]], c[2][r[1]])) +
+                   (p3(c[2][r[0]], c[0][r[1]], c[1][r[2]]) - p3(c[2][r[0]], c[0][r[2]], c[1][r[1]]));
+    n[i] = i % 2 == 0 ? -det : det;  // (-1)^(i + 3) times the minor without row i
+  }
+  const double W = width, H = height;
+  // The anchor: the card's origin (c3) projected, clamped to the frame; the frame's centre when the
+  // origin is not in front of the camera.
+  uint32_t x0 = width / 2, y0 = height / 2;
+  if (c[2][3] > 0) {
+    const double X = (c[2][0] / c[2][3] * 0.5 + 0.5) * W, Y = (0.5 - c[2][1] / c[2][3] * 0.5) * H;
+    x0 = uint32_t(std::clamp(std::floor(X), 0.0, W - 1));
+    y0 = uint32_t(std::clamp(std::floor(Y), 0.0, H - 1));
+  }
+  const int k = int(card_piece_bits(width, height));
+  // Two bounds that keep every product and sum of the shader's arithmetic finite and normal, not
+  // tuning: a slope above 2^64 per pixel puts depths in [0, 1] only within 2^-64 of a pixel of the
+  // card's line on screen, so at any sample the card covers the depth saturates to 0 or 1 with the
+  // bound as without it; a piece below 2^-100 changes a depth by under 2^-86 across the largest
+  // frame, below half an ulp of any depth above 2^-62, and a product of it could be subnormal, which
+  // devices may flush differently.
+  const double big = std::ldexp(1.0, 64), tiny = std::ldexp(1.0, -100);
+  auto clamp_dd = [&](DD v) { return std::abs(v.hi) > big ? dd(std::copysign(big, v.hi)) : v; };
+  DD a, b, z0;
+  if (n[2].hi != 0) {
+    a = clamp_dd(-(dd(2) * n[0]) / (dd(W) * n[2]));
+    b = clamp_dd((dd(2) * n[1]) / (dd(H) * n[2]));
+    // Over the common denominator W H, so that terms cancelling at the anchor cancel before any
+    // division rounds: xn = (2 X0 + 1 - W) / W, yn = (H - 2 Y0 - 1) / H, integers over integers.
+    const double xi = 2.0 * x0 + 1 - W, yi = H - 2.0 * y0 - 1;
+    z0 = -(n[0] * dd(xi * H) + n[1] * dd(yi * W) + n[3] * dd(W * H)) / (n[2] * dd(W * H));
+  } else if (c[2][3] != 0) {
+    z0 = dd(c[2][2]) / dd(c[2][3]);  // edge-on: the origin's depth, the same at every pixel
+  }
+  z0 = clamp_dd(z0);
+  CardPlane q{};
+  for (int axis = 0; axis < 2; ++axis) {
+    DD r = axis == 0 ? a : b;
+    const double sample = trunc_bits(r.hi, 22);  // contiguous 22 bits: by an odd eighth, an exact product
+    q[size_t(12 + axis)] = std::abs(sample) < tiny ? 0.0f : float(sample);
+    for (int j = 0; j < 4; ++j) {
+      double piece = trunc_bits(r.hi, k);
+      if (std::abs(piece) < tiny) piece = 0;
+      q[size_t(axis * 4 + j)] = float(piece);  // exact: k bits, in float's range
+      r = r - dd(piece);
+    }
+  }
+  const float hi = float(z0.hi);
+  q[8] = hi;
+  q[9] = float((z0 - dd(hi)).hi);
+  q[10] = std::bit_cast<float>(x0 | (y0 << 16));
+  return q;
+}
+
+float card_centre_depth(const CardPlane& q, int px, int py) {
+  const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
+  const float dx = float(px - int(xy & 0xFFFFu)), dy = float(py - int(xy >> 16));
+  float s = q[8], e = q[9];
+  auto add = [&](float t) {  // TwoSum: s + t and its rounding error, the error into e
+    const float n = s + t, bv = n - s, err = (s - (n - bv)) + (t - bv);
+    s = n;
+    e = e + err;
+  };
+  for (int j = 0; j < 4; ++j) {
+    const float tx = q[size_t(j)] * dx, ty = q[size_t(4 + j)] * dy;
+    add(tx);
+    add(ty);
+  }
+  return s + e;
+}
+
 uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {
   const uint64_t n = std::min<uint64_t>(limit, kMostNodeWords * 4) / node_bytes;
   return tile ? n / kTileStripes * kTileStripes : n;
@@ -934,7 +1061,8 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   const std::vector<uint32_t> card_slots = I.prepare_cards(*p, t1, ndraws, PVs, resources);
 
   p->steps.resize(p->steps3d);
-  p->records.resize(size_t(p->steps3d) * nall);
+  p->record_count = nall + ncards;
+  p->records.resize(size_t(p->steps3d) * p->record_count);
   for (uint32_t k = 0; k < p->steps3d; ++k) {
     const S::CameraStep& cam = *view.steps()->Get(std::min<uint32_t>(k, view.steps()->size() - 1));
     const M4 V = of(*cam.view_from_world());
@@ -972,7 +1100,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const S::Tier1Draw* d = t1.draws()->Get(i);
       const M4 Mo = of(*d->model()->Get(std::min<uint32_t>(k, d->model()->size() - 1)));
       const M4 N = inverse(Mo);  // the normal matrix is its transpose: column c of N^T is row c of N
-      DrawRecord& r = p->records[size_t(k) * nall + i];
+      DrawRecord& r = p->records[size_t(k) * p->record_count + i];
       std::memset(&r, 0, sizeof r);
       put(r.mvp, mul(PV, Mo));
       put(r.model, Mo);
@@ -1000,7 +1128,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const M4 P = of(*card->plane()->Get(std::min<uint32_t>(k, card->plane()->size() - 1)));
       const M4 N = inverse(P);
       const uint32_t i = ndraws + c;
-      DrawRecord& r = p->records[size_t(k) * nall + i];
+      DrawRecord& r = p->records[size_t(k) * p->record_count + i];
       std::memset(&r, 0, sizeof r);
       put(r.mvp, mul(PV, P));
       put(r.model, P);
@@ -1012,6 +1140,11 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       r.meta[0] = kFlagTranslucent | (display ? kFlagDisplay : 0u);
       r.meta[1] = det3(mul(V, P)) < 0 ? 1u : 0u;
       r.meta[2] = card_slots[c];
+      r.meta[3] = nall + c;  // its depth plane's record (internal.h, card_depth_plane)
+      DrawRecord& plane = p->records[size_t(k) * p->record_count + nall + c];
+      std::memset(&plane, 0, sizeof plane);
+      const detail::CardPlane q = detail::card_depth_plane(r.mvp, I.width, I.height);
+      std::memcpy(plane.mvp, q.data(), sizeof q);
       p->cull[size_t(k) * nall + i] = CullMode::None;
     }
   }
@@ -1066,10 +1199,10 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
     }
   I.dev.writeBuffer(S.uniforms, 0, u.data(), u.size());
-  S.draws_step_bytes = round_up(std::max<uint64_t>(uint64_t(p.draw_count) * sizeof(DrawRecord), 16), 256);
+  S.draws_step_bytes = round_up(std::max<uint64_t>(uint64_t(p.record_count) * sizeof(DrawRecord), 16), 256);
   I.ensure(S.draws, S.draws_step_bytes * p.steps3d, kBufStorage | kBufCopyDst, "tier1.draws");
-  for (uint32_t k = 0; k < p.steps3d && p.draw_count; ++k)
-    I.dev.writeBuffer(S.draws, S.draws_step_bytes * k, &p.records[size_t(k) * p.draw_count], uint64_t(p.draw_count) * sizeof(DrawRecord));
+  for (uint32_t k = 0; k < p.steps3d && p.record_count; ++k)
+    I.dev.writeBuffer(S.draws, S.draws_step_bytes * k, &p.records[size_t(k) * p.record_count], uint64_t(p.record_count) * sizeof(DrawRecord));
   auto upload = [&](Buffer*& b, const void* data, uint64_t bytes, const char* label) {
     I.ensure(b, std::max<uint64_t>(bytes, 16), kBufStorage | kBufCopyDst, label);
     if (bytes) I.dev.writeBuffer(b, 0, data, bytes);

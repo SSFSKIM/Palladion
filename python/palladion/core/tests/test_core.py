@@ -374,6 +374,46 @@ def test_release_is_written_only_when_set() -> None:
         assert written[(prop, iv)] == (True, True), prop
 
 
+def test_a_reads_frame_is_written_only_when_set() -> None:
+    # Read.frame (field id 5, vtable slot 14): the node whose coordinates a world or box read
+    # answers in, written as that node's index; a read without one keeps the bytes it had
+    # before the field existed. Reads that differ only in their frame are two entries.
+    s = Scene(fps=30)
+    view = Group(key="view")
+    inner = Group(key="inner")
+    sq = Path([0, 1], [[0, 0], [1, 0]], key="sq")
+    inner.add(sq)
+    view.add(inner)
+    out = Path([0, 1], [[0, 0], [1, 0]], key="out")
+    s.add(view, out)
+    s.timeline = s.beat(1)
+    out.translation = (sq.read_world(12) + sq.read_world(12, frame=view), sq.read_box("points", 3, frame=inner),
+                       sq.read_world(13, frame=sq) + sq.read_box("anchor", 0))
+    pkg, _ = package(s)
+    comp = pkg.Composition()
+    at = {comp.Nodes(i).Key().decode(): i for i in range(comp.NodesLength()) if comp.Nodes(i).Key()}
+    got = set()
+    for i in range(comp.ReadsLength()):
+        r = comp.Reads(i)
+        assert r.Node() == at["sq"]
+        assert (r._tab.Offset(14) != 0) == (r.Frame() != 0xFFFFFFFF)  # written only when set
+        got.add((r.Channel(), r.Component(), r.Frame()))
+    world = 0xFFFFFFFF
+    assert got == {(fb.ReadChannel.World, 12, world), (fb.ReadChannel.World, 12, at["view"]),
+                   (fb.ReadChannel.PointsBox, 3, at["inner"]), (fb.ReadChannel.World, 13, at["sq"]),
+                   (fb.ReadChannel.AnchorBox, 0, world)}
+
+
+def test_a_reads_frame_must_be_in_the_scene() -> None:
+    s = Scene(fps=30)
+    sq = Path([0, 1], [[0, 0], [1, 0]])
+    s.add(sq)
+    s.timeline = s.beat(1)
+    sq.opacity = sq.read_world(12, frame=Group())
+    with pytest.raises(ValueError, match="frame that is not in this scene"):
+        s.to_wire()
+
+
 def test_a_dash_length_is_written_only_when_set(monkeypatch) -> None:
     # Dash.dash_length (C3 AD8, field id 4: vtable slot 12). The builder stores defaults, so
     # the writer adds the field only when it is set: a dash without one is the table it was
