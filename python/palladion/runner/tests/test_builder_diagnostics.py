@@ -177,3 +177,104 @@ def test_every_code_the_sdk_warns_under_is_a_registered_warning() -> None:
     codes = set(re.findall(r'(?:_warn\(|GenerationWarning\(\s*)"([A-Z][A-Z0-9_]+)"', source))
     assert codes >= {"STALE_CONDITIONING", "DRAFT_ASSET_BOUND", "GENERATED_VIDEO_UNPLACED"}, codes
     assert all(registry()[c].severity == "warning" for c in codes)
+
+
+def test_an_unregistered_code_made_through_the_constructor_is_recorded(tmp_path, monkeypatch) -> None:
+    from palladion.generation import GenerationWarning
+
+    s = _project(tmp_path)
+    s.narrate("narr/intro", SPEECH["spec"]["text"], **{k: v for k, v in SPEECH["spec"].items() if k != "text"})
+    s.timeline = Wait(1)
+    monkeypatch.setattr(type(s), "_check_requests",
+                        lambda self: warnings.warn(GenerationWarning("NOT_REGISTERED", "gen/a", "something")))
+    status, report, _ = _run(s, tmp_path)
+    assert status == runner.EXIT_UNBOUND
+    assert [(d["code"], d["severity"]) for d in report["builder_diagnostics"]] == [("NOT_REGISTERED", "error")]
+
+
+def test_a_warning_whose_display_raises_leaves_the_runs_status_and_report(tmp_path, monkeypatch) -> None:
+    def sink(*a, **k):
+        raise OSError("stderr is gone")
+
+    s = _project(tmp_path)
+    s.narrate("narr/intro", SPEECH["spec"]["text"], **{k: v for k, v in SPEECH["spec"].items() if k != "text"})
+    s.timeline = Wait(1)
+    monkeypatch.setattr(type(s), "_check_requests", lambda self: warnings.warn("a plain one", UserWarning))
+    monkeypatch.setattr(warnings, "showwarning", sink)
+    status, report, _ = _run(s, tmp_path)
+    assert status == runner.EXIT_UNBOUND and "requests_manifest" in report
+
+
+def test_a_warning_raised_as_an_error_leaves_no_stale_manifest(tmp_path) -> None:
+    from palladion.generation import GenerationWarning
+
+    s = _project(tmp_path)
+    s.video("gen/a", "push in", duration_s=2)
+    s.timeline = Wait(1)
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "requests.json").write_text('{"an earlier run": "spend instructions"}')
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GenerationWarning)
+        with pytest.raises(GenerationWarning, match="GENERATED_VIDEO_UNPLACED"):
+            runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py")
+    assert not (out / "requests.json").exists()
+
+
+def test_the_manifests_id_is_of_the_bytes_this_run_wrote(tmp_path, monkeypatch) -> None:
+    """Another run sharing --out replaces requests.json after this one wrote it: the report names
+    the bytes this run wrote, not the file as it stands."""
+    import palladion_materializer.durable as durable
+
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    written = []
+    real = durable.write_atomic
+
+    def write_then_replaced(path, data, *a, **k):
+        real(path, data, *a, **k)
+        written.append(bytes(data))
+        Path(path).write_bytes(b'{"another run": true}')
+
+    monkeypatch.setattr(durable, "write_atomic", write_then_replaced)
+    s = _project(tmp_path)
+    s.timeline = s.video("gen/a", "push in", duration_s=2)
+    status, report, out = _run(s, tmp_path)
+    assert status == runner.EXIT_OK and len(written) == 1
+    assert report["requests_manifest"] == sha256_id(written[0]) != sha256_id((out / "requests.json").read_bytes())
+
+
+def test_the_same_warning_of_two_joined_scenes_is_recorded_once(tmp_path, capsys) -> None:
+    """Two scenes a script made declare one unplaced video at one line (one manifest entry): one
+    builder diagnostic."""
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "v3-test"}))
+
+    def made() -> Scene:
+        s = Scene(fps=30)
+        s.lock_dir, s.blob_store = tmp_path / "probe.lock", BlobStore(tmp_path / "blobs")
+        s.video("gen/a", "push in", duration_s=2)
+        return s
+
+    scenes = [made(), made()]
+    out = tmp_path / "out"
+    out.mkdir()
+    r = runner.Runner(out=out, stem="probe", project=tmp_path)
+    joined = runner._Joined(scenes, tmp_path / "probe.lock")
+    with runner._builder_diagnostics(r):
+        runner._requests(r, joined, tmp_path / "probe.py", out, None, complete=False)
+    assert [d["code"] for d in r.report["builder_diagnostics"]] == ["GENERATED_VIDEO_UNPLACED"]
+    assert capsys.readouterr().err.count("GENERATED_VIDEO_UNPLACED") == 1
+
+
+def test_the_generated_keys_are_read_without_copying_the_packages_resources(tmp_path, monkeypatch) -> None:
+    import palladion.ir.container as container
+
+    def no(*a, **k):
+        raise AssertionError("container.read copies every resource")
+
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    monkeypatch.setattr(container, "read", no)
+    s = _project(tmp_path)
+    s.timeline = s.video("gen/a", "push in", duration_s=2)
+    status, report, _ = _run(s, tmp_path)
+    assert status == runner.EXIT_OK and report["generated"] == ["gen/a"]
