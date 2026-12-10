@@ -27,7 +27,6 @@ import numpy as np
 
 from palladion import expr as X
 from palladion.expr import Expr
-from palladion.rate import sigmoid  # noqa: F401  (Manim's `simple_functions.sigmoid`; exported by rate)
 
 from . import manim_math as mm
 from .frame import add, mul
