@@ -2121,6 +2121,7 @@ cf::Built tilted_card(double turn, bool backing, std::array<std::array<double, 2
     S::CameraStepT& cam = *sc.snapshot().view->steps[0];
     cam.projection = S::Projection::Perspective;
     cam.vertical_fov = float(fov);
+    cam.ortho_height = 0;
     cam.near = 0.5f;
     cam.far = 100.0f;
     // The plane: plane units are metres, turned 50 + turn degrees about X and 25 about Y, 8 m away.
