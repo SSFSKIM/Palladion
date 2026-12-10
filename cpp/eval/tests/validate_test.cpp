@@ -1213,6 +1213,24 @@ TEST(Avoid, AnObstacleIsReadOnlyByWhatItsFootprintReads) {
     EXPECT_TRUE(d.items().empty()) << dump(d);
   }
   {
+    // A named obstacle that draws nothing: the pass asks whether it may show before its footprint, so its
+    // Visible and its ancestors' are read.
+    for (const bool above : {false, true}) {
+      AvoidPkg p;
+      const std::uint32_t holder = p.add(group(), 0);
+      const std::uint32_t empty = p.add(group(), std::int32_t(holder));
+      p.avoid(6, {{0, 0}}, {empty}, 0.1);
+      p.base(above ? holder : empty, P::Visible, {p.b.runtime_input(0)});
+      const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
+      ASSERT_EQ(m.size(), 1u) << above;
+      EXPECT_TRUE(has(m, above ? "it reads the visible of N (node 10), an ancestor of its obstacle N (node 11), "
+                                 "which depends on runtime input 'slider'"
+                               : "it reads the visible of its obstacle N (node 11), which depends on runtime "
+                                 "input 'slider'"))
+          << m[0];
+    }
+  }
+  {
     AvoidPkg p;  // the same input on the drawn path's Visible is read
     p.base(9, P::Visible, {p.b.runtime_input(0)});
     const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");

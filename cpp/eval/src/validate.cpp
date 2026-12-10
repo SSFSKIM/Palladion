@@ -938,7 +938,8 @@ namespace {
 /// (range.h box, visible, footprint):
 /// - of the node: the transform and Visible of it and of its ancestors (where it is, whether it shows), and the
 ///   points of its subtree, trimmed as a box read takes them, with their transforms (its extent);
-/// - of each obstacle, for each part of it that may draw: the part's untrimmed geometry, its fill opacity,
+/// - of each obstacle: the Visible of it and of every node above it (whether it may show, asked first), and for
+///   each part of it that may draw: the part's untrimmed geometry, its fill opacity,
 ///   stroke opacity and stroke width, and the transform, Visible and opacity of the part and of every node above
 ///   it (whether and where it shows). A part that draws nothing (a group, a tracker) obstructs with nothing of
 ///   its own, and a trim or a dash leaves a path inside the hull of its untrimmed segments.
@@ -1109,6 +1110,10 @@ bool check_avoid_inputs(const schema::ScenePackage& pkg, const Graph& graph, std
         const bool under = std::find(up.begin(), up.end(), o) != up.end();
         return "the @ of " + node_named(comp, y) + (under ? ", under " : ", an ancestor of ") + obstacle + ",";
       };
+      // The pass asks whether the obstacle may show before it asks for its footprint: the Visible of it and of
+      // every node above it, whether or not it draws.
+      const auto up = chain_of(o);
+      for (auto y = up.rbegin(); y != up.rend(); ++y) look(*y, false, {P::Visible}, name(*y));
       for (std::uint32_t x : subtree(o)) {
         if (!draws(x)) continue;
         const auto up = chain_of(x);
