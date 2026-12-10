@@ -512,20 +512,80 @@ TEST(GlyphNodes, TheWireLeavesAGlyphsItemUnbound) {
 namespace palladion::eval::test {
 namespace {
 
+// PLD_GLYPH_REVEAL=1: the tiling revealed, as C3 V1's trim draws it (C3 AD8). The frames at which
+// GlyphCost times a snapshot: before the reveal, during it and after it.
+struct RevealFrames {
+  std::int64_t before = 2, during = 0, after = 0;
+};
+constexpr std::int64_t kRevealStart = 5;  // frames
+
+// Each equation revealed at once from frame kRevealStart, under Manim's smooth (the SDK's default
+// rate): in glyph form a Write, TrimEnd 0 to 1 on each glyph, lagged as Manim's Write lags its 14
+// items (run_time 1 s, lag_ratio min(4 / 14, 0.2) = 0.2: each item 1 / 3.6 s, item j from
+// j * 0.2 of that), rounded to the 60 fps frame grid; in whole form a Create, TrimEnd 0 to 1 over
+// 1 s, on a Path2D per equation (a box round it, stroked) that stands in for shapes. The Path2Ds
+// are added whatever `tracks` says, so a package without the tracks is the same scene unrevealed.
+RevealFrames reveal(Package& s, const std::vector<std::uint32_t>& eqs, const Typeset& ts, bool glyphs, bool tracks) {
+  using V = S::PathVerb;
+  const double w = kEm * ts.content().width, h = kEm * ts.content().height, dp = kEm * ts.content().depth;
+  const auto box = s.resource(path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                        {-0.05 * w, -dp - 0.05 * w, 1.05 * w, -dp - 0.05 * w, 1.05 * w, h + 0.05 * w,
+                                         -0.05 * w, h + 0.05 * w}));
+  const std::int64_t total = 60;  // Manim's Write and Create of under 15 items: 1 s
+  const std::uint32_t items = std::uint32_t(ts.ranges().size());
+  const double item_length = double(total) / (1 + 0.2 * (items - 1));
+  std::vector<std::uint32_t> roots, spans;  // per item in glyph form, one in whole form
+  for (std::uint32_t j = 0; j < (glyphs ? items : 1u); ++j) {
+    const std::int64_t from = glyphs ? std::llround(j * 0.2 * item_length) : 0;
+    const std::int64_t to = glyphs ? std::llround(j * 0.2 * item_length + item_length) : total;
+    spans.push_back(s.frames(to - from));
+    roots.push_back(s.seq({s.frames(kRevealStart + from), spans.back()}));
+  }
+  roots.push_back(s.frames(kRevealStart + total + 10));
+  s.t().root = s.par(roots);
+  const std::uint32_t rate = manim_smooth(s.b, s.b.param(0)).id;
+  for (auto e : eqs) {
+    if (!glyphs) {
+      S::PathResourceT r;
+      r.data = std::make_unique<S::ResourceRef>(box);
+      S::Path2DT p;
+      p.source.Set(std::move(r));
+      S::NodeKindUnion k;
+      k.Set(std::move(p));
+      const auto n = s.add(std::move(k), e, "Rectangle");
+      s.base(n, S::PropertyId::StrokeWidth, constant({0.02}));
+      if (tracks)
+        s.tween(n, S::PropertyId::TrimEnd, spans[0], constant({0}), constant({1}), S::ClipMode::Absolute, 0, rate);
+      continue;
+    }
+    if (tracks)
+      for (std::uint32_t j = 0; j < items; ++j)
+        s.tween(e + 1 + j, S::PropertyId::TrimEnd, spans[j], constant({0}), constant({1}), S::ClipMode::Absolute, 0,
+                rate);
+  }
+  return {2, kRevealStart + total / 2, kRevealStart + total + 5};
+}
+
 // The cost of glyph nodes at scale (composite, Empirical unknowns: 1e4-1e5 glyphs): build,
 // evaluator creation, one frame's snapshot and Tier 0 at 1080p, whole-node form against glyph
 // form. A measurement, run by hand under the machine's measurement lock:
 //   PLD_GLYPH_EQUATIONS=300 pld_eval_paths_test --gtest_also_run_disabled_tests --gtest_filter=*GlyphCost*
-// with PLD_GLYPH_CANDIDATES and PLD_GLYPH_STEPS as below.
+// with PLD_GLYPH_CANDIDATES and PLD_GLYPH_STEPS as below, and PLD_GLYPH_REVEAL=1 (reveal above):
+// each form timed at the frames before, during and after its reveal, and its frame after it
+// checked to be the bytes of the same scene built without the trim tracks.
 TEST(GlyphCost, DISABLED_ManyEquations) {
   using Clock = std::chrono::steady_clock;
   const char* env = std::getenv("PLD_GLYPH_EQUATIONS");
   const int count = env ? std::atoi(env) : 300;
   Typeset ts(kTex);
   auto ms = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+  const char* reveal_env = std::getenv("PLD_GLYPH_REVEAL");
+  const bool revealed = reveal_env && std::string(reveal_env) == "1";
   for (bool glyphs : {false, true}) {
     Package s;
     const auto eqs = tile(s, ts, count, glyphs);
+    RevealFrames at;
+    if (revealed) at = reveal(s, eqs, ts, glyphs, true);
     // PLD_GLYPH_CANDIDATES=n (from C3 V6, for numbers that follow a value): glyph j's Visible is an
     // expression of Time that holds when j mod n is 0, and its Translation an expression of Time, so
     // no glyph is static and the others emit no draw (n = 10 leaves 2 of the 14 items drawing; n = 1
@@ -535,6 +595,7 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
     const char* steps_env = std::getenv("PLD_GLYPH_STEPS");
     const int steps_read = steps_env ? std::atoi(steps_env) : 1;
     ASSERT_GE(steps_read, 1) << "PLD_GLYPH_STEPS is a positive count of shutter steps";
+    ASSERT_FALSE(revealed && candidates > 0) << "PLD_GLYPH_REVEAL and PLD_GLYPH_CANDIDATES are measured apart";
     const std::uint32_t steps = std::uint32_t(steps_read);
     if (glyphs && candidates > 0) {
       const std::uint32_t items = std::uint32_t(ts.ranges().size());
@@ -569,58 +630,77 @@ TEST(GlyphCost, DISABLED_ManyEquations) {
     auto ev = SceneEvaluator::create(*b.container, d);
     ASSERT_TRUE(ev) << messages(d);
     const auto t3 = Clock::now();
-    // One frame, six times: the first warms the pool and the caches, the median of the rest is reported.
-    std::array<std::vector<double>, 4> frame;  // snapshot, display list, strips, resolve
-    std::uint32_t draws = 0;
-    std::string refused;
+    if (revealed) {  // after the reveal, the frame is the scene's without the trim tracks, byte for byte
+      Package plain;
+      const auto plain_eqs = tile(plain, ts, count, glyphs);
+      reveal(plain, plain_eqs, ts, glyphs, false);
+      auto pb2 = build_typeset(plain, plain_eqs, ts, d);
+      ASSERT_TRUE(pb2) << messages(d);
+      auto ev2 = SceneEvaluator::create(*pb2->container, d);
+      ASSERT_TRUE(ev2) << messages(d);
+      ASSERT_TRUE(snapshot_of(*ev, at.after, steps) == snapshot_of(*ev2, at.after, steps))
+          << (glyphs ? "glyph form" : "whole form") << ": the frame after the reveal is not the unrevealed scene's";
+    }
     std::map<std::string, std::span<const std::uint8_t>> by_hash;
     for (std::size_t i = 0; i < b.container->resources.size(); ++i)
       by_hash[b.container->resources[i].hash.hex()] = b.container->resource(i);
     render::tier0::ThreadPool pool(0);
-    for (int rep = 0; rep < 6; ++rep) {
-      const auto t3a = Clock::now();
-      const auto snap = snapshot_of(*ev, 0, steps);
-      const auto t4 = Clock::now();
-      render::tier0::OverlayLists lists;
-      render::tier0::overlay_lists(
-          root(snap), 1920, 1080,
-          [&](const S::Hash256& hh) {
-            ir::Hash x;
-            std::copy(hh.bytes()->begin(), hh.bytes()->end(), x.bytes.begin());
-            return by_hash.at(x.hex());
-          },
-          render::tier0::kFlattenTolerance, lists);
-      const auto t5 = Clock::now();
-      draws = root(snap).overlay()->steps()->Get(0)->draws()->size();
-      render::tier0::StripBuilder builder(pool);
-      render::tier0::StripBuffer sb;
-      try {
-        builder.build(lists.steps.at(0), {render::tier0::Mode::Hybrid64, 64, nullptr}, sb);
-      } catch (const std::exception& x) {  // Tier 0's own limits, reported as the measurement's result
-        refused = x.what();
+    const std::vector<std::pair<const char*, std::int64_t>> timed =
+        revealed ? std::vector<std::pair<const char*, std::int64_t>>{{"before", at.before}, {"during", at.during},
+                                                                    {"after", at.after}}
+                 : std::vector<std::pair<const char*, std::int64_t>>{{"", 0}};
+    for (const auto& [label, at_frame] : timed) {
+      // One frame, six times: the first warms the pool and the caches, the median of the rest is reported.
+      std::array<std::vector<double>, 4> frame;  // snapshot, display list, strips, resolve
+      std::uint32_t draws = 0;
+      std::string refused;
+      for (int rep = 0; rep < 6; ++rep) {
+        const auto t3a = Clock::now();
+        const auto snap = snapshot_of(*ev, at_frame, steps);
+        const auto t4 = Clock::now();
+        render::tier0::OverlayLists lists;
+        render::tier0::overlay_lists(
+            root(snap), 1920, 1080,
+            [&](const S::Hash256& hh) {
+              ir::Hash x;
+              std::copy(hh.bytes()->begin(), hh.bytes()->end(), x.bytes.begin());
+              return by_hash.at(x.hex());
+            },
+            render::tier0::kFlattenTolerance, lists);
+        const auto t5 = Clock::now();
+        draws = root(snap).overlay()->steps()->Get(0)->draws()->size();
+        render::tier0::StripBuilder builder(pool);
+        render::tier0::StripBuffer sb;
+        try {
+          builder.build(lists.steps.at(0), {render::tier0::Mode::Hybrid64, 64, nullptr}, sb);
+        } catch (const std::exception& x) {  // Tier 0's own limits, reported as the measurement's result
+          refused = x.what();
+        }
+        const auto t6 = Clock::now();
+        render::tier0::Overlay o;
+        if (refused.empty()) render::tier0::resolve(sb, pool, o);
+        const auto t7 = Clock::now();
+        if (rep == 0) continue;
+        frame[0].push_back(ms(t3a, t4));
+        frame[1].push_back(ms(t4, t5));
+        frame[2].push_back(ms(t5, t6));
+        frame[3].push_back(ms(t6, t7));
       }
-      const auto t6 = Clock::now();
-      render::tier0::Overlay o;
-      if (refused.empty()) render::tier0::resolve(sb, pool, o);
-      const auto t7 = Clock::now();
-      if (rep == 0) continue;
-      frame[0].push_back(ms(t3a, t4));
-      frame[1].push_back(ms(t4, t5));
-      frame[2].push_back(ms(t5, t6));
-      frame[3].push_back(ms(t6, t7));
+      auto median = [](std::vector<double> v) {
+        std::sort(v.begin(), v.end());
+        return v[v.size() / 2];
+      };
+      std::string form = glyphs ? "glyph form" : "whole form";
+      if (revealed) form += std::string(", ") + label + " (frame " + std::to_string(at_frame) + ")";
+      std::printf(
+          "%s: %d equations, %zu nodes, %u draws, package %zu bytes | wire %.1f ms, build %.1f ms (typeset stand-in "
+          "%.1f ms apart), evaluator %.1f ms, "
+          "and per frame (median of 5) snapshot %.1f ms, display list %.1f ms, strips %.1f ms, resolve %.1f ms\n",
+          form.c_str(), count, s.pkg->composition->nodes.size(),
+          draws, b.file.size(), ms(t0, t1), ms(t1, ta) + ms(tb, t2), ms(ta, tb), ms(t2, t3), median(frame[0]),
+          median(frame[1]), median(frame[2]), median(frame[3]));
+      if (!refused.empty()) std::printf("  Tier 0 refused the frame: %s\n", refused.c_str());
     }
-    auto median = [](std::vector<double> v) {
-      std::sort(v.begin(), v.end());
-      return v[v.size() / 2];
-    };
-    std::printf(
-        "%s: %d equations, %zu nodes, %u draws, package %zu bytes | wire %.1f ms, build %.1f ms (typeset stand-in "
-        "%.1f ms apart), evaluator %.1f ms, "
-        "and per frame (median of 5) snapshot %.1f ms, display list %.1f ms, strips %.1f ms, resolve %.1f ms\n",
-        glyphs ? "glyph form" : "whole form", count, s.pkg->composition->nodes.size(),
-        draws, b.file.size(), ms(t0, t1), ms(t1, ta) + ms(tb, t2), ms(ta, tb), ms(t2, t3), median(frame[0]),
-        median(frame[1]), median(frame[2]), median(frame[3]));
-    if (!refused.empty()) std::printf("  Tier 0 refused the frame: %s\n", refused.c_str());
   }
 }
 

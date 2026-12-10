@@ -36,6 +36,9 @@ size_t commandBuffersHeld(Device&);
 // check can be shown times the GPU does not produce on demand.
 std::vector<std::pair<double, double>> pieceTimes(Device&, SubmitSerial);
 double committedAt(Device&, SubmitSerial);
+// What detail::confirmTables is told of submission s's outcome, without waiting (MtlDev::outcome): 0 pending,
+// 1 succeeded, 2 failed.
+int tableOutcome(Device&, SubmitSerial);
 // How many of a tracked submission's commits have had their feedback arrive, without waiting (0 when not tracked).
 uint32_t commitsReported(Device&, SubmitSerial);
 bool setPieceTimes(Device&, SubmitSerial, std::span<const std::pair<double, double>>, bool arrived = true);

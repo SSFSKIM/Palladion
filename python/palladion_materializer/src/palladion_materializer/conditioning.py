@@ -23,9 +23,15 @@ from .perceptual import load_rgb, visibly_unchanged
 
 
 class FrameSource(Protocol):
-    """The frame-source port: ``C1``'s daemon from M4 on."""
+    """The frame-source port: ``C1``'s daemon from M4 on (``engine.PackageFrames``).
 
-    def render_key(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> str: ...
+    ``frame_row`` answers for one descriptor at a size as ``palladion keys`` does:
+    ``{"render_key", "index", "within"}``, where ``index`` (the frame the descriptor resolved
+    to) and ``within`` (the generated clips whose span holds it) may be absent, as from an older
+    daemon: no index recorded, within nothing. ``render_png`` gives that frame's pixels.
+    """
+
+    def frame_row(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> Mapping[str, Any]: ...
     def render_png(self, descriptor: Mapping[str, Any], size: tuple[int, int]) -> bytes: ...
 
 
@@ -89,21 +95,29 @@ class Conditioner:
             raise ConditioningUnavailable("a render source needs a frame source (C1's daemon), and none is configured")
         return self.frame_source
 
-    def _bound_blob(self, asset: str, lock: LockDirectory) -> str:
+    def _bound_blob(self, asset: str, lock: LockDirectory, kind: str) -> str:
         entry = lock.read_asset(asset)
         if entry is None:
             raise ConditioningUnavailable(f"conditioning asset {asset} is not bound yet", waiting_on=asset)
+        if entry["kind"] != kind:  # the id's request is rejected (LOCK_KIND_MISMATCH): its old blob is not its output
+            raise ConditioningUnavailable(
+                f"conditioning asset {asset} is locked as {entry['kind']}, not {kind}", waiting_on=asset
+            )
         self._local(entry["blob"])
         honour_entry(entry, self.store)
         return entry["blob"]
 
+    def frame_row(self, item: Mapping[str, Any], size: tuple[int, int]) -> Mapping[str, Any]:
+        """A render source's row (``FrameSource.frame_row``)."""
+        return self._fs().frame_row(item["source"]["frame"], size)
+
     def current_key(self, item: Mapping[str, Any], size: tuple[int, int] | None, lock: LockDirectory) -> str:
         src = item["source"]
         if src["kind"] == "render":
-            return self._fs().render_key(src["frame"], size)
+            return self.frame_row(item, size)["render_key"]
         if src["kind"] == "blob":
             return src["blob"]
-        return self._bound_blob(src["id"], lock)
+        return self._bound_blob(src["id"], lock, "video" if item["role"] == "reference_video" else "image")
 
     def _pixels(self, item: Mapping[str, Any], key: str, size: tuple[int, int], exact: bool):
         if item["source"]["kind"] == "render":
@@ -122,7 +136,15 @@ class Conditioner:
         pins = []
         for item in request.get("conditioning", []):
             role, kind = item["role"], item["source"]["kind"]
-            key = self.current_key(item, size if kind == "render" else None, lock)
+            record = {}  # a render pin's record of its frame (C6-D7): the descriptor as given, the index
+            if kind == "render":
+                row = self.frame_row(item, size)
+                key = row["render_key"]
+                record["frame"] = dict(item["source"]["frame"])
+                if row.get("index") is not None:
+                    record["index"] = row["index"]
+            else:
+                key = self.current_key(item, None, lock)
             if role == "reference_video":  # sent as is: it must be here to be sent (a fresh host hydrates it)
                 if persist:
                     self._local(key)
@@ -154,7 +176,7 @@ class Conditioner:
                     from .formats.manifest import sha256_id
 
                     blob = sha256_id(data)
-            pins.append({"role": role, "kind": kind, "key": key, "blob": blob, "width": w, "height": h})
+            pins.append({"role": role, "kind": kind, "key": key, "blob": blob, "width": w, "height": h, **record})
         return pins
 
     def sent(self, pins: list[dict], request: Mapping[str, Any], model_caps: caps.ModelCapabilities, tier: str) -> list[Input]:
@@ -167,7 +189,8 @@ class Conditioner:
             if tier != "final" and "width" in pin and (pin["width"], pin["height"]) != size:
                 exact = pin["role"] in caps.FRAME_ROLES
                 sent = self.store.put_bytes(encode_png(_fit(load_rgb(self._local(pin["blob"])), size, exact)))
-            out.append(Input(pin["role"], pin["kind"], pin["key"], pin["blob"], sent, pin.get("width"), pin.get("height")))
+            out.append(Input(pin["role"], pin["kind"], pin["key"], pin["blob"], sent, pin.get("width"), pin.get("height"),
+                             pin.get("frame"), pin.get("index")))
         return out
 
     def input_fresh(

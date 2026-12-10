@@ -1,0 +1,10 @@
+{
+  "format": "palladion.gate-blobs/1",
+  "blobs": [
+    {
+      "name": "circle-area-narration.wav",
+      "blob": "sha256:26e413dc96c8f2aecabb7209003b06669240b335782f5665a872bf0c7ca4d0b7",
+      "size": 528344
+    }
+  ]
+}

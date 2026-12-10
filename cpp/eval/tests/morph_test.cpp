@@ -4,6 +4,7 @@
 // refusals, each by its code.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <functional>
@@ -13,6 +14,7 @@
 
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
+#include "palladion/eval/captures.h"
 #include "palladion/eval/morph_bake.h"
 #include "scene_build.h"
 
@@ -1674,6 +1676,225 @@ TEST(Morph, ASpringDrivenSourceUnderALaidOutParentIsTakenAtItsSolvedStart) {
   EXPECT_EQ(at_start.nodes[a].world[12], 7);
   const curve::Aligned want = aligned(moved(kSquare, 1, 1, 7, y), kTriangle);
   EXPECT_EQ(bake->source, want.source);
+}
+
+// ------------------------------------------------------------------ a morph not baked yet
+
+/// A morph in a group, built as the layout stage sees it (before the bake stage), or whole.
+/// Around it: a shape that follows the morph's box (`reader`), one that follows the group's
+/// (`boxer`, its box read the last read), a tween whose target reads the morph's box
+/// (`chaser`, track 1), and a tweened shape that reads nothing (`free`, track 2).
+struct MorphInAGroup {
+  Package s;
+  std::uint32_t g = 0, a = 0, z = 0, m = 0, reader = 0, boxer = 0, chaser = 0, free = 0, group_read = 0;
+  MorphInAGroup() {
+    const auto iv = s.frames(20);
+    s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+    g = s.group();
+    a = s.path(0, data_of(kSquare));
+    z = s.path(0, data_of(kRing));
+    m = morph(s, g, a, z, iv);
+    s.pkg->composition->nodes[m]->provenance = at_line(57);
+    s.tween(m, P::MorphProgress, iv, constant({0}), constant({1}));
+    reader = follower(s, m);
+    boxer = follower(s, g);
+    group_read = std::uint32_t(s.pkg->composition->reads.size() - 1);
+    chaser = s.path(0, data_of(kTriangle));
+    s.tween(chaser, P::Translation, iv, constant({0, 0, 0}),
+            expr({read(s, m, C::PointsBox, 0).id, s.b.constant(0).id, s.b.constant(0).id}));
+    free = s.path(0, data_of(kTriangle));
+    s.tween(free, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
+  }
+  /// The package before the bake stage: solved, resolved, its entities made, no morph baked.
+  std::unique_ptr<Built> unbaked() {
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    EXPECT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d) &&
+                ir::entity_stage(*pb, d))
+        << messages(d);
+    if (!pb || !d.items().empty()) return nullptr;
+    auto so_far = pb->closed_so_far(d);
+    EXPECT_TRUE(so_far) << messages(d);
+    if (!so_far) return nullptr;
+    auto out = std::make_unique<Built>();
+    out->file = std::move(so_far->file);
+    out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+    EXPECT_TRUE(out->container) << messages(d);
+    return out->container ? std::move(out) : nullptr;
+  }
+};
+
+std::optional<SceneEvaluator> deferred(const Built& b) {
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  EXPECT_TRUE(e) << messages(d);
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+  return e;
+}
+
+bool nan(double x) { return std::isnan(x); }
+bool all_nan(const std::vector<double>& v) { return !v.empty() && std::all_of(v.begin(), v.end(), nan); }
+bool nan_bounds(const Bounds& b) {
+  return std::all_of(b.min.begin(), b.min.end(), nan) && std::all_of(b.max.begin(), b.max.end(), nan);
+}
+/// Every property component, both transforms and the opacity of node `i` NaN.
+bool masked(const EvaluatedScene& sc, std::uint32_t i) {
+  const EvaluatedNode& n = sc.nodes[i];
+  auto all = [](const auto& v) { return std::all_of(v.begin(), v.end(), nan); };
+  return std::all_of(n.properties.begin(), n.properties.end(), all) && all(n.local) && all(n.world) && nan(n.opacity);
+}
+
+// AD8: no bake reads what is not there yet. Under defer_missing_bakes (the layout stage's
+// evaluator, which runs before morphs bake) a Morph without its bake is what a Spring without
+// its bake is: nothing stands in for it, so the morph and what reaches it are NaN, a box
+// over it is NaN, and each query that needs it is refused naming it; the rest evaluates.
+TEST(Morph, UnderDeferredBakesAMorphNotBakedYetIsNaNAndRefusedNamingIt) {
+  MorphInAGroup f;
+  auto b = f.unbaked();
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  const std::string morph_msg =
+      "Morph (node " + std::to_string(f.m) +
+      ") draws a Morph (its Path2D source) that is not baked yet: morphs are baked after this stage";
+  for (const std::int64_t frame : {0, 15, 30}) {
+    SCOPED_TRACE(frame);
+    const EvaluatedScene sc = e->evaluate(frame * f.s.frame);
+    // The morph's geometry is NaN, not the empty path: a reader of its points sees NaN.
+    const EvaluatedPath& path = geometry(sc, f.m);
+    EXPECT_TRUE(all_nan(path.points));
+    EXPECT_TRUE(nan_bounds(sc.nodes[f.m].bounds));
+    for (const std::uint32_t n : {f.m, f.reader, f.boxer}) EXPECT_TRUE(masked(sc, n)) << n;
+    // A box read over the group holding it is NaN.
+    EXPECT_TRUE(sc.has_read[f.group_read]);
+    EXPECT_TRUE(nan(sc.reads[f.group_read]));
+    // Its endpoints and a node that reads nothing are evaluated.
+    for (const std::uint32_t n : {f.a, f.z, f.free}) {
+      EXPECT_FALSE(nan(sc.nodes[n].world[12])) << n;
+      EXPECT_FALSE(nan(sc.nodes[n].bounds.min[0])) << n;
+    }
+  }
+  {
+    const std::uint32_t asked[] = {f.m};
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->bakes_available(asked, d));
+    EXPECT_EQ(messages(d), "BAKE_INPUT_UNAVAILABLE: " + morph_msg + "\n");
+    ASSERT_EQ(d.items().size(), 1u);
+    EXPECT_EQ(d.items()[0].node_id, b->container->package()->composition()->nodes()->Get(f.m)->id());
+    EXPECT_EQ(d.items()[0].line, 57u);  // where the morph was declared
+  }
+  {
+    const std::uint32_t asked[] = {f.reader};
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->bakes_available(asked, d));
+    const std::string reader = "Path (node " + std::to_string(f.reader) + ")";
+    EXPECT_EQ(messages(d), "BAKE_INPUT_UNAVAILABLE: " + reader + " reaches a value not baked yet, through " + reader +
+                               " -> Morph (node " + std::to_string(f.m) + "): " + morph_msg + "\n");
+  }
+  for (const std::uint32_t n : {f.g, f.boxer, f.chaser}) {  // the group: its box covers its subtree
+    const std::uint32_t asked[] = {n};
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->bakes_available(asked, d)) << n;
+    EXPECT_NE(messages(d).find(morph_msg), std::string::npos) << messages(d);
+  }
+  {
+    const std::uint32_t asked[] = {f.a, f.z, f.free};
+    ir::Diagnostics d;
+    EXPECT_TRUE(e->bakes_available(asked, d));
+    EXPECT_TRUE(d.items().empty()) << messages(d);
+  }
+  // A once-per-clip value that reads the morph is refused naming it; the free tween's is given.
+  const auto* tracks = b->container->package()->composition()->tracks();
+  ASSERT_EQ(tracks->Get(1)->node(), f.chaser);
+  ASSERT_EQ(tracks->Get(2)->node(), f.free);
+  {
+    ir::Diagnostics d;
+    EXPECT_FALSE(e->clip_memo({Memo::Kind::End, 1, 0}, d));
+    EXPECT_NE(messages(d).find(morph_msg), std::string::npos) << messages(d);
+    ir::Diagnostics clean;
+    const auto given = e->clip_memo({Memo::Kind::End, 2, 0}, clean);
+    ASSERT_TRUE(given) << messages(clean);
+    EXPECT_EQ(given->values, (std::vector<double>{1, 0, 0}));
+    EXPECT_TRUE(clean.items().empty()) << messages(clean);
+  }
+  // A frame that draws it is refused, and evaluate_in reports it on its own node.
+  ir::Diagnostics shot;
+  EXPECT_FALSE(e->snapshot(15, 1, shot));
+  EXPECT_NE(messages(shot).find(morph_msg), std::string::npos) << messages(shot);
+  ir::Diagnostics in;
+  (void)e->evaluate_in(15 * f.s.frame, InstantState::StepsApplied, in);
+  EXPECT_EQ(messages(in), "BAKE_INPUT_UNAVAILABLE: " + morph_msg + "\n");
+}
+
+// The mask is per node: a node under a view whose place follows a morph not baked yet is
+// NaN, its own placement included, so a read of it in the view's coordinates, which
+// takes that placement, is NaN too, and the reader is masked and refused like any other.
+TEST(Morph, UnderDeferredBakesAReadInAFrameOfANodeUnderAMaskedViewIsMasked) {
+  MorphInAGroup f;
+  const auto view = f.s.group();
+  f.s.base(view, P::Translation, expr({read(f.s, f.m, C::PointsBox, 3).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  const auto sq = f.s.path(view, data_of(kSquare));
+  f.s.base(sq, P::Translation, constant({0.5, 0, 0}));
+  const auto in_view = f.s.path(0, data_of(kTriangle));
+  f.s.base(in_view, P::Translation, expr({read(f.s, sq, C::World, 12).id, f.s.b.constant(0).id, f.s.b.constant(0).id}));
+  f.s.pkg->composition->reads.back()->frame = view;
+  auto b = f.unbaked();
+  ASSERT_TRUE(b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(e);
+  for (const std::int64_t frame : {0, 15, 30}) {
+    const EvaluatedScene sc = e->evaluate(frame * f.s.frame);
+    for (const std::uint32_t n : {view, sq, in_view}) EXPECT_TRUE(masked(sc, n)) << frame << " " << n;
+  }
+  const std::uint32_t asked[] = {in_view};
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->bakes_available(asked, d));
+  EXPECT_NE(messages(d).find("Morph (node " + std::to_string(f.m) + ") draws a Morph"), std::string::npos)
+      << messages(d);
+}
+
+// Without the option, the build's own evaluator before a morph's level is as it was: the morph
+// draws the empty path, says nothing, and every query is answered.
+TEST(Morph, WithoutDeferredBakesAMorphNotBakedYetStillDrawsNothing) {
+  MorphInAGroup f;
+  auto b = f.unbaked();
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const EvaluatedScene sc = e->evaluate(15 * f.s.frame);
+  EXPECT_TRUE(geometry(sc, f.m).verbs.empty());
+  EXPECT_TRUE(geometry(sc, f.m).points.empty());
+  EXPECT_TRUE(sc.nodes[f.m].bounds.empty());
+  EXPECT_FALSE(nan(sc.nodes[f.m].world[12]));
+  const std::uint32_t asked[] = {f.m, f.g, f.reader};
+  EXPECT_TRUE(e->bakes_available(asked, d));
+  EXPECT_TRUE(e->clip_memo({Memo::Kind::End, 1, 0}, d));
+  EXPECT_FALSE(snapshot_of(*e, 15).empty());
+  (void)e->evaluate_in(15 * f.s.frame, InstantState::StepsApplied, d);
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
+// With its bake, the option changes nothing: the same values and the same frame bytes.
+TEST(Morph, UnderDeferredBakesABakedMorphEvaluatesAsWithout) {
+  MorphInAGroup f;
+  auto b = build(f.s);
+  ASSERT_TRUE(b);
+  auto plain = evaluator(*b);
+  auto e = deferred(*b);
+  ASSERT_TRUE(plain && e);
+  const EvaluatedScene want = plain->evaluate(15 * f.s.frame), got = e->evaluate(15 * f.s.frame);
+  EXPECT_FALSE(geometry(got, f.m).points.empty());
+  EXPECT_EQ(geometry(got, f.m).points, geometry(want, f.m).points);
+  EXPECT_EQ(got.nodes[f.reader].world, want.nodes[f.reader].world);
+  EXPECT_EQ(got.reads[f.group_read], want.reads[f.group_read]);
+  ir::Diagnostics d;
+  const std::uint32_t asked[] = {f.m, f.g, f.reader, f.boxer, f.chaser};
+  EXPECT_TRUE(e->bakes_available(asked, d));
+  EXPECT_TRUE(e->clip_memo({Memo::Kind::End, 1, 0}, d));
+  EXPECT_EQ(snapshot_of(*e, 15), snapshot_of(*plain, 15));
+  EXPECT_TRUE(d.items().empty()) << messages(d);
 }
 
 // What the morph bakes cost: N morphs between N pairs of shapes under one parent, each

@@ -50,7 +50,8 @@
 // every clip on it (a clip makes it time-varying), and what those read (for a morph's
 // style, its MorphProgress's as well); a world
 // read, that of the transform properties of the node and its ancestors (and time
-// where an ancestor lays out its children); a box read, that of the world and of
+// where an ancestor lays out its children, or a travel places it or an ancestor:
+// Baked.layout_travel); a box read, that of the world and of
 // the point-changing properties and geometry expressions of the node's subtree. In a
 // frame, only the node and its ancestors below the frame count for the transform; a
 // curve's box adds the rotation, angle and scale of the frame and every node above it,
@@ -200,6 +201,27 @@ class NodeReach {
   /// package without reads follows the parent chain. PACKAGE_INVALID, and nothing,
   /// for a node past the package's node count.
   std::optional<std::vector<std::uint32_t>> reached(std::uint32_t node, ir::Diagnostics& diagnostics) const;
+
+  /// What a set of nodes reaches, found in one traversal, with a shortest chain to each:
+  /// what `reached` follows, but a read's target with all its ancestors whatever its
+  /// frame (the evaluator's mask is per node: reads.cpp).
+  class Chains {
+   public:
+    /// From one of the nodes to `target`, `target` last: each node reaches the next
+    /// through what `reached` follows (its parent, or a node its values' reads
+    /// target). Empty when none of them reaches `target`; one node when it is one.
+    std::vector<std::uint32_t> to(std::uint32_t target) const;
+
+   private:
+    friend class NodeReach;
+    std::vector<std::uint32_t> by_;  // per node: the node it was reached from, or a sentinel
+  };
+  /// The chains from `from` (every node in range).
+  Chains chains(std::span<const std::uint32_t> from) const;
+
+  /// Per node, whether it reaches one of `targets` or is one (every node in range), as
+  /// `chains` follows it, walked backwards once from all of them.
+  std::vector<char> reaching(std::span<const std::uint32_t> targets) const;
 
  private:
   std::vector<std::int32_t> parent_;

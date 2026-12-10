@@ -47,7 +47,8 @@ struct DaemonError : std::runtime_error {
 
 /// The blob store's root by C6's rule (palladion_materializer.blobstore.local.blob_root):
 /// $PALLADION_BLOB_ROOT, else $PALLADION_HOME/blobs, with PALLADION_HOME defaulting to
-/// ${XDG_DATA_HOME:-$HOME/.local/share}/palladion.
+/// ${XDG_DATA_HOME:-~/.local/share}/palladion, `~` read as Python's os.path.expanduser reads it (HOME,
+/// even empty, else the password database).
 fs::path default_blob_root();
 
 struct Roots {

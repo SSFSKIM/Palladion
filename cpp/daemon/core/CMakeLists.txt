@@ -7,7 +7,7 @@ find_program(PALLADION_PYTHON3 python3 REQUIRED)
 pld_library(pld_daemon_core
   SOURCES src/build_id.cpp src/jobs.cpp src/measure.cpp src/builtin_jobs.cpp src/job_queue.cpp
           src/server.cpp
-  DEPS BLAKE3::blake3 pld_typeset
+  DEPS BLAKE3::blake3 pld_typeset pld_daemon_item_outline
   PUBLIC_DEPS pld_daemon_ipc)
 
 add_executable(palladiond src/palladiond.cpp)
