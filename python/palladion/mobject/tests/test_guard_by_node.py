@@ -360,3 +360,38 @@ def test_a_foreign_clip_on_a_pair_node_is_refused_whatever_the_owner_holds() -> 
     with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE") as e:
         s.to_wire()
     assert "ReplacementTransform 'm'" in str(e.value) and (e.value.file, e.value.line) == writer.site
+
+
+_SINGLE = ("V5's `Morphing._mark_read_only` marks a fresh wrapper of a standalone one-pair morph's node, not "
+           "`_single`, the handle `replaces()` returns: follow-up to #215, fixed by V5's c3/v5-single-mark")
+
+
+@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason=_SINGLE)
+def test_a_member_added_to_a_one_pair_morphs_drawn_handle_is_refused() -> None:
+    """The handle a one-pair transform draws by (`rt.replaces()`) is its own, read only:
+    adding a member to it is refused, as adding one to `rt.morph` is."""
+    a = Square()
+    rt = ReplacementTransform(a, Circle(), key="m")
+    played(a, rt)
+    ((drawn, _),) = rt.replaces()
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
+        drawn.add(Square())
+
+
+@pytest.mark.xfail(strict=True, raises=pytest.fail.Exception, reason=_SINGLE)
+def test_a_one_pair_morphs_drawn_handle_kept_alone_stays_read_only() -> None:
+    """The mark lives on the handle that draws the pair: kept alone, with nothing else of
+    its scene held, a base edit of it is still refused (today the mark is a wrapper's that
+    the transform holds, and goes when the transform is collected)."""
+    def kept():
+        a = Square()
+        rt = ReplacementTransform(a, Circle(), key="m")
+        played(a, rt)
+        return rt.replaces()[0][0]  # the source, which its timeline took, goes with the scene
+
+    drawn = kept()
+    gc.collect()
+    before = tuple(drawn.node.translation)
+    with pytest.raises(DiagnosticError, match="READ_ONLY_HANDLE"):
+        drawn.shift(RIGHT)
+    assert tuple(drawn.node.translation) == before
