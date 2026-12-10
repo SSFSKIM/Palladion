@@ -415,3 +415,15 @@ def test_a_source_that_follows_something_is_refused_and_the_binding_on_a_replace
     a.always.next_to(dot, UP)
     b.always.next_to(dot, UP)
     built(ReplacementTransform(a, b), adds=[a, dot])
+
+
+def test_a_speed_changed_transform_then_a_later_link_builds(built) -> None:
+    """The first link played through a wrapper (its stand-in is what the compile plays):
+    the later link finds it in the tree."""
+    from palladion import ChangeSpeed, Circle, Square, Triangle
+    from palladion.morph import Transform
+
+    a = Square()
+    ev = built(ChangeSpeed(Transform(a, Triangle(), key="t0"), {0.0: 1.0, 1.0: 2.0}), Transform(a, Circle(), key="t1"),
+               adds=[a])
+    assert "t1.morph" in ev.ids

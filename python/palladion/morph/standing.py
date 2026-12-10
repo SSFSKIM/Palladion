@@ -148,7 +148,7 @@ def routes(t, compiler) -> None:
 
     a = t.mobject
     prior = t.__dict__.get("_earlier")
-    if prior is not None and not compiler.before(prior, t):
+    if prior is not None and not compiler.before(_played(compiler, prior), t):
         _unordered(t, prior)
     family = _family(t)
     for it in compiler.items:
