@@ -17,6 +17,7 @@
 // The CPU builds the data (cpp/render/tier1/src/slug.cpp).
 #pragma once
 #include "tier1_geometry.slang"
+#include "tier1_depth.slang"
 
 // One Draw2D of a card at the frame (tier1 internal.h CardGlyph).
 struct CardGlyph {
@@ -216,30 +217,10 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
     return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
 }
 
-// The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B).
-// Every layer of a card lies in the card's plane, so each takes its depth from the plane, never from
-// its own primitive (whose interpolated depth and screen derivatives round differently from another
-// layer's, so that an ulp, not the card's order, would decide which is in front). The arithmetic is
-// internal.h's card_depth_plane: every product exact and every sum one rounded addition in a fixed
-// order, so the bits do not depend on the stage that computes them or on how it was compiled
-// (contraction included), and a sample's depth from these slopes (tier1_list.slang's sampleDepthAt)
-// is exact likewise. The CPU's card_centre_depth is the same arithmetic (its tests).
+// The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B)
+// (tier1_depth.slang's cardPlaneDepth says why and how).
 [ForceInline]
-float3 cardDepth(uint draw, int2 p) {
-    float4 q = gScene.draws[draw].plane;
-    uint xy = asuint(q.w);
-    uint m = max(gScene.step.size.x, gScene.step.size.y);
-    uint k = min(11u, 24u - ((asuint(float(m)) >> 23) - 126u));  // internal.h's card_piece_bits: m's bit length from its exponent (m < 2^24, exact)
-    uint mask = 0xFFFFFFFFu << (24u - k);
-    float dx = float(p.x - int(xy & 0xFFFFu)), dy = float(p.y - int(xy >> 16));
-    float a1 = asfloat(asuint(q.y) & mask), b1 = asfloat(asuint(q.z) & mask);
-    float a2 = q.y - a1, b2 = q.z - b1;
-    float z = q.x + a1 * dx;
-    z = z + a2 * dx;
-    z = z + b1 * dy;
-    z = z + b2 * dy;
-    return float3(z, q.y, q.z);
-}
+float3 cardDepth(uint draw, int2 p) { return cardPlaneDepth(gScene.draws[draw].plane, gScene.step.size.xy, p); }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores
 // them (halves), is not zero. A layer whose alpha rounds to zero still adds its radiance (a faint card

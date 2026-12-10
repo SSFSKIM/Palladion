@@ -27,11 +27,14 @@
 //   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw where
 //                             the two rasterised depths are equal (the same triangles: always).
 //   translucent vs translucent  each depth from its own primitive's depth plane (msaa.slang): the later
-//                             draw where the two planes come out bit-equal (the same triangles; surfaces
-//                             parallel to the image plane); elsewhere (coplanar surfaces drawn by
-//                             different primitives or transforms, tilted: two meshes, a mesh and a card,
-//                             two cards whose plane matrices differ) the per-sample rounding of each
-//                             decides, deterministically per device and preset, not across devices.
+//                             draw where the two planes come out bit-equal (the same triangles;
+//                             surfaces parallel to the image plane). Where coplanar surfaces are tilted
+//                             and drawn by different primitives or transforms, the per-sample rounding
+//                             of each depth decides, deterministically per device and preset, not
+//                             across devices:
+//                               - two meshes;
+//                               - a mesh and a card;
+//                               - two cards whose plane matrices differ.
 //   opaque vs translucent     the translucent depth from its plane (a card's from the card's), the opaque
 //                             from the rasteriser: the later draw where the two representations agree
 //                             (surfaces parallel to the image plane, whose depth is one constant: the

@@ -280,6 +280,12 @@ std::array<float, 4> card_depth_plane(const float mvp[16], std::uint32_t width, 
     y0 = uint32_t(std::clamp(std::floor(Y), 0.0, H - 1));
   }
   const uint32_t k = card_piece_bits(width, height);
+  // Two bounds that keep every product and sum of the shader's arithmetic finite and normal, not
+  // tuning: a slope above 2^64 per pixel puts depths in [0, 1] only within 2^-64 of a pixel of the
+  // card's line on screen, so at any sample the card covers the depth saturates to 0 or 1 with the
+  // bound as without it; a slope below 2^-100 per pixel changes a depth by under 2^-86 across the
+  // largest frame, below half an ulp of any depth above 2^-62, and a product of it could be
+  // subnormal, which devices may flush differently.
   const double big = std::ldexp(1.0, 64), tiny = std::ldexp(1.0, -100);
   const auto slope = [&](double v) {
     v = round_bits(v, int(2 * k));
