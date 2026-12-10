@@ -1584,6 +1584,85 @@ TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
   }
 }
 
+// A constant ParametricCurve endpoint under a camera on a runtime input is refused with what
+// causes it and the one remedy that holds there: the same function as a curve sampled at build
+// (a SampledCurve), whose points are its own, builds under that camera and bakes the bytes a
+// static camera bakes. A curve whose function varies in time keeps the general message: a
+// sampled curve cannot stand for it.
+TEST(Morph, AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy) {
+  enum class Source { Constant, Varying, Sampled };
+  auto fill = [](Package& s, Source source, bool slider, std::uint32_t* m, std::uint32_t* view_out) {
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    *view_out = view;
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Angle, constant({0.4}));
+    if (slider)
+      s.base(view, P::Scale, expr({(s.slider("zoom") + 1).id, s.b.constant(1).id, s.b.constant(1).id}));
+    else
+      s.base(view, P::Scale, constant({1.5, 1, 1}));
+    const std::uint32_t inner = s.group(view);
+    s.base(inner, P::Scale, constant({2, 2, 1}));
+    std::uint32_t a = 0;
+    const E t = s.b.param(0);
+    if (source == Source::Constant) {
+      a = s.curve(inner, t, t * t, -1, 1);
+    } else if (source == Source::Varying) {
+      a = s.curve(inner, t, t * t * s.b.time(), -1, 1);
+    } else {
+      std::vector<double> xy;
+      for (int k = 0; k <= 64; ++k) {
+        const double x = -1 + k / 32.0;
+        xy.insert(xy.end(), {x, x * x});
+      }
+      a = s.sampled(inner, 0, 64, 2, xy);
+    }
+    const auto z = s.path(view, data_of(kTriangle));
+    *m = morph(s, view, a, z, iv);
+  };
+  {
+    SCOPED_TRACE("a constant curve");
+    Package s;
+    std::uint32_t m = 0, view = 0;
+    fill(s, Source::Constant, true, &m, &view);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    const std::string text = messages(d);
+    EXPECT_NE(text.find("runtime input 'zoom'"), std::string::npos) << text;
+    EXPECT_NE(text.find("Group (node " + std::to_string(view) + ")"), std::string::npos) << text;
+    EXPECT_NE(text.find("SampledCurve"), std::string::npos) << text;
+    EXPECT_EQ(text.find(" or "), std::string::npos) << "one remedy: " << text;
+    EXPECT_EQ(text.find("independent of the runtime input"), std::string::npos) << text;
+  }
+  {
+    SCOPED_TRACE("the remedy: the function sampled at build");
+    std::vector<std::uint8_t> bytes[2];
+    for (const bool slider : {false, true}) {
+      Package s;
+      std::uint32_t m = 0, view = 0;
+      fill(s, Source::Sampled, slider, &m, &view);
+      const auto built = build(s);
+      ASSERT_TRUE(built);
+      bytes[slider] = morph_bytes(*built, m);
+    }
+    ASSERT_FALSE(bytes[0].empty());
+    EXPECT_EQ(bytes[0], bytes[1]);
+  }
+  {
+    SCOPED_TRACE("a curve that varies in time");
+    Package s;
+    std::uint32_t m = 0, view = 0;
+    fill(s, Source::Varying, true, &m, &view);
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
+    ASSERT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
+    EXPECT_NE(messages(d).find("independent of the runtime input"), std::string::npos) << messages(d);
+    EXPECT_EQ(messages(d).find("SampledCurve"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
   for (const char* how : {"base", "clip", "read"})
     for (const bool named : {true, false}) {
