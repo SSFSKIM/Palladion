@@ -21,8 +21,10 @@ identical passes every profile, so it is recorded as identical without running p
 Both sides render one package because the package is what crosses hosts (root I3): a package
 built on each host would compare the builders' maths libraries as well as the backends.
 
-`xbackend-3d` excepts an isolated pixel from "none beyond 8 codes" (pld-compare names each pixel
-beyond 8 with its values); a frame with such a pixel keeps its report beside the JSON.
+`xbackend-3d` excepts an isolated pixel from "none beyond 8 codes". Each row lists the pixels it
+excepted as [x, y, code] ("isolated"), so one that recurs at one place from frame to frame shows in
+the one report; the frame's pld-compare report, with each pixel's values, is kept beside the JSON
+within a byte budget.
 
 The report, --out/examples-xbackend.json, has per scene the bytes the mini carried and its counts
 ("scenes"), and one row per frame (or one per scene that failed before its frames could be
@@ -171,7 +173,10 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
         row.update(figures(report))
     except (ValueError, KeyError, TypeError):
         return {**row, "pass": False, "why": f"pld-compare exited {p.returncode}: {(p.stdout + p.stderr)[-1500:]}"}
-    row["excepted"] = len(report.get("isolated_pixels", []))
+    # Every pixel the profile excepted, in the row itself (never dropped with the per-frame files: the first clause
+    # bounds them), so a pixel that recurs at one place from frame to frame is visible in the one report.
+    row["isolated"] = [[q["at"][0], q["at"][1], q["code"]] for q in report.get("isolated_pixels", [])]
+    row["excepted"] = len(row["isolated"])
     if p.returncode == 0:
         if row["excepted"] and keep_report(p.stdout):  # what the profile let through is kept for a reader
             (out / f"{scene}-{n:06d}.json").write_text(p.stdout)

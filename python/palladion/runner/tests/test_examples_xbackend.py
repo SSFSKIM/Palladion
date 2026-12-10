@@ -53,10 +53,11 @@ def _fake_engine(monkeypatch, mod, device: str, tier1=TIER1, renders=None, compa
             if compares is not None:
                 compares.append(cmd)
             ent = {"pixels": W * H, "differing": 0, "fraction": 0.0} if "--entity" in cmd else None
-            rep = report or {"size": [W, H], "max_abs_code": 1, "pixels_over": {"0": 8, "1": 0, "3": 0, "8": 0},
+            rep = report(cmd) if callable(report) else report or {"size": [W, H], "max_abs_code": 1, "pixels_over": {"0": 8, "1": 0, "3": 0, "8": 0},
                              **({"entity": ent} if ent else {}),
                              "checks": [{"check": "max_abs_code <= 1", "pass": compare_status == 0, "value": "1"}]}
-            return subprocess.CompletedProcess(cmd, compare_status, json.dumps(rep), "")
+            status = compare_status if not callable(report) else int(not all(c["pass"] for c in rep["checks"]))
+            return subprocess.CompletedProcess(cmd, status, json.dumps(rep), "")
         if renders is not None:
             renders.append(cmd)
         assert Path(cmd[2]).is_absolute(), f"the native renderer runs at cwd=/ and needs an absolute package: {cmd}"
@@ -398,3 +399,29 @@ def test_reports_kept_stay_within_their_byte_budget(monkeypatch, tmp_path):
     monkeypatch.setattr(xb, "REPORT_BYTES", 10)
     monkeypatch.setattr(xb, "_kept", [0])
     assert xb.keep_report("x" * 6) and not xb.keep_report("x" * 6) and xb.keep_report("x" * 4)
+
+
+def test_each_rows_excepted_pixels_are_listed_and_survive_the_report_budget(monkeypatch, tmp_path):
+    def report(cmd):
+        f = int(Path(cmd[2]).stem)
+        iso = [{"at": [f, 1], "code": 40 + f, "ref": [0, 0, 0, 255], "cand": [9, 9, 9, 255]}] if f in TIER1 else []
+        return {"size": [W, H], "max_abs_code": 40 + f if iso else 1, "pixels_over": {"0": 8, "1": len(iso), "3": len(iso),
+                "8": len(iso)}, "entity": {"pixels": W * H, "differing": 0, "fraction": 0.0},
+                "isolated_pixels": iso, "clustered_pixels": [],
+                "checks": [{"check": "none beyond 8 codes except an isolated pixel", "pass": True, "value": "ok"}]}
+    xb = _load("examples_xbackend")
+    monkeypatch.setattr(xb, "REPORT_BYTES", 0)  # no per-frame file fits: the rows must still list the pixels
+    monkeypatch.setattr(xb, "_kept", [0])
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    _fake_engine(monkeypatch, xb.replay_check, "vulkan NVIDIA L4", report=report)
+    monkeypatch.setattr(xb.replay_check, "daemon", lambda env, *a: None)
+    monkeypatch.setattr(xb.replay_check, "supported", lambda: [("s", [])])
+    monkeypatch.setattr(xb.replay_check, "scene_name", lambda s: s)
+    monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out"), "--workers", "2"])
+    assert xb.main() == 0
+    doc = json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())
+    for r in doc["rows"]:
+        want = [[r["frame"], 1, 40 + r["frame"]]] if r["frame"] in TIER1 else []
+        assert r["isolated"] == want and r["excepted"] == len(want) and "report" not in r
+    assert doc["scenes"][0]["excepted"] == len(TIER1)
+    assert not list((tmp_path / "out").glob("s-*.json"))

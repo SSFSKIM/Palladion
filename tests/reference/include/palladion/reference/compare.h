@@ -37,10 +37,13 @@ CodeDiff diff_codes(const ImageU8& ref, const ImageU8& cand, const std::vector<i
 // beyond 8 codes" (K6.i): two rasterisers snap a vertex to their 1/256-pixel grids from positions
 // a few ulps apart, so one 3D sample of a pixel at an edge can be covered on one backend only.
 //
-// The trade: a single isolated pixel that is wrong on one backend (a one-sample firefly, a
-// one-sample crack) is not caught. A defect that matters clusters, persists or multiplies; the
-// isolation test catches one that clusters, and the 1e-4 cap on pixels beyond 1 code one that
-// multiplies within a frame.
+// What it gives up (FD15): a single isolated pixel that is wrong on one backend (a one-sample
+// firefly, a one-sample crack) is not caught. In resolved pixels it cannot be told from a tie;
+// one that matters clusters or multiplies, where the isolation test or the first clause catches
+// it. A pixel that recurs at one place from frame to frame is listed in the member's report and
+// is not failed: on a still scene a true tie recurs the same way. A still closed surface with a
+// crack shows as such a recurring pixel, and `K8.s` closes it in the mesh, where a crack is
+// exact: its mesh test is the check for it.
 struct IsolatedPixel {
   int x = 0, y = 0;
   int code = 0;                      // the pixel's largest channel difference
