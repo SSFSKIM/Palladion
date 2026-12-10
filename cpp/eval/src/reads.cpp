@@ -319,7 +319,9 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
       if (is_glyph(*comp->nodes()->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice, t);
       if (travels[std::size_t(m)]) t.time = true;
       const std::int32_t parent = comp->nodes()->Get(std::uint32_t(m))->parent();
-      if (parent >= 0) {
+      // A container's key poses move its items; a node that states avoid is no item of its flow
+      // (validated: out of it, set by no pose), and its own poses are the re-choices above.
+      if (parent >= 0 && !comp->nodes()->Get(std::uint32_t(m))->avoid()) {
         const auto kind = comp->nodes()->Get(std::uint32_t(parent))->kind_type();
         if (kind == S::NodeKind::FlexContainer || kind == S::NodeKind::GridContainer) t.time = true;  // key poses
       }

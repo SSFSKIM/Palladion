@@ -886,21 +886,37 @@ TEST(Layout, AnItemsAreaIsAName) {
 
 // ---------------------------------------------------------------- avoidance (C3 V8, Node.avoid)
 
-/// LayoutPkg, and: 6 a label at the root (line 16) that avoids 8; 7 a group (17) holding 8 (18), which holds 9
-/// (19). Node 6's provenance names every refusal of its Avoid.
 std::string dump(const ir::Diagnostics& d) {
   std::string out;
   for (const ir::Diagnostic& x : d.items()) out += std::string(x.code->code) + ": " + x.message + "\n";
   return out;
 }
 
+/// LayoutPkg, and: 6 a label at the root (line 16) that avoids 8; 7 a group (17) holding 8 (18), a group
+/// holding 9 (19), a path, the part of the obstacle that draws. Node 6's provenance names every refusal of its
+/// Avoid.
 struct AvoidPkg : LayoutPkg {
   AvoidPkg() {
     node(group(), 16);
     node(group(), 17);
     node(group(), 18).parent = 7;
-    node(group(), 19).parent = 8;
+    add_path(*this, 19, [](S::Path2DT&) {});
+    pkg->composition->nodes[9]->parent = 8;
     avoid(6, {{0, 0}, {1, 1}}, {8}, 0.1);
+  }
+
+  /// A node of `kind` under `parent`, at line 30 + its index.
+  std::uint32_t add(S::NodeKindUnion kind, std::int32_t parent) {
+    const auto i = std::uint32_t(pkg->composition->nodes.size());
+    node(std::move(kind), 30 + i).parent = parent;
+    return i;
+  }
+  /// A path under `parent`, at line 30 + its index.
+  std::uint32_t path(std::int32_t parent) {
+    const auto i = std::uint32_t(pkg->composition->nodes.size());
+    add_path(*this, 30 + i, [](S::Path2DT&) {});
+    pkg->composition->nodes[i]->parent = parent;
+    return i;
   }
 
   S::AvoidT& avoid(std::uint32_t n, std::vector<S::Vec2> candidates, std::vector<std::uint32_t> obstacles,
@@ -1104,7 +1120,7 @@ TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
       {[&](AvoidPkg& p) { p.base(9, P::StrokeWidth, {slider(p) * 0.1}); },
        "it reads the stroke_width of N (node 9), under its obstacle N (node 8), which depends on runtime input"},
       {[&](AvoidPkg& p) { p.base(9, P::FillOpacity, {slider(p)}); }, "the fill_opacity of N (node 9), under its"},
-      {[&](AvoidPkg& p) { p.base(8, P::StrokeOpacity, {slider(p)}); }, "the stroke_opacity of its obstacle"},
+      {[&](AvoidPkg& p) { p.base(9, P::StrokeOpacity, {slider(p)}); }, "the stroke_opacity of N (node 9), under its"},
       {[&](AvoidPkg& p) { p.base(7, P::Opacity, {slider(p)}); }, "the opacity of N (node 7), an ancestor of its"},
       {[&](AvoidPkg& p) { p.base(6, P::Scale, {slider(p), slider(p), slider(p)}); },
        "it reads its own scale, which depends on runtime input 'slider'"},
@@ -1115,8 +1131,19 @@ TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
          p.base(4, P::Opacity, {slider(p)});
          p.base(9, P::Translation, {p.read(4, P::Opacity), zero(p), zero(p)});
        },
-       "it reads the translation of N (node 9), under its obstacle N (node 8), which depends on a runtime input, "
-       "through what it reads of another node"},
+       "it reads the translation of N (node 9), under its obstacle N (node 8), which depends on the opacity of N "
+       "(node 4), which depends on runtime input 'slider'"},
+      {[&](AvoidPkg& p) {  // through a tracker the slider drives, read by the obstacle's translation
+         S::NodeKindUnion k;
+         k.Set(S::TrackerT{});
+         const std::uint32_t tracker = p.add(std::move(k), 0);
+         p.base(tracker, P::Value, {slider(p) * 2.0, zero(p)});
+         p.base(9, P::Translation, {p.read(tracker, P::Value), zero(p), zero(p)});
+       },
+       "it reads the translation of N (node 9), under its obstacle N (node 8), which depends on the value of N "
+       "(node 10), which depends on runtime input 'slider'"},
+      {[&](AvoidPkg& p) { p.base(p.path(6), P::TrimEnd, {slider(p)}); },  // the node's box is its trimmed points
+       "it reads the trim_end of N (node 10), under the node, which depends on runtime input 'slider'"},
   };
   for (const auto& [edit, why] : reached) {
     AvoidPkg p;
@@ -1132,21 +1159,65 @@ TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
     EXPECT_EQ(x.line, 16u) << why;
   }
   {
-    AvoidPkg p;  // a re-choice's rate makes its travel, baked at build
+    AvoidPkg p;  // a re-choice's rate makes its travel, baked at build: named as the avoidance's
     p.pose(6).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
+    const ir::Diagnostics d = p.validate();
+    ASSERT_EQ(d.items().size(), 1u) << dump(d);
+    const ir::Diagnostic& x = d.items()[0];
+    EXPECT_EQ(std::string_view(x.code->code), "RUNTIME_INPUT_IN_BAKED_SINK");
+    EXPECT_NE(x.message.find("N (node 6): Node.avoid chooses the node's place again at this re-choice pose at "
+                             "build, and LayoutPose.rate is baked at build"),
+              std::string::npos)
+        << x.message;
+    EXPECT_NE(x.message.find("'slider'"), std::string::npos) << x.message;
+    EXPECT_EQ(x.line, 40u);
+  }
+  {
+    AvoidPkg p;  // a container's pose keeps its own message
+    p.pose(1).rate = (p.b.param(0) * p.b.runtime_input(0)).id;
     const ir::Diagnostics d = p.validate();
     const ir::Diagnostic* x = find(d, "RUNTIME_INPUT_IN_BAKED_SINK");
     ASSERT_NE(x, nullptr);
-    EXPECT_NE(x->message.find("LayoutPose.rate is baked at build"), std::string::npos) << x->message;
-    EXPECT_EQ(x->line, 40u);
+    EXPECT_EQ(x->message.find("Node.avoid"), std::string::npos) << x->message;
+    EXPECT_EQ(x->message.find("LayoutPose.rate is baked at build"), 0u) << x->message;
   }
   {
     AvoidPkg p;  // what the choice does not read: the node's own opacity, an obstacle's fill colour, another node
     p.base(6, P::Opacity, {slider(p)});
-    p.base(8, P::FillColor, {slider(p), slider(p), slider(p)});
+    p.base(9, P::FillColor, {slider(p), slider(p), slider(p)});
     p.base(4, P::Translation, {slider(p), zero(p), zero(p)});
     const ir::Diagnostics d = p.validate();
     EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
+}
+
+/// An obstacle obstructs by the untrimmed segments of what it draws (range.h footprint), so its trim and dash are
+/// not read; nor is anything of a part that draws nothing, but the chain above each part that draws is.
+TEST(Avoid, AnObstacleIsReadOnlyByWhatItsFootprintReads) {
+  using P = S::PropertyId;
+  {
+    AvoidPkg p;  // a slider trims and dashes the obstacle's path: the footprint is its untrimmed hull
+    p.base(9, P::TrimEnd, {p.b.runtime_input(0)});
+    p.base(9, P::DashOffset, {p.b.runtime_input(0)});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
+  {
+    AvoidPkg p;  // a tracker beside the drawn path, in the obstacle's group, draws nothing
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const std::uint32_t tracker = p.add(std::move(k), 8);
+    p.base(tracker, P::Visible, {p.b.runtime_input(0)});
+    p.base(tracker, P::Translation, {p.b.runtime_input(0), p.b.constant(0), p.b.constant(0)});
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
+  {
+    AvoidPkg p;  // the same input on the drawn path's Visible is read
+    p.base(9, P::Visible, {p.b.runtime_input(0)});
+    const std::vector<std::string> m = messages(p.validate(), "RUNTIME_INPUT_IN_BAKED_SINK");
+    ASSERT_EQ(m.size(), 1u);
+    EXPECT_TRUE(has(m, "it reads the visible of N (node 9), under its obstacle N (node 8)")) << m[0];
   }
 }
 

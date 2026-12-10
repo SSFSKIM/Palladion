@@ -318,6 +318,52 @@ TEST(Reads, AReadOfANodeThatAvoidsVariesWithTimeWhenARechoiceNamesIt) {
   }
 }
 
+TEST(Reads, ANodeThatAvoidsUnderAStillContainerVariesOnlyWhenRechosen) {
+  // A label avoids from inside a row that does not move: out of the row's flow and set by no pose,
+  // so the row does not place it; its place is chosen once unless a re-choice names it. A sibling
+  // in the flow still varies with the row's key poses.
+  for (const bool rechosen : {false, true}) {
+    Package u;
+    S::NodeKindUnion flex;
+    flex.Set(S::FlexContainerT{});
+    const auto row = u.add(std::move(flex), 0, "Row");
+    const auto item = u.path(row, unit_square());
+    const auto label = u.path(row, unit_square());
+    const auto other = u.path(0, unit_square());
+    const auto iv = u.frames(10);
+    u.t().root = iv;
+    u.pkg->composition->nodes[label]->layout_item = std::make_unique<S::LayoutItemT>();
+    u.pkg->composition->nodes[label]->layout_item->in_flow = false;
+    auto avoid = std::make_unique<S::AvoidT>();
+    avoid->candidates = {S::Vec2(0, 0), S::Vec2(2, 0)};
+    avoid->obstacles = {other};
+    avoid->clearance = 0.1;
+    u.pkg->composition->nodes[label]->avoid = std::move(avoid);
+    if (rechosen) {
+      auto pose = std::make_unique<S::LayoutPoseT>();
+      pose->node = label;
+      pose->interval = iv;
+      pose->rate = kNone;
+      u.pkg->composition->layout_poses.push_back(std::move(pose));
+    }
+    const E world = read(u, label, C::World, 12);
+    const E box = read(u, label, C::PointsBox, 3);
+    const E flowing = read(u, item, C::World, 12);
+    u.base(u.group(), P::Opacity, expr({(world + box + flowing).id}));
+    const S::ScenePackage& pkg = u.pack();
+    const Graph gr = from_schema(pkg.composition()->expr());
+    std::string err;
+    const auto plain = validate(gr, 0, err);
+    ASSERT_FALSE(plain.empty()) << err;
+    ir::Diagnostics d;
+    const auto through = facts_through_reads(pkg, gr, plain, d);
+    ASSERT_TRUE(through) << messages(d);
+    EXPECT_EQ((*through)[world.id].has_time, rechosen);
+    EXPECT_EQ((*through)[box.id].has_time, rechosen);
+    EXPECT_TRUE((*through)[flowing.id].has_time);
+  }
+}
+
 TEST(Reads, WorldAndBoxReadsSeeTheAncestorsLayoutOrigin) {
   // A row at x = 1 holds a square laid out at origin (3, 0); b reads the square's
   // world x, its anchor box and the row's points box.
