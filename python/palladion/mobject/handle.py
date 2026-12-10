@@ -611,9 +611,7 @@ def take(handles, item) -> None:
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
         if h.node is not None:
-            refs = _TAKEN_NODES.setdefault(h.node, [])
-            if not any(r() is h for r in refs):
-                refs.append(weakref.ref(h))
+            _register_taker(h)
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
@@ -625,13 +623,30 @@ def take(handles, item) -> None:
 _TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
+def _register_taker(h) -> None:
+    """Records `h` as a taker of its node, after the live ones; a taker's record goes when
+    the taker does (its weak reference's callback), so the list holds only live takers."""
+    node = h.node
+    refs = _TAKEN_NODES.get(node)
+    if refs is None:
+        refs = _TAKEN_NODES[node] = []
+    refs[:] = [r for r in refs if r() is not None]
+    if any(r() is h for r in refs):
+        return
+    node_ref = weakref.ref(node)
+
+    def gone(r, refs=refs, node_ref=node_ref) -> None:
+        if node_ref() is not None and r in refs:
+            refs.remove(r)
+
+    refs.append(weakref.ref(h, gone))
+
+
 def _taken_node(node):
     """The first live taken handle whose family holds `node` (`take`), else None."""
     refs = _TAKEN_NODES.get(node)
-    if not refs:
-        return None
-    refs[:] = [r for r in refs if r() is not None]
-    return next((h for h in (r() for r in refs) if h is not None and h.__dict__.get("_taken_by") is not None), None)
+    return next((h for h in (r() for r in refs or ()) if h is not None and h.__dict__.get("_taken_by") is not None),
+                None)
 
 
 def is_taken(handle) -> bool:
@@ -736,7 +751,9 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     The marks are read on the handle and on its node (`_marked`): a second handle made on
     a marked node (`Mobject(node)`) writes the node's state, and is refused as the marked
     one is. Its members are its own, not the node's (unless it is an owner, whose node's
-    children are its members' nodes), so a change of them alone passes."""
+    children are its members' nodes), so a change of them alone (`membership`, as the
+    caller says: a method that changes members may write a node too, as an equation's
+    `add` converts the incoming node's transform) passes."""
     if _QUIET[0]:
         return
     ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
@@ -744,12 +761,12 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         return
     from .animate import FAMILY_METHODS
 
-    method = _authored_method()
-    members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
-    if members and not handle._owns_members():  # its own members: only its own marks refuse
+    if membership and not handle._owns_members():  # a change of its own members: only its own marks refuse
         ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
         if ro is None and taken is None:
             return
+    method = _authored_method()  # words the message; what is written is the caller's to say (`membership`)
+    members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
     prop = isinstance(getattr(type(handle), method, None), property)
     what = f"`.{method} = ...`" if prop else f"{method}(...)"
     if ro is not None:
@@ -768,9 +785,9 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     elif prop and method not in _RECORDED_AS:
         how = f"set `mob.{method}` before the timeline names it"
     else:
-        form = _RECORDED_AS.get(method, method)
-        how = (f"to change it at that point of the timeline, write `mob.animate.{form}(...)` there, or "
-               f"`mob.animate(run_time=0).{form}(...)` to change it at once; to change it from the start, edit "
+        form = _RECORDED_AS.get(method, f"{method}(...)")
+        how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
+               f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
                "it before the timeline names it")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
@@ -780,15 +797,21 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
 
 # Base edits `.animate` does not record (its view refuses them): the remedy each names.
 _NOT_RECORDED = {
-    "visible": ("to hide or show it at a point of the timeline, write `FadeOut(mob)` or `FadeIn(mob)` there; to "
-                "change it from the start, set `mob.visible` before the timeline names it"),
+    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True "
+                "and write the object's presence on the timeline, `FadeOut(mob)` where it goes, "
+                "and, for one that appears later, `FadeIn(mob)` or `Add(mob)` where it comes on (an object an "
+                "animation introduces is off screen before it); to change it from the start, set `mob.visible` "
+                "before the timeline names it"),
     "z_index": "z_index is not interpolated: set it before the timeline names it",
     "set_z_index": "z_index is not interpolated: set it before the timeline names it",
 }
-# Manim's attribute forms (a property assignment): the method `.animate` records for it.
-_RECORDED_AS = {"color": "set_color", "fill_color": "set_fill", "stroke_color": "set_stroke",
-                "fill_opacity": "set_fill", "stroke_opacity": "set_stroke", "stroke_width": "set_stroke",
-                "width": "set_width", "height": "set_height", "depth": "set_depth"}
+# Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
+# setter makes it (the setters of the paint's opacity and width reach the handle alone).
+_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+                "fill_opacity": "set_fill(opacity=..., family=False)",
+                "stroke_opacity": "set_stroke(opacity=..., family=False)",
+                "stroke_width": "set_stroke(width=..., family=False)",
+                "width": "set_width(...)", "height": "set_height(...)", "depth": "set_depth(...)"}
 
 
 def _marked(handle, mark: str, by_node):

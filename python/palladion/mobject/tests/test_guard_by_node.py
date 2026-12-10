@@ -12,10 +12,10 @@ import weakref
 import numpy as np
 import pytest
 
-from palladion import RED, RIGHT, UP, Circle, FadeOut, Group, ReplacementTransform, Square
+from palladion import RED, RIGHT, UP, Circle, FadeIn, FadeOut, Group, ReplacementTransform, Square
 from palladion.ir.diagnostics import DiagnosticError
-from palladion.mobject import Mobject
-from palladion.timeline import Scene, Sequential
+from palladion.mobject import Mobject, RecordedBoxes, using_measure_provider
+from palladion.timeline import Scene, Sequential, Wait
 
 
 def played(a, rt) -> Scene:
@@ -228,3 +228,74 @@ def test_a_property_assignment_names_a_remedy_that_builds() -> None:
     s.add(h)
     s.timeline = Sequential(h.animate.shift(UP))
     s.to_wire()
+
+
+def test_a_method_that_changes_members_and_writes_a_node_is_refused_for_the_node() -> None:
+    """An equation's `add` converts the incoming node's transform into its frame: a base
+    write of the taken node, refused though the method changes members; before the
+    timeline names the square, the same `add` passes (the remedy)."""
+    with using_measure_provider(RecordedBoxes({"x": (0.0, -0.25, 1.0, 0.75)})):
+        from palladion.tex import MathTex
+
+        square = Square()
+        MathTex("x").shift(RIGHT).add(Mobject(square.node))  # before the timeline names it: passes
+        Scene(fps=10).timeline = Sequential(square.animate.shift(UP))
+
+        square = Square()
+        Scene(fps=10).timeline = Sequential(square.animate.shift(UP))
+        before = tuple(square.node.translation)
+        with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+            MathTex("x").shift(RIGHT).add(Mobject(square.node))
+        assert tuple(square.node.translation) == before
+
+
+def test_a_paint_property_remedy_builds_as_worded() -> None:
+    h, s, first = taken_square()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        h.fill_opacity = 0.25
+    assert "`mob.animate.set_fill(opacity=..., family=False)`" in str(e.value)
+    s.timeline = Sequential(first, h.animate.set_fill(opacity=0.25, family=False))
+    s.to_wire()
+    for prop, form, apply in (("stroke_opacity", "set_stroke(opacity=..., family=False)",
+                               lambda m: m.animate.set_stroke(opacity=0.5, family=False)),
+                              ("stroke_width", "set_stroke(width=..., family=False)",
+                               lambda m: m.animate.set_stroke(width=8, family=False))):
+        h, s, first = taken_square()
+        with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+            setattr(h, prop, 0.5)
+        assert f"`mob.animate.{form}`" in str(e.value)
+        s.timeline = Sequential(first, apply(h))
+        s.to_wire()
+
+
+def test_the_visible_remedy_shows_an_object_that_appears_later(pld_ir, tmp_path) -> None:
+    """An object that should appear later keeps its authored visibility True and comes on
+    with `FadeIn` where it appears: off screen before, on screen after."""
+    from palladion.animation.tests import golden
+
+    h, s, first = taken_square()
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE") as e:
+        h.visible = True
+    assert "leave it True" in str(e.value) and "`FadeIn(mob)`" in str(e.value)
+    late = Square()
+    late.node.key = "late"
+    s.timeline = Sequential(first, Wait(1), FadeIn(late))
+    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    assert not ev.visible("late", 5) and not ev.visible("late", 15) and ev.visible("late", 30)
+
+
+def test_a_dead_taker_leaves_no_record() -> None:
+    from palladion.mobject import handle as H
+
+    square = Square()
+    for _ in range(30):
+        w = Mobject(square.node)
+        t = Scene(fps=10)
+        t.timeline = Sequential(w.animate.shift(UP))
+        del w, t
+    gc.collect()
+    assert all(r() is not None for r in H._TAKEN_NODES.get(square.node, []))
+    s = Scene(fps=10)
+    s.add(square)
+    s.timeline = Sequential(square.animate.shift(UP))
+    assert [r() for r in H._TAKEN_NODES[square.node]] == [square]
