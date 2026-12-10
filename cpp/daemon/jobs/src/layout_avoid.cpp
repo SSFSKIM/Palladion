@@ -890,6 +890,7 @@ std::optional<SinkReach::CameraRead> SinkReach::inherited_read() const {
 std::vector<std::uint32_t> SinkReach::Closure::chain(std::uint32_t x) const {
   std::vector<std::uint32_t> out;
   for (auto it = nodes.find(x); it != nodes.end() && out.size() <= nodes.size(); it = nodes.find(it->second.by)) {
+    if (std::find(out.begin(), out.end(), it->first) != out.end()) break;  // a repeat: the cycle once
     out.push_back(it->first);
     if (it->second.by == kNone) break;
   }
