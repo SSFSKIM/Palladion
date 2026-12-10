@@ -3,6 +3,7 @@
 // and the topology-aware rule's property on the registered fixture set
 // (docs/doperpowers/ledgers/2026-12-05-p1-c3-v2-report.md).
 #include "palladion/curve/morph.h"
+#include "palladion/curve/shape_key.h"
 
 #include <gtest/gtest.h>
 
