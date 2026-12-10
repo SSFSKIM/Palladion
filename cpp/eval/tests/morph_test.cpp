@@ -983,7 +983,7 @@ TEST(Morph, AnEndpointMorphNotEndedByTheStartIsRefused) {
   Chain f;
   auto built = build(f.s);
   ASSERT_TRUE(built);
-  auto t = built->container->package()->UnPack();
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
   ir::Diagnostics ok;
   {
     flatbuffers::FlatBufferBuilder fbb;
