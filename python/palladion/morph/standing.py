@@ -289,13 +289,17 @@ def hold_still(t, compiler) -> None:
 def _allowed(item, t, compiler) -> bool:
     """Whether `item` is on the allow list for `t`'s results (the goldens cover it), and
     then names the source as that use only: a later `Transform` that takes the source as
-    its source, or a plain `FadeOut` that reads `t`'s results (`stands_for`), played as it
-    was written (no wrapper's stand-in) and not a member of a lagged group."""
+    its source, or a plain `FadeOut` that reads the results of `t` or of a later link of
+    the chain the tree orders after `t` (`stands_for`), played as it was written (no
+    wrapper's stand-in) and not a member of a lagged group."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     if isinstance(item, type(t)) and item.mobject is t.mobject:
         return True
-    if not _reader_of(item, t) or item.__dict__.get("_copy_of") is not None:
+    read = item.__dict__.get("_standing")
+    if read is None or item.__dict__.get("_copy_of") is not None:
+        return False
+    if not _reader_of(item, t) and not (read.mobject is t.mobject and compiler.before(t, _played(compiler, read))):
         return False
     place = compiler.places.get(id(item))
     parent = None if place is None else place.parent
@@ -361,6 +365,20 @@ def _name(n) -> str:
 # The morph's own nodes that read its ends (a point at a member's centre, a faded copy).
 _OWN = ("MorphPoint", "MorphFaded")
 _OWN_GROUPS = ("MorphPoints",)
+
+
+def _played(compiler, t):
+    """The item the compile plays for `t`: `t`, or the stand-in a wrapper plays in its
+    place (a copy whose provenance leads to `t`)."""
+    if id(t) in compiler.places:
+        return t
+    for x in compiler.items:
+        y = x
+        while y is not None:
+            if y is t:
+                return x
+            y = y.__dict__.get("_copy_of")
+    return t
 
 
 def _reader_of(item, t) -> bool:

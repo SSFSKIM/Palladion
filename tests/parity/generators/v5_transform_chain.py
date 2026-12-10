@@ -120,6 +120,7 @@ SHRUNK_FADED = [["new", "p", "Triangle"], ["do", "p", "shift", [[-2.0, 0.0, 0.0]
                 ["new", "a", "VGroup", "$p", "$q", "$r"], ["new", "c", "Circle"],
                 transform("t0", "c"), ["new", "f", "FadeOut", "$a"]]
 INDICATED = CIRCLE_TRIANGLE_SQUARE[:4] + [["new", "f", "Indicate", "$a"]]
+CHAIN_FADED = CIRCLE_TRIANGLE_SQUARE + [["new", "f", "FadeOut", "$a"]]
 
 CASES = [
     dict(name="a circle into a triangle, then into a square", steps=CIRCLE_TRIANGLE_SQUARE, plays=["t0", "t1"],
@@ -132,6 +133,8 @@ CASES = [
          source="a", add=["a"]),
     dict(name="a group of three shrinks into a circle, then fades out", steps=SHRUNK_FADED, plays=["t0", "f"],
          frames=[30, 30], source="a", add=["a"]),
+    dict(name="a circle into a triangle, then into a square, then faded out", steps=CHAIN_FADED,
+         plays=["t0", "t1", "f"], frames=[30, 30, 30], source="a", add=["a"]),
     dict(name="a circle into a triangle, then indicated", steps=INDICATED, plays=["t0", "f"], frames=[30, 30],
          source="a", add=["a"]),
 ]
