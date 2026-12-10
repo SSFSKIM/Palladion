@@ -148,15 +148,24 @@ class PhaseFlow(ManimAnimation):
         frame, what = compiler.core.frame, type(self).__name__
         fps = Fraction(FLICKS_PER_SECOND, frame)
         clock = compiler.clock(self)
+        group = compiler.member_group.get(id(self))
+
+        def group_refused():
+            return ValueError(f"{what}: its {type(group).__name__}'s run time of {group.run_time} s is not whole "
+                              f"frames at {fps} fps; Manim steps a member at the group's frames: give the group a "
+                              "run time of whole frames")
+
+        # The group's own length decides first: a kernel may leave a lagged member's clock
+        # without whole frames (`Clock.frames` None) because its group's are not.
+        if group is not None and isinstance(group.run_time, (int, float, Fraction)) \
+                and to_flicks(group.run_time) % frame:
+            raise group_refused()
         n = clock.frames
         if n is None:
             raise ValueError(f"{what}: a run time of {self.run_time} s is not whole frames at {fps} fps; Manim's "
                              "steps are its frames: give a run time of whole frames")
-        group = compiler.member_group.get(id(self))
         if group is not None and to_flicks(group.run_time) != n * frame:
-            raise ValueError(f"{what}: its {type(group).__name__}'s run time of {group.run_time} s is not whole frames "
-                             f"at {fps} fps; Manim steps a member at the group's frames: give the group a run time "
-                             "of whole frames")
+            raise group_refused()
         return n, lambda k: X.where(k >= n, 1.0, clock.progress(k / n))
 
     def _map(self, n: int, alpha, member=None):
