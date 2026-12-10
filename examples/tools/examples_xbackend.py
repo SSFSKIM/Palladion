@@ -22,7 +22,8 @@ Both sides render one package because the package is what crosses hosts (root I3
 built on each host would compare the builders' maths libraries as well as the backends.
 
 `xbackend-3d` excepts an isolated pixel from "none beyond 8 codes". Each row lists the pixels it
-excepted as [x, y, code] ("isolated"), so one that recurs at one place from frame to frame shows in
+excepted as [x, y, code] ("isolated"; a frame with more than the first clause allows, which fails,
+gives its count alone), so one that recurs at one place from frame to frame shows in
 the one report; the frame's pld-compare report, with each pixel's values, is kept beside the JSON
 within a byte budget.
 
@@ -154,7 +155,7 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     if len(rgba) != full or (ent is not None and len(ent) != full):
         return {**row, "pass": False, "why": f"the mini's buffers are not {size} at 4 bytes a pixel"}
     if rgba == cand.read_bytes() and (ent is None or ent == cand_ent.read_bytes()):
-        return {**row, "pass": True, "identical": True, "beyond_1": 0.0, "max_code": 0,
+        return {**row, "pass": True, "identical": True, "isolated": [], "excepted": 0, "beyond_1": 0.0, "max_code": 0,
                 "entity_fraction": 0.0 if ent is not None else None}
     ref = work / f"{n:06d}.rgba"
     ref.write_bytes(rgba)
@@ -175,8 +176,14 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
         return {**row, "pass": False, "why": f"pld-compare exited {p.returncode}: {(p.stdout + p.stderr)[-1500:]}"}
     # Every pixel the profile excepted, in the row itself (never dropped with the per-frame files: the first clause
     # bounds them), so a pixel that recurs at one place from frame to frame is visible in the one report.
-    row["isolated"] = [[q["at"][0], q["at"][1], q["code"]] for q in report.get("isolated_pixels", [])]
-    row["excepted"] = len(row["isolated"])
+    iso = report.get("isolated_pixels", [])
+    w, h = report["size"]
+    row["excepted"] = len(iso)
+    if len(iso) <= 1e-4 * w * h:  # within the first clause's bound: every frame that can pass lists them all
+        row["isolated"] = [[q["at"][0], q["at"][1], q["code"]] for q in iso]
+    else:  # a frame that fails the first clause anyway: its count only, so a broad failure keeps the summary small
+        row["isolated"] = None
+        row["isolated_over_bound"] = True
     if p.returncode == 0:
         if row["excepted"] and keep_report(p.stdout):  # what the profile let through is kept for a reader
             (out / f"{scene}-{n:06d}.json").write_text(p.stdout)

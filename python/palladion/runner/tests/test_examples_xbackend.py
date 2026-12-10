@@ -206,6 +206,7 @@ def test_identical_frames_pass_without_a_comparison(monkeypatch, tmp_path):
     mac = _mac(tmp_path / "mac", ["s"], monkeypatch, differ=False)
     status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"], differ=False)
     assert status == 0 and compares == [] and all(r["identical"] and r["pass"] for r in results)
+    assert all(r["isolated"] == [] and r["excepted"] == 0 for r in results)
 
 
 def test_failing_frames_fail_the_job_and_read_as_a_table(monkeypatch, tmp_path, capsys):
@@ -425,3 +426,22 @@ def test_each_rows_excepted_pixels_are_listed_and_survive_the_report_budget(monk
         assert r["isolated"] == want and r["excepted"] == len(want) and "report" not in r
     assert doc["scenes"][0]["excepted"] == len(TIER1)
     assert not list((tmp_path / "out").glob("s-*.json"))
+
+
+def test_a_frame_with_more_excepted_pixels_than_the_first_clause_allows_gives_its_count_alone(monkeypatch, tmp_path):
+    def report(cmd):
+        iso = [{"at": [x, 0], "code": 20} for x in range(W)]  # W pixels of W*H: far over 1e-4
+        return {"size": [W, H], "max_abs_code": 20, "pixels_over": {"0": W, "1": W, "3": W, "8": W},
+                "entity": {"pixels": W * H, "differing": 0, "fraction": 0.0}, "isolated_pixels": iso,
+                "clustered_pixels": [], "checks": [{"check": "fraction of pixels beyond 1 code <= 0.0001", "pass": False,
+                                                    "value": "0.5"}]}
+    xb = _load("examples_xbackend")
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    _fake_engine(monkeypatch, xb.replay_check, "vulkan NVIDIA L4", report=report)
+    monkeypatch.setattr(xb.replay_check, "daemon", lambda env, *a: None)
+    monkeypatch.setattr(xb.replay_check, "supported", lambda: [("s", [])])
+    monkeypatch.setattr(xb.replay_check, "scene_name", lambda s: s)
+    monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out"), "--workers", "2"])
+    assert xb.main() == 1
+    rows = json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())["rows"]
+    assert all(r["excepted"] == W and r["isolated"] is None and r["isolated_over_bound"] and not r["pass"] for r in rows)
