@@ -399,11 +399,18 @@ def git(*args: str, cwd: Path = ROOT) -> str:
 
 
 def head_and_dirty(root: Path) -> tuple[str, bool]:
+    """The commit a run tests and whether the tree differs from it. A checkout tools/on made
+    holds no git: there `.pld-sync-commit` says what the last sync carried, a commit's files
+    (that commit, clean) or a worktree's ("worktree": unknown, and dirty)."""
     try:
         head = git("rev-parse", "HEAD", cwd=root)
         dirty = bool(git("status", "--porcelain", cwd=root))
     except (subprocess.CalledProcessError, FileNotFoundError):
-        return ("unknown", True)
+        try:
+            synced = (root / ".pld-sync-commit").read_text().strip()
+        except OSError:
+            synced = ""
+        return (synced, False) if re.fullmatch(r"[0-9a-f]{40}", synced) else ("unknown", True)
     return head, dirty
 
 
@@ -526,10 +533,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
 
         def expire(p=proc):
             expired.set()
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            killpg_quiet(p.pid)
 
         killer = threading.Timer(e.timeout * 60, expire)
         killer.daemon = True  # a gate stopped by a signal never waits for it
@@ -728,16 +732,64 @@ def others(lines: list[str], run_id: str) -> list[str]:
     return [x for x in lines if x.startswith("proc\t") and not on.own(x, run_id)]
 
 
+def exe_of(pid: int) -> str:
+    """The file process `pid` executes, as the kernel records it ("" when it cannot be read:
+    another user's, gone, a zombie). A file replaced or removed since (a rebuilt daemon) is
+    named where it was."""
+    if os.path.isdir("/proc/self"):
+        try:
+            return os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)")
+        except OSError:
+            return ""
+    if sys.platform == "darwin":
+        import ctypes
+        buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+        n = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pidpath(pid, buf, len(buf))
+        return buf.raw[:n].decode(errors="replace") if n > 0 else ""
+    return ""
+
+
+def daemons_from(root: Path) -> dict[int, str]:
+    """This user's palladiond processes whose executable lies inside `root` (a run's checkout,
+    so its build), wherever they work and whatever their environment (a test's fixture starts
+    one under an environment of its own, out of the run's runtime directory): pid ->
+    `palladiond <file relative to root>`. Found by pid and confirmed by the executable's path,
+    never by a name alone: another checkout's daemon is never one of them."""
+    base = str(root.resolve()).rstrip("/") + "/"
+    if os.path.isdir("/proc/self"):
+        pids = [int(d) for d in os.listdir("/proc") if d.isdigit()]
+    else:
+        r = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "uid="], capture_output=True, text=True)
+        pids = [int(f[0]) for f in (x.split() for x in r.stdout.splitlines())
+                if len(f) == 2 and f[0].isdigit() and f[1] == str(os.getuid())]
+    found = {}
+    for pid in pids:
+        if pid <= 1 or pid == os.getpid():
+            continue
+        exe = exe_of(pid)
+        if not exe.startswith(base):
+            continue
+        name = exe.rsplit("/", 1)[-1]
+        if name != on.DAEMON and os.path.isdir("/proc/self"):  # an NFS rename (.nfsXXXX): its command line says
+            with contextlib.suppress(OSError):
+                name = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
+                name = name.rsplit("/", 1)[-1]
+        if name == on.DAEMON:
+            found[pid] = f"{on.DAEMON} {exe[len(base):]}"
+    return found
+
+
 def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
-    """End the processes in this checkout that are the run's own (SIGTERM, then SIGKILL after
-    `grace` seconds), and remove the run's runtime directory. Nothing else is touched: on
-    Linux each process is held by a pidfd taken before a second scan confirms it is still
-    the run's own, and signalled through it, so a pid reused meanwhile is never signalled;
-    elsewhere a process is confirmed again before each signal. Returns `<pid> <name>` per
-    process ended."""
+    """End the processes in this checkout that are the run's own, and every palladiond the
+    checkout's build runs (daemons_from) (SIGTERM, then SIGKILL after `grace` seconds), and
+    remove the run's runtime directory. Nothing else is touched: on Linux each process is held
+    by a pidfd taken before a second scan confirms it is still one of them, and signalled
+    through it, so a pid reused meanwhile is never signalled; elsewhere a process is confirmed
+    again before each signal. Returns `<pid> <name>` per process ended."""
     def owned() -> dict[int, str]:
         rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
-        return {int(f[1]): f[2] for f in rows if f[1].isdigit() and int(f[1]) > 1}  # never a group or init
+        found = {int(f[1]): f[2] for f in rows if f[1].isdigit() and int(f[1]) > 1}  # never a group or init
+        return {**found, **daemons_from(root)}
 
     first = owned()
     held: dict[int, int | None] = {}
@@ -898,7 +950,7 @@ def cmd_hold(a) -> int:
                     sys.stdout.flush()
             rc = proc.wait()
         except BaseException:  # stopped: take its ssh down with it, as a remote node's
-            os.killpg(proc.pid, signal.SIGKILL)
+            killpg_quiet(proc.pid)
             proc.wait()
             raise
         finally:
@@ -1001,6 +1053,9 @@ class Machine:
         self.blobs_there: set[str] = set()  # blobs this run found or put in the machine's store
         self.announced: dict[str, tuple[str, dict]] = {}  # announce_file -> (a host of this run, the spec naming it)
         self.holds: list[MachineHold] = []  # the run's holds on this machine (`hold_dir`)
+        self.reap_lock = threading.Lock()
+        self.reaped = False
+        self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
 
     def broke(self, what: str, text: str) -> Exception:
         """What an ssh exit 255 mid-run is: a refusal retrying cannot change, or a loss."""
@@ -1015,19 +1070,28 @@ class Machine:
         for h in self.holds:
             h.abandon()
 
-    def reap(self, root: Path, run_id: str) -> None:
-        """The run has no more nodes here: end what of it is still running in its checkout
-        there (reap_here), before its line and hold let anything else onto the machine."""
-        if self.lost or not self.contacted:
-            return  # never contacted again; or not contacted at all (every node resumed)
-        if self.ssh is None:
-            ended = reap_here(root, run_id)
-        else:
-            r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
-                         f"tools/gate reap --run-id {shlex.quote(run_id)}"], 120)
-            ended = [x[len("gate-reap: "):] for x in r.stdout.splitlines() if x.startswith("gate-reap: ")]
-            if r.returncode:
-                print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})", flush=True)
+    def reap(self, root: Path, run_id: str, stopping: bool = False) -> None:
+        """The run has no more nodes here, or it was stopped (`stopping`): end what of it is
+        still running there, and every daemon its checkout's build runs (reap_here), before
+        its line and hold let anything else onto the machine. Once per run; what it ended is
+        kept in `ended`, for the run's record."""
+        with self.reap_lock:
+            if self.reaped or self.lost or not self.contacted:
+                return  # done; never contacted again; or not contacted at all (every node resumed)
+            if self.ssh is None:
+                ended = reap_here(root, run_id)
+            else:
+                r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
+                             f"tools/gate reap --run-id {shlex.quote(run_id)}"], 60 if stopping else 120,
+                            force=stopping)
+                ended = [x[len("gate-reap: "):] for x in r.stdout.splitlines() if x.startswith("gate-reap: ")]
+                if r.returncode:
+                    print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})",
+                          flush=True)
+                    if STOPPING.is_set() and not stopping:
+                        return  # refused as the run stops: the stop's own reaping goes there
+            self.reaped = True
+            self.ended += ended
         if ended:
             print(f"gate: {self.name}: ended the run's own processes: {', '.join(ended)}", flush=True)
 
@@ -1195,8 +1259,8 @@ class Machine:
 
         def unreached():
             never_arrived.set()
-            os.killpg(proc.pid, signal.SIGKILL)
-        kill = lambda: os.killpg(proc.pid, signal.SIGKILL)  # noqa: E731
+            killpg_quiet(proc.pid)
+        kill = lambda: killpg_quiet(proc.pid)  # noqa: E731
         startup, killer = threading.Timer(STARTUP_TIMEOUT, unreached), threading.Timer(timeout, kill)
         startup.start()
         tail: list[str] = []
@@ -1495,7 +1559,7 @@ class MachineHold:
             return subprocess.CompletedProcess(p.args, p.returncode, out, err)
         except subprocess.TimeoutExpired:
             if not keep:
-                os.killpg(p.pid, signal.SIGKILL)
+                killpg_quiet(p.pid)
                 p.communicate()
             return subprocess.CompletedProcess(p.args, 124, "", f"no answer in {timeout:.0f} s")
         finally:
@@ -1525,8 +1589,7 @@ class MachineHold:
             self.abandoned = True  # remove() sends nothing, whatever a renewal in flight reports
             p = self.proc
         if p is not None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
+            killpg_quiet(p.pid)
 
     def remove(self) -> None:
         """Stop renewing, and remove the file without keeping the run waiting long: a removal
@@ -1535,8 +1598,7 @@ class MachineHold:
             self.stop.set()
             p = self.proc
         if p is not None:  # a renewal now could land after the removal
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(p.pid, signal.SIGKILL)
+            killpg_quiet(p.pid)
         if not self.contacted or self.absent or self.abandoned:  # nothing to remove, and no ssh that could wake it
             return
         try:
@@ -1559,17 +1621,22 @@ def stop_in_flight() -> None:
     with IN_FLIGHT_LOCK:
         STOPPING.set()
         pgids = list(IN_FLIGHT)
-    for pgid in pgids:
-        try:
-            os.killpg(pgid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+    for pgid in pgids:  # each group alone: one that cannot be signalled leaves the rest to kill
+        killpg_quiet(pgid)
 
 
-def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedProcess:
-    """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies."""
+def killpg_quiet(pgid: int) -> None:
+    """SIGKILL a process group that may be gone: macOS answers EPERM for a group with no
+    member left to signal (only zombies), Linux ESRCH."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)
+
+
+def bounded(cmd: list[str], timeout: float, stdin=None, force: bool = False) -> subprocess.CompletedProcess:
+    """Run with a deadline; at the deadline the whole process group (ssh, rsync) dies. Once
+    the run is stopping, only what its stop itself runs (`force`) starts."""
     with IN_FLIGHT_LOCK:
-        if STOPPING.is_set():
+        if STOPPING.is_set() and not force:
             return subprocess.CompletedProcess(cmd, 1, "", "the run is stopping\n")
         p = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              start_new_session=True)
@@ -1578,7 +1645,7 @@ def bounded(cmd: list[str], timeout: float, stdin=None) -> subprocess.CompletedP
         out, err = p.communicate(timeout=timeout)
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
+        killpg_quiet(p.pid)
         p.communicate()
         return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout:.0f} s: {cmd[0]}\n")
     finally:
@@ -1687,8 +1754,8 @@ def cmd_run(a) -> int:
         if a.names != ["premerge"] or a.host or a.as_ or a.resume or a.skip_consumers or a.no_remote or a.run_dir:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter or resume goes with it")
-        if dirty:
-            raise GateError("--post needs a clean worktree (no changes, no untracked files): "
+        if dirty or subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True).returncode:
+            raise GateError("--post needs a clean git worktree (no changes, no untracked files): "
                             "a status says what one exact commit did")
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
                           capture_output=True).returncode:
@@ -1703,7 +1770,7 @@ def cmd_run(a) -> int:
     run_dir = run_dir or RUNS_ROOT / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     if not a.resume:  # the directory is this run's now: no earlier run's pass may be resumed from it
-        for st in run_dir.glob("*/*/status.json"):
+        for st in [*run_dir.glob("*/*/status.json"), *run_dir.glob("ended.json")]:
             st.unlink()
     # What the run tests: a clean worktree's commit, synced as that commit's files to every
     # machine (so an edit made while the run goes reaches none of them, and a reused tree's
@@ -1971,6 +2038,7 @@ def cmd_run(a) -> int:
         started[mkey].start()
 
     live = None
+    finished = False
     remote = sorted({cfg.machines[x]["ssh"] for x in (set(v for v in machine_of.values() if v) | candidates)
                      if x != "local" and x in cfg.machines})
     for name in {v for v in machine_of.values() if v and v != "local"} | candidates:  # written by the
@@ -2009,13 +2077,32 @@ def cmd_run(a) -> int:
             start(mkey)
         for t in list(started.values()):
             t.join()
+        finished = True
     finally:
         if live is not None:
             stop_in_flight()  # stopped by a signal: nothing of this run writes there after this
+        if not finished:  # stopped (a signal, an error here): its workers' own reaping may never come
+            STOPPING.set()
+            stops = [threading.Thread(target=m.reap, args=(ROOT, run_id, True), daemon=True)
+                     for m in machines.values()]
+            for t in stops:
+                t.start()
+            for t in stops:
+                t.join(90)
+        if live is not None:
             os.close(live)
         for m in machines.values():
             for h in m.holds:
                 h.remove()
+        ended = {m.name: m.ended for m in machines.values() if m.ended}
+        if ended:  # the run's record of what it stopped, however it ended (summary.json's too, when one is
+            # written); a resume's adds to its earlier attempts'
+            were: dict[str, list[str]] = {}
+            with contextlib.suppress(OSError, ValueError):
+                were = json.loads((run_dir / "ended.json").read_text()) if a.resume else {}
+            for k, v in ended.items():
+                were[k] = were.get(k, []) + v
+            (run_dir / "ended.json").write_text(json.dumps(were, indent=2) + "\n")
 
     lost = {m.name: m.lost for m in machines.values() if m.lost}
     for n in nodes.values():  # a node that did not pass in this run leaves no pass of an earlier one behind
@@ -2031,7 +2118,7 @@ def cmd_run(a) -> int:
               "(those on other machines ran the commit)", flush=True)
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed,
                "requested": a.names, "hosts": hosts, "as": here,
-               "picks": picks, "lost": lost, "gate_errors": crashed,
+               "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
