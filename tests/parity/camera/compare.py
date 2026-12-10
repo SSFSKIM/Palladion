@@ -18,8 +18,11 @@ A quantity read on one side and not the other disagrees.
 Metal on macOS, Vulkan on Linux). `--renderer cpu` evaluates the frame's overlay
 (`pld-overlay-pdl`) and draws it with Tier 0's CPU path (`pld-tier0`), which needs no device.
 
-DIR receives `camera.json` (every reading, each verdict, the worst difference in pixels, and
-the device the frames came from) and `previews/`, each registered frame at a quarter size
+With the GPU, the example's package is made by running it as the `examples` gate job does (its
+SUPPORTED line, every artifact, at the line's small size), timed: that is the scene's cost on
+that job on this host, and its frame manifest names the device. DIR receives `camera.json`
+(every reading, each verdict, the worst difference in pixels, the device, and that run's
+seconds) and `previews/`, each registered frame at a quarter size
 (480 x 270, box-averaged) for a reader to look at. The raw frames stay in a scratch directory,
 which is removed when the run passes and kept, its path printed, when it does not. `--keep`
 also copies them to FRAMES. Exit 0 when every comparison agrees.
@@ -35,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import numpy as np
@@ -69,13 +73,29 @@ def manim_readings() -> dict[int, list]:
     return out
 
 
-def build(script: Path, out: Path, env: dict) -> Path:
-    p = subprocess.run([sys.executable, str(script), "--build", "--out", str(out)], cwd=ROOT, env=env,
+def build(script: Path, out: Path, env: dict, *flags: str) -> Path:
+    p = subprocess.run([sys.executable, str(script), *(flags or ("--build",)), "--out", str(out)], cwd=ROOT, env=env,
                        capture_output=True, text=True)
     if p.returncode != 0:
-        raise SystemExit(f"camera: building {script.relative_to(ROOT)} exited {p.returncode}:\n{p.stderr[-3000:]}")
+        raise SystemExit(f"camera: {script.relative_to(ROOT)} {' '.join(flags or ('--build',))} exited "
+                         f"{p.returncode}:\n{p.stderr[-3000:]}")
     (package,) = out.glob("*.pldn")
     return package
+
+
+def as_examples_runs_it(env: dict, scratch: Path) -> tuple[Path, dict]:
+    """The example run as the `examples` gate job runs it (its line in examples/SUPPORTED, every
+    artifact), timed: its cost on this host. Its package is the one compared (a package does not
+    depend on the size it is drawn at), and its frame manifest names the device that drew it."""
+    script = ROOT / "examples/camera_pixels/scene.py"
+    line = next(ln.split("#", 1)[0].split() for ln in (ROOT / "examples/SUPPORTED").read_text().splitlines()
+                if ln.split("#", 1)[0].split()[:1] == ["camera_pixels"])
+    t0 = time.perf_counter()
+    package = build(script, scratch / "camera", env, "--all", "--preset", "preview", *line[1:])
+    seconds = time.perf_counter() - t0
+    manifest = json.loads((scratch / "camera" / "frames.json").read_text())
+    return package, {"flags": line[1:], "seconds": round(seconds, 2), "frames": manifest["frames"],
+                     "device": manifest["device"]}
 
 
 def render_gpu(package: Path, frame: int, png: Path, env: dict) -> dict:
@@ -141,15 +161,17 @@ def main() -> int:
     print(f"camera: scratch {scratch} ({a.renderer})", flush=True)
     ok = False
     try:
-        packages = {"camera": build(ROOT / "examples/camera_pixels/scene.py", scratch / "camera", env),
-                    "twin": build(HERE / "twin.py", scratch / "twin", env)}
+        if a.renderer == "gpu":
+            camera, examples = as_examples_runs_it(env, scratch)
+        else:  # no device: built only
+            camera, examples = build(ROOT / "examples/camera_pixels/scene.py", scratch / "camera", env), None
+        packages = {"camera": camera, "twin": build(HERE / "twin.py", scratch / "twin", env)}
         render = render_gpu if a.renderer == "gpu" else render_cpu
-        frames, devices = {}, set()
+        frames = {}
         for side, package in packages.items():
             for k in registered.FRAMES:
                 png = scratch / f"{side}-{k:04d}.png"
-                reply = render(package, k, png, env)
-                devices.add(reply.get("device") or reply.get("preset_key") or reply["source"])
+                render(package, k, png, env)
                 frames[side, k] = read(png)
                 preview(png, out / "previews" / f"{side}-{k:04d}.png")
         rows, ok = [], True
@@ -168,7 +190,7 @@ def main() -> int:
             rows.append(row)
         (out / "camera.json").write_text(json.dumps({
             "host": os.environ.get("PALLADION_GATE_HOST"), "renderer": a.renderer, "size": SIZE,
-            "devices": sorted(map(str, devices)), "tolerance_px": measure.TOLERANCE / measure.PIXEL,
+            "device": examples["device"] if examples else "tier0-cpu", "examples": examples, "tolerance_px": measure.TOLERANCE / measure.PIXEL,
             "agree": ok, "frames": rows}, indent=1) + "\n")
         if a.keep:
             keep = Path(a.keep)
