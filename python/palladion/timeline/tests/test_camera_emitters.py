@@ -440,12 +440,13 @@ def _view_and_root(m) -> list[int]:
     return [0, m.types.index(V.VIEW_TYPE)]
 
 
-@pytest.mark.parametrize("how", ["set_frame", "center", "height", "both", "set_then_animated"])
+@pytest.mark.parametrize("how", ["set_frame", "center", "height", "both", "set_then_animated", "handle"])
 def test_no_sdk_path_writes_rotation_or_angle_on_the_view_group_or_a_node_that_holds_it(how) -> None:
     """Every SDK path that writes the 2D camera's view group or the scene's root (the one
     node that holds it) writes `scale` and `translation` only: no `Rotation`, no `Angle`,
-    in a base value or a clip, in the emitted package. Checked on the package, so a later
-    writer that adds a channel fails here (`V1`'s rule f refuses any Rotation but the
+    in a base value or a clip, in the emitted package; a turn written on the group through
+    a handle (`Mobject(view_group(s)).rotate(...)`) is refused before the wire. Checked on
+    the package, so a later writer that adds a channel fails here (`V1`'s rule f refuses any Rotation but the
     constant identity on them; an Angle turn of the frame is `V7`'s to refuse, at
     `camera.frame.rotate`).
 
@@ -463,9 +464,17 @@ def test_no_sdk_path_writes_rotation_or_angle_on_the_view_group_or_a_node_that_h
     a = _moving_square()
     s.add(a)
     item: object = TL.Wait(RUN)
-    if how in ("set_frame", "set_then_animated"):
+    if how in ("set_frame", "set_then_animated", "handle"):
         V.set_frame(s, center=(0.5, -0.25), height=6.0)
-    if how != "set_frame":
+    if how == "handle":
+        from palladion.mobject import Mobject
+
+        Mobject(V.view_group(s)).rotate(0.4, axis=C.RIGHT, about_point=C.ORIGIN)
+        s.timeline = TL.Wait(RUN)
+        with pytest.raises(NotImplementedError, match="the 2D camera"):
+            s.to_wire()
+        return
+    if how not in ("set_frame", "handle"):
         to = {"center": {"center": (1.0, 0.5)}, "height": {"height": 4.0},
               "both": {"center": (1.0, 0.5), "height": 4.0}, "set_then_animated": {"center": (2.0, 0.0)}}[how]
         item = Frame(s, a, **to)

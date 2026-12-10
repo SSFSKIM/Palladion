@@ -383,3 +383,168 @@ def test_a_camera_that_follows_a_dot_reads_it_in_the_group(pld_ir) -> None:
     for f in frames:
         centre = _world(f, ids["dot"]) @ np.array([1.1, 0.6, 0.0, 1.0])  # the square's centre, on screen
         np.testing.assert_allclose(centre[:2], (0.0, 0.0), atol=1e-12)
+
+
+# -- review of the head (208106a2..eff96700) ----------------------------------------------
+def _snap_opacities(pld_ir, s, name: str) -> list[float]:
+    _evaluate(pld_ir, s, name)
+    out = subprocess.run([pld_ir.exe, "snapshot", str(pld_ir.tmp / f"{name}.pldn"), "--frame", "0"],
+                         capture_output=True, text=True, check=True)
+    draws = [d for st in json.loads(out.stdout)["overlay"]["steps"] for d in st.get("draws", [])]
+    return [struct.unpack(">f", bytes.fromhex(d["opacity"][4:]))[0] for d in draws]
+
+
+@pytest.mark.parametrize("kind", ["AnimationGroup", "LaggedStart", "Succession"])
+def test_a_zoom_inside_any_group_kind_builds(pld_ir, kind) -> None:
+    """A group's lowering wraps each component of the zoom in a selection of its end value,
+    both branches the same: still one even, positive zoom."""
+    import palladion as P
+
+    s = TL.Scene(fps=FPS)
+    dot = square(0.2, key="dot")
+    s.add(dot)
+    group = getattr(P, kind)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), group(Frame(s, dot, run_time=1.0, height=4.0),
+                                                       dot.animate(run_time=1.0).shift(C.RIGHT)),
+                               TL.Wait(1 / FPS))
+    ids, frames = _evaluate(pld_ir, s, "grouped")
+    np.testing.assert_allclose(_world(frames[-1], ids[V.VIEW_TYPE])[0, 0], 2.0, atol=1e-12)
+
+
+def test_a_tracker_only_the_camera_reads_is_put_on_the_scene(pld_ir) -> None:
+    import palladion as P
+
+    s = TL.Scene(fps=FPS)
+    s.add(square(key="a"))
+    t = P.ValueTracker(2.0)
+    V.set_frame(s, center=(t.get_value(), 0.0), height=4.0)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), t.animate(run_time=1.0).set_value(3.0), TL.Wait(1 / FPS))
+    first = s.to_wire()
+    assert s.to_wire() == first and t.node.parent is None  # rolled back
+    s.timeline = TL.Wait(0.5)  # read, never animated
+    ids, frames = _evaluate(pld_ir, s, "tracked")
+    np.testing.assert_allclose(_world(frames[0], ids[V.VIEW_TYPE])[:2, 3], (-4.0, 0.0), atol=1e-12)
+
+
+def test_a_frame_given_its_height_keeps_a_centre_that_follows(pld_ir) -> None:
+    """The centre kept where only the height is given is the one set, an expression of
+    the dot's centre: never read as a number."""
+    s = TL.Scene(fps=FPS)
+    dot = square(0.2, at=(1.0, 0.5), key="dot")
+    s.add(dot, square(key="other"))
+    V.set_frame(s, center=dot.live.get_center()[:2])
+    V.set_frame(s, height=4.0)
+    c, h = V.frame_of(s)
+    assert h == 4.0 and all(isinstance(x, V.X.Expr) for x in c)
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), dot.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT),
+                               TL.Wait(1 / FPS))
+    ids, frames = _evaluate(pld_ir, s, "follow-height")
+    for f in frames:
+        centre = _world(f, ids["dot"]) @ np.array([1.1, 0.6, 0.0, 1.0])
+        np.testing.assert_allclose(centre[:2], (0.0, 0.0), atol=1e-12)
+    np.testing.assert_allclose(_world(frames[0], ids[V.VIEW_TYPE])[0, 0], 2.0, atol=1e-12)
+
+
+def test_a_rate_that_overshoots_is_refused_at_the_call_and_one_in_range_builds() -> None:
+    """The frame's height is `h0 + r(p)(h1 - h0)`; with `r` in [0, 1] it lies between two
+    positive heights. A rate that leaves [0, 1] could take it through 0 (from 8 to 0.65
+    with `ease_out_back` the picture would flip), and the start height `h0` is the frame's
+    when the animation starts, which only the build's solve places: refused."""
+    from palladion import rate as R
+
+    s, h = follower_scene()
+    for bad in (R.ease_out_back, R.ease_in_back, R.ease_out_elastic, R.running_start, R.wiggle, lambda p: p):
+        with pytest.raises(ValueError, match="overshoot") as e:
+            V.frame_changes(s, height=0.65, rate=bad)
+        assert "linear" in str(e.value) and "smooth" in str(e.value)
+    V.frame_changes(s, height=0.65, rate=R.smooth)  # the remedy as worded
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=0.65), TL.Wait(1 / FPS))
+    s.to_wire()
+
+
+def test_the_rates_taken_as_staying_in_the_unit_interval_do() -> None:
+    p = np.linspace(0.0, 1.0, 20001)
+    for f in V._IN_UNIT:
+        v = np.array([float(f(x)) for x in p])
+        assert v.min() >= -1e-12 and v.max() <= 1.0 + 1e-12, f.__name__
+
+
+def test_a_read_of_the_roots_box_answers_the_contents_box_under_a_moved_camera(pld_ir) -> None:
+    """The root holds only the group, at the identity, so its box is the group's in the
+    group's coordinates: the read is that one, and draws what it drew without a camera."""
+    def scene(camera: bool):
+        s = TL.Scene(fps=FPS)
+        a, dot = square(at=(1.0, 0.5), key="a"), square(0.2, key="dot")
+        s.add(a, dot)
+        dot.node.opacity = 0.1 * s.root.read_box("points", 3)
+        items = [a.animate(run_time=1.0, rate_func=linear).shift(2 * C.RIGHT)]
+        if camera:
+            V.set_frame(s, center=(0.5, 0.0), height=6.0)
+            items.append(Frame(s, a, run_time=1.0, height=4.0))
+        s.timeline = TL.Sequential(TL.Wait(1 / FPS), TL.Parallel(*items), TL.Wait(1 / FPS))
+        return s
+
+    plain = _snap_opacities(pld_ir, scene(False), "plain")
+    assert np.isclose(plain[-1], 0.2, atol=1e-6)
+    assert _snap_opacities(pld_ir, scene(True), "framed") == plain
+
+
+@pytest.mark.parametrize("still", ["untouched", "identity"])
+def test_reads_of_a_still_cameras_group_answer_its_identity(pld_ir, still) -> None:
+    s = TL.Scene(fps=FPS)
+    a, dot = square(at=(1.0, 0.5), key="a"), square(0.2, key="dot")
+    s.add(a, dot)
+    g = V.view_group(s)
+    if still == "identity":
+        V.set_frame(s, center=(0.0, 0.0), height=8.0)
+    dot.node.opacity = 0.5 * V.stroke_scale_of(g) * g.read_world(0) + 0.0 * g.read_world(12) \
+        + 0.1 * g.read_box("points", 3) - 0.1 * s.root.read_box("points", 3)
+    s.timeline = TL.Wait(0.5)
+    assert V.VIEW_TYPE not in Model(s.to_wire()).types
+    assert np.allclose(_snap_opacities(pld_ir, s, "still"), [1.0, 0.5], atol=1e-6)
+
+
+def test_a_camera_first_made_during_the_compile_is_rolled_back() -> None:
+    s, h = follower_scene()
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, height=4.0), TL.Wait(1 / FPS))
+    first = s.to_wire()
+    assert s.__dict__.get("_view") is None
+    assert s.to_wire() == first
+
+
+@pytest.mark.parametrize("write", ["rotate", "angle", "opacity"])
+def test_the_view_group_takes_only_the_cameras_scale_and_translation(write) -> None:
+    from palladion.mobject import Mobject
+
+    s, _ = follower_scene(camera="moved")
+    g = V.view_group(s)
+    if write == "rotate":
+        Mobject(g).rotate(0.4, axis=C.RIGHT, about_point=C.ORIGIN)
+    elif write == "angle":
+        g.angle = 0.4
+    else:
+        g.opacity = 0.5
+    with pytest.raises(NotImplementedError, match="the 2D camera") as e:
+        s.to_wire()
+    assert "set_frame" in str(e.value) and "frame_changes" in str(e.value)
+    s2, _ = follower_scene()
+    V.set_frame(s2, center=(0.5, 0.0), height=4.0)  # the remedy as worded
+    assert V.VIEW_TYPE in Model(s2.to_wire()).types
+
+
+def test_a_moved_camera_over_a_root_on_an_in_world_card_is_refused() -> None:
+    from palladion.core import Node
+
+    def scene():
+        s = TL.Scene(fps=FPS)
+        s.add(square(key="a"))
+        s.root.embedding = Node.EMBEDDINGS["planar_in_world"]
+        s.timeline = TL.Wait(0.5)
+        return s
+
+    s = scene()
+    V.set_frame(s, center=(0.5, 0.0), height=4.0)
+    with pytest.raises(NotImplementedError, match="the scene's root") as e:
+        s.to_wire()
+    assert "keep the 2D camera still" in str(e.value)
+    scene().to_wire()  # the remedy as worded
