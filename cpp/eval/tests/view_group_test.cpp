@@ -775,22 +775,6 @@ TEST(ViewGroup, ExpectedFailureMorphBindingTimesWalkPastTheGroup) {
   EXPECT_NE(messages(d).find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << messages(d);
 }
 
-/// The range evaluator over view_content under a camera (V8's sites).
-struct Ranged {
-  ViewContent c;
-  std::unique_ptr<Built> b;
-  std::optional<RangeEvaluator> r;
-};
-std::unique_ptr<Ranged> ranged(const Camera& camera) {
-  auto out = std::make_unique<Ranged>();
-  out->b = camera_scene(camera, &out->c);
-  if (!out->b) return nullptr;
-  ir::Diagnostics d;
-  out->r = RangeEvaluator::create(*out->b->container, d);
-  EXPECT_TRUE(out->r) << messages(d);
-  return out->r ? std::move(out) : nullptr;
-}
-
 /// The group's StrokeScale as the SDK's camera writes it: abs() of a live read of its own Scale's
 /// x, so the drawn stroke widens with the zoom as Manim's does and the range evaluator's reach in
 /// the group's units is camera-free (range.h).
