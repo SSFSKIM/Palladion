@@ -2059,6 +2059,73 @@ TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
       << messages(d);
 }
 
+TEST(RangeRefusals, AReadInAFrameIsRefusedWhereItIsUsedAndItsWorldFormEncloses) {
+  // A parent at x = 10 holds a child at x = 2. The child's World x read in the parent's frame
+  // (Read.frame) is 2, its world read 12: this file encloses only world reads, so the framed one
+  // is refused by name where a value uses it, live over a range or taken once at a clip's
+  // start, and never enclosed as [12, 12]. A node that does not reach it keeps its enclosure.
+  // Written as the refusal says (the world reads, the frame's inverse composed in the
+  // expression), the same value is enclosed.
+  constexpr std::string_view kSays = "a read in a frame (Read.frame) is not enclosed yet";
+  auto scene = [](Package& s, bool framed_form, std::uint32_t& live, std::uint32_t& once, std::uint32_t& other) {
+    const auto parent = s.group();
+    s.base(parent, P::Translation, constant({10, 0, 0}));
+    const auto child = s.group(parent);
+    s.base(child, P::Translation, constant({2, 0, 0}));
+    auto x_in_parent = [&](bool capture) {
+      if (!framed_form) return read(s, child, C::World, 12, P::Translation, capture) -
+                               read(s, parent, C::World, 12, P::Translation, capture);
+      const E leaf = read(s, child, C::World, 12, P::Translation, capture);
+      s.pkg->composition->reads.back()->frame = parent;
+      return leaf;
+    };
+    live = s.path(0, unit_square());
+    s.base(live, P::Translation, expr({x_in_parent(false).id, s.b.constant(0).id, s.b.constant(0).id}));
+    once = s.path(0, unit_square());
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
+    progress(s, once, P::Translation, iv, {x_in_parent(true) + s.b.param(0), s.b.param(2), s.b.param(3)});
+    other = s.path(0, unit_square());
+    s.base(other, P::Translation, constant({3, 0, 0}));
+  };
+  std::uint32_t live = 0, once = 0, other = 0;
+  {
+    Package s;
+    scene(s, true, live, once, other);
+    Subject x(s);
+    ASSERT_TRUE(x.ok());
+    const std::int64_t f = s.frame;
+    ir::Diagnostics d;
+    const auto got = x.r->property(live, P::Translation, 0, 0, 4 * f, d);
+    EXPECT_FALSE(got) << (got ? std::to_string(got->lo) + " " + std::to_string(got->hi) : "");
+    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Group (node 2)", kSays, "world coordinates"})) << messages(d);
+    d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(once, P::Translation, 0, 4 * f, 6 * f, d)); });
+    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Group (node 2)", kSays, "world coordinates"})) << messages(d);
+    ir::Diagnostics none;
+    const auto kept = x.r->property(other, P::Translation, 0, 0, 4 * f, none);
+    ASSERT_TRUE(kept) << messages(none);
+    EXPECT_EQ(kept->lo, 3);
+    EXPECT_EQ(kept->hi, 3);
+    EXPECT_TRUE(none.items().empty()) << messages(none);
+  }
+  Package s;
+  scene(s, false, live, once, other);
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const std::int64_t f = s.frame;
+  ir::Diagnostics d;
+  const auto got = x.r->property(live, P::Translation, 0, 0, 4 * f, d);
+  ASSERT_TRUE(got) << messages(d);
+  EXPECT_LE(got->lo, 2);
+  EXPECT_GE(got->hi, 2);
+  EXPECT_LT(got->hi, 12);
+  const auto caught = x.r->property(once, P::Translation, 0, 4 * f, 6 * f, d);
+  ASSERT_TRUE(caught) << messages(d);
+  EXPECT_GE(caught->lo, 2);  // 2 plus the clip's progress, never 12
+  EXPECT_LE(caught->hi, 3);
+  EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
 // ------------------------------------------------------------------ runtime inputs
 
 TEST(RangeRefusals, ARuntimeInputIsRefusedWhereItEntersWithTheChain) {
