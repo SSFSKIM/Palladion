@@ -129,14 +129,25 @@ def same_play(fix=None):
     return scene(g, timeline=timeline), keyed(p=p, r=r, t=t), dict(rt=rt, out=out)
 
 
+SWAP = "Parallel(FadeOut(d, run_time=0), Add(d_after))"
+
+
+def _swapped(fix, ns: dict):
+    """A whole-scene read's remedy, as worded: its statements, then the play that swaps the
+    copy in just before the replacement."""
+    exec(fix, globals(), ns)
+    ns["d_after"].node.key = "d_after"
+    return eval(SWAP, globals(), ns)
+
+
 def live_before(fix=None):
-    """Row 23: `always` written before the timeline. The remedy is played alongside the
-    replacement (the read kept: it is Manim's until then)."""
+    """Row 23: `always` written before the timeline. The remedy keeps the read until the
+    replacement starts and swaps in a copy that reads Manim's members from there."""
     p, r, t, g, d = placed()
     d.always.next_to(g, UP)
     rt = ReplacementTransform(p, t)
-    first = Parallel(rt, eval(fix)) if fix else rt
-    return scene(g, d, timeline=Sequential(first, Wait(1))), keyed(d=d), dict(rt=rt)
+    swap = [_swapped(fix, dict(locals()))] if fix else []
+    return scene(g, d, timeline=Sequential(*swap, rt, Wait(1))), keyed(d=d), dict(rt=rt)
 
 
 def live_after(fix=None):
@@ -147,7 +158,7 @@ def live_after(fix=None):
     s = scene(g, d, timeline=Sequential(rt, Wait(1)))
     d.always.next_to(g, UP)
     if fix:
-        s.timeline = Sequential(Parallel(rt, eval(fix)), Wait(1))
+        s.timeline = Sequential(_swapped(fix, dict(locals())), rt, Wait(1))
     return s, keyed(d=d), dict(rt=rt)
 
 
@@ -327,11 +338,11 @@ REFUSED = {
     "live_before": ("`g` is read live at {live} (`.always.next_to`, its argument 0), which holds for the whole scene",
                     "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
                     "Manim's reads of `g` follow what was authored until the ReplacementTransform at {rt} and "
-                    "[t, g[1]] from there", "d.animate.next_to(VGroup(t, g[1]), UP)"),
+                    "[t, g[1]] from there", "d_after = d.copy(); d_after.always.next_to(VGroup(t, g[1]), UP)"),
     "live_after": ("`g` is read live at {live} (`.always.next_to`, its argument 0), which holds for the whole scene",
                    "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
                    "Manim's reads of `g` follow what was authored until the ReplacementTransform at {rt} and "
-                   "[t, g[1]] from there", "d.animate.next_to(VGroup(t, g[1]), UP)"),
+                   "[t, g[1]] from there", "d_after = d.copy(); d_after.always.next_to(VGroup(t, g[1]), UP)"),
     "live_in_a_later_item": ("`g` is read live at {live} (`.live`)",
                              "the ReplacementTransform at {rt} wrote `t` into its slot 0, where `p` was",
                              "Manim's reads of `g` follow [t, g[1]]", "VGroup(t, g[1]).live"),
@@ -421,6 +432,8 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_and_its_remedy_buil
     for part in (lead.format(**sites), edge.format(**sites), members.format(**sites)):
         assert part in msg, f"{part!r} not in {msg!r}"
     assert err.rewritten == remedy and f"`{remedy}`" in msg
+    if err.swap is not None:
+        assert err.swap == SWAP and f"`{SWAP}`" in msg
     if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
         assert f"[{', '.join(MANIM['held'][name])}]" in msg
     build_case(name, remedy)  # the remedy as worded builds
@@ -453,18 +466,23 @@ def test_a_remedied_read_places_the_dot_where_manim_does(name, pld_ir):
     read follows `p`, 2 units lower)."""
     s, _, _, _ = build_case(name, REFUSED[name][3])
     ev, last = _evaluated(pld_ir, s)
-    pts = ev.points("d", last)
+    pts = ev.points("d_after" if name in ("live_before", "live_after") else "d", last)
     centre = 0.5 * (pts.min(axis=0) + pts.max(axis=0))
     np.testing.assert_allclose(centre, MANIM[name], atol=1e-6)
 
 
 def test_a_remedied_read_for_the_whole_scene_is_manims_before_the_replacement_too(pld_ir):
-    """The read kept, the placement alongside the replacement: on the first frame the dot
-    follows what was authored, as Manim's updater does."""
+    """The read kept until the replacement starts, the copy from there: on the first frame
+    the dot follows what was authored, as Manim's updater does, and on the last the copy
+    stands where Manim's dot does; only one of them is drawn at a time."""
     s, _, _, _ = build_case("live_before", REFUSED["live_before"][3])
-    ev, _ = _evaluated(pld_ir, s)
+    ev, last = _evaluated(pld_ir, s)
     pts = ev.points("d", 0)
     np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["live_before_first"], atol=1e-6)
+    pts = ev.points("d_after", last)
+    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["live_before"], atol=1e-6)
+    assert (ev.visible("d", 0), ev.visible("d_after", 0), ev.visible("d", last), ev.visible("d_after", last)) == (
+        True, False, False, True)
 
 
 def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):

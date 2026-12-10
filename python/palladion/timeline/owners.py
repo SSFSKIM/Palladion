@@ -36,8 +36,9 @@ only reads). A plain fade that also names what Manim's owner holds that was not 
 there (`FadeOut(g, t)`) takes off what Manim's does and is not refused (`_covered`). An
 author's read through such an owner (`.live`, `at_start`, `.always`) is judged where the
 scene holds the expression it gave (`_Holds`, `animate.traced`): in an item's values, at
-that item's start; in a node's base, for the whole scene, or until the first `.animate`
-that places that node. A read the scene does not hold (made and dropped, or another
+that item's start; in a node's base, for the whole scene, or until a remover takes that
+node off (`_Holds.removed_by`: a whole-scene read's remedy swaps in a copy that reads
+Manim's members from the replacement on). A read the scene does not hold (made and dropped, or another
 scene's) is never its. An owner Manim did not write into is never refused, nor one whose
 members a later replacement put back as authored. Where the model stops early (Manim
 raises, or a play reaches what the model does not port) the items after it are not
@@ -71,10 +72,12 @@ class OwnerRefused(ValueError):
     place, `rewritten` the item's call (or the live read's line) with it in place (None
     where the source is not at hand), `owner` the owner, `members` Manim's members of it."""
 
-    def __init__(self, message: str, *, item, site, owner, members, named=None, replacement=None, rewritten=None):
+    def __init__(self, message: str, *, item, site, owner, members, named=None, replacement=None, rewritten=None,
+                 swap=None):
         super().__init__(message)
         self.item, self.site, self.owner, self.members = item, site, owner, tuple(members)
         self.named, self.replacement, self.rewritten = named, replacement, rewritten
+        self.swap = swap  # a read for the whole scene: the play that swaps `rewritten`'s copy in
 
 
 @dataclass(frozen=True, eq=False)
@@ -353,39 +356,37 @@ def refuse(compiler) -> None:
         for handle, site, what, role in holds.item_reads(item):
             _judge_at(compiler, owners, edited, item, handle, site, what, role, None)
     for handle, site, what, role, holder in holds.scene_reads():  # a node's base: read for the whole scene
-        until = holds.placed_by(holder)  # ... until an `.animate` places the node that holds it
+        until = holds.removed_by(holder)  # ... until what holds it is taken off
         if until is not None:
-            _judge_at(compiler, owners, edited, until, handle, site, what, role, holder)
+            kind = "cleanup" if owners._mark(until, "cleanup") is not None else "start"
+            _judge_at(compiler, owners, edited, until, handle, site, what, role, holder, kind)
             continue
         hit = _reach([(handle, role)], lambda h: id(h) in ever)
         if hit is not None:
             raise _live(_Names(compiler), handle, site, what, hit, ever[id(hit[3])], holder=holder, owners=owners)
 
 
-def _judge_at(compiler, owners: Owners, edited: set, item, handle, site, what, role, holder) -> None:
-    """Refuses a read through an owner whose members Manim had changed by `item`'s start,
-    or changes in a branch the tree does not order against it."""
-    if owners._mark(item, "start") is None:
+def _judge_at(compiler, owners: Owners, edited: set, item, handle, site, what, role, holder,
+              kind: str = "start") -> None:
+    """Refuses a read through an owner whose members Manim had changed by `item`'s start
+    (or its clean-up), or changes in a branch the tree does not order against it."""
+    if owners._mark(item, kind) is None:
         return
 
     def changed(h):
         if id(h) not in edited:
             return False
-        held = owners.held(item, h)
-        return (held is not None and held.changed) or owners.unordered(item, h) is not None
+        held = owners.held(item, h, kind)
+        return (held is not None and held.changed) or owners.unordered(item, h, kind) is not None
 
     hit = _reach([(handle, role)], changed)
     if hit is None:
         return
     owner = hit[3]
-    loose = owners.unordered(item, owner)
-    held = owners.held(item, owner) if loose is None else owners.after(loose, owner)
+    loose = owners.unordered(item, owner, kind)
+    held = owners.held(item, owner, kind) if loose is None else owners.after(loose, owner)
     raise _live(_Names(compiler), handle, site, what, hit, held, item=item, loose=loose,
                 holder=holder, owners=owners)
-
-
-_PLACING = frozenset({"move_to", "next_to", "align_to", "to_edge", "to_corner", "center", "shift", "set_x", "set_y",
-                      "set_z", "set_coord", "match_x", "match_y", "match_z", "match_coord"})
 
 
 class _Holds:
@@ -439,15 +440,19 @@ class _Holds:
                 out.append((subject, site, what, role, subject))
         return out
 
-    def placed_by(self, holder):
-        """The first `.animate` that places `holder` (a clip that holds its end, so the
-        base's read is not shown from its start on), else None."""
+    def removed_by(self, holder):
+        """The first item that takes `holder` off (a remover whose subjects hold it): a
+        base's read is shown until its clean-up. None where nothing does."""
+        from .composition import AnimationGroup
+
         if holder is None:
             return None
         best, owners = None, self.c.owners
         for item in self.c.items:
-            calls = getattr(item, "_calls", None)
-            if not calls or _real(item.mobjects[0]) is not holder or not any(c[0] in _PLACING for c in calls):
+            if not getattr(item, "remover", False):
+                continue
+            if not any(r != "its argument" and _reaches(h, lambda x: x is holder)
+                       for h, r in _named(item, AnimationGroup)):
                 continue
             mark = owners._mark(item, "start")
             if mark is not None and (best is None or mark < best[0]):
@@ -734,22 +739,22 @@ def _live(names: _Names, handle, site, what, hit, held: Held | None, item=None, 
         names.use, names.drawn = site, False
         replacement = names.rewrite(root, named_text, node, text if node is not None else None,
                                     lambda h: owners.after(first, h) if first is not None else None)
-        placed = _placement(site, what, node, replacement) if node is not None and _writes(names, replacement) \
-            else None
+        swap = _swap(site, what, node, replacement) if node is not None and _writes(names, replacement) else None
         edge_text = names.call_text(first.item) if first is not None else None
         at = f"the {_cls(first.item)} at {_site(first.item)}" if first is not None else "the replacement"
-        span = (f"until the `.animate` at {_site(item)} places it, which starts after" if item is not None and loose
-                is None else "for the whole scene, while")
+        span = (f"until the {_cls(item)} at {_site(item)} takes it off, which ends after" if item is not None and
+                loose is None else "for the whole scene, while")
         msg = (f"{head}, which holds {span} Manim's clean-ups change what `{owner_text}` holds: "
                f"{_what_edges(names, owner, (held or after).edges, owner_text)}. Manim's reads of `{owner_text}` "
                f"follow what was authored until {at} and {names.listing(owner, after.members, owner_text)} from "
                f"there, and no one read follows both.")
-        if placed is not None:
-            alongside = f"Parallel({edge_text}, {placed})" if edge_text else f"a Parallel with {at}"
-            msg += (f" Keep this read, which is Manim's until then, and play `{placed}` alongside {at} (`{alongside}` "
-                    f"in its place): from there it stands where Manim's reads put it while what they read stays put")
+        if swap is not None:
+            setup, change = swap
+            msg += (f" Keep this read until {at} starts, and read Manim's members from then on with a copy that takes "
+                    f"its place: write `{setup}` before the timeline, and play `{change}` just before {at}, in a "
+                    f"Sequential with it" + (f" (`Sequential({change}, {edge_text})`)" if edge_text else ""))
             return OwnerRefused(msg, item=item, site=site, owner=owner, members=after.members, named=named_text,
-                                replacement=replacement, rewritten=placed)
+                                replacement=replacement, rewritten=setup, swap=change)
         rewritten = names.live_rewritten(site, what, replacement) if node is not None else None
         if not _writes(names, replacement):
             return OwnerRefused(msg + " " + _remedy_text(names, item, None, None if names.drawn else replacement,
@@ -796,10 +801,11 @@ def _live_form(what, rewritten, replacement, named_text) -> str:
     return _form(rewritten, replacement, named_text)
 
 
-def _placement(site, what, node, replacement: str) -> str | None:
-    """The statement of a base read (`d.always.next_to(g, UP)`, `d.move_to(g.live.get_center())`)
-    as an `.animate` of what it reads with `replacement` in place, else None where the
-    statement is not one call of a handle's method."""
+def _swap(site, what, node, replacement: str) -> tuple | None:
+    """For a base read (`d.always.next_to(g, UP)`, `d.move_to(g.live.get_center())`): the
+    statements that make a copy of its subject reading `replacement` in its place, and the
+    play that swaps the copy in at once; None where the statement is not one call of a
+    method of a handle bound to a name, or the read is its subject's own."""
     text, tree = _source(site[0])
     if tree is None:
         return None
@@ -808,21 +814,18 @@ def _placement(site, what, node, replacement: str) -> str | None:
                      and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == "always"
                      and n.func.attr == what[1] and n.lineno <= site[1] <= (n.end_lineno or n.lineno)
                      and any(x is node for x in ast.walk(n))), None)
-        if call is None:
-            return None
-        body = _replaced(text, call, node, replacement)
-        old = f".always.{call.func.attr}("
-        return body.replace(old, f".animate.{call.func.attr}(", 1) if old in body else None
-    call = _enclosing(tree, site[1], node)
-    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) and _writable(call.func.value)):
+        subject = call.func.value.value if call is not None else None
+    else:
+        call = _enclosing(tree, site[1], node)
+        subject = call.func.value if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute) else None
+    if not isinstance(subject, ast.Name) or subject is node:
         return None
-    attr = next((n for n in ast.walk(call) if isinstance(n, ast.Attribute) and n.attr == "live" and n.value is node),
-                None)
-    if attr is None:
+    body = _replaced(text, call, node, replacement)
+    if not body.startswith(subject.id + "."):
         return None
-    body = _replaced(text, call, attr, replacement)
-    head = ast.get_source_segment(text, call.func.value)
-    return head + ".animate" + body[len(head):] if body.startswith(head + ".") else None
+    copy = f"{subject.id}_after"
+    return (f"{copy} = {subject.id}.copy(); {copy}{body[len(subject.id):]}",
+            f"Parallel(FadeOut({subject.id}, run_time=0), Add({copy}))")
 
 
 # -- names the author can write -----------------------------------------------------------
