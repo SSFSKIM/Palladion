@@ -68,35 +68,38 @@ static_assert(sizeof(DrawRecord) == 240);
 // from its own primitive: the same bits for every layer of the card at a pixel and a sample, whatever
 // stage computes them, so that the layers tie exactly and the card's order decides (tier1.h, ties).
 // The plane, from the card's clip matrix alone, per step, is held in a record of its own after the
-// step's draws (Prepared::records; the card's record names it in meta[3]), in that record's first
-// twelve floats (its mvp):
+// step's draws (Prepared::records; the card's record names it in meta[3]), in that record's mvp:
 //   [0..3]   A1..A4, the depth's slope per pixel in x as four pieces of k significant bits, each the
 //            truncation of what the ones before leave of A (to 4 k bits, A's sign)
 //   [4..7]   B1..B4, likewise in y
 //   [8], [9] the depth at the centre of the anchor pixel (X0, Y0), as a float and the float of what
 //            it leaves (hi + lo)
 //   [10]     the anchor's bits: X0 | Y0 << 16 (the card's origin projected, clamped to the frame)
-// with k = card_piece_bits(width, height). A pixel's centre depth is, with dx = px - X0, dy = py - Y0,
-//   s = A1 dx + B1 dy;  s += A2 dx + B2 dy;  s += A3 dx + B3 dy;  s += A4 dx + B4 dy;  z = (s + hi) + lo
-// Each product is exact (k bits by an integer below 2^(24 - k)), so contraction changes no bit; the
-// expression is `precise` (SPIR-V NoContraction, which also forbids reassociation; Metal compiles in
-// safe math), so its order is the order written. The largest pieces go first, x and y together, so
-// that where a steep card's two terms cancel they cancel exactly (Sterbenz) and the depth keeps about
-// 44 bits of the slope far from the anchor. A sample's depth adds the 2 k-bit slopes A1 + A2 and
-// B1 + B2 (exact sums) times the sample's offset (odd eighths: exact products again). An exactly
-// edge-on card (the plane holds the view direction) takes slopes 0 and its origin's depth.
+//   [11]     0
+//   [12],[13] the slopes a sample's offset is taken with: A and B truncated to 22 significant bits
+//   [14],[15] 0
+// with k = card_piece_bits(width, height). A pixel's centre depth is the compensated sum, with
+// dx = px - X0, dy = py - Y0, of hi, lo and the products A1 dx, B1 dy, A2 dx, ..., B4 dy in that order:
+// s = hi, e = lo, then for each product t, s' = s + t and its rounding error (TwoSum) added to e;
+// z = s + e. Each product is exact (k bits by an integer below 2^(24 - k)), so contraction changes no
+// bit; the expression is `precise` (SPIR-V NoContraction, which also forbids reassociation; Metal
+// compiles in safe math), so its order is the order written. The sum loses only what e's own roundings
+// lose (about 2^-48 of the largest partial sum), so a depth whose terms cancel, x against y or the
+// slope against the anchor, keeps its bits. A sample's depth is the centre's plus the sample slopes
+// times the sample's offset (odd eighths, at most 2 significant bits: exact products, 22 + 2 bits).
+// An exactly edge-on card (the plane holds the view direction) takes slopes 0 and its origin's depth.
 inline std::uint32_t card_piece_bits(std::uint32_t width, std::uint32_t height) {
   std::uint32_t m = std::max(width, height), bits = 0;
   while (m >> bits) ++bits;
   return std::min<std::uint32_t>(11, 24 - bits);
 }
-using CardPlane = std::array<float, 12>;
+using CardPlane = std::array<float, 16>;
 // The plane of a card whose plane-local -> clip matrix is `mvp` (columns), for a frame of width x height.
 CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height);
 // The centre depth of pixel (px, py) on the plane, by the shader's arithmetic in its order (tests).
 float card_centre_depth(const CardPlane& plane, int px, int py);
-// The slopes a sample's offset is taken with: A1 + A2, B1 + B2.
-inline std::array<float, 2> card_sample_slopes(const CardPlane& q) { return {q[0] + q[1], q[4] + q[5]}; }
+// The slopes a sample's offset is taken with.
+inline std::array<float, 2> card_sample_slopes(const CardPlane& q) { return {q[12], q[13]}; }
 
 // One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
 struct CardGlyph {

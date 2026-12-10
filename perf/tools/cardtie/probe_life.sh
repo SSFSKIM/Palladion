@@ -6,13 +6,13 @@
 #   perf/tools/cardtie/probe_life.sh PACKAGE FIRST LAST OUTDIR   (from the probe checkout, inside tools/env)
 set -euo pipefail
 pkg="$1"; first="$2"; last="$3"; out="$4"
+mkdir -p "$out"  # the probe opens its files before the render makes any directory
 if [ -z "${SKIP_RENDER:-}" ]; then
   rt=$(mktemp -d /tmp/cardtie-rt-XXXXXX)  # mktemp makes it 0700; short, for the daemon's socket path
+  trap 'PALLADION_RUNTIME_DIR="$rt" build/release/bin/palladion daemon stop >/dev/null 2>&1 || true; rm -rf "$rt"' EXIT
   export PALLADION_RUNTIME_DIR="$rt" PLD_PROBE_OUT="$out/p"
   build/release/bin/palladion render "$pkg" --preset preview --size 640x360 --frames "$first-$last" --entity --no-cache --no-reuse --out "$out/r" >/dev/null
-  build/release/bin/palladion daemon stop >/dev/null || true
   unset PLD_PROBE_OUT
-  rmdir "$rt" 2>/dev/null || true
 fi
 n=$((last - first + 1))
 for ((i = 0; i < n; i++)); do

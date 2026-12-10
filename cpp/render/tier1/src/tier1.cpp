@@ -298,6 +298,8 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
   CardPlane q{};
   for (int axis = 0; axis < 2; ++axis) {
     double r = axis == 0 ? a : b;
+    double sample = trunc_bits(r, 22);  // contiguous 22 bits: by an odd eighth, an exact product
+    q[size_t(12 + axis)] = std::abs(sample) < tiny ? 0.0f : float(sample);
     for (int j = 0; j < 4; ++j) {
       double piece = trunc_bits(r, k);
       if (std::abs(piece) < tiny) piece = 0;
@@ -315,12 +317,18 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
 float card_centre_depth(const CardPlane& q, int px, int py) {
   const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
   const float dx = float(px - int(xy & 0xFFFFu)), dy = float(py - int(xy >> 16));
-  float s = q[0] * dx + q[4] * dy;
-  s = s + (q[1] * dx + q[5] * dy);
-  s = s + (q[2] * dx + q[6] * dy);
-  s = s + (q[3] * dx + q[7] * dy);
-  const float z = s + q[8];
-  return z + q[9];
+  float s = q[8], e = q[9];
+  auto add = [&](float t) {  // TwoSum: s + t and its rounding error, the error into e
+    const float n = s + t, bv = n - s, err = (s - (n - bv)) + (t - bv);
+    s = n;
+    e = e + err;
+  };
+  for (int j = 0; j < 4; ++j) {
+    const float tx = q[size_t(j)] * dx, ty = q[size_t(4 + j)] * dy;
+    add(tx);
+    add(ty);
+  }
+  return s + e;
 }
 
 uint64_t most_nodes(uint64_t limit, uint64_t node_bytes, bool tile) {

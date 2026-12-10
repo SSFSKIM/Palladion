@@ -84,7 +84,7 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
   ASSERT_TRUE(pipe);
   const uint64_t out_bytes = uint64_t(kBlock) * kBlock * 5 * 4;
   rhi::Buffer* out = d.createBuffer({out_bytes, rhi::kBufStorage | rhi::kBufCopySrc, "test.card_depth.out"});
-  rhi::Buffer* args = d.createBuffer({64, rhi::kBufStorage | rhi::kBufCopyDst, "test.card_depth.args"});
+  rhi::Buffer* args = d.createBuffer({80, rhi::kBufStorage | rhi::kBufCopyDst, "test.card_depth.args"});
   rhi::Buffer* rb = d.createBuffer({out_bytes, rhi::kBufReadback | rhi::kBufCopyDst, "test.card_depth.read"});
   ASSERT_TRUE(out && args && rb);
   const rhi::BindGroupEntry entries[] = {{0, out}, {1, args}};
@@ -111,9 +111,9 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
     const uint32_t bw = std::min(kBlock, c.W), bh = std::min(kBlock, c.H);
     const uint32_t x0 = uint32_t(std::clamp<int>(int(xy & 0xFFFFu) - int(bw / 2), 0, int(c.W - bw)));
     const uint32_t y0 = uint32_t(std::clamp<int>(int(xy >> 16) - int(bh / 2), 0, int(c.H - bh)));
-    uint32_t a[16] = {};
+    uint32_t a[20] = {};
     std::memcpy(a, q.data(), sizeof q);
-    a[12] = c.W, a[13] = c.H, a[14] = x0, a[15] = y0;
+    a[16] = c.W, a[17] = c.H, a[18] = x0, a[19] = y0;
     d.writeBuffer(args, 0, a, sizeof a);
     rhi::CommandEncoder* e = d.beginCommands();
     rhi::BindGroup* groups[] = {group};

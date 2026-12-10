@@ -157,11 +157,11 @@ TEST(Tier1CardDepth, TheCardDepthIsThePlanesAtEveryPixelOfTheCard) {
       }
     report(c.name, pixels, worst, worst_abs);
   }
-  {  // the review's case: orthographic, z = alpha xn + beta yn + 0.5, alpha / beta chosen for slopes of
-     // about 4.049 and -4 a pixel at 4096 x 4096 (dz/dX = alpha 2 / W)
+  // Orthographic planes z = alpha xn + beta yn + c over a 4096 x 4096 frame, at every pixel within
+  // 3000 pixels of the anchor where z is in [0, 1].
+  auto ortho = [&](const char* name, float alpha, float beta, float c) {
     const uint32_t W = 4096, H = 4096;
-    const float alpha = float(4.04900217 * W / 2), beta = float(4.0 * H / 2);  // dz/dY = -beta 2 / H
-    const std::array<float, 16> m = {1, 0, alpha, 0, 0, 1, beta, 0, 0, 0, 0, 0, 0, 0, 0.5f, 1};
+    const std::array<float, 16> m = {1, 0, alpha, 0, 0, 1, beta, 0, 0, 0, 0, 0, 0, 0, c, 1};
     const t1::CardPlane q = t1::card_depth_plane(m.data(), W, H);
     const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
     double worst = 0, worst_abs = 0;
@@ -169,17 +169,28 @@ TEST(Tier1CardDepth, TheCardDepthIsThePlanesAtEveryPixelOfTheCard) {
     for (uint32_t py = 0; py < H; ++py)
       for (uint32_t px = 0; px < W; ++px) {
         const long double xn = 2 * (px + 0.5L) / W - 1, yn = 1 - 2 * (py + 0.5L) / H;
-        const long double z = (long double)alpha * xn + (long double)beta * yn + 0.5L;
-        if (z < 0 || z > 1 || std::abs(int(px) - int(xy & 0xFFFFu)) > 3000) continue;
+        const long double z = (long double)alpha * xn + (long double)beta * yn + (long double)c;
+        if (z < 0 || z > 1 || std::abs(int(px) - int(xy & 0xFFFFu)) > 3000 || std::abs(int(py) - int(xy >> 16)) > 3000) continue;
         ++pixels;
         const float got = t1::card_centre_depth(q, int(px), int(py));
         worst = std::max(worst, ulps(got, z));
         worst_abs = std::max(worst_abs, double(std::abs((long double)got - z)));
       }
-    report("4096x4096 orthographic, cancelling slopes", pixels, worst, worst_abs);
+    report(name, pixels, worst, worst_abs);
+  };
+  // The first review's case: slopes of about 4.049 and -4 a pixel (dz/dX = 2 alpha / W, dz/dY = -2 beta
+  // / H), x against y; slopes held to 22 bits missed it by 1.6e-3.
+  ortho("4096x4096 orthographic, x and y cancelling", float(4.04900217 * 4096 / 2), float(4.0 * 4096 / 2), 0.5f);
+  // The second's: slopes -2^-11 and 2^-27 a pixel, the slope against the anchor's 0.5 (a sum of the
+  // products before the anchor rounded 2^-27 to 0).
+  ortho("4096x4096 orthographic, slope cancelling the anchor", -1.0f, -std::ldexp(1.0f, -16), 0.5f);
+  {  // that case's pixel exactly: the anchor (0, 0) at depth 0.5, 1024 pixels across and 1 down
+    t1::CardPlane q{};
+    q[0] = -std::ldexp(1.0f, -11), q[4] = std::ldexp(1.0f, -27), q[8] = 0.5f;
+    q[10] = std::bit_cast<float>(0u);
+    EXPECT_EQ(t1::card_centre_depth(q, 1024, 1), std::ldexp(1.0f, -27));
   }
 }
-
 // The arithmetic does not depend on contraction: each product is exact, so evaluating every
 // product-and-sum as one fused multiply-add gives the same bits, at every pixel of a 4K frame.
 TEST(Tier1CardDepth, FusedAndUnfusedEvaluationsAgreeBitForBit) {
@@ -188,23 +199,35 @@ TEST(Tier1CardDepth, FusedAndUnfusedEvaluationsAgreeBitForBit) {
   const t1::CardPlane q = t1::card_depth_plane(m.data(), W, H);
   const std::uint32_t xy = std::bit_cast<std::uint32_t>(q[10]);
   const std::array<float, 2> sl = t1::card_sample_slopes(q);
-  ASSERT_EQ(double(sl[0]), double(q[0]) + double(q[1]));  // the sum is exact
-  ASSERT_EQ(double(sl[1]), double(q[4]) + double(q[5]));
   size_t differ = 0;
   for (uint32_t py = 0; py < H; py += 3)
     for (uint32_t px = 0; px < W; px += 3) {
       const float dx = float(int(px) - int(xy & 0xFFFFu)), dy = float(int(py) - int(xy >> 16));
-      float s = std::fma(q[0], dx, q[4] * dy);
-      s = s + std::fma(q[1], dx, q[5] * dy);
-      s = s + std::fma(q[2], dx, q[6] * dy);
-      s = s + std::fma(q[3], dx, q[7] * dy);
-      const float fused = (s + q[8]) + q[9];
+      // The products fused into the sums they feed: n = fma(piece, d, s).
+      float s = q[8], e = q[9];
+      for (int k = 0; k < 8; ++k) {
+        const float piece = q[size_t(k / 2 + (k % 2) * 4)], d = k % 2 ? dy : dx;
+        const float n = std::fma(piece, d, s), bv = n - s, err = (s - (n - bv)) + (std::fma(piece, d, -bv));
+        s = n;
+        e = e + err;
+      }
+      const float fused = s + e;
       differ += fused != t1::card_centre_depth(q, int(px), int(py));
       // A sample's offsets: the slopes by odd eighths.
       for (const float o : {-0.375f, -0.125f, 0.125f, 0.375f})
-        for (const float v : sl) differ += std::fma(v, o, 1.0f) != 1.0f + v * o;
+        for (const float v : sl) {
+          const float z = t1::card_centre_depth(q, int(px), int(py));
+          differ += std::fma(v, o, z) != z + v * o;
+        }
     }
   EXPECT_EQ(differ, 0u);
+  // A slope of 1 + 2^-23 a pixel (the review's: pieces of it summed would need 24 bits, and by 3/8 a
+  // product that rounds): the sample slopes are contiguous 22-bit truncations, so the products stay exact.
+  const std::array<float, 16> m2 = {1, 0, float(2048 * (1 + std::ldexp(1.0, -23))), 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0.5f, 1};
+  const t1::CardPlane q2 = t1::card_depth_plane(m2.data(), 4096, 4096);
+  for (const float v : t1::card_sample_slopes(q2))
+    for (const float o : {-0.375f, -0.125f, 0.125f, 0.375f})
+      for (const float z : {0.5f, 0.1f, 0.9999999f, 1e-6f}) EXPECT_EQ(std::fma(v, o, z), z + v * o) << v << " " << o << " " << z;
 }
 
 // An exactly edge-on card has finite planes, zero slopes; a card turning through edge-on keeps

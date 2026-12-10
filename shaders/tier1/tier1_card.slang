@@ -222,7 +222,7 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
 [ForceInline]
 float3 cardDepth(uint draw, int2 p) {
     DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane, in that record's mvp
-    return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], p);
+    return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
 }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores
