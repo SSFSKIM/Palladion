@@ -2158,8 +2158,18 @@ TEST_P(FrameGpuTest, ACurveTouchingAPixelsCornerFromOutsideAddsNothing) {
     expect_no_new_errors(*dev_, seen, "render");
     ASSERT_EQ(y10.steps(), 1u);
     const uint32_t background = f.entity[size_t(H / 2) * W + W / 2];  // between the triangles: empty
-    size_t checked = 0, held = 0;
+    size_t checked = 0, held = 0, missing = 0;
     for (int k = 1; k < L - 1; ++k) {
+      // Across the same corner, the pixel inside each triangle (its corner on the hypotenuse): wholly
+      // covered, so it holds that triangle's entity and its colour.
+      const std::pair<int, int> inside[2] = {{x0 + k - 1, y0 + L - k - 1}, {x1 - k, y1 - L + k}};
+      for (size_t j = 0; j < 2; ++j) {
+        const size_t i = size_t(int(H) - 1 - inside[j].second) * W + size_t(inside[j].first);
+        const bool bad = f.entity[i] != 100 + j || !(y10.at(0, i).O[0][0] > 0);
+        if (bad && missing++ < 5)
+          ADD_FAILURE() << "pixel (" << inside[j].first << ", " << inside[j].second << ") inside triangle " << j << " holds entity "
+                        << f.entity[i];
+      }
       // Triangle 0: the pixel whose lower-left corner is (x0 + k, y0 + L - k). Triangle 1: the pixel whose
       // upper-right corner is (x1 - k, y1 - L + k).
       for (const auto& [px, py] : {std::pair<int, int>{x0 + k, y0 + L - k}, std::pair<int, int>{x1 - k - 1, y1 - L + k - 1}}) {
@@ -2174,6 +2184,7 @@ TEST_P(FrameGpuTest, ACurveTouchingAPixelsCornerFromOutsideAddsNothing) {
       }
     }
     EXPECT_EQ(held, 0u) << "of " << checked << " pixels touching a hypotenuse at one corner";
+    EXPECT_EQ(missing, 0u) << "pixels inside a triangle across a hypotenuse not holding it";
     std::printf("[ card corner ] %s %ux%u: %zu pixels touching a hypotenuse at one corner, %zu holding something\n",
                 rhi::backendName(backend()), W, H, checked, held);
   }
