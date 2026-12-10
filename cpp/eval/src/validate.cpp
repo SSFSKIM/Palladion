@@ -777,19 +777,48 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       }
     }
   if (n.avoid()) fail(g, group + " is placed by avoidance; the view group's transform is the camera's alone");
+  // A layout row names no node under the group, nor the group: the build writes one only for a
+  // container's item or an avoider, neither of which is there, so a row there is hand-written.
   if (const schema::Baked* baked = pkg.baked()) {
+    std::vector<char> named(count, 0);  // 1: a box, 2: a travel, each reported once per node
+    auto row = [&](std::uint32_t node, char bit, const char* what) {
+      if (node >= count || (node != g && !below[node]) || (named[node] & bit)) return;
+      named[node] |= bit;
+      fail(node, node == g ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
+                           : name(node) + " under the view group " + group + " has a layout " + what +
+                                 "; only a container's item or an avoider has one, and neither is under the group");
+    };
     if (const auto* boxes = baked->layout())
-      for (const schema::LayoutBox* b : *boxes)
-        if (b->node() == g) {
-          fail(g, group + " has a layout box; the view group's transform is the camera's alone");
-          break;
-        }
+      for (const schema::LayoutBox* b : *boxes) row(b->node(), 1, "box");
     if (const auto* travels = baked->layout_travel())
-      for (const schema::LayoutTravel* t : *travels)
-        if (t->node() == g) {
-          fail(g, group + " has a layout travel; the view group's transform is the camera's alone");
-          break;
+      for (const schema::LayoutTravel* t : *travels) row(t->node(), 2, "travel");
+  }
+  // Avoidance (Node.avoid) measures its clearance in frame units: an avoider and every obstacle it
+  // names are on one side of the group, all under it or none under it nor holding it (the group or
+  // an ancestor of it, whose footprint takes in camera content). And no avoider is under the group:
+  // it would measure through the camera (V8 measures below the group, and lifts this).
+  {
+    std::vector<char> holds(count, 0);
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const schema::Avoid* avoid = nodes->Get(i)->avoid();
+      if (!avoid || i == g) continue;
+      if (below[i])
+        fail(i, name(i) + " is placed by avoidance under the view group " + group +
+                    ": its clearance would be measured in frame units, through the camera");
+      if (const auto* obstacles = avoid->obstacles())
+        for (const std::uint32_t o : *obstacles) {
+          if (o >= count || (bool(below[o]) == bool(below[i]) && !holds[o])) continue;
+          const std::string side = o == g       ? "is the view group " + group
+                                   : holds[o]   ? "holds the view group " + group
+                                   : below[o]   ? "lies under the view group " + group
+                                                : "lies outside the view group " + group;
+          fail(i, name(i) + " is placed by avoidance with the obstacle " + name(o) + ", which " + side +
+                      ", while it lies " + (below[i] ? "under" : "outside") +
+                      " it: an avoider and its obstacles are on one side of the view group, all under it or none "
+                      "under it nor holding it");
         }
+    }
   }
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
   // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera

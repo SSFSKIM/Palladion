@@ -146,6 +146,39 @@ struct Refusal {
   const char* message;  // a part of the refusal's text; empty: accepted
 };
 
+/// `node` placed by avoidance among `obstacles`.
+void avoid(Package& s, std::uint32_t node, std::vector<std::uint32_t> obstacles) {
+  auto a = std::make_unique<S::AvoidT>();
+  a->candidates.emplace_back(0, 0);
+  a->obstacles = std::move(obstacles);
+  a->clearance = 0.1;
+  s.pkg->composition->nodes[node]->avoid = std::move(a);
+}
+
+/// A hand-written layout row naming `node`, as only the build writes one.
+S::BakedT& baked(Package& s) {
+  if (!s.pkg->baked) s.pkg->baked = std::make_unique<S::BakedT>();
+  return *s.pkg->baked;
+}
+void box(Package& s, std::uint32_t node) {
+  auto b = std::make_unique<S::LayoutBoxT>();
+  b->node = node;
+  b->min = std::make_unique<S::Vec2>(0, 0);
+  b->max = std::make_unique<S::Vec2>(1, 1);
+  b->origin = std::make_unique<S::Vec2>(0.5, 0.5);
+  baked(s).layout.push_back(std::move(b));
+}
+void travel(Package& s, std::uint32_t node) {
+  auto t = std::make_unique<S::LayoutTravelT>();
+  t->node = node;
+  t->start = 0;
+  t->until = 1;
+  t->end = 1;
+  t->from = std::make_unique<S::Vec2>(0, 0);
+  t->to = std::make_unique<S::Vec2>(1, 0);
+  baked(s).layout_travel.push_back(std::move(t));
+}
+
 TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
   using Emb = S::Embedding;
   auto path = [](Package& s, std::uint32_t parent) { return s.path(parent, unit_square()); };
@@ -177,6 +210,33 @@ TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
          s.pkg->composition->nodes[mark]->avoid = std::move(a);
        },
        "is placed by avoidance"},
+      // What the layout stage reads stays out of the group: avoidance measures its clearance in
+      // frame units, through the camera, both for an avoider under the group and for one that
+      // names camera content as an obstacle; and only the build writes a layout row.
+      {"an avoider under it", [&](Package& s, std::uint32_t mark) { avoid(s, path(s, mark), {}); },
+       "is placed by avoidance under the view group"},
+      {"an avoider beside it, its obstacle under it",
+       [&](Package& s, std::uint32_t mark) { avoid(s, path(s, 0), {path(s, mark)}); },
+       "which lies under the view group Group (node 1), while it lies outside it"},
+      {"an avoider beside it, its obstacle the group", [&](Package& s, std::uint32_t mark) { avoid(s, path(s, 0), {mark}); },
+       "which is the view group Group (node 1), while it lies outside it"},
+      {"an avoider beside it, its obstacle an ancestor of the group",
+       [&](Package& s, std::uint32_t) {
+         const std::uint32_t holder = s.group();
+         const std::uint32_t inner = s.group(holder);
+         s.pkg->composition->view_group = inner;
+         s.path(inner, unit_square());
+         avoid(s, path(s, 0), {holder});
+       },
+       "which holds the view group Group (node"},
+      {"an avoider beside it, its obstacle beside it",
+       [&](Package& s, std::uint32_t) { avoid(s, path(s, 0), {path(s, 0)}); }, ""},
+      {"the group's layout box", [](Package& s, std::uint32_t mark) { box(s, mark); }, "has a layout box"},
+      {"a layout box under it", [&](Package& s, std::uint32_t mark) { box(s, path(s, mark)); },
+       "has a layout box"},
+      {"the group's layout travel", [](Package& s, std::uint32_t mark) { travel(s, mark); }, "has a layout travel"},
+      {"a layout travel under it", [&](Package& s, std::uint32_t mark) { travel(s, path(s, mark)); },
+       "has a layout travel"},
       {"a card under it", [&](Package& s, std::uint32_t mark) { path(s, s.group(mark, Emb::PlanarInWorld)); },
        "is PlanarInWorld content under the view group"},
       {"Curve3D under it",

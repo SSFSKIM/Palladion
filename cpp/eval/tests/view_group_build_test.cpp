@@ -14,8 +14,9 @@ namespace {
 
 using P = S::PropertyId;
 
-/// The origin avoidance chose for `node` at frame 0, under a view group of scale `zoom`, or nothing.
-std::optional<std::array<double, 2>> chosen(double zoom) {
+/// The origin avoidance chose for `node` at frame 0, under a view group of scale `zoom`, or nothing
+/// (the build's refusal in `d`).
+std::optional<std::array<double, 2>> chosen(double zoom, ir::Diagnostics& d) {
   Package s;
   s.t().root = s.frames(10);
   const std::uint32_t mark = s.group();
@@ -33,9 +34,7 @@ std::optional<std::array<double, 2>> chosen(double zoom) {
   a->obstacles = {obstacle};
   a->clearance = 0.2;
   s.pkg->composition->nodes[label]->avoid = std::move(a);
-  ir::Diagnostics d;
   auto built = daemon::jobs::build_package(s.wire(), d);
-  EXPECT_TRUE(built) << messages(d);
   if (!built) return std::nullopt;
   const auto c = ir::parse_container(built->file, ir::Verify::Full, d);
   EXPECT_TRUE(c) << messages(d);
@@ -46,16 +45,20 @@ std::optional<std::array<double, 2>> chosen(double zoom) {
   return std::nullopt;
 }
 
-// V8's sites, layout_avoid.cpp test (about 332-351) and meets (about 436-448), on range.cpp's world
-// boxes and footprints: avoidance measures the clearance in frame units through the camera, so a
-// zoom of the view group changes which candidate is clear. Expected failure: the choice under the
-// camera equals the identity's once avoidance measures below the view group.
-TEST(ViewGroupBuild, ExpectedFailureAvoidanceMeasuresThroughTheCamera) {
-  const auto plain = chosen(1), zoomed = chosen(0.5);
-  ASSERT_TRUE(plain && zoomed);
-  EXPECT_EQ(*plain, (std::array<double, 2>{0.85, 0}));
-  EXPECT_NE(*zoomed, *plain) << "avoidance chooses the same under the camera: V8 fixed layout_avoid.cpp and "
-                                "range.cpp's world; turn this test into the property";
+// Avoidance under the view group is refused on this head: layout_avoid.cpp (about 332-351, 436-448)
+// measures the clearance in frame units through the camera, on range.cpp's world boxes and
+// footprints, so a zoom of the view group would change which candidate is clear. V8, which makes
+// avoidance measure below the group, admits it and turns this test into the property.
+TEST(ViewGroupBuild, AnAvoiderUnderTheViewGroupIsRefused) {
+  for (const double zoom : {1.0, 0.5}) {
+    SCOPED_TRACE(zoom);
+    ir::Diagnostics d;
+    EXPECT_FALSE(chosen(zoom, d));
+    EXPECT_NE(messages(d).find("PACKAGE_INVALID: Composition.view_group: Path (node 3) is placed by avoidance under "
+                               "the view group Group (node 1)"),
+              std::string::npos)
+        << messages(d);
+  }
 }
 
 // A view group that is a child of a flex container and states no LayoutItem is the container's
