@@ -933,6 +933,22 @@ def _orders_agree(s) -> bool:
     return out[0]
 
 
+def test_a_stop_of_neither_cause_is_refused_as_the_sdks_defect():
+    """A stop whose step is neither another item's nor an add through a foreground member
+    (none is known: `_stopped`'s closure argument) is refused, naming the construct and its
+    line, as the SDK's defect, with no remedy."""
+    a, z, b, p, t = Square(), Dot(), Square(), Circle(), Triangle()
+    tms = TransformMatchingShapes(a, b)
+    s = scene(a, p, timeline=Sequential(Parallel(Sequential(Hold(), Add(VGroup(a, z))), tms),
+                                        ReplacementTransform(p, t)))
+    c = Compiler(s)
+    e = c.owners.stopped
+    e.cause = (None, "")
+    got = O._stopped(c, e)
+    assert got.kind == "internal" and got.rewritten is None and got.remedy is None
+    assert f"TransformMatchingShapes at {at(tms)}" in str(got) and "a defect of the SDK: report it" in str(got)
+
+
 def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     """own0446: the start of the FadeTransform beside the TransformMatchingShapes adds a
     member of its source, taking its groups apart. The remedy is the order refusal's: a
