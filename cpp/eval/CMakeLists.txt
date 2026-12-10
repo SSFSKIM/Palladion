@@ -28,7 +28,7 @@ pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp t
 
 # C3 V2's path operations, glyph nodes and morphs on built packages.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
-          tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp tests/plot_region_render_test.cpp
+          tests/warp_test.cpp tests/morph_test.cpp tests/glyph_trim_test.cpp
   DEPS pld_ir_build pld_typeset pld_render_tier0_overlay)
 # C3 V2's goldens of the pinned Manim (tests/parity/goldens), read by warp_test.cpp; morph_test.cpp holds its own.
 target_compile_definitions(pld_eval_paths_test PRIVATE
@@ -61,6 +61,9 @@ set_tests_properties(pld_eval_sampled_package PROPERTIES
   FIXTURES_SETUP sampled_package ENVIRONMENT "PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
 add_test(NAME pld_eval_sampled COMMAND pld_eval_sampled_test "${_sampled}")
 set_tests_properties(pld_eval_sampled PROPERTIES FIXTURES_REQUIRED sampled_package ENVIRONMENT "PATH=")
+
+# C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
+pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
 
 # The Python side of the table: the tracer's ops, NumPy faithfulness, constant
 # evaluation and the build's binding-time diagnostics, through pld-ir.
