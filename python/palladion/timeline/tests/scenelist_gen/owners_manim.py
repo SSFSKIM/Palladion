@@ -383,6 +383,114 @@ def review(s):
     return out
 
 
+def review3(s):
+    """The third round's reproducing scenes (`test_owners`' `r3_*` cases)."""
+    out = {}
+
+    def shared_pair(sc, order, m, c):
+        for k in order:
+            sc.play(M.FadeOut(c) if k == "x" else M.FadeIn(m))
+
+    for order in ("xy", "yx"):  # P1.1: a pair after a play the model does not port
+        sc = _fresh()
+        a, z, b, v, c, p, t = M.Square(), M.Dot(), M.Square(), M.Circle(), M.Dot(), M.Square(), M.Triangle()
+        m, E = M.VGroup(v, c), M.VGroup(p, v)
+        sc.add(m, E, a)
+        sc.play(M.TransformMatchingShapes(a, b), M.FadeIn(M.VGroup(a, z)))
+        shared_pair(sc, order, m, c)
+        sc.play(M.ReplacementTransform(p, t))
+        names = {id(p): "p", id(v): "v", id(t): "t"}
+        out[f"p1_1_{order}"] = _names_of(E.submobjects, names)
+
+    sc = _fresh()  # P1.2: a member added by the author after a replace before the timeline
+    p, r, t, q, u = M.Square(), M.Circle(), M.Triangle(), M.Dot(), M.Star()
+    g = M.VGroup(p, r)
+    sc.add(g)
+    sc.replace(p, t)
+    g.add(q)
+    sc.play(M.ReplacementTransform(q, u))
+    names = {id(p): "p", id(r): "r", id(t): "t", id(q): "q", id(u): "u"}
+    out["p1_2"] = _names_of(g.submobjects, names)
+
+    sc = _fresh()  # P1.3: replacements that put Manim's members back where the SDK's differ
+    x, y, p, u = M.Square(), M.Circle(), M.Triangle(), M.Star()
+    h = M.VGroup(x, y)
+    sc.add(h)
+    sc.bring_to_back(M.VGroup(y))
+    sc.replace(x, p)
+    names = {id(x): "x", id(y): "y", id(p): "p", id(u): "u"}
+    before = _names_of(h.submobjects, names)
+    sc.play(M.ReplacementTransform(p, u))
+    sc.play(M.ReplacementTransform(u, p))
+    out["p1_3"] = {"before": before, "h": _names_of(h.submobjects, names)}
+    sc.play(M.FadeOut(h))
+    out["p1_3"]["on"] = _on(sc, {"x": x, "y": y, "p": p, "u": u})
+
+    sc = _fresh()  # P1.4: a descendant of the replaced source brought back
+    p, b, r, t, q = M.Square(), M.Circle(), M.Star(), M.Triangle(), M.Dot()
+    a = M.VGroup(p, b)
+    g = M.VGroup(a, r)
+    sc.add(g, q)
+    sc.play(M.ReplacementTransform(a, t))
+    sc.play(M.ReplacementTransform(q, p))
+    sc.play(M.FadeOut(g))
+    out["p1_4"] = _on(sc, {"p": p, "b": b, "r": r, "t": t})
+
+    sc = _fresh()  # P2.5: an animation group's own group brings its members on
+    p, r, t, w, x = M.Square(), M.Circle(), M.Triangle(), M.Star(), M.Dot()
+    g = M.VGroup(p, r)
+    sc.add(g, x)
+    sc.play(M.ReplacementTransform(p, t))
+    sc.play(M.AnimationGroup(M.Indicate(x), group=M.VGroup(p, w)))
+    sc.play(M.FadeOut(g))
+    out["p2_5"] = _on(sc, {"p": p, "r": r, "t": t})
+
+    sc = _fresh()  # P2.6: the replacement inside a group whose group is the owner
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    sc.add(g)
+    sc.play(M.AnimationGroup(M.ReplacementTransform(p, t), group=g))
+    names = {id(p): "p", id(r): "r", id(t): "t"}
+    out["p2_6"] = {"g": _names_of(g.submobjects, names)}
+    sc.play(M.FadeOut(g))
+    out["p2_6"]["on"] = _on(sc, {"p": p, "r": r, "t": t})
+
+    sc = _fresh()  # P2.7, P2.8: owners an argument names, written into
+    p, r, q, w, t, u = M.Square(), M.Circle(), M.Square(), M.Circle(), M.Triangle(), M.Star()
+    g, h = M.VGroup(p, r), M.VGroup(q, w)
+    sc.add(g, h)
+    sc.play(M.ReplacementTransform(p, t))
+    sc.play(M.ReplacementTransform(q, u))
+    _held("r3_g", g, {"t": t, "g[1]": r})
+    _held("r3_h", h, {"u": u, "h[1]": w})
+
+    for order in ("xy", "yx"):  # A.1: a removal of a foreground entry beside an add, then a replacement
+        sc = _fresh()
+        p, q, w, z, t = M.Square(), M.Circle(), M.Dot(), M.Star(), M.Triangle()
+        F = M.VGroup(p, q)
+        sc.add(F)
+        sc.add_foreground_mobjects(w)
+        for k in order:
+            sc.play(M.FadeOut(w) if k == "x" else M.FadeIn(z))
+        sc.play(M.ReplacementTransform(p, t))
+        names = {id(F): "F", id(p): "p", id(q): "q", id(w): "w", id(z): "z", id(t): "t"}
+        out[f"a1_{order}"] = {"F": _names_of(F.submobjects, names), "mobjects": _names_of(sc.mobjects, names),
+                              "foreground": _names_of(sc.foreground_mobjects, names)}
+
+    sc = _fresh()  # the residual: a replace before the timeline where the SDK's search differs
+    x, y, p = M.Square(), M.Circle(), M.Square()
+    h, eq = M.VGroup(x, y), M.MathTex("a", "+", "b")
+    eq.add(p)
+    sc.add(h, eq)
+    sc.add(eq[1])
+    sc.replace(p, x)
+    names = {id(x): "x", id(y): "y", id(p): "p"}
+    out["residual"] = {"h": _names_of(h.submobjects, names)}
+    sc.play(M.FadeOut(h))
+    out["residual"]["on"] = _on(sc, {"x": x, "y": y})
+    return out
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -393,7 +501,7 @@ def moved_after(s):
 
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
-         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review]
+         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3]
 
 
 def _writable(case) -> bool:

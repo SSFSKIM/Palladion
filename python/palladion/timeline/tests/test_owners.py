@@ -763,6 +763,212 @@ def test_a6_adds_at_one_instant_inside_a_timed_parallel_build():
     assert w.owner is None and REVIEW["a6"][0] == "t"
 
 
+# -- the third round's cases (each against the pinned Manim: `owners_manim.json`'s `review3`) ---
+R3 = MANIM["review3"]
+
+
+def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where():
+    """The model does not port the play that breaks `TransformMatchingShapes`' groups apart
+    (no shape keys), so it stops there. What comes after (an unordered pair whose order
+    decides where `ReplacementTransform(p, t)` writes, then a fade of `E`) is not judged
+    by the model, and Manim writes `t` into `E` in one order: the scene is refused, naming
+    the construct and its line."""
+    assert R3["p1_1_xy"] != R3["p1_1_yx"]
+    a, z, b, v, c, p, t = Square(), Dot(), Square(), Circle(), Dot(), Square(), Triangle()
+    m, E = VGroup(v, c), VGroup(p, v)
+    tms = TransformMatchingShapes(a, b)
+    s = scene(m, E, a, timeline=Sequential(
+        Parallel(Sequential(Wait(2), Hold(), FadeIn(VGroup(a, z))), tms),
+        Parallel(Sequential(Hold(), FadeOut(c)), Sequential(Hold(), FadeIn(m))),
+        ReplacementTransform(p, t), FadeOut(E)))
+    with pytest.raises(O.ModelStopped) as e:
+        s.to_wire()
+    assert f"at {at(tms)}" in str(e.value) or "TransformMatchingShapes" in str(e.value)
+
+
+def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
+    """`g.add(q)` after `s.replace(p, t)`: Manim's `g` is `[t, r, q]`, and the replacement
+    of `q` writes `u` into it, so the fade of `g` is refused with Manim's members."""
+    p, r, t, q, u = Square(), Circle(), Triangle(), Dot(), Star()
+    g = VGroup(p, r)
+    s = TL.Scene(fps=30)
+    s.add(g)
+    s.replace(p, t)
+    g.add(q)
+    s.timeline = Sequential(ReplacementTransform(q, u), FadeOut(g))
+    assert _named(refused(s), t=t, r=r, u=u) == R3["p1_2"]
+
+
+def test_p1_3_an_owner_is_judged_against_the_sdks_members():
+    """Manim's search puts `p` into `h` before the timeline where the SDK's does not (the
+    SDK's `h` holds `[x, y]`); the replacements `p -> u -> p` leave Manim's `h` as it was
+    before the timeline, `[p, y]`, which is not the SDK's: the fade of `h` is refused."""
+    x, y, p, u = Square(), Circle(), Triangle(), Star()
+    h = VGroup(x, y)
+    s = TL.Scene(fps=30)
+    s.add(h)
+    s.bring_to_back(VGroup(y))
+    s.replace(x, p)
+    s.timeline = Sequential(ReplacementTransform(p, u), ReplacementTransform(u, p), FadeOut(h))
+    assert _named(refused(s), p=p, y=y) == R3["p1_3"]["h"]
+
+
+def test_p1_4_a_descendant_of_the_replaced_source_brought_back_refuses_the_covered_fade():
+    assert R3["p1_4"]["p"] is True
+    p, b, r, t, q = Square(), Circle(), Star(), Triangle(), Dot()
+    a = VGroup(p, b)
+    g = VGroup(a, r)
+    refused(scene(g, q, timeline=Sequential(ReplacementTransform(a, t), ReplacementTransform(q, p), FadeOut(g, t))))
+
+
+def test_p2_5_an_animation_groups_own_group_brings_its_members_on():
+    assert R3["p2_5"]["p"] is True
+    p, r, t, w, x = Square(), Circle(), Triangle(), Star(), Dot()
+    g = VGroup(p, r)
+    refused(scene(g, x, timeline=Sequential(ReplacementTransform(p, t),
+                                            AnimationGroup(Indicate(x), group=VGroup(p, w)), FadeOut(g, t))))
+
+
+def test_p2_6_a_group_set_up_before_its_replacement_brings_nothing_back():
+    """The animation group's group is `g` itself, set up at its start, before its
+    replacement's clean-up: the fade of `g` and `t` takes off what Manim's does."""
+    assert R3["p2_6"]["g"] == ["t", "r"] and not any(R3["p2_6"]["on"].values())
+    p, r, t = Square(), Circle(), Triangle()
+    g = VGroup(p, r)
+    scene(g, timeline=Sequential(AnimationGroup(ReplacementTransform(p, t), group=g), FadeOut(g, t))).to_wire()
+
+
+def _two_owners(written: str, fixed: bool = False):
+    p, r, q, w, t, u, d = Square(), Circle(), Square(), Circle(), Triangle(), Star(), Dot()
+    g, h = VGroup(p, r), VGroup(q, w)
+    if written == "variadic":
+        out = (FadeOut(VGroup(t, g[1]), d, target_position=VGroup(u, h[1])) if fixed
+               else FadeOut(g, d, target_position=h))
+    else:
+        out = (FadeOut(VGroup(t, g[1]), target_position=VGroup(t, g[1])) if fixed
+               else FadeOut(g, target_position=g))
+    return scene(g, h, d, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, u), out))
+
+
+@pytest.mark.parametrize("written, remedy", [
+    ("variadic", "FadeOut(VGroup(t, g[1]), d, target_position=VGroup(u, h[1]))"),
+    ("repeated", "FadeOut(VGroup(t, g[1]), target_position=VGroup(t, g[1]))"),
+])
+def test_p2_7_the_remedy_rewrites_every_occurrence(written, remedy, pld_ir):
+    assert MANIM["held"]["r3_g"] == ["t", "g[1]"] and MANIM["held"]["r3_h"] == ["u", "h[1]"]
+    err = refused(_two_owners(written))
+    assert err.rewritten == remedy
+    _package(pld_ir, _two_owners(written, fixed=True))
+
+
+def test_p2_8_an_unnamed_target_in_an_argument_asks_for_a_name():
+    """`h`'s new member is a `Star()` with no name: the message asks for it to be bound at
+    its replacement, writing out the rest of the remedy, and says nothing of an owner
+    drawing itself."""
+    p, r, q, w, t = Square(), Circle(), Square(), Circle(), Triangle()
+    g, h = VGroup(p, r), VGroup(q, w)
+    s = scene(g, h, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, Star()),
+                                        FadeOut(g, target_position=h)))
+    err = refused(s)
+    msg = str(err)
+    assert err.rewritten is None and "draws itself" not in msg
+    assert "FadeOut(VGroup(t, g[1]), target_position=VGroup(<the target of the ReplacementTransform at" in msg
+    assert "binding each target named `<...>` to a name at its replacement" in msg
+
+
+def _crossed(ordered: bool, unpin: bool = False):
+    """The shared case, its first branch anchored to the second's start."""
+    s, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E, m = VGroup(s, b), VGroup(b, c)
+    out, back = Sequential(Hold(), FadeOut(c)), Sequential(Hold(), FadeIn(m))
+    if not unpin:
+        out.at(back.start)
+    both = Sequential(out, back) if ordered else Parallel(out, back)
+    return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
+
+
+def test_p2_9_the_order_remedy_names_an_anchor_that_crosses_the_branches(pld_ir):
+    from palladion.timeline.scenelist import OrderRefused
+
+    s, (out, back) = _crossed(False)
+    with pytest.raises(OrderRefused) as e:
+        s.to_wire()
+    assert [x is out for x in e.value.unpinned] == [True]
+    assert f"taking off the `.at` of the Sequential at {at(out)}" in str(e.value)
+    assert pld_ir.build(_crossed(True)[0]).returncode != 0
+    _package(pld_ir, _crossed(True, unpin=True)[0])
+
+
+def test_a1_a_removal_reaches_the_foreground():
+    """A fade out of a foreground entry beside an add (which puts the foreground back on
+    top), then a replacement of a member of a group on the list: the removal changes the
+    foreground list every add reads, so it reaches the foreground's families, and the pair
+    is refused. (The pinned Manim's two orders agree here: `a1_*`; the rule refuses what
+    it cannot prove, and an edit of the foreground list is not proved apart.)"""
+    p, q, w, z, t = Square(), Circle(), Dot(), Star(), Triangle()
+    F = VGroup(p, q)
+    s = TL.Scene(fps=30)
+    s.add(F)
+    s.add_foreground_mobjects(w)
+    s.timeline = Sequential(Parallel(Sequential(Hold(), FadeOut(w)), Sequential(Hold(), FadeIn(z))),
+                            ReplacementTransform(p, t))
+    from palladion.timeline.scenelist import OrderRefused
+
+    assert R3["a1_xy"]["F"] == R3["a1_yx"]["F"] == ["t", "q"]
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
+def test_a3_an_anchor_from_outside_into_a_parallel_turns_its_windows_off():
+    """The shared case timed by its waits, with an item outside the Parallel ending at its
+    first branch's end: the anchor reaches into the tree, so its windows are off and the
+    pair is refused (Manim's two orders differ: `shared`)."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    s_, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E, m = VGroup(s_, b), VGroup(b, c)
+    first, second = Sequential(Wait(1), FadeOut(c)), Sequential(Wait(3), FadeIn(m))
+    s = scene(m, E, timeline=Sequential(Parallel(Parallel(first, second), Hold().until(first.end)),
+                                        ReplacementTransform(s_, t)))
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
+def test_a4_a_succession_in_a_parallel_turns_its_windows_off():
+    """The group's rate function moves its member's set-up from 3 s (its linear clock) to
+    about 1.4 s, before the other branch's fade at 2 s: the model does not keep the
+    solver's clock, so a `Succession` turns the windows off and the pair is refused."""
+    from palladion import rate as R
+    from palladion.timeline.scenelist import OrderRefused
+
+    s_, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E, m = VGroup(s_, b), VGroup(b, c)
+    s = scene(m, E, timeline=Sequential(Parallel(Sequential(Wait(1), FadeOut(c)),
+                                                 Succession(Wait(3), FadeIn(m), rate_func=R.rush_from)),
+                                        ReplacementTransform(s_, t)))
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
+def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_remedy_builds(pld_ir):
+    """Both leaves pinned at 2 s: nothing proves which begins or ends first, so the pair is
+    refused; the remedy, the second's pin taken off, builds a package."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    def make(ordered, unpin=False):
+        s_, b, c, t = Square(), Circle(), Dot(), Triangle()
+        E, m = VGroup(s_, b), VGroup(b, c)
+        out, back = FadeOut(c).at(2), (FadeIn(m) if unpin else FadeIn(m).at(2))
+        both = Sequential(out, back) if ordered else Parallel(out, back)
+        return scene(m, E, timeline=Sequential(both, ReplacementTransform(s_, t))), back
+
+    s, back = make(False)
+    with pytest.raises(OrderRefused) as e:
+        s.to_wire()
+    assert [x is back for x in e.value.unpinned] == [True]
+    _package(pld_ir, make(True, unpin=True)[0])
+
+
 # -- the table ------------------------------------------------------------------------------
 def table(s) -> O.Owners:
     return Compiler(s).owners
