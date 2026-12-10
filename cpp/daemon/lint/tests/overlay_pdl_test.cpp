@@ -7,6 +7,7 @@
 // pixel (80, 45), +Y up. A frame point (x, y) is the pixel point (80 + 10 x, 45 - 10 y).
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 
@@ -257,6 +258,50 @@ TEST(OverlayPdl, StrokeIsExpandedInPixels) {
   EXPECT_NEAR(q.bbox[1], 64, 0.01);
   EXPECT_NEAR(q.bbox[3], 66, 0.01);
   EXPECT_NEAR(std::abs(area(dl, dl.nodes[1].path)), 80 + M_PI, 0.05);
+}
+
+TEST(OverlayPdl, AStrokeWhoseEndsCoincideInFrameUnitsIsJoinedAsTheRendererJoinsIt) {
+  // The renderer's decision (curve::stroke_draw, C1 K5.c): a subpath whose first and last points
+  // are one by the pinned Manim's test in frame units, after the draw's transform, is stroked
+  // closed. Each draw is a 2 x 2 square, 0.4 units wide with butt caps and miter joins.
+  Snapshot s;
+  auto stroked = [&](const Outline& o, std::array<float, 6> m = {1, 0, 0, 1, 0, 0}) -> S::Draw2DT& {
+    S::Draw2DT& d = s.draw(o, {1, 1, 1, 1}, 1, m);
+    d.stroke = std::make_unique<S::StrokeT>();
+    d.stroke->width = 0.4f;
+    d.stroke->cap = S::LineCap::Butt;
+    return d;
+  };
+  auto open = [](float gap) { return Outline().move(-1, -1).line(1, -1).line(1, 1).line(-1, 1).line(-1, -1 + gap); };
+  stroked(square());          // 0: closed
+  stroked(open(5e-6f));       // 1: 5e-6 short, within 1e-6 + 1e-5 at |y| = 1: joined
+  stroked(open(2e-5f));       // 2: 2e-5 short: capped
+  S::Draw2DT& r = stroked(open(5e-6f));  // 3: as 1, from a float64 resource
+  s.as_resource(r, open(5e-6f), 3);
+  // 4: a square of side 2e-5 whose gap of 5e-11 is within the tolerance where it lies, scaled by
+  // 1e5 into the frame, where the gap is 5e-6: joined. 5: its gap 2e-10 becomes 2e-5: capped.
+  auto small = [](float gap) {
+    return Outline().move(-1e-5f, -1e-5f).line(1e-5f, -1e-5f).line(1e-5f, 1e-5f).line(-1e-5f, 1e-5f).line(-1e-5f, -1e-5f + gap);
+  };
+  stroked(small(5e-11f), {1e5f, 0, 0, 1e5f, 0, 0});
+  stroked(small(2e-10f), {1e5f, 0, 0, 1e5f, 0, 0});
+  pdl::DisplayList dl = s.pdl();
+  ASSERT_EQ(dl.nodes.size(), 6u);
+  auto outline = [&](int i) { return std::pair{verbs_of(dl, dl.nodes[i].path), points_of(dl, dl.nodes[i].path)}; };
+  // Joined, a closed square's outline is two contours (its outer and inner sides); capped, the
+  // open one's is one (a side, the end cap, the other side back, the start cap).
+  auto contours = [&](int i) {
+    const std::vector<std::uint8_t> v = verbs_of(dl, dl.nodes[i].path);
+    return std::count(v.begin(), v.end(), std::uint8_t(pdl::MoveTo));
+  };
+  EXPECT_EQ(contours(0), 2);
+  EXPECT_NEAR(std::abs(area(dl, dl.nodes[0].path)), 24.0 * 24.0 - 16.0 * 16.0, 0.05);
+  for (int i : {1, 3}) EXPECT_EQ(outline(i), outline(0)) << i;
+  EXPECT_EQ(contours(2), 1);
+  // Scaled, the points differ from the unscaled square's in their last bits; what is decided is
+  // the same.
+  EXPECT_EQ(contours(4), 2);
+  EXPECT_EQ(contours(5), 1);
 }
 
 TEST(OverlayPdl, ResourcePathMatchesInline) {
