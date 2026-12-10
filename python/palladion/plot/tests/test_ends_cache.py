@@ -24,10 +24,11 @@ import pytest
 
 from palladion.core import Group as CoreGroup
 from palladion.expr import Expr
-from palladion.mobject import Group, Owner, ValueTracker
+from palladion.geometry.arc import TipableVMobject
 from palladion.layout import Flex
+from palladion.mobject import Group, Owner, ValueTracker
 from palladion.mobject.handle import settling
-from palladion.plot import Axes, NumberLine
+from palladion.plot import Axes, NumberLine, number_line
 from palladion.plot.number_line import HITS, ends_cache
 
 SEEDS = (1, 2, 3, 4)
@@ -251,21 +252,36 @@ def _scene(rng: random.Random, log: list) -> None:
             other()
 
 
+def _counting(read, counts: list):
+    """`read` (an uncached end read) counting its calls in `counts[0]`. The wrapper's code is
+    compiled under the library's own file name, so the frame walk that names the author's
+    method in a refusal (`handle._authored_method`, `expr._internal`) passes over it as it
+    passes over the library: a wrapper in this file would change the method named."""
+    ns = {"read": read, "counts": counts}
+    exec(compile("def counted(self):\n    counts[0] += 1\n    return read(self)\n", number_line.__file__, "exec"),
+         ns)
+    return ns["counted"]
+
+
 @pytest.mark.parametrize("seed", SEEDS)
-def test_cached_ends_are_the_uncached_ones(seed) -> None:
+def test_cached_ends_are_the_uncached_ones(seed, monkeypatch) -> None:
+    counts = [0]
+    for name in ("get_start", "get_end"):  # the reads `NumberLine._end` makes when it does not serve
+        monkeypatch.setattr(TipableVMobject, name, _counting(getattr(TipableVMobject, name), counts))
     runs = {}
     for on in (True, False):
         log: list = []
-        hits = HITS[0]
+        hits, counts[0] = HITS[0], 0
         with ends_cache(on):
             _scene(random.Random(seed), log)
-        runs[on] = (log, HITS[0] - hits)
-    (cached, hits), (plain, plain_hits) = runs[True], runs[False]
+        runs[on] = (log, HITS[0] - hits, counts[0])
+    (cached, hits, cached_reads), (plain, plain_hits, plain_reads) = runs[True], runs[False]
     assert len(cached) == len(plain)
     for i, (a, b) in enumerate(zip(cached, plain, strict=True)):
         assert a == b, f"step {i}: cached {a!r:.300} != uncached {b!r:.300}"
-    # The cache served, and only when on.
-    assert hits > 100 and plain_hits == 0, (hits, plain_hits)
+    # The cache served, only when on, and in place of most of the uncached reads.
+    assert plain_hits == 0, plain_hits
+    assert hits > 0 and cached_reads < plain_reads / 2, (hits, cached_reads, plain_reads)
     kinds = {e[0] for e in plain}
     assert {"region in", "start with region", "copy", "enter owner", "remove axis", "node", "into layout",
             "expr shift"} <= kinds, kinds
@@ -278,7 +294,7 @@ def _ends_after_reuse(on: bool) -> list:
     with ends_cache(on):
         a = Axes(x_range=(-3, 5, 1), y_range=(-2, 4, 1), x_length=6, y_length=4)
         line = a.x_axis
-        for _ in range(4):
+        for _ in range(20):
             out.append(line.get_start_and_end())
             line.pop_tips()  # the tip goes, and with it its node
             gc.collect()
