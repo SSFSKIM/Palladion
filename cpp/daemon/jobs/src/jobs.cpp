@@ -20,6 +20,7 @@
 #include "palladion/daemon/lint/lint.h"
 #include "palladion/daemon/jobs/schema_id.h"
 #include "palladion/daemon/jobs/wire/jobs_generated.h"
+#include "palladion/eval/frame_of.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "palladion/ir/keys.h"
@@ -256,6 +257,32 @@ std::vector<std::int64_t> frames_of(const flatbuffers::Vector<std::int64_t>* v, 
   } else {
     for (std::int64_t f = 0; f < pkg.frame_count(); ++f) out.push_back(f);
   }
+  return out;
+}
+
+// The index each of a keys request's descriptors names (eval::frame_of, the one resolver of both
+// forms); every frame when there are none. Nothing, with a FRAME_UNRESOLVED for each descriptor
+// that names no frame, when any does.
+std::optional<std::vector<std::int64_t>> resolve_descriptors(
+    const flatbuffers::Vector<flatbuffers::Offset<W::FrameDescriptor>>* v, const dl::PackageFrames& pkg,
+    ir::Diagnostics& d) {
+  const schema::ScenePackage& package = *pkg.container().package();
+  std::vector<std::int64_t> out;
+  if (!v || v->size() == 0) {
+    for (std::int64_t f = 0; f < pkg.frame_count(); ++f) out.push_back(f);
+    return out;
+  }
+  bool ok = true;
+  for (const W::FrameDescriptor* x : *v) {
+    const std::optional<std::int64_t> f =
+        x->anchor() ? eval::frame_of(package, x->anchor()->string_view(),
+                                     x->edge() == W::FrameEdge::End ? eval::FrameEdge::End : eval::FrameEdge::Start,
+                                     x->offset(), d)
+                    : eval::frame_of(package, x->frame(), d);
+    if (f) out.push_back(*f);
+    else ok = false;
+  }
+  if (!ok) return std::nullopt;
   return out;
 }
 
@@ -917,9 +944,14 @@ JobReply frame_job(const JobRequest& q) {
     return reply_of(fbb, b.Finish());
   }
   require_frames(*pkg, "frame");
-  if (r.frame() < 0 || r.frame() >= pkg->frame_count())
-    throw JobError("frame " + std::to_string(r.frame()) + " is not a frame of the package (0 to " +
-                   std::to_string(pkg->frame_count() - 1) + ")");
+  // The index resolved as keys resolves a descriptor's (eval::frame_of), so the two agree.
+  if (!eval::frame_of(*pkg->container().package(), r.frame(), d)) {
+    const auto oc = outcome(fbb, false, d);
+    W::FrameReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    b.add_job_seconds(seconds_since(job_start));
+    return reply_of(fbb, b.Finish());
+  }
   const fs::path out = resolve(q, r.out(), "PNG");
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
@@ -992,6 +1024,15 @@ JobReply keys_job(const JobRequest& q) {
     b.add_outcome(oc);
     return reply_of(fbb, b.Finish());
   }
+  // Descriptors are resolved before the device is opened: one that names no frame costs nothing.
+  const std::optional<std::vector<std::int64_t>> resolved = resolve_descriptors(r.frames(), *pkg, d);
+  if (!resolved) {
+    const auto oc = outcome(fbb, false, d);
+    W::KeysReplyBuilder b(fbb);
+    b.add_outcome(oc);
+    return reply_of(fbb, b.Finish());
+  }
+  const std::vector<std::int64_t>& frames = *resolved;
   Gpu& g = gpu();
   // The preset is resolved for this device without building a renderer: keys render nothing.
   const W::RenderSettings* s = r.settings();
@@ -1002,8 +1043,8 @@ JobReply keys_job(const JobRequest& q) {
   if (!preset) throw JobError("preset " + name + ": " + error);
   const ir::Hash epoch = dl::render_epoch(build_id(q), g.device->caps());
   const std::uint32_t steps = preset->table.settings ? std::max(1u, preset->table.settings->shutter_steps) : 1u;
-  const std::vector<std::int64_t> frames = frames_of(r.frames(), *pkg);
   std::vector<std::string> fk, rk;
+  std::vector<flatbuffers::Offset<W::ClipKeys>> within;
   for (std::int64_t f : frames) {
     std::optional<std::vector<std::uint8_t>> snap = pkg->snapshot(f, steps, d);
     if (!snap) {
@@ -1015,6 +1056,10 @@ JobReply keys_job(const JobRequest& q) {
     const ir::Hash k = *ir::frame_key(*snap);
     fk.push_back(k.hex());
     rk.push_back(ir::render_key(k, preset->key, epoch).hex());
+    std::vector<flatbuffers::Offset<flatbuffers::String>> keys;
+    for (std::string_view key : eval::clips_within(*pkg->container().package(), f))
+      keys.push_back(fbb.CreateString(key.data(), key.size()));
+    within.push_back(W::CreateClipKeys(fbb, fbb.CreateVector(keys)));
   }
   const auto oc = outcome(fbb, true, d);
   const auto ep = fbb.CreateString(epoch.hex());
@@ -1022,6 +1067,7 @@ JobReply keys_job(const JobRequest& q) {
   const auto fv = fbb.CreateVector(frames);
   const auto fkv = fbb.CreateVectorOfStrings(fk);
   const auto rkv = fbb.CreateVectorOfStrings(rk);
+  const auto wv = fbb.CreateVector(within);
   W::KeysReplyBuilder b(fbb);
   b.add_outcome(oc);
   b.add_render_epoch(ep);
@@ -1029,6 +1075,7 @@ JobReply keys_job(const JobRequest& q) {
   b.add_frames(fv);
   b.add_frame_keys(fkv);
   b.add_render_keys(rkv);
+  b.add_within(wv);
   return reply_of(fbb, b.Finish());
 }
 

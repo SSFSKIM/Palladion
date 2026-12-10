@@ -54,6 +54,36 @@ TEST(CliArgs, IntegerFromTheLiteral) {
     EXPECT_FALSE(args::integer(bad)) << bad;
 }
 
+std::optional<args::FrameDescriptor> desc(const char* text) {
+  std::string error;
+  const std::optional<json::Value> v = json::parse(text, error);
+  EXPECT_TRUE(v) << text << ": " << error;
+  return v ? args::descriptor(*v) : std::nullopt;
+}
+
+TEST(CliArgs, AFrameDescriptorIsExactlyOneOfTwoForms) {
+  const auto i = desc(R"({"v": 1, "frame": -2})");  // the daemon, not the parser, refuses it off the grid
+  ASSERT_TRUE(i && i->frame);
+  EXPECT_EQ(*i->frame, -2);
+  const auto a = desc(R"({"v": 1, "anchor": "shots/a", "edge": "end", "offset": -1})");
+  ASSERT_TRUE(a && !a->frame);
+  EXPECT_EQ(a->anchor, "shots/a");
+  EXPECT_TRUE(a->end);
+  EXPECT_EQ(a->offset, -1);
+  const auto s = desc(R"({"edge": "start", "anchor": "x", "v": 1})");  // offset 0 when absent
+  ASSERT_TRUE(s && !s->frame);
+  EXPECT_FALSE(s->end);
+  EXPECT_EQ(s->offset, 0);
+  for (const char* bad : {
+           R"({"frame": 3})", R"({"v": 2, "frame": 3})", R"({"v": "1", "frame": 3})", R"({"v": 1, "frame": 1.5})",
+           R"({"v": 1, "frame": 1e3})", R"({"v": 1, "frame": 3, "note": "x"})",  // an unknown member
+           R"({"v": 1, "frame": 3, "anchor": "a", "edge": "start"})",           // both forms
+           R"({"v": 1, "anchor": "a"})", R"({"v": 1, "anchor": "a", "edge": "middle"})",
+           R"({"v": 1, "anchor": 7, "edge": "start"})", R"({"v": 1, "anchor": "a", "edge": "start", "ofset": 2})",
+           R"({"v": 1, "anchor": "a", "edge": "start", "offset": 0.5})", R"({"v": 1})", R"([1])", R"(3)"})
+    EXPECT_FALSE(desc(bad)) << bad;
+}
+
 TEST(CliArgs, PackageHashFromTheHeader) {
   const auto path = std::filesystem::temp_directory_path() / "pld_cli_parse_test.pldn";
   std::string header(128, '\0');

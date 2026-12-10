@@ -74,6 +74,35 @@ std::optional<std::int64_t> integer(std::string_view text) {
   return v ? std::optional<std::int64_t>(-*v) : std::nullopt;
 }
 
+std::optional<FrameDescriptor> descriptor(const json::Value& v) {
+  using T = json::Value::Type;
+  if (v.type != T::Object) return std::nullopt;
+  const json::Value* ver = v.get("v");
+  if (!ver || ver->type != T::Number || ver->number != 1) return std::nullopt;
+  auto integer_of = [](const json::Value* x) -> std::optional<std::int64_t> {
+    return x && x->type == T::Number ? integer(x->text) : std::nullopt;
+  };
+  FrameDescriptor d;
+  if (const json::Value* fr = v.get("frame")) {
+    if (v.fields.size() != 2 || !(d.frame = integer_of(fr))) return std::nullopt;
+    return d;
+  }
+  const json::Value* anchor = v.get("anchor");
+  const json::Value* edge = v.get("edge");
+  const json::Value* offset = v.get("offset");
+  if (!anchor || anchor->type != T::String || !edge || edge->type != T::String ||
+      (edge->text != "start" && edge->text != "end") || v.fields.size() != (offset ? 4u : 3u))
+    return std::nullopt;
+  d.anchor = anchor->text;
+  d.end = edge->text == "end";
+  if (offset) {
+    const std::optional<std::int64_t> k = integer_of(offset);
+    if (!k) return std::nullopt;
+    d.offset = *k;
+  }
+  return d;
+}
+
 std::optional<std::string> package_hash(const std::filesystem::path& file, std::string& error) {
   // The container header (palladion/ir/container.h): "PLDN", version, flags (bit 0 built), and
   // at byte 48 the 32-byte package hash.

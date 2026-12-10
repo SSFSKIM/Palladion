@@ -6,6 +6,11 @@ import flatbuffers
 from flatbuffers.compat import import_numpy
 np = import_numpy()
 
+class FrameEdge(object):
+    Start = 0
+    End = 1
+
+
 class RenderSettings(object):
     __slots__ = ['_tab']
 
@@ -957,6 +962,124 @@ def SheetReplyEnd(builder):
 
 
 
+class FrameDescriptor(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = FrameDescriptor()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsFrameDescriptor(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # FrameDescriptor
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # FrameDescriptor
+    def Frame(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # FrameDescriptor
+    def Anchor(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # FrameDescriptor
+    def Edge(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # FrameDescriptor
+    def Offset(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+def FrameDescriptorStart(builder):
+    builder.StartObject(4)
+
+def FrameDescriptorAddFrame(builder, frame):
+    builder.PrependInt64Slot(0, frame, 0)
+
+def FrameDescriptorAddAnchor(builder, anchor):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(anchor), 0)
+
+def FrameDescriptorAddEdge(builder, edge):
+    builder.PrependUint8Slot(2, edge, 0)
+
+def FrameDescriptorAddOffset(builder, offset):
+    builder.PrependInt64Slot(3, offset, 0)
+
+def FrameDescriptorEnd(builder):
+    return builder.EndObject()
+
+
+
+class ClipKeys(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = ClipKeys()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsClipKeys(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    # ClipKeys
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ClipKeys
+    def Keys(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return ""
+
+    # ClipKeys
+    def KeysLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # ClipKeys
+    def KeysIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+def ClipKeysStart(builder):
+    builder.StartObject(1)
+
+def ClipKeysAddKeys(builder, keys):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(keys), 0)
+
+def ClipKeysStartKeysVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def ClipKeysEnd(builder):
+    return builder.EndObject()
+
+
+
 class KeysRequest(object):
     __slots__ = ['_tab']
 
@@ -1003,16 +1126,13 @@ class KeysRequest(object):
     def Frames(self, j):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
         if o != 0:
-            a = self._tab.Vector(o)
-            return self._tab.Get(flatbuffers.number_types.Int64Flags, a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 8))
-        return 0
-
-    # KeysRequest
-    def FramesAsNumpy(self):
-        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
-        if o != 0:
-            return self._tab.GetVectorAsNumpy(flatbuffers.number_types.Int64Flags, o)
-        return 0
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = FrameDescriptor()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
 
     # KeysRequest
     def FramesLength(self):
@@ -1049,7 +1169,7 @@ def KeysRequestAddFrames(builder, frames):
     builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(frames), 0)
 
 def KeysRequestStartFramesVector(builder, numElems):
-    return builder.StartVector(8, numElems, 8)
+    return builder.StartVector(4, numElems, 4)
 
 def KeysRequestAddPackageHash(builder, packageHash):
     builder.PrependUOffsetTRelativeSlot(4, flatbuffers.number_types.UOffsetTFlags.py_type(packageHash), 0)
@@ -1168,8 +1288,32 @@ class KeysReply(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(14))
         return o == 0
 
+    # KeysReply
+    def Within(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = ClipKeys()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # KeysReply
+    def WithinLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # KeysReply
+    def WithinIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        return o == 0
+
 def KeysReplyStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def KeysReplyAddOutcome(builder, outcome):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(outcome), 0)
@@ -1196,6 +1340,12 @@ def KeysReplyAddRenderKeys(builder, renderKeys):
     builder.PrependUOffsetTRelativeSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(renderKeys), 0)
 
 def KeysReplyStartRenderKeysVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def KeysReplyAddWithin(builder, within):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(within), 0)
+
+def KeysReplyStartWithinVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def KeysReplyEnd(builder):

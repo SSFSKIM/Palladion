@@ -1,7 +1,7 @@
 // palladiond's K9 jobs driven in process (register_jobs), on requests the daemon must refuse
 // before it opens a device: a package file that no longer holds the package the request names,
 // a package whose scene has no frame, a blob table the build path would refuse, a sheet too
-// large to allocate.
+// large to allocate, a frame descriptor that names no frame of the scene (keys and frame).
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -67,6 +67,64 @@ TEST(Jobs, AFramelessPackageIsRefusedByEveryFrameJob) {
   flatbuffers::FlatBufferBuilder p;
   p.Finish(W::CreatePickRequestDirect(p, schema_id(), pkg.c_str(), 0, 0, &at, hash.c_str()));
   expect_refused([&] { daemon.call<W::PickReply>("pick", p); }, "no frames");
+  EXPECT_FALSE(fs::exists(out));
+}
+
+// An unknown anchor or an index off the grid fails keys with FRAME_UNRESOLVED before the
+// device is opened (this test has none), each refused descriptor named, nothing clamped.
+TEST(Jobs, KeysRefusesADescriptorThatNamesNoFrame) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "clip.pldn";
+  const std::string hash = write_package(pkg, square_with_clip());
+  auto keys = [&](auto make) {
+    flatbuffers::FlatBufferBuilder b;
+    const std::vector<flatbuffers::Offset<W::FrameDescriptor>> frames = make(b);
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", 64, 36),
+                                        &frames, hash.c_str()));
+    return daemon.call<W::KeysReply>("keys", b);
+  };
+  const auto* unknown = keys([](auto& b) {
+    return std::vector{at_anchor(b, "shots/other", W::FrameEdge::Start, 0)};
+  });
+  EXPECT_FALSE(unknown->outcome()->ok());
+  EXPECT_TRUE(has_code(unknown->outcome(), "FRAME_UNRESOLVED"));
+  EXPECT_NE(diagnostics(unknown->outcome()).find("anchor \"shots/other\" (start, offset 0): no generated clip of the "
+                                                 "scene has this key; the scene has 30 frames"),
+            std::string::npos)
+      << diagnostics(unknown->outcome());
+  EXPECT_FALSE(unknown->frames());
+
+  // Off the grid either way, through the anchor and the index form, each named; the good one
+  // beside them does not let the job through.
+  const auto* off = keys([](auto& b) {
+    return std::vector{at_anchor(b, "shots/mid", W::FrameEdge::Start, -11), at_anchor(b, "shots/mid", W::FrameEdge::End, 10),
+                       at_index(b, 30), at_index(b, 5)};
+  });
+  const std::string m = diagnostics(off->outcome());
+  EXPECT_FALSE(off->outcome()->ok());
+  EXPECT_NE(m.find("anchor \"shots/mid\" (start, offset -11) reaches frame -1, outside the scene's 30 frames (0 to 29)"),
+            std::string::npos) << m;
+  EXPECT_NE(m.find("anchor \"shots/mid\" (end, offset 10) reaches frame 30, outside the scene's 30 frames"),
+            std::string::npos) << m;
+  EXPECT_NE(m.find("frame 30 is outside the scene's 30 frames"), std::string::npos) << m;
+}
+
+// The frame job checks its index with the same resolver, before the device.
+TEST(Jobs, FrameRefusesAnIndexOffTheGrid) {
+  Daemon daemon;
+  const fs::path pkg = daemon.dir / "clip.pldn";
+  const std::string hash = write_package(pkg, square_with_clip());
+  const fs::path out = daemon.dir / "f.png";
+  for (std::int64_t f : {std::int64_t{30}, std::int64_t{-1}}) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                         W::CreateRenderSettingsDirect(b, "preview", 64, 36), f, out.c_str()));
+    const auto* r = daemon.call<W::FrameReply>("frame", b);
+    EXPECT_FALSE(r->outcome()->ok());
+    EXPECT_TRUE(has_code(r->outcome(), "FRAME_UNRESOLVED")) << diagnostics(r->outcome());
+    EXPECT_NE(diagnostics(r->outcome()).find("frame " + std::to_string(f) + " is outside the scene's 30 frames"),
+              std::string::npos);
+  }
   EXPECT_FALSE(fs::exists(out));
 }
 
