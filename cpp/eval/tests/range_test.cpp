@@ -3883,5 +3883,183 @@ TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
               static_cast<unsigned long long>(tally.refused));
 }
 
+// ------------------------------------------------------------------ framed reads under avoidance
+
+// The ledger's range row, for framed reads (Read.frame; scene.cpp relative()): containment against
+// the scene evaluator with no tolerance at the row's instants (2), and an enclosure exact up to
+// rounding where the reads are constant, tightening as the range shrinks (3). Each channel (World,
+// AnchorBox, PointsBox), with no view group (frames F and A, ancestors other than the root) and
+// under one (frames G and F, F an ancestor below G). Between each frame and the read target sits
+// L, placed as avoidance places a node (layout poses, a step and a travel), and every level moves:
+// A and F translate, turn and scale, L turns, X slides.
+struct FramedScene {
+  std::uint32_t a = 0, f = 0, l = 0, x = 0;
+  std::uint32_t view = kWorldFrame;
+  std::int64_t frame = 0;
+  struct Reader {
+    std::uint32_t node;
+    std::string name;  // the channel and the frame
+  };
+  std::vector<Reader> readers;
+  Later later;
+};
+
+FramedScene framed_scene(Package& s, bool view) {
+  FramedScene out;
+  const std::uint32_t one = s.frames(12), two = s.frames(12), hold = s.frames(6);
+  s.t().root = s.seq({one, two, hold});
+  out.frame = s.frame;
+  std::uint32_t top = 0;
+  if (view) {
+    top = out.view = s.group();
+    s.pkg->composition->nodes[top]->key = "view";
+    s.pkg->composition->view_group = top;
+    s.base(top, P::Translation, constant({0.5, -1, 0}));
+    s.tween(top, P::Scale, one, constant({1, 1, 1}), constant({3, 3, 1}));
+    s.base(top, P::StrokeScale, expr({abs(self_scale_x(s, top)).id}));
+  }
+  out.a = s.group(top);
+  s.tween(out.a, P::Translation, one, constant({0, 0, 0}), constant({1.5, -0.5, 0}));
+  s.tween(out.a, P::Angle, two, constant({0}), constant({0.5}));
+  s.base(out.a, P::Scale, constant({1.2, 0.9, 1}));
+  out.f = s.group(out.a);
+  s.tween(out.f, P::Translation, two, constant({0.3, 0.2, 0}), constant({-0.4, 0.6, 0}));
+  s.base(out.f, P::Angle, constant({0.3}));
+  s.tween(out.f, P::Scale, one, constant({1, 1, 1}), constant({1.4, 0.7, 1}));
+  out.l = s.group(out.f);
+  s.tween(out.l, P::Angle, one, constant({0}), constant({0.6}));
+  out.x = s.path(out.l, every_verb());
+  s.base(out.x, P::Scale, constant({0.5, 0.5, 1}));
+  s.tween(out.x, P::Translation, two, constant({0, 0, 0}), constant({0.8, -0.3, 0}));
+  // L's place as the layout stage writes it: a pose at 0, a step at 6, a travel over [14, 20).
+  out.later = travels({{out.l, 14, 20, 20, -1, 0.5, 0.25, 1}}, poses({{out.l, 0, 0.5, -0.25}, {out.l, 6, -1, 0.5}}));
+  const std::uint32_t outer = view ? top : out.a;
+  struct Channel {
+    C channel;
+    std::uint32_t c0, c1;
+    const char* name;
+  };
+  const Channel channels[] = {{C::World, 12, 1, "World"}, {C::AnchorBox, 0, 4, "AnchorBox"},
+                              {C::PointsBox, 3, 1, "PointsBox"}};
+  for (const std::uint32_t frame : {out.f, outer})
+    for (const Channel& ch : channels) {
+      auto in_frame = [&](std::uint32_t component) {
+        const E leaf = read(s, out.x, ch.channel, component);
+        s.pkg->composition->reads.back()->frame = frame;
+        return leaf;
+      };
+      const std::uint32_t r = s.path(top, unit_square());
+      s.base(r, P::Scale, constant({0.1, 0.1, 1}));
+      s.base(r, P::Translation, expr({in_frame(ch.c0).id, in_frame(ch.c1).id, s.b.constant(0).id}));
+      out.readers.push_back({r, std::string(ch.name) + " framed on " +
+                                    (frame == out.f ? "F" : view ? "G" : "A")});
+    }
+  return out;
+}
+
+void framed_contained(bool view) {
+  Package s;
+  FramedScene sc = framed_scene(s, view);
+  Subject t(s, sc.later);
+  ASSERT_TRUE(t.ok());
+  std::set<std::uint32_t> must;
+  for (const auto& r : sc.readers) must.insert(r.node);
+  Tally tally;
+  t.check(view ? "framed reads under a view group" : "framed reads with no view group", tally, must);
+  EXPECT_GT(tally.instants, 0u);
+  EXPECT_GT(tally.checks, 0u);
+  std::printf("FIGURE framed reads %s: %zu ranges, %zu instants, %zu checks, %zu answers, %zu refused\n",
+              view ? "under G" : "no G", tally.ranges, tally.instants, tally.checks, tally.answers, tally.refused);
+}
+
+// (2) with no view group: frames F (X's grandparent) and A, World, AnchorBox and PointsBox.
+TEST(RangeFramedReads, ContainedWithoutAViewGroup) { framed_contained(false); }
+
+// (2) under the view group: frames G and F (an ancestor below G), the same three channels.
+TEST(RangeFramedReads, ContainedUnderAViewGroup) { framed_contained(true); }
+
+// (3) Over the hold (frames 24 to 30, nothing moves) each reader's enclosure holds the evaluator's
+// value and is at most 8 ulps wide. From an instant where the camera, A, F and L move (frame 3 and
+// 12345 Flicks; no step or boundary within two frames of it), over [t0, t0 + L) for L halving from
+// two frames to one Flick: the excess of the enclosure's width over the read's span (its values at
+// 65 instants spread over [t0, t0 + L], a lower bound of the true span, so the excess measured is
+// an upper bound of the true one) never grows; shrinks with L, excess(L/2) <= 0.55 excess(L) + 8
+// ulps of the value; and at one Flick is at most twice the first excess scaled by the lengths'
+// ratio, plus 16 ulps. Interval arithmetic with a dependency term promises no exact halving: the
+// excess is c L - d L^2, so its ratio per halving exceeds 1/2 at long ranges and tends to 1/2 (under
+// G, AnchorBox framed on G, component 1: 0.5075 at two frames, 0.50000016 by 179 Flicks, 5.8e-9 at
+// one Flick). A plateau above rounding still fails: 25 halvings at 0.55 force a shrink of 3e-7.
+TEST(RangeFramedReads, ExactWhereConstantAndTighteningWithTheRange) {
+  for (const bool view : {false, true}) {
+    SCOPED_TRACE(view ? "under G" : "no G");
+    Package s;
+    FramedScene sc = framed_scene(s, view);
+    Subject t(s, sc.later);
+    ASSERT_TRUE(t.ok());
+    const std::int64_t f = sc.frame;
+    ir::Diagnostics d;
+    for (const auto& reader : sc.readers)
+      for (std::uint32_t j = 0; j < 2; ++j)
+        for (auto [t0, t1] :
+             {std::pair{24 * f, 30 * f}, std::pair{26 * f + 7, 27 * f}, std::pair{28 * f + 100, 28 * f + 101}}) {
+          SCOPED_TRACE(reader.name + " component " + std::to_string(j));
+          const auto v = t.r->property(reader.node, P::Translation, j, t0, t1, d);
+          ASSERT_TRUE(v) << messages(d);
+          const double at = t.e->evaluate(t0).nodes[reader.node][P::Translation][j];
+          EXPECT_TRUE(v->contains(at)) << at << " " << show(*v);
+          EXPECT_LE(width(*v), 8 * ulp(at)) << "[" << t0 << ", " << t1 << ") " << show(*v);
+        }
+    const std::int64_t t0 = 3 * f + 12345;
+    std::vector<std::int64_t> lengths;
+    for (std::int64_t length = 2 * f; length >= 1; length /= 2) lengths.push_back(length);
+    // excess[reader * 2 + j][k], value[reader * 2 + j]
+    std::vector<std::vector<double>> excess(sc.readers.size() * 2);
+    std::vector<double> value(sc.readers.size() * 2);
+    const EvaluatedScene first = t.e->evaluate(t0);
+    for (std::size_t i = 0; i < sc.readers.size(); ++i)
+      for (std::uint32_t j = 0; j < 2; ++j) value[i * 2 + j] = first.nodes[sc.readers[i].node][P::Translation][j];
+    for (const std::int64_t length : lengths) {
+      std::set<std::int64_t> at;
+      for (std::int64_t k = 0; k <= 64; ++k) at.insert(t0 + length * k / 64);
+      std::vector<EvaluatedScene> scenes;
+      for (std::int64_t x : at) scenes.push_back(t.e->evaluate(x));
+      for (std::size_t i = 0; i < sc.readers.size(); ++i)
+        for (std::uint32_t j = 0; j < 2; ++j) {
+          const std::uint32_t n = sc.readers[i].node;
+          const auto v = t.r->property(n, P::Translation, j, t0, t0 + length, d);
+          ASSERT_TRUE(v) << sc.readers[i].name << " " << messages(d);
+          double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+          for (const EvaluatedScene& e : scenes) {
+            const double x = e.nodes[n][P::Translation][j];
+            EXPECT_TRUE(v->contains(x)) << sc.readers[i].name << "[" << j << "] L = " << length << ": " << x << " "
+                                        << show(*v);
+            lo = std::min(lo, x), hi = std::max(hi, x);
+          }
+          excess[i * 2 + j].push_back(width(*v) - (hi - lo));
+        }
+    }
+    for (std::size_t i = 0; i < sc.readers.size(); ++i)
+      for (std::uint32_t j = 0; j < 2; ++j) {
+        const std::vector<double>& e = excess[i * 2 + j];
+        const double u = ulp(value[i * 2 + j]);
+        std::string trail;
+        for (std::size_t k = 0; k < e.size(); ++k) {
+          std::ostringstream o;
+          o.precision(3);
+          o << " " << lengths[k] << ":" << e[k];
+          trail += o.str();
+        }
+        SCOPED_TRACE(sc.readers[i].name + "[" + std::to_string(j) + "] excess by L:" + trail);
+        for (std::size_t k = 0; k + 1 < e.size(); ++k) {
+          EXPECT_LE(e[k + 1], e[k] + 4 * u) << "grew at L = " << lengths[k + 1];
+          EXPECT_LE(e[k + 1], 0.55 * e[k] + 8 * u) << "did not shrink with L at L = " << lengths[k + 1];
+        }
+        EXPECT_LE(e.back(), 2 * e.front() * double(lengths.back()) / double(lengths.front()) + 16 * u);
+        std::printf("FIGURE framed excess %s %s[%u]:%s\n", view ? "under G" : "no G", sc.readers[i].name.c_str(), j,
+                    trail.c_str());
+      }
+  }
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
