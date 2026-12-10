@@ -301,6 +301,7 @@ struct Tier1Pass::Impl {
   // the step's count) and CullMode; a form's pipelines are made the first time a frame records it.
   RenderPipeline* opaque[detail::kLightForms][3] = {};
   RenderPipeline* build[detail::kLightForms][3] = {};
+  bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
   bool dynamic_lights = false;  // Limits::test_dynamic_lights
   ComputePipeline* resolve = nullptr;
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
@@ -478,9 +479,10 @@ struct Tier1Pass::Impl {
   }
 
   // The opaque and build pipelines of light form `form`, made on its first use (in record, on the
-  // recording thread): three cull modes each, from the modules made at construction.
+  // recording thread): three cull modes each, from the modules made at construction. A creation that
+  // throws leaves the form not ready, and the next use makes only what is missing.
   void ensure_light_form(uint32_t form) {
-    if (opaque[form][0]) return;
+    if (form_ready[form]) return;
     const std::string suffix = detail::light_suffix(form);
     const std::string fs_opaque = "fsOpaque" + suffix, fs_build = std::string(metal ? "fsBuildGated" : "fsBuild") + suffix;
     static const VertexAttribute attrs[] = {{0, VertexFormat::Float3, 0}, {1, VertexFormat::Float3, 12}};
@@ -500,7 +502,8 @@ struct Tier1Pass::Impl {
       o.cullMode = culls[c];
       o.sampleCount = 4;
       o.label = "tier1.opaque";
-      if (!(opaque[form][int(culls[c])] = dev.createRenderPipeline(o))) throw std::runtime_error("Tier1Pass: opaque pipeline");
+      RenderPipeline*& op = opaque[form][int(culls[c])];
+      if (!op && !(op = dev.createRenderPipeline(o))) throw std::runtime_error("Tier1Pass: opaque pipeline");
       RenderPipelineDesc b = o;
       b.vertex = {build_module, "vsMesh"};
       b.fragment = {build_module, fs_build.c_str()};
@@ -508,8 +511,10 @@ struct Tier1Pass::Impl {
       b.colorTargets = {};
       b.depth = {Format::Depth32Float, CompareOp::Always, false};
       b.label = "tier1.abuf_px_cs.build";
-      if (!(build[form][int(culls[c])] = dev.createRenderPipeline(b))) throw std::runtime_error("Tier1Pass: build pipeline");
+      RenderPipeline*& bp = build[form][int(culls[c])];
+      if (!bp && !(bp = dev.createRenderPipeline(b))) throw std::runtime_error("Tier1Pass: build pipeline");
     }
+    form_ready[form] = true;
   }
 
   Texture* texture(Format f, uint32_t samples, uint32_t usage, const char* label) {
