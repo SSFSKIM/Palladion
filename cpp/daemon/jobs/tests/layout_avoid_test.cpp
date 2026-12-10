@@ -2097,4 +2097,112 @@ TEST(ViewGroupLayout, AnUnbakedSpringOnTheCameraStillRefusesACaptureOrATrimBelow
   }
 }
 
+// ------------------------------------------------------------------ the sink's closure (C3's cut)
+
+// A package whose expressions read nothing (Composition.reads empty, as the SDK emits a layout
+// width of 1 + time) has nothing a sink could follow to the camera: a flex row under the group
+// whose item's width is such an expression builds.
+TEST(ViewGroupLayout, AnItemWhoseWidthReadsNothingBuildsUnderTheGroup) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t g = p.group();
+  p.pkg->composition->nodes[g]->key = "view";
+  p.pkg->composition->view_group = g;
+  const std::uint32_t row = jt::flex(p, g, et::constant({0.5}));
+  const std::uint32_t leaf = square(p, 0.3, {0, 0}, row);
+  square(p, 0.3, {0, 0}, row);
+  auto item = std::make_unique<S::LayoutItemT>();
+  item->width = et::expr({(p.b.time() + 1.0).id});
+  p.pkg->composition->nodes[leaf]->layout_item = std::move(item);
+  ASSERT_TRUE(p.pkg->composition->reads.empty());
+  builds(p);
+}
+
+// An obstacle under the group may read a sibling under it: a Tracker's Value.
+TEST(ViewGroupLayout, AnObstacleThatReadsATrackerUnderTheGroupBuilds) {
+  Camera c;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t t = c.keyed(c.p.add(std::move(k), c.g, "Tracker"), "t");
+  c.p.base(t, P::Value, et::constant({2, 0}));
+  const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+  const ev::E v = read(c.p, t, S::ReadChannel::Property, 0, P::Value);
+  c.p.base(o, P::Translation, et::expr({v.id, c.p.b.constant(0.0).id, c.p.b.constant(0.0).id}));
+  const std::uint32_t label = c.keyed(square(c.p, 0.2, {0, 0}, c.g), "label");
+  avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
+  builds(c.p);
+}
+
+// A holder H of the group and of a node X beside it: an obstacle under the group that reads X's
+// world translation reads what lies outside the group (whose place H, holding the camera, gives),
+// so it leaves the group and is refused by construction; the remedy as worded builds.
+TEST(ViewGroupLayout, AnObstacleThatReadsANodeBesideTheGroupIsRefused) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t h = p.group();
+  p.pkg->composition->nodes[h]->key = "holder";
+  const std::uint32_t g = p.group(h);
+  p.pkg->composition->nodes[g]->key = "view";
+  p.pkg->composition->view_group = g;
+  const std::uint32_t x = square(p, 0.3, {4, 0}, h);
+  p.pkg->composition->nodes[x]->key = "x";
+  const std::uint32_t o = square(p, 0.3, {0, 0}, g);
+  p.pkg->composition->nodes[o]->key = "o";
+  const ev::E wx = read(p, x, S::ReadChannel::World, 12);
+  p.base(o, P::Translation, et::expr({(wx + -4.0).id, p.b.constant(0.0).id, p.b.constant(0.0).id}));
+  const std::uint32_t other = square(p, 0.3, {0, -3}, g);
+  const std::uint32_t label = square(p, 0.2, {0, 0}, g);
+  p.pkg->composition->nodes[label]->key = "label";
+  avoid(p, label, {{0, 0}, {0, 2}}, {o, other});
+  ir::Diagnostics d;
+  EXPECT_FALSE(layout_only(p, d));
+  print(d);
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(said[0], "its obstacle Path[o] (node 4)'s footprint reads Path[x] (node 3)")) << said[0];
+  EXPECT_TRUE(has(said[0], "Drop Path[o] (node 4) from its obstacles")) << said[0];
+  p.pkg->composition->nodes[label]->avoid->obstacles = {other};
+  ir::Diagnostics ok;
+  EXPECT_TRUE(layout_only(p, ok)) << et::messages(ok);
+}
+
+// A nested container in its outer row's flow is measured by its own inputs; its children keep their
+// own flow states. A camera-reading path in the inner row is refused as the inner row's item, once,
+// and taking it out of the flow (the remedy as worded) builds.
+TEST(ViewGroupLayout, ACameraReadingItemOfANestedRowIsRefusedAsItsItem) {
+  Camera c;
+  const std::uint32_t outer = c.keyed(jt::flex(c.p, c.g, et::constant({0.5})), "outer");
+  c.keyed(square(c.p, 0.3, {0, 0}, outer), "a");
+  const std::uint32_t inner = c.keyed(jt::flex(c.p, outer, et::constant({0.5})), "inner");
+  c.keyed(square(c.p, 0.3, {0, 0}, inner), "b");
+  const std::uint32_t path = c.stroke_follows(inner, "path");
+  const std::string m = refusal(c.p);
+  EXPECT_TRUE(has(m, "Path[path] (node " + std::to_string(path) + ", scene.py:" )) << m;
+  EXPECT_TRUE(has(m, ", an in-flow item of Flex[inner] (node " + std::to_string(inner))) << m;
+  EXPECT_TRUE(has(m, "Take the item out of the flow (LayoutItem.in_flow false, set by no layout pose)")) << m;
+  auto out = std::make_unique<S::LayoutItemT>();
+  out->in_flow = false;
+  c.p.pkg->composition->nodes[path]->layout_item = std::move(out);
+  builds(c.p);
+}
+
+// A read whose target is the group is refused whatever its frame: here its world transform framed
+// on the group itself (the identity).
+TEST(ViewGroupLayout, AReadOfTheGroupFramedOnItselfIsRefused) {
+  Camera c;
+  const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+  const ev::E tx = framed(c.p, c.g, S::ReadChannel::World, 12, c.g);
+  c.p.base(o, P::Translation, et::expr({tx.id, c.p.b.constant(0.0).id, c.p.b.constant(0.0).id}));
+  const std::uint32_t other = c.keyed(square(c.p, 0.3, {0, -3}, c.g), "other");
+  const std::uint32_t label = c.keyed(square(c.p, 0.2, {0, 0}, c.g), "label");
+  avoid(c.p, label, {{0, 0}, {0, 2}}, {o, other});
+  const std::string m = refusal(c.p);
+  EXPECT_TRUE(has(m, "its obstacle Path[o] (node 2, scene.py:12)'s footprint reads the transform of Group[view] (node 1, "
+                     "scene.py:11), the camera's view group"))
+      << m;
+  EXPECT_TRUE(has(m, "Drop Path[o] (node 2, scene.py:12) from its obstacles")) << m;
+  c.p.pkg->composition->nodes[label]->avoid->obstacles = {other};
+  builds(c.p);
+}
+
 }  // namespace
