@@ -1228,6 +1228,38 @@ def test_a4_a_succession_in_a_parallel_turns_its_windows_off():
         s.to_wire()
 
 
+@pytest.mark.parametrize("name", ["gen0183", "own0311", "gen0362"])
+def test_a_recorded_animation_group_with_its_defaults_is_timed(name, tmp_path):
+    """A Succession (gen0183), a LaggedStart (own0311) and an AnimationGroup (gen0362),
+    each with its defaults, inside a Parallel as recorded: the windows order them (the
+    allow-list covers them, as the check against the solve did), and the scene builds,
+    as it did before the narrowing."""
+    from palladion.timeline import scenelist as SL
+
+    path = tmp_path / f"{name}.py"
+    path.write_text(Script(_recorded(name)).source()[0])
+    s = runpy.run_path(str(path))["s"]
+    assert SL._Order(SL.from_timeline(s.timeline, s.core.frame), float(s.frame_rate)).windows
+    s.to_wire()
+
+
+def test_a_raise_in_every_order_with_writes_before_it_that_depend_on_the_order_is_refused(tmp_path, monkeypatch):
+    """own0455 with its Parallels untimed: Manim raises in every order the tree allows, but
+    the writes before the raise differ between orders, so the part rule refuses the pair:
+    a raise counts as certain only where no refusable unordered pair exists among the
+    events not proved after it."""
+    from palladion.timeline import scenelist as SL
+    from palladion.timeline.scenelist import OrderRefused
+
+    monkeypatch.setattr(SL, "_TIMED", False)
+    path = tmp_path / "own0455.py"
+    path.write_text(Script(_recorded("own0455")).source()[0])
+    s = runpy.run_path(str(path))["s"]
+    assert not _orders_agree(s)
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
 def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_remedy_builds(pld_ir):
     """Both leaves pinned at 2 s: nothing proves which begins or ends first, so the pair is
     refused; the remedy, both pins taken off (P2.9), builds a package."""
