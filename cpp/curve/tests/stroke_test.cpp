@@ -621,6 +621,27 @@ TEST(StrokeDraw, CairosGridRoundsHalfwayToEven) {
   apart.close();
   EXPECT_TRUE(same(stroke_draw(line_to(step_and_half), Affine::scale(1e-8f), line_to(step_and_half), st, 1e-3f),
                    plain(apart, st)));
+  // Inside one step (160 + 1/1024 is 40960.25 steps): they meet. On adjacent steps, a hair apart
+  // across the boundary at 40960.5 + ... (160 + 1/512 + 1/4096 is 40960.5625): they stay apart.
+  const float inside = 160 + 1.0f / 1024, across = 160 + 1.0f / 512 + 1.0f / 4096;
+  EXPECT_TRUE(same(stroke_draw(line_to(inside), Affine::scale(1e-8f), line_to(inside), st, 1e-3f), plain(dot, st)));
+  Path adjacent = line_to(across);
+  adjacent.close();
+  EXPECT_TRUE(same(stroke_draw(line_to(across), Affine::scale(1e-8f), line_to(across), st, 1e-3f), plain(adjacent, st)));
+}
+
+TEST(StrokeDraw, AnExplicitlyClosedSubpathWhoseEndsAreOneDevicePointDrawsAsAClosedPoint) {
+  // An allowance under "no change to a path whose ends do not coincide", ruled by the C1 design
+  // session (2026-12-10): ends 2e-6 apart in the scene fail Manim's test, but both lie on one float
+  // in pixels, so the stroker sees a closed point and draws what Cairo draws for one: nothing under
+  // square caps (SVG's rule drew a square), a dot under round caps.
+  Path local;
+  local.move_to({0, 0}).line_to({2e-6f, 0}).close();
+  Path device;
+  device.move_to({160, 90}).line_to({160, 90}).close();
+  EXPECT_FALSE(manim_points_equal_2d(0, 0, 2e-6, 0));
+  EXPECT_TRUE(stroke_draw(local, Affine{}, device, style(4, Cap::Square, Join::Miter), 1e-3f).empty());
+  EXPECT_NEAR(area(stroke_draw(local, Affine{}, device, style(2, Cap::Round, Join::Miter), 1e-3f), 88, 92), kPi, 3e-3);
 }
 
 TEST(StrokeDraw, AHandleOnTheSameGridStepAsTheSeamMovesWithIt) {

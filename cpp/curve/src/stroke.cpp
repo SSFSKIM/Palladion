@@ -645,9 +645,15 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
     size_t first, last, controls, after_verb;  // controls: the last curve's points before `last`
     bool add_close, snap;
   };
-  // Cairo stores device points in 24.8 fixed point: two ends on one 1/256 step are one point to
-  // it and its close draws no segment, so here the last point becomes the first; ends farther
-  // apart keep their places and the close draws the line between them, as Cairo's does.
+  // Whether a seam is joined is decided above in scene units and never depends on the output
+  // size. How a joined seam closes does, here and only here, as Manim rendered at the same size:
+  // Cairo stores device points in 24.8 fixed point, so two ends on one 1/256-pixel step are one
+  // point to it and its close draws no segment, and here the last point becomes the first; ends
+  // farther apart keep their places and the close draws the line between them, as Cairo's does.
+  // Not a nicety: a closing line a hundredth of a pixel long, in a direction rounding chose, can
+  // bevel a mitred corner visibly. Ends that pass the test within the frame are at most about
+  // 0.01 px apart at 1080p and 0.02 px at 4K (1e-6 + 1e-5 * 7.1 units), a few steps; Manim's own
+  // near-misses (about 1e-15 units) straddle a step boundary almost never.
   // Rounded to nearest, ties to even, as Cairo's _cairo_fixed_from_double rounds (the default
   // rounding mode, which nothing in the engine changes).
   auto one_step = [](Point a, Point b) {
