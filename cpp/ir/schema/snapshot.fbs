@@ -199,6 +199,11 @@ table Draw2D {
   paint:Paint2D (id: 7);
   /// Multiplies the paint's alpha.
   opacity:float (id: 8);
+  /// Path-local -> scene units, present exactly on an overlay draw of a node under the
+  /// composition's view group, at every frame, the identity included; never on a card's
+  /// draw. Absent, `transform` is that map. What the stroke's test of coincident ends
+  /// reads (curve::scene_map; C1 K5.c).
+  scene_map:Affine2f (id: 9);
 }
 
 /// 2D content on a plane in the world (PlanarInWorld), drawn by Tier 1.

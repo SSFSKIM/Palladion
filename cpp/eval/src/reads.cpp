@@ -192,6 +192,13 @@ std::vector<std::uint32_t> warp_frames(const S::Composition& comp) {
       while (comp.nodes()->Get(m)->embedding() == S::Embedding::Inherit && comp.nodes()->Get(m)->parent() >= 0)
         m = std::uint32_t(comp.nodes()->Get(m)->parent());
       out[i] = comp.nodes()->Get(m)->embedding() == S::Embedding::PlanarInWorld ? m : kWorldFrame;
+      // Under the view group (Screen content only, check_view_group): the group's coordinates.
+      if (const std::uint32_t g = comp.view_group(); g != kWorldFrame && out[i] == kWorldFrame)
+        for (std::int32_t a = comp.nodes()->Get(i)->parent(); a >= 0; a = comp.nodes()->Get(std::uint32_t(a))->parent())
+          if (std::uint32_t(a) == g) {
+            out[i] = g;
+            break;
+          }
     }
   return out;
 }
@@ -594,10 +601,21 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     out.read_steps.resize(read_count);
     for (std::uint32_t r = 0; r < read_count; ++r)
       for (std::size_t dep : read_deps[r]) out.read_steps[r].push_back(out.position[dep]);
-    // An unplaced warp's start capture: its placement in its embedding (captures.cpp).
-    const std::vector<std::uint32_t> placed = out.unplaced.empty() ? std::vector<std::uint32_t>{} : warp_frames(*comp);
+    // An unplaced warp's start capture, and one under the view group (not a curve's, whose
+    // sampling follows its world transform): its placement in its embedding (captures.cpp), the
+    // locals below the group for one under it, which never wait for the camera.
+    const std::uint32_t group = comp->view_group();
+    const bool viewed = group < count;
+    const std::vector<std::uint32_t> placed =
+        out.unplaced.empty() && !viewed ? std::vector<std::uint32_t>{} : warp_frames(*comp);
     for (std::uint32_t i = 0; i < placed.size(); ++i) {
-      if (!out.unplaced[i] || placed[i] == kOwnPoints) continue;
+      if (placed[i] == kOwnPoints) continue;
+      const bool below = viewed && placed[i] == group && !is_curve(*comp->nodes()->Get(i));
+      if (!unplaced(i) && !below) continue;
+      if (below) {
+        if (out.capture_in_view.empty()) out.capture_in_view.resize(count);
+        out.capture_in_view[i] = 1;
+      }
       if (out.warp_waits.empty()) out.warp_waits.resize(count);
       if (placed[i] == kWorldFrame) {
         out.warp_waits[i].push_back(out.position[transform(i)]);

@@ -142,6 +142,9 @@ struct NodePrep {
   S::Embedding embedding = S::Embedding::Screen;                // resolved
   S::RadiometricDomain domain = S::RadiometricDomain::Inherit;  // resolved, or Inherit
   std::int32_t card = -1;  // the in-world card this 2D content lies on (its root node)
+  /// Below the composition's view group (package.fbs Composition.view_group): its overlay
+  /// draws carry Draw2D.scene_map, the product of the locals below the group (relative).
+  bool in_view = false;
   std::uint32_t entity = 0;
   /// The node's layout key poses (package.fbs LayoutBox): frame and origin, by frame.
   std::vector<std::pair<std::int64_t, std::array<double, 2>>> layout;
@@ -295,6 +298,7 @@ struct SceneEvaluator::Impl {
   std::vector<std::uint32_t> roots;
   std::vector<TrackEval> tracks;
   std::int32_t camera = -1;  // the first Camera node
+  std::uint32_t view_group = kWorldFrame;  // Composition.view_group: the 2D camera's, or none
   std::array<double, 3> background{};
   std::array<double, 2> frame_size{};
   double curve_tolerance = 0;                             // frame units (scene.cpp)
@@ -422,6 +426,13 @@ struct SceneEvaluator::Impl {
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, EvaluatedScene& scene, const Activation& activation) const;
   void take_reads(std::span<const std::uint32_t> reads, EvaluatedScene& scene, const Activation& activation) const;
+  /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
+  /// is in force or held, and what a clip that starts from the current value with no
+  /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
+  /// `scene` holds for it (morph_bake.h morph_style), over which its own track applies; else
+  /// the node's value as it sets it, its reads taken from `scene`.
+  void base_value(std::uint32_t node, schema::PropertyId property, std::int64_t t, EvaluatedScene& scene,
+                  Vec4& out) const;
 
   // captures.cpp: what a clip computes once (captures.h).
   /// A clip's start (from the current value) and end values.
@@ -519,6 +530,9 @@ std::uint64_t clip_entries();
 /// on by default), or samples at every instant, as before it. The same bytes either
 /// way; for tests (curve_reuse_test.cpp's cost row), which time the two.
 void set_curve_reuse(bool on);
+/// The number of times the scene evaluator has sampled a ParametricCurve (sample_curve, in any
+/// evaluator of the process), for tests that count samplings.
+std::uint64_t curve_samplings();
 
 /// The evaluator's prepared state, for tests (scene.cpp).
 const SceneEvaluator::Impl& impl_of(const SceneEvaluator& e);

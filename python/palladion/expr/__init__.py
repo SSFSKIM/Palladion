@@ -104,6 +104,11 @@ def _bits(v: float) -> int:
 _INTERN: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
 
 
+# How much of an expression repr writes out: an expression within both is written whole.
+_REPR_DEPTH = 200
+_REPR_NODES = 4000
+
+
 class Expr:
     """An ExprIR node. Build with the module's functions and Python operators."""
 
@@ -156,7 +161,10 @@ class Expr:
         raise AttributeError("an Expr is immutable")
 
     def __repr__(self) -> str:
-        return self._render(None, None)
+        # Bounded as a refusal's text is (_shown), more loosely: a graph that shares its
+        # subexpressions is exponentially long written out whole, and a chain deeper than
+        # the stack cannot be written by this recursion.
+        return self._render(_REPR_DEPTH, [_REPR_NODES])
 
     def _render(self, depth: int | None, budget: list[int] | None) -> str:
         """The expression as text; when given, `depth` levels of it and `budget[0]`

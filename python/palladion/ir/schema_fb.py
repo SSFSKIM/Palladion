@@ -1561,7 +1561,10 @@ def ExprPathEnd(builder):
 # interval `interval`, taken before activation (C3 AD7), to node `target`'s
 # evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
 # Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
-# `path_arc` radians) and style (in encoded sRGB).
+# `path_arc` radians) and style (in encoded sRGB). That style is the base value of
+# this node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (C3
+# AD15): its own clips of those five apply over it, and each starts at or after the
+# interval's end.
 class Morph(object):
     __slots__ = ['_tab']
 
@@ -5331,8 +5334,33 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # The 2D camera's view group (C3 V1): the node whose transform is the camera's. A
+    # Screen draw under it reaches scene units through the nodes' local transforms below
+    # it, composed as Read.frame's are, and the frame through the group's own transform
+    # and what is above it (snapshot.fbs Draw2D.scene_map). 0xFFFFFFFF (the default) is
+    # none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
+    # a Group, when it or an ancestor is not Screen content, when it, or a node that holds
+    # it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
+    # a layout box or travel, and when anything under it is not Screen content, is of a kind
+    # other than Group, Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or
+    # has a layout box or travel; and when a node placed by avoidance holds it, or names an obstacle that is
+    # under it or holds it; and when a Morph is on the other side of it from its source or
+    # its target (the three all under it, or none of them), or its source or its target
+    # holds it; and when it, or a node that holds it, has a Rotation other than the
+    # constant identity: the camera turns its content in the frame's plane, by Angle. So is
+    # a World, AnchorBox or PointsBox read of it or of anything
+    # under it whose frame (Read.frame) is none or an ancestor of the view group: such a
+    # read would carry the camera. So is an AnchorBox or PointsBox read of a node that
+    # holds it, whatever its frame: the box takes in the camera's content.
+    # Composition
+    def ViewGroup(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
 def CompositionStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -5381,6 +5409,9 @@ def CompositionAddLayoutPoses(builder, layoutPoses):
 
 def CompositionStartLayoutPosesVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
+
+def CompositionAddViewGroup(builder, viewGroup):
+    builder.PrependUint32Slot(10, viewGroup, 4294967295)
 
 def CompositionEnd(builder):
     return builder.EndObject()
@@ -8638,8 +8669,22 @@ class Draw2D(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # Path-local -> scene units, present exactly on an overlay draw of a node under the
+    # composition's view group, at every frame, the identity included; never on a card's
+    # draw. Absent, `transform` is that map. What the stroke's test of coincident ends
+    # reads (curve::scene_map; C1 K5.c).
+    # Draw2D
+    def SceneMap(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = Affine2f()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def Draw2DStart(builder):
-    builder.StartObject(9)
+    builder.StartObject(10)
 
 def Draw2DAddEntity(builder, entity):
     builder.PrependUint32Slot(0, entity, 0)
@@ -8667,6 +8712,9 @@ def Draw2DAddPaint(builder, paint):
 
 def Draw2DAddOpacity(builder, opacity):
     builder.PrependFloat32Slot(8, opacity, 0.0)
+
+def Draw2DAddSceneMap(builder, sceneMap):
+    builder.PrependStructSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(sceneMap), 0)
 
 def Draw2DEnd(builder):
     return builder.EndObject()
