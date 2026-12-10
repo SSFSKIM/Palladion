@@ -68,7 +68,7 @@ from palladion.mobject.membership import _is_root
 from palladion.theme.constants import OUT
 from palladion.timeline.animation import Change
 
-from .family import End, align, tree
+from .family import End, align, declare, tree
 
 _PAINT = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
 _COMPONENTS = {"fill_color": 3, "stroke_color": 3}
@@ -184,6 +184,7 @@ class Morphing(ManimAnimation):
     # -- the hand-over ---------------------------------------------------------------
     def _set_up(self) -> list[_Pair]:
         what = type(self).__name__
+        declare(getattr(self, "mobject", None), getattr(self, "target_mobject", None))  # glyphs, both ends
         ends = self._families()
         pointed = any(e.point for pair in ends for e in pair)
         grouped = len(ends) > 1 or self._group is not None or pointed

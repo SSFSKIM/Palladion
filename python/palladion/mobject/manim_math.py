@@ -20,6 +20,8 @@ from functools import reduce
 
 import numpy as np
 
+from .values import fold, is_expr
+
 OUT = np.array((0.0, 0.0, 1.0))
 DOWN = np.array((0.0, -1.0, 0.0))
 
@@ -145,11 +147,14 @@ def bezier(points):
 
 
 def partial_bezier_points(points, a: float, b: float) -> np.ndarray:
-    if a == 1:
+    # a constant expression is its number here, as it was when `==` folded it; a varying
+    # bound takes the general path (its `==` is a condition)
+    fa, fb = fold(a), fold(b)
+    if not is_expr(fa) and fa == 1:
         arr = np.array(points)
         arr[:] = arr[-1]
         return arr
-    if b == 0:
+    if not is_expr(fb) and fb == 0:
         arr = np.array(points)
         arr[:] = arr[0]
         return arr
