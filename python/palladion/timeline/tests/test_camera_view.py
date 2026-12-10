@@ -896,3 +896,59 @@ def test_a_following_camera_asked_to_pan_stays_on_its_point_as_manims_does(pld_i
         shown = _world(f, ids[V.VIEW_TYPE]) @ np.array([1.5, 1.0, 0.0, 1.0])
         np.testing.assert_allclose(shown[:2], ((1.5 - cx) * 8.0 / h, 1.0 * 8.0 / h), atol=1e-9,
                                    err_msg=f"frame {k}")
+
+
+# -- building twice -------------------------------------------------------------------------
+def _same(a, b) -> bool:
+    """Equal as authored: an expression by identity, containers element by element (the
+    transaction gives back copies of containers and arrays)."""
+    if isinstance(a, V.X.Expr) or isinstance(b, V.X.Expr):
+        return a is b
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        a, b = np.asarray(a), np.asarray(b)
+        return a.shape == b.shape and all(_same(x, y) for x, y in zip(a.flat, b.flat, strict=True))
+    if isinstance(a, (tuple, list)) and isinstance(b, (tuple, list)):
+        return type(a) is type(b) and len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    return a is b or a == b
+
+
+def _authored(s) -> list:
+    """What `_camera_only` and `_no_reads_of` read: every node's stated properties, its
+    public attributes (geometry, layout members) and its clips' fields, the group's too."""
+    out = []
+    for n in [*V._subtree(s.root), V.view_group(s)]:
+        attrs = {k: v for k, v in vars(n).items() if not k.startswith("_") and k not in ("parent", "children")}
+        clips = [(c.start, c.end, c.rate, c.expr, c.spring) for c in n.clips()]
+        out.append((n, n.parent, list(n.children), n.stated_properties(), attrs, clips))
+    return out
+
+
+def test_a_scene_with_a_moved_camera_and_a_follower_builds_twice_alike(pld_ir) -> None:
+    """Set off centre and zoomed, then panned and zoomed (`frame_changes`), with `b` kept
+    above `a` (box reads `_choose_frames` frames at the group) and strokes that follow the
+    zoom (`emit`'s `stroke_scale`): the second `to_wire()` gives the first's bytes, is not
+    refused, and meets the scene as authored, nothing the first build wrote left on it."""
+    from palladion.ir.schema_fb import PropertyId
+
+    s, h = follower_scene(camera="pan")
+    V.set_frame(s, center=(-0.25, 0.125), height=6.0)
+    before = _authored(s)
+    first = s.to_wire()
+    m = Model(first)
+    view = m.types.index(V.VIEW_TYPE)
+    assert (view, PropertyId.StrokeScale) in m.base  # the first build wrote the stroke scale
+    a = m.node("a")
+    assert any(r.Node() == a and r.Channel() != 0 and r.Frame() == view for r in m.reads)  # and framed reads
+    after = _authored(s)
+    assert len(after) == len(before)
+    for x, y in zip(before, after, strict=True):
+        assert x[0] is y[0] and x[1] is y[1] and _same(x[2], y[2]), x[0]
+        assert _same(x[3], y[3]) and _same(x[4], y[4]) and _same(x[5], y[5]), x[0]
+    g = V.view_group(s)
+    assert g.stored("stroke_scale") is None and not g.clips() and g.parent is None and not g.children
+    assert s.core.view_group is None
+    second = s.to_wire()
+    assert second == first
+    _evaluate(pld_ir, s, "twice")
