@@ -37,8 +37,10 @@ only reads). A plain fade that also names what Manim's owner holds that was not 
 there (`FadeOut(g, t)`) takes off what Manim's does and is not refused (`_covered`),
 unless an item that names one of the owner's replaced members (and so may bring it back
 on) may fall between the replacement and the fade's clean-up. An owner Manim did not write into is never refused, nor one whose members a
-later replacement put back as authored. Where the model stops early (Manim raises, or a
-play reaches what the model does not port) the items after it are not judged.
+later replacement put back as authored. Where Manim raises, the items the tree proves after
+the raise are not judged (no picture of Manim's exists past it); every other item is. A
+scene the model stops in, or may stop in (a play takes TransformMatchingShapes' internal
+groups apart, which it does not port), is refused (`ModelStopped`, `_stopped`).
 `OrderRefused` from the model is the compile's refusal, unchanged. An author's live read
 of such an owner (`.live`, `at_start`, `.always`) is not judged here: it reads the
 authored members, as before this table (AD14: the lens head's).

@@ -1292,9 +1292,14 @@ def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list
       unordered removal of a member splits the group off the list, and the play adds it
       back.)
 
-    Where the order applied stops (Manim raises, or a play reaches what the model does
-    not port), the pairs are judged on what was played before the stop, the replace that
-    found nothing among its writes: another order the solve may give does not stop there.
+    Where Manim raises, the run goes on through every event the tree does not prove after
+    the raise, as if it had not happened, and the pairs are judged on all of it, the
+    replace that found nothing among its writes: another order the solve may give does not
+    raise there. Where a play reaches what the model does not port, the pairs are judged on
+    what was played before it (the compile refuses the scene all the same). An event the
+    tree leaves unordered against a TransformMatchingShapes' play that reaches its source
+    may take its internal groups apart in another order: `Unmodelled`
+    (`_check_open_groups`).
 
     Not judged: whether the two orders differ. A refused scene whose answers do not
     depend on the order is an over-refusal: the edits share a part but happen to commute
