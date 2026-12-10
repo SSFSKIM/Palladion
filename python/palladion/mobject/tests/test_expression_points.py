@@ -701,6 +701,45 @@ def test_close_path_reads_numeric_ends_where_the_node_places_them() -> None:
         assert len(p.points) == 16 and p.is_closed()
 
 
+def test_a_node_scale_of_a_runtime_input_leaves_closure_on_the_own_points() -> None:
+    # the transform cannot place a number at build: the ends are compared as the path holds them
+    p = VMobject(expression_points=True).set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN])
+    p.node.scale = (R, R, 1.0)
+    assert p.is_closed()
+    p.close_path()  # closed already: no line, and nothing read as a number
+    assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3
+
+
+def test_close_path_draws_back_to_the_start_of_the_last_subpath_where_the_node_places_it() -> None:
+    # Two curves meeting 5e-7 apart in the path's own units, 5e-5 once the node's scale of 100
+    # places them: two subpaths there, so the line ends on the second's start (Manim's x = 2.00005).
+    for p in (VMobject(expression_points=True), VMobject()):
+        _cubic(p, (0, 0, 0), (0, 0.01, 0), (0.02, 0.02, 0), (0.02, 0.01, 0))
+        _cubic(p, (0.0200005, 0.01, 0), (0.01, -0.01, 0), (0, 0.005, 0), (0.0000005, 0, 0))
+        p.node.scale = (100.0, 100.0, 1.0)
+        assert len(p.get_subpaths()) == 2 and not p.is_closed()
+        p.close_path()
+        assert len(p.points) == 12 and np.allclose(np.asarray(p.points[-1], dtype=float), (2.00005, 1, 0))
+
+
+def test_an_append_joins_at_the_last_curves_end_through_an_expression_map() -> None:
+    # Two curves apart, the second ending within 1e-12 of the first's start, then a new path
+    # started elsewhere: the append drops that start and joins at the second curve's end.
+    def build(mk):
+        p = mk()
+        _cubic(p, (1, 1, 0), UP, UP, (2, 0, 0))
+        _cubic(p, (5, 5, 0), (5, 6, 0), (6, 6, 0), (1 + 1e-12, 1, 0))
+        return p.start_new_path((7, 7, 0))
+    e, c = _both(build)
+    e.scale(R, about_point=ORIGIN)
+    c.scale(1.0, about_point=ORIGIN)
+    for p, mk in ((e, lambda: VMobject(expression_points=True)), (c, VMobject)):
+        other = mk().start_new_path(p.points[0]).add_line_to((3, 3, 0))
+        p.append_vectorized_mobject(other)
+        assert len(p.points) == 12 and len(p.get_subpaths()) == 2  # Manim's: the line continues the curve
+        assert list(p.node.verbs) == [V.MoveTo, V.CubicTo, V.MoveTo, V.CubicTo, V.CubicTo]
+
+
 def test_is_closed_reads_a_pending_start_as_the_last_point() -> None:
     # a planar loop split in z, a curve apart, then a new path started at the loop's end
     def build(mk):

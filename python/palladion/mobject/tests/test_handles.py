@@ -128,7 +128,12 @@ def test_a_trimmed_whole_square_is_joined_by_the_engine_as_a_closed_one_is(pld_i
                                                                                    closed=at, edit=edit)
 
 
-@pytest.mark.xfail(strict=True, reason=(
+class OutlinesDiffer(AssertionError):
+    """Two outlines, both drawn, that differ: the one failure the dash-seam xfail expects (a
+    failed build or stroke is not it)."""
+
+
+@pytest.mark.xfail(strict=True, raises=OutlinesDiffer, reason=(
     "the engine merges a closed seam's head and tail dashes only from a Close verb (cpp/curve/src/dash.cpp "
     "pattern_dashes, Spline::Subpath::closed); V2's head makes dashing decide closure in the engine, as the "
     "stroke does (C1's K5.c), and this test flips to passing at the merge of V2's branch"))
@@ -138,8 +143,10 @@ def test_a_dash_across_the_seam_of_a_closed_path_is_one_joined_dash(pld_ir) -> N
     # dash turning the corner with a join; the SDK states no Close (C3 AD4), so the engine
     # must find the seam closed itself and draw what the explicit Close draws.
     dash = Dash(pattern=(2.5, 1.0))
-    assert _outline(pld_ir, "seam", SQUARE, closed=False, dash=dash) == _outline(pld_ir, "seam_c", SQUARE,
-                                                                                 closed=True, dash=dash)
+    stated = _outline(pld_ir, "seam", SQUARE, closed=False, dash=dash)
+    closed = _outline(pld_ir, "seam_c", SQUARE, closed=True, dash=dash)
+    if stated != closed:
+        raise OutlinesDiffer("the dash across the seam is drawn as two capped pieces, not one joined dash")
 
 
 def test_manims_style_defaults_and_keywords() -> None:
