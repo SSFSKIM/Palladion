@@ -16,6 +16,9 @@
 //   value, or the node a field naming ExprGraph nodes directly holds (a
 //   ParametricCurve coordinate). The walk is driven by the attribute through the
 //   binary schema, so a sink added to the schema needs no code here.
+// - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
+//   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
+//   no item (not an integer from 0 to the number of the glyph's alternates).
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -35,11 +38,15 @@ namespace palladion::eval {
 
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics; true when none.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+/// The same with the package's resources, which bind its Sampled tables where a value is
+/// evaluated at build (a constant Choice, check_choices).
+bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
+                          const PackageResources& resources);
 /// The same, keeping in `through` the graph's facts through reads it computed
 /// (facts_through_reads; the evaluator's binding times, K1.e). Left empty when the
 /// package has no composition or fails before they are computed.
 bool validate_expressions(const schema::ScenePackage& package, ir::Diagnostics& diagnostics,
-                          std::vector<NodeFacts>& through);
+                          std::vector<NodeFacts>& through, const PackageResources* resources = nullptr);
 
 /// The narration clips (Composition.narrations, C1 K9): each names a blob in range whose role
 /// is "narration", and a Leaf interval under Timing.root whose min, preferred and max are its
@@ -51,6 +58,18 @@ bool check_narrations(const schema::ScenePackage& package, ir::Diagnostics& diag
 /// frames) overlap: mixing is not defined yet. NARRATION_OVERLAP names both and the frames.
 bool check_narration_overlap(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                              ir::Diagnostics& diagnostics);
+
+/// A Glyph's Choice (C3 AD9), given the graph's binding times through reads (`through`,
+/// facts_through_reads', indexed as `graph`): PACKAGE_INVALID naming the node when it varies
+/// with time on a glyph whose Geometry track holds a WarpClip (the clip's geometry holds after
+/// it, and belongs to one item), and when it is constant and not an integer from 0 to the number
+/// of the glyph's alternates. A constant is checked where the build can evaluate it: a Constant,
+/// or an expression of constants and of Property reads of constants, transitively, its Sampled
+/// tables bound from `resources` when given. One that reads a world or a box is not (those need
+/// the layout and the typeset outlines, which come after validation), and is the empty choice
+/// where it selects nothing. validate_expressions calls it; true when it adds nothing.
+bool check_choices(const schema::ScenePackage& package, const Graph& graph, std::span<const NodeFacts> through,
+                   ir::Diagnostics& diagnostics, const PackageResources* resources = nullptr);
 
 /// Which fields are baked sinks. The build's rule is the schema's `baked_sink`
 /// attribute; a test passes another to show the walk honours whatever field the
@@ -80,9 +99,10 @@ std::vector<std::string> baked_sink_fields();
 // C3's schema members (C3 AD6-AD9) reach the engine milestone by milestone; until a
 // member is evaluated, the validation stage refuses every use of it by
 // SCHEMA_MEMBER_UNIMPLEMENTED, naming it, so a package that uses one never renders
-// wrong. V1's members are all evaluated now, and so are V2's (trim, dash and warps;
-// morphs; glyph nodes): validate_expressions calls V2's checks (check_path_ops,
-// check_morphs, check_glyph_nodes in their own headers).
+// wrong. V1's members are all evaluated now but a Glyph's Choice (AD9, refused until
+// the evaluator's pick), and so are V2's (trim, dash and warps; morphs; glyph nodes):
+// validate_expressions calls V2's checks (check_path_ops, check_morphs,
+// check_glyph_nodes in their own headers).
 
 /// Adds SCHEMA_MEMBER_UNIMPLEMENTED with `message`; returns false.
 bool unimplemented(ir::Diagnostics& diagnostics, std::string message);

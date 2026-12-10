@@ -64,6 +64,13 @@ enum PropertyId : ushort {
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
   MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
   Geometry = 29,      // 0: a node's geometry; only a Warp clip writes it, and it has no base value
+  Choice = 30,        // 1: which item a Glyph draws (C3 AD9): a value that is finite and equal to an
+                      // integer k with 0 <= k <= the number of its alternates selects choice k; any
+                      // other value, NaN included, is the empty choice: the node draws nothing and has
+                      // no geometry. Base 0. Refused at validation on any other node kind, and when its
+                      // binding time is Time on a Glyph whose Geometry track has a Warp clip (the
+                      // clip's geometry holds after it); a constant that is not such an integer is
+                      // refused at build.
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -363,13 +370,31 @@ table Tracker {}
 /// ordinal among the items that share that range, in the typesetter's order. An item
 /// whose range is unknown has source_start = source_end = 0xFFFFFFFF. `item` is the
 /// index of the bound item in the parent's TypesetResult.items, written by the
-/// build; 0xFFFFFFFF in the wire form.
+/// build; 0xFFFFFFFF in the wire form. The node's own key is choice 0 and
+/// alternates[i] is choice i + 1; its Choice property selects which one it draws at
+/// each instant, with outline, origin and linear part the chosen item's, and every
+/// other property, and its entity, its own. At the empty choice the node keeps choice
+/// 0's placement. Every item of the request is named exactly once over its glyph
+/// nodes, as a node's own key or as one alternate. A box read of the node is over the
+/// chosen item at the instant read; at the empty choice the node contributes nothing
+/// to a box. A Morph endpoint that is this node takes the item chosen at the
+/// endpoint's instant (the Morph's start for `source`, its end for `target`); a Choice
+/// that is a runtime input is then refused at build (RUNTIME_INPUT_IN_BAKED_SINK), and
+/// an endpoint at the empty choice is an empty path at choice 0's placement, so the
+/// Morph grows from or shrinks to that point. With no alternates the node draws its own
+/// item.
 table Glyph {
   source_start:uint (id: 0);
   source_end:uint (id: 1);
   ordinal:uint (id: 2);
   item:uint = 4294967295 (id: 3);
+  alternates:[GlyphAlt] (id: 4);
 }
+
+/// A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
+/// own; `item` as Glyph.item (the build writes it; 0xFFFFFFFF in the wire form, since a
+/// struct has no default).
+struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
 /// Camera node in node order.
@@ -727,7 +752,10 @@ table Blob {
 }
 
 /// An entry of the entity table (FD5): what an entity-id buffer value names.
-/// Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1.
+/// Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1. For a
+/// Glyph with alternates `sub_element` is choice 0's item at every choice: the entry
+/// stands for all of the node's choices, and which one a frame draws is the node's
+/// Choice there, not a value of this table.
 table Entity {
   node:uint (id: 0);
   node_id:ulong (id: 1);

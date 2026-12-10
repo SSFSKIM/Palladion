@@ -266,6 +266,60 @@ TEST(GlyphStage, ADeclaringNodeIsTypesetByItemsAndEachGlyphNamesTheItemOfItsKey)
   EXPECT_TRUE(!wr->items() || wr->items()->size() == 0);
 }
 
+TEST(GlyphStage, AlternatesBindToTheItemsOfTheirKeysAndTheEntityNamesChoiceZero) {
+  // C3 AD9: the first glyph declares the last item as its own key and items 0 and 2 as its
+  // alternates; every other item has a glyph of its own. Each key, own or alternate, binds to the
+  // item of that key, and the glyph's entity names its own item (choice 0).
+  const Library lib(kGlyphTex, true);
+  const std::size_t n = lib.content().item_count;
+  ASSERT_GE(n, 5u);
+  const auto keys = lib.keys();
+  auto scene = [&](std::vector<std::size_t> alternates) {
+    et::Package p;
+    const std::uint32_t eq = typeset_node(p, true, kGlyphTex, kSize, 9);
+    filled(p, eq);
+    const std::uint32_t first = glyph(p, eq, keys[n - 1]);
+    auto& alts = p.pkg->composition->nodes[first]->kind.AsGlyph()->alternates;
+    for (std::size_t i : alternates) alts.emplace_back(keys[i].start, keys[i].end, keys[i].ordinal, 0xFFFFFFFFu);
+    for (std::size_t i = 0; i + 1 < n; ++i)
+      if (i != 0 && i != 2) glyph(p, eq, keys[i]);
+    p.t().root = p.seq({p.frames(1)});
+    return p;
+  };
+  {
+    et::Package p = scene({0, 2});
+    ir::Diagnostics d;
+    auto built = build(p, d);
+    ASSERT_TRUE(built) << et::messages(d);
+    auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+    ASSERT_TRUE(c && palladion::eval::SceneEvaluator::create(*c, d)) << et::messages(d);
+    const S::ScenePackage& pkg = *c->package();
+    const S::Glyph* g = pkg.composition()->nodes()->Get(2)->kind_as_Glyph();
+    EXPECT_EQ(g->item(), n - 1);
+    ASSERT_TRUE(g->alternates());
+    ASSERT_EQ(g->alternates()->size(), 2u);
+    EXPECT_EQ(g->alternates()->Get(0)->item(), 0u);
+    EXPECT_EQ(g->alternates()->Get(1)->item(), 2u);
+    EXPECT_EQ(pkg.entities()->Get(3)->sub_element(), std::int32_t(n - 1));
+    for (std::uint32_t node = 3; node < pkg.composition()->nodes()->size(); ++node) {
+      const S::Glyph* other = pkg.composition()->nodes()->Get(node)->kind_as_Glyph();
+      const auto& it = *pkg.baked()->typeset()->Get(0)->items()->Get(other->item());
+      EXPECT_EQ(it.source_start(), other->source_start());
+      EXPECT_EQ(it.ordinal(), other->ordinal());
+      EXPECT_FALSE(other->alternates()) << "no alternates: no vector";
+    }
+  }
+  {
+    // An alternate whose item another glyph names as its own: stale, naming the alternate.
+    et::Package p = scene({0, 2, 1});
+    ir::Diagnostics d;
+    EXPECT_FALSE(build(p, d));
+    ASSERT_TRUE(d.contains("GLYPH_STRUCTURE_STALE")) << et::messages(d);
+    EXPECT_NE(et::messages(d).find("glyph 1 declares"), std::string::npos) << et::messages(d);
+    EXPECT_EQ(d.items().front().line, 9u);
+  }
+}
+
 TEST(GlyphStage, TextGlyphsBindByTheirShapedBytes) {
   const std::string text = "Tea, tea";
   const Library lib(text, false);

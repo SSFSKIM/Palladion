@@ -13,7 +13,11 @@
 // baked in the plane of its parent's frame, so that nothing of its own transform is baked); aligns the two by the morph's rule
 // (curve/morph.h); and writes the aligned arrays with both styles as a MorphData resource,
 // named by Baked.morphs. The morph node's own transform then applies to those points as to
-// any path's.
+// any path's. A Glyph endpoint gives the item chosen at its instant; at the empty choice it is
+// an empty path, which aligns as a point at choice 0's placement, so the morph grows from or
+// shrinks to that point (C3 AD9): every contour of the other end meets it (under the topology
+// rule, whose box map cannot scale from a point, the empty end's points are set to it). Its
+// Choice counts as its transform in what may not reach a runtime input.
 //
 // Evaluation interpolates by the node's MorphProgress p: the points along Manim's straight
 // path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's
