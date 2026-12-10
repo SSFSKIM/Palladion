@@ -168,19 +168,28 @@ class Scene:
         if not isinstance(interval, T.Interval):
             raise TypeError(f"{where}: the interval is a timing interval of this scene, not "
                             f"{type(interval).__name__}")
+        if not any(interval is x for x in self._intervals):
+            raise ValueError(f"{where}: the interval is not one of this scene's")
         duration = duration_flicks
         if isinstance(duration, bool) or not isinstance(duration, int):
             raise TypeError(f"{where}: duration_flicks is a whole number of Flicks, not {duration!r}")
+        if not T.INT64_MIN <= duration <= T.INT64_MAX:
+            raise ValueError(f"{where}: duration_flicks is a whole number of Flicks in int64, not {duration}")
         if isinstance(size, bool) or not isinstance(size, int):
             raise TypeError(f"{where}: size is a whole number of bytes, not {size!r}")
+        if not 0 <= size < 1 << 64:
+            raise ValueError(f"{where}: size is a whole number of bytes in uint64, not {size}")
         digest = None
         if sha256 is not None:
-            if not isinstance(sha256, str) or not _DIGEST.match(sha256):
+            if not isinstance(sha256, str) or not _DIGEST.fullmatch(sha256):
                 raise ValueError(f"{where}: its output is named by its 64-hex-digit SHA-256 digest, not {sha256!r}")
             held = self._blobs.get(bytes.fromhex(sha256))
             if held is not None and held[1] not in ("", "generated-video"):
                 raise ValueError(f"{where}: blob {sha256} is already named with role {held[1]!r}, not generated-video")
-            self.blob(sha256, size=size, role="generated-video")
+            if held is not None and held[0] and size and held[0] != size:
+                raise ValueError(f"{where}: blob {sha256} is already named with size {held[0]}, not {size}")
+            # A size left unstated (0) keeps the one the table already holds for the digest.
+            self.blob(sha256, size=size or (held[0] if held else 0), role="generated-video")
             digest = bytes.fromhex(sha256)
         self._generated.append((key, interval, duration, digest))
 

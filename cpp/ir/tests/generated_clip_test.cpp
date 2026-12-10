@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <fstream>
 #include <limits>
+#include <sstream>
 
 #include "palladion/eval/validate.h"
 #include "palladion/ir/build.h"
@@ -97,6 +99,56 @@ TEST(GeneratedClip, AKeyOutsideTheIdGrammarIsRefused) {
   et::Package too_long = scene(std::string(201, 'a'));
   EXPECT_TRUE(says(build_messages(too_long), "its key is not an asset id"));
   for (const char* key : {"a", "0", "shots/intro-2.mp4_v", "a/b/c", "x.jsonl"}) EXPECT_TRUE(palladion::eval::is_asset_id(key)) << key;
+}
+
+// The shared vectors of C6's id grammar (tests/data/asset_ids.txt, whose header gives the format;
+// the materializer's tests hold its own copy to the same file).
+struct IdVector {
+  bool accept = false;
+  std::string id, reason;
+  int line = 0;
+};
+
+std::vector<IdVector> id_vectors() {
+  std::ifstream in(PALLADION_ASSET_ID_VECTORS, std::ios::binary);
+  EXPECT_TRUE(in) << "cannot read " << PALLADION_ASSET_ID_VECTORS;
+  std::vector<IdVector> out;
+  std::string line;
+  for (int n = 1; std::getline(in, line); ++n) {
+    if (line.empty() || line[0] == '#') continue;
+    std::vector<std::string> fields;
+    std::stringstream ss(line);
+    for (std::string f; std::getline(ss, f, '\t');) fields.push_back(f);
+    if (line.back() == '\t') fields.emplace_back();  // an empty last field
+    IdVector v;
+    v.line = n;
+    v.accept = fields.at(0) == "accept";
+    EXPECT_TRUE(v.accept ? fields.size() == 2 : fields.at(0) == "refuse" && fields.size() == 3) << "line " << n;
+    for (std::size_t i = 0; i < fields.at(1).size(); ++i) {
+      const std::string& f = fields[1];
+      if (f[i] != '\\') {
+        v.id += f[i];
+      } else if (f.at(i + 1) == '\\') {
+        v.id += '\\';
+        ++i;
+      } else {
+        EXPECT_EQ(f.at(i + 1), 'x') << "line " << n;
+        v.id += char(std::stoi(f.substr(i + 2, 2), nullptr, 16));
+        i += 3;
+      }
+    }
+    if (!v.accept) v.reason = fields.at(2);
+    out.push_back(std::move(v));
+  }
+  return out;
+}
+
+TEST(GeneratedClip, TheIdGrammarHoldsToTheSharedVectors) {
+  const std::vector<IdVector> vectors = id_vectors();
+  EXPECT_GE(vectors.size(), 60u);
+  for (const IdVector& v : vectors)
+    EXPECT_EQ(palladion::eval::is_asset_id(v.id), v.accept)
+        << "asset_ids.txt line " << v.line << (v.accept ? ": accepted" : ": refused, " + v.reason);
 }
 
 TEST(GeneratedClip, ADuplicateKeyIsRefused) {

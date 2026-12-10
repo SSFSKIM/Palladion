@@ -11,6 +11,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import flatbuffers
 import pytest
 from flatbuffers import number_types as N
 
@@ -36,11 +37,13 @@ def leaf(s: Scene, duration_flicks: int, label: str = "") -> T.Interval:
 
 def two_clips() -> tuple[Scene, int]:
     s = Scene(fps=30)
-    narr = s.narration(AUDIO, size=10, duration_flicks=30 * F30, key="voice")
     five = 5 * T.FLICKS_PER_SECOND
     a, b = leaf(s, five, "a"), leaf(s, five + 1, "b")
+    # The video is named first and the audio, whose digest sorts lower, after it: the clip's blob
+    # index is the video's place in the table sorted by digest (1), not its call order (0).
     s.generated_clip("shots/intro", a, duration_flicks=five, sha256=VIDEO, size=4321)
     s.generated_clip("shots/outro", b, duration_flicks=five + 1)
+    narr = s.narration(AUDIO, size=10, duration_flicks=30 * F30, key="voice")
     s.timeline = s.par(s.seq(a, b), narr)
     return s, five
 
@@ -97,24 +100,28 @@ def test_the_members_rules_are_left_to_the_build():
     assert len(s._generated) == 2
 
 
-def test_a_scene_without_clips_writes_todays_bytes():
-    """No call, no field: Composition's vtable ends at layout_poses (id 9), so the wire is the
-    bytes it was before Composition.generated existed (the builder trims absent trailing slots)."""
-    s = Scene(fps=30)
-    s.timeline = s.par(s.beat(1), s.narration(AUDIO, size=1, duration_flicks=F30))
-    _, comp, _ = records(s)
-    tab = comp._tab
-    vtable = tab.Pos - tab.Get(N.SOffsetTFlags, tab.Pos)
-    vt_bytes = tab.Get(N.VOffsetTFlags, vtable)
-    assert vt_bytes <= 4 + 2 * 10, vt_bytes  # slots for ids 0..9 at most
-    s2 = Scene(fps=30)
-    iv = leaf(s2, F30)
-    s2.generated_clip("v", iv, duration_flicks=F30)
-    s2.timeline = iv
-    _, comp2, _ = records(s2)
-    t2 = comp2._tab
-    assert t2.Get(N.VOffsetTFlags,
-                  t2.Pos - t2.Get(N.SOffsetTFlags, t2.Pos)) == 4 + 2 * 11
+def test_a_scene_without_clips_writes_todays_bytes(monkeypatch):
+    """A scene that never calls generated_clip is written by the emitter as it was before
+    Composition.generated existed: its bytes equal those written with every GeneratedClip and
+    Composition.generated builder call disabled (each made to raise, so that writing any of them,
+    an empty vector included, fails here). The digest is not pinned: every later emitter change
+    on trunk would move it. (Checked once across commits: the 1298 wires main's SDK tests write
+    are byte-identical on this branch.)"""
+    def scene():
+        s = Scene(fps=30)
+        narr = s.narration(AUDIO, size=1, duration_flicks=F30, key="voice", site=SITE)
+        s.timeline = s.par(s.beat(1, site=SITE), narr, site=SITE)
+        return s.to_wire()
+
+    today = scene()
+
+    def disabled(*_a, **_k):
+        raise AssertionError("a scene without generated clips wrote a GeneratedClip builder call")
+
+    for name in [n for n in vars(fb) if n.startswith("GeneratedClip")] + [
+            "CompositionAddGenerated", "CompositionStartGeneratedVector"]:
+        monkeypatch.setattr(fb, name, disabled)
+    assert scene() == today
 
 
 def test_the_bound_output_is_a_generated_video_blob():
@@ -142,12 +149,72 @@ def test_a_failed_compile_takes_its_clips_back():
 
 
 def test_the_unbound_sentinel_is_the_schemas():
+    """A GeneratedClip written without its blob reads back the schema's default, which is the
+    core's `_UNBOUND`: the two cannot drift apart."""
+    b = flatbuffers.Builder(64)
+    fb.GeneratedClipStart(b)
+    fb.GeneratedClipAddDuration(b, F30)
+    b.Finish(fb.GeneratedClipEnd(b))
+    clip = fb.GeneratedClip.GetRootAs(b.Output(), 0)
+    assert (clip.Duration(), clip.Blob()) == (F30, UNBOUND)
+    assert core_scene._UNBOUND == clip.Blob()
+
+
+def test_a_digest_named_again_without_a_size_keeps_the_known_size():
+    s = Scene(fps=30)
+    a, b, c = leaf(s, F30), leaf(s, F30), leaf(s, F30)
+    s.generated_clip("v/1", a, duration_flicks=F30, sha256=VIDEO, size=4321)
+    s.generated_clip("v/2", b, duration_flicks=F30, sha256=VIDEO)  # the same output, size unstated
+    assert [x.size for x in s.blobs] == [4321]
+    s.generated_clip("v/3", c, duration_flicks=F30, sha256=VIDEO, size=4321)  # the same size again
+    with pytest.raises(ValueError, match=rf"at scene\.py:7: blob {VIDEO} is already named with size 4321, not 99"):
+        s.generated_clip("v/4", c, duration_flicks=F30, sha256=VIDEO, size=99, site=SITE)
+    assert len(s._generated) == 3 and [x.size for x in s.blobs] == [4321]
+    t = Scene(fps=30)  # a size first stated by a later clip is taken
+    d, e = leaf(t, F30), leaf(t, F30)
+    t.generated_clip("v/1", d, duration_flicks=F30, sha256=VIDEO)
+    t.generated_clip("v/2", e, duration_flicks=F30, sha256=VIDEO, size=77)
+    assert [x.size for x in t.blobs] == [77]
+
+
+def test_an_interval_of_another_scene_is_refused_at_the_call():
+    s, other = Scene(fps=30), Scene(fps=30)
+    with pytest.raises(ValueError, match=r"at scene\.py:7: the interval is not one of this scene's"):
+        s.generated_clip("v", leaf(other, F30), duration_flicks=F30, sha256=VIDEO, site=SITE)
+    assert s._generated == [] and s.blobs == ()
+
+
+@pytest.mark.parametrize("kw,what", [
+    ({"duration_flicks": 1 << 63}, "duration_flicks is a whole number of Flicks in int64"),
+    ({"duration_flicks": -(1 << 63) - 1}, "duration_flicks is a whole number of Flicks in int64"),
+    ({"size": -1}, "size is a whole number of bytes in uint64"),
+    ({"size": 1 << 64}, "size is a whole number of bytes in uint64"),
+])
+def test_values_the_wire_cannot_hold_are_refused_at_the_call(kw, what):
     s = Scene(fps=30)
     iv = leaf(s, F30)
-    s.generated_clip("v", iv, duration_flicks=F30)
+    args = {"duration_flicks": F30, "sha256": VIDEO, **kw}
+    with pytest.raises(ValueError, match=rf"at scene\.py:7: {what}"):
+        s.generated_clip("v", iv, site=SITE, **args)
+    assert s._generated == [] and s.blobs == ()
+
+
+def test_representable_durations_pass_to_the_engine():
+    s = Scene(fps=30)
+    iv = leaf(s, F30)
+    for d in (0, -1, (1 << 63) - 1, -(1 << 63)):
+        s.generated_clip(f"v/{d & 0xff}x{len(s._generated)}", iv, duration_flicks=d)
     s.timeline = iv
-    _, _, [clip] = records(s)
-    assert clip.Blob() == core_scene._UNBOUND == UNBOUND
+    _, _, clips = records(s)
+    assert [c.Duration() for c in clips] == [0, -1, (1 << 63) - 1, -(1 << 63)]
+
+
+def test_a_digest_with_a_trailing_newline_is_refused():
+    s = Scene(fps=30)
+    iv = leaf(s, F30)
+    with pytest.raises(ValueError, match="64-hex-digit SHA-256 digest"):
+        s.generated_clip("v", iv, duration_flicks=F30, sha256=VIDEO + "\n", site=SITE)
+    assert s._generated == [] and s.blobs == ()
 
 
 def _pld_ir() -> str | None:
