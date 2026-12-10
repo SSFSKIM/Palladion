@@ -1,0 +1,208 @@
+// Generated video clips (package.fbs GeneratedClip; C3 AD12): the validation stage's refusals,
+// each PACKAGE_INVALID naming the clip's index and key; a package with a bound clip and an
+// unbound one builds; and `key` and `blob` are inside the package hash (a frame descriptor's
+// anchor names the key, and PACKAGE_CHANGED must see either change).
+#include <gtest/gtest.h>
+
+#include <array>
+#include <limits>
+
+#include "palladion/eval/validate.h"
+#include "palladion/ir/build.h"
+#include "palladion/ir/container.h"
+#include "scene_build.h"
+
+namespace et = palladion::eval::test;
+namespace ir = palladion::ir;
+namespace S = palladion::schema;
+using palladion::eval::kFlicksPerSecond;
+
+namespace {
+
+constexpr std::int64_t kF = kFlicksPerSecond / 30;  // Flicks per frame at 30 fps
+constexpr std::uint32_t kUnbound = 0xFFFFFFFFu;
+
+void name_blob(et::Package& p, std::uint8_t fill, std::string role) {
+  std::array<std::uint8_t, 32> bytes;
+  bytes.fill(fill);
+  auto b = std::make_unique<S::BlobT>();
+  b->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256, flatbuffers::span<const std::uint8_t, 32>(bytes));
+  b->size = 1000;
+  b->role = std::move(role);
+  p.pkg->blobs.push_back(std::move(b));
+}
+
+void clip(et::Package& p, std::string key, std::uint32_t interval, std::int64_t duration, std::uint32_t blob) {
+  auto c = std::make_unique<S::GeneratedClipT>();
+  c->key = std::move(key);
+  c->interval = interval;
+  c->duration = duration;
+  c->blob = blob;
+  p.pkg->composition->generated.push_back(std::move(c));
+}
+
+std::int64_t up(std::int64_t flicks) { return (flicks + kF - 1) / kF * kF; }
+
+// Two 5 s clips (150 frames, exactly) in sequence, the first bound to a "generated-video" blob
+// and the second not; and a 2.4 s one beside them, its leaf rounded up to 72 frames.
+et::Package scene(std::string first = "shots/intro", std::string second = "shots/outro",
+                  std::uint8_t video = 0x11) {
+  et::Package p(30);
+  name_blob(p, video, "generated-video");
+  const std::int64_t five = kFlicksPerSecond * 5, odd = kFlicksPerSecond * 12 / 5 + 1;
+  const std::uint32_t a = p.fixed(up(five), "clip"), b = p.fixed(up(five), "clip");
+  const std::uint32_t c = p.fixed(up(odd), "clip");
+  p.t().root = p.par({p.seq({a, b}), c});
+  clip(p, std::move(first), a, five, 0);
+  clip(p, std::move(second), b, five, kUnbound);
+  clip(p, "shots/aside", c, odd, kUnbound);
+  return p;
+}
+
+std::string build_messages(et::Package& p) {
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(p.wire(), d));
+  EXPECT_TRUE(d.contains("PACKAGE_INVALID")) << et::messages(d);
+  return et::messages(d);
+}
+
+bool says(const std::string& messages, const std::string& what) {
+  return messages.find(what) != std::string::npos;
+}
+
+TEST(GeneratedClip, ABoundAndAnUnboundClipBuild) {
+  et::Package p = scene();
+  ir::Diagnostics d;
+  auto built = ir::build_package(p.wire(), d);
+  ASSERT_TRUE(built) << et::messages(d);
+  auto c = ir::parse_container(built->file, ir::Verify::Full, d);
+  ASSERT_TRUE(c) << et::messages(d);
+  const auto* g = c->package()->composition()->generated();
+  ASSERT_TRUE(g && g->size() == 3);
+  EXPECT_EQ(g->Get(0)->key()->str(), "shots/intro");
+  EXPECT_EQ(g->Get(0)->blob(), 0u);
+  EXPECT_EQ(g->Get(1)->blob(), kUnbound);
+}
+
+TEST(GeneratedClip, AKeyOutsideTheIdGrammarIsRefused) {
+  for (const char* key : {"", "Shots/intro", "shots//intro", "/intro", "intro/", "_intro", "shots/a b",
+                          "shots/intro.json", "shots.json/intro"}) {
+    et::Package p = scene(key);
+    const std::string m = build_messages(p);
+    EXPECT_TRUE(says(m, "generated clip 0 \"" + std::string(key) + "\": its key is not an asset id")) << key << ": " << m;
+  }
+  et::Package longest = scene(std::string(200, 'a'));
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(longest.wire(), d)) << et::messages(d);
+  et::Package too_long = scene(std::string(201, 'a'));
+  EXPECT_TRUE(says(build_messages(too_long), "its key is not an asset id"));
+  for (const char* key : {"a", "0", "shots/intro-2.mp4_v", "a/b/c", "x.jsonl"}) EXPECT_TRUE(palladion::eval::is_asset_id(key)) << key;
+}
+
+TEST(GeneratedClip, ADuplicateKeyIsRefused) {
+  et::Package p = scene("shots/same", "shots/same");
+  EXPECT_TRUE(says(build_messages(p), "generated clip 1 \"shots/same\": its key is another generated clip's"));
+}
+
+TEST(GeneratedClip, AnIntervalOutOfRangeOrNotUnderTheRootIsRefused) {
+  {
+    et::Package p = scene();
+    p.pkg->composition->generated[1]->interval = 999;
+    EXPECT_TRUE(says(build_messages(p), "generated clip 1 \"shots/outro\": its interval 999 is not an interval under "
+                                        "the timing's root"));
+  }
+  {
+    et::Package p = scene();
+    const std::uint32_t stray = p.fixed(up(kFlicksPerSecond * 5), "not under the root");
+    p.pkg->composition->generated[0]->interval = stray;
+    EXPECT_TRUE(says(build_messages(p), "generated clip 0 \"shots/intro\": its interval " + std::to_string(stray) +
+                                            " is not an interval under the timing's root"));
+  }
+}
+
+TEST(GeneratedClip, AnIntervalThatIsNotALeafIsRefused) {
+  et::Package p = scene();
+  p.pkg->composition->generated[0]->interval = p.t().root;  // the Parallel group
+  EXPECT_TRUE(says(build_messages(p), "generated clip 0 \"shots/intro\": its interval is not a leaf"));
+}
+
+TEST(GeneratedClip, ALeafNotFixedAtTheDurationRoundedUpIsRefused) {
+  {
+    et::Package p = scene();
+    p.pkg->composition->generated[0]->duration += 1;  // now rounds up to 151 frames
+    EXPECT_TRUE(says(build_messages(p), "generated clip 0 \"shots/intro\": its interval's min, preferred and max "
+                                        "must all be its duration rounded up to the frame grid (" +
+                                            std::to_string(151 * kF) + " Flicks)"));
+  }
+  for (int bound = 0; bound < 3; ++bound) {  // min, preferred or max alone off the rounded length
+    et::Package p = scene();
+    S::IntervalT& iv = *p.t().intervals[p.pkg->composition->generated[2]->interval];
+    (bound == 0 ? iv.min : bound == 1 ? iv.preferred : iv.max) += bound == 0 ? -kF : kF;
+    EXPECT_TRUE(says(build_messages(p), "generated clip 2 \"shots/aside\": its interval's min, preferred and max"))
+        << bound;
+  }
+  {
+    et::Package p = scene();  // the exact length, not rounded up to the grid
+    S::IntervalT& iv = *p.t().intervals[p.pkg->composition->generated[2]->interval];
+    iv.min = iv.preferred = iv.max = p.pkg->composition->generated[2]->duration;
+    EXPECT_TRUE(says(build_messages(p), "generated clip 2 \"shots/aside\": its interval's min, preferred and max"));
+  }
+  {
+    et::Package p = scene();
+    p.pkg->composition->generated[0]->duration = std::numeric_limits<std::int64_t>::max();
+    EXPECT_TRUE(says(build_messages(p), "generated clip 0 \"shots/intro\": its duration rounded up to the frame "
+                                        "grid is not representable"));
+  }
+}
+
+TEST(GeneratedClip, ADurationThatIsNotPositiveIsRefused) {
+  for (std::int64_t duration : {std::int64_t(0), std::int64_t(-kF)}) {
+    et::Package p = scene();
+    p.pkg->composition->generated[1]->duration = duration;
+    EXPECT_TRUE(says(build_messages(p), "generated clip 1 \"shots/outro\": its duration is not positive")) << duration;
+  }
+}
+
+TEST(GeneratedClip, ABlobOutOfRangeOrOfAnotherRoleIsRefused) {
+  {
+    et::Package p = scene();
+    p.pkg->composition->generated[1]->blob = 1;  // one blob in the table
+    EXPECT_TRUE(says(build_messages(p), "generated clip 1 \"shots/outro\": its blob 1 is not in the package's blob "
+                                        "table"));
+  }
+  for (const char* role : {"narration", "generated-image", ""}) {
+    et::Package p = scene();
+    p.pkg->blobs[0]->role = role;
+    EXPECT_TRUE(says(build_messages(p), "generated clip 0 \"shots/intro\": its blob's role is not \"generated-video\""))
+        << role;
+  }
+}
+
+ir::Hash hash_of(et::Package& p) {
+  ir::Diagnostics d;
+  auto built = ir::build_package(p.wire(), d);
+  EXPECT_TRUE(built) << et::messages(d);
+  return built ? built->package_hash : ir::Hash{};
+}
+
+// Two packages that differ only by keys swapped between two equal clips (same interval length,
+// same duration) resolve an anchor differently, so they must not share a package hash.
+TEST(GeneratedClip, KeysSwappedBetweenEqualClipsMoveThePackageHash) {
+  et::Package a = scene("shots/intro", "shots/outro"), b = scene("shots/outro", "shots/intro");
+  et::Package again = scene("shots/intro", "shots/outro");
+  EXPECT_EQ(hash_of(a), hash_of(again));
+  EXPECT_NE(hash_of(a), hash_of(b));
+}
+
+TEST(GeneratedClip, TheBoundBlobIsInThePackageHash) {
+  et::Package bound = scene(), unbound = scene(), other = scene();
+  unbound.pkg->composition->generated[0]->blob = kUnbound;
+  name_blob(other, 0x22, "generated-video");  // the second blob in the table
+  other.pkg->composition->generated[0]->blob = 1;
+  et::Package both = scene();
+  name_blob(both, 0x22, "generated-video");  // the same table as `other`, the clip on the first
+  EXPECT_NE(hash_of(bound), hash_of(unbound));
+  EXPECT_NE(hash_of(other), hash_of(both));
+}
+
+}  // namespace

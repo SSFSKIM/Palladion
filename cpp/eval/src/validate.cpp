@@ -1197,15 +1197,13 @@ std::vector<std::string> baked_sink_fields() {
 
 // ---------------------------------------------------------------- narrations (C1 K9)
 
-bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
-  const schema::Composition* comp = pkg.composition();
-  const auto* clips = comp ? comp->narrations() : nullptr;
-  if (clips == nullptr || clips->size() == 0) return true;
-  const auto* blobs = pkg.blobs();
-  const auto* timing = comp->timing();
+namespace {
+
+// Which of the timing's intervals lie under Timing.root (1) and which not (0), indexed as
+// Timing.intervals: a clip's leaf must be one the solve places.
+std::vector<char> intervals_under_root(const schema::Timing* timing) {
   const auto* intervals = timing ? timing->intervals() : nullptr;
   const std::uint32_t count = intervals ? intervals->size() : 0;
-  // The intervals under the root.
   std::vector<char> under(count, 0);
   if (timing && timing->root() < count) {
     std::vector<std::uint32_t> stack{timing->root()};
@@ -1218,6 +1216,20 @@ bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnost
         for (const std::uint32_t k : *c) stack.push_back(k);
     }
   }
+  return under;
+}
+
+}  // namespace
+
+bool check_narrations(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->narrations() : nullptr;
+  if (clips == nullptr || clips->size() == 0) return true;
+  const auto* blobs = pkg.blobs();
+  const auto* timing = comp->timing();
+  const auto* intervals = timing ? timing->intervals() : nullptr;
+  const std::uint32_t count = intervals ? intervals->size() : 0;
+  const std::vector<char> under = intervals_under_root(timing);
   const std::int64_t num = pkg.frame_rate() ? pkg.frame_rate()->num() : 0;
   const std::int64_t den = pkg.frame_rate() ? pkg.frame_rate()->den() : 0;
   bool ok = true;
@@ -1292,6 +1304,86 @@ bool check_narration_overlap(const schema::ScenePackage& pkg, std::span<const sc
       ok = false;
     }
     if (span(b).end() > span(a).end()) latest = i;
+  }
+  return ok;
+}
+
+// ---------------------------------------------------------------- generated clips (C3 AD12)
+
+bool is_asset_id(std::string_view id) {
+  constexpr std::size_t kMax = 200;  // formats/_check.py ID_MAX
+  if (id.empty() || id.size() > kMax) return false;
+  auto lower_digit = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+  std::size_t from = 0;
+  while (true) {
+    const std::size_t slash = id.find('/', from);
+    const std::string_view seg = id.substr(from, slash == std::string_view::npos ? std::string_view::npos : slash - from);
+    if (seg.empty() || !lower_digit(seg.front())) return false;
+    for (const char c : seg)
+      if (!lower_digit(c) && c != '.' && c != '_' && c != '-') return false;
+    // The id is a path in the lock directory, where "x.json" is an entry file's own name.
+    if (seg.ends_with(".json")) return false;
+    if (slash == std::string_view::npos) return true;
+    from = slash + 1;
+  }
+}
+
+bool check_generated(const schema::ScenePackage& pkg, ir::Diagnostics& diagnostics) {
+  const schema::Composition* comp = pkg.composition();
+  const auto* clips = comp ? comp->generated() : nullptr;
+  if (clips == nullptr || clips->size() == 0) return true;
+  const auto* blobs = pkg.blobs();
+  const auto* timing = comp->timing();
+  const auto* intervals = timing ? timing->intervals() : nullptr;
+  const std::uint32_t count = intervals ? intervals->size() : 0;
+  const std::vector<char> under = intervals_under_root(timing);
+  const std::int64_t num = pkg.frame_rate() ? pkg.frame_rate()->num() : 0;
+  const std::int64_t den = pkg.frame_rate() ? pkg.frame_rate()->den() : 0;
+  constexpr std::uint32_t kUnbound = 0xFFFFFFFFu;
+  std::set<std::string_view> keys;
+  bool ok = true;
+  for (std::uint32_t k = 0; k < clips->size(); ++k) {
+    const schema::GeneratedClip* c = clips->Get(k);
+    const std::string_view key = c->key() ? c->key()->string_view() : std::string_view();
+    const std::string name = "generated clip " + std::to_string(k) + " \"" + std::string(key) + "\"";
+    auto fail = [&](const std::string& why) {
+      diagnostics.add(ir::code("PACKAGE_INVALID"), name + ": " + why);
+      ok = false;
+    };
+    if (!is_asset_id(key))
+      fail("its key is not an asset id (one or more '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 "
+           "characters, no segment ending in \".json\")");
+    else if (!keys.insert(key).second)
+      fail("its key is another generated clip's");
+    if (c->blob() != kUnbound) {
+      if (!blobs || c->blob() >= blobs->size())
+        fail("its blob " + std::to_string(c->blob()) + " is not in the package's blob table");
+      else if (!blobs->Get(c->blob())->role() || blobs->Get(c->blob())->role()->string_view() != "generated-video")
+        fail("its blob's role is not \"generated-video\"");
+    }
+    if (c->duration() <= 0) {
+      fail("its duration is not positive");
+      continue;
+    }
+    if (c->interval() >= count || !under[c->interval()]) {
+      fail("its interval " + std::to_string(c->interval()) + " is not an interval under the timing's root");
+      continue;
+    }
+    const schema::Interval* iv = intervals->Get(c->interval());
+    if (iv->group() != schema::IntervalGroup::Leaf) fail("its interval is not a leaf");
+    if (num > 0 && den > 0) {
+      // The solve's rounding of a bound to the grid (timing.cpp: FrameGrid::frames_ceil).
+      const FrameGrid grid(num, den);
+      const std::int64_t frames = grid.frames_ceil(c->duration());  // >= 1
+      if (!grid.frame_in_range(frames - 1)) {
+        fail("its duration rounded up to the frame grid is not representable");
+        continue;
+      }
+      const std::int64_t rounded = grid.frame_start(frames);
+      if (iv->min() != rounded || iv->preferred() != rounded || iv->max() != rounded)
+        fail("its interval's min, preferred and max must all be its duration rounded up to the frame grid (" +
+             std::to_string(rounded) + " Flicks)");
+    }
   }
   return ok;
 }

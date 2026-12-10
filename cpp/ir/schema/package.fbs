@@ -674,6 +674,25 @@ table NarrationClip {
   key:string (id: 3, non_semantic);
 }
 
+/// A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
+/// `video`). `interval` is a Leaf under Timing.root whose min, preferred and max are
+/// `duration` rounded up to the frame grid, declared whether or not the asset is bound, so
+/// the solve is the same before and after materialization. `key` is the request's asset id
+/// (C6's id grammar), unique among the package's generated clips. A frame descriptor's
+/// `anchor` names it, and the daemon resolves the descriptor against `interval`'s solved
+/// span; so, unlike NarrationClip.key, it is inside the package hash: a job's result that
+/// resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `blob` is the bound output (an index into ScenePackage.blobs, role
+/// "generated-video"), or 0xFFFFFFFF while unbound (the build places a placeholder; C6's
+/// plates). Nothing here draws: C7's media-in places the clip from this record, extending
+/// it, not adding another. Generated clips may overlap each other and narrations (the mix
+/// of their audio, if any, is C7's).
+table GeneratedClip {
+  key:string (id: 0);
+  interval:uint (id: 1);
+  duration:long (id: 2);   // the clip's length in Flicks (> 0); whole seconds are the request's grammar (C6), not the package's
+  blob:uint = 4294967295 (id: 3);
+}
+
 // ---------------------------------------------------------------- layout poses
 
 union LayoutState { FlexContainer, GridContainer, LayoutItem }
@@ -737,6 +756,8 @@ table Composition {
   reads:[Read] (id: 8);
   /// The declared layout poses and their spans (C3 Z6).
   layout_poses:[LayoutPose] (id: 9);
+  /// The scene's generated video clips, in declaration order (GeneratedClip).
+  generated:[GeneratedClip] (id: 10);
 }
 
 /// A run-time input (root I2): a slider the player sets; never baked.

@@ -24,6 +24,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "palladion/eval/expr_graph.h"
@@ -60,6 +61,18 @@ bool check_narrations(const schema::ScenePackage& package, ir::Diagnostics& diag
 /// frames) overlap: mixing is not defined yet. NARRATION_OVERLAP names both and the frames.
 bool check_narration_overlap(const schema::ScenePackage& package, std::span<const schema::SolvedInterval> solved,
                              ir::Diagnostics& diagnostics);
+
+/// The generated video clips (Composition.generated, C3 AD12): each has a `key` in C6's asset
+/// id grammar (is_asset_id) that no other clip has, a duration > 0, a Leaf interval under
+/// Timing.root whose min, preferred and max are that duration rounded up to the frame grid, and,
+/// when bound (`blob` not 0xFFFFFFFF), a blob in range whose role is "generated-video". Adds
+/// PACKAGE_INVALID naming the clip's index and key; true when none. Clips may overlap.
+bool check_generated(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
+
+/// C6's asset id grammar (the materializer's `Checker.asset_id`, formats/_check.py): one or more
+/// '/'-separated segments of [a-z0-9][a-z0-9._-]*, at most 200 characters in all, no segment
+/// ending in ".json".
+bool is_asset_id(std::string_view id);
 
 /// A Glyph's Choice (C3 AD9), given the graph's binding times through reads (`through`,
 /// facts_through_reads', indexed as `graph`): PACKAGE_INVALID naming the node when it varies

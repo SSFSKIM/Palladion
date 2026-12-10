@@ -307,9 +307,10 @@ bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
       diagnostics);
   const bool narrations = eval::check_narrations(build.view(), diagnostics);
+  const bool generated = eval::check_generated(build.view(), diagnostics);
   // Before any bake: a spring's track that reads a morph (C3 AD8; morphs bake after springs).
   const bool springs = eval::check_springs_before_morphs(build.view(), diagnostics);
-  return expressions && tracks && resources && narrations && springs;
+  return expressions && tracks && resources && narrations && generated && springs;
 }
 
 bool solve_stage(PackageBuild& build, Diagnostics& diagnostics) {

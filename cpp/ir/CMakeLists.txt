@@ -77,8 +77,10 @@ target_link_libraries(pld-ir PRIVATE pld_ir_build)
 pld_test(pld_ir_test
   SOURCES tests/hash_test.cpp tests/sensitivity_test.cpp tests/container_test.cpp
           tests/node_id_test.cpp tests/diagnostics_test.cpp tests/snapshot_test.cpp tests/keys_test.cpp tests/build_test.cpp
-          tests/encode_plan_test.cpp tests/test_support.cpp
+          tests/encode_plan_test.cpp tests/test_support.cpp tests/generated_clip_test.cpp
   DEPS pld_ir_build)
+# generated_clip_test.cpp builds its scenes with cpp/eval's test fixture (scene_build.h).
+target_include_directories(pld_ir_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 target_compile_definitions(pld_ir_test PRIVATE
   PALLADION_SCHEMA_FINGERPRINT="${PALLADION_SCHEMA_FINGERPRINT}")
 # Tests run under the self-check (self_check.h) in every build: each canonical
