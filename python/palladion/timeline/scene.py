@@ -93,6 +93,12 @@ class Scene:
         _made.append(weakref.ref(self, _made.remove))
 
     @property
+    def camera(self):
+        """Manim's `self.camera`: the 2D camera; its `frame` is the author's handle (V7, `plot/camera.py`)."""
+        from palladion.plot.camera import camera_of
+        return camera_of(self)
+
+    @property
     def lock_dir(self):
         return self._lock_dir
 
@@ -189,7 +195,9 @@ class Scene:
         The scene keeps the handles, so its root's children follow their families: now,
         and again at the hand-over."""
         from palladion.mobject.handle import family_nodes
+        from palladion.plot.camera import CameraFrame
 
+        mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
         family_nodes(mobjects, "Scene.add")  # handles only, at the author's line
         # Manim's `add`: the foreground mobjects go back on top with them, after the list is
         # restructured without the families of all of them.
@@ -246,6 +254,9 @@ class Scene:
         members, in its place. An owner is not dissolved (its node draws its members):
         it stays, and what is removed leaves its family (ported from Manim CE 0.20.1,
         `scene/scene.py`; licences and notice beside this file)."""
+        from palladion.plot.camera import CameraFrame
+
+        mobjects = tuple(m for m in mobjects if not isinstance(m, CameraFrame))  # Manim's frame draws nothing (V7)
         gone = _families(mobjects)
         edits: list = []
 
