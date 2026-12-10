@@ -146,7 +146,8 @@ class Morphing(ManimAnimation):
     # -- what a subclass says --------------------------------------------------------
     def _families(self) -> list[tuple[End, End]]:
         """The aligned pairs (source end, target end), in Manim's order."""
-        return align(tree(self.mobject), tree(self.target_mobject), type(self).__name__)
+        what = type(self).__name__
+        return align(tree(self.mobject, what), tree(self.target_mobject, what), what)
 
     def _replaced(self):
         """The handle the drawn node replaces at the start (off screen there; the drawn
