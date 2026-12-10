@@ -2,10 +2,10 @@
 `Unwrite` and `DrawBorderThenFill` of an equation, a part, a group of parts, a text and a
 letter walk the glyphs (`reveal.declared`), as Manim's walk its glyph paths.
 
-A glyph's own reveal is V6's (`TypesetGlyph._reveal`) and its trim properties V1's, and
-pld-ir does not evaluate a glyph-drawn equation until K9.b. So the frames are checked on
-the wire (`wiremodel`): with a stand-in reveal of the VMobject form, and with V6's own,
-each glyph's trim and paint at every frame against Manim's (`v5_typeset_reveals`).
+A glyph's own reveal is V6's (`TypesetGlyph._reveal`) and its trim properties V1's; the
+frames are compared as compiled wire values (`wiremodel`), not rendered pixels: with a
+stand-in reveal of the VMobject form, and with V6's own, each glyph's trim and paint at
+every frame against Manim's (`v5_typeset_reveals`).
 Presence is not compared: the typeset is put on screen before the play, so the wire
 holds its glyph nodes where the scene's tree does.
 """

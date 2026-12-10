@@ -126,11 +126,15 @@ def test_write_draws_the_first_glyphs_border_to_manims_proportion_and_nothing_of
     points = [float.fromhex(v) for v in drawn["points"]]
     assert abs(points[-2] - want[0]) < 1e-9 and abs(points[-1] - want[1]) < 1e-9, (points[-2:], want, len(curves))
     style = golden.decode(CASE["style"])[FRAME, 0]
+    assert a["visible"] and float.fromhex(a["opacity"]) == 1.0, (a["visible"], a["opacity"])  # as inherited
     assert _prop(a, "fill_opacity") == 0.0 == style[3]
+    assert _prop(a, "stroke_opacity") == pytest.approx(style[7], abs=1e-12) and style[7] > 0
     assert _prop(a, "stroke_width") / STROKE_WIDTH_UNIT == pytest.approx(style[8], abs=1e-12) and style[8] > 0
 
     b = frames[FRAME][second]
     assert _prop(b, "trim_end") == 0.0
     nothing = b["geometry"]
     assert nothing["kind"] in ("None", "Path"), nothing["kind"]
-    assert not any(v in ("LineTo", "QuadTo", "CubicTo") for v in nothing.get("verbs", ())), nothing
+    if nothing["kind"] == "Path":  # an empty range: no segment of any extent (every point at the start)
+        xy = [float.fromhex(v) for v in nothing["points"]]
+        assert all(abs(xy[i] - xy[i % 2]) < 1e-12 for i in range(len(xy))), nothing
