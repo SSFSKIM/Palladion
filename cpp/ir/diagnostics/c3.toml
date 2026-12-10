@@ -62,8 +62,8 @@ fix = "Give the text an authored width, so it wraps where its glyphs were declar
 
 [MORPH_ENDPOINT]
 severity = "error"
-summary = "A morph's source or target cannot be its endpoint: it is an earlier morph that has not ended by this morph's start (still playing, or not yet started, where its shape is not one a transformed object holds; a morph held at its end is an endpoint, as Manim's object is after a Transform), or it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane)."
-fix = "Order the earlier morph so that it ends by this one's start, or name a shape of its own; and put the morph and its endpoints on the screen together or on cards in one plane."
+summary = "A morph's source or target cannot be its endpoint: it is an earlier morph that has not ended by this morph's start (still playing, or not yet started, where its shape is not one a transformed object holds; a morph held at its end is an endpoint, as Manim's object is after a Transform), it is drawn in a plane the morph is not drawn in (one on the screen and one on an in-world card, or cards that do not lie in one plane), or it is on the other side of the camera's view group from the morph (the morph, its source and its target are all under the view group, or none of them is)."
+fix = "Order the earlier morph so that it ends by this one's start, or name a shape of its own; put the morph and its endpoints on the screen together or on cards in one plane; and put the morph and both its endpoints on one side of the camera: all under its view group (moved by the camera) or all outside it (fixed to the frame)."
 
 [MORPH_PAINT_DURING]
 severity = "error"

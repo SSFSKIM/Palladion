@@ -5344,7 +5344,8 @@ class Composition(object):
     # and when anything under it is not Screen content, is of a kind other than Group,
     # Tracker, Path2D, Text, Equation or Glyph, is placed by avoidance or has a layout box
     # or travel; and when a node placed by avoidance holds it, or names an obstacle that is
-    # under it or holds it. So is a World, AnchorBox or PointsBox read of it or of anything
+    # under it or holds it; and when a Morph is on the other side of it from its source or
+    # its target (the three all under it, or none of them). So is a World, AnchorBox or PointsBox read of it or of anything
     # under it whose frame (Read.frame) is none or an ancestor of the view group: such a
     # read would carry the camera. So is an AnchorBox or PointsBox read of a node that
     # holds it, whatever its frame: the box takes in the camera's content.

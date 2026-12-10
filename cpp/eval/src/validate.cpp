@@ -718,8 +718,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (n.key()) s += "[" + n.key()->str() + "]";
     return s + " (node " + std::to_string(i) + ")";
   };
-  auto fail = [&](std::int64_t node, const std::string& why) {
-    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "Composition.view_group: " + why);
+  auto fail = [&](std::int64_t node, const std::string& why,
+                  const ir::DiagnosticCode& code = ir::code("PACKAGE_INVALID")) {
+    ir::Diagnostic& x = d.add(code, "Composition.view_group: " + why);
     if (node >= 0 && node < std::int64_t(count)) {
       const schema::Node& n = *nodes->Get(std::uint32_t(node));
       x.node_id = n.id();
@@ -824,6 +825,33 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
         }
     }
   }
+  // A Morph, its source and its target are all under the group or none of them is (main's ruling,
+  // closed by default): an endpoint reaches the morph's parent space through the transforms between
+  // them, which hold the camera when the two are on either side of it, and an endpoint that holds
+  // the group takes in camera content. Each morph against its own endpoints, so a chain link by link.
+  {
+    std::vector<char> holds(count, 0);
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const schema::Path2D* path = nodes->Get(i)->kind_as_Path2D();
+      const schema::Morph* m = path ? path->source_as_Morph() : nullptr;
+      if (!m) continue;
+      const std::uint32_t ends[2] = {m->source(), m->target()};
+      if (ends[0] >= count || ends[1] >= count) continue;  // check_morphs'
+      auto wrong = [&](std::uint32_t e) { return holds[e] || bool(below[e]) != bool(below[i]); };
+      if (!wrong(ends[0]) && !wrong(ends[1])) continue;
+      auto lies = [&](std::uint32_t e) {
+        return std::string(holds[e] ? "holds it" : below[e] ? "lies under it" : "lies outside it");
+      };
+      fail(i,
+           name(i) + " lies " + (below[i] ? "under" : "outside") + " the view group " + group + ", its source " +
+               name(ends[0]) + " " + lies(ends[0]) + ", and its target " + name(ends[1]) + " " + lies(ends[1]) +
+               ": a morph reaches its endpoints through the transforms between them, which would hold the camera on "
+               "one side and not the other. Put the morph and both endpoints on one side of the view group (all "
+               "under it, or none of them under it nor holding it)",
+           ir::code("MORPH_ENDPOINT"));
+    }
+  }
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
   // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera
   // moves nothing through the world.
@@ -861,8 +889,11 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   if (const auto* reads = comp->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const schema::Read& e = *reads->Get(r);
-      if (e.channel() == schema::ReadChannel::Property || e.node() >= count) continue;
-      if (above[e.node()] && e.channel() != schema::ReadChannel::World) {
+      // The three channels by name: any other (Property, or a value no channel has, which
+      // read_graph refuses as unknown) is not this rule's.
+      const bool box = e.channel() == schema::ReadChannel::AnchorBox || e.channel() == schema::ReadChannel::PointsBox;
+      if ((!box && e.channel() != schema::ReadChannel::World) || e.node() >= count) continue;
+      if (above[e.node()] && box) {
         const std::string channel = schema::EnumNameReadChannel(e.channel());
         fail(e.node(), "Composition.reads[" + std::to_string(r) + "]: " + (channel[0] == 'A' ? "an " : "a ") +
                            channel + " read of " + name(e.node()) + ", which holds the view group " + group +
