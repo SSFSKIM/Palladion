@@ -2456,4 +2456,28 @@ TEST(ViewGroupLayout, TheContainersRemedyNamesWhatItsSideMayRead) {
   EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
 }
 
+// The chain a refusal prints stops at a repeat: a row whose gap reads a tracker that reads the row
+// back and the group's scale prints row -> tracker -> group, once.
+TEST(ViewGroupLayout, ARefusalsChainPrintsACycleOnce) {
+  Camera c;
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t t = c.keyed(c.p.add(std::move(k), c.g, "Tracker"), "t");
+  const std::uint32_t row = c.keyed(jt::flex(c.p, c.g, et::constant({0.5})), "row");
+  const ev::E v = read(c.p, row, S::ReadChannel::Property, 0, P::Translation) +
+                  read(c.p, c.g, S::ReadChannel::Property, 0, P::Scale);
+  c.p.base(t, P::Value, et::expr({v.id, c.p.b.constant(0.0).id}));
+  c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap =
+      et::expr({read(c.p, t, S::ReadChannel::Property, 0, P::Value).id});
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "a");
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "b");
+  ir::Diagnostics d;
+  EXPECT_FALSE(layout_only(c.p, d));
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(said[0], ", through Flex[row] (node 3, scene.py:13) -> Tracker[t] (node 2, scene.py:12) -> "
+                           "Group[view] (node 1, scene.py:11), so the boxes it lays out"))
+      << said[0];
+}
+
 }  // namespace
