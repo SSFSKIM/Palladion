@@ -77,7 +77,9 @@ def _length(run_time, what: str):
         if len(run_time) != 2:
             raise ValueError(f"{what}: an elastic run_time is (lo, hi)")
         lo = _seconds(run_time[0], what)
-        hi = None if run_time[1] is None or run_time[1] == math.inf else _seconds(run_time[1], what)
+        hi = run_time[1]  # the unbounded sentinel is a number's: an expression is never compared
+        unbounded = hi is None or isinstance(hi, (int, float)) and not isinstance(hi, bool) and hi == math.inf
+        hi = None if unbounded else _seconds(hi, what)
         if hi is not None and hi < lo:
             raise ValueError(f"{what}: run_time (lo, hi) needs lo <= hi, got {run_time!r}")
         return ("elastic", lo, hi)
