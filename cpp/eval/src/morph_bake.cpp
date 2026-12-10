@@ -416,7 +416,7 @@ struct Instant {
 /// endpoint whose points are known not to read its world transform, when it is the group or lies
 /// under it, since the bake takes them in the group's coordinates (take_endpoint); kWorldFrame,
 /// its whole chain, otherwise. Points known to be an endpoint's own: a path resource, a sampled
-/// function, an expression path, a morph's bake, text, an equation, a glyph (static_path.cpp's
+/// function, an expression path, a morph's bake, a lattice's read path, text, an equation, a glyph (static_path.cpp's
 /// Geometry case: of the world transform, only a curve's sampling reads it). A curve's sampling
 /// follows its drawn stretch, the camera's included (scene.cpp run_geometry, the view group's
 /// named exception), and a source not listed may too. (A curve is what reads.h point_frames
@@ -445,8 +445,11 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::PathResource:
     case S::PathSource::SampledCurve:
     case S::PathSource::ExprPath:
-    case S::PathSource::Morph: return g;
-    default: return kWorldFrame;
+    case S::PathSource::Morph:
+    case S::PathSource::LatticeLines: return g;  // its read path: constants of its own (C3 V7)
+    default:
+      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "bake_stop: a new PathSource member");
+      return kWorldFrame;
   }
 }
 

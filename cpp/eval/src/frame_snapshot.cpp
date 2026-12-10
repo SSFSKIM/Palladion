@@ -24,7 +24,15 @@
 // - An overlay draw of a node under the view group (Composition.view_group) carries its
 //   scene map at every step, whatever its value: the locals below the group composed as a
 //   framed read composes them (Impl::relative), in double, narrowed once. Its `transform`
-//   stays the world's. No other draw carries one, a card's included.
+//   is the world's, except for a re-based draw. No other draw carries one, a card's included.
+// - A LatticeLines node (C3 V7, lattice_lines.h) draws its lines for the view at each
+//   shutter step, after the opacity and stroke gates: up to kLatticeMaxDraws stroke draws,
+//   contiguous, in the schema's order, each with the node's entity, none a fill, and none
+//   that cannot show. Their points are re-based (rebase): written as p - q0, q0 an anchor
+//   near the view computed from that step's world alone, with `transform` = world T(q0)
+//   and `scene_map` = relative T(q0), each composed in double and narrowed once; so both
+//   map the written points as their definitions say, and the picture and the coincidence
+//   test do not depend on q0 (a poor anchor costs precision only).
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
@@ -65,6 +73,43 @@ S::Mat4f mat4f(const Mat4& m) {
 S::Hash256 hash256(const ir::Hash& h) { return S::Hash256(flatbuffers::span<const std::uint8_t, 32>(h.bytes)); }
 
 bool same(const S::Mat4f& a, const S::Mat4f& b) { return std::memcmp(&a, &b, sizeof(S::Mat4f)) == 0; }
+
+// -- the anchor step (K5.c; C1, 2026-12-10) -------------------------------------------
+// A draw whose points are written re-based: p - q0 in place of p, its maps composed with
+// T(q0) in double before they are narrowed. Any finite q0 gives the same picture and the
+// same coincidence test; q0 is a pure function of the step's world matrix (no state).
+
+/// The local point the world draws at the frame's centre, or (0, 0) where the world's 2D
+/// part is singular or that point is not finite.
+std::array<double, 2> anchor(const Mat4& w) {
+  const double det = w[0] * w[5] - w[1] * w[4];
+  if (det == 0 || !std::isfinite(det)) return {0, 0};
+  const std::array<double, 2> q{(-w[5] * w[12] + w[4] * w[13]) / det, (w[1] * w[12] - w[0] * w[13]) / det};
+  return std::isfinite(q[0]) && std::isfinite(q[1]) ? q : std::array<double, 2>{0, 0};
+}
+
+/// `path` with every point less `q0`, in double.
+EvaluatedPath rebase(const EvaluatedPath& path, std::array<double, 2> q0) {
+  EvaluatedPath out = path;
+  for (std::size_t k = 0; k + 1 < out.points.size(); k += 2) {
+    out.points[k] -= q0[0];
+    out.points[k + 1] -= q0[1];
+  }
+  return out;
+}
+
+/// A 2D affine (affine2's order: m0, m1, m4, m5, m12, m13) composed with T(q0), in double.
+std::array<double, 6> rebased(std::array<double, 6> m, std::array<double, 2> q0) {
+  m[4] = m[0] * q0[0] + m[2] * q0[1] + m[4];
+  m[5] = m[1] * q0[0] + m[3] * q0[1] + m[5];
+  return m;
+}
+
+std::unique_ptr<S::Affine2f> affine2f(const std::array<double, 6>& a) {
+  float v[6];
+  for (int k = 0; k < 6; ++k) v[k] = f32(a[std::size_t(k)]);
+  return std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(v));
+}
 
 /// Collapses a per-step vector whose entries are all bit-identical to its first.
 void collapse(std::vector<S::Mat4f>& v) {
@@ -228,12 +273,63 @@ class Realizer {
     return u;
   }
 
+  /// A LatticeLines node's stroke draws at one step (lattice_lines.h): the opacity gate is
+  /// the caller's; each draw that can show, its points re-based (rebase). Its width takes
+  /// the StrokeScale of the node and of each ancestor except the view group, multiplied
+  /// root-down as the inherited scale is (so at a view scale of 1 its bits are stroke_width's).
+  void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<std::unique_ptr<S::Draw2DT>>& out,
+               EvaluatedScene* scene) const {
+    if (!scene) return;  // a card's draws: preparation refuses a lattice on a card
+    std::vector<std::uint32_t> chain;
+    for (std::int32_t x = std::int32_t(i); x >= 0; x = prep(std::uint32_t(x)).parent) chain.push_back(std::uint32_t(x));
+    double scale = 1;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+      if (*it != e_.view_group) scale *= scene->nodes[*it][S::PropertyId::StrokeScale][0];
+    const double width = n[S::PropertyId::StrokeWidth][0] * scale;
+    const double alpha = n[S::PropertyId::StrokeOpacity][0];
+    if (!stroke_shows(width, alpha)) return;
+    double z = 1;
+    if (e_.view_group != kWorldFrame) {
+      const Mat4& v = scene->nodes[e_.view_group].world;
+      z = std::hypot(v[0], v[1]);
+    }
+    const Mat4& world = n.world;
+    const std::array<double, 2> q0 = anchor(world);
+    std::optional<std::array<double, 6>> to_scene;
+    if (prep(i).in_view) to_scene = affine2(e_.relative(*scene, i, e_.view_group, Activation{}));
+    for (const LatticeDraw& ld : lattice_draws(*prep(i).lattice, world, z, e_.frame_size)) {
+      const double w = width * ld.weight, a = alpha * ld.weight;
+      if (!stroke_shows(w, a)) continue;
+      S::InlinePathT g = narrowed_path(rebase(ld.path, q0));
+      if (g.verbs.empty()) continue;
+      auto d = std::make_unique<S::Draw2DT>();
+      d->entity = prep(i).entity;
+      d->geometry.Set(std::move(g));
+      d->transform = affine2f(rebased(affine2(world), q0));
+      if (to_scene) d->scene_map = affine2f(rebased(*to_scene, q0));
+      S::SolidPaintT paint;
+      const auto& c = n[S::PropertyId::StrokeColor];
+      paint.color = std::make_unique<S::Vec4f>(f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a)));
+      d->paint.Set(std::move(paint));
+      d->opacity = f32(clamp01(n.opacity));
+      d->fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
+      d->stroke = std::make_unique<S::StrokeT>();
+      d->stroke->width = f32(w);
+      d->stroke->join = prep(i).join;
+      d->stroke->cap = prep(i).cap;
+      if (prep(i).join == S::LineJoin::Miter)
+        d->stroke->miter_limit = f32(std::min(prep(i).miter_limit, double(std::numeric_limits<float>::max())));
+      out.push_back(std::move(d));
+    }
+  }
+
   /// A node's fill and stroke draws, path-local -> `frame` (an inverse world, or
   /// identity for the screen). `scene`, for an overlay draw: the state whose relative()
   /// gives a node under the view group its scene map (Draw2D.scene_map).
   void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const Mat4& transform,
              std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene* scene = nullptr) const {
     if (!opacity_shows(n.opacity)) return;
+    if (prep(i).lattice) return lattice(n, i, out, scene);
     const float opacity = f32(clamp01(n.opacity));
     const bool fills = fill_shows(n[S::PropertyId::FillOpacity][0]);
     const bool strokes = stroke_shows(stroke_width(n), n[S::PropertyId::StrokeOpacity][0]);
