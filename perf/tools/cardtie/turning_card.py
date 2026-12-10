@@ -1,7 +1,8 @@
 """K6.g's motion fixture: an in-world card like foundation_seams' (a translucent rounded backing with
-an equation on it), tilted to a perspective camera and turning slowly about its vertical axis, 4
+an equation on it), tilted to a perspective camera and turning about a near-vertical axis: slowly, 4
 degrees over 120 frames at 30 fps, so that a tie between its layers that rounding decides would
-change from frame to frame.
+change from frame to frame; then half a turn over 180 frames, through edge-on (about frame 205) and
+on to its back.
 
     python3 perf/tools/cardtie/turning_card.py --build --size 640x360 --out DIR [--no-backing]
 
@@ -18,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "python"))
 import numpy as np  # noqa: E402
 
 import palladion  # noqa: E402
-from palladion import GREY_E, OUT, PI, RIGHT, InWorld, MathTex, Mobject, Rotate, RoundedRectangle, Scene, UP  # noqa: E402
+from palladion import GREY_E, OUT, PI, RIGHT, InWorld, MathTex, Mobject, Rotate, RoundedRectangle, Scene, Sequential  # noqa: E402
 from palladion.core import Camera, Light  # noqa: E402
 
 BACKING = "--no-backing" not in sys.argv
@@ -40,6 +41,7 @@ def facing(back, up=(0.0, 0.0, 1.0)):
 
 
 scene = Scene(fps=30)
+AXIS = (0.0, 0.08, 1.0)  # near vertical: the SDK turns a turned node about OUT itself only (lowering.py)
 EYE, LOOK = (4.0, -5.0, 3.6), (0.0, 0.0, 0.6)
 card = InWorld(RoundedRectangle(corner_radius=0.12, width=2.1, height=0.62, fill_color=GREY_E,
                                 fill_opacity=0.85 if BACKING else 0.0, stroke_width=0, key="backing"),
@@ -56,7 +58,8 @@ sun.rotation = facing((-0.35, -0.55, 0.76))
 sun.illuminance = 6.0
 
 scene.add(card, Mobject(camera), Mobject(sun))
-scene.timeline = Rotate(card, angle=4 * PI / 180, axis=OUT, run_time=4.0, key="turn")
+scene.timeline = Sequential(Rotate(card, angle=4 * PI / 180, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=4.0, key="turn"),
+                            Rotate(card, angle=PI, axis=AXIS, about_point=(0.0, 0.0, 0.6), run_time=6.0, key="half_turn"))
 
 if __name__ == "__main__":
     palladion.run(scene)
