@@ -1392,7 +1392,7 @@ std::vector<ViewCamera> view_cameras() {
       {"a mirrored zoom of 1e3 and a turn about z", true,
        [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
          p.base(g, P::Scale, et::constant({-1e3, -1e3, 1}));
-         p.base(g, P::Rotation, et::constant({0, 0, 0.6, 0.8}));
+         p.base(g, P::Angle, et::constant({2 * std::atan2(0.6, 0.8)}));  // the camera turns by Angle
          p.base(g, P::Translation, et::constant({-0.25, 17, 0}));
          sdk_stroke(p, g);
        }},

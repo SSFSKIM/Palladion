@@ -83,7 +83,7 @@ TEST(ViewGroupBuild, AStrokeScaleThatIsNotTheZoomIsRefusedWithItsRemedy) {
 
 // The stroke check (range.cpp view_group_stroke_problem) asks only where avoidance needs a
 // stroke's reach below the group: a camera scene with no avoidance builds whatever its camera
-// does, a tilt out of the plane, a Spring on its scale and an uneven stretch included, with its
+// does, a turn, a Spring on its scale and an uneven stretch included, with its
 // stroked content and its StrokeScale left alone.
 TEST(ViewGroupBuild, ACameraSceneWithNoAvoidanceBuildsWhateverItsCamera) {
   Package s;
@@ -91,7 +91,7 @@ TEST(ViewGroupBuild, ACameraSceneWithNoAvoidanceBuildsWhateverItsCamera) {
   s.t().root = s.seq({a, b});
   const std::uint32_t mark = s.group();
   s.pkg->composition->view_group = mark;
-  s.tween(mark, P::Rotation, a, constant({0, 0, 0, 1}), constant({0.3, 0.1, 0, 0.95}));
+  s.tween(mark, P::Angle, a, constant({0}), constant({2.5}));
   s.spring(mark, P::Scale, b, constant({2, 0.5, 1}), 100, 10);
   const std::uint32_t shape = s.path(mark, unit_square());
   s.base(shape, P::StrokeWidth, constant({0.04}));
