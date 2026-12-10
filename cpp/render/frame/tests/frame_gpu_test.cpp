@@ -16,6 +16,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -44,7 +45,9 @@
 #include "palladion/eval/expr_program.h"
 #include "palladion/ir/hash.h"
 #include "palladion/render/frame/view_transform.h"
+#include "palladion/rhi/shader.h"
 #include "palladion/rhi/testing.h"
+#include "palladion/shaders/pld_tier1_shaders.h"
 #include "palladion_typeset.h"
 
 namespace rhi = palladion::rhi;
@@ -2591,6 +2594,170 @@ TEST_P(FrameGpuTest, TheTileVariantIsWithinOneCodeOfAbufPxCsWithTheSameEntityBuf
     EXPECT_EQ(entity_differ, 0u) << name << ": entity buffers differ";
     std::printf("[ variants ] %s: max %d code(s), %zu bytes differ%s\n", name.c_str(), most, differ, differ ? "" : " (bit-identical)");
   }
+}
+
+// K6.f: the shading compiled for 0, 1 and 2 lights (tier1_geometry.slang, kLightsSpecialised) stores
+// exactly what the loop over the step's count stores, so the form a frame takes enters no key. Lit
+// triangles at odd angles with normals of their own per vertex, opaque and translucent, of metalness
+// 0 and above, under lights from the front, the side and behind (a light a surface faces away from
+// is skipped), each frame rendered both ways and compared on its target, entity buffer and every
+// value of Y10.
+TEST_P(FrameGpuTest, LightFormsAreBitIdentical) {
+  const uint32_t W = 211, H = 149;
+  auto lit = [&](uint32_t lights) {
+    kit::Scene s(W, H, 1);
+    cf::Built b;
+    std::mt19937 rng(20261210);
+    std::uniform_real_distribution<double> ux(0, W), uy(0, H), uc(0, 1), un(-1, 1);
+    std::vector<Hash> meshes;
+    for (int i = 0; i < 20; ++i) {
+      S::MeshDataT m;
+      double p[3][2];
+      for (auto& q : p) q[0] = ux(rng) - W / 2.0, q[1] = H / 2.0 - uy(rng);
+      const double cross = (p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[1][1] - p[0][1]) * (p[2][0] - p[0][0]);
+      if (cross < 0) std::swap(p[1], p[2]);
+      for (auto& q : p) {
+        m.positions.insert(m.positions.end(), {float(q[0]), float(q[1]), float(-(2.0 + 30.0 * uc(rng)))});
+        double n[3] = {un(rng), un(rng), 0.4 + uc(rng)};
+        const double len = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        m.normals.insert(m.normals.end(), {float(n[0] / len), float(n[1] / len), float(n[2] / len)});
+      }
+      m.indices = {0, 1, 2};
+      cf::Bytes bytes = pack(m);
+      const Hash h = palladion::ir::blake3(bytes);
+      b.resources.emplace(h, std::move(bytes));
+      const bool translucent = i % 3 != 0;
+      s.draw(h, uint32_t(i + 1), S::RadiometricDomain::SceneReferred, translucent, {uc(rng), uc(rng), uc(rng)},
+             translucent ? 0.3 + 0.5 * uc(rng) : 1.0, {0.1 * uc(rng), 0, 0});
+    }
+    S::FrameSnapshotT& t = s.snapshot();
+    for (size_t i = 0; i < t.tier1->draws.size(); ++i) {
+      t.tier1->draws[i]->material->metalness = i % 4 == 1 ? float(0.2 + 0.8 * uc(rng)) : 0.0f;
+      t.tier1->draws[i]->material->roughness = float(0.05 + 0.9 * uc(rng));
+    }
+    const float dirs[3][3] = {{0.48f, 0.36f, 0.8f}, {-0.8f, 0.6f, 0.0f}, {0.0f, -0.6f, -0.8f}};
+    for (uint32_t l = 0; l < lights; ++l) {
+      auto light = std::make_unique<S::DirectionalLightT>();
+      light->direction = std::make_unique<S::Vec3f>(dirs[l][0], dirs[l][1], dirs[l][2]);
+      light->color = std::make_unique<S::Vec3f>(1.0f, 0.9f - 0.2f * l, 0.8f);
+      light->illuminance = 2.0f + l;
+      t.tier1->lights.push_back(std::move(light));
+    }
+    t.tier1->environment = std::make_unique<S::Vec3f>(0.05f, 0.04f, 0.06f);
+    cf::Built k;
+    s.finish(k, "test:reinhard-w4", 4);
+    for (auto& [h, v] : b.resources) k.resources.emplace(h, std::move(v));
+    return k;
+  };
+  for (uint32_t lights = 0; lights <= 2; ++lights) {
+    SCOPED_TRACE("lights " + std::to_string(lights));
+    const cf::Built b = lit(lights);
+    Y10Capture ca(*dev_), cb(*dev_);
+    auto frame = [&](Y10Capture& cap, bool dynamic) {
+      fr::FrameOptions o = options();
+      o.limits.test_dynamic_lights = dynamic;
+      uint32_t seen = dev_->errorCount();
+      fr::FrameRenderer r(*dev_, resolve(b.preset, dev_->caps()), o);
+      fr::FrameInput in = input(b);
+      in.capture = cap.fn();
+      const fr::FrameOutput out = r.render(in);
+      fr::CpuFrame f = r.read(out);
+      expect_no_new_errors(*dev_, seen, dynamic ? "the loop's render" : "the specialised render");
+      return f;
+    };
+    const fr::CpuFrame a = frame(ca, false), d = frame(cb, true);
+    expect_same(a, d, "the form compiled for the count against the loop");
+    ASSERT_EQ(ca.steps(), 1u);
+    ASSERT_EQ(cb.steps(), 1u);
+    size_t differ = 0, unresolved = 0;
+    for (size_t i = 0; i < size_t(W) * H; ++i) {
+      const Y10Capture::Pixel p = ca.at(0, i), q = cb.at(0, i);
+      bool same = p.unresolved == q.unresolved;
+      unresolved += p.unresolved;
+      for (int j = 0; j < 4 && same; ++j) {
+        same = std::bit_cast<uint64_t>(p.W[j]) == std::bit_cast<uint64_t>(q.W[j]);
+        for (int c = 0; c < 3; ++c)
+          same = same && std::bit_cast<uint64_t>(p.O[j][c]) == std::bit_cast<uint64_t>(q.O[j][c]) &&
+                 std::bit_cast<uint64_t>(p.S[j][c]) == std::bit_cast<uint64_t>(q.S[j][c]);
+      }
+      differ += !same;
+    }
+    EXPECT_EQ(differ, 0u) << "pixels whose Y10 differs between the two forms";
+    EXPECT_GT(unresolved, 0u) << "the frame has no pixel whose samples differ: the store went unchecked";
+  }
+}
+
+// ---- the device's half conversions (C1 FD10, Rounding) ----------------------------------------
+
+// A half's value as a float, exactly (the integer decode the passes used before K6.f).
+static float exact_half(uint16_t h) {
+  const uint32_t sign = uint32_t(h & 0x8000u) << 16, e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
+  uint32_t bits;
+  if (e == 0) {
+    const float v = float(m) * 5.9604644775390625e-8f;  // m x 2^-24, exact
+    std::memcpy(&bits, &v, 4);
+    bits |= sign;
+  } else if (e == 31) {
+    bits = sign | 0x7F800000u | (m << 13);
+  } else {
+    bits = sign | ((e + 112u) << 23) | (m << 13);
+  }
+  return std::bit_cast<float>(bits);
+}
+
+// Every pass reads a stored half through the device's conversion (half16.slang's unpackHalf2: on
+// SPIR-V GLSL.std.450 UnpackHalf2x16, on Metal as_type<half>). That is the integer decode's value
+// for each of the 65,536 halves in both positions of a word, subnormals and signed zeros included,
+// on this device; a NaN half reads as some NaN. A driver that starts flushing half subnormals fails
+// here, on the gate's GPU hosts.
+TEST_P(FrameGpuTest, HalfDecodeIsTheExactValueOfEveryHalf) {
+  namespace t1s = palladion::render::tier1::shaders;
+  rhi::Device& d = *dev_;
+  rhi::ShaderModule* m = rhi::createShaderModule(d, t1s::tier1_half_check());
+  ASSERT_TRUE(m);
+  rhi::BindGroupLayout* layout = rhi::createBindGroupLayout(d, t1s::tier1_half_check(), 0);
+  ASSERT_TRUE(layout);
+  rhi::BindGroupLayout* layouts[] = {layout};
+  rhi::ComputePipelineDesc pd;
+  pd.compute = {m, "csHalfDecode"};
+  pd.bindGroupLayouts = layouts;
+  pd.label = "test.half_decode";
+  rhi::ComputePipeline* pipe = d.createComputePipeline(pd);
+  ASSERT_TRUE(pipe);
+  const uint64_t bytes = 65536ull * 2 * 4;
+  rhi::Buffer* out = d.createBuffer({bytes, rhi::kBufStorage | rhi::kBufCopySrc, "test.half_decode.out"});
+  const rhi::BindGroupEntry entry{0, out};
+  rhi::BindGroup* group = d.createBindGroup({layout, std::span(&entry, 1), "test.half_decode"});
+  ASSERT_TRUE(out && group);
+  rhi::CommandEncoder* e = d.beginCommands();
+  rhi::BindGroup* groups[] = {group};
+  rhi::ComputePass* c = e->beginComputePass({groups, "test.half_decode"});
+  c->setPipeline(pipe);
+  c->setBindGroup(0, group);
+  c->dispatch(65536 / 64);
+  c->end();
+  d.wait(d.submit(e));
+  const std::vector<uint32_t> got = read_buffer(d, out, bytes);
+  size_t wrong = 0;
+  std::string first;
+  for (uint32_t t = 0; t < 65536; ++t)
+    for (int k = 0; k < 2; ++k) {
+      const uint16_t h = uint16_t(k == 0 ? t : (t ^ 0xFFFFu));
+      const float want = exact_half(h), have = std::bit_cast<float>(got[2 * t + k]);
+      const bool ok = std::isnan(want) ? std::isnan(have) : std::bit_cast<uint32_t>(want) == got[2 * t + k];
+      if (ok) continue;
+      if (++wrong <= 8) {
+        char line[96];
+        std::snprintf(line, sizeof line, " half %04x: want %08x got %08x;", h, std::bit_cast<uint32_t>(want), got[2 * t + k]);
+        first += line;
+      }
+    }
+  EXPECT_EQ(wrong, 0u) << "halves the device decodes otherwise:" << first;
+  d.destroy(group);
+  d.destroy(out);
+  d.destroy(pipe);
+  d.destroy(layout);
+  d.destroy(m);
 }
 
 INSTANTIATE_TEST_SUITE_P(Backends, FrameGpuTest, ::testing::ValuesIn(params()),

@@ -131,6 +131,9 @@ struct Limits {
   // 4 billion fragments.
   std::uint32_t test_counter_seed = 0;
   std::uint32_t test_refused_seed = 0;
+  // Tests only (K6.f): shade every frame through the loop over the step's light count, never a form
+  // compiled for the count, so a test can hold the two bit-identical.
+  bool test_dynamic_lights = false;
 };
 
 // A frame's Tier-1 work after prepare: what record() uploads and draws. Opaque to callers. It pins
