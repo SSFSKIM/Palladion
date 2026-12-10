@@ -1234,9 +1234,13 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             out.cause = getattr(scene, "_doing", (None, ""))
             source = getattr(out.construct, "source", None)
             fg = scene._families(scene.foreground_mobjects)
-            meet = getattr(e, "meet", set())
-            out.foreground = [] if source is None else \
+            meet = getattr(e, "meet", None)
+            out.meet = meet  # the ids the step took out of what holds the groups (None: a replace's)
+            out.foreground = [] if source is None or meet is None else \
                 [m for m in scene.get_family(source) if id(m) in fg and id(m) in meet]
+            out.entries = [] if meet is None else \
+                [f for f in scene.foreground_mobjects if scene.family(f) & meet]
+            out.fg_ids = fg
             raise out from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
         per_event.append(tuple(scene.writes[n:]))

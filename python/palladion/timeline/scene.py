@@ -210,6 +210,9 @@ class Scene:
         """Adds `mobjects` above everything of their `z_index`, staying there whatever is
         added or introduced later (Manim's foreground mobjects)."""
         old, old_manim = list(self._foreground), self._manim
+        site = call_site()
+        self.__dict__.setdefault("_foreground_sites", {}).update(
+            {id(m): (site, k) for k, m in enumerate(mobjects)})  # where an entry was put there, for a remedy
         self._foreground = [f for f in self._foreground if not any(f is m for m in mobjects)] + list(mobjects)
         self._manim = self._manim.copy()
         self._manim.foreground = [f for f in self._manim.foreground if not any(f is m for m in mobjects)] + \

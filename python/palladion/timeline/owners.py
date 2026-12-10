@@ -80,13 +80,16 @@ class OwnerRefused(ValueError):
 
 class ModelStopped(OwnerRefused):
     """The model stopped at what it does not port (`scenelist.Unmodelled`:
-    TransformMatchingShapes' internal groups, broken apart by a play), so whether Manim's
-    replace writes into a group the scene names after it is not known. `item` is the
-    construct's SDK item, `rewritten` the call that takes its place (a `FadeTransform`
-    of its source and target), None where its source text is not at hand."""
+    TransformMatchingShapes' internal groups, taken apart by a step while its play runs),
+    so whether Manim's replace writes into a group the scene names after it is not known
+    (`_stopped`). `kind` is the cause: "neighbour" (another item's step; `remedy` the
+    Sequential that plays the construct's branch first, `unpinned` the anchors it takes
+    off), "foreground" (a member of its source in the foreground list; `rewritten` the
+    call that takes the entry holding it out), or "internal" (neither: the SDK's defect)."""
 
-    def __init__(self, message: str, *, item, site, rewritten=None):
+    def __init__(self, message: str, *, item, site, kind: str, rewritten=None, remedy=None, unpinned=()):
         super().__init__(message, item=item, site=site, owner=None, members=(), rewritten=rewritten)
+        self.kind, self.remedy, self.unpinned = kind, remedy, list(unpinned)
 
 
 @dataclass(frozen=True, eq=False)
@@ -398,9 +401,22 @@ def _unfollowed(compiler, owner) -> OwnerRefused:
 
 
 def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
-    """The refusal of a scene the model stops in (`ModelStopped`): closed by default, as
-    nothing after the stop is judged. It names the construct, what takes its internal
-    groups apart, and a member of its source in the foreground list, where one is."""
+    """The refusal of a scene the model stops in: closed by default, as nothing after the
+    stop is judged. It names the construct, the step that takes its groups apart, and the
+    one remedy for that kind of cause.
+
+    The causes are closed. A TransformMatchingShapes' internal groups are on Manim's list
+    only while its play runs (its clean-up takes them off before anything else can), and
+    Manim takes an entry of its list apart only where a step restructures the list around
+    an object in the entry's family (an add, a remove) or a replace takes an object out of
+    it. While the play runs, such a step is either another item's (a neighbour: an
+    animation of the same play, or of a play the solve runs beside it), or the construct's
+    own add, which (as every add) puts the foreground list back on top: that takes its
+    groups apart only through a member of its source the foreground holds. So the two
+    kinds are: a neighbour, whose remedy plays the construct's branch first in a
+    Sequential (the order refusal's remedy, `scenelist._sequential`); and a foreground
+    member, whose remedy takes the foreground entry holding it out before the timeline.
+    A step of neither kind (or of both at once) is refused as the SDK's defect."""
     construct = getattr(e, "construct", None)
     item = getattr(construct, "item", None)
     ev = getattr(e, "event", None)
@@ -408,39 +424,101 @@ def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
     site = item.site if item is not None else at.site if at is not None else ("", 0)
     what = f"the {type(item).__name__} at {_site(item)}" if item is not None else "a TransformMatchingShapes"
     doing, phase = getattr(e, "cause", (None, ""))
+    own = doing is not None and (doing is construct or any(a is construct for a in SL._all_animations([doing])))
     if doing is None:
-        cause = f"the start of the play of {SL._label(ev.play)}, which adds its subjects" if ev is not None \
-            else "a play"
-    elif doing is construct or any(a is construct for a in SL._all_animations([doing])):
+        cause = "a step of the play"
+    elif own:
         cause = f"its own {phase}"
     elif getattr(doing, "item", None) is not None:
         cause = f"the {phase} of the {type(doing.item).__name__} at {_site(doing.item)}"
     else:
         cause = f"the {phase} of a play beside it"
     names = _Names(compiler)
-    fg = getattr(e, "foreground", ())
-    if fg:
+    fg = list(getattr(e, "foreground", ()))
+    meet = getattr(e, "meet", None)
+    other = None if meet is None else meet - getattr(e, "fg_ids", set())
+    lead = f"Manim's internal groups of {what} depend on shape matching, which the model of Manim's scene lists does " \
+           "not port, and "
+    stop = ("So the model stops there, and whether Manim's replace writes into a group this scene names after it is "
+            "not known: the scene is refused rather than drawn unjudged.")
+    kind = "internal"
+    if fg and not other:
+        kind = "foreground"
+    elif not fg and doing is not None and not own:
+        kind = "neighbour"
+    if kind == "foreground":
         listed = ", ".join(f"`{names.called(m)}`" for m in fg)
-        cause += (f", where {listed} of its source {'is' if len(fg) == 1 else 'are'} in the foreground list "
-                  "(Manim puts the foreground back on top at every add, taking it out of the groups that hold it),")
-    rewritten = None
-    if item is not None:
-        got = names.calls.get(id(item))
-        if got is not None and len(got[1].args) == 2:
-            text, call, _ = got
-            prefix = ast.get_source_segment(text, call.func.value) + "." if isinstance(call.func, ast.Attribute) else ""
-            parts = [ast.get_source_segment(text, a) for a in call.args]
-            parts += [ast.get_source_segment(text, k) for k in call.keywords if k.arg in ("run_time", "rate_func")]
-            rewritten = f"{prefix}FadeTransform({', '.join(parts)})"
-    remedy = f"write `{rewritten}` in its place" if rewritten else \
-        "write a `FadeTransform` of its source and target in its place"
+        entry = e.entries[0] if getattr(e, "entries", None) else fg[0]
+        entry_text, scene_text = _foreground_entry(compiler, entry)
+        through = f" (through the entry `{entry_text}` that holds it)" if entry_text and entry is not fg[0] else ""
+        call = f"{scene_text}.remove_foreground_mobjects({entry_text})" if entry_text and scene_text else None
+        written = f"`{call}`" if call else f"a `remove_foreground_mobjects` of `{names.called(entry)}`"
+        return ModelStopped(
+            f"{lead}{cause} takes them apart, where {listed} of its source {'is' if len(fg) == 1 else 'are'} in the "
+            f"foreground list{through} (Manim puts the foreground back on top at every add, taking it out of the "
+            f"groups that hold it). {stop} To build it, write {written} as the scene's last call before its "
+            f"timeline: from there `{entry_text or names.called(entry)}` is no longer kept above what is added "
+            "later, for the whole scene.",
+            item=item, site=site, kind=kind, rewritten=call)
+    if kind == "neighbour":
+        got = _neighbours(compiler, construct, doing, ev)
+        if got is not None:
+            remedy, unpin, pinned = got
+            takes = "may take them apart, in an order the solve decides" if getattr(e, "possible", False) \
+                else "takes them apart"
+            return ModelStopped(
+                f"{lead}{cause} {takes}. {stop} To build it, play them one after the other: {remedy} plays "
+                f"the branch of the {type(item).__name__} before the other's, in place of those two branches of "
+                f"the Parallel{unpin}.",
+                item=item, site=site, kind=kind, remedy=remedy, unpinned=pinned)
     return ModelStopped(
-        f"Manim's internal groups of {what} depend on shape matching, which the model of Manim's scene lists does "
-        f"not port, and {cause} takes them apart (at {SL._label(ev.play) if ev is not None else 'a play'}). So "
-        "the model stops there, and whether Manim's replace writes into a group this scene names after it is not "
-        f"known: the scene is refused rather than drawn unjudged. To build it, {remedy} (its parts cross-fade "
-        "rather than morph by shape).",
-        item=item, site=site, rewritten=rewritten)
+        f"internal: {lead}{cause} takes them apart, a step that is neither another item's beside it nor an add "
+        "through a member of its source the foreground holds, the two this refusal knows a remedy for. The scene is "
+        "refused; this is a defect of the SDK: report it with this scene.",
+        item=item, site=site, kind="internal")
+
+
+def _neighbours(compiler, construct, doing, ev):
+    """The neighbour remedy's `(text, anchors clause, anchors)`: a Sequential of the
+    construct's branch and then `doing`'s, else None where they share no Parallel."""
+    order = compiler.owners.scene_list.applied if compiler.owners.scene_list is not None else None
+    if order is None or ev is None:
+        return None
+
+    def holds(anim, x):
+        return any(a is x for a in SL._all_animations([anim]))
+
+    own = next((x for x in order.events if any(holds(a, construct) for a in x.play.animations)), None)
+    if own is None:
+        return None
+    if own.play is ev.play:
+        ta = next(a for a in ev.play.animations if holds(a, construct))
+        tb = next((a for a in ev.play.animations if holds(a, doing)), None)
+        if tb is None or ta is tb or ta.item is None or tb.item is None:
+            return None
+        return SL._sequential(order, ta.item, tb.item)
+    common, bx, by = SL._branches(order, own.node, ev.node)
+    if common is None:
+        return None
+    return SL._sequential(order, bx, by)
+
+
+def _foreground_entry(compiler, entry) -> tuple:
+    """`(the text of `entry` in the `add_foreground_mobjects` call that put it there, the
+    text of the scene that call is on)`, else Nones where that call is not at hand."""
+    got = compiler.s.__dict__.get("_foreground_sites", {}).get(id(entry))
+    if got is None:
+        return None, None
+    (file, line), k = got
+    text, tree = _source(file)
+    if tree is None:
+        return None, None
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in (
+                "add_foreground_mobjects", "add_foreground_mobject") and n.lineno <= line <= (n.end_lineno or n.lineno):
+            if k < len(n.args) and _writable(n.args[k]) and _writable(n.func.value):
+                return ast.get_source_segment(text, n.args[k]), ast.get_source_segment(text, n.func.value)
+    return None, None
 
 
 def _real(h):
