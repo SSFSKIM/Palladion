@@ -15,8 +15,6 @@ play on, and no target is ever drawn."""
 
 from __future__ import annotations
 
-import subprocess
-
 import numpy as np
 import pytest
 
@@ -113,49 +111,20 @@ def test_the_first_play_equals_manims_and_its_results_stay_in_the_sources_place(
     compare(case, pld_ir, tmp_path, plays=1)
 
 
-_ENDPOINT: dict[str, bool] = {}
-
-
-def endpoint_held(pld_ir: str, tmp) -> bool:
-    """Whether the `pld-ir` under test takes a morph held at its end as a later morph's
-    endpoint (V2's change below the SDK, AD15): False where it refuses the gate's chain as
-    MORPH_ENDPOINT. Asked once per `pld-ir`."""
-    if pld_ir not in _ENDPOINT:
-        from palladion import Circle, Square, Triangle
-        from palladion.morph import Transform
-
-        a = Circle()
-        scene = Scene(fps=30)
-        scene.add(a)
-        scene.timeline = Sequential(Transform(a, Triangle()), Transform(a, Square()))
-        wire = tmp / "endpoint.wire"
-        wire.write_bytes(scene.to_wire())
-        built = subprocess.run([pld_ir, "build", str(wire), "-o", str(tmp / "endpoint.pldn")], capture_output=True,
-                               text=True)
-        _ENDPOINT[pld_ir] = not (built.returncode != 0 and "MORPH_ENDPOINT" in built.stderr)
-    return _ENDPOINT[pld_ir]
-
-
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_each_later_play_morphs_from_the_earlier_ones_results_as_manims_does(case, pld_ir, tmp_path, request) -> None:
+def test_each_later_play_morphs_from_the_earlier_ones_results_as_manims_does(case, pld_ir, tmp_path) -> None:
     """The gate (AD15). In the first case a circle (8 curves) becomes a triangle (3), then a
     square (4): Manim's second play aligns the circle's 8 curves, subdivided into the
     triangle's shape, with the square's. A chain that started from the triangle's own 3
     curves would end each play on the same shape, and draw other in-betweens inside the
     second: measured on the pinned release, up to 0.262 units apart (35 pixels at 1080p,
     at frame 14 of 30), far outside `golden.TOL`, so this comparison fails without it."""
-    if not endpoint_held(pld_ir, tmp_path):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="V2's held endpoint is not in this pld-ir: the "
-                                                                  "build refuses the chain as MORPH_ENDPOINT"))
     compare(case, pld_ir, tmp_path)
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_a_succession_of_transforms_morphs_as_manims_plays_do(case, pld_ir, tmp_path, request) -> None:
+def test_a_succession_of_transforms_morphs_as_manims_plays_do(case, pld_ir, tmp_path) -> None:
     """A `Succession` begins each member as the one before ends, as Manim's does: each
     later member morphs from the results of the one before it, frame for frame as the
     plays."""
-    if not endpoint_held(pld_ir, tmp_path):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="V2's held endpoint is not in this pld-ir: the "
-                                                                  "build refuses the chain as MORPH_ENDPOINT"))
     compare(case, pld_ir, tmp_path, succession=True)

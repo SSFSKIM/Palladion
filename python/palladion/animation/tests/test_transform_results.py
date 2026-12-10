@@ -5,8 +5,10 @@ the first cut makes beside the form it names, applied as worded and building
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
+from palladion.mobject import using_measure_provider
 from palladion.timeline import Scene, Sequential
 
 from . import golden
@@ -73,7 +75,7 @@ def test_a_group_of_one_drawable_given_twice_is_one_member_and_builds(built) -> 
 
 def test_replace_mobject_with_target_in_scene_is_refused_naming_replacement_transform_which_builds(built) -> None:
     from palladion import ReplacementTransform, Square, Triangle
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     with pytest.raises(NotImplementedError, match=r"write ReplacementTransform\(mobject, target_mobject\)"):
         Transform(Square(), Triangle(), replace_mobject_with_target_in_scene=True)
@@ -84,7 +86,7 @@ def test_replace_mobject_with_target_in_scene_is_refused_naming_replacement_tran
 
 def test_remover_is_refused_and_its_remedy_builds(built) -> None:
     from palladion import FadeOut, ReplacementTransform, Square, Triangle
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     with pytest.raises(NotImplementedError, match=r"remover=True.*ReplacementTransform\(a, b\), FadeOut\(b\)"):
         Transform(Square(), Triangle(), remover=True)
@@ -97,7 +99,7 @@ def test_remover_is_refused_and_its_remedy_builds(built) -> None:
 def _later_items():
     """(name, the item on `x`, given the source or its target, and what to add beside it)."""
     from palladion import RIGHT, Circle, FadeOut, Indicate, ReplacementTransform, Square, VGroup
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     c = Circle(radius=0.3).shift(2 * RIGHT)
     return [
@@ -116,7 +118,7 @@ def test_an_item_naming_the_source_after_a_transform_is_refused_and_its_remedy_b
     per-item lens (V3's) resolves; until it lands each is refused, naming the form to
     write: a ReplacementTransform for the morph, and the item on its target."""
     from palladion import Circle, ReplacementTransform, Square
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     name, item, beside = _later_items()[index]
     a = Square()
@@ -131,7 +133,7 @@ def test_an_item_naming_the_source_after_a_transform_is_refused_and_its_remedy_b
 
 def test_a_transform_of_a_member_of_the_source_after_it_is_refused_and_its_remedy_builds(built) -> None:
     from palladion import Circle, ReplacementTransform, Square, Triangle, VGroup
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     x, y = Square(), Circle()
     g = VGroup(x, y)
@@ -144,7 +146,7 @@ def test_a_transform_of_a_member_of_the_source_after_it_is_refused_and_its_remed
 
 def test_an_item_on_the_source_the_timeline_does_not_order_is_refused_and_one_before_it_builds(built) -> None:
     from palladion import Circle, Indicate, Square
-    from palladion.animation import Transform
+    from palladion.morph import Transform
     from palladion.timeline import Parallel
 
     a = Square()
@@ -159,7 +161,7 @@ def test_an_item_on_the_target_after_a_transform_builds(built) -> None:
     """The target is never the source's: an item on it after the transform reads the
     target as authored, and builds."""
     from palladion import Circle, FadeIn, Square
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     a, b = Square(), Circle()
     ev = built(Transform(a, b, key="t"), FadeIn(b), adds=[a])
@@ -174,7 +176,7 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     refused by name: through the source (the per-item lens's refusal), through the drawn
     handle `t.morph`, and on a pair's own node (READ_ONLY_HANDLE)."""
     from palladion import RED, Circle, ReplacementTransform, Square, Triangle, VGroup
-    from palladion.animation import Transform
+    from palladion.morph import Transform
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject import Mobject
 
@@ -202,7 +204,7 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
 def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls, built) -> None:
     """The drawn group's node and each pair's node are the morph's to write: a clip that
     reaches a pair's node by the node itself is refused, as one through `morph` is."""
-    import palladion.animation as A
+    import palladion.morph as A
     from palladion import FadeOut, Square, Triangle, VGroup
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject import Mobject
@@ -219,44 +221,101 @@ def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls,
     built(A.ReplacementTransform(a, b), FadeOut(b), adds=[a])
 
 
-# -- the chain: what needs the build to take a held morph as an endpoint ----------------------
-
-def _needs_endpoint(pld_ir, tmp_path, request) -> None:
-    from .test_transform_chain import endpoint_held
-
-    if not endpoint_held(pld_ir, tmp_path):
-        request.applymarker(pytest.mark.xfail(strict=True, reason="V2's held endpoint is not in this pld-ir: the "
-                                                                  "build refuses the chain as MORPH_ENDPOINT"))
-
+# -- the chain ------------------------------------------------------------------------------
 
 def test_two_transforms_of_one_source_the_timeline_does_not_order_are_refused_and_in_a_sequential_build(
-        built, pld_ir, tmp_path, request) -> None:
+        built) -> None:
     from palladion import Circle, Square, Triangle
-    from palladion.animation import Transform
+    from palladion.morph import Transform
     from palladion.timeline import Parallel
 
     a = Square()
     with pytest.raises(NotImplementedError, match=r"Transform at .* and Transform at .* both name .* does not "
                                                   r"order them.*Write the two in a Sequential"):
         _scene(Parallel(Transform(a, Circle()), Transform(a, Triangle())), adds=[a]).to_wire()
-    _needs_endpoint(pld_ir, tmp_path, request)
     a = Square()
     built(Transform(a, Circle()), Transform(a, Triangle()), adds=[a])
 
 
 def test_a_transforms_drawn_handle_as_a_morphs_end_is_refused_and_a_transform_of_its_source_builds(
-        built, pld_ir, tmp_path, request) -> None:
+        built) -> None:
     """`t.morph` draws the results and is not one: the results are reached through the
     source, which stands for them (a ReplacementTransform's `rt.morph` stays refused as an
     end too, `test_transform_follow.py`: its results are its target)."""
     from palladion import Circle, ReplacementTransform, Square, Triangle
-    from palladion.animation import Transform
+    from palladion.morph import Transform
 
     a = Square()
     t = Transform(a, Circle())
     with pytest.raises(NotImplementedError, match=r"draws a morph.*MORPH_ENDPOINT.*after a Transform, morph its "
                                                   r"source, which stands for its results \(Transform\(a, c\)\)"):
         _scene(t, ReplacementTransform(t.morph, Triangle()), adds=[a]).to_wire()
-    _needs_endpoint(pld_ir, tmp_path, request)
     a = Square()
     built(Transform(a, Circle()), Transform(a, Triangle()), adds=[a])
+
+
+def test_a_padded_result_ends_transparent_by_paint_at_node_opacity_one(built) -> None:
+    """Manim repeats a target's member as `copy().fade(1)` where the source has more: the
+    repeat's fill and stroke opacity are 0, so the source's member morphed into it ends
+    transparent by paint. The result holds that paint and node opacity 1, so what acts on
+    it later (a chain's next link, a fade) meets Manim's object."""
+    from palladion import Circle, Square, Triangle, VGroup
+    from palladion.morph import Transform
+
+    a = VGroup(Square(), Circle(), Triangle())
+    ev = built(Transform(a, Square(0.5), key="t"), adds=[a])
+    end = ev.spans["t"][1]
+    for i in range(3):
+        node = ev.node(f"t.morph.{i}", end)
+        assert float.fromhex(node["opacity"]) == 1.0, i
+        fill, stroke = (ev.prop(f"t.morph.{i}", p, end)[0] for p in ("fill_opacity", "stroke_opacity"))
+        assert ev.visible(f"t.morph.{i}", end)
+        if i == 0:  # the square's own pair: its paint
+            assert stroke == 1.0, (fill, stroke)
+        else:  # the two pairs into its faded copies
+            assert (fill, stroke) == (0.0, 0.0), (i, fill, stroke)
+
+
+def test_a_target_of_a_faded_copy_drawn_by_glyphs_is_refused_and_as_many_members_build() -> None:
+    """The faded copy is a path of the morph's own, copied from the member's points, and a
+    glyph's outline is the typesetter's, not the SDK's to copy."""
+    from palladion import Circle, MathTex, Square, Triangle, VGroup
+    from palladion.morph import Transform
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        a, b = VGroup(Square(), Circle(), Triangle()), MathTex("c")
+        with pytest.raises(NotImplementedError, match=r"faded copy.*Glyph node.*give the target as many members "
+                                                      r"as the source"):
+            _scene(Transform(a, b), adds=[a]).to_wire()
+        a, b = VGroup(Square(), Circle(), Triangle()), MathTex("a", "b", "c")
+        t = Transform(a, b)
+        _scene(t, adds=[a]).to_wire()
+        assert len(t._ready()) == 3
+
+
+def test_the_target_shown_and_moved_after_the_chain_leaves_its_results_alone(built) -> None:
+    """The target is the author's: shown after the transforms and moved, it is drawn where
+    the author puts it, and the results, read from it where each morph ends, stay where
+    Manim leaves its source."""
+    from palladion import RIGHT, Circle, FadeIn, Square, Triangle
+    from palladion.morph import Transform
+    from palladion.timeline import Wait
+
+    a, b, c = Circle(), Triangle(), Square()
+    b.node.key = "b"
+    alone = built(Transform(a, b, key="t0"), Transform(a, c, key="t1"), Wait(1 / 30), adds=[a])
+    a, b, c = Circle(), Triangle(), Square()
+    b.node.key = "b"
+    shown = built(Transform(a, b, key="t0"), Transform(a, c, key="t1"), FadeIn(b), b.animate.shift(2 * RIGHT),
+                  Wait(1 / 30), adds=[a])
+    end = alone.spans["t1"][1]
+    assert shown.spans["t1"][1] == end
+    for f in range(end + 1):
+        for key in ("t0.morph", "t1.morph"):
+            assert alone.visible(key, f) == shown.visible(key, f), (key, f)
+            np.testing.assert_array_equal(alone.points(key, f), shown.points(key, f), err_msg=f"{key}, frame {f}")
+    last = len(shown.frames) - 1
+    assert shown.visible("b", last) and not any(alone.visible("b", f) for f in range(end + 1))
+    np.testing.assert_allclose(shown.points("b", last), shown.points("b", end) + [2.0, 0.0, 0.0], rtol=0, atol=1e-12)
+    np.testing.assert_array_equal(alone.points("t1.morph", end), shown.points("t1.morph", last))

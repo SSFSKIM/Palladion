@@ -33,7 +33,7 @@ from palladion.theme.constants import OUT
 from palladion.mobject.handle import family_nodes
 
 from . import standing
-from .family import align, tree
+from .family import End, align, tree
 from .morphing import Morphing, arc_about_out, child_key
 
 
@@ -72,7 +72,7 @@ class Transform(Morphing):
     `Transform`'s results), in its paint slot; at the end nothing arrives and nothing
     leaves: the results stay on screen in the source's place, holding the aligned terminal
     geometry and paint (the rate function's final value; a padding copy on the target's
-    side ends transparent). The target is never shown by it and never becomes the
+    side ends transparent by paint, `_FadedCopy`). The target is never shown by it and never becomes the
     source's. A later `Transform` of the same source, ordered after this one by the tree
     (a later leaf of a `Sequential`, a later member of a `Succession`), morphs from the
     results, pair by pair in the aligned tree, as Manim's second play aligns what the first
@@ -134,7 +134,17 @@ class Transform(Morphing):
         source = standing.results_tree(prior) if prior is not None else tree(self.mobject, what)
         pairs = align(source, tree(self.target_mobject, what), what)
         self._aligned = source
-        return pairs
+        # a padding copy on the target's side ends transparent by paint, as Manim's fade(1)
+        # leaves it: the result holds paint opacity 0 at node opacity 1 (`_FadedCopy`)
+        return [(s, End(_FadedCopy(t.handle, self)) if t.faded else t) for s, t in pairs]
+
+    def _end_node(self, end: End):
+        if isinstance(end.handle, _FadedCopy):
+            node = end.handle.node
+            if node.parent is None:
+                self._hidden().node.add(node)
+            return node
+        return super()._end_node(end)
 
     def _replaced(self):
         prior = self.__dict__.get("_earlier")
@@ -154,8 +164,13 @@ class Transform(Morphing):
 
     def _keep_target(self, compiler) -> None:
         """The bake reads the target at the morph's end, and this morph never shows it:
-        where it is on no scene and no other item puts it on screen, its top nodes are kept
-        in the morph's hidden group, so the package holds them, never drawn."""
+        where it is on no scene and no item of the timeline puts it on screen, its own top
+        nodes are kept in the morph's hidden group, so the package holds them, never drawn
+        (as presence keeps a source drawn inside an owner never on screen). This happens
+        inside the compile, which puts every parent back when the wire is written, and only
+        where nothing else places the target; where an item shows it (`FadeIn(b)`, a
+        replacement into it) or `scene.add` holds it, presence puts it on the scene and
+        this does nothing, so the target never has two parents and stays the author's."""
         from palladion.mobject.handle import Mobject
         from palladion.timeline.animation import Animation
 
@@ -175,6 +190,61 @@ class Transform(Morphing):
         hidden = self._hidden()
         for top in tops:
             hidden.node.add(top)
+
+
+class _FadedCopy:
+    """Manim's `copy().fade(1)` of a target's member, as a morph's end under `Transform`:
+    a hidden node of the morph's own, its points the member's in the scene and its paint
+    the member's, both read as the engine evaluates them, with fill and stroke opacity 0.
+    The bake interpolates toward it, so the result ends transparent by paint, at node
+    opacity 1, where `ReplacementTransform`'s faded end is the member's node at opacity 0
+    (its results never persist)."""
+
+    def __init__(self, handle, owner):
+        self.handle, self.owner = handle, owner
+        self._node = None
+
+    @property
+    def submobjects(self) -> list:
+        return []
+
+    def _has_own_points(self) -> bool:
+        return True
+
+    @property
+    def node(self):
+        if self._node is None:
+            self._node = _faded_node(self.handle, self.owner)
+        return self._node
+
+    def __repr__(self) -> str:
+        return f"a faded copy of {self.handle!r}"
+
+
+def _faded_node(handle, owner):
+    from palladion.core import ExprPath, Path
+
+    n = handle.node
+    what = f"{type(owner).__name__} at {owner.site[0]}:{owner.site[1]}"
+    if isinstance(n, Path):
+        local = n.points.reshape(-1, 2).tolist()
+    elif isinstance(n, ExprPath):
+        local = [n.points[i:i + 2] for i in range(0, len(n.points), 2)]
+    else:
+        raise NotImplementedError(
+            f"{what}: its target has fewer members than its source, so {handle!r} is repeated as a faded copy, "
+            f"which Manim leaves transparent by paint; {handle!r} is drawn by a {type(n).__name__} node, whose "
+            "outline the SDK cannot copy: give the target as many members as the source")
+    w = [n.read_world(e) for e in (0, 1, 4, 5, 12, 13)]
+    points = [(w[0] * x + w[2] * y + w[4], w[1] * x + w[3] * y + w[5]) for x, y in local]
+    copy = ExprPath(n.verbs, points, type_name="MorphFaded")
+    for prop in ("fill_color", "stroke_color"):
+        setattr(copy, prop, tuple(n.read(prop, c) for c in range(3)))
+    copy.stroke_width = n.read("stroke_width")
+    copy.fill_opacity, copy.stroke_opacity = 0.0, 0.0
+    for attr in ("fill_rule", "join", "cap", "miter_limit"):
+        setattr(copy, attr, getattr(n, attr))
+    return copy
 
 
 def _top(node):
