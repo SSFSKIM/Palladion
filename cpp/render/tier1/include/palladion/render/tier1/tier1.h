@@ -101,18 +101,23 @@
 // derivatives span, both computed from the card's homography (internal.h, card_pixel_map), not the
 // rasteriser's interpolation, so the variants and the backends evaluate the same function. Coverage
 // is continuous in the card's pose (it never switches between two values as a feature crosses a pixel's
-// centre) and exact for an affine view; under perspective it is within about 0.006 of the exact area of
-// the true footprint (the pixel's square through the homography) except within about 5 degrees of
-// edge-on, where it reaches about 0.03 on text and 0.14 on a one-pixel sliver of a card's backing
-// (K6.h report), still continuous in time. Its float32 arithmetic is within about 5e-5 of the same
-// computation in double at any coverage (on a footprint 1:3000 thin) and within 1.5e-5 near 0 and 1,
-// where a coverage within 2^-14 of 0 or 1 is taken as 0 or 1 (tier1_card.slang's kCardCoverageSnap
-// says why). Work: per fragment, the curves of the horizontal bands its footprint spans (at most 8),
-// each a few dozen operations, four edge integrals for one near the footprint; a band's walk stops at
-// the first curve left of it. Limits: non-zero fill takes the footprint's mean winding number, clamped
-// to 1, and even-odd its triangle wave, so a pixel where a path's own contours overlap (winding 2) is
-// over-covered; and two glyphs of a card sharing a pixel composite as layers, a + b - ab where the area
-// they cover is a + b, which Tier 0 does not do (it resolves such pixels per sample, strips.h).
+// centre) and exact for an affine view. Under perspective it is within about 0.005 of the exact area of
+// the true footprint (the pixel's square through the homography) on text more than 10 degrees from
+// edge-on; nearer, the parallelogram departs from the true footprint, up to about 0.06 on text
+// (measured 1.7 degrees from edge-on) and 0.14 on a one-pixel sliver of a card's backing (K6.h report),
+// still continuous in time. Its float32 arithmetic is within about 5e-5 of the same computation in
+// double at any coverage (on a footprint 1:3000 thin); where no curve enters the footprint it reaches 0
+// or the full area through a compensated sum that cancels to within about 1e-12, and a coverage within
+// 2^-14 of 0 or 1 is taken as 0 or 1, so a glyph never claims a pixel it does not reach
+// (tier1_card.slang's kCardCoverageSnap gives the bound and what is left). Work: per fragment, the
+// curves of the horizontal bands its footprint spans (at most 8), each a few dozen operations, four
+// edge integrals for one near the footprint; a band's walk stops at the first curve left of it.
+// Limits: non-zero fill takes the footprint's mean winding number, clamped to 1, and even-odd its
+// triangle wave, so a pixel where a path's own contours overlap (winding 2), or where two disjoint
+// contours of opposite winding meet, is mis-covered; and two glyphs of a card sharing a pixel composite
+// as layers, a + b - ab where the area they cover is a + b, about 7 codes short at 7 pixels an em
+// (issue #2), which Tier 0 does not do (it resolves such pixels per sample, strips.h).
+// A DisplayReferred card shows its paint as
 // display-linear colour (sRGB-decoded); a SceneReferred one is lit as a surface of the paint's colour,
 // roughness 1, no metal, the card's +Z its normal. Fills only, solid paints only.
 #pragma once

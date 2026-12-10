@@ -6,7 +6,8 @@ Vulkan under `xbackend-3d` (colour and entity ids).
 
 `render` builds coverage_card.py's package in this run (a built package is never stored: the next
 schema version refuses it), renders all its frames with the CLI's preview preset at 640x360 (no cache,
-no reuse, entity ids, in a private runtime directory whose daemon it stops), and leaves in DIR the
+no reuse, entity ids, in a private runtime directory whose daemon it stops), and leaves in DIR (new or
+empty: nothing in it is deleted) the
 package (coverage_card.pldn), the frames as one compressed array file (frames.npz: rgba, entity) and
 manifest.json (frame count, size, device). The package is what crosses hosts (root I3). DIR stays under
 the gate's 64 MiB artifact cap by compression: the frames are mostly the black background, about 3 MiB
@@ -37,11 +38,16 @@ W, H = 640, 360
 CAP_BYTES = 48 << 20  # under the gate's 64 MiB per node
 
 
+def runtime_dir() -> tempfile.TemporaryDirectory:
+    """A private runtime directory under /tmp: the daemon's socket path must stay under the 103 bytes a
+    client accepts, which a macOS per-user temporary directory's path can exceed."""
+    return tempfile.TemporaryDirectory(prefix="pld-cx-", dir="/tmp")
+
+
 def render(package: Path, scratch: Path) -> tuple[np.ndarray, np.ndarray, str]:
     """Every frame of `package`: (rgba [n,H,W,4] uint8, entity [n,H,W] uint32, device)."""
-    rt = scratch / "rt"
-    rt.mkdir(mode=0o700)
-    env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt))
+    rtd = runtime_dir()
+    env = dict(os.environ, PALLADION_RUNTIME_DIR=rtd.name)
     out = scratch / "r"
     try:
         q = subprocess.run([str(BIN / "palladion"), "render", str(package), "--preset", "preview", "--size", f"{W}x{H}",
@@ -57,17 +63,18 @@ def render(package: Path, scratch: Path) -> tuple[np.ndarray, np.ndarray, str]:
     finally:
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], cwd="/", env=env, capture_output=True)
         shutil.rmtree(out, ignore_errors=True)
+        rtd.cleanup()
 
 
 def cmd_render(a) -> int:
     out = Path(a.out).resolve()
-    shutil.rmtree(out, ignore_errors=True)
-    out.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="card-xbackend-") as tmp:
+    if out.exists() and any(out.iterdir()):
+        print(f"card-xbackend: {out} is not empty; give a new directory", file=sys.stderr)
+        return 1
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="card-xbackend-") as tmp, runtime_dir() as rt:
         tmp = Path(tmp)
-        rt = tmp / "build-rt"
-        rt.mkdir(mode=0o700)
-        env = dict(os.environ, PALLADION_RUNTIME_DIR=str(rt))
+        env = dict(os.environ, PALLADION_RUNTIME_DIR=rt)
         b = subprocess.run([sys.executable, str(ROOT / "perf/tools/cardtie/coverage_card.py"), "--build", "--size", f"{W}x{H}",
                             "--out", str(tmp / "pkg")], env=env, capture_output=True, text=True)
         subprocess.run([str(BIN / "palladion"), "daemon", "stop"], cwd="/", env=env, capture_output=True)
@@ -92,7 +99,8 @@ def cmd_compare(a) -> int:
     out.mkdir(parents=True, exist_ok=True)
     report: dict = {"failures": [], "frames": []}
     m = json.loads((mac / "manifest.json").read_text())
-    ref = np.load(mac / "frames.npz")
+    with np.load(mac / "frames.npz") as z:  # each member inflated once, not once a frame
+        ref = {"rgba": z["rgba"], "entity": z["entity"]}
     if not str(m.get("device", "")).startswith("metal"):
         report["failures"].append(f"the reference was rendered on {m.get('device')!r}, not Metal")
     with tempfile.TemporaryDirectory(prefix="card-xbackend-") as tmp:

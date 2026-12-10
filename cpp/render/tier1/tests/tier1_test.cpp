@@ -512,6 +512,7 @@ TEST(Tier1CardPixelMap, TheMapTakesAPixelBackToTheCardPointThatProjectsThere) {
     const M pv = mul(perspective(0.8, double(c.W) / c.H, 0.1, 100), plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz));
     const std::array<float, 16> m = floats(pv);
     const t1::CardPixelMap h = t1::card_pixel_map(m.data(), c.W, c.H);
+    const auto anchor = t1::card_anchor(m.data(), c.W, c.H);
     auto project = [&](double x, double y, double& X, double& Y) {
       const double cx = m[0] * x + m[4] * y + m[12], cy = m[1] * x + m[5] * y + m[13], cw = m[3] * x + m[7] * y + m[15];
       X = (cx / cw * 0.5 + 0.5) * c.W;
@@ -524,8 +525,9 @@ TEST(Tier1CardPixelMap, TheMapTakesAPixelBackToTheCardPointThatProjectsThere) {
         double X, Y;
         ASSERT_TRUE(project(x, y, X, Y));
         if (X < 0 || Y < 0 || X > c.W || Y > c.H) continue;
-        // The shader's arithmetic, in float.
-        const float px = float(X), py = float(Y);
+        // The shader's arithmetic, in float, at the pixel's offset from the anchor pixel (here not a pixel
+        // centre: the offset of the point itself).
+        const float px = float(X - anchor[0] - 0.5), py = float(Y - anchor[1] - 0.5);
         const float w = h[8] * px + h[9] * py + h[10];
         ASSERT_GT(w, 0.0f);
         const float iw = 1.0f / w;
@@ -549,11 +551,12 @@ TEST(Tier1CardPixelMap, TheMapTakesAPixelBackToTheCardPointThatProjectsThere) {
         };
         const double e = 0.25;
         double x1, y1, x2, y2, x3, y3, x4, y4, x0, y0;
-        back(double(px), double(py), x0, y0);
-        back(px + e, py, x1, y1);
-        back(px - e, py, x2, y2);
-        back(px, py + e, x3, y3);
-        back(px, py - e, x4, y4);
+        const double PX = anchor[0] + 0.5 + double(px), PY = anchor[1] + 0.5 + double(py);
+        back(PX, PY, x0, y0);
+        back(PX + e, PY, x1, y1);
+        back(PX - e, PY, x2, y2);
+        back(PX, PY + e, x3, y3);
+        back(PX, PY - e, x4, y4);
         const double dX[2] = {(x1 - x2) / (2 * e), (y1 - y2) / (2 * e)}, dY[2] = {(x3 - x4) / (2 * e), (y3 - y4) / (2 * e)};
         const double pixel = std::max(std::hypot(dX[0], dX[1]), std::hypot(dY[0], dY[1]));
         worst_point = std::max(worst_point, std::hypot(fx - x0, fy - y0) / pixel);
@@ -659,4 +662,92 @@ TEST(Tier1CardData, EveryCurveIsMonotoneInYAndTheAreaAndBandsHold) {
       EXPECT_GE(std::max({a[0], a[2], a[4]}), std::max({b[0], b[2], b[4]})) << "band " << j << " by descending largest x";
     }
   }
+}
+
+// K6.h: the snap (tier1_card.slang's kCardCoverageSnap, 2^-14) is wider than what cardCoverage's
+// rounding can leave where the exact coverage is 0 or 1. There every curve near the pixel lies left of its
+// footprint P (adding nothing) or right of it, adding P's area below its end heights, f(y3) - f(y1), each
+// end by one vector expression (footArea), so a height shared by two joined curves, or a band's edge,
+// gives the same bits at both; the shader adds the ends to a compensated sum (cardTwoSum). In exact
+// arithmetic they cancel to 0, or to the full area. The compensated sum's error (Ogita, Rump and Oishi's
+// Sum2: at most u |sum| + gamma(m - 1)^2 sum |p_i| for m terms, u = 2^-24, here each |p_i| <= the area)
+// is at most about m^3 u^2 of the area, below a quarter of the snap for m <= 1600 terms, 800 curves a
+// strip. Here, in float32 as the shader computes: random closed contours right of P (heights in and
+// beyond the strip, clamped to it) of up to 800 curves, on footprints from square to 1:3000 thin, sum
+// to under a quarter of the snap; with a contour around P added, to within a quarter of it of P's area
+// in the strip. The
+// plain sum of the curves' differences is printed beside it.
+namespace {
+float foot_area(float y, float m, float wmax, float k, float total) {  // tier1_card.slang's footArea, one lane
+  const float s = std::clamp(y + 0.5f, 0.0f, 1.0f), h = std::min(s, 1.0f - s), r = 0.5f - m;
+  const float base = h <= r ? k * h * h : wmax * (r * 0.5f + (h - r));
+  return s <= 0.5f ? base : total - base;
+}
+void two_sum(float& s, float& e, float t) {  // tier1_depth.slang's cardTwoSum
+  const volatile float n = s + t;
+  const volatile float bv = n - s;
+  const float err = (s - (n - bv)) + (t - bv);
+  s = n;
+  e = e + err;
+}
+}  // namespace
+
+TEST(Tier1CardCoverage, ARightOfThePixelSumsToZeroOrTheFullAreaWithinAQuarterOfTheSnap) {
+  constexpr float kSnap = 1.0f / 16384.0f;
+  std::mt19937_64 rng(20261210);
+  std::uniform_real_distribution<float> U(0.0f, 1.0f);
+  double worst_zero = 0, worst_full = 0, worst_plain = 0;
+  for (const int n : {8, 64, 256, 800}) {
+    for (int trial = 0; trial < 400; ++trial) {
+      // A footprint: a, b its sides normalized as cardCoverage normalizes them (extent 1 on both axes).
+      const float aspect = trial % 4 == 0 ? 3000.0f : trial % 4 == 1 ? 300.0f : 1.0f + 3 * U(rng);
+      const float ay = (U(rng) - 0.5f) / aspect, by = 1.0f - std::abs(ay);
+      const float ax = 1.0f - std::abs(U(rng) - 0.5f) / aspect, bx = (U(rng) - 0.5f) / aspect;
+      const float det = ax * by - ay * bx, adet = std::abs(det);
+      const float m = std::abs(std::abs(ay) - std::abs(by)) * 0.5f, wmax = adet / (0.5f + m), r = 0.5f - m;
+      const float kk = r > 0 ? wmax / (2 * r) : 0;
+      // A strip [lo, hi] (a band's part of P, or all of it) and closed contours of n curves in all.
+      const float lo = trial % 3 == 0 ? -0.5f : -0.5f + 0.5f * U(rng), hi = trial % 3 == 0 ? 0.5f : lo + (0.5f - lo) * U(rng);
+      std::vector<float> f;  // the ends' areas, in the order the curves are walked: f(y3), f(y1) a curve
+      int left = n;
+      while (left > 0) {
+        const int len = std::min(left, 2 + int(U(rng) * 40));
+        std::vector<float> ys(static_cast<size_t>(len), 0.0f);
+        for (float& y : ys) y = (U(rng) - 0.5f) * 3.0f;
+        for (int i = 0; i < len; ++i) {
+          const float y1 = ys[size_t(i)], y3 = ys[size_t((i + 1) % len)];
+          f.push_back(foot_area(std::clamp(y3, lo, hi), m, wmax, kk, adet));
+          f.push_back(foot_area(std::clamp(y1, lo, hi), m, wmax, kk, adet));
+        }
+        left -= len;
+      }
+      // The walk visits curves in a band's order (by their largest x), not along the contour.
+      std::vector<size_t> order(f.size() / 2);
+      for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+      std::shuffle(order.begin(), order.end(), rng);
+      float s = 0, e = 0, plain = 0;
+      for (size_t i : order) {
+        two_sum(s, e, f[2 * i]);
+        two_sum(s, e, -f[2 * i + 1]);
+        plain += f[2 * i] - f[2 * i + 1];
+      }
+      worst_zero = std::max(worst_zero, double(std::abs(s + e)) / adet);
+      worst_plain = std::max(worst_plain, double(std::abs(plain)) / adet);
+      // A contour around P: one curve right of P from below the strip to above it, one left of it back.
+      const float up = foot_area(hi, m, wmax, kk, adet) - foot_area(lo, m, wmax, kk, adet);
+      const float fu = foot_area(std::clamp(2.0f, lo, hi), m, wmax, kk, adet), fd = foot_area(std::clamp(-2.0f, lo, hi), m, wmax, kk, adet);
+      float s2 = 0, e2 = 0;
+      for (size_t k = 0; k < order.size(); ++k) {
+        if (k == order.size() / 2) two_sum(s2, e2, fu), two_sum(s2, e2, -fd);
+        two_sum(s2, e2, f[2 * order[k]]);
+        two_sum(s2, e2, -f[2 * order[k] + 1]);
+      }
+      worst_full = std::max(worst_full, std::abs(double(s2 + e2) - double(up)) / adet);
+    }
+  }
+  std::printf("[ card coverage ] right of P, up to 800 curves: |compensated sum| %.3g of the area where it is 0, %.3g off where it "
+              "is full; the plain sum of differences %.3g (snap %.3g)\n",
+              worst_zero, worst_full, worst_plain, double(kSnap));
+  EXPECT_LE(worst_zero, kSnap / 4);
+  EXPECT_LE(worst_full, kSnap / 4);
 }

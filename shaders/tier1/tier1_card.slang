@@ -53,25 +53,33 @@ struct CardParams {
 };
 ParameterBlock<CardParams> gCard;
 
-// A coverage within this of 0 or 1 is 0 or 1. Rounding gives a pixel that no curve of the glyph enters
-// a coverage of 0 or 1 exactly (a curve right of P adds P's area between its heights, which cancel
-// exactly over a closed path; one left of it nothing), but a pixel an edge only touches, an edge on
-// the footprint's boundary as a glyph's edge on a row of pixels is, takes a coverage of rounding's size
-// whose sign and value differ between backends, and a fragment of any alpha adds a layer and claims
-// the pixel's entity (tier1_list.slang's under). Near 0 and 1 the arithmetic's error stays below a
-// quarter of this (float32 against double over transformed glyphs, the K6.h report), so no rounding
-// decides it; 2^-14 is below what a stored half holds of a 1 code step.
+// A coverage within this of 0 or 1 is 0 or 1. Where no curve enters the pixel's footprint the exact
+// coverage is 0 or 1, and cardCoverage's sum gets there by cancellation: each curve right of P adds P's
+// area below its two end heights with opposite signs, and over closed contours they cancel (or leave
+// the whole area). Computed, they leave a residue of rounding, about 1e-7 in a plain float sum, and a
+// fragment of any stored alpha adds a layer and claims the pixel's entity (tier1_list.slang's under),
+// so without the snap a glyph would claim pixels it does not cover, differently on each backend. The
+// ends go through one vector expression (footArea: equal heights give equal bits) and a compensated
+// sum, whose error is at most about m^3 u^2 of P's area for m terms (two a curve; u = 2^-24): under a
+// quarter of 2^-14 for up to 800 curves in the bands a footprint spans (the build puts no cap on a
+// band's curves; a typeset glyph has tens; tier1_test.cpp's Tier1CardCoverage holds 800 in float32).
+// What is left are fragments whose exact coverage lies within rounding of 2^-14 or 1 - 2^-14, or that a
+// curve enters by less than rounding (an edge within float resolution of the footprint's boundary);
+// 2^-14 is below what one code of a stored half shows.
 static const float kCardCoverageSnap = 1.0 / 16384.0;
 
-// The area of P (normalized: P spans [-1/2, 1/2] in both axes, |det| in all) below height y: P's slice
-// width rises linearly over [-1/2, -m], is wmax to m, and falls over [m, 1/2].
+// The area of P (normalized: P spans [-1/2, 1/2] in both axes, |det| in all) below heights y.x and
+// y.y: P's slice width rises linearly over [-1/2, -m], is wmax to m, and falls over [m, 1/2]. Both of a
+// curve's ends go through this one vector expression, so a height gives the same bits wherever it is
+// evaluated (the ends of two joined curves, a band's edge in two bands), lane for lane, whatever a
+// compiler contracts: cardCoverage's sum relies on it.
 [ForceInline]
-float footArea(float y, float m, float wmax, float k, float total) {
-    float s = clamp(y + 0.5, 0.0, 1.0);
-    float h = min(s, 1.0 - s);
+float2 footArea(float2 y, float m, float wmax, float k, float total) {
+    float2 s = clamp(y + 0.5, 0.0, 1.0);
+    float2 h = min(s, 1.0 - s);
     float r = 0.5 - m;
-    float base = h <= r ? k * h * h : wmax * (r * 0.5 + (h - r));
-    return s <= 0.5 ? base : total - base;
+    float2 base = select(h <= r, k * h * h, wmax * (r * 0.5 + (h - r)));
+    return select(s <= 0.5, base, total - base);
 }
 
 // t at which a curve monotone in y reaches height Y, clamped to [0, 1] (y(t) = a t^2 + b t + c0, y(1) = y1).
@@ -95,7 +103,8 @@ float footT(float a, float b, float c0, float y1, float Y) {
 // The integral of ramp(x(t) - x_e(y(t))) y'(t) over the t where y(t) lies in [ylo, yhi] and on the
 // edge (vi, vj), x_e its line, for the curve (x, y)(t) = A t^2 + B t + C, evaluated about the
 // interval's start so that an edge near horizontal (a steep slope over a short height) loses nothing
-// to cancellation. `crossed`: set when the curve crosses the edge inside the interval.
+// to cancellation. `crossed`: set when the curve meets the edge in the interval, its ends included (a
+// curve that enters P through a vertex meets two edges there, each at an end of its interval).
 [ForceInline]
 float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, float ylo, float yhi, inout bool crossed) {
     float dy = vj.y - vi.y;
@@ -117,7 +126,7 @@ float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, flo
     if (abs(g2) <= 1e-7 * abs(g1)) {
         if (g1 != 0.0) {
             float u = -g0 / g1;
-            crossed = crossed || (u > 0.0 && u < L);
+            crossed = crossed || (u >= 0.0 && u <= L);
             r1 = clamp(u, 0.0, L);
             r2 = r1;
         }
@@ -126,7 +135,7 @@ float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, flo
         if (D >= 0.0) {
             float q = -0.5 * (g1 + (g1 >= 0.0 ? 1.0 : -1.0) * sqrt(D));
             float u1 = q / g2, u2 = q != 0.0 ? g0 / q : u1;
-            crossed = crossed || (u1 > 0.0 && u1 < L) || (u2 > 0.0 && u2 < L);
+            crossed = crossed || (u1 >= 0.0 && u1 <= L) || (u2 >= 0.0 && u2 <= L);
             r1 = clamp(min(u1, u2), 0.0, L);
             r2 = clamp(max(u1, u2), 0.0, L);
         }
@@ -163,9 +172,12 @@ bool footSlice(float2 vi, float2 vj, float y, out float x) {
 [ForceInline]
 float cardCoverage(CardGlyph g, float2 at, float4 d) {
     float2 a0 = d.xy, b0 = d.zw;
-    float den = a0.y * a0.y + b0.y * b0.y;
+    float sc = max(max(abs(a0.x), abs(a0.y)), max(abs(b0.x), abs(b0.y)));
+    if (!(sc > 0.0)) return 0.0;
+    float2 an = a0 / sc, bn = b0 / sc;  // the shear's slope from derivatives of order 1, whatever the path's units
+    float den = an.y * an.y + bn.y * bn.y;
     if (!(den > 0.0)) return 0.0;
-    float ks = (a0.x * a0.y + b0.x * b0.y) / den;
+    float ks = (an.x * an.y + bn.x * bn.y) / den;
     float2 as = float2(a0.x - ks * a0.y, a0.y), bs = float2(b0.x - ks * b0.y, b0.y);
     float2 h = max(float2(abs(as.x) + abs(bs.x), abs(a0.y) + abs(b0.y)), float2(1e-30, 1e-30));
     float2 ih = 1.0 / h;
@@ -187,7 +199,7 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
     int j0 = clamp(int(yl * g.band.x + g.band.y), 0, nh - 1);
     int j1 = clamp(int(yh * g.band.x + g.band.y), 0, nh - 1);
     uint words = g.loc.y;
-    float K = 0.0;
+    float Ks = 0.0, Ke = 0.0;  // K = Ks + Ke, compensated (cardTwoSum)
     for (int j = j0; j <= j1; ++j) {  // at most the glyph's bands (slug.cpp: 8)
         float Ylo = j == j0 ? -0.5 : (g.band.z + float(j) * g.band.w - at.y) * ih.y;
         float Yhi = j == j1 ? 0.5 : (g.band.z + float(j + 1) * g.band.w - at.y) * ih.y;
@@ -204,9 +216,12 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
             float ymin = min(q1.y, q3.y), ymax = max(q1.y, q3.y);  // monotone in y
             if (ymax <= Ylo || ymin >= Yhi) continue;
             if (max(max(q1.x, q2.x), q3.x) < -0.5) continue;
-            float right = footArea(clamp(q3.y, Ylo, Yhi), m, wmax, kk, adet) - footArea(clamp(q1.y, Ylo, Yhi), m, wmax, kk, adet);
+            // Right of P: P's area between the curve's end heights, its two ends added as they are (not their
+            // difference), so that over a contour right of P they cancel exactly in the compensated sum.
+            float2 fa = footArea(clamp(float2(q3.y, q1.y), Ylo, Yhi), m, wmax, kk, adet);
             if (min(min(q1.x, q2.x), q3.x) >= 0.5) {
-                K += right;
+                cardTwoSum(Ks, Ke, fa.x);
+                cardTwoSum(Ks, Ke, -fa.y);
                 continue;
             }
             float2 A = q1 - q2 * 2.0 + q3, B = (q2 - q1) * 2.0, C = q1;
@@ -225,29 +240,34 @@ float cardCoverage(CardGlyph g, float2 at, float4 d) {
                 if (footSlice(V3, V0, ym, x)) { xl = min(xl, x); xr = max(xr, x); }
                 if (xl <= xr && px <= xl) continue;
                 if (xl <= xr && px >= xr) {
-                    K += right;
+                    cardTwoSum(Ks, Ke, fa.x);
+                    cardTwoSum(Ks, Ke, -fa.y);
                     continue;
                 }
             }
-            K -= o * e;
+            cardTwoSum(Ks, Ke, -o * e);
         }
     }
+    precise float K = Ks + Ke;
     float coverage = abs(K) / adet;
     coverage = g.meta.z != 0u ? 1.0 - abs(1.0 - frac(coverage * 0.5) * 2.0) : saturate(coverage);
     return coverage < kCardCoverageSnap ? 0.0 : coverage > 1.0 - kCardCoverageSnap ? 1.0 : coverage;
 }
 
-// The path-local point of glyph g at framebuffer point `pixel` (a pixel's centre) and its derivatives
-// per pixel in x and y, from the card's pixel map's rows m0, m1, m2 (internal.h, card_pixel_map).
-// False where the map puts the pixel behind the camera or the card is edge-on (a map of zeros).
+// The path-local point of glyph g at the centre of pixel p and its derivatives per pixel in x and y,
+// from the card's pixel map's rows m0, m1, m2 (internal.h, card_pixel_map), which take the pixel's
+// offset from the card's anchor pixel (its bits as card_depth_plane's): small integers, exact, so the
+// map is evaluated about the card rather than about the frame's corner. False where the map puts the
+// pixel behind the camera or the card is edge-on (a map of zeros).
 [ForceInline]
-bool cardFootprint(CardGlyph g, float3 m0, float3 m1, float3 m2, float2 pixel, out float2 at, out float4 d) {
+bool cardFootprint(CardGlyph g, float3 m0, float3 m1, float3 m2, uint anchor, int2 p, out float2 at, out float4 d) {
     at = float2(0.0, 0.0);
     d = float4(0.0, 0.0, 0.0, 0.0);
-    float w = m2.x * pixel.x + m2.y * pixel.y + m2.z;
+    float2 o = float2(float(p.x - int(anchor & 0xFFFFu)), float(p.y - int(anchor >> 16)));
+    float w = m2.x * o.x + m2.y * o.y + m2.z;
     if (!(w > 0.0)) return false;
     float iw = 1.0 / w;
-    float cx = (m0.x * pixel.x + m0.y * pixel.y + m0.z) * iw, cy = (m1.x * pixel.x + m1.y * pixel.y + m1.z) * iw;
+    float cx = (m0.x * o.x + m0.y * o.y + m0.z) * iw, cy = (m1.x * o.x + m1.y * o.y + m1.z) * iw;
     float4 j = float4(m0.x - cx * m2.x, m1.x - cy * m2.x, m0.y - cx * m2.y, m1.y - cy * m2.y) * iw;  // d(cx, cy)/dX, d(cx, cy)/dY
     float2 c = float2(cx - g.xfe.x, cy - g.xfe.y);
     at = float2(g.inv.x * c.x + g.inv.z * c.y, g.inv.y * c.x + g.inv.w * c.y);
@@ -255,14 +275,15 @@ bool cardFootprint(CardGlyph g, float3 m0, float3 m1, float3 m2, float2 pixel, o
     return true;
 }
 
-// The rows of the pixel map of card draw `draw`, from its plane record (the list variant reads them per
-// fragment; the tile variant's vertex passes them flat, tier1_tile.slang).
+// The pixel map of card draw `draw` and its anchor, from its plane record (the list variant reads them
+// per fragment; the tile variant's vertex passes them flat, tier1_tile.slang).
 [ForceInline]
-void cardPixelMap(uint draw, out float3 m0, out float3 m1, out float3 m2) {
+void cardPixelMap(uint draw, out float3 m0, out float3 m1, out float3 m2, out uint anchor) {
     DrawRec q = gScene.draws[gScene.draws[draw].meta.w];
     m0 = q.model[0].xyz;
     m1 = q.model[1].xyz;
     m2 = q.model[2].xyz;
+    anchor = asuint(q.mvp[2].z);
 }
 
 struct CardVSOut {
@@ -295,15 +316,15 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) { return cardVertex(vid); }
 
 // A card fragment's premultiplied colour (display-linear, or pre-exposed radiance lit as a surface
 // of the paint's colour with the card's normal, roughness 1 and no metal), alpha = paint alpha x
-// coverage of the pixel whose centre is `pixel`; m0, m1, m2 the card's pixel map. A glyph whose
+// coverage of pixel p; m0, m1, m2 and anchor the card's pixel map. A glyph whose
 // path-to-card map mirrors (negative determinant) has its quad wound the other way, so the
 // rasteriser's facing is turned back to the card's before lighting.
 [ForceInline]
-float4 cardColour<let NL : int>(uint gi, float2 pixel, float3 m0, float3 m1, float3 m2, float3 world, bool front) {
+float4 cardColour<let NL : int>(uint gi, int2 p, float3 m0, float3 m1, float3 m2, uint anchor, float3 world, bool front) {
     CardGlyph g = gCard.glyphs[gi];
     float2 at;
     float4 d;
-    float a = cardFootprint(g, m0, m1, m2, pixel, at, d) ? g.color.a * cardCoverage(g, at, d) : 0.0;
+    float a = cardFootprint(g, m0, m1, m2, anchor, p, at, d) ? g.color.a * cardCoverage(g, at, d) : 0.0;
     DrawRec r = gScene.draws[g.meta.x];
     if ((r.meta.x & kFlagDisplay) != 0) return float4(g.color.rgb * a, a);
     r.base = float4(g.color.rgb, 1.0);

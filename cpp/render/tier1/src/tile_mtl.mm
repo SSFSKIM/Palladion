@@ -200,7 +200,7 @@ struct TileCardVaryings {
                                 device atomic_uint* stripes [[buffer(2)]], device uint* nodes [[buffer(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene; kc.gCard_0 = gCard;
     const float3 z = tileCardDepth_0(in.planeA, in.planeB, in.planeC, in.anchor, int2(pos.xy));
-    const uint4 t = tileCard_0(in.glyph, int2(pos.xy), in.map0, in.map1, in.map2, in.world, front, &kc);
+    const uint4 t = tileCard_0(in.glyph, int2(pos.xy), in.map0, in.map1, in.map2, in.anchor, in.world, front, &kc);
     const float zs = tileSampleDepth_0(z.x, z.yz, sid);
     if (t.w == 0u) { TileOut o; o.h = fb.h; o.s0 = fb.s0; o.depth = zs; return o; }  // no layer: unchanged
     return tileAppend(fb, zs, t.x >> 16, t.xyz, stripes, nodes, pos.xy, &kc);

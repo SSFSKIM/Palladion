@@ -277,6 +277,15 @@ DD operator/(DD a, DD b) {
 }
 }  // namespace
 
+std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t width, std::uint32_t height) {
+  // The card's origin (column 3) projected, clamped to the frame; the frame's centre when the origin is
+  // not in front of the camera.
+  const double W = width, H = height, cx = mvp[12], cy = mvp[13], cw = mvp[15];
+  if (!(cw > 0)) return {width / 2, height / 2};
+  const double X = (cx / cw * 0.5 + 0.5) * W, Y = (0.5 - cy / cw * 0.5) * H;
+  return {uint32_t(std::clamp(std::floor(X), 0.0, W - 1)), uint32_t(std::clamp(std::floor(Y), 0.0, H - 1))};
+}
+
 CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height) {
   // A point of the card is clip = c0 x + c1 y + c3; the clip-space normal n of the span of c0, c1, c3
   // (n . v = det[c0 c1 c3 v]) holds n . (ndc, 1) = 0 for every point, so z_ndc is affine in x_ndc,
@@ -300,14 +309,7 @@ CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32
     n[i] = i % 2 == 0 ? -det : det;  // (-1)^(i + 3) times the minor without row i
   }
   const double W = width, H = height;
-  // The anchor: the card's origin (c3) projected, clamped to the frame; the frame's centre when the
-  // origin is not in front of the camera.
-  uint32_t x0 = width / 2, y0 = height / 2;
-  if (c[2][3] > 0) {
-    const double X = (c[2][0] / c[2][3] * 0.5 + 0.5) * W, Y = (0.5 - c[2][1] / c[2][3] * 0.5) * H;
-    x0 = uint32_t(std::clamp(std::floor(X), 0.0, W - 1));
-    y0 = uint32_t(std::clamp(std::floor(Y), 0.0, H - 1));
-  }
+  const auto [x0, y0] = card_anchor(mvp, width, height);
   const int k = int(card_piece_bits(width, height));
   // Two bounds that keep every product and sum of the shader's arithmetic finite and normal, not
   // tuning: a slope above 2^64 per pixel puts depths in [0, 1] only within 2^-64 of a pixel of the
@@ -369,8 +371,9 @@ CardPixelMap card_pixel_map(const float mvp[16], std::uint32_t width, std::uint3
   // A point (x, y) of the plane is clip = c0 x + c1 y + c3, and pixel (X, Y) = S (clip x, clip y,
   // clip w) / clip w with S = [[W/2, 0, W/2], [0, -H/2, H/2], [0, 0, 1]]: (X, Y, 1) ~ F (x, y, 1),
   // F = S N, N's rows clip x, y and w over the columns 0, 1 and 3. H is F's adjugate, times the sign of
-  // F's determinant (F^-1 up to a positive factor: its w is 1 / clip w times |det F|), scaled so that
-  // its largest entry is 1.
+  // F's determinant (F^-1 up to a positive factor: its w is 1 / clip w times |det F|), then taken to
+  // offsets from the anchor's centre, (X, Y) = (X0 + 1/2 + dX, Y0 + 1/2 + dY), and scaled so that its
+  // largest entry is 1.
   const double W = width, Hh = height;
   double N[3][3];
   for (int r = 0; r < 3; ++r) {
@@ -398,6 +401,12 @@ CardPixelMap card_pixel_map(const float mvp[16], std::uint32_t width, std::uint3
   for (const auto& row : A)
     for (double v : row) most = std::max(most, std::abs(v));
   if (!(det != 0) || !std::isfinite(det) || !(most > 0) || !std::isfinite(most)) return m;
+  const auto [x0, y0] = card_anchor(mvp, width, height);
+  for (auto& row : A) row[2] += row[0] * (x0 + 0.5) + row[1] * (y0 + 0.5);
+  most = 0;
+  for (const auto& row : A)
+    for (double v : row) most = std::max(most, std::abs(v));
+  if (!(most > 0) || !std::isfinite(most)) return m;
   const double k = (det > 0 ? 1.0 : -1.0) / most;
   for (int r = 0; r < 3; ++r)
     for (int c = 0; c < 3; ++c) m[size_t(r * 4 + c)] = float(A[r][c] * k);

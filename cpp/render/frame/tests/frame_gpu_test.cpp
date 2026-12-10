@@ -2153,10 +2153,11 @@ TEST_P(FrameGpuTest, ACardQuadCoversItsGlyphAtTheStepWhereItIsSmallest) {
 
 // A card's coverage has no constant in path units (its tests are relative to the footprint, and the
 // glyph's inverse map scales with its map), so a path and the same path in other units (its points
-// scaled by k, its map by 1 / k: here powers of two, so every product is exact) render the same.
+// scaled by k, its map by 1 / k: here powers of two, so every product is exact) render the same; at
+// 2^64 a pixel's derivatives in path units are about 2^-68, whose squares are below float's range.
 TEST_P(FrameGpuTest, APathAndItsInverselyScaledEquivalentRenderTheSame) {
   const fr::CpuFrame base = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0).built);
-  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16)}) {
+  for (const double k : {std::ldexp(1.0, -24), std::ldexp(1.0, 16), std::ldexp(1.0, 64)}) {
     SCOPED_TRACE("path scale " + std::to_string(k));
     const fr::CpuFrame f = render(*dev_, slug_card("Sphinx QS@", 21.0, 0.0, k).built);
     ASSERT_EQ(f.rgba8.size(), base.rgba8.size());

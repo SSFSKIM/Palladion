@@ -122,9 +122,9 @@ float3 tileCardDepth(float4 a, float4 b, float4 c, uint anchor, int2 p) {
 
 // A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
 // (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour at pixel p's centre,
-// m0, m1, m2 the card's pixel map from vsTileCard.
-uint4 tileCard(uint gi, int2 p, float3 m0, float3 m1, float3 m2, float3 world, bool front) {
-    float4 c = cardColour<kLightsDynamic>(gi, float2(p) + 0.5, m0, m1, m2, world, front);  // cards are few pixels: one form
+// m0, m1, m2 and anchor the card's pixel map from vsTileCard.
+uint4 tileCard(uint gi, int2 p, float3 m0, float3 m1, float3 m2, uint anchor, float3 world, bool front) {
+    float4 c = cardColour<kLightsDynamic>(gi, p, m0, m1, m2, anchor, world, front);  // cards are few pixels: one form
     uint4 meta = gCard.glyphs[gi].meta;
     return uint4((meta.x << 16) | meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cardLayerKept(c) ? 1u : 0u);
 }
@@ -203,7 +203,7 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     float3 sm;
     uint differ;
     float4 r = tileCombine(w, w, w, w, sm, differ);
-    uint4 cd = tileCard(i.draw, int2(i.pos.xy), i.world, i.nrm, i.world, i.world, front);
+    uint4 cd = tileCard(i.draw, int2(i.pos.xy), i.world, i.nrm, i.world, i.draw, i.world, front);
     float3 cz = tileCardDepth(i.world.xyzz, i.world.xyzz, i.world.xyzz, i.draw, int2(i.pos.xy));
     return r + float4(sm, z + cz.x + cz.y + cz.z) + float4(tileSize() + tileBand() + cd) + float(differ + fr + tileEntitySlot(fr));
 }

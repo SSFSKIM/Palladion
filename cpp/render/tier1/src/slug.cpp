@@ -29,10 +29,13 @@ P2 lerp(P2 a, P2 b, double t) { return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y)
 // A cubic as n quadratics over equal parameter steps: each piece's quadratic control point is
 // (3 (c1 + c2) - (p0 + p3)) / 4, whose distance from the piece is at most sqrt(3) / 36 times
 // |p3 - 3 c2 + 3 c1 - p0|, a quantity that shrinks by n^3 when the cubic is cut n ways.
+// Each piece starts at the point where the one before ended, the first at p0 and the last ends at p3,
+// so the contour stays closed bit for bit (tier1_card.slang's sum cancels at the joins exactly).
 void cubic_to_quads(P2 p0, P2 c1, P2 c2, P2 p3, double tolerance, std::vector<Quad>& out) {
   const double dx = p3.x - 3 * c2.x + 3 * c1.x - p0.x, dy = p3.y - 3 * c2.y + 3 * c1.y - p0.y;
   const double err = std::sqrt(3.0) / 36.0 * std::hypot(dx, dy);
   const int n = std::clamp(int(std::ceil(std::cbrt(err / tolerance))), 1, 64);
+  P2 from = p0;
   for (int i = 0; i < n; ++i) {
     // The piece [i/n, (i+1)/n] of the cubic, by de Casteljau twice.
     auto split = [](P2 a, P2 b, P2 c, P2 d, double t, P2 out[4], bool right) {
@@ -47,7 +50,9 @@ void cubic_to_quads(P2 p0, P2 c1, P2 c2, P2 p3, double tolerance, std::vector<Qu
     if (i + 1 < n) split(r[0], r[1], r[2], r[3], (t1 - t0) / (1.0 - t0), s, false);
     else std::copy(r, r + 4, s);
     const P2 q{(3 * (s[1].x + s[2].x) - (s[0].x + s[3].x)) / 4, (3 * (s[1].y + s[2].y) - (s[0].y + s[3].y)) / 4};
-    out.push_back({s[0], q, s[3]});
+    const P2 to = i + 1 < n ? s[3] : p3;
+    out.push_back({from, q, to});
+    from = to;
   }
 }
 

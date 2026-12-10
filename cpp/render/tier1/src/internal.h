@@ -108,14 +108,18 @@ inline std::array<float, 2> card_sample_slopes(const CardPlane& q) { return {q[1
 // per pixel. Both come from the inverse of the card's homography, framebuffer pixels (y down, a pixel's
 // centre at its integer corner + 1/2) to plane units, written per step into the card's depth-plane
 // record (card_depth_plane's), in that record's model:
-//   [0..2] row 0, [4..6] row 1, [8..10] row 2, of H with (x w, y w, w) = H (X, Y, 1), w = 1 / clip w
-//   scaled by a positive constant (the largest entry 1); [3], [7], [11]..[15] 0
+//   [0..2] row 0, [4..6] row 1, [8..10] row 2, of H with (x w, y w, w) = H (dX, dY, 1) at the pixel
+//   (X0 + dX, Y0 + dY) of the anchor (X0, Y0) (card_anchor, the depth plane's), w = 1 / clip w scaled
+//   by a positive constant (the largest entry 1); [3], [7], [11]..[15] 0
 // so that w > 0 wherever the plane is in front of the camera. Every pixel's point and derivative are
 // then the same function of the same bits in both variants, not the rasteriser's interpolation and
-// quad differences, which differ between backends. A card whose plane holds the eye (edge-on) has no
+// quad differences, which differ between backends; and it is evaluated about the card, so its rounding
+// grows with a pixel's distance from the card's anchor, not from the frame's corner. A card whose plane holds the eye (edge-on) has no
 // inverse: all zeros, and its fragments cover nothing.
 using CardPixelMap = std::array<float, 16>;
 CardPixelMap card_pixel_map(const float mvp[16], std::uint32_t width, std::uint32_t height);
+// The card's anchor pixel (X0, Y0): its origin projected, clamped to the frame (card_depth_plane's).
+std::array<std::uint32_t, 2> card_anchor(const float mvp[16], std::uint32_t width, std::uint32_t height);
 
 // One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
 struct CardGlyph {

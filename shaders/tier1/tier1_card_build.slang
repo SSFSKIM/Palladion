@@ -16,8 +16,9 @@ void buildCard(CardVSOut i, bool front, uint coverage) {
     uint m = buildMask(p, draw, coverage, dp);
     if (m == 0) return;
     float3 m0, m1, m2;
-    cardPixelMap(draw, m0, m1, m2);
-    float4 c = cardColour<kLightsDynamic>(i.glyph, float2(p) + 0.5, m0, m1, m2, i.world, front);  // cards are few pixels: one entry point
+    uint anchor;
+    cardPixelMap(draw, m0, m1, m2, anchor);
+    float4 c = cardColour<kLightsDynamic>(i.glyph, p, m0, m1, m2, anchor, i.world, front);  // cards are few pixels: one entry point
     if (!cardLayerKept(c)) return;
     buildWrite(p, (draw << 16) | gCard.glyphs[i.glyph].meta.y, c, dp, m);
 }
