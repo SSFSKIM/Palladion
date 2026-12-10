@@ -671,12 +671,17 @@ class Glyph(_Shape):
     `alternates` declares further items the node may draw, each a `(source_range,
     ordinal)` key: the node's own key is choice 0 and `alternates[i]` choice i + 1.
     `choice` selects which one it draws at each instant; a value that is not an
-    integer from 0 to len(alternates) draws nothing (package.fbs PropertyId.Choice)."""
+    integer from 0 to len(alternates) draws nothing (package.fbs PropertyId.Choice).
+    `trim_start` and `trim_end` reveal the item's outline by proportion of its curves
+    (package.fbs TrimStart; no trim mode): at exactly [0, 1] it is drawn whole, by its
+    resource, as it is with no trim (C3 AD8)."""
 
     KIND = fb.NodeKind.Glyph
     UNKNOWN = 0xFFFFFFFF
     VARYING = _Varying()
     choice = Prop(P.Choice, 1)
+    trim_start = Prop(P.TrimStart, 1)
+    trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node,
                  alternates=(), **kw):
