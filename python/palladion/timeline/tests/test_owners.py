@@ -519,16 +519,18 @@ def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_r
 
 def three_branches(how: str, fix=None):
     """Three edits of the lists before a replacement: `ordered` in a Sequential (1, 3, 5
-    s); `timed`, a Parallel whose waits fix the same times before the solve; `placed`, a
+    s); `timed`, a Parallel whose waits fix the same times before the solve, its adds
+    `FadeIn`s (`timed_add`: `Add`s, a kind the windows are not allowed); `placed`, a
     Parallel whose branches the solve places (each after an elastic hold)."""
     p, q, r, t = Square(), Circle(), Triangle(), Star()
     j, h = VGroup(r, t), VGroup(p, q)
     if how == "ordered":
         first = Sequential(Wait(1), Indicate(j, remover=True), Wait(2), Add(j), Wait(2), Add(h))
     else:
-        lead = (lambda k: Wait(k)) if how == "timed" else (lambda k: Hold())
-        first = Parallel(Sequential(lead(5), Add(h)), Sequential(lead(1), Indicate(j, remover=True)),
-                         Sequential(lead(3), Add(j)))
+        lead = (lambda k: Wait(k)) if how.startswith("timed") else (lambda k: Hold())
+        add = FadeIn if how == "timed" else Add
+        first = Parallel(Sequential(lead(5), add(h)), Sequential(lead(1), Indicate(j, remover=True)),
+                         Sequential(lead(3), add(j)))
     out = eval(fix) if fix else FadeOut(j)
     return scene(j, q, timeline=Sequential(first, ReplacementTransform(p, t), out)), keyed(p=p, q=q, r=r, t=t)
 
@@ -541,9 +543,10 @@ def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_o
     fade, with the same remedy."""
     from palladion.timeline.scenelist import OrderRefused
 
-    s, _ = three_branches("placed")
-    with pytest.raises(OrderRefused, match="Order them with a Sequential"):
-        s.to_wire()
+    for how in ("placed", "timed_add"):  # the solve's placing; a kind the windows are not allowed
+        s, _ = three_branches(how)
+        with pytest.raises(OrderRefused, match="Order them with a Sequential"):
+            s.to_wire()
     assert refused(three_branches("timed")[0]).rewritten == refused(three_branches("ordered")[0]).rewritten
 
 
@@ -1159,23 +1162,29 @@ def test_p2_9_the_order_remedy_names_an_anchor_that_crosses_the_branches(pld_ir)
 
 
 def test_a1_a_removal_reaches_the_foreground():
-    """A fade out of a foreground entry beside an add (which puts the foreground back on
-    top), then a replacement of a member of a group on the list: the removal changes the
-    foreground list every add reads, so it reaches the foreground's families, and the pair
-    is refused. (The pinned Manim's two orders agree here: `a1_*`; the rule refuses what
-    it cannot prove, and an edit of the foreground list is not proved apart.)"""
-    p, q, w, z, t = Square(), Circle(), Dot(), Star(), Triangle()
+    """A fade out of a foreground entry beside an add, then a replacement of a member of a
+    group on the list: the removal's reach holds the foreground's families, as an add's
+    does (closed by default: an edit of the foreground list, which every add reads, is not
+    proved apart). Here neither reach meets the replacement's part, so the pair builds,
+    and the pinned Manim's two orders agree (`a1_*`)."""
+    from palladion.timeline import scenelist as SL
+
+    p, q, w, z, t, y = Square(), Circle(), Dot(), Star(), Triangle(), Square()
     F = VGroup(p, q)
     s = TL.Scene(fps=30)
-    s.add(F)
+    s.add(F, y)
     s.add_foreground_mobjects(w)
-    s.timeline = Sequential(Parallel(Sequential(Hold(), FadeOut(w)), Sequential(Hold(), FadeIn(z))),
+    fade = FadeOut(y)  # not the foreground entry: its reach holds the foreground's families all the same
+    s.timeline = Sequential(Parallel(Sequential(Hold(), fade), Sequential(Hold(), FadeIn(z))),
                             ReplacementTransform(p, t))
-    from palladion.timeline.scenelist import OrderRefused
-
     assert R3["a1_xy"]["F"] == R3["a1_yx"]["F"] == ["t", "q"]
-    with pytest.raises(OrderRefused):
-        s.to_wire()
+    c = Compiler(s)
+    sl = c.owners.scene_list
+    order = sl.applied
+    inv = SL._involvement(order, sl, [()] * len(order.events), [F, y], [w])
+    k = next(e.index for e in order.events if e.kind == "end" and e.play.item is fade)
+    assert id(w) in inv["reach"][k]
+    s.to_wire()
 
 
 def test_a3_an_anchor_from_outside_into_a_parallel_turns_its_windows_off():
@@ -1503,6 +1512,12 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             return ns, met, None
         except O.OwnerRefused as e:
             err = e
+        except SL.OrderRefused as e:  # the model's order refusal: its Sequential, as the generated plays write it
+            label = next(at_line[it.site[1]] for it in e.items if it is not None and it.site[0] == str(path))
+            assert label not in script.ordered, f"{name}: refused twice: {e}"
+            script.ordered.add(label)
+            met.append((label, e, ns))
+            continue
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
                 raise
@@ -1559,10 +1574,7 @@ def test_the_model_plays_the_owner_cases_as_in_manim():
 
 # A remedied generated scene that a named limit of the SDK elsewhere refuses, with that
 # refusal's words: every other remedy builds as worded.
-BLOCKED: dict[str, str] = {
-    # V5's morph of a star into a dot whose fill and stroke opacities keep no one ratio
-    "own0081": "whose node opacities differ when it starts, or are not proved equal",
-}
+BLOCKED: dict[str, str] = {}  # own0081's V5 limit is no longer met: its order remedy now comes first
 
 
 def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
