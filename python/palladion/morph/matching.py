@@ -19,7 +19,8 @@ scale keep it), groups the members of each key, and plays as one `AnimationGroup
 
 The keyword arguments go to those animations (`run_time`, `rate_func`, `lag_ratio`,
 `path_arc`); the group itself runs linearly, with no lag. At the end the source is taken
-off and the target is put on screen at the top.
+off and the target is put on screen at the top (a target drawn inside an owner as
+`FadeTransform`'s is, `fade.py`).
 
 Here the morphs are one animation's morph nodes (`morphing.py`), drawing the matched
 members in the place of the source's first, brought to the top as Manim's play does; the
