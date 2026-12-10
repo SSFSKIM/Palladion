@@ -84,22 +84,26 @@ from .parts import GlyphSelection, TypesetGlyph
 from .structure import Structure, ask_structure
 
 
-def _members_drawn(members) -> int:
-    """How many members with points a family walk of `members` has, each once, without
-    declaring: a typeset or a selection counts its own (`_drawn_count`)."""
-    seen, n, stack = set(), 0, list(reversed(members))
+def drawn_keys(members) -> list:
+    """What a family walk of `members` draws, each member with points once, as keys,
+    without declaring: a typeset, a part or a glyph gives its glyphs' keys (`_drawn_keys`:
+    the typeset's identity and the item's index, the same whether or not it is declared),
+    any other member with points its identity. Two keys are the same member exactly when
+    the walk after declaring meets one member twice (Manim's `remove_list_redundancies`)."""
+    seen, keys, stack = set(), [], list(reversed(members))
     while stack:
         m = stack.pop()
         if id(m) in seen:
             continue
         seen.add(id(m))
-        count = getattr(m, "_drawn_count", None)
-        if callable(count):
-            n += count()
+        own = getattr(m, "_drawn_keys", None)
+        if callable(own):
+            keys.extend(own())
             continue
-        n += 1 if m._has_own_points() else 0
+        if m._has_own_points():
+            keys.append(id(m))
         stack.extend(reversed(m._submobjects))
-    return n
+    return list(dict.fromkeys(keys))
 
 
 def _owners_up(owner) -> list:
@@ -849,10 +853,18 @@ class GlyphTypeset(Typeset):
         (`family_members_with_points`): its glyphs with ink (Manim's glyphs with points),
         and what its added members draw. Undeclared, the provider is asked for the
         structure and no node is made: a read (`Write`'s run time) declares nothing."""
+        return len(self._drawn_keys())
+
+    def _drawn_keys(self) -> list:
+        """`drawn_keys` of it: its glyphs with ink, then what was added to it."""
         if self._glyphs is not None:
-            return len(self.family_members_with_points())
-        inked = sum(1 for it in self._ask_structure().items if it.ink is not None)
-        return inked + _members_drawn([m for m in self._submobjects if not self._is_own(m)])
+            return drawn_keys(self._submobjects)
+        glyphs = [self._glyph_key(i) for i, it in enumerate(self._ask_structure().items) if it.ink is not None]
+        return list(dict.fromkeys(glyphs + drawn_keys([m for m in self._submobjects if not self._is_own(m)])))
+
+    def _glyph_key(self, item: int) -> tuple:
+        """The key of its glyph for item `item` (`drawn_keys`), declared or not."""
+        return ("glyph", id(self), item)
 
     def _found(self, find) -> list:
         """`find(self)`, the item indices a selection takes, as they would be once the

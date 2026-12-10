@@ -65,6 +65,10 @@ SUBJECTS = {
     "an equation with added members": lambda: palladion.MathTex("x^2").add(palladion.Square(), palladion.Dot()),
     "an equation with a space": lambda: palladion.MathTex(r"a\ b"),
     "an equation with an empty part": lambda: palladion.MathTex("a", "", "b"),
+    "a part and its whole equation": lambda: (lambda eq: palladion.VGroup(eq[1], eq))(palladion.MathTex("a", "+", "b")),
+    "two overlapping selections": lambda: (lambda eq: palladion.VGroup(eq.select_tex("a+"), eq.select_tex("+b")))(
+        palladion.MathTex("a+b")),
+    "a part listed twice": lambda: (lambda eq: palladion.VGroup(eq[0], eq[0], eq[2]))(palladion.MathTex("a", "+", "b")),
     "a DecimalNumber": lambda: palladion.DecimalNumber(3.14),
     "a BraceLabel": lambda: palladion.BraceLabel(palladion.Square(), "x"),
 }

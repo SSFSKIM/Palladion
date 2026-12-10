@@ -372,21 +372,23 @@ class Write(DrawBorderThenFill):
 def _drawn_count(subject) -> int:
     """`len(drawn_members(subject))` as it will be once the typesets in it are declared,
     declaring nothing (a read decides no declaration): the members with points of a
-    family walk, each once, with a typeset or a part of one counting its own glyphs
-    (`_drawn_count`, V6) instead of being walked."""
-    seen, n, stack = set(), 0, [subject]
+    family walk, each once, a typeset, a part or a glyph giving its glyphs as keys
+    (`_drawn_keys`, V6) instead of being walked, so a glyph a whole and its part both
+    reach counts once, as Manim's walk removes repeats."""
+    seen, keys, stack = set(), {}, [subject]
     while stack:
         m = stack.pop()
         if id(m) in seen:
             continue
         seen.add(id(m))
-        count = getattr(m, "_drawn_count", None)
-        if callable(count):
-            n += count()
+        own = getattr(m, "_drawn_keys", None)
+        if callable(own):
+            keys.update(dict.fromkeys(own()))
             continue
-        n += 1 if m._has_own_points() else 0
+        if m._has_own_points():
+            keys[id(m)] = None
         stack.extend(reversed(m._submobjects))
-    return n
+    return len(keys)
 
 
 class Unwrite(Write):

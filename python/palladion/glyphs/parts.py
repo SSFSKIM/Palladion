@@ -146,6 +146,10 @@ class TypesetGlyph(VectorFamily, Mobject):
     def _has_own_points(self) -> bool:
         return self.item.ink is not None
 
+    def _drawn_keys(self) -> list:
+        """`glyphs.typeset.drawn_keys` of it: its typeset's key for its item, when it has ink."""
+        return [self._equation._glyph_key(self.index)] if self.item.ink is not None else []
+
     def get_num_points(self) -> int:
         return 4 if self.item.ink is not None else 0
 
@@ -267,19 +271,25 @@ class GlyphSelection(VGroup):
 
     def _drawn_count(self) -> int:
         """How many members with points a walk of it has once resolved (its glyphs with
-        ink, then what it holds besides), declaring nothing: an unresolved selection of an
-        undeclared typeset counts the items its query takes in the provider's structure."""
+        ink), declaring nothing."""
+        return len(self._drawn_keys())
+
+    def _drawn_keys(self) -> list:
+        """`glyphs.typeset.drawn_keys` of it: an unresolved selection of an undeclared
+        typeset gives the items with ink its query takes in the provider's structure."""
+        from .typeset import drawn_keys
+
         eq = self._equation
         lazy = self.__dict__.get("_lazy") or self.__dict__.get("_revision", eq._revision) != eq._revision
         if not lazy or eq._glyphs is not None:
-            return len(self.family_members_with_points())
+            return drawn_keys(self._submobjects)
         find = self._find
         if self.__dict__.get("_revision", eq._revision) != eq._revision:
             if self._requery is None:
                 self._submobjects  # refused, naming the change of value
             find = self._requery(eq)
         structure = eq._ask_structure()
-        return sum(1 for i in eq._found(find) if structure.items[i].ink is not None)
+        return [eq._glyph_key(i) for i in eq._found(find) if structure.items[i].ink is not None]
 
     @property
     def submobjects(self) -> list:
