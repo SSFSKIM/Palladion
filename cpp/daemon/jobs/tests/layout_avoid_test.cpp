@@ -2264,12 +2264,45 @@ TEST(ViewGroupLayout, AContainerWhoseGapReadsTheCameraIsRefused) {
   ASSERT_EQ(said.size(), 1u) << et::messages(d);
   const std::string& m = said[0];
   EXPECT_EQ(m, "Flex[row] (node 2, scene.py:12): its layout lengths read the scale of Group[view] (node 1, "
-               "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera. Write its "
-               "layout lengths (its gaps, padding, width and height, and what a layout pose sets on it) as values "
-               "that read nothing of the camera");
+               "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera: make the "
+               "container's gaps, padding, width and height, its item's basis, width and height, and its layout "
+               "poses' rate and sets independent of the camera's view group");
   c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});
   ir::Diagnostics ok;
   EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
+}
+
+// Beside the stage's camera rule, what validation already says of the same container with no view
+// group (validate.cpp's baked sink): a gap that reads another node is refused before layout
+// (SCHEMA_MEMBER_UNIMPLEMENTED, until a bake evaluates reads, C3 V1 M4); one that reads a runtime
+// input is refused there too (RUNTIME_INPUT_IN_BAKED_SINK: LayoutStage.RuntimeInputGapIsRefusedBeforeLayout);
+// one that reads only time is laid out (LayoutStage.TimeVaryingGapGivesAPosePerChange).
+TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeOrAnInputIsRefusedByValidation) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t other = square(p, 0.3, {3, 0}, 0);
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
+  p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap =
+      et::expr({(read(p, other, S::ReadChannel::Property, 0, P::Scale) * 0.1).id});
+  square(p, 0.3, {0, 0}, row);
+  square(p, 0.3, {0, 0}, row);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto said = messages_of(d, "SCHEMA_MEMBER_UNIMPLEMENTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_EQ(said[0], "FlexContainer.gap is baked at build, and its value (composition.nodes[2].kind<FlexContainer>.gap"
+                     "<ExprRef>) reads another node, which a bake does not evaluate yet (C3 V1, M4)");
+  EXPECT_TRUE(messages_of(d, "LAYOUT_UNSUPPORTED").empty()) << et::messages(d);
+  // The same row's gap driven by a runtime input instead.
+  p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::expr({p.slider("spread").id});
+  ir::Diagnostics r;
+  EXPECT_FALSE(run(p, r));
+  print(r);
+  const auto input = messages_of(r, "RUNTIME_INPUT_IN_BAKED_SINK");
+  ASSERT_EQ(input.size(), 1u) << et::messages(r);
+  EXPECT_TRUE(has(input[0], "FlexContainer.gap is baked at build, but its value (composition.nodes[2].kind<FlexContainer>"
+                            ".gap<ExprRef>) depends on runtime input 'spread'"))
+      << input[0];
 }
 
 }  // namespace

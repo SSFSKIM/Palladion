@@ -451,8 +451,9 @@ bool layout_stage(ir::PackageBuild& build, ir::Diagnostics& d) {
           ir::Diagnostic& x = d.add(
               ir::code("LAYOUT_UNSUPPORTED"),
               sinks->named(k) + ": its layout lengths read " + c->clause +
-                  ", so the boxes it lays out could follow the camera. Write its layout lengths (its gaps, padding, "
-                  "width and height, and what a layout pose sets on it) as values that read nothing of the camera");
+                  ", so the boxes it lays out could follow the camera: make the container's gaps, padding, width and "
+                  "height, its item's basis, width and height, and its layout poses' rate and sets independent of "
+                  "the camera's view group");
           const S::Node& node = *pkg.composition()->nodes()->Get(k);
           x.node_id = node.id();
           if (const S::Provenance* pr = node.provenance()) {
