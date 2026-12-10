@@ -13,7 +13,7 @@ from palladion_materializer.formats import read_lock
 from palladion_materializer.orchestrate import run
 
 from fakes import FakeBuilder, FakeFrameSource
-from helpers import image, speech, video
+from helpers import image, manifest, speech, video
 
 MOCK = ("mock", "unrecoverable/speech")
 
@@ -154,6 +154,44 @@ def test_a_video_the_package_does_not_play_is_reported_with_its_cost_not_refused
         assert any(said in line for line in log.lines())
         assert log.as_json()["unused"] == log.unused
         assert len(_calls(m)) == 2  # declaring it still ordered it
+
+
+def test_the_unused_final_candidate_is_reported_at_its_own_cost_and_attempt(tmp_path):
+    """The draft is approved and locked; the final, given its go-ahead, arrives as a candidate
+    while the lock still names the draft: the cost and attempt reported are the final's."""
+    lock = tmp_path / "riemann.lock"
+    draft, final = video("gen/a"), video("gen/a", tier="final")
+    with _materializer(tmp_path) as m:
+        run(FakeBuilder(lambda bound: ([draft], True), lock, generated=["gen/a"]), m, lock)
+        [row] = m.candidates("demo", "riemann")
+        assert m.approve("gen/a", row.blob, "owner", lock).outcome == "locked"
+        m.go_ahead(manifest(final, project="demo", scene="riemann"), "gen/a", "owner")
+        log = run(FakeBuilder(lambda bound: ([final], True), lock, generated=[]), m, lock)
+        [cand] = m.candidates("demo", "riemann")
+        [u] = log.unused
+        assert (u["cost"], u["attempt"], u["paid_this_run"]) == (
+            {"amount": "0.24", "unit": "USD"}, cand.client_request_id, True)
+        assert u["attempt"] != read_lock(lock).assets["gen/a"]["provenance"]["client_request_id"]
+
+
+def test_paid_this_run_is_whether_this_run_made_the_call(tmp_path):
+    lock = tmp_path / "riemann.lock"
+    builder = FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[])
+    with _materializer(tmp_path) as m:
+        first = run(builder, m, lock)
+        second = run(builder, m, lock)  # the candidate awaits approval: no call
+        assert [u["paid_this_run"] for u in first.unused] == [True]
+        assert [u["paid_this_run"] for u in second.unused] == [False]
+        assert first.unused[0]["attempt"] == second.unused[0]["attempt"]
+        assert len(_calls(m)) == 1
+
+
+def test_a_take_the_provider_refused_is_not_reported_unused(tmp_path, monkeypatch):
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        monkeypatch.setenv("PALLADION_MOCK_FAULTS", "reject")
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[]), m, lock)
+    assert log.unused == [] and _use_said(log) == []
 
 
 def test_a_report_without_generated_says_nothing_of_use(tmp_path):
