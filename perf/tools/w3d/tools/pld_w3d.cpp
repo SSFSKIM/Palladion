@@ -122,7 +122,9 @@ Args parse(int argc, char** argv) {
       std::string v = value();
       for (size_t p = 0; p < v.size();) {
         const size_t q = v.find(',', p);
-        a.png_frames.push_back(uint32_t(std::stoul(v.substr(p, q - p))));
+        const unsigned long long f = std::stoull(v.substr(p, q - p));
+        if (f > UINT32_MAX) usage("--png-frames: frame " + v.substr(p, q - p) + " is out of range");
+        a.png_frames.push_back(uint32_t(f));
         p = q == std::string::npos ? v.size() : q + 1;
       }
     } else if (k == "--passes") {
@@ -151,6 +153,7 @@ Args parse(int argc, char** argv) {
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   if (!a.hash.empty()) {
     a.entity = true;  // a hash covers the entity buffer, so the frame renders it
+    if (a.png_frames.empty()) usage("--hash needs at least one frame in --png-frames");
     for (uint32_t f : a.png_frames)
       if (f >= a.frames) usage("--hash: frame " + std::to_string(f) + " of --png-frames is past --frames");
   }
@@ -438,7 +441,10 @@ int argc, char** argv) try {
   if (!a.png.empty()) std::filesystem::create_directories(a.png);
   const auto t_warm = clock::now();
   pass(true);
-  if (hash_file && (std::ferror(hash_file) | std::fclose(hash_file))) throw std::runtime_error("--hash: cannot write " + a.hash);
+  if (hash_file) {
+    const bool failed = std::ferror(hash_file) != 0;
+    if (std::fclose(hash_file) != 0 || failed) throw std::runtime_error("--hash: cannot write " + a.hash);
+  }
   hasher.reset();
   const double warm_s = seconds(t_warm);
   const rhi::SyncCounters sync0 = dev->syncCounters();
