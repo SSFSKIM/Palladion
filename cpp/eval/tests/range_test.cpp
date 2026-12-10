@@ -4067,6 +4067,18 @@ void framed_contained(bool view) {
   FramedScene sc = framed_scene(s, view);
   Subject t(s, sc.later);
   ASSERT_TRUE(t.ok());
+  // The precondition of the differential: the package as played, its bakes in (Subject builds
+  // through the build's own stages, bake_stage included). An evaluator that defers a missing bake
+  // finds none: no Spring or Morph of any node waits for one.
+  {
+    ir::Diagnostics d;
+    auto deferred = SceneEvaluator::create(*t.built->container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+    ASSERT_TRUE(deferred) << messages(d);
+    std::vector<std::uint32_t> all(t.built->container->package()->composition()->nodes()->size());
+    for (std::uint32_t k = 0; k < all.size(); ++k) all[k] = k;
+    EXPECT_TRUE(deferred->bakes_available(all, d)) << messages(d);
+    EXPECT_TRUE(d.items().empty()) << messages(d);
+  }
   std::set<std::uint32_t> must;
   for (const auto& r : sc.readers) must.insert(r.node);
   Tally tally;
@@ -4163,6 +4175,335 @@ TEST(RangeFramedReads, ExactWhereConstantAndTighteningWithTheRange) {
         std::printf("FIGURE framed excess %s %s[%u]:%s\n", view ? "under G" : "no G", sc.readers[i].name.c_str(), j,
                     trail.c_str());
       }
+  }
+}
+
+// ------------------------------------------------------------------ framed reads before the bakes
+
+// At layout the bake stage has not run (build_unbaked): a Spring has no bake. The deferred
+// evaluator (EvaluatorOptions::defer_missing_bakes) holds NaN for every node that reaches one
+// (NodeReach: the node, its ancestors, what its values read), so a framed read of a node below
+// the frame whose ancestor above the frame springs is NaN there and finite in range: the accepted
+// difference, never asserted as a failure here.
+
+/// Wherever the deferred evaluator gives a value (every property component of every node, finite
+/// where the node does not reach a missing bake, NaN where it does; every node's box where
+/// bakes_available passes for it and its subtree, as a caller of evaluate asks before it trusts a
+/// box), range's answer, where it gives one, holds it at the row's instants. Returns the count of
+/// values compared.
+std::size_t deferred_contained(const Built& b, const std::string& label) {
+  ir::Diagnostics d;
+  auto e = SceneEvaluator::create(*b.container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+  EXPECT_TRUE(e) << messages(d);
+  auto r = ranges(b);
+  if (!e || !r) return 0;
+  Oracle o(b, *e);
+  const std::vector<std::int64_t> bounds = boundaries(b, *e);
+  std::size_t checks = 0;
+  for (const auto& [t0, t1] : ranges_of(b, *e, bounds)) {
+    const std::vector<std::int64_t> ts = instants(*e, t0, t1, bounds);
+    for (std::uint32_t n = 0; n < o.children.size(); ++n) {
+      for (const PropertyInfo& info : properties())
+        for (std::uint32_t j = 0; j < info.components; ++j) {
+          ir::Diagnostics dq;
+          const auto v = r->property(n, info.id, j, t0, t1, dq);
+          if (!v) break;
+          for (const std::int64_t t : ts) {
+            const double x = o.at(t).nodes[n][info.id][j];
+            if (!std::isfinite(x)) continue;
+            ++checks;
+            if (!v->contains(x))
+              ADD_FAILURE() << label << ": node " << n << " " << info.name << "[" << j << "] over [" << t0 << ", "
+                            << t1 << ") at " << t << " = " << x << " outside " << show(*v);
+          }
+        }
+      ir::Diagnostics masked;
+      if (const std::uint32_t one[1] = {n}; !e->bakes_available(one, masked)) continue;
+      ir::Diagnostics dq;
+      const auto bx = r->box(n, t0, t1, dq);
+      if (!bx) continue;
+      for (const std::int64_t t : ts) {
+        const std::array<double, 6> want = o.box(o.at(t), n);
+        for (std::size_t k = 0; k < 6; ++k) {
+          if (!std::isfinite(want[k])) continue;
+          ++checks;
+          if (!bx->components[k].contains(want[k]))
+            ADD_FAILURE() << label << ": node " << n << " box[" << k << "] over [" << t0 << ", " << t1 << ") at " << t
+                          << " = " << want[k] << " outside " << show(bx->components[k]);
+        }
+      }
+    }
+  }
+  return checks;
+}
+
+// (b) An unbaked Spring inside a framed read's own product (below its frame) is never answered
+// finite: refused by name (BAKE_INPUT_UNAVAILABLE naming the Spring) or marked may_be_nan, over
+// every range where it is an input. X sits under M under F, the frame; a reader takes X's World x
+// or PointsBox right edge in F's frame. The Spring is on M (between X and F); on K, whose x M's
+// translation reads; on K, captured by a progress clip of M's translation; and on M before a tween
+// of M's translation from its current value (the tween's start). With and without a view group.
+// And wherever deferred playback is finite, range holds it.
+TEST(RangeFramedReads, AnUnbakedSpringInTheReadsProductIsNeverFinite) {
+  enum class Place { Between, Read, Capture, Start };
+  for (const bool view : {false, true})
+    for (const Place place : {Place::Between, Place::Read, Place::Capture, Place::Start})
+      for (const auto& [channel, component] : {std::pair{C::World, 12u}, std::pair{C::PointsBox, 3u}}) {
+        const std::string label = std::string(view ? "under G, " : "no G, ") +
+                                  (place == Place::Between   ? "on M"
+                                   : place == Place::Read    ? "read by M's translation"
+                                   : place == Place::Capture ? "captured by M's clip"
+                                                             : "under the start of M's tween") +
+                                  (channel == C::World ? ", World" : ", PointsBox");
+        SCOPED_TRACE(label);
+        Package s;
+        const std::uint32_t one = s.frames(10), two = s.frames(10);
+        s.t().root = s.seq({one, two, s.frames(4)});
+        std::uint32_t top = 0;
+        if (view) {
+          top = s.group();
+          s.pkg->composition->view_group = top;
+          s.base(top, P::Scale, constant({2, 2, 1}));
+        }
+        const auto f = s.group(top);
+        s.base(f, P::Translation, constant({1, -1, 0}));
+        const auto m = s.group(f);
+        const auto x = s.path(m, unit_square());
+        s.base(x, P::Translation, constant({0.5, 0, 0}));
+        const auto k = s.path(top, unit_square());
+        switch (place) {
+          case Place::Between:
+            s.spring(m, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            break;
+          case Place::Read:
+            s.spring(k, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            s.base(m, P::Translation, expr({(read(s, k, C::Property, 0) * 0.5).id, s.b.constant(0).id,
+                                            s.b.constant(0).id}));
+            break;
+          case Place::Capture:
+            s.spring(k, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            progress(s, m, P::Translation, two, {captured(s, k, C::Property, 0) + s.b.param(0), s.b.param(2),
+                                                 s.b.param(3)});
+            break;
+          case Place::Start:
+            s.spring(m, P::Translation, one, constant({1, 0, 0}), 40, 6);
+            s.tween(m, P::Translation, two, from_current(), constant({2, 0, 0}));
+            break;
+        }
+        const auto reader = s.path(top, unit_square());
+        const E leaf = read(s, x, channel, component);
+        s.pkg->composition->reads.back()->frame = f;
+        s.base(reader, P::Translation, expr({leaf.id, s.b.constant(0).id, s.b.constant(0).id}));
+        auto built = build_unbaked(s);
+        ASSERT_TRUE(built);
+        auto r = ranges(*built);
+        ASSERT_TRUE(r);
+        const std::int64_t fr = s.frame;
+        // Where the Spring is an input: throughout for the first two places; over the second
+        // interval, where the capture or the tween's start is taken, for the last two.
+        std::vector<std::pair<std::int64_t, std::int64_t>> spans = {{10 * fr, 20 * fr}, {12 * fr, 13 * fr},
+                                                                    {15 * fr + 7, 15 * fr + 8}, {10 * fr, 24 * fr}};
+        if (place == Place::Between || place == Place::Read)
+          for (auto span : {std::pair{std::int64_t(0), 24 * fr}, std::pair{std::int64_t(0), fr},
+                            std::pair{3 * fr, 4 * fr}})
+            spans.push_back(span);
+        for (const auto& [t0, t1] : spans) {
+          ir::Diagnostics d;
+          const auto v = r->property(reader, P::Translation, 0, t0, t1, d);
+          if (v) {
+            EXPECT_TRUE(v->may_be_nan) << "[" << t0 << ", " << t1 << ") answered finite: " << show(*v);
+          } else {
+            EXPECT_TRUE(says(d, "BAKE_INPUT_UNAVAILABLE", {"Spring"})) << "[" << t0 << ", " << t1 << ") " << messages(d);
+          }
+        }
+        EXPECT_GT(deferred_contained(*built, label), 0u);
+      }
+}
+
+// (c) Where the deferred evaluator masks a node whose framed read does not reach the Spring, range's
+// answer on the unbaked package holds playback's on the same package baked by the build's own
+// stages (build(): ir::build_package, its bake_stage): the value range gives is the baked package's.
+// V1's case: a Spring on the parent P, and the child's World x and PointsBox right edge read in P's
+// frame. The other value: a Spring on a node's own Opacity, and its World x read (in the header's
+// frame with no group, in the group's under one; and in its parent's frame). No tolerance; with and
+// without a view group.
+TEST(RangeFramedReads, WhatTheDeferredEvaluatorMasksRangeAnswersAsBaked) {
+  for (const bool view : {false, true})
+    for (const bool opacity : {false, true}) {
+      const std::string label =
+          std::string(view ? "under G, " : "no G, ") + (opacity ? "a Spring on its Opacity" : "a Spring on the parent");
+      SCOPED_TRACE(label);
+      Package s;
+      const std::uint32_t one = s.frames(10), two = s.frames(10);
+      s.t().root = s.seq({one, two, s.frames(4)});
+      std::uint32_t top = 0;
+      if (view) {
+        top = s.group();
+        s.pkg->composition->view_group = top;
+        s.tween(top, P::Scale, one, constant({1, 1, 1}), constant({0.5, 0.5, 1}));
+      }
+      const auto p = s.group(top);
+      s.base(p, P::Translation, constant({1, -1, 0}));
+      const auto c = s.path(p, unit_square());
+      s.tween(c, P::Translation, two, constant({0.5, 0, 0}), constant({1.5, 0.25, 0}));
+      if (opacity)
+        s.spring(c, P::Opacity, one, constant({0.3}), 40, 6);
+      else
+        s.spring(p, P::Translation, one, constant({2, 0, 0}), 40, 6);
+      std::vector<std::uint32_t> readers;
+      auto reader_of = [&](C channel, std::uint32_t component, std::uint32_t frame) {
+        const auto r = s.path(top, unit_square());
+        const E leaf = read(s, c, channel, component);
+        s.pkg->composition->reads.back()->frame = frame;
+        s.base(r, P::Translation, expr({leaf.id, s.b.constant(0).id, s.b.constant(0).id}));
+        readers.push_back(r);
+      };
+      reader_of(C::World, 12, p);
+      reader_of(C::PointsBox, 3, p);
+      if (opacity) reader_of(C::World, 12, view ? top : kWorldFrame);
+      auto unbaked = build_unbaked(s);
+      ASSERT_TRUE(unbaked);
+      auto r = ranges(*unbaked);
+      ASSERT_TRUE(r);
+      auto baked = build(s);
+      ASSERT_TRUE(baked);
+      auto e = evaluator(*baked);
+      ASSERT_TRUE(e);
+      {  // the deferred evaluator masks every reader
+        ir::Diagnostics d;
+        auto deferred =
+            SceneEvaluator::create(*unbaked->container, d, {}, EvaluatorOptions{.defer_missing_bakes = true});
+        ASSERT_TRUE(deferred) << messages(d);
+        EXPECT_FALSE(deferred->bakes_available(readers, d));
+        for (const std::uint32_t n : readers) EXPECT_TRUE(std::isnan(deferred->evaluate(0).nodes[n][P::Translation][0]));
+      }
+      Oracle o(*baked, *e);
+      const std::vector<std::int64_t> bounds = boundaries(*baked, *e);
+      std::size_t checks = 0;
+      for (const auto& [t0, t1] : ranges_of(*baked, *e, bounds))
+        for (const std::uint32_t n : readers) {
+          ir::Diagnostics d;
+          const auto v = r->property(n, P::Translation, 0, t0, t1, d);
+          ASSERT_TRUE(v) << "reader " << n << " over [" << t0 << ", " << t1 << ") " << messages(d);
+          for (const std::int64_t t : instants(*e, t0, t1, bounds)) {
+            const double want = o.at(t).nodes[n][P::Translation][0];
+            ++checks;
+            EXPECT_TRUE(v->contains(want)) << "reader " << n << " over [" << t0 << ", " << t1 << ") at " << t
+                                           << ": baked " << want << " outside " << show(*v);
+          }
+        }
+      EXPECT_GT(checks, 0u);
+      EXPECT_GT(deferred_contained(*unbaked, label), 0u);
+    }
+}
+
+// ------------------------------------------------------------------ a curve under a zoom-out
+
+// range.h's named limit for a function curve below the view group: its footprint is the curve's
+// as authored (the chords and slack the camera at the identity draws); playback samples it to its
+// frame tolerance on screen (2^-16 of the frame's height), so what it draws under a camera that
+// zooms out (magnification z < 1) may leave that footprint by up to 1.5 tolerances on screen,
+// 1.5 * 2^-16 * height / z in the group's units. A stroked wave under G at constant zooms of 0.25
+// and 1e-3 and a zoom tweened from 2 to 0.1: the curve in `must` (its footprint answered, every
+// realized vertex inside it, contain()); and at the row's instants each point of playback's
+// realized polyline (64 points along each chord, the chord's ends included) with half its drawn
+// stroke lies within the footprint over that range grown by that bound. The largest departure,
+// in units of the bound, is printed.
+TEST(RangeViewGroup, ACurveUnderAZoomOutDepartsWithinTheNamedBound) {
+  using Camera = std::function<void(Package&, std::uint32_t, std::uint32_t)>;
+  const std::vector<std::pair<const char*, Camera>> cameras = {
+      {"a constant zoom of 0.25", [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({0.25, 0.25, 1})); }},
+      {"a constant zoom of 1e-3", [](Package& s, std::uint32_t g, std::uint32_t) { s.base(g, P::Scale, constant({1e-3, 1e-3, 1})); }},
+      {"a zoom from 2 to 0.1",
+       [](Package& s, std::uint32_t g, std::uint32_t iv) {
+         s.tween(g, P::Scale, iv, constant({2, 2, 1}), constant({0.1, 0.1, 1}));
+       }},
+  };
+  for (const auto& [name, camera] : cameras) {
+    SCOPED_TRACE(name);
+    Package s;
+    const std::uint32_t iv = s.frames(12);
+    s.t().root = s.seq({iv, s.frames(3)});
+    const std::uint32_t g = s.group();
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    camera(s, g, iv);
+    s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id}));
+    const E u = s.b.param(0);
+    const std::uint32_t curve = s.curve(g, u, 0.6 * sin(u * 3.0) + 0.1 * u * u, -2.5, 2.5);
+    s.base(curve, P::StrokeOpacity, constant({1}));
+    s.base(curve, P::StrokeWidth, constant({0.02}));
+    Subject t(s);
+    ASSERT_TRUE(t.ok());
+    Tally tally;
+    t.check(name, tally);  // a curve has a footprint and no box: the footprint is required below
+    const double height = [&] {
+      const S::Vec2* fs = t.built->container->package()->composition()->frame_size();
+      const double h = fs ? fs->y() : 0.0;
+      return h > 0 && std::isfinite(h) ? h : 8.0;
+    }();
+    const double tolerance = height * 0x1p-16;
+    Oracle o(*t.built, *t.e);
+    const std::vector<std::int64_t> bounds = boundaries(*t.built, *t.e);
+    double worst = 0, least_zoom = std::numeric_limits<double>::infinity();
+    std::size_t chords = 0;
+    for (const auto& [t0, t1] : ranges_of(*t.built, *t.e, bounds)) {
+      ir::Diagnostics d;
+      const auto fp = t.r->footprint(curve, t0, t1, d);
+      ASSERT_TRUE(fp) << "[" << t0 << ", " << t1 << ") " << messages(d);
+      for (const std::int64_t x : instants(*t.e, t0, t1, bounds)) {
+        const EvaluatedScene& sc = o.at(x);
+        const EvaluatedNode& en = sc.nodes[curve];
+        ASSERT_TRUE(en.geometry.path && en.geometry.path->complete) << x;
+        const double zoom = o.units(sc, curve);
+        least_zoom = std::min(least_zoom, zoom);
+        const double bound = 1.5 * tolerance / zoom;
+        const double half = std::abs(double(float(stroke_width(en)))) / 2 / zoom;
+        const Mat4 w = o.placed(sc, curve);
+        const EvaluatedPath& path = *en.geometry.path;
+        auto at = [&](std::size_t k) {
+          const double px = path.points[2 * k], py = path.points[2 * k + 1];
+          return std::array<double, 2>{w[0] * px + w[4] * py + w[12], w[1] * px + w[5] * py + w[13]};
+        };
+        // How far a point with its half stroke reaches past the nearest box, per axis (box growth).
+        auto departure = [&](const std::array<double, 2>& p) {
+          double best = std::numeric_limits<double>::infinity();
+          for (const FootprintBox& f : *fp) {
+            if (f.node != curve) continue;
+            const double out = std::max({0.0, f.min[0] - (p[0] - half), (p[0] + half) - f.max[0],
+                                         f.min[1] - (p[1] - half), (p[1] + half) - f.max[1]});
+            best = std::min(best, out);
+          }
+          return best;
+        };
+        std::size_t point = 0;
+        std::optional<std::array<double, 2>> from;
+        for (const std::uint8_t verb : path.verbs) {
+          if (verb == std::uint8_t(S::PathVerb::MoveTo)) {
+            from = at(point++);
+            continue;
+          }
+          ASSERT_EQ(verb, std::uint8_t(S::PathVerb::LineTo)) << "a realized curve is chords";
+          const std::array<double, 2> to = at(point++);
+          ++chords;
+          for (int k = 0; k <= 64; ++k) {
+            const double f = k / 64.0;
+            const std::array<double, 2> p = {(*from)[0] + ((to[0] - (*from)[0]) * f),
+                                             (*from)[1] + ((to[1] - (*from)[1]) * f)};
+            const double gone = departure(p) / bound;
+            worst = std::max(worst, gone);
+            EXPECT_LE(gone, 1.0) << "at " << x << " (zoom " << zoom << "): (" << p[0] << ", " << p[1] << ") leaves the "
+                                 << "footprint over [" << t0 << ", " << t1 << ") by " << gone << " bounds";
+          }
+          from = to;
+        }
+      }
+    }
+    EXPECT_LT(least_zoom, 1.0);
+    EXPECT_GT(chords, 0u);
+    std::printf("FIGURE curve under %s: least zoom %.3g, %zu chords, largest departure %.4g of the named bound "
+                "(1.5 * 2^-16 * %g / zoom)\n",
+                name, least_zoom, chords, worst, height);
   }
 }
 
