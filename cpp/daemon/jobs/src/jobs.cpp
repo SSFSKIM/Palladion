@@ -778,16 +778,25 @@ JobReply encode_job(const JobRequest& q) {
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
+      // Null only while another encoder is open on the device, which no path of this daemon leaves.
+      if (!enc) throw JobError("encode: the device refused a command encoder");
       bool ok = false;
       try {
         ok = sink->record(*enc, *target);
       } catch (...) {
         // A device records one encoder at a time and only submit ends one: the open encoder is
         // submitted (with whatever record left in it) before the sink and its tickets go, or the
-        // next job's beginCommands is refused.
+        // next job's beginCommands is refused. A submit that throws here leaves it open, and
+        // every later job on this device would fail: the daemon is crash-only, so it ends, and
+        // its client starts a fresh one.
         try {
           g.device->submit(enc);
+        } catch (const std::exception& e) {
+          std::fprintf(stderr, "palladiond: an encode's open encoder could not be submitted (%s); exiting\n", e.what());
+          std::abort();
         } catch (...) {
+          std::fprintf(stderr, "palladiond: an encode's open encoder could not be submitted; exiting\n");
+          std::abort();
         }
         throw;
       }

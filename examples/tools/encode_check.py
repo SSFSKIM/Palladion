@@ -80,6 +80,10 @@ class CompareError(RuntimeError):
     the gate, never a comparison's outcome."""
 
 
+# Every check `pld-compare yuv --profile decode-scene` makes (tests/reference/src/compare.cpp).
+DECODE_SCENE_CHECKS = ("frame counts equal and non-zero", "timestamps exact", "every plane >= 35 dB")
+
+
 def judge(sources: Path, decoded: Path, w: int, h: int, src_ts: Path, dec_ts: Path,
           report: Path) -> tuple[bool, set[str]]:
     """decode-scene's verdict: (passed, the names of the checks that failed). pld-compare exits 0
@@ -92,9 +96,15 @@ def judge(sources: Path, decoded: Path, w: int, h: int, src_ts: Path, dec_ts: Pa
         raise CompareError(said)
     try:
         verdict = json.loads(report.read_text())
+        names = [c["check"] for c in verdict["checks"]]
+        if any(not isinstance(c["pass"], bool) for c in verdict["checks"]):
+            raise TypeError("a check's verdict is not true or false")
         failed = {c["check"] for c in verdict["checks"] if not c["pass"]}
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise CompareError(f"{said}; its report {report} does not read ({type(e).__name__}: {e})") from e
+    missing = [n for n in DECODE_SCENE_CHECKS if names.count(n) != 1]
+    if missing:  # a comparator that skipped a check would pass what it never judged
+        raise CompareError(f"{said}; its report does not judge each of {missing} exactly once (checks: {names})")
     passed = p.returncode == 0
     if verdict.get("pass") is not passed or passed == bool(failed):
         raise CompareError(f"{said}; its report says pass={verdict.get('pass')!r} with failed checks {sorted(failed)}")
