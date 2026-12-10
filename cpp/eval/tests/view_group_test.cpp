@@ -1139,8 +1139,7 @@ TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
               std::string::npos)
         << messages(d);
   }
-  {  // without a view group, the same group's translation is what places the avoider, and is read. (An
-     // avoider beside the group whose chain holds it is refused by the side rule before this walk.)
+  {  // without a view group, the same group's translation is what places the avoider, and is read.
     Package s;
     s.t().root = s.frames(2);
     const std::uint32_t mark = s.group(s.group());
