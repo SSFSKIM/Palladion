@@ -599,7 +599,9 @@ def emitting():
 
 def take(handles, item) -> None:
     """`item` joined a timeline tree: the bases of `handles` and of their families are the
-    timeline's from now on (the first item to take a handle is the one named)."""
+    timeline's from now on (the first item to take a handle is the one named). The mark
+    is on the handles and on their nodes (`_taken_node`), so a second handle made on a
+    taken node (`Mobject(node)`) is refused too."""
     seen, stack = set(), list(handles)
     while stack:  # the family as it stands, without resolving a lazy selection (that asks a provider)
         h = stack.pop()
@@ -608,9 +610,23 @@ def take(handles, item) -> None:
         seen.add(id(h))
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
+        if h.node is not None and _taken_node(h.node) is None:
+            _TAKEN_NODES[h.node] = weakref.ref(h)
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
+
+
+# node -> the first taken handle on it: weak both ways, so the mark lives as long as that
+# handle (its item holds it) and never keeps a node alive, as `_READ_ONLY_NODES`.
+_TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _taken_node(node):
+    """The taken handle whose family holds `node` (`take`), else None."""
+    ref = _TAKEN_NODES.get(node)
+    h = ref() if ref is not None else None
+    return h if h is not None and h.__dict__.get("_taken_by") is not None else None
 
 
 def is_taken(handle) -> bool:
@@ -705,11 +721,13 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     not change members."""
     if _QUIET[0]:
         return
-    if "_read_only" in handle.__dict__:
-        refuse_read_only(handle, f"{_authored_method()}(...)")
-    item = handle.__dict__.get("_taken_by")
-    if item is None:
+    marked = _marked(handle, "_read_only", read_only_node)
+    if marked is not None:
+        refuse_read_only(marked, f"{_authored_method()}(...)")
+    marked = _marked(handle, "_taken_by", _taken_node)
+    if marked is None:
         return
+    item = marked.__dict__["_taken_by"]
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
 
@@ -731,6 +749,18 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
         f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
 
 
+def _marked(handle, mark: str, by_node):
+    """The handle carrying `mark` for `handle`: itself, else the marked handle on its node
+    (`by_node`: a second handle made on the node edits what the mark protects). A view
+    (`is_view`) holds its handle's node but records its edits: none."""
+    if mark in handle.__dict__:
+        return handle
+    node = handle.__dict__.get("node")  # an instance attribute; not yet set while a constructor runs
+    if node is None or is_view(handle):
+        return None
+    return by_node(node)
+
+
 def guard_family(handle) -> None:
     """Raises BASE_EDIT_AFTER_TIMELINE (READ_ONLY_HANDLE) before an edit of `handle`'s
     family changes any of it, when the timeline has taken one of its members (one is
@@ -738,8 +768,7 @@ def guard_family(handle) -> None:
     if _QUIET[0]:
         return
     for m in handle.get_family():
-        if "_taken_by" in m.__dict__ or "_read_only" in m.__dict__:
-            _guard_edit(m)
+        _guard_edit(m)
 
 
 def _authored_method() -> str:
