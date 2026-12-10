@@ -6,8 +6,9 @@ item, or, given the refusal's remedy as its message words it, with that text in 
 place (`eval`): the test asserts the refusal and its message, then applies the remedy
 and builds. Where the pinned Manim's result for the unported scene is recorded
 (`scenelist_gen/owners_manim.json`, made by `scenelist_gen/owners_manim.py`: the tests
-never import Manim), the remedied scene's end is compared with it on `pld-ir`: what is
-on screen per object, or where a placed dot ends. Rows of the note's case table that
+never import Manim), the remedy's members are Manim's, and the remedied scene's end is
+compared with Manim's on `pld-ir`: what is on screen per object, or where a placed dot
+ends (not for the equation, whose glyphs `pld-ir` alone does not typeset). Rows of the note's case table that
 name no owner Manim wrote into build to the bytes they built to before the table
 existed. A generated check takes the timelines of the scene-list record and of the owner
 cases that the SDK can write, applies every refusal's remedy as worded until the scene
@@ -263,8 +264,9 @@ def build_case(name, fix=None):
 @pytest.mark.parametrize("name", list(REFUSED))
 def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_and_its_remedy_builds(name):
     """The refusal names the edge and its line, which member of what the author named is
-    the edited owner, Manim's members of it, and the remedy as it would be written; the
-    remedy, applied as worded, builds."""
+    the edited owner, Manim's members of it (checked against the pinned Manim's where
+    recorded), and the remedy as it would be written; the remedy, applied as worded,
+    builds."""
     if name == "equation":
         with using_measure_provider(FakeStructures()):
             s, handles, items = MAKERS[name]()
@@ -278,6 +280,8 @@ def test_a_later_use_of_an_owner_manim_wrote_into_is_refused_and_its_remedy_buil
     for part in (lead.format(**sites), edge.format(**sites), members):
         assert part in msg, f"{part!r} not in {msg!r}"
     assert err.rewritten == remedy and f"`{remedy}`" in msg
+    if name in MANIM["held"]:  # the owner's members, as the pinned Manim holds them after the replacements
+        assert f"[{', '.join(MANIM['held'][name])}]" in msg
     build_case(name, remedy)  # the remedy as worded builds
 
 
@@ -299,15 +303,6 @@ def test_a_remedied_scene_ends_with_manims_objects_on_screen(name, pld_ir):
     want = {k: v for k, v in MANIM[name].items() if not (name == "row9" and k == "p")}
     got = {k: ev.visible(k, last) for k in want}
     assert got == want
-
-
-def test_a_remedied_equation_ends_with_nothing_on_screen_as_in_manim(pld_ir):
-    assert not any(MANIM["equation"].values())
-    s, _, _, _ = build_case("equation", REFUSED["equation"][3])
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    last = max(end for _, _, end in pld_ir.spans()) - 1
-    assert pld_ir.entities(last) == set()
 
 
 @pytest.mark.parametrize("name", ["live_before", "live_after", "live_in_a_later_item", "read_after"])

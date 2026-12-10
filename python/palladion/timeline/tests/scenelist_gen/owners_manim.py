@@ -46,6 +46,14 @@ def _on(scene, named: dict) -> dict:
     return {k: id(v) in family for k, v in named.items()}
 
 
+HELD: dict = {}  # case -> the edited owner's members, by name, as Manim holds them after the replacements
+
+
+def _held(case: str, owner, named: dict) -> None:
+    names = {id(v): k for k, v in named.items()}
+    HELD[case] = [names.get(id(m), "?") for m in owner.submobjects]
+
+
 def _centre(m) -> list:
     return [round(float(x), 9) for x in m.get_center()]
 
@@ -55,6 +63,7 @@ def plain(s):
     g = M.VGroup(p, r)
     s.add(g)
     s.play(M.ReplacementTransform(p, t))
+    _held("plain", g, {"t": t, "g[1]": r})
     s.play(M.FadeOut(g))
     return _on(s, {"p": p, "r": r, "t": t})
 
@@ -64,6 +73,7 @@ def nested(s):
     g = M.VGroup(p, r)
     s.add(a, g)
     s.play(M.ReplacementTransform(p, t))
+    _held("nested", g, {"t": t, "g[1]": r})
     s.play(M.FadeOut(M.Group(a, g)))
     return _on(s, {"a": a, "p": p, "r": r, "t": t})
 
@@ -76,6 +86,7 @@ def chain(s):
     s.play(M.ReplacementTransform(q[2], a3))
     s.play(M.ReplacementTransform(a3, a3b))
     s.play(M.ReplacementTransform(a3b, a3c))
+    _held("chain", q, {"q[0]": q0, "q[1]": q1, "a3c": a3c})
     s.play(M.FadeOut(q))
     return _on(s, {"q0": q0, "q1": q1, "q2": q2, "a3": a3, "a3b": a3b, "a3c": a3c})
 
@@ -85,6 +96,7 @@ def equation(s):
     parts = {"eq0": eq[0], "eq1": eq[1], "eq2": eq[2], "t": t}
     s.add(eq)
     s.play(M.ReplacementTransform(eq[0], t))
+    _held("equation", eq, {"t": t, "eq[1]": parts["eq1"], "eq[2]": parts["eq2"]})
     s.play(M.FadeOut(eq))
     return _on(s, parts)
 
@@ -94,6 +106,7 @@ def taken_out(s):
     h, g = M.VGroup(t, x), M.VGroup(p, r)
     s.add(h, g)
     s.play(M.ReplacementTransform(p, t))
+    _held("taken_out", h, {"h[1]": x})
     s.play(M.FadeOut(h))
     return _on(s, {"p": p, "r": r, "t": t, "x": x})
 
@@ -118,7 +131,9 @@ def row3(s):
     p, r, t, u = M.Square(), M.Circle(), M.Triangle(), M.Square()
     g = M.VGroup(p, r)
     s.add(g)
-    s.play(M.ReplacementTransform(p, M.VGroup(t, u)))
+    tu = M.VGroup(t, u)
+    s.play(M.ReplacementTransform(p, tu))
+    _held("row3", g, {"VGroup(t, u)": tu, "g[1]": r})
     s.play(M.FadeOut(t))
     s.play(M.FadeOut(g))
     return _on(s, {"p": p, "r": r, "t": t, "u": u})
@@ -129,6 +144,7 @@ def row9(s):
     g, h = M.VGroup(p, r), M.VGroup(p, q)
     s.add(g, h)
     s.play(M.ReplacementTransform(p, t))
+    _held("row9", g, {"t": t, "g[1]": r})
     s.play(M.FadeOut(g))
     return _on(s, {"p": p, "r": r, "q": q, "t": t})
 
@@ -138,6 +154,7 @@ def row17(s):
     g = M.VGroup(p, r)
     s.add(g)
     s.play(M.ReplacementTransform(p, t), M.ReplacementTransform(r, u))
+    _held("row17", g, {"t": t, "u": u})
     s.play(M.FadeOut(g))
     return _on(s, {"p": p, "r": r, "t": t, "u": u})
 
@@ -153,6 +170,7 @@ def live_before(s):
     d.add_updater(lambda m: m.next_to(g, M.UP))
     s.add(g, d)
     s.play(M.ReplacementTransform(p, t))
+    _held("live_before", g, {"t": t, "g[1]": r})
     s.play(M.FadeIn(M.Dot().shift(3 * M.DOWN)))  # a play, so the updater runs after the clean-up
     return _centre(d)
 
@@ -236,6 +254,7 @@ def main() -> None:
         s = _Scene()
         s.setup()
         out[case.__name__] = case(s)
+    out["held"] = HELD
     out["seed"], out["tried"] = SEED, TRIES
     out["cases"], out["excluded"] = generated()
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
