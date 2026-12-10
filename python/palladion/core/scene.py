@@ -648,11 +648,19 @@ class _Emitter:
             fb.CameraAddProjection(b, n.projection)
             return fb.NodeKind.Camera, fb.CameraEnd(b)
         if isinstance(n, N.Glyph):
+            alternates = None
+            if n.alternates:  # none: no vector, so the node is byte for byte a glyph without them
+                fb.GlyphStartAlternatesVector(b, len(n.alternates))
+                for start, end, ordinal in reversed(n.alternates):
+                    fb.CreateGlyphAlt(b, start, end, ordinal, N.Glyph.UNKNOWN)  # the build binds `item`
+                alternates = b.EndVector()
             fb.GlyphStart(b)
             fb.GlyphAddSourceStart(b, n.source_range[0])
             fb.GlyphAddSourceEnd(b, n.source_range[1])
             fb.GlyphAddOrdinal(b, n.ordinal)
             fb.GlyphAddItem(b, N.Glyph.UNKNOWN)
+            if alternates is not None:
+                fb.GlyphAddAlternates(b, alternates)
             return fb.NodeKind.Glyph, fb.GlyphEnd(b)
         if isinstance(n, N.Tracker):
             fb.TrackerStart(b)
