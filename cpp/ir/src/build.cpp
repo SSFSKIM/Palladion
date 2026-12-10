@@ -132,10 +132,15 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     // A glyph's item is bound by the build (C3 AD9): the wire leaves it unbound.
     if (const auto* nodes = pkg.composition() ? pkg.composition()->nodes() : nullptr)
       for (std::uint32_t i = 0; i < nodes->size(); ++i)
-        if (const auto* g = nodes->Get(i)->kind_as_Glyph(); g && g->item() != 0xFFFFFFFFu) {
-          invalid(diagnostics, "node " + std::to_string(i) + ": the wire binds a glyph's item, which only the build "
-                                                             "writes (FD4)");
-          return std::nullopt;
+        if (const auto* g = nodes->Get(i)->kind_as_Glyph()) {
+          bool bound = g->item() != 0xFFFFFFFFu;
+          if (g->alternates())  // and its alternates' (a struct has no default: the wire writes the sentinel)
+            for (const schema::GlyphAlt* a : *g->alternates()) bound = bound || a->item() != 0xFFFFFFFFu;
+          if (bound) {
+            invalid(diagnostics, "node " + std::to_string(i) + ": the wire binds a glyph's item, which only the "
+                                                               "build writes (FD4)");
+            return std::nullopt;
+          }
         }
   }
   std::vector<std::uint8_t> ir(c->ir.begin(), c->ir.end());
@@ -253,6 +258,26 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
+  // A deferred choice (validate_stage's list, which bake_stage empties once it has checked it)
+  // still here was never checked: a constant choice that selects no item would draw nothing.
+  if (!deferred_choices.empty()) {
+    const std::uint32_t g = deferred_choices.front();
+    const std::size_t more = deferred_choices.size() - 1;
+    Diagnostic& diag = diagnostics.add(
+        code("PACKAGE_INVALID"),
+        "node " + std::to_string(g) + " is a Glyph whose constant Choice validation deferred" +
+            (more ? ", as are " + std::to_string(more) + " more" : "") +
+            ": no stage of this build checked it, and the bake stage (ir::bake_stage) checks every one");
+    if (g < nodes.size()) {
+      const schema::NodeT& n = *nodes[g];
+      diag.node_id = n.id;
+      if (n.provenance) {
+        diag.file = n.provenance->file;
+        diag.line = n.provenance->line;
+      }
+    }
+    return std::nullopt;
+  }
   return closed_so_far(diagnostics);
 }
 
@@ -273,7 +298,10 @@ schema::BakedT& baked(PackageBuild& build) {
 }  // namespace
 
 bool validate_stage(PackageBuild& build, Diagnostics& diagnostics) {
-  const bool expressions = eval::validate_expressions(build.view(), diagnostics);
+  // The resources bind Sampled tables where validation evaluates a constant (a Glyph's Choice).
+  const eval::PackageResources bytes{[&](std::uint32_t i) { return build.resource(i); },
+                                     std::uint32_t(build.resource_count())};
+  const bool expressions = eval::validate_expressions(build.view(), diagnostics, bytes, &build.deferred_choices);
   const bool tracks = eval::check_tracks(build.view(), diagnostics);
   const bool resources = eval::check_geometry_resources(
       build.view(), std::uint32_t(build.resource_count()), [&](std::uint32_t i) { return build.resource(i); },
@@ -367,6 +395,18 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
 
   if (!morph_bakes(build, diagnostics)) return false;
 
+  // A glyph's constant choice that reads a world or a box, which validation could not evaluate
+  // (C3 AD9): on the package laid out and typeset, with the bakes written.
+  if (!build.deferred_choices.empty()) {
+    const auto so_far = build.closed_so_far(diagnostics);
+    if (!so_far) return false;
+    std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);
+    if (!package) return false;
+    package->verified = Verify::Full;  // its hashes were computed from these bytes just now
+    std::vector<std::uint32_t> unchecked;  // not yet bound by the typeset stage: still owed
+    if (!eval::check_deferred_choices(*package, build.deferred_choices, diagnostics, &unchecked)) return false;
+    build.deferred_choices = std::move(unchecked);  // finish() refuses a build that leaves one unchecked
+  }
   return true;
 }
 

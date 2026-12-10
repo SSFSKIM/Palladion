@@ -56,11 +56,13 @@ struct Index {
   int parent_of(std::uint32_t i) const { return nodes->Get(i)->parent(); }
 };
 
-/// The package's index; none where it has no container (nothing to lay out).
-std::optional<Index> make_index(const schema::ScenePackage& pkg);
+/// The package's index; none where it has no container (nothing to lay out). `avoids`, when given,
+/// receives whether any node states `avoid`, from the same scan.
+std::optional<Index> make_index(const schema::ScenePackage& pkg, bool* avoids = nullptr);
 
-/// A declared pose (Composition.layout_poses), with its solved interval.
+/// A declared pose of a container (Composition.layout_poses), with its solved interval.
 struct Pose {
+  std::uint32_t index = 0;  // in Composition.layout_poses
   std::uint32_t node = 0;  // layout_poses::pose_node
   std::int64_t start = 0, end = 0;
   std::uint32_t rate = layout_poses::kLinear;
@@ -84,7 +86,10 @@ struct Poses {
                      std::string message) const;
 };
 
-/// The package's declared poses at their solved intervals.
+/// The package's declared poses of containers at their solved intervals. A pose with no sets on a
+/// node that is no flex or grid container is a re-choice of a node that states `avoid`
+/// (package.fbs's LayoutPose), the avoidance pass's (layout_avoid.h), and is not read here; one on
+/// a container is read as any pose, and changes nothing (with a span, LAYOUT_SPAN_MOVES_NOTHING).
 Poses read_poses(const schema::ScenePackage& pkg);
 
 /// The tie rule: at one end a member of a node is assigned by at most one pose. Each tie is refused

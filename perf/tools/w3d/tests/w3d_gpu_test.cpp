@@ -4,7 +4,9 @@
 // identity), on two frames at a small size.
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdlib>
+#include <memory>
 #include <string>
 
 #include "closedform_render.h"
@@ -28,12 +30,20 @@ rhi::Backend host_backend() {
 #endif
 }
 
+// The backend's errors fail the test, except those of a creation that returns no device: they are
+// why it has none (the test's skip or failure says so), and recorded as failures they would turn the
+// skip into a failure without the device's name (issue #2).
 std::unique_ptr<rhi::Device> device(rhi::SyncMode sync) {
+  auto live = std::make_shared<std::atomic<bool>>(false);
   rhi::DeviceOptions o;
   o.validation = true;
   o.sync = sync;
-  o.onError = [](const char* m) { ADD_FAILURE() << "backend error: " << m; };
-  return rhi::createDevice(host_backend(), o);
+  o.onError = [live](const char* m) {
+    if (*live) ADD_FAILURE() << "backend error: " << m;
+  };
+  std::unique_ptr<rhi::Device> d = rhi::createDevice(host_backend(), o);
+  *live = true;
+  return d;
 }
 
 fr::CpuFrame render(rhi::Device& dev, const w3d::Workload& w, uint32_t frame, std::string_view variant) {
@@ -61,10 +71,15 @@ fr::CpuFrame render(rhi::Device& dev, const w3d::Workload& w, uint32_t frame, st
 }  // namespace
 
 TEST(W3dGpu, DerivedMatchesOracleAndTheVariantsAgree) {
+  // No device: a skip naming the backend, or under PALLADION_REQUIRE_GPU=1 (the gate's GPU jobs) a
+  // failure, so a gate host cannot pass by skipping.
   auto dev = device(rhi::SyncMode::Derived), oracle = device(rhi::SyncMode::Oracle);
   if (!dev || !oracle) {
-    if (std::getenv("PALLADION_REQUIRE_GPU")) FAIL() << "no device";
-    GTEST_SKIP() << "no device";
+    const char* req = std::getenv("PALLADION_REQUIRE_GPU");
+    const std::string why = std::string("no ") + rhi::backendName(host_backend()) + " device (rhi::createDevice, " +
+                            (dev ? "oracle" : "derived") + " synchronisation: none returned)";
+    if (req && std::string(req) == "1") FAIL() << why << ", and PALLADION_REQUIRE_GPU=1";
+    GTEST_SKIP() << why;
   }
   ASSERT_TRUE(dev->caps().validation) << "validation is not active";
   w3d::Options o;

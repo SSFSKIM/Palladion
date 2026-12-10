@@ -64,3 +64,22 @@ def member(m, is_group, is_label, paint) -> dict:
 
 def record(mob, is_group, is_label, paint) -> list:
     return [member(m, is_group, is_label, paint) for m in family(mob, is_label)]
+
+
+# The functions a curve case names (`["new", "f", "Fn", "<name>"]`): each written with
+# numpy's functions only, so it runs on Manim's floats and traces on Palladion's side.
+FUNCTIONS = {
+    "sin": lambda x: np.sin(x),
+    "quarter_square": lambda x: x * x / 4,
+    "cubic": lambda x: 0.1 * x * x * x - x,
+    "recip": lambda x: 1 / x,
+    "tan": lambda x: np.tan(x),
+    "line": lambda x: 0.5 * x + 1,
+    "lissajous": lambda t: np.array([np.sin(2 * t), np.sin(3 * t), 0.0]),
+    "spiral": lambda t: np.array([0.3 * t * np.cos(t), 0.3 * t * np.sin(t), 0.0]),
+    "coords_circle": lambda t: np.array([2 * np.cos(t), 1.5 * np.sin(t), 0.0]),
+    "rose": lambda th: 2 * np.cos(2 * th),
+    "circle": lambda x, y: x * x + y * y - 4,
+    "cubic_curve": lambda x, y: x * y * y - x * x * y - 2,
+    "hyperbola": lambda x, y: x * y - 1,
+}

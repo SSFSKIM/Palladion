@@ -725,7 +725,7 @@ TEST(LayoutText, ATextInAOneFrGridTrackStaysOnItsOneLine) {
 //
 // Stretched across the track (the grid's default), or given a `width`, the text agrees with its
 // box: 2 wide, four lines 3.632 tall, its longest word overflowing the box to the right.
-TEST(LayoutText, AColumnJustifiedInANarrowerGridTrackKeepsTheHeightTheTrackGaveIt) {
+TEST(LayoutText, AColumnJustifiedInANarrowerGridTrackTakesItsTextsHeightAtItsFinalWidth) {
   const std::string source = "abcdefghijklmno a b c d e f g";
   struct Case {
     const char* name;

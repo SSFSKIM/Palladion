@@ -114,8 +114,6 @@ def wire(scene) -> bytes:
                 raise _Rollback(core.to_wire())
         except _Rollback as done:
             return done.wire
-        finally:
-            compiler.restore_enrolled()
     finally:
         _STAND_INS.reset(token)
 
@@ -184,20 +182,12 @@ class Compiler(PresenceMixin):
             exprs = []
             for n in _subtree(tree):
                 exprs.extend(_stated_exprs(n))
-                for c in n._clips:
+                for c in n.clips():
                     for v in (c.start, c.end, c.expr, c.rate, c.spring):
                         exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
             for r in _read_targets(exprs, walked):
                 top_of(r.node)
-        self._outside_ids = seen
         return out
-
-    def restore_enrolled(self) -> None:
-        """Puts back the clips of each node outside the transaction that this compile wrote
-        on (`_enroll`): a node only the compile's own clips reach, which `outside()` could
-        not list before they were written. A clip write only appends to the node's clips."""
-        for node, clips in self.__dict__.pop("enrolled", {}).values():
-            node._clips[:] = clips
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:
         stand = played(item)
@@ -1065,7 +1055,7 @@ class Compiler(PresenceMixin):
         `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if sum(1 for c in node._clips if c.prop is p) != len(recs):  # a clip this compile did not write
+        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
@@ -1124,16 +1114,14 @@ class Compiler(PresenceMixin):
         self._enroll(node)
 
     def _enroll(self, node: Node) -> None:
-        """Before a clip is written on `node`: when its tree is outside the transaction
-        (`outside`), its clips as they are, put back when the wire is done (`restore_enrolled`)."""
-        inside = self.__dict__.get("_outside_ids")  # the trees the transaction restores (`outside`)
-        enrolled = self.__dict__.setdefault("enrolled", {})
-        if inside is not None and id(node) not in enrolled:
-            top = node
-            while top.parent is not None:
-                top = top.parent
-            if id(top) not in inside:  # its clips as they were, put back when the wire is done
-                enrolled[id(node)] = (node, list(node._clips))
+        """Before a clip is written on `node`: its tree joins the transaction (`Scene.enroll`),
+        so what the compile writes there goes when the wire is done: a node only the
+        compile's own clips reach, which `outside()` could not list before they were
+        written. A tree the transaction holds already is left as it is."""
+        top = node
+        while top.parent is not None:
+            top = top.parent
+        self.core.enroll(top)
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
                chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = (),

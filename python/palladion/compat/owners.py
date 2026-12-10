@@ -53,6 +53,7 @@ FAMILY_CHILD = {
     ("methods", "style"): "V3",
     ("methods", "tex"): "V6",
     ("methods", "tables"): "V6",
+    ("methods", "lines"): "V4",  # each receiver's child is its class's: Angle V4, Flash V5
     ("methods", "graphs"): "V9",
     ("methods", "group"): "V3",
     ("methods", "copy"): "V3",
@@ -147,7 +148,7 @@ CAMERA_RECEIVER = {"Camera": "camera", "MovingCamera": "camera", "Scene": "Scene
 CLASS_ALIAS = {"TipableVMobject": "Line", "GenericGraph": "Graph", "ArrowTip": "ArrowTriangleTip",
                "VectorField": "ArrowVectorField"}
 # A name the release defines on no class (an instance attribute), or only on classes that
-# are not C3's, to its receiver.
+# are not C3's, to its receiver, or to a tuple of receivers where several classes set it.
 ATTRIBUTE_RECEIVER = {
     "radius": "class:Circle", "start": "class:Line", "end": "class:Line", "tip": "class:Arrow",
     "label": "class:LabeledLine", "brace": "class:BraceLabel", "number": "class:DecimalNumber",
@@ -159,10 +160,9 @@ ATTRIBUTE_RECEIVER = {
     "t_max": "class:ParametricFunction", "func": "class:Surface",
     "z_index": "Mobject", "fill_opacity": "Mobject", "stroke_opacity": "Mobject", "stroke_width": "Mobject",
     "font_size": "class:MathTex",
-    "tex_string": "class:SingleStringMathTex", "tex_strings": "class:MathTex", "text": "class:Tex",
-    "original_text": "class:Tex", "chars": "class:Tex", "lines": "class:Tex",
-    "brackets": "class:Matrix", "elements": "class:Matrix", "bars": "class:BarChart", "code": "class:Table",
-    "line_numbers": "class:Table", "vertices": "class:Graph", "edges": "class:Graph", "get_edges": "class:Graph",
+    "tex_string": "class:SingleStringMathTex", "tex_strings": "class:MathTex",
+    "lines": ("class:Angle", "class:Flash"), "brackets": "class:Matrix", "elements": "class:Matrix", "bars": "class:BarChart",
+    "vertices": "class:Graph", "edges": "class:Graph", "get_edges": "class:Graph",
     "foreground_mobjects": "Scene", "sections": "Scene",
     "run_time": "Animation", "rate_func": "Animation", "lag_ratio": "Animation", "path_arc": "Animation",
     "path_func": "Animation", "mobject": "Animation", "starting_mobject": "Animation",

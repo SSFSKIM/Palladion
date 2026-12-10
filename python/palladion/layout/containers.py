@@ -30,13 +30,30 @@ node of its own, a `VGroup`, or a path holding parts, which does not own its mem
 is not one edit of the members (Manim's would add it a second time, or remove nothing):
 pass that member's members to the container directly, or put them in a nested `Flex` or
 `Grid`, which is one item. A join of an item that a container inside this one owns is
-refused too: the tree keeps it there. A collection with no node is a list of items; one that
-is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace label) is refused
-as an item until it has a node of its own, since its pieces would be laid out apart: place
-it outside the container, relative to one of its items (C3 AD11). Named differences from Manim: `shuffle` takes
+refused too: the tree keeps it there. Named differences from Manim: `shuffle` takes
 a seed, default 0, so every build gives the same order where Manim draws a new one each
 run; and `sort`'s key runs once, in Python, on base values (the default reads each item's
 centre from the finished layout), on the base and on `.animate` alike.
+
+**One object, one item** (C3 AD11). A collection with no node of its own is a list of
+items; one that is one object (its class sets `ONE_OBJECT`: a table, a matrix, a brace
+label) is laid out as one item. The container makes a grouping owner over it (`_ItemGroup`:
+a plain `Group` node at the identity, named after the object's class and keyed by its key),
+and the build lays that node out as one item over its subtree. The author's view stays the
+object's: `submobjects`, indexing, iteration, `len`, `remove` and the family name the
+object, never the group; `layout(obj, ...)`, a pose naming it, `insert`, `reorder` and
+`sort` count it once, as one item. Its members are the group's: one added to the object
+later is laid out with it, one removed leaves it. What settlement places
+(`_placed_members`) lists the group in the object's place. The object is grouped only when
+it is the container's own member: inside a plain collection given to the container (or a
+path holding parts) it is refused, since an edit of that collection does not pass through
+the container, which could then neither make the group nor let it go; give it to the
+container itself; an object added later to such a member is refused at that add. A member
+that is also a piece of an object the container holds is refused (a handle has one place).
+An object another container holds is refused, naming it; one another
+owner holds, by the kernel's one-parent rule; so is `scene.add(obj)` while its container
+is not on that scene (beside it, the object is drawn once, with the container, as any
+owner's member is).
 
 **On `.animate`** the same methods, `layout` and `reorder` are a key pose of the
 container whose span is the animation's interval and whose rate is its rate function
@@ -86,12 +103,13 @@ import numpy as np
 
 from palladion.core import Flex as _CoreFlex
 from palladion.core import Grid as _CoreGrid
+from palladion.core import Group as _CoreGroup
 from palladion.mobject import guards
 from palladion.mobject import manim_math as mm
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, _guard_edit
-from palladion.mobject.membership import held, members_now, owner_of
-from palladion.mobject.owner import LayoutOwner
+from palladion.mobject.membership import held, members_now, owner_of, register_owner
+from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.rate import linear
 
 from . import measure
@@ -110,8 +128,175 @@ _CASE = guards.register(guards.Case(
 _OPEN: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
+class _ItemGroup(Owner):
+    """The grouping owner a container makes over a member that is one object (C3 AD11):
+    a plain `Group` node at the identity, named after the object's class and keyed by its
+    key, holding the object's pieces, which the build lays out as one item. The author never
+    names it: the container's members name the object, and what settlement places
+    (`_Container._placed_members`) names this in its place."""
+
+    RIGID = False
+
+    def __init__(self, obj: Mobject, container: _Container):
+        # No settlement here: the container's, which reaches this through `_placed_members`,
+        # places the object's pieces under it with everything else, or refuses before any
+        # link changes.
+        Mobject.__init__(self, _CoreGroup(type_name=type(obj).__name__, key=getattr(obj, "key", None)))
+        register_owner(self)
+        self._submobjects = [obj]
+        obj._parents[id(self)] = weakref.ref(self)
+        self._parents[id(container)] = weakref.ref(container)
+
+    def __repr__(self) -> str:
+        return f"<item group of {self._submobjects[0]!r}>" if self._submobjects else "<item group>"
+
+
 class _Container(LayoutOwner):
     """What `Flex` and `Grid` share: the open state, the guard, and reads through the layout."""
+
+    # -- one object, one item (AD11): the groups over the members that are one object --------
+    def _placed_members(self) -> list:
+        """The members, each that is one object replaced by its group (V3's hook). Every
+        settlement of this container asks it before any link changes, whatever changed (a
+        member of a collection held here included), so it refuses there what cannot be
+        placed: an object inside a plain member, and a member that is also a piece of an
+        object (`_check_placement`)."""
+        self._check_placement()
+        groups = self.__dict__.get("_item_groups")
+        if not groups:
+            return self._submobjects
+        return [next((g for o, g in groups if o is m), m) for m in self._submobjects]
+
+    def _check_placement(self) -> None:
+        groups = self.__dict__.get("_item_groups") or ()
+        plain = [m for m in self._submobjects if not any(m is o for o, _ in groups)]
+        call = f"{_members.var(self)}'s members"
+        for m in plain:
+            if m.node is None or not m._owns_members():
+                _relayout.check_one_object(self, call, m)
+        if not groups:
+            return
+        piece_of: dict[int, Mobject] = {}  # every handle in an object's family -> the object
+        node_of: dict[int, Mobject] = {}  # and every node they stand for: an alias handle shares one
+        for o, _ in groups:
+            stack = list(members_now(o))
+            while stack:
+                h = stack.pop()
+                if id(h) not in piece_of:
+                    piece_of[id(h)] = o
+                    if h.node is not None:
+                        node_of.setdefault(id(h.node), o)
+                    stack.extend(members_now(h))
+        for m in plain:  # what the member stands for as items, walked as the membership walks it
+            stack, seen = [m], set()
+            while stack:
+                h = stack.pop()
+                if id(h) in seen:
+                    continue
+                seen.add(id(h))
+                o = piece_of.get(id(h))
+                if o is None and h.node is not None:
+                    o = node_of.get(id(h.node))
+                if o is not None:
+                    inside = "" if h is m else f" (inside {_members.label(m)})"
+                    raise ValueError(
+                        f"{call}: {_members.label(h)}{inside} is an item of {_members.label(self)} and a piece of "
+                        f"{_members.label(o)}, which {_members.label(self)} lays out as one item: a handle has one "
+                        f"place, so take it out of one of them (`{_members.var(self)}.remove(...)`, or "
+                        f"`{_members.label(o).split()[0].lower()}.remove(...)` on the object)")
+                if h.node is None or not h._owns_members():
+                    stack.extend(members_now(h))
+
+    def _set_members(self, members: list) -> None:
+        """Every change of the members, as one reversible change: each member that is one
+        object and joins is checked first (the whole batch, before any link), then gets a
+        group of its own, whose node is born under this container's (so a settlement adopting
+        the object's pieces from this container's scene sees it there); each object that
+        leaves has its group released (V3's second rule: emptied, so the object's nodes are
+        free) before the settlement, which then detaches the group's node. A refused change
+        leaves the members, the groups and every link as they were."""
+        before = list(self.__dict__.get("_item_groups", ()))
+        keep: list = []
+        joining: list = []
+        for m in members:
+            if not _relayout.is_one_object(m) or any(m is o for o, _ in keep) or any(m is o for o in joining):
+                continue
+            g = next((g for o, g in before if o is m), None)
+            if g is None:
+                joining.append(m)
+            else:
+                keep.append((m, g))
+        for m in joining:  # the whole batch, before anything is made
+            self._check_one_owner(m)
+        stale = [(o, g) for o, g in before if not any(o is k for k, _ in keep)]
+        made: list = []
+        released: list = []
+        try:
+            for m in joining:
+                g = _ItemGroup(m, self)
+                g.node.parent = self.node  # born under this container; the settlement adds the child link
+                made.append((m, g))
+            by_obj = {id(o): g for o, g in [*keep, *made]}
+            self._item_groups = list({id(m): (m, by_obj[id(m)]) for m in members if id(m) in by_obj}.values())
+            for o, g in stale:
+                g._parents.pop(id(self), None)
+                released.append((o, g))
+                g.remove(o)  # settles the group alone: the object's pieces are detached
+            super()._set_members(members)
+        except BaseException:
+            self._item_groups = before
+            for o, g in made:
+                o._parents.pop(id(g), None)
+                g._submobjects = []
+                if g.node.parent is self.node and not any(c is g.node for c in self.node.children):
+                    g.node.parent = None
+            for o, g in reversed(released):  # the group takes its object back, under this container
+                g._parents[id(self)] = weakref.ref(self)
+                if not any(x is o for x in g._submobjects):
+                    g.add(o)
+            raise
+
+    def _check_one_owner(self, m) -> None:
+        """Refuses an object another container lays out as one item, naming that container:
+        the object's own grouping owner is read directly from the handles whose member it is
+        (the group is not the author's to name)."""
+        for ref in list(m._parents.values()):
+            g = ref()
+            if not isinstance(g, _ItemGroup) or not any(x is m for x in g._submobjects):
+                continue
+            for cref in list(g._parents.values()):
+                c = cref()
+                if c is not None and c is not self and c._group_of(m) is g:
+                    raise ValueError(
+                        f"{type(self).__name__}: {_members.label(m)} is an item of {measure.label(c.node)}, which is "
+                        f"not added with it: add the {c.node.type_name} instead, or remove it from there first "
+                        f"(`{_members.var(c)}.remove(...)`)")
+
+    def _group_of(self, m):
+        """The group standing for `m` as an item, or None."""
+        return next((g for o, g in self.__dict__.get("_item_groups", ()) if o is m), None)
+
+    def _item_node(self, m):
+        """The node that stands for `m` as an item: its group's for an object, else its own."""
+        g = self._group_of(m)
+        return g.node if g is not None else m.node
+
+    def _items(self) -> list:
+        """The handles whose nodes this container's node holds (`held`), each group named
+        by its object: the items in the author's view."""
+        groups = self.__dict__.get("_item_groups", ())
+        return [next((o for o, g in groups if g is h), h) for h in held(self)]
+
+    def _copied(self) -> None:
+        """A copy's groups (copied through the memo) record the copy as their container."""
+        super()._copied()
+        for _, g in self.__dict__.get("_item_groups", ()):
+            g._parents[id(self)] = weakref.ref(self)
+
+    def __setstate__(self, state) -> None:
+        super().__setstate__(state)
+        for _, g in self.__dict__.get("_item_groups", ()):
+            g.__dict__.setdefault("_parents", {})[id(self)] = weakref.ref(self)
 
     def __enter__(self):
         _OPEN[self] = _OPEN.get(self, 0) + 1
@@ -153,15 +338,6 @@ class _Container(LayoutOwner):
         if b is None:  # out of the flow, or inside a container that is
             raise measure.out_of_flow(node, subject)
         return b
-
-    def _members_moving(self, entering: list, leaving: list):
-        """Before a settlement links nodes under this container, however its members
-        changed (a family method, `submobjects` assigned, a held group edited): refuses a
-        collection that is one object among them, so nothing changes (`relayout.check_one_object`)."""
-        if entering:
-            for m in members_now(self):
-                _relayout.check_one_object(self, f"{_members.var(self)}'s members", m)
-        return super()._members_moving(entering, leaving)
 
     def _member_read(self, member: Mobject) -> None:
         """Before a read evaluates `member`'s own geometry (V3's hook, asked up the chain):
@@ -221,7 +397,7 @@ class _Container(LayoutOwner):
         else:
             self._item(item, call)
             _guard_edit(item)  # its own node is written: a handle the timeline has taken is not edited
-            item.node.set_layout_item(**_members.item_members(self, item, members, call))
+            self._item_node(item).set_layout_item(**_members.item_members(self, item, members, call))
         return self
 
     def _item(self, item, call: str) -> None:
@@ -229,20 +405,22 @@ class _Container(LayoutOwner):
         if not isinstance(item, Mobject):
             raise TypeError(f"{call}: an item is a handle of this container, not {type(item).__name__}; "
                             f"its own members are given without one, `{_members.var(self)}.layout(gap=...)`")
-        if item.node is None:
+        node = self._item_node(item)
+        if node is None:
             raise TypeError(f"{call}: {item!r} has no node of its own, so it is no one item: name each of its "
                             "members, or put them in a container of their own")
-        if item.node.parent is not self.node:
+        if node.parent is not self.node:
             raise ValueError(f"{call}: {_members.label(item)} is not an item of {_members.label(self)}: add it first "
                              f"(`{_members.var(self)}.add(item)`), or call `layout` on the container it is an item of")
 
     # -- the flow: the family methods edit it (M2; `relayout.Flow`, the model a pose uses too) ----
     def _set_flow(self, flow: _relayout.Flow) -> None:
         """The members as `flow` orders them; an item it puts back in the flow states so."""
-        joining = [m for m in flow.seq if m.node is not None and flow.on[id(m)] and not measure.flowing(m.node)]
+        joining = [m for m in flow.seq if (n := self._item_node(m)) is not None and flow.on[id(m)]
+                   and not measure.flowing(n)]
         self.submobjects = flow.seq
         for m in joining:
-            m.node.set_layout_item(in_flow=True)
+            self._item_node(m).set_layout_item(in_flow=True)
 
     def add(self, *mobjects) -> _Container:
         """Manim's `add`: the items go to the end, in the flow."""
@@ -384,12 +562,6 @@ class Grid(_Container):
     `justify` (the items in their cells), and its own `width` and `height`. An item is
     placed by `layout(item, area=...)` or by its lines (`column`, `row`, spans). Its flow
     and the named differences from Manim are `Flex`'s.
-
-    A named limit: until the layout library's fix lands, a column `Flex` justified in its
-    cell (the grid's or its own `justify` other than `"stretch"`), in a track of a length
-    narrower than the longest word of a text it stretches, is laid out as wide as that
-    word but keeps the height the text has at the track's width; `justify="stretch"`, a
-    `width` on the text, or a track at least that wide avoids it.
 
     Stricter than before V8 for today's keywords: `columns` and `rows` are a whole number
     or the tracks as a list or tuple (`2.0` and `"2"` are refused), and a length

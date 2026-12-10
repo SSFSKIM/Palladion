@@ -64,6 +64,13 @@ enum PropertyId : ushort {
   DashOffset = 27,    // 1: shifts a Path2D's dash pattern along the path (Path2D.dash)
   MorphProgress = 28, // 1: a Morph path's progress from its source (0) to its target (1)
   Geometry = 29,      // 0: a node's geometry; only a Warp clip writes it, and it has no base value
+  Choice = 30,        // 1: which item a Glyph draws (C3 AD9): a value that is finite and equal to an
+                      // integer k with 0 <= k <= the number of its alternates selects choice k; any
+                      // other value, NaN included, is the empty choice: the node draws nothing and has
+                      // no geometry. Base 0. Refused at validation on any other node kind, and when its
+                      // binding time is Time on a Glyph whose Geometry track has a Warp clip (the
+                      // clip's geometry holds after it); a constant that is not such an integer is
+                      // refused at build.
 }
 
 /// A property's base value. A node's properties are sorted by id, unique.
@@ -363,13 +370,31 @@ table Tracker {}
 /// ordinal among the items that share that range, in the typesetter's order. An item
 /// whose range is unknown has source_start = source_end = 0xFFFFFFFF. `item` is the
 /// index of the bound item in the parent's TypesetResult.items, written by the
-/// build; 0xFFFFFFFF in the wire form.
+/// build; 0xFFFFFFFF in the wire form. The node's own key is choice 0 and
+/// alternates[i] is choice i + 1; its Choice property selects which one it draws at
+/// each instant, with outline, origin and linear part the chosen item's, and every
+/// other property, and its entity, its own. At the empty choice the node keeps choice
+/// 0's placement. Every item of the request is named exactly once over its glyph
+/// nodes, as a node's own key or as one alternate. A box read of the node is over the
+/// chosen item at the instant read; at the empty choice the node contributes nothing
+/// to a box. A Morph endpoint that is this node takes the item chosen at the
+/// endpoint's instant (the Morph's start for `source`, its end for `target`); a Choice
+/// that is a runtime input is then refused at build (RUNTIME_INPUT_IN_BAKED_SINK), and
+/// an endpoint at the empty choice is an empty path at choice 0's placement, so the
+/// Morph grows from or shrinks to that point. With no alternates the node draws its own
+/// item.
 table Glyph {
   source_start:uint (id: 0);
   source_end:uint (id: 1);
   ordinal:uint (id: 2);
   item:uint = 4294967295 (id: 3);
+  alternates:[GlyphAlt] (id: 4);
 }
+
+/// A further item a Glyph may draw (C3 AD9), declared by the same key as the Glyph's
+/// own; `item` as Glyph.item (the build writes it; 0xFFFFFFFF in the wire form, since a
+/// struct has no default).
+struct GlyphAlt { source_start:uint; source_end:uint; ordinal:uint; item:uint; }
 
 /// A camera looks along its local -Z with +Y up; the scene's camera is the first
 /// Camera node in node order.
@@ -421,6 +446,62 @@ table Node {
   label:string (id: 10, non_semantic);
   /// What the node states as an item of its parent container (C3 V8).
   layout_item:LayoutItem (id: 11);
+  /// Where the build places the node by avoidance (C3 V8), when present.
+  avoid:Avoid (id: 12);
+}
+
+/// A node placed by avoidance (C3 V8 M4, AD11): at frame 0 and at each re-choice pose
+/// declared on it (a LayoutPose with no `sets`), the build's layout stage chooses the
+/// first of `candidates` that it proves clear of every obstacle over the time that
+/// choice determines, and bakes it as the node's LayoutBox origin, with a LayoutTravel
+/// over a re-choice pose's span, as for an item of a container. The node is neither a
+/// flex or grid container nor an item in one's flow. Nodes that state `avoid` are
+/// chosen in node order, each after the choices of the nodes before it are final: what
+/// a choice reads may depend on an earlier avoiding node's placement, never on a later
+/// one's (a node's descendants come later); no obstacle may read the node itself,
+/// directly or through what it reads or what holds it, while the node's own presence is
+/// evaluated at each candidate, as below.
+///
+/// The choice is the first candidate, in order, for which the build proves the node's
+/// actual origin over time under Z6 clear, the way there included: each travel over its
+/// frames [start, until) from the point it leaves from, and each stay, to the scene's
+/// last frame. Proven clear: at every instant of those frames at which the node and an
+/// obstacle may both be visible, the node's box keeps `clearance` from the obstacle.
+/// The node's presence is evaluated at its trial origin (the candidate, or the
+/// enclosure of a travel's origins), as its box is, so a node whose visibility depends
+/// on its own position is proven where it would show there. Over a range where its
+/// presence cannot be evaluated so (a value taken once may read the node's own
+/// placement) but can be without the trial origin, the node is counted as possibly
+/// visible throughout that range; where it can be evaluated neither way (a Visible that
+/// reads a Spring not yet baked, say), the build is refused with the reason the
+/// evaluation without the trial origin gives. The proof is conservative, so a clear
+/// candidate may be passed over (a tighter proof later is a build change, not a format
+/// change); a pose at which none is proven clear fails the build. A runtime input
+/// reaching an obstacle or the node's placement is refused at validation.
+table Avoid {
+  /// Layout origins in the parent's coordinates, in order of preference: at least one,
+  /// each finite. The node's own authored transform composes with the chosen origin
+  /// exactly as for any node with a LayoutBox.
+  candidates:[Vec2] (id: 0);
+  /// Nodes, none of them the node, its ancestor or its descendant. Each obstructs, at
+  /// the instants it may be visible, by what it may draw: a path that cannot show a fill
+  /// by the hull box of each of its segments, a path whose fill may show by its whole
+  /// box, a sampled or function curve that does not vary in time by its chords, each
+  /// inflated by half the stroke's width where a stroke may draw; a node with no drawing
+  /// of its own by what is drawn beneath it, each part at the instants its own node may
+  /// be visible.
+  obstacles:[uint] (id: 1);
+  /// The margin, in frame units: finite and positive. A candidate is clear only where
+  /// the node's box keeps at least this distance from every obstacle's inflated
+  /// footprint at every instant at which both may be visible. Two build hosts choose
+  /// alike when only +, -, * and / enter anything the choice reads: the geometry it
+  /// compares, the presence of the node and of each obstacle, and the predicates that
+  /// select either (tweens, layout origins and travels, constant transforms, and
+  /// comparisons of such values). Elsewhere they may choose differently: a libm function
+  /// (a turn, an expression's sin or exp, a function curve's samples) may differ between
+  /// hosts in its last bit, and a gap near this margin, or a presence or a selection
+  /// that compares such a value, can turn on that bit.
+  clearance:double (id: 2);
 }
 
 // ---------------------------------------------------------------- time
@@ -600,16 +681,24 @@ table LayoutSet {
   fields:[ushort] (id: 3);
 }
 
-/// A declared key pose of a container, and its span (C3 AD11, contract Z6). From the
-/// solved end E of `interval` on, the container's layout is its layout before E with
-/// `sets` applied; poses apply in the order of E, and at one E in this vector's order.
-/// When `interval` has positive length [S, E) it is the pose's span: each node the
-/// pose moves (one whose origin at E differs from what it would be with this pose
-/// left unapplied) travels to its slot of pose E over it, as Baked.layout_travel
-/// records. An interval of zero length is a pose that steps. A span adds nothing to
-/// the timing solve.
+/// A declared key pose and its span (C3 AD11, contract Z6). On a flex or grid container
+/// it is a re-layout: from the solved end E of `interval` on, the container's layout is
+/// its layout before E with `sets` applied; poses apply in the order of E, and at one E
+/// in this vector's order (a re-layout with no sets changes nothing). On a node that
+/// states `avoid` it is a re-choice, with no sets: the build chooses a candidate at E
+/// (Avoid), which is the node's slot from E on, where it stands at each frame from E
+/// that no travel governs (the span of a later pose that starts before E takes the node
+/// over from where it had carried it, as Baked.layout_travel records). A pose with no
+/// sets on any other node is refused. When `interval` has positive length [S, E) it is
+/// the pose's span: each node the pose moves (one whose origin at E differs from what it
+/// would be with this pose left unapplied) travels to its slot of pose E over it, as
+/// Baked.layout_travel records. An interval of zero length is a pose that steps. A span
+/// adds nothing to the timing solve.
 table LayoutPose {
-  container:uint (id: 0);
+  /// A flex or grid container, whose `sets` the pose applies (none: it changes
+  /// nothing), or a node that states `avoid`, which chooses again at the pose (its
+  /// `sets` empty; a positive interval is the span its travel takes).
+  node:uint (id: 0);
   interval:uint (id: 1);
   /// The span's rate function: an ExprGraph node of Param 0 = linear progress in
   /// [0, 1], as Tween.rate; `none` is linear. No runtime input: travels are baked.
@@ -663,7 +752,10 @@ table Blob {
 }
 
 /// An entry of the entity table (FD5): what an entity-id buffer value names.
-/// Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1.
+/// Entry 0 is the null entity. `sub_element` is a glyph or term index, or -1. For a
+/// Glyph with alternates `sub_element` is choice 0's item at every choice: the entry
+/// stands for all of the node's choices, and which one a frame draws is the node's
+/// Choice there, not a value of this table.
 table Entity {
   node:uint (id: 0);
   node_id:ulong (id: 1);
@@ -773,6 +865,11 @@ table TypesetResult {
 /// transform composes its parent's world transform, a translation by `origin`, then
 /// the node's authored transform about its local origin. A node with no box is
 /// placed by its authored transform alone.
+///
+/// A node placed by avoidance (Avoid) has a box at frame 0 and at each re-choice pose
+/// whose choice differs from the one before: `origin` is the candidate chosen, in its
+/// parent's coordinates, and `min`, `max` and `baseline` are its extent at that origin,
+/// by the rules above for a box of its extent.
 table LayoutBox {
   node:uint (id: 0);
   frame:long (id: 1);
@@ -795,8 +892,10 @@ table MorphBake {
 /// evaluated at t itself (every shutter step), in place of its box's origin. `start`,
 /// `end` and `until` are frames, start < until <= end: `end` is the span's pose, and
 /// `until` is where a span that ends later takes the node over, from where this one
-/// had carried it. A node's travels are sorted by `start` and disjoint in
-/// [start, until). `rate` is the span's rate function, as Tween.rate; `none` is linear.
+/// had carried it. `from` is the node's layout origin in force at `start`, or the
+/// point a travel still governing it has carried it to there. A node's travels are
+/// sorted by `start` and disjoint in [start, until). `rate` is the span's rate
+/// function, as Tween.rate; `none` is linear.
 table LayoutTravel {
   node:uint (id: 0);
   start:long (id: 1);

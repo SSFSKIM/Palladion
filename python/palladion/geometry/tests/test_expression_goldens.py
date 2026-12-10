@@ -22,9 +22,6 @@ SCENE = TL.Scene()
 V = SCENE.core.runtime_input("v4_sampled", 1.0, min=-10.0, max=10.0)
 # Values at which the expression path is a named difference, checked apart (below).
 APART = {("ArcBetweenPoints angle", 0.0)}
-# Templates refused until the core's dash takes a dash length to recount by (approved,
-# `Dash.dash_length`; V2's milestone): a dashed line whose ends vary.
-WAITING = {"DashedLine end", "DashedLine diagonal end", "DashedLine start"}
 
 
 class _At(X._Eval):
@@ -79,12 +76,6 @@ TEMPLATES = templates()
 def test_a_shape_built_from_an_expression_gives_manims_points_at_each_value(name) -> None:
     cases = TEMPLATES[name]
     template = cases[0]["sampled"]["template"]
-    if name in WAITING:
-        from palladion.ir.diagnostics import DiagnosticError
-
-        with pytest.raises(DiagnosticError, match="how many dashes"):
-            PROGRAMS.run(substitute(template, V), Namespace(), Color, lambda step, v: None)
-        return
     objs = PROGRAMS.run(substitute(template, V), Namespace(), Color, lambda step, v: None)
     shapes = {k: o for k, o in objs.items() if isinstance(o, Mobject)}
     assert any(getattr(m, "expression_points", False) for o in shapes.values() for m in o.get_family()), \

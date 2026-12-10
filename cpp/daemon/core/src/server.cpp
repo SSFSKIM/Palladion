@@ -465,9 +465,11 @@ int Server::run() {
   ::signal(SIGINT, on_signal);
 
   std::thread worker([this] { jobs_.work(); });
-  say("serving build %s at %s", o_.build_id.c_str(), o_.socket.c_str());
+  say("serving build %s at %s, idle exit %lld s (%s)", o_.build_id.c_str(), o_.socket.c_str(),
+      static_cast<long long>(o_.idle_exit.count()), o_.idle_exit_source.c_str());
   if (o_.ready_fd >= 0) {
-    const std::string line = "ready " + std::to_string(::getpid()) + "\n";
+    const std::string line = "ready " + std::to_string(::getpid()) + " idle-exit " +
+                             std::to_string(o_.idle_exit.count()) + " " + o_.idle_exit_source + "\n";
     [[maybe_unused]] const ssize_t n = ::write(o_.ready_fd, line.data(), line.size());
     ::close(o_.ready_fd);
   }

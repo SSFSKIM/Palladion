@@ -1,0 +1,1257 @@
+// The layout stage's avoidance pass (src/layout_avoid.h): at frame 0 and at each re-choice pose, the
+// first candidate proven clear of every obstacle over the time the choice determines.
+//
+// The validator refuses Composition.layout_poses, Baked.layout_travel and a pose on a node that is no
+// container until V1's checks land, so these tests run the build's stages through layout themselves,
+// letting those refusals and nothing else through (as layout_travel_test.cpp does).
+//
+// Shapes: a "square" of half-size h is the unit square scaled by h, so its control points are its
+// box; its stroke (0.04 by default, so a reach of 0.02) inflates its footprint. Labels are squares of
+// half-size 0.2; the clearance is 0.1 unless a test says otherwise.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "layout_avoid.h"
+#include "layout_fixtures.h"
+#include "palladion/eval/range.h"
+#include "palladion/eval/reads.h"
+#include "palladion/eval/scene.h"
+
+namespace et = palladion::eval::test;
+namespace ev = palladion::eval;
+namespace ir = palladion::ir;
+namespace jobs = palladion::daemon::jobs;
+namespace jl = palladion::daemon::jobs::layout;
+namespace jt = palladion::daemon::jobs::test;
+namespace S = palladion::schema;
+using P = S::PropertyId;
+
+namespace {
+
+constexpr std::uint32_t kLinear = 0xFFFFFFFFu;
+using XY = std::array<double, 2>;
+
+// ------------------------------------------------------------------ the driver
+
+bool allowed(const ir::Diagnostic& x) {
+  const auto has = [&](const char* s) { return x.message.find(s) != std::string::npos; };
+  return (x.code->code == "SCHEMA_MEMBER_UNIMPLEMENTED" &&
+          (has("Composition.layout_poses is not laid out yet") || has("Baked.layout_travel is not laid out yet"))) ||
+         (x.code->code == "PACKAGE_INVALID" && has("is not a flex or grid container"));
+}
+
+// Copies `from` into `to` but for the validator's refusals of what it does not read yet; whether
+// nothing else is an error.
+bool all_but_allowed(const ir::Diagnostics& from, ir::Diagnostics& to) {
+  bool ok = true;
+  for (const ir::Diagnostic& x : from.items()) {
+    if (allowed(x)) continue;
+    to.add(*x.code, x.message);
+    ok = ok && x.severity() != ir::Severity::Error;
+  }
+  return ok;
+}
+
+struct Staged {
+  std::vector<std::uint8_t> wire;
+  std::optional<ir::PackageBuild> build;
+  const S::Baked& baked() { return *build->view().baked(); }
+  std::vector<const S::LayoutBox*> boxes(std::uint32_t node) {
+    std::vector<const S::LayoutBox*> out;
+    if (const auto* v = baked().layout())
+      for (const S::LayoutBox* b : *v)
+        if (b->node() == node) out.push_back(b);
+    return out;
+  }
+  std::vector<const S::LayoutTravel*> travels(std::uint32_t node) {
+    std::vector<const S::LayoutTravel*> out;
+    if (const auto* v = baked().layout_travel())
+      for (const S::LayoutTravel* t : *v)
+        if (t->node() == node) out.push_back(t);
+    return out;
+  }
+};
+
+// The build's stages through layout, as build_package runs them, with the validator's refusals of
+// what it does not read yet skipped here (and only here); then the validator again on the result.
+std::unique_ptr<Staged> run(et::Package& p, ir::Diagnostics& d) {
+  auto x = std::make_unique<Staged>();
+  x->wire = p.wire();
+  x->build = ir::PackageBuild::from_wire(x->wire, d);
+  if (!x->build) return nullptr;
+  ir::Diagnostics v;
+  ir::validate_stage(*x->build, v);
+  if (!all_but_allowed(v, d)) return nullptr;
+  if (!jobs::typeset_stage(*x->build, d) || !jobs::glyph_stage(*x->build, d) || !ir::solve_stage(*x->build, d) ||
+      !ir::resolve_stage(*x->build, d) || !jobs::layout_stage(*x->build, d))
+    return nullptr;
+  ir::Diagnostics after;
+  ir::validate_stage(*x->build, after);
+  EXPECT_TRUE(all_but_allowed(after, d)) << et::messages(after);
+  return x;
+}
+
+// The scene evaluator on what the stage wrote (the package closed as built so far), and each
+// subtree's box at an instant (reads.h subtree_box: control points, no stroke).
+struct Seen {
+  std::optional<ir::BuiltPackage> file;
+  std::optional<ir::Container> container;
+  std::optional<ev::SceneEvaluator> e;
+  std::vector<std::vector<std::uint32_t>> children;
+
+  explicit Seen(Staged& x) {
+    ir::Diagnostics d;
+    // The poses are the build's input, which evaluation does not read (it reads the rows), and
+    // which the evaluator's validation refuses until V1's checks land.
+    x.build->object().composition->layout_poses.clear();
+    file = x.build->closed_so_far(d);
+    EXPECT_TRUE(file) << et::messages(d);
+    if (!file) return;
+    container = ir::parse_container(file->file, ir::Verify::Full, d);
+    EXPECT_TRUE(container) << et::messages(d);
+    if (!container) return;
+    e = ev::SceneEvaluator::create(*container, d);
+    EXPECT_TRUE(e) << et::messages(d);
+    const auto* nodes = container->package()->composition()->nodes();
+    children.resize(nodes->size());
+    for (std::uint32_t i = 0; i < nodes->size(); ++i)
+      if (nodes->Get(i)->parent() >= 0) children[std::size_t(nodes->Get(i)->parent())].push_back(i);
+  }
+  std::array<double, 4> box(const ev::EvaluatedScene& sc, std::uint32_t n) const {
+    const auto b = ev::subtree_box(n, false, sc, children, [&](std::uint32_t m) -> std::optional<ev::LocalPath> {
+      const ev::NodeGeometry& g = sc.nodes[m].geometry;
+      if (g.kind == ev::NodeGeometry::Kind::Path && g.path) return ev::LocalPath{g.path->verbs, g.path->points};
+      if (g.kind != ev::NodeGeometry::Kind::PathResource) return std::nullopt;
+      const auto bytes = e->resource(g.resource);
+      if (!bytes) return std::nullopt;
+      const auto* data = flatbuffers::GetRoot<S::PathData>(bytes->data());
+      ev::LocalPath out;
+      if (data->verbs()) out.verbs = {data->verbs()->data(), data->verbs()->size()};
+      if (data->points()) out.points = {data->points()->data(), data->points()->size()};
+      return out;
+    });
+    return {b[0], b[1], b[3], b[4]};
+  }
+};
+
+// The largest of the four gaps between two boxes (min x, min y, max x, max y): at least c where
+// they keep c apart along some axis, negative where they overlap.
+double gap(const std::array<double, 4>& a, const std::array<double, 4>& b) {
+  return std::max({b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]});
+}
+
+std::vector<std::string> messages_of(const ir::Diagnostics& d, std::string_view code) {
+  std::vector<std::string> out;
+  for (const ir::Diagnostic& x : d.items())
+    if (x.code->code == code) out.push_back(x.message);
+  return out;
+}
+bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+// With PALLADION_PRINT_MESSAGES set, prints a refusal as an author sees it (for the report).
+void print(const ir::Diagnostics& d) {
+  if (!std::getenv("PALLADION_PRINT_MESSAGES")) return;
+  for (const ir::Diagnostic& x : d.items())
+    std::printf("MESSAGE %s %s:%u: %s\n", std::string(x.code->code).c_str(), x.file.c_str(), x.line, x.message.c_str());
+}
+
+// ------------------------------------------------------------------ fixtures
+
+std::uint32_t square(et::Package& p, double half, XY at = {0, 0}, std::uint32_t parent = 0) {
+  const std::uint32_t n = p.path(parent, et::unit_square());
+  p.base(n, P::Scale, et::constant({half, half, 1}));
+  if (at != XY{0, 0}) p.base(n, P::Translation, et::constant({at[0], at[1], 0}));
+  return n;
+}
+void filled(et::Package& p, std::uint32_t n) { p.base(n, P::FillOpacity, et::constant({1})); }
+
+void avoid(et::Package& p, std::uint32_t node, std::vector<XY> candidates, std::vector<std::uint32_t> obstacles,
+           double clearance = 0.1) {
+  auto a = std::make_unique<S::AvoidT>();
+  for (const XY& c : candidates) a->candidates.emplace_back(c[0], c[1]);
+  a->obstacles = std::move(obstacles);
+  a->clearance = clearance;
+  p.pkg->composition->nodes[node]->avoid = std::move(a);
+}
+
+// A re-choice pose of `node` at the end of `interval`, its provenance at line 40 + its index.
+void rechoice(et::Package& p, std::uint32_t node, std::uint32_t interval, std::uint32_t rate = kLinear) {
+  auto x = std::make_unique<S::LayoutPoseT>();
+  x->node = node;
+  x->interval = interval;
+  x->rate = rate;
+  x->provenance = et::at_line(40 + std::uint32_t(p.pkg->composition->layout_poses.size()));
+  p.pkg->composition->layout_poses.push_back(std::move(x));
+}
+
+// `node`'s Visible steps to `v` at the start of `at` (a zero-length interval).
+void show(et::Package& p, std::uint32_t node, std::uint32_t at, double v) {
+  p.tween(node, P::Visible, at, et::constant({v}), et::constant({v}));
+}
+
+ev::E read(et::Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component,
+           P property = P::Translation) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = property;
+  r->component = component;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+// A read the clip takes once, at its start (captures.h).
+ev::E captured(et::Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = P::Translation;
+  r->component = component;
+  r->captured = true;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+// A ProgressClip of `node`'s `property` over `interval` holding `value`.
+void progress(et::Package& s, std::uint32_t node, P property, std::uint32_t interval, const std::vector<ev::E>& value) {
+  S::ProgressClipT pc;
+  pc.value = std::make_unique<S::ExprRefT>();
+  for (const ev::E& e : value) pc.value->outputs.push_back(e.id);
+  S::ClipContentUnion u;
+  u.Set(std::move(pc));
+  s.clip(node, property, interval, std::move(u));
+}
+
+void expect_origins(Staged& x, std::uint32_t node, const std::vector<std::pair<std::int64_t, XY>>& want) {
+  const auto rows = x.boxes(node);
+  ASSERT_EQ(rows.size(), want.size()) << "node " << node;
+  for (std::size_t k = 0; k < want.size(); ++k) {
+    EXPECT_EQ(rows[k]->frame(), want[k].first) << "row " << k;
+    EXPECT_EQ(rows[k]->origin()->x(), want[k].second[0]) << "row " << k;
+    EXPECT_EQ(rows[k]->origin()->y(), want[k].second[1]) << "row " << k;
+  }
+}
+
+struct Want {
+  std::int64_t start, end, until;
+  XY from, to;
+};
+void expect_travels(Staged& x, std::uint32_t node, const std::vector<Want>& want) {
+  const auto got = x.travels(node);
+  ASSERT_EQ(got.size(), want.size()) << "node " << node;
+  for (std::size_t k = 0; k < want.size(); ++k) {
+    EXPECT_EQ(got[k]->start(), want[k].start) << "travel " << k;
+    EXPECT_EQ(got[k]->end(), want[k].end) << "travel " << k;
+    EXPECT_EQ(got[k]->until(), want[k].until) << "travel " << k;
+    EXPECT_EQ(got[k]->from()->x(), want[k].from[0]) << "travel " << k;
+    EXPECT_EQ(got[k]->from()->y(), want[k].from[1]) << "travel " << k;
+    EXPECT_EQ(got[k]->to()->x(), want[k].to[0]) << "travel " << k;
+    EXPECT_EQ(got[k]->to()->y(), want[k].to[1]) << "travel " << k;
+  }
+}
+
+constexpr XY kUR{0.5, 0.5}, kDR{0.5, -0.5};
+
+// Scene 1 (the design's fixture): a filled probe of half-size 0.3 slides from x = 4 to x = -4 at
+// y = 0.45 over frames [0, 180), through the label's UR place, clear of it at both ends; the
+// label re-chooses over [180, 198); the scene holds 30 frames more. With `avoiding` false, the
+// control: the label stands at UR by its translation, with no avoidance.
+struct Scene1 {
+  et::Package p;
+  std::uint32_t probe = 0, label = 0;
+  explicit Scene1(bool avoiding = true, XY ur = kUR, XY dr = kDR) {
+    probe = square(p, 0.3);
+    filled(p, probe);
+    const std::uint32_t move = p.frames(180), slide = p.frames(18), hold = p.frames(30);
+    p.t().root = p.seq({move, slide, hold});
+    p.tween(probe, P::Translation, move, et::constant({4, 0.45, 0}), et::constant({-4, 0.45, 0}));
+    if (avoiding) {
+      label = square(p, 0.2);
+      avoid(p, label, {ur, dr}, {probe});
+      rechoice(p, label, slide);
+    } else {
+      label = square(p, 0.2, kUR);
+    }
+  }
+};
+
+// ------------------------------------------------------------------ 1. the fixture
+
+// UR is clear at frame 0 and at the pose, and crossed between: the label takes DR at frame 0 and
+// returns to UR over the pose's span. A label is a square of half-size 0.2: its box at an origin
+// is that origin +- 0.2, its baseline its bottom edge.
+TEST(LayoutAvoid, TheFixtureTakesTheSecondCandidateAndReturnsAtItsPose) {
+  Scene1 s;
+  ir::Diagnostics d;
+  auto x = run(s.p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_origins(*x, s.label, {{0, kDR}, {198, kUR}});
+  const auto rows = x->boxes(s.label);
+  ASSERT_EQ(rows.size(), 2u);
+  EXPECT_DOUBLE_EQ(rows[0]->min()->x(), 0.3);
+  EXPECT_DOUBLE_EQ(rows[0]->min()->y(), -0.7);
+  EXPECT_DOUBLE_EQ(rows[0]->max()->x(), 0.7);
+  EXPECT_DOUBLE_EQ(rows[0]->max()->y(), -0.3);
+  EXPECT_DOUBLE_EQ(rows[0]->baseline(), -0.7);
+  expect_travels(*x, s.label, {{180, 198, 198, kDR, kUR}});
+  EXPECT_TRUE(jl::last_avoid_work().evaluator);
+  EXPECT_EQ(jl::last_avoid_work().nodes, 1u);
+  EXPECT_GT(jl::last_avoid_work().scanned, 0u);
+}
+
+// The property, independent of the enclosure: at every frame and each of 8 shutter steps, the
+// label's and the probe's evaluated boxes keep the clearance.
+TEST(LayoutAvoid, TheFixtureKeepsTheClearanceAtEveryShutterStep) {
+  Scene1 s;
+  ir::Diagnostics d;
+  auto x = run(s.p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  Seen seen(*x);
+  ASSERT_TRUE(seen.e);
+  double least = std::numeric_limits<double>::infinity();
+  for (std::int64_t f = 0; f <= 228; ++f)
+    for (const std::int64_t t : seen.e->step_times(f, 8)) {
+      const ev::EvaluatedScene sc = seen.e->evaluate(t);
+      const double g = gap(seen.box(sc, s.label), seen.box(sc, s.probe));
+      least = std::min(least, g);
+      ASSERT_GE(g, 0.1) << "frame " << f << ", t " << t;
+    }
+  EXPECT_LT(least, 0.5) << "the probe passes near";
+}
+
+// Control: the same label at UR without avoidance meets the probe, first at frame 68 (the probe's
+// left edge, 4 - 8 f / 180 - 0.3, passes the label's right edge, 0.7, after frame 67.5).
+TEST(LayoutAvoid, TheControlWithoutAvoidanceMeetsTheProbe) {
+  Scene1 s(false);
+  ir::Diagnostics d;
+  auto x = run(s.p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_FALSE(jl::last_avoid_work().evaluator) << "no avoid: no evaluator";
+  EXPECT_EQ(jl::last_avoid_work().scanned, 0u) << "no avoid: the pass walks no node";
+  Seen seen(*x);
+  ASSERT_TRUE(seen.e);
+  std::int64_t first = -1;
+  for (std::int64_t f = 0; f <= 228 && first < 0; ++f) {
+    const ev::EvaluatedScene sc = seen.e->evaluate(seen.e->step_times(f, 1)[0]);
+    if (gap(seen.box(sc, s.label), seen.box(sc, s.probe)) < 0) first = f;
+  }
+  EXPECT_EQ(first, 68);
+}
+
+// ------------------------------------------------------------------ 2. between frames
+
+// The obstacle's x is 0.5 + 120 |t - tc|, tc the middle of frame 30: it enters UR's place and
+// leaves it inside frame 30, and at every frame start it is at least 1 from x = 0.5 (gap >= 0.48).
+// Sampling frames would take UR; the enclosure rejects it.
+TEST(LayoutAvoid, AnObstacleThatCrossesBetweenFramesIsSeen) {
+  et::Package p;
+  const std::uint32_t o = square(p, 0.3);
+  filled(p, o);
+  p.t().root = p.seq({p.frames(60)});
+  const double tc = 30.5 / 60;
+  p.base(o, P::Translation,
+         et::expr({(0.5 + 120 * ev::abs(p.b.time() - tc)).id, p.b.constant(0.45).id, p.b.constant(0).id}));
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR, kDR}, {o});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  expect_origins(*x, label, {{0, kDR}});
+  // At every frame start UR keeps the clearance (what sampling would see).
+  Seen seen(*x);
+  ASSERT_TRUE(seen.e);
+  for (std::int64_t f = 0; f <= 60; ++f) {
+    const ev::EvaluatedScene sc = seen.e->evaluate(seen.e->step_times(f, 1)[0]);
+    const auto ob = seen.box(sc, o);
+    const std::array<double, 4> ur{0.3, 0.3, 0.7, 0.7};
+    EXPECT_GE(gap(ur, ob), 0.48) << "frame " << f;
+  }
+}
+
+// ------------------------------------------------------------------ 3. a filled obstacle
+
+// UR lies inside a square of half-size 2 about (0.5, 0.5), meeting none of its edges: filled, it is
+// rejected; stroke-only, it is taken (each edge's hull, inflated by 0.02, is at least 1.78 away).
+TEST(LayoutAvoid, AFilledObstacleBlocksWhatItHoldsAndAnOutlineDoesNot) {
+  for (const bool fill : {true, false}) {
+    et::Package p;
+    const std::uint32_t o = square(p, 2, kUR);
+    if (fill) filled(p, o);
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, {4, 4}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, fill ? XY{4, 4} : kUR}});
+  }
+}
+
+// ------------------------------------------------------------------ 4. a plotted curve
+
+// y = sin x over [-4, 4], 33 samples, as a sampled curve and as path data (a move and 32 lines),
+// stroke-only. Beside the point (0, 0): UR (0.5, 0.5) is where the curve passes, UL (-0.5, 0.5)
+// is clear of it, so UR is rejected and UL taken. Filled (whole boxes, [-4, 4] by [-1, 1] covering
+// both), neither is clear.
+TEST(LayoutAvoid, APlottedCurveBlocksWhereItPassesNotItsWholeBox) {
+  std::vector<double> ys;
+  std::vector<double> xy;
+  for (int k = 0; k <= 32; ++k) {
+    const double xk = -4 + 0.25 * k;
+    ys.push_back(std::sin(xk));
+    xy.push_back(xk);
+    xy.push_back(std::sin(xk));
+  }
+  std::vector<S::PathVerb> verbs(33, S::PathVerb::LineTo);
+  verbs[0] = S::PathVerb::MoveTo;
+  for (const bool sampled : {true, false})
+    for (const bool fill : {false, true}) {
+      et::Package p;
+      const std::uint32_t curve = sampled ? p.sampled(0, -4, 4, 1, ys) : p.path(0, et::path_data(verbs, xy));
+      if (fill) filled(p, curve);
+      p.t().root = p.seq({p.frames(10)});
+      const std::uint32_t label = square(p, 0.2);
+      avoid(p, label, {kUR, {-0.5, 0.5}}, {curve});
+      ir::Diagnostics d;
+      auto x = run(p, d);
+      const std::string which = sampled ? "sampled" : "path data";
+      if (fill) {
+        EXPECT_FALSE(x) << which;
+        EXPECT_EQ(messages_of(d, "AVOID_NO_CLEAR_CANDIDATE").size(), 1u) << which << "\n" << et::messages(d);
+        continue;
+      }
+      ASSERT_TRUE(x) << which << "\n" << et::messages(d);
+      expect_origins(*x, label, {{0, {-0.5, 0.5}}});
+    }
+}
+
+// ------------------------------------------------------------------ 5. clearance
+
+// A filled square of half-size 0.3 at the origin with no stroke: a candidate (x, 0) leaves a gap of
+// x - 0.5. At x = 0.59 it is 0.09 < 0.1, rejected; at 0.61, 0.11, taken. With a stroke 0.2 wide and
+// no fill, the footprint is each edge's hull inflated by 0.1: at x = 0.65 the gap to it is 0.05,
+// rejected (from the points it would be 0.15); at 0.75, 0.15, taken.
+TEST(LayoutAvoid, TheClearanceIsKeptFromTheInflatedFootprint) {
+  struct Case {
+    bool stroked;
+    double x;
+    bool taken;
+  };
+  for (const Case c : {Case{false, 0.59, false}, Case{false, 0.61, true}, Case{true, 0.65, false},
+                       Case{true, 0.75, true}}) {
+    et::Package p;
+    const std::uint32_t o = square(p, 0.3);
+    if (c.stroked) {
+      p.base(o, P::StrokeWidth, et::constant({0.2}));
+    } else {
+      filled(p, o);
+      p.base(o, P::StrokeWidth, et::constant({0}));
+    }
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {{c.x, 0}, {5, 5}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, c.taken ? XY{c.x, 0} : XY{5, 5}}});
+  }
+}
+
+// The choice does not rest on the last place: the fixture's candidates moved by a few ulps choose
+// alike (its gaps are far from the clearance, outside the comment's band).
+TEST(LayoutAvoid, CandidatesAFewUlpsApartChooseAlike) {
+  const auto nudge = [](XY v, int ulps) {
+    for (int k = 0; k < std::abs(ulps); ++k)
+      for (double& c : v) c = std::nextafter(c, ulps > 0 ? 10.0 : -10.0);
+    return v;
+  };
+  for (const int ulps : {-3, 3}) {
+    const XY ur = nudge(kUR, ulps), dr = nudge(kDR, ulps);
+    Scene1 s(true, ur, dr);
+    ir::Diagnostics d;
+    auto x = run(s.p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, s.label, {{0, dr}, {198, ur}});
+  }
+}
+
+// ------------------------------------------------------------------ 6. springs
+
+// An obstacle whose x reads a node on a Spring: the spring is baked after layout, so the choice is
+// refused, naming the avoiding node, the obstacle and each link of the chain. A spring elsewhere,
+// which nothing the choice reads reaches, does not stop it.
+TEST(LayoutAvoid, AnObstacleThatFollowsASpringIsRefusedWithItsChain) {
+  for (const bool related : {true, false}) {
+    et::Package p;
+    const std::uint32_t sprung = square(p, 0.1, {-3, -3});
+    const std::uint32_t iv = p.frames(30);
+    p.t().root = p.seq({iv, p.frames(5)});
+    p.spring(sprung, P::Translation, iv, et::constant({-2, -3, 0}), 40, 6);
+    const std::uint32_t o = square(p, 0.3);
+    filled(p, o);
+    if (related)
+      p.base(o, P::Translation,
+             et::expr({read(p, sprung, S::ReadChannel::Property, 0).id, p.b.constant(3).id, p.b.constant(0).id}));
+    else
+      p.base(o, P::Translation, et::constant({-2, 3, 0}));
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, kDR}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    if (!related) {
+      ASSERT_TRUE(x) << et::messages(d);
+      expect_origins(*x, label, {{0, kUR}});
+      continue;
+    }
+    EXPECT_FALSE(x);
+    const auto m = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+    ASSERT_FALSE(m.empty()) << et::messages(d);
+    print(d);
+    EXPECT_TRUE(has(m[0], "avoidance of Path (node 3")) << m[0];
+    EXPECT_TRUE(has(m[0], "with Path (node 2") && has(m[0], "as its obstacle")) << m[0];
+    EXPECT_TRUE(has(m[0], "Spring")) << m[0];
+    EXPECT_TRUE(has(m[0], "read 0 (the property of Path (node 1))")) << m[0];
+  }
+}
+
+// A Morph is baked after layout: an obstacle that is one, or holds one, is refused by the range
+// evaluator by name, and the refusal is passed on naming the avoiding node and the obstacle.
+TEST(LayoutAvoid, AnObstacleThatHoldsAMorphIsRefusedByName) {
+  et::Package p;
+  const std::uint32_t iv = p.frames(30);
+  p.t().root = p.seq({iv, p.frames(5)});
+  const std::uint32_t from = square(p, 0.3, {-3, -3}), to = square(p, 0.5, {-3, -3});
+  const std::uint32_t g = p.group();
+  S::MorphT m;
+  m.source = from;
+  m.target = to;
+  m.interval = iv;
+  S::Path2DT path;
+  path.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  p.add(std::move(k), g, "Morph");
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR}, {g});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m2 = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+  print(d);
+  ASSERT_FALSE(m2.empty()) << et::messages(d);
+  EXPECT_TRUE(has(m2[0], "avoidance of Path (node 5")) << m2[0];
+  EXPECT_TRUE(has(m2[0], "with Group (node 3") && has(m2[0], "as its obstacle")) << m2[0];
+  EXPECT_TRUE(has(m2[0], "Morph (node 4)")) << m2[0];
+}
+
+// ------------------------------------------------------------------ 7. no candidate
+
+// Both blocked: the probe crosses UR (within 0.1 of its box from frame 64.8 to 92.7) and a floor
+// lies under DR throughout. The refusal names the node, the pose, each candidate's obstacle and
+// its frames; nothing is built.
+TEST(LayoutAvoid, NoCandidateClearIsRefusedNamingEachObstacleAndItsFrames) {
+  et::Package p;
+  const std::uint32_t probe = square(p, 0.3);
+  filled(p, probe);
+  const std::uint32_t move = p.frames(180);
+  p.t().root = p.seq({move});
+  p.tween(probe, P::Translation, move, et::constant({4, 0.45, 0}), et::constant({-4, 0.45, 0}));
+  const std::uint32_t floor = square(p, 0.3, {0.5, -0.8});
+  filled(p, floor);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR, kDR}, {probe, floor});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "Path (node 3, scene.py:13): at frame 0 no candidate is proven clear of its obstacles until "
+                        "the scene's end (its last frame, 179), keeping 0.1 from each"))
+      << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): Path (node 1, scene.py:11) is in the way at frame ")) << m[0];
+  EXPECT_TRUE(has(m[0], " (not proven clear over frames 64-92)")) << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (0.5, -0.5): Path (node 2, scene.py:12) is in the way at frame 0 (not proven clear "
+                        "over frames 0-179)"))
+      << m[0];
+  for (const ir::Diagnostic& x : d.items())
+    if (x.code->code == "AVOID_NO_CLEAR_CANDIDATE") {
+      EXPECT_EQ(x.line, 13u);
+      EXPECT_EQ(x.time_start, 0);
+    }
+}
+
+// Two things riding one fast parent (100 units a second: a sixteenth of a frame moves it 0.104), a
+// gap of 0.15 apart, never closer: their boxes over any range of the cutoff's length come within
+// 0.046, so the build cannot prove the clearance, and says that it could not separate them, not that
+// one is in the way.
+TEST(LayoutAvoid, APairOnOneFastParentIsNotSeparatedAndSaysSo) {
+  et::Package p;
+  const std::uint32_t g = p.group();
+  const std::uint32_t move = p.frames(180);
+  p.t().root = p.seq({move});
+  p.tween(g, P::Translation, move, et::constant({0, 0, 0}), et::constant({300, 0, 0}));
+  const std::uint32_t o = square(p, 0.1, {0.45, 0}, g);
+  filled(p, o);
+  p.base(o, P::StrokeWidth, et::constant({0}));
+  const std::uint32_t label = square(p, 0.2, {0, 0}, g);
+  avoid(p, label, {{0, 0}}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0, 0): the build could not separate it from Path (node 2, scene.py:12) at its "
+                        "resolution"))
+      << m[0];
+  EXPECT_FALSE(has(m[0], "in the way")) << m[0];
+}
+
+// ------------------------------------------------------------------ 8. travel
+
+// Squares of half-size 0.3, filled. O1 sits at A (-2, 0) until frame 60 and O3 at C (0, -2) until
+// frame 60, so at frame 0 the label takes B (2, 0). At the re-choice (span [60, 90)) A is clear at
+// rest, but the way from B to A passes O2 at the origin: A is skipped, and C, whose way from B
+// passes O2 0.48 away, is taken, with one travel B -> C.
+TEST(LayoutAvoid, ACandidateWhoseWayIsBlockedIsSkipped) {
+  et::Package p;
+  const XY a{-2, 0}, b{2, 0}, c{0, -2};
+  const std::uint32_t o1 = square(p, 0.3, a), o2 = square(p, 0.3), o3 = square(p, 0.3, c);
+  for (const std::uint32_t o : {o1, o2, o3}) filled(p, o);
+  const std::uint32_t wait = p.frames(60), at60 = p.fixed(0), span = p.frames(30), hold = p.frames(30);
+  p.t().root = p.seq({wait, at60, span, hold});
+  show(p, o1, at60, 0);
+  show(p, o3, at60, 0);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {a, c, b}, {o1, o2, o3});
+  rechoice(p, label, span);
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_origins(*x, label, {{0, b}, {90, c}});
+  expect_travels(*x, label, {{60, 90, 90, b, c}});
+}
+
+// As above with no C, and OB at B from frame 75: at the re-choice B is blocked where it stays, and
+// A only on its way (from B, x = 2 - 4u over [60, 90), within 0.62 of O2's centre for u in
+// (0.345, 0.655), frames 70 to 79; past OB's place before it shows): refused, saying so and naming
+// run_time=0.
+TEST(LayoutAvoid, ACandidateBlockedOnlyOnItsWaySaysSo) {
+  et::Package p;
+  const XY a{-2, 0}, b{2, 0};
+  const std::uint32_t o1 = square(p, 0.3, a), o2 = square(p, 0.3), ob = square(p, 0.3, b);
+  for (const std::uint32_t o : {o1, o2, ob}) filled(p, o);
+  p.base(ob, P::Visible, et::constant({0}));
+  const std::uint32_t wait = p.frames(60), at60 = p.fixed(0), span = p.frames(30), hold = p.frames(30);
+  const std::uint32_t at75 = p.fixed(0);
+  p.t().root = p.par({p.seq({wait, at60, span, hold}), p.seq({p.frames(75), at75})});
+  show(p, o1, at60, 0);
+  show(p, ob, at75, 1);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {a, b}, {o1, o2, ob});
+  rechoice(p, label, span);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "at its pose Composition.layout_poses[0] (scene.py:40) at frame 90 no candidate is proven "
+                        "clear of its obstacles until the scene's end (its last frame, 119)"))
+      << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 0 (-2, 0): Path (node 2, scene.py:12) is in the way at frame ")) << m[0];
+  EXPECT_TRUE(has(m[0], " (not proven clear over frames 70-79), on the way there over its span (frames 60 to 90), not "
+                        "where it stays"))
+      << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (2, 0): Path (node 3, scene.py:13) is in the way at frame 75 (not proven clear over "
+                        "frames 75-119)"))
+      << m[0];
+  EXPECT_TRUE(has(m[0], "run_time=0")) << m[0];
+}
+
+// Overlapping spans: pose 1 slides over [60, 120), pose 2 over [90, 150), so pose 2 takes over at
+// frame 90 from where pose 1 has carried the label. Candidates A (-3, 0), B (3, 0), C (3, 3),
+// D (-3, 3); obstacles of half-size 0.3, filled: OA at A from frame 70, OB at B from frame 140, O at
+// (1.5, 1.5) throughout. At frame 0, A. At pose 1, A is blocked at rest from 70, B is taken (the
+// way from A along y = 0 is clear). At pose 2: A and B are blocked at rest; C is clear of O on the
+// legs A -> B (y = 0) and B -> C (x = 3), but the label leaves for it from the take-over point
+// (0, 0), and that leg passes O: C is rejected; D is taken. Travels: A -> B until 90, then
+// (0, 0) -> D.
+TEST(LayoutAvoid, OverlappingSpansAreProvenFromTheTakeOverPoint) {
+  et::Package p;
+  const XY a{-3, 0}, b{3, 0}, c{3, 3}, dd{-3, 3};
+  const std::uint32_t oa = square(p, 0.3, a), ob = square(p, 0.3, b), o = square(p, 0.3, {1.5, 1.5});
+  for (const std::uint32_t n : {oa, ob, o}) filled(p, n);
+  p.base(oa, P::Visible, et::constant({0}));
+  p.base(ob, P::Visible, et::constant({0}));
+  const std::uint32_t one = p.frames(60), two = p.frames(60), at70 = p.fixed(0), at140 = p.fixed(0);
+  p.t().root = p.par({p.seq({p.frames(60), one}), p.seq({p.frames(90), two}), p.seq({p.frames(70), at70}),
+                      p.seq({p.frames(140), at140}), p.frames(180)});
+  show(p, oa, at70, 1);
+  show(p, ob, at140, 1);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {a, b, c, dd}, {oa, ob, o});
+  rechoice(p, label, one);
+  rechoice(p, label, two);
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  expect_origins(*x, label, {{0, a}, {120, b}, {150, dd}});
+  expect_travels(*x, label, {{60, 120, 90, a, b}, {90, 150, 150, {0, 0}, dd}});
+}
+
+// ------------------------------------------------------------------ 9. presence
+
+// The fixture's probe hidden over its crossing (frames 50 to 140): UR is taken at frame 0. Hidden
+// by its parent while its own Visible stays 1: the same. Hidden only from frame 70, after the
+// crossing begins (64.8): UR is rejected.
+TEST(LayoutAvoid, AnObstacleObstructsOnlyWhileItMayBeVisible) {
+  enum class Hide { Own, Parent, Late };
+  for (const Hide h : {Hide::Own, Hide::Parent, Hide::Late}) {
+    et::Package p;
+    const std::uint32_t g = p.group();
+    const std::uint32_t probe = square(p, 0.3, {0, 0}, g);
+    filled(p, probe);
+    const std::uint32_t move = p.frames(180);
+    const std::uint32_t off = p.fixed(0), on = p.fixed(0);
+    const std::int64_t from = h == Hide::Late ? 70 : 50;
+    p.t().root = p.par({move, p.seq({p.frames(from), off}), p.seq({p.frames(140), on})});
+    p.tween(probe, P::Translation, move, et::constant({4, 0.45, 0}), et::constant({-4, 0.45, 0}));
+    const std::uint32_t hidden = h == Hide::Parent ? g : probe;
+    show(p, hidden, off, 0);
+    show(p, hidden, on, 1);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, kDR}, {probe});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, h == Hide::Late ? kDR : kUR}});
+  }
+}
+
+// ------------------------------------------------------------------ 10. with M3
+
+// A row 10 wide holds one 2 by 2 square at its left (x = -4); a pose sets its justify to End with
+// a span [10, 40), so the square travels to x = 4 along y = 0, through the label's first candidate
+// (0, 0), clear of it at both ends. The candidate is rejected; (0, 2) is taken.
+TEST(LayoutAvoid, AnItemTravellingThroughACandidateRejectsIt) {
+  et::Package p;
+  const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
+  p.pkg->composition->nodes[row]->kind.AsFlexContainer()->width = et::constant({10});
+  const std::uint32_t item = p.path(row, et::unit_square());
+  const std::uint32_t before = p.frames(10), span = p.frames(30), after = p.frames(10);
+  p.t().root = p.seq({before, span, after});
+  {
+    auto x = std::make_unique<S::LayoutPoseT>();
+    x->node = row;
+    x->interval = span;
+    x->rate = kLinear;
+    auto s = std::make_unique<S::LayoutSetT>();
+    s->node = row;
+    S::FlexContainerT end;
+    end.justify = S::FlexJustify::End;
+    s->state.Set(std::move(end));
+    s->fields.push_back(std::uint16_t((S::FlexContainer::VT_JUSTIFY - 4) / 2));
+    x->sets.push_back(std::move(s));
+    x->provenance = et::at_line(40);
+    p.pkg->composition->layout_poses.push_back(std::move(x));
+  }
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {{0, 0}, {0, 2}}, {item});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  ASSERT_EQ(x->travels(item).size(), 1u) << "the item travels";
+  expect_origins(*x, label, {{0, {0, 2}}});
+}
+
+// Two avoiding nodes in node order: the first takes (3, 0), its one candidate; the second's first
+// candidate (3, 0.3) meets it there and is rejected, and its second, (0, 0), where the first would
+// stand were it not placed (at its authored origin), is taken.
+TEST(LayoutAvoid, ALaterNodeAvoidsAnEarlierOneWhereItWasPlaced) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(10)});
+  const std::uint32_t first = square(p, 0.2), second = square(p, 0.2);
+  avoid(p, first, {{3, 0}}, {});
+  avoid(p, second, {{3, 0.3}, {0, 0}}, {first});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  expect_origins(*x, first, {{0, {3, 0}}});
+  expect_origins(*x, second, {{0, {0, 0}}});
+  EXPECT_EQ(jl::last_avoid_work().places, 1u);
+}
+
+// What the pass refuses before it chooses: a container that avoids, an item in a flow, an obstacle
+// that is the node's own parent, an obstacle that reads a later avoiding node, and a re-choice pose
+// on a node that does not avoid.
+TEST(LayoutAvoid, WhatThePassRefusesBeforeItChooses) {
+  {
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    p.path(row, et::unit_square());
+    avoid(p, row, {{0, 0}}, {});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(m.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "place the container by its own transform, or let a node that holds no container avoid"))
+        << m[0];
+    EXPECT_FALSE(has(m[0], "inside a group")) << m[0];
+  }
+  {  // why not a group that avoids: a group holding a container has no extent before the solve
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t g = p.group();
+    const std::uint32_t row = jt::flex(p, g, et::constant({0}));
+    p.path(row, et::unit_square());
+    avoid(p, g, {{0, 0}}, {});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    EXPECT_TRUE(d.has_errors()) << et::messages(d);
+  }
+  {
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0}));
+    const std::uint32_t item = p.path(row, et::unit_square());
+    avoid(p, item, {{0, 0}}, {});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto m = messages_of(d, "LAYOUT_UNSUPPORTED");
+    ASSERT_EQ(m.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "take it out of the flow")) << m[0];
+  }
+  {
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t g = p.group();
+    const std::uint32_t label = square(p, 0.2, {0, 0}, g);
+    avoid(p, label, {{0, 0}}, {g});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto m = messages_of(d, "PACKAGE_INVALID");
+    ASSERT_EQ(m.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "its ancestor or its descendant")) << m[0];
+  }
+  {
+    et::Package p;
+    p.t().root = p.seq({p.frames(10)});
+    const std::uint32_t follower = square(p, 0.1);
+    const std::uint32_t first = square(p, 0.2), later = square(p, 0.2);
+    p.base(follower, P::Translation,
+           et::expr({read(p, later, S::ReadChannel::Property, 0).id, p.b.constant(1).id, p.b.constant(0).id}));
+    avoid(p, first, {{0, 0}}, {follower});
+    avoid(p, later, {{3, 3}}, {});
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto m = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+    ASSERT_EQ(m.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "which avoidance places later")) << m[0];
+    EXPECT_TRUE(has(m[0], "Declare that one first")) << m[0];
+  }
+  {
+    et::Package p;
+    const std::uint32_t iv = p.frames(10);
+    p.t().root = p.seq({iv});
+    const std::uint32_t plain = square(p, 0.2);
+    rechoice(p, plain, iv);
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto m = messages_of(d, "PACKAGE_INVALID");
+    ASSERT_EQ(m.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(m[0], "is neither a flex or grid container nor a node that states avoid")) << m[0];
+  }
+}
+
+// A container's pose with no sets (what `row.animate.add()` with no items declares) keeps the
+// behaviour it had before avoidance: with a span it moves nothing and warns of it
+// (LAYOUT_SPAN_MOVES_NOTHING); with none it is silent; the boxes are those of the package without
+// it, and no travel is written. A label that avoids beside it is placed as usual.
+TEST(LayoutAvoid, AContainersPoseWithNoSetsKeepsTodaysBehaviour) {
+  const auto rows_of = [](bool posed, bool spanned, bool label, ir::Diagnostics& d) {
+    et::Package p;
+    const std::uint32_t row = jt::flex(p, 0, et::constant({0.5}));
+    const std::uint32_t a = p.path(row, et::unit_square()), b = p.path(row, et::unit_square());
+    const std::uint32_t before = p.frames(10), span = spanned ? p.frames(20) : p.fixed(0), after = p.frames(10);
+    p.t().root = p.seq({before, span, after});
+    if (posed) {
+      auto x = std::make_unique<S::LayoutPoseT>();
+      x->node = row;
+      x->interval = span;
+      x->rate = kLinear;
+      x->provenance = et::at_line(40);
+      p.pkg->composition->layout_poses.push_back(std::move(x));
+    }
+    std::uint32_t l = 0;
+    if (label) {
+      l = square(p, 0.2);
+      avoid(p, l, {{0, 3}}, {row});
+    }
+    auto x = run(p, d);
+    if (!label) EXPECT_EQ(jl::last_avoid_work().scanned, 0u) << "no avoid: the pass walks no node";
+    std::vector<std::vector<double>> out;
+    if (!x) return out;
+    EXPECT_EQ(x->travels(a).size() + x->travels(b).size(), 0u);
+    for (const std::uint32_t n : {a, b, l})
+      for (const S::LayoutBox* box : x->boxes(n))
+        out.push_back({double(n), double(box->frame()), box->origin()->x(), box->origin()->y()});
+    return out;
+  };
+  for (const bool spanned : {true, false})
+    for (const bool label : {false, true}) {
+      ir::Diagnostics plain, posed;
+      const auto want = rows_of(false, spanned, label, plain);
+      const auto got = rows_of(true, spanned, label, posed);
+      ASSERT_FALSE(want.empty()) << et::messages(plain);
+      EXPECT_EQ(got, want) << "spanned " << spanned << ", label " << label << "\n" << et::messages(posed);
+      EXPECT_TRUE(plain.items().empty()) << et::messages(plain);
+      const auto warned = messages_of(posed, "LAYOUT_SPAN_MOVES_NOTHING");
+      EXPECT_EQ(warned.size(), spanned ? 1u : 0u) << et::messages(posed);
+      EXPECT_EQ(posed.items().size(), warned.size()) << et::messages(posed);
+      if (spanned && !warned.empty())
+        EXPECT_TRUE(has(warned[0], "the layout pose Composition.layout_poses[0] (scene.py:40): it declares a span, "
+                                   "frames 10 to 30, and moves no node"))
+            << warned[0];
+    }
+}
+
+// ------------------------------------------------------------------ 12. review fixes
+
+// A label shown only where its own world x exceeds 1, authored at x = 0 (hidden there): its
+// presence is read at the candidate, as its box is. At (5, 0) it would show over a filled obstacle,
+// so that candidate is rejected and (5, 3) is taken. With the visibility taken once, at its clip's
+// start (a captured read, which no trial can answer), the label is counted as possibly visible
+// throughout: the same choice, and the refused reads counted.
+TEST(LayoutAvoid, AVisibilityThatReadsTheNodesOwnPlaceIsReadAtTheCandidate) {
+  for (const bool once : {false, true}) {
+    et::Package p;
+    const std::uint32_t all = p.frames(30);
+    p.t().root = p.seq({all});
+    const std::uint32_t o = square(p, 0.3, {5, 0});
+    filled(p, o);
+    const std::uint32_t label = square(p, 0.2);
+    if (once)
+      progress(p, label, P::Visible, all, {ev::lt(p.b.constant(1), captured(p, label, S::ReadChannel::World, 12))});
+    else
+      p.base(label, P::Visible, et::expr({ev::lt(p.b.constant(1), read(p, label, S::ReadChannel::World, 12)).id}));
+    avoid(p, label, {{5, 0}, {5, 3}}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << "once " << once << "\n" << et::messages(d);
+    EXPECT_TRUE(d.items().empty()) << et::messages(d);
+    expect_origins(*x, label, {{0, {5, 3}}});
+    EXPECT_EQ(jl::last_avoid_work().unknown_presence > 0, once);
+  }
+}
+
+// A 60-frame scene renders frames 0-59: an obstacle that shows over UR only at frame 60 does not
+// block it. A re-choice whose span ends at the scene's end is proven over all of its travel: the way
+// from B to A meets OA, which shows at A from frame 59, in the travel's last frame; A is rejected
+// and C taken.
+TEST(LayoutAvoid, TheLastChoiceIsProvenToTheScenesLastFrame) {
+  {
+    et::Package p;
+    const std::uint32_t at60 = p.fixed(0);
+    p.t().root = p.par({p.frames(60), p.seq({p.frames(60), at60})});
+    const std::uint32_t o = square(p, 0.3, kUR);
+    filled(p, o);
+    p.base(o, P::Visible, et::constant({0}));
+    show(p, o, at60, 1);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {kUR, kDR}, {o});
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, kUR}});
+  }
+  {
+    et::Package p;
+    const XY a{-2, 0}, b{2, 0}, c{0, -2};
+    const std::uint32_t oa1 = square(p, 0.3, a), oc = square(p, 0.3, c), oa2 = square(p, 0.3, a);
+    for (const std::uint32_t o : {oa1, oc, oa2}) filled(p, o);
+    p.base(oa2, P::Visible, et::constant({0}));
+    const std::uint32_t at30 = p.fixed(0), span = p.frames(30), at59 = p.fixed(0);
+    p.t().root = p.par({p.seq({p.frames(30), at30, span}), p.seq({p.frames(59), at59})});
+    show(p, oa1, at30, 0);
+    show(p, oc, at30, 0);
+    show(p, oa2, at59, 1);
+    const std::uint32_t label = square(p, 0.2);
+    avoid(p, label, {a, c, b}, {oa1, oc, oa2});
+    rechoice(p, label, span);
+    ir::Diagnostics d;
+    auto x = run(p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    expect_origins(*x, label, {{0, b}, {60, c}});
+    expect_travels(*x, label, {{30, 60, 60, b, c}});
+  }
+}
+
+// A group obstacle obstructs by what beneath it may show: its child over UR is hidden throughout,
+// its other child far away, so UR is taken.
+TEST(LayoutAvoid, AGroupObstacleObstructsOnlyByWhatMayShow) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(30)});
+  const std::uint32_t g = p.group();
+  const std::uint32_t hidden = square(p, 0.3, kUR, g), shown = square(p, 0.3, {-3, -3}, g);
+  filled(p, hidden);
+  filled(p, shown);
+  p.base(hidden, P::Visible, et::constant({0}));
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR, kDR}, {g});
+  ir::Diagnostics d;
+  auto x = run(p, d);
+  ASSERT_TRUE(x) << et::messages(d);
+  expect_origins(*x, label, {{0, kUR}});
+}
+
+// A gap exactly the clearance (0.25: every edge a binary fraction, nothing moving) is not proven
+// (the proof rounds the gap down), and no instant finds the boxes closer than the clearance: the
+// refusal says the build could not separate them, not that the obstacle is in the way.
+TEST(LayoutAvoid, AGapAtTheClearanceIsNotSaidToBeInTheWay) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(10)});
+  const std::uint32_t o = square(p, 0.25);
+  filled(p, o);
+  p.base(o, P::StrokeWidth, et::constant({0}));
+  const std::uint32_t label = square(p, 0.25);
+  avoid(p, label, {{0.75, 0}}, {o}, 0.25);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0.75, 0): the build could not separate it from Path (node 1, scene.py:11)")) << m[0];
+  EXPECT_FALSE(has(m[0], "in the way")) << m[0];
+}
+
+// A refusal's work is bounded by what its message needs. B is blocked where it stays (OB from frame
+// 10) over 900 frames; A's way from B leaves OB at frame 10 and passes O2 (half-size 1) for some 530
+// frames of the 800-frame span, and A is blocked where it stays (OA). The searches stop at the first and last unproven
+// range: a few hundred range tests, not one per sixteenth of a frame; and A's message does not say
+// it is blocked only on its way.
+TEST(LayoutAvoid, ARefusalsWorkIsBoundedByItsMessage) {
+  et::Package p;
+  const XY a{-2, 0}, b{2, 0};
+  const std::uint32_t ob = square(p, 0.3, b), o2 = square(p, 1.0), oa = square(p, 0.3, a);
+  for (const std::uint32_t o : {ob, o2, oa}) filled(p, o);
+  p.base(ob, P::Visible, et::constant({0}));
+  const std::uint32_t at10 = p.fixed(0), span = p.frames(800);
+  p.t().root = p.par({p.seq({p.frames(10), span, p.frames(100)}), p.seq({p.frames(10), at10})});
+  show(p, ob, at10, 1);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {b, a}, {ob, o2, oa});
+  rechoice(p, label, span);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (2, 0): Path (node 1, scene.py:11) is in the way at frame 10 (not proven clear over "
+                        "frames 10-909)"))
+      << m[0];
+  EXPECT_TRUE(has(m[0], "candidate 1 (-2, 0): Path (node 1, scene.py:11) is in the way at frame 10 (not proven clear "
+                        "over frames 10-"))
+      << m[0];
+  EXPECT_FALSE(has(m[0], "not where it stays")) << m[0];
+  EXPECT_FALSE(has(m[0], "run_time=0")) << m[0];
+  EXPECT_LT(jl::last_avoid_work().ranges, 2000u);
+}
+
+// The bounded check's findings.
+
+// An outline square of half-size 0.25 with a stroke 0.5 wide: its edge segments reach x = 0.5, the
+// footprint's edge rounded outward to 0.5000000000000001. A label of half-size 0.25 at x = 1 is
+// exactly the clearance (0.25) from it: not proven, and no hit witnessed beyond rounding, so the
+// build says it could not separate them.
+TEST(LayoutAvoid, AnOutwardRoundedFootprintIsNoWitness) {
+  et::Package p;
+  p.t().root = p.seq({p.frames(10)});
+  const std::uint32_t o = square(p, 0.25);
+  p.base(o, P::StrokeWidth, et::constant({0.5}));
+  const std::uint32_t label = square(p, 0.25);
+  avoid(p, label, {{1, 0}}, {o}, 0.25);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (1, 0): the build could not separate it from Path (node 1, scene.py:11)")) << m[0];
+  EXPECT_FALSE(has(m[0], "in the way")) << m[0];
+}
+
+// An obstacle over the label's one candidate shows only at frames 0 and 99: the frame witnessed
+// and the span not proven clear are said apart.
+TEST(LayoutAvoid, TheWitnessedFrameIsSaidApartFromTheUnprovenSpan) {
+  et::Package p;
+  const std::uint32_t at0 = p.fixed(0), at1 = p.fixed(0), at99 = p.fixed(0);
+  p.t().root = p.par({p.frames(100), p.seq({at0, p.frames(1), at1}), p.seq({p.frames(99), at99})});
+  const std::uint32_t o = square(p, 0.3, kUR);
+  filled(p, o);
+  p.base(o, P::Visible, et::constant({0}));
+  show(p, o, at0, 1);
+  show(p, o, at1, 0);
+  show(p, o, at99, 1);
+  const std::uint32_t label = square(p, 0.2);
+  avoid(p, label, {kUR}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto m = messages_of(d, "AVOID_NO_CLEAR_CANDIDATE");
+  ASSERT_EQ(m.size(), 1u) << et::messages(d);
+  print(d);
+  EXPECT_TRUE(has(m[0], "candidate 0 (0.5, 0.5): Path (node 1, scene.py:11) is in the way at frame 0 (not proven clear "
+                        "over frames 0-99)"))
+      << m[0];
+}
+
+// The label's presence is taken once (the trial refused, the fallback answered); its obstacle
+// follows a Spring, which the range evaluator refuses: the refusal names the Spring and not the
+// trial, which the fallback answered.
+TEST(LayoutAvoid, AnAnsweredTrialRefusalIsNoCause) {
+  et::Package p;
+  const std::uint32_t sprung = square(p, 0.1, {-3, -3});
+  const std::uint32_t all = p.frames(30);
+  p.t().root = p.seq({all});
+  p.spring(sprung, P::Translation, all, et::constant({-2, -3, 0}), 40, 6);
+  const std::uint32_t o = square(p, 0.3);
+  filled(p, o);
+  p.base(o, P::Translation,
+         et::expr({read(p, sprung, S::ReadChannel::Property, 0).id, p.b.constant(3).id, p.b.constant(0).id}));
+  const std::uint32_t label = square(p, 0.2);
+  progress(p, label, P::Visible, all, {ev::lt(p.b.constant(1), captured(p, label, S::ReadChannel::World, 12))});
+  avoid(p, label, {{5, 0}}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  print(d);
+  ASSERT_TRUE(d.has_errors());
+  bool spring = false;
+  for (const ir::Diagnostic& x : d.items()) {
+    EXPECT_FALSE(has(x.message, "on trial")) << x.message;
+    spring = spring || has(x.message, "Spring");
+  }
+  EXPECT_TRUE(spring) << et::messages(d);
+}
+
+// ------------------------------------------------------------------ 11. cost
+
+// The figures for the slot report and for C1 (run with --gtest_also_run_disabled_tests): the
+// fixture's build through layout with and without avoidance, median of five; and per place() and
+// per candidate on the fixture and on a composed scene of 50 avoiding labels and 200 moving
+// obstacles.
+TEST(LayoutAvoid, DISABLED_Figures) {
+  using Clock = std::chrono::steady_clock;
+  const auto median = [](std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return v[v.size() / 2];
+  };
+  const auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
+  for (const bool avoiding : {false, true}) {
+    std::vector<double> times;
+    for (int k = 0; k < 5; ++k) {
+      Scene1 s(avoiding);
+      ir::Diagnostics d;
+      const auto t0 = Clock::now();
+      auto x = run(s.p, d);
+      times.push_back(ms(t0));
+      ASSERT_TRUE(x) << et::messages(d);
+    }
+    std::printf("FIGURE fixture build through layout, %s avoidance: median of 5 %.3f ms (", avoiding ? "with" : "without",
+                median(times));
+    for (const double t : times) std::printf(" %.3f", t);
+    std::printf(" )\n");
+    if (avoiding) {
+      const jl::AvoidWork& w = jl::last_avoid_work();
+      std::printf("FIGURE fixture pass: close+create %.3f ms, %llu candidates in %.3f ms (%.3f ms each), %llu ranges\n",
+                  w.close_ns / 1e6, (unsigned long long)w.candidates, w.choose_ns / 1e6,
+                  w.choose_ns / 1e6 / double(w.candidates), (unsigned long long)w.ranges);
+    }
+  }
+  // 200 obstacles of half-size 0.05 on a 20 by 10 grid (0.7 by 0.8 apart), each sliding 0.2 right
+  // and 0.3 up over the scene's 120 frames, so it crosses the places above it; 50 labels of
+  // half-size 0.08, each beside one obstacle with four candidates (UR, UL, DR, DL at 0.25), avoiding
+  // every obstacle and every label before it. UR and UL are crossed, so each label takes DR.
+  std::vector<double> times;
+  jl::AvoidWork w;
+  std::unique_ptr<Staged> last;
+  std::vector<std::uint32_t> obstacles, labels;
+  for (int k = 0; k < 5; ++k) {
+    et::Package p;
+    const std::uint32_t move = p.frames(120);
+    p.t().root = p.seq({move});
+    obstacles.clear();
+    labels.clear();
+    std::vector<XY> at;
+    for (int i = 0; i < 20; ++i)
+      for (int j = 0; j < 10; ++j) {
+        const XY c{-6.65 + 0.7 * i, -3.6 + 0.8 * j};
+        const std::uint32_t o = square(p, 0.05, c);
+        p.tween(o, P::Translation, move, et::constant({c[0], c[1], 0}), et::constant({c[0] + 0.2, c[1] + 0.3, 0}));
+        obstacles.push_back(o);
+        at.push_back(c);
+      }
+    for (int l = 0; l < 50; ++l) {
+      const XY c = at[std::size_t(l * 4)];
+      const std::uint32_t label = square(p, 0.08);
+      std::vector<std::uint32_t> avoid_these = obstacles;
+      avoid_these.insert(avoid_these.end(), labels.begin(), labels.end());
+      avoid(p, label, {{c[0] + 0.25, c[1] + 0.25}, {c[0] - 0.25, c[1] + 0.25}, {c[0] + 0.25, c[1] - 0.25},
+                       {c[0] - 0.25, c[1] - 0.25}},
+            avoid_these, 0.05);
+      labels.push_back(label);
+    }
+    ir::Diagnostics d;
+    const auto t0 = Clock::now();
+    auto x = run(p, d);
+    times.push_back(ms(t0));
+    ASSERT_TRUE(x) << et::messages(d);
+    w = jl::last_avoid_work();
+    last = std::move(x);
+  }
+  std::printf("FIGURE 50 labels x 200 obstacles, build through layout: median of 5 %.1f ms\n", median(times));
+  std::printf("FIGURE 50x200 pass (last run): close+create %.3f ms; %u place() in %.3f ms (%.3f ms each); "
+              "%llu candidates in %.3f ms (%.3f ms each); %llu ranges\n",
+              w.close_ns / 1e6, w.places, w.place_ns / 1e6, w.place_ns / 1e6 / std::max(1u, w.places),
+              (unsigned long long)w.candidates, w.choose_ns / 1e6, w.choose_ns / 1e6 / double(w.candidates),
+              (unsigned long long)w.ranges);
+  // What place() costs beyond its own repack: it clears every answer, so the next node's queries
+  // of obstacles that do not depend on the node placed start cold. On the built package: the 200
+  // obstacles' presence and footprints over the scene cold, warm, and cold again after one place().
+  ir::Diagnostics d;
+  auto file = last->build->closed_so_far(d);
+  ASSERT_TRUE(file) << et::messages(d);
+  auto container = ir::parse_container(file->file, ir::Verify::Full, d);
+  ASSERT_TRUE(container) << et::messages(d);
+  auto r = ev::RangeEvaluator::create(*container, d);
+  ASSERT_TRUE(r) << et::messages(d);
+  const std::int64_t end = ev::FrameGrid(60, 1).frame_start(121);
+  const auto all = [&]() {
+    const auto t0 = Clock::now();
+    for (const std::uint32_t o : obstacles) {
+      EXPECT_TRUE(r->visible(o, 0, end, d));
+      EXPECT_TRUE(r->footprint(o, 0, end, d));
+    }
+    return ms(t0);
+  };
+  const double cold = all(), warm = all();
+  const ev::PlacedPose moved[1] = {{1, {0, 0}}};
+  const auto t0 = Clock::now();
+  ASSERT_TRUE(r->place(labels[0], moved, d)) << et::messages(d);
+  const double place = ms(t0), after = all();
+  std::printf("FIGURE 200 obstacles' presence and footprint over the scene: cold %.3f ms, warm %.3f ms; one place() "
+              "%.3f ms, then cold again %.3f ms\n",
+              cold, warm, place, after);
+}
+
+}  // namespace

@@ -87,10 +87,12 @@ bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts,
   result->depth = kEm * c.depth;
   // The Glyph children, in node order, and their keys.
   auto& nodes = b.object().composition->nodes;
-  std::vector<GlyphKey> declared;
+  std::vector<GlyphDecl> declared;
   for (std::uint32_t i : glyphs) {
     const auto* g = nodes[i]->kind.AsGlyph();
-    declared.push_back({g->source_start, g->source_end, g->ordinal});
+    GlyphDecl& decl = declared.emplace_back();
+    decl.key = {g->source_start, g->source_end, g->ordinal};
+    for (const S::GlyphAlt& a : g->alternates) decl.alternates.push_back({a.source_start(), a.source_end(), a.ordinal()});
   }
   if (!glyphs.empty()) {
     const auto keys = item_keys(ts.ranges());
@@ -105,7 +107,14 @@ bool typeset_stage(ir::PackageBuild& b, std::uint32_t node, const Typeset& ts,
       result->items.emplace_back(S::ResourceRef(slot->second), flatbuffers::span<const double, 6>(m.data(), 6),
                                  it.source_start, it.source_end, keys[i].ordinal, it.flags);
     }
-    for (std::size_t k = 0; k < glyphs.size(); ++k) nodes[glyphs[k]]->kind.AsGlyph()->item = (*bound)[k];
+    for (std::size_t k = 0; k < glyphs.size(); ++k) {
+      S::GlyphT& g = *nodes[glyphs[k]]->kind.AsGlyph();
+      g.item = (*bound)[k][0];
+      for (std::size_t c = 1; c < (*bound)[k].size(); ++c) {
+        const S::GlyphAlt& a = g.alternates[c - 1];
+        g.alternates[c - 1] = S::GlyphAlt(a.source_start(), a.source_end(), a.ordinal(), (*bound)[k][c]);
+      }
+    }
   }
   if (!b.object().baked) b.object().baked = std::make_unique<S::BakedT>();
   b.object().baked->typeset.push_back(std::move(result));
@@ -117,12 +126,12 @@ std::unique_ptr<Built> build_typeset(Package& s, const std::vector<std::uint32_t
                                      GlyphBinding binding) {
   const auto wire = s.wire();  // the build keeps spans into it until finish
   auto pb = ir::PackageBuild::from_wire(wire, d);
-  if (!pb || !ir::validate_stage(*pb, d) || !ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) ||
-      !ir::bake_stage(*pb, d))
-    return nullptr;
+  // Typeset after validation, as the daemon's build orders it: the bakes see the package typeset.
+  if (!pb || !ir::validate_stage(*pb, d)) return nullptr;
   const auto children = glyph_children(*pb);
   for (auto node : nodes)
     if (!typeset_stage(*pb, node, ts, children[node], d, binding)) return nullptr;
+  if (!ir::solve_stage(*pb, d) || !ir::resolve_stage(*pb, d) || !ir::bake_stage(*pb, d)) return nullptr;
   if (before_entities) before_entities(*pb);
   if (!ir::entity_stage(*pb, d)) return nullptr;
   auto built = pb->finish(d);
@@ -141,7 +150,7 @@ void style(Package& s, std::uint32_t n) {
 
 // An Equation node at (x, y), with a Glyph child per item when `glyphs`.
 std::uint32_t equation(Package& s, const std::string& tex, const Typeset& ts, bool glyphs, std::string key,
-                       std::array<double, 2> at, bool text) {
+                       std::array<double, 2> at, bool text, std::uint32_t alternates) {
   S::NodeKindUnion k;
   if (text) {
     S::TextT t;
@@ -162,7 +171,13 @@ std::uint32_t equation(Package& s, const std::string& tex, const Typeset& ts, bo
   style(s, e);
   if (glyphs) {
     const auto keys = item_keys(ts.ranges());
-    for (const GlyphKey& gk : keys) {
+    for (std::size_t j = 0; j < keys.size(); ++j) {
+      const GlyphKey& gk = keys[j];
+      if (j >= 1 && j <= alternates) {  // the first glyph's alternate
+        auto& first = s.pkg->composition->nodes[e + 1]->kind.AsGlyph()->alternates;
+        first.emplace_back(gk.start, gk.end, gk.ordinal, kNoItem);
+        continue;
+      }
       S::GlyphT g;
       g.source_start = gk.start;
       g.source_end = gk.end;

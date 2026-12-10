@@ -84,3 +84,13 @@ fix = "End the pose after the spans that govern, or give it no span; the message
 severity = "warning"
 summary = "A layout pose declares a span and moves no node: with it left out of its end (every other pose of that end applied) every node with a box sits where it sits with it, so nothing travels over the span and whatever changes there steps at its end."
 fix = "Give the pose no span, or check which pose of that end makes the change (another pose of that end may make it unnecessary); the message names the pose."
+
+[AVOID_NO_CLEAR_CANDIDATE]
+severity = "error"
+summary = "At a key pose of a node placed by avoidance (frame 0, or a re-choice pose declared on it), the build proved none of its candidates clear of its obstacles, by its clearance, over the time that choice determines (the way there included). Per candidate it names the obstacle in the way and the frames at which they are found to meet, or the pair it could not separate at its resolution."
+fix = "Declare a re-choice pose where the way clears (.animate(...).avoid()), add a candidate, take the obstacle out of avoid=, or give a re-choice run_time=0 where only the way there is blocked; the message names each candidate's obstacle and frames."
+
+[AVOID_OBSTACLE_UNBOUNDED]
+severity = "warning"
+summary = "An obstacle of a node placed by avoidance has an unbounded footprint (a plane with no ranges), so it is taken as background and obstructs nothing."
+fix = "Name the bounded things drawn on it as obstacles instead; the message names the obstacle and the node."
