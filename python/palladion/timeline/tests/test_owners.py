@@ -928,7 +928,8 @@ def _orders_agree(s) -> bool:
                 SL._apply(ev, sl, plans, fps)
             except (SL.ManimRaises, SL.Unmodelled) as e:
                 return sorted(writes), (ev.index, type(e).__name__), None
-            writes.append((ev.index, tuple(w.key() for w in sl.writes[n:])))
+            if sl.writes[n:]:  # an event that writes nothing is no answer (nor is it past a raise)
+                writes.append((ev.index, tuple(w.key() for w in sl.writes[n:])))
         return sorted(writes), None, sorted((k, tuple(map(id, v))) for k, v in sl.edited.items())
 
     base, out, cur, n = answers(order.events), [True], [], len(order.events)
