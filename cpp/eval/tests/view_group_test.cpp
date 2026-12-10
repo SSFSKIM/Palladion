@@ -1,0 +1,832 @@
+// C3 V1's view group (package.fbs Composition.view_group, snapshot.fbs Draw2D.scene_map; the
+// composite's AD4): the 2D camera's content hangs from a group whose transform is the camera's,
+// and nothing below the group depends on the camera except where a draw lands on the frame.
+//
+// The property, in place of a list of cases: with the view group's transform at any invertible
+// value, constant or animated, every draw under it has the same geometry bytes, scene map, paint,
+// stroke and opacity as with the identity; only `transform` differs. Its named exceptions, each
+// with its reason:
+// - the cut of a curve to the box about the view (frame_snapshot.cpp drawn_path): what the frame
+//   shows decides which segments are drawn;
+// - a function curve's sampling, which follows the octave of its drawn stretch and nothing finer
+//   (scene.cpp run_geometry: the tolerance rounds down to a power of two), so that a zoomed curve
+//   stays within the frame's tolerance; its ends are the same bits at every octave
+//   (ACurvesSampling* below);
+// - an unframed World or box read, which answers in world coordinates by definition: camera
+//   content is read framed (Read.frame, V3's SDK).
+// Sites of other owners that break it are strict expected failures here (each names its site and
+// owner): it fails when the site is fixed, and the owner turns it into the property.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../src/scene_impl.h"
+#include "palladion/curve/scene_map.h"
+#include "palladion/curve/stroke.h"
+#include "palladion/eval/range.h"
+#include "palladion/eval/validate.h"
+#include "palladion/ir/snapshot.h"
+#include "view_group_scene.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using V = S::PathVerb;
+using Camera = std::function<void(Package&, std::uint32_t mark, const ViewContent&)>;
+
+constexpr float kIdentity2[6] = {1, 0, 0, 1, 0, 0};
+
+/// A package with a view group (a Group under the root) holding view_content, its camera set by `camera`.
+std::unique_ptr<Built> camera_scene(const Camera& camera, ViewContent* content = nullptr,
+                                    std::uint32_t* mark_out = nullptr, bool morph = true) {
+  Package s;
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->nodes[mark]->key = "view";
+  s.pkg->composition->view_group = mark;
+  ViewContent c = view_content(s, mark, mark, morph);
+  if (camera) camera(s, mark, c);
+  if (content) *content = c;
+  if (mark_out) *mark_out = mark;
+  return build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+}
+
+Camera constant_camera(std::array<double, 3> scale, std::array<double, 3> translation) {
+  return [=](Package& s, std::uint32_t mark, const ViewContent&) {
+    s.base(mark, P::Scale, constant({scale[0], scale[1], scale[2]}));
+    s.base(mark, P::Translation, constant({translation[0], translation[1], translation[2]}));
+  };
+}
+
+bool same_floats(const S::Affine2f* a, const S::Affine2f* b) {
+  return !a == !b && (!a || std::memcmp(a, b, sizeof(S::Affine2f)) == 0);
+}
+bool is_identity(const S::Affine2f* m) { return m && std::memcmp(m->m()->data(), kIdentity2, sizeof kIdentity2) == 0; }
+
+/// Whether two draws are the same but for `transform`: geometry bytes, scene map, paint, stroke,
+/// opacity and fill rule, each by its bits.
+std::string differs(const S::Draw2D& a, const S::Draw2D& b) {
+  if (a.entity() != b.entity()) return "entity";
+  if (a.geometry_type() != b.geometry_type()) return "geometry kind";
+  if (const auto* g = a.geometry_as_PathGeometry())
+    if (std::memcmp(g->path(), b.geometry_as_PathGeometry()->path(), sizeof(S::Hash256)) != 0) return "path resource";
+  if (const auto* g = a.geometry_as_InlinePath()) {
+    const auto* h = b.geometry_as_InlinePath();
+    if (g->verbs()->size() != h->verbs()->size() ||
+        std::memcmp(g->verbs()->data(), h->verbs()->data(), g->verbs()->size()) != 0)
+      return "inline verbs";
+    if (g->points()->size() != h->points()->size() ||
+        std::memcmp(g->points()->data(), h->points()->data(), g->points()->size() * sizeof(S::Vec2f)) != 0)
+      return "inline points";
+  }
+  if (!same_floats(a.scene_map(), b.scene_map())) return "scene map";
+  if (a.fill_rule() != b.fill_rule() || std::bit_cast<std::uint32_t>(a.opacity()) != std::bit_cast<std::uint32_t>(b.opacity()))
+    return "fill rule or opacity";
+  if (std::memcmp(a.paint_as_SolidPaint()->color(), b.paint_as_SolidPaint()->color(), sizeof(S::Vec4f)) != 0)
+    return "paint";
+  if (!a.stroke() != !b.stroke()) return "stroke presence";
+  if (a.stroke() && (std::bit_cast<std::uint32_t>(a.stroke()->width()) != std::bit_cast<std::uint32_t>(b.stroke()->width()) ||
+                     a.stroke()->join() != b.stroke()->join() || a.stroke()->cap() != b.stroke()->cap() ||
+                     std::bit_cast<std::uint32_t>(a.stroke()->miter_limit()) !=
+                         std::bit_cast<std::uint32_t>(b.stroke()->miter_limit())))
+    return "stroke";
+  return {};
+}
+
+/// The overlay's draws of shutter step k (a collapsed overlay's one step stands for every step),
+/// leaving out `skip`'s entities.
+std::vector<const S::Draw2D*> draws_at(const S::FrameSnapshot& snap, std::uint32_t k, const std::vector<std::uint32_t>& skip) {
+  const auto* steps = snap.overlay()->steps();
+  const auto* step = steps->Get(steps->size() == 1 ? 0 : k);
+  std::vector<const S::Draw2D*> out;
+  if (step->draws())
+    for (const S::Draw2D* d : *step->draws())
+      if (std::find(skip.begin(), skip.end(), d->entity()) == skip.end()) out.push_back(d);
+  return out;
+}
+
+std::uint32_t entity_of(const SceneEvaluator& e, std::uint32_t node) { return impl_of(e).nodes[node].entity; }
+
+// ------------------------------------------------------------------ validation
+
+struct Refusal {
+  const char* name;
+  std::function<void(Package&, std::uint32_t mark)> make;
+  const char* message;  // a part of the refusal's text; empty: accepted
+};
+
+TEST(ViewGroup, WhatTheViewGroupMayNameIsChecked) {
+  using Emb = S::Embedding;
+  auto path = [](Package& s, std::uint32_t parent) { return s.path(parent, unit_square()); };
+  const std::vector<Refusal> cases = {
+      {"a group under the root", [](Package&, std::uint32_t) {}, ""},
+      {"the root", [](Package& s, std::uint32_t) { s.pkg->composition->view_group = 0; }, ""},
+      {"no node", [](Package& s, std::uint32_t) { s.pkg->composition->view_group = 99; }, "node 99 does not exist"},
+      {"a path", [&](Package& s, std::uint32_t mark) { s.pkg->composition->view_group = path(s, mark); },
+       "the view group is a Group"},
+      {"in-world itself",
+       [](Package& s, std::uint32_t mark) { s.pkg->composition->nodes[mark]->embedding = Emb::PlanarInWorld; },
+       "is PlanarInWorld content; the view group is Screen content"},
+      {"under a card",
+       [](Package& s, std::uint32_t mark) {
+         const std::uint32_t card = s.group(0, Emb::PlanarInWorld);
+         const std::uint32_t inner = s.group(card, Emb::Screen);
+         s.pkg->composition->view_group = inner;
+         (void)mark;
+       },
+       "which is PlanarInWorld content"},
+      {"a layout item",
+       [](Package& s, std::uint32_t mark) { s.pkg->composition->nodes[mark]->layout_item = std::make_unique<S::LayoutItemT>(); },
+       "is an item of a layout container"},
+      {"placed by avoidance",
+       [](Package& s, std::uint32_t mark) {
+         auto a = std::make_unique<S::AvoidT>();
+         a->candidates.emplace_back(0, 0);
+         a->clearance = 0.1;
+         s.pkg->composition->nodes[mark]->avoid = std::move(a);
+       },
+       "is placed by avoidance"},
+      {"a card under it", [&](Package& s, std::uint32_t mark) { path(s, s.group(mark, Emb::PlanarInWorld)); },
+       "is PlanarInWorld content under the view group"},
+      {"Curve3D under it",
+       [&](Package& s, std::uint32_t mark) { s.pkg->composition->nodes[path(s, mark)]->embedding = Emb::Curve3D; },
+       "is Curve3D content under the view group"},
+      {"a surface under it", [](Package& s, std::uint32_t mark) { s.mesh(mark); }, "is a Surface under the view group"},
+      {"a camera under it", [](Package& s, std::uint32_t mark) { s.camera(mark); }, "is a Camera under the view group"},
+      {"a light under it", [](Package& s, std::uint32_t mark) { s.light(mark); }, "is a Light under the view group"},
+      {"a card beside it", [](Package& s, std::uint32_t) { s.path(s.group(0, Emb::PlanarInWorld), unit_square()); }, ""},
+      {"a tracker and a group under it",
+       [](Package& s, std::uint32_t mark) {
+         S::NodeKindUnion k;
+         k.Set(S::TrackerT{});
+         s.add(std::move(k), s.group(mark), "ValueTracker");
+       },
+       ""},
+      {"a flex container under it",
+       [](Package& s, std::uint32_t mark) {
+         S::NodeKindUnion k;
+         k.Set(S::FlexContainerT{});
+         s.add(std::move(k), mark, "Flex");
+       },
+       "is a FlexContainer under the view group"},
+  };
+  for (const Refusal& c : cases) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    path(s, mark);
+    c.make(s, mark);
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    if (!*c.message) {
+      EXPECT_TRUE(ok) << messages(d);
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    const std::string all = messages(d);
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
+    EXPECT_NE(all.find(c.message), std::string::npos) << all;
+  }
+}
+
+// A tracker under the group (V3's compile hangs a scene's read trackers at its root) that drives a
+// node under it: it builds and renders, the node's draws carrying their scene map.
+TEST(ViewGroup, ATrackerUnderTheGroupDrivesItsContent) {
+  Package s;
+  const std::uint32_t span = s.frames(10);
+  s.t().root = span;
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  s.base(mark, P::Scale, constant({2, 2, 1}));
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  const std::uint32_t tracker = s.add(std::move(k), mark, "ValueTracker");
+  s.tween(tracker, P::Value, span, constant({0, 0}), constant({1.5, 0}));
+  auto r = std::make_unique<S::ReadT>();
+  r->node = tracker;
+  r->channel = S::ReadChannel::Property;
+  r->property = P::Value;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E x = s.b.read(0), zero = s.b.constant(0.0);
+  const std::uint32_t dot = s.path(mark, unit_square());
+  s.base(dot, P::FillOpacity, constant({1}));
+  s.base(dot, P::StrokeWidth, constant({0}));  // the fill alone
+  s.base(dot, P::Translation, expr({x.id, zero.id, zero.id}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t f : {0, 5, 10}) {
+    const auto bytes = snapshot_of(*e, f);
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(draws->size(), 1u);
+    const S::Draw2D& d = *draws->Get(0);
+    ASSERT_NE(d.scene_map(), nullptr);
+    EXPECT_EQ(d.scene_map()->m()->Get(4), float(1.5 * double(f) / 10));  // the tracker's value, in scene units
+    EXPECT_EQ(d.transform()->m()->Get(4), float(2 * 1.5 * double(f) / 10));
+  }
+}
+
+// ------------------------------------------------------------------ the member's presence
+
+// Every overlay draw of a node under the group carries its scene map at every frame and shutter
+// step, the camera's identity included; a draw outside it carries none.
+TEST(ViewGroup, EveryDrawUnderTheGroupCarriesItsSceneMapAndNoOtherDoes) {
+  for (const bool moving : {false, true}) {
+    SCOPED_TRACE(moving ? "a moving camera" : "the identity camera");
+    Package s;
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    ViewContent c = view_content(s, mark, mark);
+    const std::uint32_t hud = s.path(0, unit_square());  // outside the group
+    s.base(hud, P::StrokeWidth, constant({0.05}));
+    s.base(hud, P::FillOpacity, constant({1}));
+    if (moving) s.tween(mark, P::Scale, c.a, constant({1, 1, 1}), constant({3, 3, 1}));
+    auto b = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const std::uint32_t outside = entity_of(*e, hud);
+    std::size_t under = 0;
+    for (std::int64_t f = 0; f <= e->duration(); f += 3)
+      for (std::uint32_t steps : {1u, 4u}) {
+        const auto bytes = snapshot_of(*e, f, steps);
+        for (const S::OverlayStep* step : *root(bytes).overlay()->steps())
+          for (const S::Draw2D* d : *step->draws()) {
+            if (d->entity() == outside) {
+              EXPECT_EQ(d->scene_map(), nullptr) << "frame " << f;
+            } else {
+              EXPECT_NE(d->scene_map(), nullptr) << "frame " << f << ", entity " << d->entity();
+              ++under;
+            }
+          }
+      }
+    EXPECT_GT(under, 100u);
+  }
+}
+
+// Points already placed (a node right under the group with no transform of its own, as V7's
+// float64 writer leaves them) carry the identity: present, not absent.
+TEST(ViewGroup, AlreadyPlacedPointsCarryTheIdentity) {
+  Package s;
+  s.t().root = s.frames(4);
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  s.base(mark, P::Scale, constant({3, 3, 1}));
+  s.base(mark, P::Translation, constant({1, 2, 0}));
+  const std::uint32_t placed = s.path(mark, unit_square());
+  s.base(placed, P::StrokeWidth, constant({0.05}));
+  s.base(placed, P::FillOpacity, constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_EQ(draws->size(), 2u);  // a fill and a stroke
+  for (const S::Draw2D* d : *draws) {
+    EXPECT_TRUE(is_identity(d->scene_map()));
+    const float want[6] = {3, 0, 0, 3, 1, 2};
+    EXPECT_EQ(std::memcmp(d->transform()->m()->data(), want, sizeof want), 0);
+    const curve::Affine m = curve::scene_map(*d);
+    EXPECT_EQ(m, (curve::Affine{1, 0, 0, 1, 0, 0}));
+  }
+}
+
+// The scene map is the product of the locals below the group, in double, narrowed once; a card's
+// draws keep `transform` as theirs and carry none; and the snapshot's validation refuses a scene
+// map that is not finite and one on a card's draw.
+TEST(ViewGroup, TheSceneMapIsTheProductBelowTheGroupAndACardCarriesNone) {
+  Package s;
+  s.t().root = s.frames(4);
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  s.base(mark, P::Scale, constant({0.37, 0.37, 1}));
+  s.base(mark, P::Translation, constant({-5.5, 3.25, 0}));
+  const std::uint32_t holder = s.group(mark);
+  s.base(holder, P::Translation, constant({0.1, 0.2, 0}));
+  s.base(holder, P::Scale, constant({3, 3, 1}));
+  const std::uint32_t inner = s.path(holder, unit_square());
+  s.base(inner, P::Translation, constant({0.3, 0, 0}));
+  s.base(inner, P::Scale, constant({0.7, 0.9, 1}));
+  s.base(inner, P::FillOpacity, constant({1}));
+  s.base(inner, P::StrokeWidth, constant({0}));  // the fill alone
+  s.camera();
+  const std::uint32_t card = s.group(0, S::Embedding::PlanarInWorld);
+  const std::uint32_t on_card = s.path(card, unit_square());
+  s.base(on_card, P::FillOpacity, constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);
+  const S::FrameSnapshot& snap = root(bytes);
+  const auto* draws = snap.overlay()->steps()->Get(0)->draws();
+  ASSERT_EQ(draws->size(), 1u);
+  // holder: T(0.1, 0.2) S(3); inner: T(0.3, 0) S(0.7, 0.9). In double: x' = 3 (0.7 x + 0.3) + 0.1.
+  const double want[6] = {3 * 0.7, 0, 0, 3 * 0.9, 3 * 0.3 + 0.1, 0.2};
+  const float* got = draws->Get(0)->scene_map()->m()->data();
+  for (int k = 0; k < 6; ++k) EXPECT_EQ(got[k], float(want[k])) << k;
+  ASSERT_EQ(snap.tier1()->cards()->size(), 1u);
+  for (const S::Draw2D* d : *snap.tier1()->cards()->Get(0)->draws()) EXPECT_EQ(d->scene_map(), nullptr);
+
+  // The snapshot's validation: a scene map of NaN, and one on a card's draw.
+  auto broken = [&](const std::function<void(S::FrameSnapshotT&)>& edit) {
+    std::unique_ptr<S::FrameSnapshotT> t(snap.UnPack());
+    edit(*t);
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::FrameSnapshot::Pack(fbb, t.get()));
+    const std::vector<std::uint8_t> out(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+    std::string all;
+    for (const ir::Diagnostic& x : ir::validate_snapshot(out, 1, ir::producer_snapshot_checks()).items())
+      all += x.message + "\n";
+    return all;
+  };
+  const float nan[6] = {std::numeric_limits<float>::quiet_NaN(), 0, 0, 1, 0, 0};
+  EXPECT_NE(broken([&](S::FrameSnapshotT& t) {
+              t.overlay->steps[0]->draws[0]->scene_map = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(nan));
+            }).find("scene_map"),
+            std::string::npos);
+  EXPECT_NE(broken([&](S::FrameSnapshotT& t) {
+              t.tier1->cards[0]->draws[0]->scene_map =
+                  std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(kIdentity2));
+            }).find("present on a card's draw"),
+            std::string::npos);
+  EXPECT_EQ(broken([](S::FrameSnapshotT&) {}), "");
+}
+
+// ------------------------------------------------------------------ the stroke's test in scene units
+
+// One package whose camera passes through zooms from 1e-3 to 1e3 and positions out to hundreds of
+// frame units: a subpath whose ends pass Manim's coincidence test in scene units by about 9% of its
+// margin is joined at every frame, and one whose ends fail it by about 9% is capped at every frame,
+// as curve::stroke_draw decides from curve::scene_map. Before the view group's scene map, the
+// draw's transform carried the zoom, and at small zooms the absolute term of the test joined both.
+TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
+  Package s;
+  const std::uint32_t span = s.frames(61);
+  s.t().root = span;
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  {
+    const E t = s.b.param(0);  // clip-local seconds, 0 to about 1
+    const E zoom = exp(std::log(10.0) * (6.0 * t - 3.0));
+    const E one = s.b.constant(1.0), zero = s.b.constant(0.0);
+    s.expr_clip(mark, P::Scale, span, {zoom.id, zoom.id, one.id});
+    const E x = 300.0 * (t * t) - 150.0 * t, y = 2.5 - 220.0 * (t * t * t), z = zero;
+    s.expr_clip(mark, P::Translation, span, {x.id, y.id, z.id});
+  }
+  const std::uint32_t holder = s.group(mark);
+  s.base(holder, P::Translation, constant({1, 0.5, 0}));
+  s.base(holder, P::Scale, constant({2, 2, 1}));
+  // In scene units the first point is (1, 0.5) and the last (1 + 2 dx, 0.5): Manim's test passes
+  // at |2 dx| <= 1e-6 + 1e-5 (1 + 2 dx), about 1.1e-5.
+  auto open = [&](double dx) {
+    const std::uint32_t n = s.path(holder, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo},
+                                                     {0, 0, 0.4, 0.3, 0.2, 0.6, dx, 0}));
+    s.base(n, P::StrokeWidth, constant({0.04}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+    return n;
+  };
+  const std::uint32_t joined = open(5e-6), capped = open(6e-6);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const double px = 1920 / (8.0 * 16 / 9);  // the Package's frame
+  double least = std::numeric_limits<double>::infinity(), most = 0;
+  for (std::int64_t f = 0; f <= 61; ++f) {
+    const auto bytes = snapshot_of(*e, f);
+    for (const S::Draw2D* d : *root(bytes).overlay()->steps()->Get(0)->draws()) {
+      const bool want = d->entity() == entity_of(*e, joined);
+      ASSERT_TRUE(want || d->entity() == entity_of(*e, capped));
+      ir::Hash hash;
+      std::memcpy(hash.bytes.data(), d->geometry_as_PathGeometry()->path()->bytes()->data(), 32);
+      const auto resource = e->resource(hash);
+      ASSERT_TRUE(resource);
+      const auto* data = flatbuffers::GetRoot<S::PathData>(resource->data());
+      // The test on the points in scene units, in double, as stroke_draw takes it.
+      const curve::Affine m = curve::scene_map(*d);
+      auto scene = [&](std::uint32_t k) {
+        const double x = data->points()->Get(2 * k), y = data->points()->Get(2 * k + 1);
+        return std::array<double, 2>{double(m.a) * x + double(m.c) * y + double(m.e),
+                                     double(m.b) * x + double(m.d) * y + double(m.f)};
+      };
+      const auto first = scene(0), last = scene(3);
+      EXPECT_EQ(curve::manim_points_equal_2d(first[0], first[1], last[0], last[1]), want) << "frame " << f;
+      // And stroke_draw's own decision: a joined subpath is stroked closed, so its outline is not
+      // the open stroke's.
+      const float* t = d->transform()->m()->data();
+      const curve::Affine to_px = curve::Affine{float(px), 0, 0, float(-px), 960, 540} *
+                                  curve::Affine{t[0], t[1], t[2], t[3], t[4], t[5]};
+      std::vector<curve::Verb> verbs;
+      std::vector<curve::Point> local, device;
+      for (std::uint32_t k = 0; k < 4; ++k) {
+        verbs.push_back(k == 0 ? curve::Verb::Move : curve::Verb::Line);
+        local.push_back({float(data->points()->Get(2 * k)), float(data->points()->Get(2 * k + 1))});
+        device.push_back(to_px.apply(local.back()));
+      }
+      const curve::StrokeStyle style{2.0f, curve::Cap::Butt, curve::Join::Miter, 4};
+      const curve::Path dev = curve::Path::from(verbs, device);
+      const curve::Path drawn = curve::stroke_draw(curve::Path::from(verbs, local), m, dev, style, 0.25f);
+      const curve::Path open_stroke = curve::stroke(dev, style, 0.25f);
+      EXPECT_EQ(!(drawn.verbs() == open_stroke.verbs() && drawn.points() == open_stroke.points()), want)
+          << "frame " << f;
+      least = std::min(least, double(t[0]));
+      most = std::max(most, double(t[0]));
+    }
+  }
+  EXPECT_LE(least, 1.1e-3 * 2);  // the zooms spanned, times the holder's scale of 2
+  EXPECT_GE(most, 0.9e3 * 2);
+}
+
+// ------------------------------------------------------------------ the invariance property
+
+struct Variant {
+  const char* name;
+  Camera camera;
+};
+
+std::vector<Variant> variants() {
+  return {
+      {"a constant zoom, turn and move",
+       [](Package& s, std::uint32_t mark, const ViewContent&) {
+         s.base(mark, P::Scale, constant({1.7, 1.7, 1}));
+         s.base(mark, P::Rotation, constant({0, 0, std::sin(0.15), std::cos(0.15)}));
+         s.base(mark, P::Translation, constant({2, -1, 0}));
+       }},
+      {"a zoom of 1e-3 far off", constant_camera({1e-3, 1e-3, 1}, {500, -300, 0})},
+      {"a zoom of 1e3", constant_camera({1e3, 1e3, 1}, {-0.123, 4.56, 0})},
+      {"a zoom of 1e-7 farther off", constant_camera({1e-7, 1e-7, 1}, {3000, -2000, 0})},
+      {"an uneven scale", constant_camera({2, 0.5, 1}, {0, 0, 0})},
+      {"an animated zoom and pan",
+       [](Package& s, std::uint32_t mark, const ViewContent& c) {
+         s.tween(mark, P::Scale, c.a, constant({1, 1, 1}), constant({3.3, 3.3, 1}));
+         s.tween(mark, P::Translation, c.b, constant({0, 0, 0}), constant({-4.4, 1.7, 0}));
+       }},
+      {"an animated turn",
+       [](Package& s, std::uint32_t mark, const ViewContent& c) {
+         s.tween(mark, P::Angle, c.a, constant({0}), constant({1.1}));
+         s.tween(mark, P::Scale, c.b, constant({0.6, 0.6, 1}), constant({0.25, 0.25, 1}));
+       }},
+  };
+}
+
+/// The property, for one variant against the identity, at every frame and at 1 and 3 shutter
+/// steps; `skip`'s draws are left out (named exceptions and other owners' expected failures).
+void expect_invariant(const Variant& v, const std::function<std::vector<std::uint32_t>(const ViewContent&)>& skip) {
+  SCOPED_TRACE(v.name);
+  ViewContent c;
+  auto base = camera_scene({}, &c);
+  auto moved = camera_scene(v.camera);
+  ASSERT_TRUE(base && moved);
+  auto e0 = evaluator(*base);
+  auto e1 = evaluator(*moved);
+  ASSERT_TRUE(e0 && e1);
+  std::vector<std::uint32_t> left_out;
+  for (std::uint32_t n : skip(c)) left_out.push_back(entity_of(*e0, n));
+  std::size_t compared = 0, moved_draws = 0;
+  for (std::int64_t f = 0; f <= e0->duration(); ++f)
+    for (std::uint32_t steps : {1u, 3u}) {
+      const auto a = snapshot_of(*e0, f, steps), b = snapshot_of(*e1, f, steps);
+      for (std::uint32_t k = 0; k < steps; ++k) {
+        const auto da = draws_at(root(a), k, left_out), db = draws_at(root(b), k, left_out);
+        ASSERT_EQ(da.size(), db.size()) << "frame " << f << ", step " << k;
+        for (std::size_t j = 0; j < da.size(); ++j) {
+          const std::string why = differs(*da[j], *db[j]);
+          EXPECT_EQ(why, "") << "frame " << f << ", step " << k << ", entity " << da[j]->entity();
+          EXPECT_NE(da[j]->scene_map(), nullptr);
+          ++compared;
+          moved_draws += std::memcmp(da[j]->transform(), db[j]->transform(), sizeof(S::Affine2f)) != 0;
+        }
+      }
+    }
+  EXPECT_GT(compared, 400u);
+  EXPECT_GT(moved_draws, compared / 2);  // the camera did move them on the frame
+}
+
+// Paths, a trimmed and dashed path, glyphs with a trim, a warp and a read of a box under the
+// group: the same bytes but for the transform. The curve is a named exception (its cut and its
+// sampling by octave); the morph is V2's expected failure (MorphBakeDrawnAffine below).
+TEST(ViewGroup, NoDrawUnderTheGroupDependsOnTheCamera) {
+  for (const Variant& v : variants())
+    expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve, c.morph}; });
+}
+
+// The warp alone, at every frame of its clip: its points are taken in the group's coordinates
+// (captures.cpp embedding_frame, reads.h warp_frames), not through the camera's.
+TEST(ViewGroup, AWarpUnderTheGroupWarpsInSceneUnits) {
+  ViewContent c;
+  auto base = camera_scene({}, &c);
+  auto moved = camera_scene(variants()[0].camera);
+  ASSERT_TRUE(base && moved);
+  auto e0 = evaluator(*base);
+  auto e1 = evaluator(*moved);
+  ASSERT_TRUE(e0 && e1);
+  for (std::int64_t f = 20; f <= 41; ++f) {
+    const EvaluatedScene a = e0->evaluate(e0->grid().frame_start(f)), b = e1->evaluate(e1->grid().frame_start(f));
+    const auto& pa = a.nodes[c.warped].geometry.path;
+    const auto& pb = b.nodes[c.warped].geometry.path;
+    ASSERT_TRUE(pa && pb) << f;
+    EXPECT_EQ(pa->points, pb->points) << "frame " << f;
+  }
+}
+
+// The stroke's width: with the group's StrokeScale held, the camera's transform changes no draw's
+// width (the snapshot writes StrokeWidth times the inherited StrokeScale, which reads no transform);
+// the SDK carries Manim's thicker stroke under a zoom by setting the group's StrokeScale.
+TEST(ViewGroup, TheCamerasTransformChangesNoStrokeWidth) {
+  for (const double held : {1.0, 2.5}) {
+    SCOPED_TRACE(held);
+    const Variant v{"a zoom of 7 with the stroke scale held", [=](Package& s, std::uint32_t mark, const ViewContent&) {
+                      s.base(mark, P::Scale, constant({7, 7, 1}));
+                      s.base(mark, P::StrokeScale, constant({held}));
+                    }};
+    if (held == 1.0) {
+      expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve, c.morph}; });
+      continue;
+    }
+    // Against a base with the same stroke scale.
+    auto base = camera_scene([=](Package& s, std::uint32_t mark, const ViewContent&) {
+      s.base(mark, P::StrokeScale, constant({held}));
+    });
+    ViewContent c;
+    auto moved = camera_scene(v.camera, &c);
+    ASSERT_TRUE(base && moved);
+    auto e0 = evaluator(*base);
+    auto e1 = evaluator(*moved);
+    ASSERT_TRUE(e0 && e1);
+    const auto a = snapshot_of(*e0, 5), b = snapshot_of(*e1, 5);
+    const auto da = draws_at(root(a), 0, {}), db = draws_at(root(b), 0, {});
+    ASSERT_EQ(da.size(), db.size());
+    std::size_t strokes = 0;
+    for (std::size_t j = 0; j < da.size(); ++j)
+      if (da[j]->stroke()) {
+        ++strokes;
+        EXPECT_EQ(std::bit_cast<std::uint32_t>(da[j]->stroke()->width()), std::bit_cast<std::uint32_t>(db[j]->stroke()->width()));
+      }
+    EXPECT_GT(strokes, 5u);
+  }
+}
+
+// ------------------------------------------------------------------ a function curve, by octave
+
+/// The curve's evaluated path at frame f under a constant zoom `z` of the group.
+std::shared_ptr<const EvaluatedPath> curve_at(double z, std::int64_t f = 0) {
+  ViewContent c;
+  auto b = camera_scene(constant_camera({z, z, 1}, {0, 0, 0}), &c);
+  EXPECT_TRUE(b);
+  if (!b) return nullptr;
+  auto e = evaluator(*b);
+  EXPECT_TRUE(e);
+  if (!e) return nullptr;
+  return e->evaluate(e->grid().frame_start(f)).nodes[c.curve].geometry.path;
+}
+
+// Two zooms whose stretch has the same octave give the same bytes.
+TEST(ViewGroup, ACurvesSamplingIsAFunctionOfItsOctave) {
+  const auto a = curve_at(1.25), b = curve_at(1.75), c = curve_at(4);
+  ASSERT_TRUE(a && b && c);
+  EXPECT_EQ(a->verbs, b->verbs);
+  EXPECT_EQ(a->points, b->points);
+  EXPECT_NE(a->points, c->points);  // another octave: finer
+}
+
+// Every sampling stays within the frame's tolerance of the curve, through the zoom it is drawn at:
+// the perpendicular distance of the curve from each chord, probed at 15 points per chord.
+TEST(ViewGroup, ACurvesSamplingIsWithinTheFrameTolerance) {
+  const double tolerance = 8.0 * 0x1p-16;  // frame units (scene.cpp: 2^-16 of the frame's height)
+  for (const double z : {0.125, 1.0, 3.0, 64.0, 256.0}) {
+    SCOPED_TRACE(z);
+    const auto p = curve_at(z);
+    ASSERT_TRUE(p);
+    double worst = 0;
+    for (std::size_t k = 2; k + 1 < p->points.size(); k += 2) {
+      const double x0 = p->points[k - 2], y0 = p->points[k - 1], x1 = p->points[k], y1 = p->points[k + 1];
+      const double dx = x1 - x0, dy = y1 - y0, length = std::hypot(dx, dy);
+      for (int j = 1; j < 16; ++j) {
+        const double t = x0 + (x1 - x0) * j / 16;  // x = t on this curve
+        const double ex = t - x0, ey = curve_y(t) - y0;
+        worst = std::max(worst, std::abs(dx * ey - dy * ex) / length);
+      }
+    }
+    EXPECT_LE(worst * z, tolerance) << "worst " << worst * z << " frame units";
+    EXPECT_GT(p->points.size(), 2u * 64);
+  }
+}
+
+// A curve's first and last points are the same bits at every octave, so the stroke's join decision
+// cannot depend on the zoom through the sampling (interface ledger row 78).
+TEST(ViewGroup, ACurvesEndsAreTheSameBitsAtEveryOctave) {
+  const auto base = curve_at(1);
+  ASSERT_TRUE(base);
+  const std::size_t n = base->points.size();
+  for (int k = -4; k <= 8; ++k) {
+    SCOPED_TRACE(k);
+    const auto p = curve_at(std::ldexp(1.0, k) * 1.3);
+    ASSERT_TRUE(p);
+    const std::size_t m = p->points.size();
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(p->points[0]), std::bit_cast<std::uint64_t>(base->points[0]));
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(p->points[1]), std::bit_cast<std::uint64_t>(base->points[1]));
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(p->points[m - 2]), std::bit_cast<std::uint64_t>(base->points[n - 2]));
+    EXPECT_EQ(std::bit_cast<std::uint64_t>(p->points[m - 1]), std::bit_cast<std::uint64_t>(base->points[n - 1]));
+  }
+}
+
+// A static curve through a zoom of 2^8 is sampled at most nine times: one sampling per octave,
+// kept (NodePrep::Samplings), counted here.
+TEST(ViewGroup, AStaticCurveThroughAZoomOf256IsSampledAtMostNineTimes) {
+  ViewContent c;
+  auto b = camera_scene(
+      [](Package& s, std::uint32_t mark, const ViewContent& c) {
+        s.tween(mark, P::Scale, c.a, constant({1, 1, 1}), constant({256, 256, 1}));
+      },
+      &c);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t f = 0; f <= e->duration(); ++f)
+    for (std::uint32_t steps : {1u, 4u}) snapshot_of(*e, f, steps);
+  const auto& samplings = *impl_of(*e).nodes[c.curve].samplings;
+  // The octaves the frames' shutter steps reach between 1 and 256 (2^0 to 2^8), at most nine.
+  EXPECT_GE(samplings.by_exponent.size(), 5u);
+  EXPECT_LE(samplings.by_exponent.size(), 9u);
+}
+
+// ------------------------------------------------------------------ the static path
+
+// Under a moving camera, a shutter step reruns the transforms below the group and a curve's
+// geometry (its octave may change), but no plain path's geometry, glyph's or trimmed path's:
+// their points hold while they move. The snapshot compares the two paths under the self-check.
+TEST(ViewGroup, AMovingCameraRerunsNoPlainPathsGeometry) {
+  ViewContent c;
+  auto b = camera_scene(
+      [](Package& s, std::uint32_t mark, const ViewContent& c) {
+        s.tween(mark, P::Scale, c.b, constant({1, 1, 1}), constant({40, 40, 1}));
+      },
+      &c, nullptr, false);  // no morph: a morph turns the static path off (static_path.cpp)
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto& impl = impl_of(*e);
+  ASSERT_FALSE(impl.static_plan.off);
+  auto step_of = [&](std::uint32_t node, EvalStep::Kind kind) {
+    for (std::uint32_t k = 0; k < impl.order.size(); ++k)
+      if (impl.order[k].node == node && impl.order[k].kind == kind) return std::optional<std::uint32_t>(k);
+    return std::optional<std::uint32_t>();
+  };
+  const std::int64_t f = 30;  // in the second interval: the camera moves, the content's tweens hold
+  const auto times = e->step_times(f, 8);
+  const auto rerun = impl.varying_steps(times.front(), times.back());
+  auto reruns = [&](std::uint32_t node, EvalStep::Kind kind) {
+    const auto k = step_of(node, kind);
+    EXPECT_TRUE(k) << node;
+    return k && std::count(rerun.begin(), rerun.end(), *k) != 0;
+  };
+  for (std::uint32_t n : {c.path, c.dashed, c.follower, c.glyphs.node, c.glyphs.glyphs[0]}) {
+    EXPECT_TRUE(reruns(n, EvalStep::Kind::Transform)) << n;
+    EXPECT_FALSE(reruns(n, EvalStep::Kind::Geometry)) << n;
+  }
+  EXPECT_TRUE(reruns(c.curve, EvalStep::Kind::Geometry));
+  // A curve whose octave changes within the frame is sampled again at the later step: the frame's
+  // shutter steps hold more than one sampling of it, as the reference path takes them.
+  const EvaluatedScene first = e->evaluate(times.front()), last = e->evaluate(times.back());
+  std::vector<EvaluatedScene> steps;
+  impl.evaluate_steps(times, steps);
+  EXPECT_EQ(steps.back().nodes[c.curve].geometry.path->points, last.nodes[c.curve].geometry.path->points);
+  for (std::int64_t g = 20; g <= 41; ++g) snapshot_of(*e, g, 8);  // the self-check compares both paths
+  // The scene's bounds follow the transform where the geometry did not run again.
+  EXPECT_EQ(steps.back().nodes[c.path].bounds.min, last.nodes[c.path].bounds.min);
+  EXPECT_EQ(steps.back().nodes[c.path].bounds.max, last.nodes[c.path].bounds.max);
+  EXPECT_NE(first.nodes[c.path].bounds.max, last.nodes[c.path].bounds.max);
+}
+
+// ------------------------------------------------------------------ other owners' sites: expected failures
+
+// V2's site, morph_bake.cpp drawn_affine (about 726-734, used at 828 and 865): a Screen endpoint is
+// mapped through affine2(world) and back through the inverse of the morph's parent's world, so the
+// camera cancels in exact arithmetic but not bit for bit, and the baked points differ with the
+// camera. Expected failure: when the bake maps endpoints below the view group (relative), the
+// morph's draws join NoDrawUnderTheGroupDependsOnTheCamera and this test is removed.
+TEST(ViewGroup, ExpectedFailureMorphBakeDrawnAffine) {
+  ViewContent c;
+  auto base = camera_scene({}, &c);
+  // Far out and far in: the round trip through the camera loses what float32 holds of the points.
+  auto moved = camera_scene(constant_camera({1e-7, 1e-7, 1}, {3000, -2000, 0}));
+  ASSERT_TRUE(base && moved);
+  auto e0 = evaluator(*base);
+  auto e1 = evaluator(*moved);
+  ASSERT_TRUE(e0 && e1);
+  bool any = false;
+  const std::vector<std::uint32_t> curve = {entity_of(*e0, c.curve)};  // cut to the view: a named exception
+  for (std::int64_t f = 0; f <= 20; ++f) {
+    const auto a = snapshot_of(*e0, f), b = snapshot_of(*e1, f);
+    const auto da = draws_at(root(a), 0, curve), db = draws_at(root(b), 0, curve);
+    ASSERT_EQ(da.size(), db.size());
+    for (std::size_t j = 0; j < da.size(); ++j)
+      if (da[j]->entity() == entity_of(*e0, c.morph)) any = any || !differs(*da[j], *db[j]).empty();
+  }
+  EXPECT_TRUE(any) << "the morph's bake no longer depends on the camera: V2 fixed morph_bake.cpp drawn_affine; "
+                      "move the morph into NoDrawUnderTheGroupDependsOnTheCamera and remove this test";
+}
+
+// V2's site, morph_bake.cpp check_binding_times (about 417-452): its walk of the morph's ancestors
+// reaches the view group, so a camera driven by a runtime input refuses every morph under it as
+// RUNTIME_INPUT_IN_BAKED_SINK. Expected failure: the walk should stop at the view group.
+TEST(ViewGroup, ExpectedFailureMorphBindingTimesWalkPastTheGroup) {
+  Package s;
+  const std::uint32_t span = s.frames(10);
+  s.t().root = span;
+  const std::uint32_t mark = s.group();
+  s.pkg->composition->view_group = mark;
+  const E pan = s.slider("pan"), zero = s.b.constant(0.0);
+  s.base(mark, P::Translation, expr({pan.id, zero.id, zero.id}));
+  const std::uint32_t a = s.path(mark, unit_square());
+  const std::uint32_t z = s.path(mark, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
+  s.base(a, P::Visible, constant({0}));
+  s.base(z, P::Visible, constant({0}));
+  S::MorphT m;
+  m.source = a;
+  m.target = z;
+  m.interval = span;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  s.add(std::move(k), mark, "Morph");
+  ir::Diagnostics d;
+  const bool built = ir::build_package(s.wire(), d).has_value();
+  EXPECT_FALSE(built) << "the morph under a camera driven by a runtime input builds: V2 fixed morph_bake.cpp "
+                         "check_binding_times; turn this test into the property";
+  EXPECT_NE(messages(d).find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << messages(d);
+}
+
+/// The range evaluator over view_content under a camera (V8's sites).
+struct Ranged {
+  ViewContent c;
+  std::unique_ptr<Built> b;
+  std::optional<RangeEvaluator> r;
+};
+std::unique_ptr<Ranged> ranged(const Camera& camera) {
+  auto out = std::make_unique<Ranged>();
+  out->b = camera_scene(camera, &out->c);
+  if (!out->b) return nullptr;
+  ir::Diagnostics d;
+  out->r = RangeEvaluator::create(*out->b->container, d);
+  EXPECT_TRUE(out->r) << messages(d);
+  return out->r ? std::move(out) : nullptr;
+}
+
+// V8's sites, range.cpp world() (about 2007-2020) with instant_world (about 1587), box() (about
+// 2102-2125), curve_chords (about 2245-2299) and the footprint's world (about 2370-2387): every
+// enclosure composes to the root, camera included, so an answer for content under the group moves
+// and scales with the camera. Expected failure: the answers under a camera equal the identity's
+// (in the group's coordinates) once the range evaluator answers below the view group.
+TEST(ViewGroup, ExpectedFailureRangeAnswersComposeTheCamera) {
+  auto base = ranged({});
+  auto moved = ranged(constant_camera({2, 2, 1}, {1.5, -0.5, 0}));
+  ASSERT_TRUE(base && moved);
+  ir::Diagnostics d;
+  const std::int64_t frame = kFlicksPerSecond / 60;
+  const auto ba = base->r->box(base->c.path, 0, 4 * frame, d), bb = moved->r->box(moved->c.path, 0, 4 * frame, d);
+  ASSERT_TRUE(ba && bb) << messages(d);
+  EXPECT_NE(ba->min(), bb->min()) << "range.cpp box() answers below the view group now: V8 turns this into the property";
+  for (std::uint32_t n : {base->c.curve, base->c.path}) {
+    const auto fa = base->r->footprint(n, 0, 4 * frame, d), fb = moved->r->footprint(n, 0, 4 * frame, d);
+    ASSERT_TRUE(fa && fb) << messages(d);
+    ASSERT_FALSE(fa->empty());
+    EXPECT_NE(fa->front().min, fb->front().min)
+        << "range.cpp footprint (chords and world) answers below the view group now: V8 turns this into the property";
+  }
+}
+
+// V8's site, range.cpp's refusal of a framed read (about 476-497, and 1331, 1357, 1438, 1469,
+// 1882): camera content is read framed (Read.frame = the view group), and the range evaluator
+// refuses every framed World or box read as LAYOUT_UNSUPPORTED, so avoidance that reaches camera
+// content's reads is refused. Expected failure: the box of the follower (placed by a framed box
+// read) is answered once V8 encloses a read in a frame.
+TEST(ViewGroup, ExpectedFailureRangeRefusesAFramedRead) {
+  auto x = ranged({});
+  ASSERT_TRUE(x);
+  ir::Diagnostics d;
+  const auto box = x->r->box(x->c.follower, 0, kFlicksPerSecond / 15, d);
+  EXPECT_FALSE(box) << "range.cpp encloses a framed read now: V8 turns this into the property";
+  EXPECT_NE(messages(d).find("LAYOUT_UNSUPPORTED"), std::string::npos) << messages(d);
+}
+
+}  // namespace
+}  // namespace palladion::eval::test
