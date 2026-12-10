@@ -104,7 +104,8 @@ class Outcome:
     called: bool | None = None  # True when this invocation made the provider call for it
 
     def as_json(self) -> dict:
-        return {k: v for k, v in self.__dict__.items() if v not in (None, "")}
+        # `called` is the run's own reading, not serialized: outcomes carry what they did before it
+        return {k: v for k, v in self.__dict__.items() if v not in (None, "") and k != "called"}
 
 
 @dataclass

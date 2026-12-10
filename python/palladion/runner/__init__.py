@@ -684,18 +684,11 @@ def _builder_diagnostic(runner: Runner, w, GenerationWarning, registry) -> None:
 def _generated_keys(wire: bytes) -> list[str]:
     """The keys of the package's generated clips (Composition.generated), in package order:
     what the materializer counts as used (C6-D11's unused report)."""
-    import struct
-
     from palladion.ir import schema_fb as fb
-    from palladion.ir.container import HEADER_SIZE, MAGIC
+    from palladion.ir.container import ir_span
 
-    # The IR in place, by the container header's offset (`container.read` copies every
-    # resource): the FlatBuffer is read where it lies in the wire.
-    if len(wire) < HEADER_SIZE or wire[:4] != MAGIC:
-        raise ValueError("not a .pldn container")
-    ir_offset, ir_size = struct.unpack_from("<QQ", wire, 16)
-    if ir_offset + ir_size > len(wire):
-        raise ValueError("the container's IR is out of bounds")
+    # The FlatBuffer where it lies in the wire (`container.read` copies every resource).
+    ir_offset, _ = ir_span(wire)
     comp = fb.ScenePackage.GetRootAs(wire, ir_offset).Composition()
     return [comp.Generated(i).Key().decode() for i in range(comp.GeneratedLength())]
 
