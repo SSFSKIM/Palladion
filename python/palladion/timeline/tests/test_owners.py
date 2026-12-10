@@ -710,11 +710,10 @@ def test_c12_a_fade_towards_an_owner_manim_wrote_into_rewrites_both_operands(pld
 
 def _pinned(ordered: bool, unpin: bool = False):
     """The shared case with both branches pinned at 2 s, each placed in it by the solve
-    (after an elastic hold); `unpin`: the second's pin taken off, as the refusal words
-    it."""
+    (after an elastic hold); `unpin`: both pins taken off, as the refusal words it."""
     s, b, c, t = Square(), Circle(), Dot(), Triangle()
     E, m = VGroup(s, b), VGroup(b, c)
-    out = Sequential(Hold(), FadeOut(c)).at(2)
+    out = Sequential(Hold(), FadeOut(c)) if unpin else Sequential(Hold(), FadeOut(c)).at(2)
     back = Sequential(Hold(), FadeIn(m)) if unpin else Sequential(Hold(), FadeIn(m)).at(2)
     both = Sequential(out, back) if ordered else Parallel(out, back)
     return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
@@ -722,14 +721,15 @@ def _pinned(ordered: bool, unpin: bool = False):
 
 def test_c13_the_order_remedy_names_the_pins_a_sequential_cannot_keep(pld_ir):
     """Both branches pinned at 2 s: a Sequential of them cannot start the second at 2 s
-    too. The refusal names the second's pin to take off, and the remedy so applied
-    builds a package."""
+    too. The refusal names every pin either branch holds to take off (P2.9), and the
+    remedy so applied builds a package."""
     from palladion.timeline.scenelist import OrderRefused
 
     s, (out, back) = _pinned(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    assert [x is back for x in e.value.unpinned] == [True]
+    assert [x is out for x in e.value.unpinned] == [True, False]
+    assert [x is back for x in e.value.unpinned] == [False, True]
     assert f"taking off the `.at` of the Sequential at {at(back)}" in str(e.value)
     assert pld_ir.build(_pinned(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
     _package(pld_ir, _pinned(True, unpin=True)[0])
@@ -1037,20 +1037,20 @@ def test_a4_a_succession_in_a_parallel_turns_its_windows_off():
 
 def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_remedy_builds(pld_ir):
     """Both leaves pinned at 2 s: nothing proves which begins or ends first, so the pair is
-    refused; the remedy, the second's pin taken off, builds a package."""
+    refused; the remedy, both pins taken off (P2.9), builds a package."""
     from palladion.timeline.scenelist import OrderRefused
 
     def make(ordered, unpin=False):
         s_, b, c, t = Square(), Circle(), Dot(), Triangle()
         E, m = VGroup(s_, b), VGroup(b, c)
-        out, back = FadeOut(c).at(2), (FadeIn(m) if unpin else FadeIn(m).at(2))
+        out, back = (FadeOut(c), FadeIn(m)) if unpin else (FadeOut(c).at(2), FadeIn(m).at(2))
         both = Sequential(out, back) if ordered else Parallel(out, back)
         return scene(m, E, timeline=Sequential(both, ReplacementTransform(s_, t))), back
 
     s, back = make(False)
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
-    assert [x is back for x in e.value.unpinned] == [True]
+    assert [x is back for x in e.value.unpinned] == [False, True]
     _package(pld_ir, make(True, unpin=True)[0])
 
 
