@@ -421,8 +421,6 @@ def test_the_engine_refuses_an_unframed_read_of_camera_content(pld_ir, monkeypat
 
 
 # -- layout under the camera: V8's Head 2 --------------------------------------------------
-@pytest.mark.xfail(strict=True, reason="V8's Head 2: layout containers and their items under the view group (V1 rules "
-                                       "c and d refuse them until then; the SDK adds no refusal)")
 @pytest.mark.parametrize("kind", ["Flex", "Grid"])
 def test_a_layout_container_under_a_moved_camera_builds(pld_ir, kind) -> None:
     s = TL.Scene(fps=FPS)
