@@ -6,7 +6,9 @@
 # picks another), `cross` comparisons where the run's Linux GPU is.
 
 # A build ends by checking that every dependency its objects recorded is in this
-# checkout (tools/lib/check_build_deps.py): an incremental build trusts them.
+# checkout, the dependency install, the toolchain or the platform SDK
+# (tools/lib/check_build_deps.py): an incremental build trusts them, and a header
+# read from a system prefix compiles against another version than the lock's.
 [[job]]
 name = "build"
 hosts = ["mac", "linux", "l4"]
