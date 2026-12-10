@@ -133,6 +133,7 @@ def main() -> None:
     ns = namespace()
     cases = []
     with tempfile.TemporaryDirectory(prefix="pld-v10-authoring-") as media:
+        manim.config.media_dir = media  # TeX and text caches of subjects made outside a play go here too
         preflight(ns, media)
         for name in classes():
             for kind in recipe.KINDS:
