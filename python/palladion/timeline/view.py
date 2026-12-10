@@ -30,11 +30,10 @@ emitted before the group existed.
   holds an in-world card, `Curve3D` content, a `Surface`, a `Camera` or a `Light` is
   refused before the wire, naming the node (`Composition.view_group`'s validation refuses
   the same).
-- **Until the package marks the view group** (`V1`'s engine half: the mark on
-  `Composition`, its writer and `curve::scene_map`), the stroke's closure test would read
-  the camera through the draws' transforms (interface ledger, "The stroke's coincidence
-  test reads scene units"). So a moved group is refused at the build by an internal guard
-  (`_MARKED`), which the mark's commit removes; no author can reach it before then.
+- **The package's mark.** `emit` names the group as the package's view group
+  (`Composition.view_group`, `V1`), so the stroke's test of coincident ends reads scene
+  units through the transforms below it, and the engine checks what the group holds,
+  where its reads are framed and that it and its holders are not laid out or turned.
 - **Strokes under zoom.** The pinned Manim thickens strokes as the frame shrinks (its line
   width is in scene units). The engine multiplies a stroke's width by the inherited
   `StrokeScale`, so `emit` writes the group's scale (its x factor, read where it is
@@ -53,9 +52,6 @@ from palladion.core import Group, Node
 from palladion.ir.schema_fb import ExprOp
 
 VIEW_TYPE = "View"
-# The engine's half (the package's view mark) is not on trunk: a moved group is refused at
-# the build until the mark's commit removes this guard.
-_MARKED = False
 
 _TRANSFORM = ("translation", "rotation", "angle", "scale")
 _DEFAULTS = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
@@ -108,11 +104,6 @@ def emit(scene) -> None:
                          "the view group hangs directly from it")
     _screen_only(root, moved)
     _stroke_scale(g)
-    if not _MARKED:
-        raise NotImplementedError(
-            f"internal guard: the 2D camera's view group is moved ({', '.join(moved)}), and the package cannot mark "
-            "it until V1's view mark (Composition's view group, its writer and curve::scene_map) is on trunk; "
-            "until then the stroke's closed-end test would read the camera through every draw")
     content = list(root.children)
     for c in content:
         c.parent = g
@@ -120,6 +111,7 @@ def emit(scene) -> None:
     g.parent = root
     root.children[:] = [g]
     _choose_frames(root, g)
+    scene.core.view_group = g  # the package's mark (`Composition.view_group`), rolled back with the compile
 
 
 def _screen_only(root: Node, moved: list[str]) -> None:

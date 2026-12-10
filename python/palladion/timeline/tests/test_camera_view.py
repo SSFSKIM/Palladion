@@ -49,12 +49,6 @@ class Pan(Animation):
                 Change(self.g, "scale", lambda p, cur: (k := cur[0] * (1 + p * (z - 1)), k, 1.0))]
 
 
-@pytest.fixture
-def marked(monkeypatch):
-    """The package's view mark taken as landed (the mark commit's guard lifted)."""
-    monkeypatch.setattr(V, "_MARKED", True)
-
-
 def follower_scene(*, camera=None):
     """A square `a` that moves right, and a square `b` that always sits above it.
     `camera`: None, "still" (the group stated at the identity), "moved" (translated and
@@ -82,40 +76,34 @@ def reads_of(model: Model, key: str) -> list[tuple[int, int]]:
 
 # -- the bytes of a scene whose camera does not move ------------------------------------------
 @pytest.mark.parametrize("camera", [None, "still"])
-def test_a_scene_whose_camera_never_moves_emits_what_it_did_without_the_group(monkeypatch, marked, camera) -> None:
+def test_a_scene_whose_camera_never_moves_emits_what_it_did_without_the_group(monkeypatch, camera) -> None:
     s, _ = follower_scene(camera=camera)
     with_hook = s.to_wire()
     monkeypatch.setattr(V, "emit", lambda scene: None)
     assert s.to_wire() == with_hook
     assert V.VIEW_TYPE not in Model(with_hook).types
+    assert Model(with_hook).comp.ViewGroup() == 0xFFFFFFFF  # no mark: no field
 
 
 # -- the group in the tree -----------------------------------------------------------------
 @pytest.mark.parametrize("camera", ["moved", "pan"])
-def test_every_child_of_the_root_hangs_from_one_view_group(marked, camera) -> None:
+def test_every_child_of_the_root_hangs_from_one_view_group(camera) -> None:
     s, h = follower_scene(camera=camera)
     m = Model(s.to_wire())
     view = m.types.index(V.VIEW_TYPE)
     assert m.types.count(V.VIEW_TYPE) == 1 and m.parents[view] == 0
     assert [i for i, p in enumerate(m.parents) if p == 0] == [view]
+    assert m.comp.ViewGroup() == view  # the package's mark
+    assert s.core.view_group is None  # rolled back with the compile
     assert m.parents[m.node("a")] == view and m.parents[m.node("b")] == view
     assert s.root.children == [h["a"].node, h["b"].node]  # the compile rolled it back
     assert V.view_group(s).parent is None and not V.view_group(s).children
     assert s.to_wire() == s.to_wire()
 
 
-# -- until the mark ------------------------------------------------------------------------
-@pytest.mark.parametrize("camera,named", [("moved", "translation"), ("pan", r"translation \(animated\)")])
-def test_until_the_mark_a_moved_camera_is_refused_by_an_internal_guard(camera, named) -> None:
-    s, _ = follower_scene(camera=camera)
-    with pytest.raises(NotImplementedError, match="internal guard") as e:
-        s.to_wire()
-    assert re.search(named, str(e.value)) and "V1's view mark" in str(e.value)
-
-
 # -- choosing the frame --------------------------------------------------------------------
 @pytest.mark.parametrize("camera", ["moved", "pan"])
-def test_a_read_of_camera_content_answers_in_the_group(marked, camera) -> None:
+def test_a_read_of_camera_content_answers_in_the_group(camera) -> None:
     s, _ = follower_scene(camera=camera)
     m = Model(s.to_wire())
     view = m.types.index(V.VIEW_TYPE)
@@ -123,7 +111,7 @@ def test_a_read_of_camera_content_answers_in_the_group(marked, camera) -> None:
     assert got and all(frame == view for _, frame in got), got
 
 
-def test_a_read_given_its_frame_and_a_read_of_a_node_off_the_tree_stay_as_written(marked) -> None:
+def test_a_read_given_its_frame_and_a_read_of_a_node_off_the_tree_stay_as_written() -> None:
     s, h = follower_scene(camera="moved")
     off = square(key="off")  # in no scene: its world is its own
     h["b"].node.opacity = 0.5 + 0.0 * off.node.read_world(12)  # read, never drawn
@@ -164,7 +152,7 @@ def test_a_moving_camera_over_3d_or_in_world_content_is_refused_naming_it(kind, 
 
 
 # -- strokes under zoom --------------------------------------------------------------------
-def test_strokes_take_the_cameras_zoom_and_an_uneven_frame_is_refused(marked) -> None:
+def test_strokes_take_the_cameras_zoom_and_an_uneven_frame_is_refused() -> None:
     from palladion.ir.schema_fb import ExprOp, PropertyId, ReadChannel
 
     for camera in ("moved", "pan"):  # one form, constant camera or not: abs of a live read of its own scale x
@@ -197,7 +185,7 @@ def test_strokes_take_the_cameras_zoom_and_an_uneven_frame_is_refused(marked) ->
 
 @pytest.mark.parametrize("scale,why", [((0.0, 0.0, 1.0), "not positive"), ((-2.0, -2.0, 1.0), "not positive"),
                                        ((2.0, 2.0, 2.0), "z is not 1")])
-def test_a_frame_of_no_height_or_mirrored_is_refused(marked, scale, why) -> None:
+def test_a_frame_of_no_height_or_mirrored_is_refused(scale, why) -> None:
     s, h = follower_scene(camera="moved")
     V.view_group(s).scale = scale
     with pytest.raises(NotImplementedError, match=why) as e:
@@ -254,7 +242,7 @@ def _in_view(ids, frames, key: str) -> list[np.ndarray]:
 
 
 @pytest.mark.parametrize("camera", ["pan", "moved"])
-def test_a_camera_changes_no_place_a_read_of_camera_content_gives(pld_ir, marked, camera) -> None:
+def test_a_camera_changes_no_place_a_read_of_camera_content_gives(pld_ir, camera) -> None:
     ids0, plain = _evaluate(pld_ir, follower_scene()[0], "plain")
     ids1, framed = _evaluate(pld_ir, follower_scene(camera=camera)[0], camera)
     assert len(plain) == len(framed)
@@ -272,7 +260,7 @@ def _widths(pld_ir, name: str, frame: int) -> list[float]:
     return [struct.unpack(">f", bytes.fromhex(d["stroke"]["width"][4:]))[0] for d in steps[0]["draws"]]
 
 
-def test_a_stroke_thickens_with_the_zoom_as_manims_does(pld_ir, marked) -> None:
+def test_a_stroke_thickens_with_the_zoom_as_manims_does(pld_ir) -> None:
     """The pinned Manim draws a line `w` wide in scene units, so on screen it widens with
     the zoom: `stroke_width=20` measured 0.1995 frame units at the default frame and 0.4000
     with the frame scaled by 0.5 (Manim CE 0.20.1, `MovingCamera`, 540 px high)."""
@@ -298,7 +286,7 @@ class Frame(Animation):
         return V.frame_changes(self.scene, **self.to)
 
 
-def test_set_frame_places_the_group_as_the_inverse_of_the_frame(marked) -> None:
+def test_set_frame_places_the_group_as_the_inverse_of_the_frame() -> None:
     s, _ = follower_scene()
     V.set_frame(s, center=(1.0, 0.5), height=4.0)
     g = V.view_group(s)
@@ -312,7 +300,7 @@ def test_set_frame_places_the_group_as_the_inverse_of_the_frame(marked) -> None:
     ({"height": 4.0}, (2.0, 1.3333333333333333)),
     ({"height": 4.0, "center": (2.0, 1.0)}, (0.6666666666666666, 0.6666666666666666)),
 ])
-def test_halfway_through_a_zoom_a_point_is_where_manim_shows_it(pld_ir, marked, to, manim) -> None:
+def test_halfway_through_a_zoom_a_point_is_where_manim_shows_it(pld_ir, to, manim) -> None:
     """Manim CE 0.20.1, `MovingCamera`, `frame.animate(rate_func=linear).scale(0.5)` (and
     `.move_to([2, 1, 0])`) interpolated to 0.5: the frame is 6 high (not the 1.5x zoom a
     tween of the magnification gives) about (0, 0) (and (1, 0.5)), and the point (1.5, 1)
@@ -334,7 +322,7 @@ def spatial_reads(m: Model) -> list[tuple[int, int, int]]:
     return [(r.Node(), r.Channel(), r.Frame()) for r in m.reads if r.Channel() != 0]
 
 
-def test_a_read_framed_at_the_root_and_a_read_of_the_group_are_framed_at_the_group(marked) -> None:
+def test_a_read_framed_at_the_root_and_a_read_of_the_group_are_framed_at_the_group() -> None:
     s, h = follower_scene(camera="moved")
     root, g = s.root, V.view_group(s)
     h["b"].node.z_index = 0.0 * h["a"].node.read_world(12, frame=root) + 0.0 * g.read_world(12)
@@ -344,7 +332,7 @@ def test_a_read_framed_at_the_root_and_a_read_of_the_group_are_framed_at_the_gro
     assert (view, 1, view) in got and all(f == view for _, _, f in got), got
 
 
-def test_every_read_of_a_scene_of_placements_braces_axes_and_trackers_is_framed_at_the_group(pld_ir, marked) -> None:
+def test_every_read_of_a_scene_of_placements_braces_axes_and_trackers_is_framed_at_the_group(pld_ir) -> None:
     """Reads that other parts of the SDK write (a brace's, an axis label's, `always`, a
     tracker set from a box) all answer in the group, and the package builds."""
     from palladion import ValueTracker
@@ -377,7 +365,7 @@ def test_every_read_of_a_scene_of_placements_braces_axes_and_trackers_is_framed_
     _evaluate(pld_ir, s, "rich")
 
 
-def test_a_camera_that_follows_a_dot_reads_it_in_the_group(pld_ir, marked) -> None:
+def test_a_camera_that_follows_a_dot_reads_it_in_the_group(pld_ir) -> None:
     """A camera kept centred on a moving dot: the group's translation an expression of the
     dot's centre, read in the group, so it never reads its own result; on screen the dot
     stays at the centre of the frame."""
