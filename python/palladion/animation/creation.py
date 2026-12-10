@@ -33,7 +33,6 @@ from palladion.timeline.animation import Change, _handles_only
 from . import dashed_reveal
 from ._base import ManimAnimation
 from ._direct import placed
-from .dashed_reveal import is_dashed
 from .reveal import drawn_members, refuse_typeset_items
 
 
@@ -67,7 +66,7 @@ def _revealed(m, start, end, what: str) -> list:
     included. `Create` draws one dash after another (`dashed_reveal.py`); the other
     reveals (`DrawBorderThenFill`, `Write`, `ShowPassingFlash`) draw or style several
     dashes at once, each its own way, which one path's trim and paint cannot hold."""
-    if is_dashed(m):
+    if dashed_reveal.is_dashed(m):
         raise NotImplementedError(
             f"{what} of {m!r}, a dashed path: Manim draws it dash after dash, several at once each its own way, "
             "and here its dashes are one path's pattern, with one visible range and one paint. Create it (Create "
@@ -104,12 +103,12 @@ class ShowPartial(_Prepared):
         start = None if lo is None else (lambda a: self._bounds(a)[0])
         end = None if hi is None else (lambda a: self._bounds(a)[1])
         what = type(self).__name__
-        if not (self._by_dash and any(is_dashed(m) for m in members)):
+        if not (self._by_dash and any(dashed_reveal.is_dashed(m) for m in members)):
             n = len(members)
             return [(_member(i, n), _revealed(m, start, end, what)) for i, m in enumerate(members)]
         # Manim's drawn members: a dashed path stands for its dashes (none with no dash),
         # each with its own slot in the lag; the shape itself has no points there.
-        plans = [dashed_reveal.plan(m, what) if is_dashed(m) else None for m in members]
+        plans = [dashed_reveal.plan(m, what) if dashed_reveal.is_dashed(m) else None for m in members]
         total = sum(1 if p is None else len(p[0]) for p in plans)
         out, k = [], 0
         for m, p in zip(members, plans, strict=True):
