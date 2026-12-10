@@ -2245,4 +2245,31 @@ TEST(ViewGroupLayout, ACurveAvoiderUnderTheGroupIsRefused) {
                      "outside the container");
 }
 
+// A container's own layout values are a sink whether or not it is an item: a root flex row under the
+// group whose gap reads the group's scale would lay its items out by the camera, so it is refused by
+// name, with the container's remedy; applied as worded (its gap a value that reads no camera), the
+// scene builds. On a build no validation has read: validation refuses any read in a layout length
+// today (SCHEMA_MEMBER_UNIMPLEMENTED, "a bake does not evaluate yet"), so this is the stage's rule
+// for when it does.
+TEST(ViewGroupLayout, AContainerWhoseGapReadsTheCameraIsRefused) {
+  Camera c;
+  const std::uint32_t row = c.keyed(jt::flex(c.p, c.g, et::constant({0.5})), "row");
+  c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap =
+      et::expr({(read(c.p, c.g, S::ReadChannel::Property, 0, P::Scale) * 0.1).id});
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "a");
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "b");
+  ir::Diagnostics d;
+  EXPECT_FALSE(layout_only(c.p, d));
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  const std::string& m = said[0];
+  EXPECT_EQ(m, "Flex[row] (node 2, scene.py:12): its layout lengths read the scale of Group[view] (node 1, "
+               "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera. Write its "
+               "layout lengths (its gaps, padding, width and height, and what a layout pose sets on it) as values "
+               "that read nothing of the camera");
+  c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});
+  ir::Diagnostics ok;
+  EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
+}
+
 }  // namespace
