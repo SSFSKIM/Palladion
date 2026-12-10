@@ -8,6 +8,7 @@ Unix socket's path (107 bytes on Linux), and the run fails before it measures an
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -37,4 +38,6 @@ def test_a_number_a_part_and_a_letter_build_through_run_with_the_default_provide
     p = subprocess.run([sys.executable, "scene.py"], cwd=tmp_path, capture_output=True, text=True,
                        env={**os.environ, "PALLADION_RUNTIME_DIR": str(runtime)}, stdin=subprocess.DEVNULL)
     assert p.returncode == runner.EXIT_OK, p.stderr
-    assert (tmp_path / "scene.out" / "report.json").exists()
+    report = json.loads((tmp_path / "scene.out" / "report.json").read_text())
+    # The import-time default provider answered (its client started the daemon), not one set by hand.
+    assert any(line.startswith("measure provider: started palladiond") for line in report["client"]), report
