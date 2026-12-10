@@ -307,6 +307,7 @@ TEST(ViewGroup, AViewGroupInAContainersFlowIsRefused) {
                         Case{"an implicit grid item", true, -1, false, true},
                         Case{"a stated item in flow", false, 1, false, true},
                         Case{"out of the flow", true, 0, false, false},
+                        Case{"out of a flex container's flow, in_flow false stated", false, 0, false, false},
                         Case{"out of the flow, set by a pose", false, 0, true, true}}) {
     SCOPED_TRACE(c.name);
     Package s;
@@ -349,6 +350,135 @@ TEST(ViewGroup, AViewGroupInAContainersFlowIsRefused) {
     EXPECT_FALSE(ok);
     EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
     EXPECT_NE(all.find(c.posed ? "a layout pose sets its item" : "is an item of a layout container"), std::string::npos)
+        << all;
+  }
+}
+
+// A node that holds the view group (an ancestor of it) is under the layout clause as the group is:
+// the layout stage measures a Group item as one box over its subtree, under each node's constant
+// base transform (layout_items.cpp), so the camera's scale and turn would enter the item's extent
+// and its siblings' boxes. Refused: a holder that is an in-flow item (stated, or a container's
+// child with no LayoutItem), one a pose sets in, one with a layout box or travel row. Out of the
+// flow and set by no pose, it is accepted; and the remedy as the refusal words it validates.
+TEST(ViewGroup, ANodeThatHoldsTheGroupIsNoLayoutItem) {
+  struct Case {
+    const char* name;
+    int depth;    // levels between the item and the group: 0, the group the item's child
+    int in_flow;  // the item's LayoutItem: -1 none, 0 out of flow, 1 in flow
+    std::function<void(Package&, std::uint32_t container, std::uint32_t item, std::uint32_t mark)> more;
+    const char* message;  // a part of the refusal; empty: accepted
+  };
+  const auto none = [](Package&, std::uint32_t, std::uint32_t, std::uint32_t) {};
+  const std::vector<Case> cases = {
+      {"an in-flow item by default", 0, -1, none,
+       "Group (node 2), which holds the view group Group (node 3), is an in-flow item of Flex (node 1): the item's "
+       "box would be measured through the camera. Take the view group out of the item, or take the item out of "
+       "the flow (LayoutItem.in_flow false, set by no layout pose)"},
+      {"an in-flow item stated", 0, 1, none,
+       "Group (node 2), which holds the view group Group (node 3), is an in-flow item of Flex (node 1)"},
+      // The item a Group whose child Group holds the view group: the walk goes past the direct parent.
+      {"the item's child holds the group", 1, -1, none,
+       "Group (node 2), which holds the view group Group (node 4), is an in-flow item of Flex (node 1)"},
+      {"out of the flow", 0, 0, none, ""},
+      {"out of the flow, a pose sets it",
+       0, 0,
+       [](Package& s, std::uint32_t container, std::uint32_t item, std::uint32_t) {
+         auto pose = std::make_unique<S::LayoutPoseT>();
+         pose->node = container;
+         pose->interval = s.t().root;
+         auto set = std::make_unique<S::LayoutSetT>();
+         set->node = item;
+         S::LayoutItemT in_flow;
+         set->state.Set(std::move(in_flow));
+         set->fields = {0};
+         pose->sets.push_back(std::move(set));
+         s.pkg->composition->layout_poses.push_back(std::move(pose));
+       },
+       "Group (node 2), which holds the view group Group (node 3), is set by a layout pose "
+       "(Composition.layout_poses[0]) as an item of Flex (node 1): the item's box would be measured through the "
+       "camera"},
+      {"out of the flow, a layout box",
+       0, 0, [](Package& s, std::uint32_t, std::uint32_t item, std::uint32_t) { box(s, item); },
+       "Group (node 2), which holds the view group Group (node 3), has a layout box"},
+      {"out of the flow, a layout travel",
+       0, 0, [](Package& s, std::uint32_t, std::uint32_t item, std::uint32_t) { travel(s, item); },
+       "Group (node 2), which holds the view group Group (node 3), has a layout travel"},
+      {"the remedy: the view group taken out of the item", 0, -1,
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t mark) {
+         s.pkg->composition->nodes[mark]->parent = 0;
+       },
+       ""},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    s.t().root = s.frames(2);
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t container = s.add(std::move(k), 0, "Flex");  // 1
+    const std::uint32_t item = s.group(container);                    // 2
+    std::uint32_t at = item;
+    for (int d = 0; d < c.depth; ++d) at = s.group(at);
+    const std::uint32_t mark = s.group(at);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    if (c.in_flow >= 0) {
+      auto li = std::make_unique<S::LayoutItemT>();
+      li->in_flow = c.in_flow == 1;
+      s.pkg->composition->nodes[item]->layout_item = std::move(li);
+    }
+    c.more(s, container, item, mark);
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!*c.message) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find(std::string("PACKAGE_INVALID: Composition.view_group: ") + c.message), std::string::npos)
+        << all;
+  }
+}
+
+// A container that holds the view group through an out-of-flow child: a root container (under no
+// other) is no item and has no row, and the out-of-flow subtree is neither measured nor boxed, so it
+// validates (a flex laying out fixed-to-frame items beside the camera's group). Nested as an in-flow
+// item of an outer container, it holds the group and is an in-flow item, so it is refused.
+TEST(ViewGroup, AContainerThatHoldsTheGroupOutOfItsFlow) {
+  for (const bool nested : {false, true}) {
+    SCOPED_TRACE(nested ? "nested in an outer container's flow" : "a root container");
+    Package s;
+    s.t().root = s.frames(2);
+    std::uint32_t parent = 0;
+    if (nested) {
+      S::NodeKindUnion outer;
+      outer.Set(S::FlexContainerT{});
+      parent = s.add(std::move(outer), 0, "Outer");  // 1
+    }
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t flex = s.add(std::move(k), parent, "Flex");
+    s.path(flex, unit_square());  // an in-flow item beside the group
+    const std::uint32_t mark = s.group(flex);
+    auto li = std::make_unique<S::LayoutItemT>();
+    li->in_flow = false;
+    s.pkg->composition->nodes[mark]->layout_item = std::move(li);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!nested) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    // Conservative (V8): the stage solves the nested container's box from its in-flow items alone,
+    // so its rows do not depend on the camera; refused as a node that holds the group in a flow.
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: Flex (node 2), which holds the view group Group "
+                       "(node 4), is an in-flow item of Outer (node 1)"),
+              std::string::npos)
         << all;
   }
 }
@@ -438,13 +568,27 @@ TEST(ViewGroup, AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow) {
          place(s, hud, add_read(s, mark, C::PointsBox, 0, kWorld));
        },
        "Composition.reads[0]: a PointsBox read of Group[view] (node 1) is unframed"},
-      // Not a read of the group or of anything under it, so the rule as package.fbs states it leaves
-      // it alone, though its box takes in the group's content through the camera (reported to C3).
-      {"a box of an ancestor of the group",
+      // A box of a node that holds the group (an ancestor of it) takes in the camera's content,
+      // whatever its frame; a World read of it does not.
+      {"an AnchorBox of an ancestor of the group",
        [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
          const std::uint32_t apart = s.path(0, unit_square());  // a root of its own: not in the box it reads
          s.pkg->composition->nodes[apart]->parent = -1;
-         place(s, apart, add_read(s, 0, C::AnchorBox, 0, 0));
+         place(s, apart, add_read(s, 0, C::AnchorBox, 0, kWorld));
+       },
+       "Composition.reads[0]: an AnchorBox read of Scene (node 0), which holds the view group Group[view] (node 1)"},
+      {"a PointsBox of an ancestor of the group, in its own frame",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
+         const std::uint32_t apart = s.path(0, unit_square());
+         s.pkg->composition->nodes[apart]->parent = -1;
+         place(s, apart, add_read(s, 0, C::PointsBox, 3, 0));
+       },
+       "Composition.reads[0]: a PointsBox read of Scene (node 0), which holds the view group Group[view] (node 1)"},
+      {"a World read of an ancestor of the group",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
+         const std::uint32_t apart = s.path(0, unit_square());
+         s.pkg->composition->nodes[apart]->parent = -1;
+         place(s, apart, add_read(s, 0, C::World, 12, kWorld));
        },
        ""},
       {"unframed, through a tracker beside the group",
@@ -484,6 +628,200 @@ TEST(ViewGroup, AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow) {
       EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: "), std::string::npos) << all;
       EXPECT_NE(all.find(c.message), std::string::npos) << all;
     }
+  }
+}
+
+// ------------------------------------------------------------------ morphs and the group
+
+/// A morph under `parent` from `source` to `target` over `interval`.
+std::uint32_t morph(Package& s, std::uint32_t parent, std::uint32_t source, std::uint32_t target,
+                    std::uint32_t interval) {
+  S::MorphT m;
+  m.source = source;
+  m.target = target;
+  m.interval = interval;
+  S::Path2DT p;
+  p.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  return s.add(std::move(k), parent, "Morph");
+}
+
+// A Morph, its source and its target are all under the view group or none of them is (main's
+// ruling, closed by default): an endpoint reaches the morph's parent space through the transforms
+// between them, which hold the camera when the two are on either side of it. Each morph is checked
+// against its own endpoints, so a chain is checked link by link. MORPH_ENDPOINT, naming the morph,
+// the endpoints on the wrong side and the group, with the remedy.
+TEST(ViewGroup, AMorphAndItsEndpointsAreOnOneSideOfTheGroup) {
+  struct Case {
+    const char* name;
+    /// Adds the morph and its endpoints under the root (0) and the view group (`mark`, node 1).
+    std::function<void(Package&, std::uint32_t mark, std::uint32_t first, std::uint32_t second)> make;
+    const char* message;  // a part of the refusal; empty: accepted
+  };
+  auto sq = [](Package& s, std::uint32_t parent) { return s.path(parent, unit_square()); };
+  const std::vector<Case> cases = {
+      {"all three under the group",
+       [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t source = sq(s, mark);
+         const std::uint32_t target = sq(s, s.group(mark));
+         morph(s, mark, source, target, second);
+       },
+       ""},
+      {"none of them under the group",
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t source = sq(s, 0);
+         const std::uint32_t target = sq(s, 0);
+         morph(s, 0, source, target, second);
+       },
+       ""},
+      {"the endpoints on opposite sides",
+       [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t source = sq(s, mark);  // 2
+         const std::uint32_t target = sq(s, 0);     // 3
+         morph(s, 0, source, target, second);       // 4
+       },
+       "Morph (node 4) lies outside the view group Group (node 1), its source Path (node 2) lies under it, and its target "
+       "Path (node 3) lies outside it"},
+      {"a morph under the group, an endpoint outside it",
+       [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t source = sq(s, mark);
+         const std::uint32_t target = sq(s, 0);
+         morph(s, mark, source, target, second);
+       },
+       "Morph (node 4) lies under the view group Group (node 1), its source Path (node 2) lies under it, and its target "
+       "Path (node 3) lies outside it: a morph reaches its endpoints through the transforms between them, which would "
+       "hold the camera on one side and not the other."},
+      {"a morph outside the group, both endpoints under it",
+       [&](Package& s, std::uint32_t mark, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t source = sq(s, mark);
+         const std::uint32_t target = sq(s, mark);
+         morph(s, 0, source, target, second);
+       },
+       "Morph (node 4) lies outside the view group Group (node 1), its source Path (node 2) lies under it, and its target "
+       "Path (node 3) lies under it"},
+      {"a path that holds the group as an endpoint",
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t second) {
+         const std::uint32_t holder = sq(s, 0);                         // 2
+         s.pkg->composition->view_group = s.group(holder);              // 3
+         const std::uint32_t target = sq(s, 0);                         // 4
+         morph(s, 0, holder, target, second);                           // 5
+       },
+       "Morph (node 5) lies outside the view group Group (node 3), its source Path (node 2) holds it, and its target "
+       "Path (node 4) lies outside it: a morph's endpoint does not hold the view group."},
+      {"a chain whose held morph is on the other side",
+       [&](Package& s, std::uint32_t mark, std::uint32_t first, std::uint32_t second) {
+         const std::uint32_t source = sq(s, 0);                         // 2
+         const std::uint32_t target = sq(s, 0);                         // 3
+         const std::uint32_t held = morph(s, 0, source, target, first);  // 4, all outside: accepted
+         const std::uint32_t next = sq(s, mark);                        // 5
+         morph(s, mark, held, next, second);                            // 6
+       },
+       "Morph (node 6) lies under the view group Group (node 1), its source Morph (node 4) lies outside it, and its "
+       "target Path (node 5) lies under it"},
+  };
+  for (const bool marked : {true, false})
+    for (const Case& c : cases) {
+      SCOPED_TRACE(std::string(c.name) + (marked ? "" : ", with no view group"));
+      Package s;
+      const std::uint32_t first = s.frames(5), second = s.frames(5);
+      s.t().root = s.seq({first, second});
+      const std::uint32_t mark = s.group();  // node 1
+      if (marked) s.pkg->composition->view_group = mark;
+      c.make(s, mark, first, second);
+      if (!marked) s.pkg->composition->view_group = 0xFFFFFFFFu;
+      ir::Diagnostics d;
+      const bool ok = validate_expressions(s.pack(), d);
+      const std::string all = messages(d);
+      if (!marked || !*c.message) {
+        EXPECT_TRUE(ok) << all;
+        continue;
+      }
+      EXPECT_FALSE(ok);
+      EXPECT_NE(all.find(std::string("MORPH_ENDPOINT: Composition.view_group: ") + c.message), std::string::npos)
+          << all;
+      EXPECT_NE(all.find("Put the morph and both endpoints on one side of the view group: all three under it, or none "
+                         "of them under it and neither endpoint holding it"),
+                std::string::npos)
+          << all;
+    }
+}
+
+// A Morph node may hold the group: with both endpoints outside it, it is on their side (none of the
+// three under the group, neither endpoint holding it) and validates; with an endpoint under the
+// group it is refused, its own place stated as holding the group.
+TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
+  for (const bool under : {false, true}) {
+    SCOPED_TRACE(under ? "an endpoint under the group" : "both endpoints outside");
+    Package s;
+    const std::uint32_t span = s.frames(5);
+    s.t().root = span;
+    const std::uint32_t source = s.path(0, unit_square());  // 1
+    const std::uint32_t target = s.path(0, unit_square());  // 2
+    const std::uint32_t m = morph(s, 0, source, target, span);  // 3
+    const std::uint32_t mark = s.group(m);                      // 4
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());  // 5
+    if (under) {
+      const std::uint32_t inside = s.path(mark, unit_square());  // 6
+      s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = inside;
+    }
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!under) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("MORPH_ENDPOINT: Composition.view_group: Morph (node 3) holds the view group Group (node 4), its "
+                       "source Path (node 1) lies outside it, and its target Path (node 6) lies under it: a morph "
+                       "reaches its endpoints through the transforms between them"),
+              std::string::npos)
+        << all;
+  }
+}
+
+// The remedy as the refusal and MORPH_ENDPOINT's fix word it, applied to a morph under the group
+// whose target is outside it: the morph and both endpoints all under the view group, or all
+// outside it, and the package validates.
+TEST(ViewGroup, AMorphPutOnOneSideOfTheGroupValidates) {
+  enum class Side { AsRefused, AllUnder, AllOutside };
+  for (const Side side : {Side::AsRefused, Side::AllUnder, Side::AllOutside}) {
+    SCOPED_TRACE(side == Side::AsRefused ? "as refused" : side == Side::AllUnder ? "all under" : "all outside");
+    Package s;
+    const std::uint32_t span = s.frames(5);
+    s.t().root = span;
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    const std::uint32_t own = side == Side::AllOutside ? 0 : mark;
+    const std::uint32_t source = s.path(own, unit_square());
+    const std::uint32_t target = s.path(side == Side::AllUnder ? mark : 0, unit_square());
+    morph(s, own, source, target, span);
+    ir::Diagnostics d;
+    EXPECT_EQ(validate_expressions(s.pack(), d), side != Side::AsRefused) << messages(d);
+    EXPECT_EQ(d.contains("MORPH_ENDPOINT"), side == Side::AsRefused) << messages(d);
+  }
+}
+
+// A read whose channel is no channel the schema declares is refused as unknown (read_graph), not
+// by the view group's read rules, whether it reads a node that holds the group or one under it.
+TEST(ViewGroup, AReadOfAnUnknownChannelIsRefusedAsUnknown) {
+  for (const bool holder : {true, false}) {
+    SCOPED_TRACE(holder ? "of a node that holds the group" : "of a node under the group");
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    const std::uint32_t inside = s.path(mark, unit_square());
+    const std::uint32_t apart = s.path(0, unit_square());
+    s.pkg->composition->nodes[apart]->parent = -1;  // a root of its own
+    place(s, apart, add_read(s, holder ? 0 : inside, S::ReadChannel(4), 0, 0xFFFFFFFFu));
+    ir::Diagnostics d;
+    EXPECT_FALSE(validate_expressions(s.pack(), d));
+    const std::string all = messages(d);
+    EXPECT_NE(all.find("Composition.reads[0]: an unknown channel"), std::string::npos) << all;
+    EXPECT_EQ(all.find("Composition.view_group"), std::string::npos) << all;
   }
 }
 
