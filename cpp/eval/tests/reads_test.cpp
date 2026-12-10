@@ -1187,27 +1187,10 @@ TEST(ReadFrame, TheFrameIsInThePackageHashAndItsDrawsKeys) {
     }
 }
 
-TEST(ReadFrame, AChoiceGlyphsPlaceInItsParentsFrameIsItsChosenItems) {
-  // A slot Glyph under a turned, scaled equation under a moved group; its alternates are
-  // items 1 and 2, whose placements differ from item 0's in origin and linear part, and its
-  // Choice steps through them (floor(t * 20): choice k over frames 3k to 3k + 2). Its World
-  // read in the equation's frame is the world read carried back through the equation's world
-  // inverse, and, bit for bit, its local transform (the chosen item's placement in it); in the
-  // root's frame and with no frame it is its world transform, bit for bit. The reader is the
-  // first node, so only its reads' dependencies order it after the Choice.
-  const std::vector<std::array<double, 6>> placements = {
-      {0.5, 0, 0, 0.5, -2, 0}, {0.25, 0.125, -0.375, 0.75, 0, 0.5}, {0.75, 0, 0, 0.375, 2, -0.25}};
-  Package s;
-  s.t().root = s.frames(9);
-  const auto reader = s.group();
-  const auto top = s.group();
-  s.base(top, P::Translation, constant({0.5, -0.25, 0}));
-  s.base(top, P::Angle, constant({0.3}));
-  HandEquation h = three_items(s, false, top);
-  h.placements = placements;
-  s.base(h.node, P::Translation, constant({1, 2, 0}));
-  s.base(h.node, P::Angle, constant({0.7}));
-  s.base(h.node, P::Scale, constant({2, 0.5, 1}));
+/// A slot Glyph under the equation of three hand items whose placements differ in origin and
+/// linear part: its alternates are items 1 and 2, and its Choice is `choice`.
+std::uint32_t choice_slot(Package& s, HandEquation& h, E choice) {
+  h.placements = {{0.5, 0, 0, 0.5, -2, 0}, {0.25, 0.125, -0.375, 0.75, 0, 0.5}, {0.75, 0, 0, 0.375, 2, -0.25}};
   S::GlyphT g;
   g.source_start = 0;
   g.source_end = 1;
@@ -1218,20 +1201,43 @@ TEST(ReadFrame, AChoiceGlyphsPlaceInItsParentsFrameIsItsChosenItems) {
   s.pkg->composition->nodes[slot]->key = "slot";
   s.base(slot, P::FillColor, constant({0.9, 0.8, 0.2}));
   s.base(slot, P::FillOpacity, constant({1}));
-  s.base(slot, P::Translation, constant({0.25, -0.5, 0}));
-  s.base(slot, P::Choice, expr({floor(s.b.time() * 20.0).id}));
+  s.base(slot, P::Choice, expr({choice.id}));
   h.glyphs = {slot};
+  return slot;
+}
+
+TEST(ReadFrame, AChoiceGlyphsPlaceInItsParentsFrameIsItsChosenItems) {
+  // A slot Glyph under a turned, scaled equation under a moved group, its Choice stepping
+  // through items 0, 1 and 2 (floor(t * 20): choice k over frames 3k to 3k + 2). Its World read
+  // in the equation's frame is the world read carried back through the equation's world inverse,
+  // and, bit for bit, its local transform (the chosen item's placement in it); in the root's
+  // frame it is its world transform, bit for bit, as is a read with no frame. The reader of the
+  // framed reads is the first node and reads nothing else, so only those reads' dependencies
+  // (each local below the frame, a Glyph's Choice with it) order it after the Choice.
+  Package s;
+  s.t().root = s.frames(9);
+  const auto reader = s.group();
+  const auto top = s.group();
+  s.base(top, P::Translation, constant({0.5, -0.25, 0}));
+  s.base(top, P::Angle, constant({0.3}));
+  HandEquation h = three_items(s, false, top);
+  s.base(h.node, P::Translation, constant({1, 2, 0}));
+  s.base(h.node, P::Angle, constant({0.7}));
+  s.base(h.node, P::Scale, constant({2, 0.5, 1}));
+  const auto slot = choice_slot(s, h, floor(s.b.time() * 20.0));
+  s.base(slot, P::Translation, constant({0.25, -0.5, 0}));
   std::array<std::uint32_t, 16> in_parent{}, in_root{}, in_world{};
-  std::vector<E> leaves;
+  std::vector<E> framed_leaves, world_leaves;
   for (std::uint32_t c = 0; c < 16; ++c) {
-    leaves.push_back(framed(s, slot, C::World, c, h.node, &in_parent[c]));
-    leaves.push_back(framed(s, slot, C::World, c, 0, &in_root[c]));
-    leaves.push_back(read(s, slot, C::World, c));
+    framed_leaves.push_back(framed(s, slot, C::World, c, h.node, &in_parent[c]));
+    framed_leaves.push_back(framed(s, slot, C::World, c, 0, &in_root[c]));
+    world_leaves.push_back(read(s, slot, C::World, c));
     in_world[c] = std::uint32_t(s.pkg->composition->reads.size() - 1);
   }
   E sum = s.b.constant(1);
-  for (const E& l : leaves) sum = sum + l * 0.0;
+  for (const E& l : framed_leaves) sum = sum + l * 0.0;
   s.base(reader, P::Opacity, expr({sum.id}));
+  take_all(s, world_leaves);  // a later node: the world reads wait for the transform anyway
   auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
   ASSERT_TRUE(built);
   auto e = evaluator(*built);
@@ -1257,6 +1263,44 @@ TEST(ReadFrame, AChoiceGlyphsPlaceInItsParentsFrameIsItsChosenItems) {
     }
     for (const Mat4& before : seen) EXPECT_NE(before, parent_read);  // each choice places it apart
     seen.push_back(parent_read);
+  }
+}
+
+TEST(ReadFrame, AChoiceGlyphsBoxInItsOwnFrameCarriesItsChoicesBindingTime) {
+  // A slot whose Choice is a runtime input, read through its points or anchor box in its own
+  // coordinates: none of its placement is in the read, but its outline is the chosen item's, so
+  // the read carries the runtime input, and a flex gap (a baked sink) reading it is refused.
+  for (const C channel : {C::PointsBox, C::AnchorBox}) {
+    SCOPED_TRACE(int(channel));
+    Package s;
+    s.t().root = s.frames(4);
+    HandEquation h = three_items(s, false);
+    const auto slot = choice_slot(s, h, s.slider("k") * 2.0);
+    S::FlexContainerT flex;
+    S::ExprRefT gap;
+    const E box = framed(s, slot, channel, 3, slot);
+    gap.outputs = {box.id};
+    flex.gap.Set(std::move(gap));
+    S::NodeKindUnion k;
+    k.Set(std::move(flex));
+    s.add(std::move(k), 0, "Row");
+    {
+      const S::ScenePackage& pkg = s.pack();
+      const Graph gr = from_schema(pkg.composition()->expr());
+      std::string err;
+      const auto plain = validate(gr, 1, err);
+      ASSERT_FALSE(plain.empty()) << err;
+      ir::Diagnostics d;
+      const auto through = facts_through_reads(pkg, gr, plain, d);
+      ASSERT_TRUE(through) << messages(d);
+      EXPECT_TRUE((*through)[box.id].has_runtime_input);
+    }
+    ir::Diagnostics d;
+    const std::vector<std::uint8_t> wire = s.wire();
+    auto pb = ir::PackageBuild::from_wire(wire, d);
+    ASSERT_TRUE(pb) << messages(d);
+    EXPECT_FALSE(ir::validate_stage(*pb, d));
+    EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
   }
 }
 
