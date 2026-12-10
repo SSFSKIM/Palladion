@@ -643,7 +643,14 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
   // goes in (none when it ends with its own Close).
   struct Closing {
     size_t first, last, after_verb;
-    bool add_close;
+    bool add_close, snap;
+  };
+  // Cairo stores device points in 24.8 fixed point: two ends on one 1/256 step are one point to
+  // it and its close draws no segment, so here the last point becomes the first; ends farther
+  // apart keep their places and the close draws the line between them, as Cairo's does.
+  auto one_step = [](Point a, Point b) {
+    return std::round(double(a.x) * 256) == std::round(double(b.x) * 256) &&
+           std::round(double(a.y) * 256) == std::round(double(b.y) * 256);
   };
   std::vector<Closing> closings;
   size_t first = 0, last = 0, pt = 0;
@@ -653,8 +660,9 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
     drawn = false;
     const auto f = scene(first), l = scene(last);
     if (!manim_points_equal_2d(f[0], f[1], l[0], l[1])) return;
-    if (dp[last] == dp[first] && has_close) return;  // already as it would be made
-    closings.push_back({first, last, verb_index, !has_close});
+    const bool snap = !(dp[last] == dp[first]) && one_step(dp[last], dp[first]);
+    if (has_close && !snap) return;  // already as it would be made
+    closings.push_back({first, last, verb_index, !has_close, snap});
   };
   for (size_t i = 0; i < verbs.size(); ++i) {
     switch (verbs[i]) {
@@ -682,7 +690,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
   for (size_t i = 0; i < verbs.size(); ++i) {
     out.push_back(verbs[i]);
     while (next < closings.size() && closings[next].after_verb == i) {
-      points[closings[next].last] = dp[closings[next].first];
+      if (closings[next].snap) points[closings[next].last] = dp[closings[next].first];
       if (closings[next].add_close) out.push_back(Verb::Close);
       ++next;
     }

@@ -13,8 +13,9 @@ namespace palladion::curve {
 // whose 2D form changes only Cairo's matrix. This returns the map from the draw's stored points to
 // scene units with any camera or view transform divided out. Today that is Draw2D.transform itself
 // (stored points to frame units), because no 2D camera is built; it is the one place a later head
-// changes when either carrier gains a camera, as the interface ledger's row on `Draw2D.transform`
-// (docs/doperpowers/plans/phase1-interface-ledger.md, C1 K5.c) binds. Requires d.transform().
+// changes when either carrier gains a camera, as the interface ledger's row "The stroke's
+// coincidence test reads scene units" binds (docs/doperpowers/plans/phase1-interface-ledger.md,
+// C1 K5.c). Requires d.transform().
 inline Affine scene_map(const schema::Draw2D& d) {
   const auto& m = *d.transform()->m();
   return {m.Get(0), m.Get(1), m.Get(2), m.Get(3), m.Get(4), m.Get(5)};

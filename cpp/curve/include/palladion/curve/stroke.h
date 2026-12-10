@@ -54,17 +54,20 @@ bool manim_points_equal_2d(double x0, double y0, double x1, double y1);
 // the points as they lie in the scene before the camera maps them to pixels. Here likewise: each
 // subpath of `local` that draws something (a verb other than a move) and whose first and last
 // points, placed in scene units by `to_scene` (evaluated in double), pass that test is stroked
-// closed. Its last point in `device` becomes its first exactly, so the close adds no segment, and
-// a Close follows it unless one already does; its corner is then joined, not capped. A subpath
+// closed: a Close follows it unless one already does, and its corner is joined, not capped. Where
+// its ends in `device` lie on one step of Cairo's 1/256 grid (24.8 fixed point, so the same point
+// to Cairo), its last point becomes its first exactly and the close adds no segment, whose
+// direction rounding would choose; farther apart, its ends stay and the close draws the line
+// between them, as Cairo's does. A subpath
 // begins at a move, or at a drawing verb after a close (at the closed subpath's start).
 //
 // `local` is the path in its own units as the package carries it; `to_scene` the map from those
 // units to scene units, which a caller takes from curve::scene_map (scene_map.h) and nowhere else:
 // today the draw's transform, and with any 2D camera divided out once one exists, since Manim
-// tests the points before its camera (the interface ledger's row on Draw2D.transform); `device`
-// the same path mapped by the caller into the units the outline is wanted in, with `local`'s
-// verbs and one point per point of `local`. When no subpath is closed by the test, the result is
-// stroke(device, style, tolerance) itself. Throws as stroke() does, and std::invalid_argument
+// tests the points before its camera (the interface ledger's row "The stroke's coincidence test
+// reads scene units"); `device` the same path mapped by the caller into output pixels (where the
+// outline is wanted, and Cairo's grid lies), with `local`'s verbs and one point per point of `local`. When no subpath is closed
+// by the test, the result is stroke(device, style, tolerance) itself. Throws as stroke() does, and std::invalid_argument
 // when `device` does not have `local`'s verbs and point count.
 Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
                  float tolerance);

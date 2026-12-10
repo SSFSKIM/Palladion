@@ -554,9 +554,10 @@ TEST(StrokeDraw, TheTestIsInSceneUnitsAfterTheDrawsTransformNotInDeviceUnits) {
     for (Point q : local.points()) d.push_back(Affine::scale(px).apply(q));
     return Path::from(local.verbs(), d);
   };
-  auto closed = [&](float px) {  // the same, its last point moved onto its first, and closed
+  auto closed = [&](float px) {  // the same, closed: its last point moved onto its first when the
+                                 // two lie on one step of Cairo's 1/256-pixel grid
     std::vector<Point> d = mapped(px).points();
-    d.back() = d.front();
+    if (8e-7 * px < 1.0 / 512) d.back() = d.front();
     std::vector<Verb> v = local.verbs();
     v.push_back(Verb::Close);
     return Path::from(v, d);
@@ -566,6 +567,41 @@ TEST(StrokeDraw, TheTestIsInSceneUnitsAfterTheDrawsTransformNotInDeviceUnits) {
   // Placed in the scene at scale 1 it joins, at every device size: pixels do not enter the test.
   for (float px : {1.f, 1e3f, 2e7f, 1e9f})
     EXPECT_TRUE(same(stroke_draw(local, Affine{}, mapped(px), st, 1e-3f), plain(closed(px), st))) << px;
+}
+
+TEST(StrokeDraw, EndsApartOnCairosGridKeepThePlacesAndTheCloseDrawsTheLineBetween) {
+  // Seen from close up (a frame 4e-6 scene units wide at 320 pixels), a line from (0, 0) to
+  // (8e-7, 0) passes Manim's test, and Cairo closes it with a line 64 pixels long back to its start:
+  // the stroke of the closed line, not a point.
+  Path local;
+  local.move_to({0, 0}).line_to({8e-7f, 0});
+  const float px = 8e7f;
+  std::vector<Point> d;
+  for (Point q : local.points()) d.push_back(Affine::scale(px).apply(q));
+  const Path device = Path::from(local.verbs(), d);
+  Path closed = device;
+  closed.close();
+  for (Cap c : {Cap::Butt, Cap::Square, Cap::Round}) {
+    const StrokeStyle st = style(4, c, Join::Miter);
+    const Path out = stroke_draw(local, Affine{}, device, st, 1e-3f);
+    EXPECT_TRUE(same(out, plain(closed, st))) << int(c);
+    EXPECT_FALSE(out.empty());
+  }
+  // A step of the grid apart (1/256 pixel and more) the ends stay; within one they meet.
+  Path near_dev;
+  near_dev.move_to({0, 0}).line_to({10, 0}).line_to({10, 10}).line_to({0, 10}).line_to({0, 1.0f / 1024});
+  Path snapped;
+  snapped.move_to({0, 0}).line_to({10, 0}).line_to({10, 10}).line_to({0, 10}).line_to({0, 0}).close();
+  const StrokeStyle st = style(2, Cap::Butt, Join::Miter);
+  EXPECT_TRUE(same(stroke_draw(near_dev, Affine::scale(1e-5f), near_dev, st, 1e-3f), plain(snapped, st)));
+  Path far_dev = Path::from(near_dev.verbs(), [&] {
+    auto v = near_dev.points();
+    v.back() = {0, 1.0f / 64};
+    return v;
+  }());
+  Path far_closed = far_dev;
+  far_closed.close();
+  EXPECT_TRUE(same(stroke_draw(far_dev, Affine::scale(1e-5f), far_dev, st, 1e-3f), plain(far_closed, st)));
 }
 
 TEST(StrokeDraw, EverySubpathIsDecidedOnItsOwnEnds) {
