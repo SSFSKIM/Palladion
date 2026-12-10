@@ -25,7 +25,19 @@ constant expression and raise `TIME_VARYING_READ` or `RUNTIME_INPUT_READ` on a v
 that varies with time or a runtime input, before the script can branch on it;
 `format()`, `round()` and `complex()` follow the same rule, and `math.trunc()` stays
 symbolic like `math.floor()`. A layer above the core can give such a refusal a more
-specific code (`add_escape_case`); it never refuses a constant. `==` keeps Python's identity meaning (an `Expr` is hashable); use `eq()`.
+specific code (`add_escape_case`); it never refuses a constant.
+
+`==` and `!=` are conditions, as `<` is: between an expression and an expression or a
+number they build `eq(a, b)` and `logical_not(eq(a, b))`, so a Python branch on one
+meets the escape rule above (`bool()`, which names where()), and a constant one reads
+as its value (`const(2) == 2` is true). They are IEEE comparisons, as the engine's
+evaluators make them: where an operand is NaN, `==` is false and `!=` is true, so
+`x == x` is false for a NaN `x`. Against anything else (`None`, a string, a tuple)
+they are Python's fallback: `x == None` is False. Identity of expressions is `is`,
+and hashing stays identity, so an `Expr` keys a dict or a set as before; but `in`,
+`list.index`, `list.count` and `list.remove` compare with `==` past an identical
+entry, so `x in [y, z]` over distinct traced `y`, `z` raises through the escape rule.
+Ask about identity instead: `any(e is x for e in xs)`.
 """
 
 from __future__ import annotations
@@ -51,7 +63,8 @@ __all__ = [
     "Expr", "Op", "Type", "time", "param", "runtime_input", "const", "lift", "call_site", "where", "select", "eq", "logical_not",
     "logical_and", "logical_or", "sin", "cos", "tan", "arcsin", "arccos", "arctan", "arctan2", "sinh",
     "cosh", "tanh", "exp", "log", "sqrt", "floor", "ceil", "minimum", "maximum", "trace", "Graph", "loop",
-    "summation", "read", "leaves", "add_escape_case", "set_reactive_form", "mod", "floor_divide", "SampledTable",
+    "summation", "read", "leaves", "replace_leaves", "substitute", "add_escape_case", "set_reactive_form",
+    "mod", "floor_divide", "SampledTable",
     "sampled", "sampled_function_bytes",
 ]
 
@@ -97,8 +110,14 @@ class Expr:
     def __new__(cls, op: int, type_: int, args: tuple = (), value: float = 0.0, index: int = 0,
                 owner: object = None) -> Expr:
         # `owner` tells apart runtime-input slots of different scenes: slot 0 of one
-        # scene is not slot 0 of another.
-        key = (op, type_, args, _bits(value), index, owner)
+        # scene is not slot 0 of another. The arguments are keyed by identity (`==` of an
+        # expression is a condition), and so are the owners the emitter tells apart with
+        # `is` (a runtime input's scene, a loop leaf's loop); a read's target and a sampled
+        # table keep their value equality. An entry lives as long as its node, which holds
+        # what its key names: the arguments frozen into a tuple it never gives up.
+        args = tuple(args)
+        who = id(owner) if op in (Op.RuntimeInput, Op.LoopIndex, Op.LoopState) else owner
+        key = (op, type_, tuple(id(a) for a in args), _bits(value), index, who)
         e = _INTERN.get(key)
         if e is not None:
             return e
@@ -122,6 +141,9 @@ class Expr:
         if hasattr(self, "has_loop"):  # fully built: immutable
             raise AttributeError("an Expr is immutable")
         object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        raise AttributeError("an Expr is immutable")
 
     def __repr__(self) -> str:
         return self._render(None, None)
@@ -240,6 +262,12 @@ class Expr:
     def __rfloordiv__(self, o): return floor_divide(o, self)
     def __divmod__(self, o): return floor_divide(self, o), mod(self, o)
     def __rdivmod__(self, o): return floor_divide(o, self), mod(o, self)
+    # `==` and `!=` are conditions, as `<` is (the module's documentation): a Python
+    # branch on one meets the escape rule, which names where(); a constant one is its
+    # value. Identity is `is`; the hash stays identity's.
+    __hash__ = object.__hash__
+    def __eq__(self, o): return eq(self, o) if isinstance(o, _NUMBERS) else NotImplemented
+    def __ne__(self, o): return logical_not(eq(self, o)) if isinstance(o, _NUMBERS) else NotImplemented
     def __lt__(self, o): return _compare(Op.Lt, self, o)
     def __le__(self, o): return _compare(Op.Le, self, o)
     def __gt__(self, o): return _compare(Op.Lt, o, self)
@@ -272,7 +300,9 @@ class Expr:
                             f"{', '.join(sorted(u.__name__ for u in UFUNCS))}")
         if any(isinstance(x, np.ndarray) and x.ndim > 0 for x in inputs):
             return np.vectorize(fn, otypes=[object] * ufunc.nout)(*inputs)
-        return fn(*inputs)
+        # A numpy scalar on the left (`np.float64(1) == x`, `np.int64(2) < x`) arrives as a
+        # 0-d array: its value is the number.
+        return fn(*(x[()] if isinstance(x, np.ndarray) else x for x in inputs))
 
     def __array_function__(self, func, types, args, kwargs):
         fn = ARRAY_FUNCTIONS.get(func)
@@ -282,6 +312,9 @@ class Expr:
         return fn(*args, **kwargs)
 
 
+# What `==` and `!=` compare with an expression: lift()'s numbers. Anything else is
+# Python's fallback.
+_NUMBERS = (Expr, int, float, np.integer, np.floating, np.bool_)
 _OP_NAMES = {v: k for k, v in vars(Op).items() if not k.startswith("_")}
 
 # The sentence a conversion's refusal ends with, by conversion (set_reactive_form).
@@ -614,6 +647,7 @@ UFUNCS: dict[np.ufunc, Callable] = {
     np.greater: lambda a, b: _compare(Op.Lt, b, a),
     np.greater_equal: lambda a, b: _compare(Op.Le, b, a),
     np.equal: eq,
+    np.not_equal: lambda a, b: logical_not(eq(a, b)),
     np.logical_not: logical_not, np.logical_and: logical_and, np.logical_or: logical_or,
 }
 
@@ -724,8 +758,127 @@ def _substitute(roots, mapping: dict[int, Expr]) -> list[Expr]:
         else:
             reach = _reach(e)
             args = tuple(done[id(a)] for a in reach) + e.args[len(reach):]
-            done[id(e)] = e if args == e.args else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+            same = all(a is b for a, b in zip(args, e.args, strict=True))
+            done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
     return [done[id(r)] for r in roots]
+
+
+_LOOP_LEAVES = (Op.LoopIndex, Op.LoopState)
+_KIND = {Type.F64: "number", Type.Bool: "boolean", Type.Tuple: "tuple"}
+
+
+def replace_leaves(roots, leaf: Callable) -> tuple[Expr, ...]:
+    """`roots` (expressions or numbers; a number is lifted) with their leaves replaced, as
+    a tuple in the roots' order.
+
+    `leaf(e)` is called once for each distinct leaf the roots read (what `leaves()`
+    yields, loop bodies included), in `leaves()`'s order across the roots, and returns
+    the leaf's replacement (an expression or a number) or None to keep it. Every
+    replacement is made at once: a replacement is never itself walked, so a swap holds.
+    It has its leaf's type (a number for a number, a boolean for a boolean), else
+    TypeError. A loop's index and states belong to their loop: a replacement for one
+    raises ValueError.
+
+    Nodes are found and shared by identity (`is`), never by `==`, which builds a
+    condition. The result is built through the intern table like any construction: it
+    is the very object the same tree built by hand is, a root with nothing replaced comes
+    back as itself, and a node reached along many paths is rebuilt once.
+
+    A leaf inside a loop's body is replaced too, and a loop is rebuilt with its replaced
+    body as it stands. A replacement that reads a loop variable (a loop's index or state)
+    is refused with ValueError where the leaf it replaces is read inside a loop's body,
+    which binds only its own variables: build that loop with the value instead (call the
+    function that builds it inside the enclosing loop's body). Outside every loop body
+    (a root, a loop's initial value) such a replacement is accepted only when its
+    variables belong to loops whose bodies are being traced here, as `loop()` accepts
+    them; else ValueError."""
+    roots = [lift(r) for r in roots]
+    got: dict[int, Expr] = {}  # a replaced leaf's replacement
+    done: dict[int, Expr] = {}  # each node's result, the same wherever it is read
+    loops: list[Expr] = []
+    # One post-order walk over the whole graph, loop bodies included: leaves are met in
+    # leaves()'s order, and each node is rebuilt once from its arguments' results.
+    stack = [(r, False) for r in reversed(roots)]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        if not e.args:
+            r = leaf(e)
+            if r is not None and r is not e:
+                if e.op in _LOOP_LEAVES:
+                    raise ValueError(f"replace_leaves(): {e!r} is a loop variable, which belongs to its loop and "
+                                     "is not replaced")
+                r = lift(r)
+                if r.type != e.type:
+                    raise TypeError(f"replace_leaves(): the replacement for {e._shown()} is a {_KIND[r.type]} "
+                                    f"({r._shown()}) where the leaf is a {_KIND[e.type]}: a leaf is replaced by a "
+                                    "value of its own type")
+                got[id(e)] = r
+            done[id(e)] = got.get(id(e), e)
+        elif not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in reversed(e.args) if id(a) not in done)
+        else:
+            if e.op == Op.Loop:
+                loops.append(e)
+            args = tuple(done[id(a)] for a in e.args)
+            same = all(a is b for a, b in zip(args, e.args, strict=True))
+            done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+    looped = {k for k, r in got.items() if r.has_loop}  # replacements that read a loop variable
+    if looped:
+        # Each loop variable the replacements read belongs to a loop being traced here; one
+        # walk over all of them, so replacements that share a part walk it once.
+        active = _ACTIVE_LOOPS.get()
+        seen: set[int] = set()
+        walk = [(got[k], got[k]) for k in looped]
+        while walk:
+            e, r = walk.pop()
+            if id(e) in seen or not e.has_loop:
+                continue
+            seen.add(id(e))
+            if e.op in _LOOP_LEAVES and not any(e.owner is t for t in active):
+                raise ValueError(f"replace_leaves(): the replacement {r._shown()} reads a loop variable outside "
+                                 "its loop: only a variable of a loop whose body is being traced here is read")
+            walk.extend((a, r) for a in _reach(e))
+        seen = set()
+        stack = [u for e in loops for u in e.args[len(e.args) // 2:]]
+        while stack:
+            e = stack.pop()
+            if id(e) in seen:
+                continue
+            seen.add(id(e))
+            if id(e) in looped:
+                raise ValueError(f"replace_leaves(): the replacement {got[id(e)]._shown()} for {e._shown()} reads "
+                                 "a loop variable and lands in a loop's body, which binds only its own; build "
+                                 "that loop with the value instead (call what builds it inside the enclosing "
+                                 "loop's body)")
+            stack.extend(e.args)
+    return tuple(done[id(r)] for r in roots)
+
+
+def substitute(roots, params) -> tuple[Expr, ...]:
+    """`roots` (expressions or numbers) with domain parameter `i` replaced by `params[i]`
+    (an expression or a number), as a tuple in the roots' order: `replace_leaves()`
+    applied to the `Param` leaves, so all at once (`{0: param(1), 1: param(0)}` swaps),
+    found by identity, interned (a substituted tree is the tree built by hand; an
+    untouched root is itself), and into loop bodies. A value that reads a loop variable
+    is refused with ValueError where the parameter is read inside a loop's body, and
+    where no loop being traced here owns the variable.
+
+    `params` is keyed by a parameter's index, an int (`param(i)` is keyed by `i`); an
+    expression as a key raises TypeError. A parameter is a number: a boolean value raises
+    TypeError. A parameter not in `params` stays, and an index no root reads is no error."""
+    by_index: dict[int, Expr] = {}
+    for i, v in params.items():
+        if isinstance(i, (bool, np.bool_)) or not isinstance(i, (int, np.integer)):
+            what = f"an expression ({i._shown()})" if isinstance(i, Expr) else f"a {type(i).__name__}"
+            raise TypeError(f"substitute(): a parameter is keyed by its index, an int (param(i) by i), not {what}")
+        v = lift(v)
+        if v.type != Type.F64:
+            raise TypeError(f"substitute(): param({int(i)}) is a number; its value {v._shown()} is a boolean")
+        by_index[int(i)] = v
+    return replace_leaves(roots, lambda e: by_index.get(e.index) if e.op == Op.Param else None)
 
 
 def trace(fn: Callable, arity: int = 1) -> tuple[Expr, ...]:
