@@ -299,3 +299,23 @@ def test_a_dead_taker_leaves_no_record() -> None:
     s.add(square)
     s.timeline = Sequential(square.animate.shift(UP))
     assert [r() for r in H._TAKEN_NODES[square.node]] == [square]
+
+
+@pytest.mark.parametrize("pairs", ["one pair", "two pairs"])
+def test_a_matching_transform_writes_its_morph_as_its_own(pairs, pld_ir, tmp_path) -> None:
+    """A matching transform writes its inner morph's clips (`morph_progress`) as its own:
+    its morph's nodes are read-only to everyone else but not to it, whether one pair draws
+    by a standalone node or several by a group's."""
+    from palladion import TransformMatchingShapes, VGroup
+    from palladion.animation.tests import golden
+
+    if pairs == "one pair":
+        source, target, drawn = Square(), Square(side_length=2.0), "m.morph"
+    else:
+        source, target, drawn = (VGroup(Square(), Circle()), VGroup(Square(side_length=2.0), Circle(radius=2.0)),
+                                 "m.morph.0")
+    s = Scene(fps=30)
+    s.add(source)
+    s.timeline = Sequential(TransformMatchingShapes(source, target, key="m"), Wait(1 / 30))
+    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    assert ev.visible(drawn, 15)

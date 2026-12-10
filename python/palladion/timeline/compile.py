@@ -133,6 +133,7 @@ class Compiler(PresenceMixin):
         self.places: dict[int, _Place] = {}
         self.items: list[Item] = []
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
+        self.written_for: dict[int, Item] = {}  # an item's id -> the item writing its clips as its own (`writes_for`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
         self.intervals: dict[int, T.Interval] = {}
@@ -1171,14 +1172,19 @@ class Compiler(PresenceMixin):
         h = read_only_node(node)
         return h is not None and not self._owned_by(item, read_only_by(h)[0])
 
+    def writes_for(self, inner: Item, item: Item) -> None:
+        """`item` writes `inner`'s clips as its own (a matching transform its morph's, which
+        is in no place of the tree): a write by `item` on what `inner` owns is the owner's.
+        Said at the plan, before any clip is written."""
+        self.written_for[id(inner)] = item
+
     def _owned_by(self, w: Item, owner) -> bool:
         """Whether `w` writes as `owner`: it is the owner, a copy of it (`Item.copy`, the
         stand-in a wrapper plays, followed back through `_copy_of`), the stand-in played in
         the owner's place, or an item one of those holds. An owner whose clips another item
-        writes as its own (a matching transform's morph, `Morphing._plan_as`'s `_held_at`)
-        writes as that item too."""
-        plays = owner.__dict__.get("_held_at")
-        if plays is not None and plays is not owner and self._owned_by(w, plays):
+        writes as its own (`writes_for`: a matching transform's morph) writes as that item too."""
+        plays = self.written_for.get(id(owner))
+        if plays is not None and self._owned_by(w, plays):
             return True
         x = w
         while x is not None:
