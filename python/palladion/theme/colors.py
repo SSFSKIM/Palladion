@@ -1,17 +1,31 @@
-"""Manim CE 0.20.1's colour constants, by value (C3 AD12; the full theme is V3's M2).
+"""Manim CE 0.20.1's colour type and constants, by value (C3 AD12; the full theme is V3's M2).
 
-Ported from `manim/utils/color/manim_colors.py` of Manim CE 0.20.1 (MIT: the licences of
-3Blue1Brown and of the Manim Community developers, MANIM-LICENSE.txt and
-MANIM-LICENSE.community.txt beside this file): the names and hex values only. A `Color`
-is sRGB-encoded red, green and blue in [0, 1], a tuple where Manim's is a `ManimColor`
-object, so it is a property value as it stands: 2D paint blends in sRGB-encoded values (root I4, Manim parity).
+Ported from `manim/utils/color/manim_colors.py` and `manim/utils/color/core.py` of Manim
+CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the Manim Community developers,
+MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file): the constants' names
+and hex values, and `ManimColor` with its conversions. A `Color` is sRGB-encoded red,
+green and blue in [0, 1], a tuple, so it is a property value as it stands: 2D paint
+blends in sRGB-encoded values (root I4, Manim parity).
+
+`ManimColor` is a `Color` carrying Manim's parsing, an alpha, and the methods Manim's
+scenes call on a colour; every constant here is one, and so is what `color()` returns,
+so a style keyword takes either as it takes a tuple. Its alpha is not paint: Manim's
+style reads a colour's red, green and blue and takes opacity from its own keywords, as
+here. Its methods compute in encoded sRGB as Manim's do (interpolation included), with
+Manim's rounding (`to_hex` truncates). A method of Manim's colour that scenes do not
+call is not carried: reaching it raises, naming the tuple form to write.
 """
 
 from __future__ import annotations
 
+import colorsys
+import random
 import re
 
+import numpy as np
+
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+_MANIM_HEX = re.compile("((?<=#)|(?<=0x))[A-F0-9]{3,8}", re.IGNORECASE)  # Manim's `re_hex`
 
 
 class Color(tuple):
@@ -38,9 +52,16 @@ class Color(tuple):
         return f"Color({self.hex!r})"
 
 
-def color(value) -> Color:
-    """A colour from a `Color`, a hex string or three numbers."""
-    return value if isinstance(value, Color) else Color(value)
+def color(value) -> ManimColor:
+    """A colour from a `Color`, a string (Manim's hex forms or a colour name) or three
+    numbers in [0, 1], as a `ManimColor`."""
+    if isinstance(value, ManimColor):
+        return value
+    if isinstance(value, Color):
+        return ManimColor._of(value, 1.0)
+    if isinstance(value, str):
+        return ManimColor(value)
+    return ManimColor._of(Color(value), 1.0)
 
 
 def srgb_to_linear(c: Color) -> tuple[float, float, float]:
@@ -48,100 +69,417 @@ def srgb_to_linear(c: Color) -> tuple[float, float, float]:
     return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c)
 
 
-def linear_to_srgb(c) -> Color:
+def linear_to_srgb(c) -> ManimColor:
     """The sRGB transfer function: a lit material's linear reflectance as a colour."""
-    return Color(tuple(12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in c))
+    return ManimColor._of(tuple(12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in c), 1.0)
 
 
-WHITE = Color("#FFFFFF")
-GRAY_A = Color("#DDDDDD")
-GREY_A = Color("#DDDDDD")
-GRAY_B = Color("#BBBBBB")
-GREY_B = Color("#BBBBBB")
-GRAY_C = Color("#888888")
-GREY_C = Color("#888888")
-GRAY_D = Color("#444444")
-GREY_D = Color("#444444")
-GRAY_E = Color("#222222")
-GREY_E = Color("#222222")
-BLACK = Color("#000000")
-LIGHTER_GRAY = Color("#DDDDDD")
-LIGHTER_GREY = Color("#DDDDDD")
-LIGHT_GRAY = Color("#BBBBBB")
-LIGHT_GREY = Color("#BBBBBB")
-GRAY = Color("#888888")
-GREY = Color("#888888")
-DARK_GRAY = Color("#444444")
-DARK_GREY = Color("#444444")
-DARKER_GRAY = Color("#222222")
-DARKER_GREY = Color("#222222")
-PURE_RED = Color("#FF0000")
-PURE_GREEN = Color("#00FF00")
-PURE_BLUE = Color("#0000FF")
-PURE_CYAN = Color("#00FFFF")
-PURE_MAGENTA = Color("#FF00FF")
-PURE_YELLOW = Color("#FFFF00")
-BLUE_A = Color("#C7E9F1")
-BLUE_B = Color("#9CDCEB")
-BLUE_C = Color("#58C4DD")
-BLUE_D = Color("#29ABCA")
-BLUE_E = Color("#236B8E")
-BLUE = Color("#58C4DD")
-DARK_BLUE = Color("#236B8E")
-TEAL_A = Color("#ACEAD7")
-TEAL_B = Color("#76DDC0")
-TEAL_C = Color("#5CD0B3")
-TEAL_D = Color("#55C1A7")
-TEAL_E = Color("#49A88F")
-TEAL = Color("#5CD0B3")
-GREEN_A = Color("#C9E2AE")
-GREEN_B = Color("#A6CF8C")
-GREEN_C = Color("#83C167")
-GREEN_D = Color("#77B05D")
-GREEN_E = Color("#699C52")
-GREEN = Color("#83C167")
-YELLOW_A = Color("#FFF1B6")
-YELLOW_B = Color("#FFEA94")
-YELLOW_C = Color("#F7D96F")
-YELLOW_D = Color("#F4D345")
-YELLOW_E = Color("#E8C11C")
-YELLOW = Color("#F7D96F")
-GOLD_A = Color("#F7C797")
-GOLD_B = Color("#F9B775")
-GOLD_C = Color("#F0AC5F")
-GOLD_D = Color("#E1A158")
-GOLD_E = Color("#C78D46")
-GOLD = Color("#F0AC5F")
-RED_A = Color("#F7A1A3")
-RED_B = Color("#FF8080")
-RED_C = Color("#FC6255")
-RED_D = Color("#E65A4C")
-RED_E = Color("#CF5044")
-RED = Color("#FC6255")
-MAROON_A = Color("#ECABC1")
-MAROON_B = Color("#EC92AB")
-MAROON_C = Color("#C55F73")
-MAROON_D = Color("#A24D61")
-MAROON_E = Color("#94424F")
-MAROON = Color("#C55F73")
-PURPLE_A = Color("#CAA3E8")
-PURPLE_B = Color("#B189C6")
-PURPLE_C = Color("#9A72AC")
-PURPLE_D = Color("#715582")
-PURPLE_E = Color("#644172")
-PURPLE = Color("#9A72AC")
-PINK = Color("#D147BD")
-LIGHT_PINK = Color("#DC75CD")
-ORANGE = Color("#FF862F")
-LIGHT_BROWN = Color("#CD853F")
-DARK_BROWN = Color("#8B4513")
-GRAY_BROWN = Color("#736357")
-GREY_BROWN = Color("#736357")
-LOGO_WHITE = Color("#ECE7E2")
-LOGO_GREEN = Color("#87C2A5")
-LOGO_BLUE = Color("#525893")
-LOGO_RED = Color("#E07A5F")
-LOGO_BLACK = Color("#343434")
+# Manim's colour methods Palladion does not carry (no scene calls them): reaching one says
+# what to write instead.
+_NOT_CARRIED = frozenset({
+    "_internal_value", "_internal_space", "_construct_from_space", "_internal_from_integer",
+    "_internal_from_hex_string", "_internal_from_int_rgb", "_internal_from_rgb", "_internal_from_int_rgba",
+    "_internal_from_rgba", "_internal_from_string", "get_hex", "get_rgb",
+})
 
-COLORS = {name: value for name, value in globals().items() if isinstance(value, Color)}
-__all__ = ["Color", "color", "srgb_to_linear", "linear_to_srgb", "COLORS", *COLORS]
+
+def _floats(value) -> bool:
+    return all(isinstance(x, float) for x in value)
+
+
+class ManimColor(Color):
+    """Manim's colour: `ManimColor("#FC6255")`, `ManimColor(RED)`, `ManimColor((r, g, b))`
+    (floats in [0, 1], or integers in [0, 255] when any item is not a float, as Manim
+    reads a sequence), a 4-sequence with alpha, an integer `0xRRGGBB`, Manim's colour
+    names, or `None` (black); `alpha` is its opacity, 1 by default."""
+
+    def __new__(cls, value=None, alpha: float = 1.0):
+        if value is None:
+            rgba = (0.0, 0.0, 0.0, alpha)
+        elif isinstance(value, ManimColor):
+            rgba = (*value, value._alpha)
+        elif isinstance(value, Color):
+            rgba = (*value, 1.0)
+        elif isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+            v = int(value)
+            rgba = (((v >> 16) & 0xFF) / 255, ((v >> 8) & 0xFF) / 255, (v & 0xFF) / 255, alpha)
+        elif isinstance(value, str):
+            m = _MANIM_HEX.search(value)
+            rgba = _from_hex(m.group(), alpha) if m is not None else _from_name(value, alpha)
+        elif isinstance(value, (list, tuple, np.ndarray)):
+            n = len(value)
+            if n not in (3, 4):
+                raise ValueError(f"ManimColor only accepts lists/tuples/arrays of length 3 or 4, not {n}")
+            if _floats(value):
+                rgba = (*(float(x) for x in value[:3]), float(value[3]) if n == 4 else alpha)
+            else:
+                ints = np.asarray(value, dtype=np.float64) / 255
+                rgba = (*(float(x) for x in ints[:3]), float(ints[3]) if n == 4 else alpha)
+        elif callable(getattr(value, "get_hex", None)):
+            m = _MANIM_HEX.search(value.get_hex())
+            if m is None:
+                raise ValueError(f"Failed to parse a color from {value}")
+            rgba = _from_hex(m.group(), alpha)
+        else:
+            raise TypeError("ManimColor only accepts int, str, list[int, int, int], list[int, int, int, int], "
+                            f"list[float, float, float], list[float, float, float, float], not {type(value)}")
+        return cls._of(rgba[:3], rgba[3])
+
+    @classmethod
+    def _of(cls, rgb, alpha) -> ManimColor:
+        self = tuple.__new__(cls, tuple(float(x) for x in rgb))
+        self._alpha = float(alpha)
+        return self
+
+    @classmethod
+    def _from_internal(cls, rgba) -> ManimColor:
+        return cls._of(rgba[:3], rgba[3])
+
+    def _rgba(self) -> np.ndarray:
+        return np.array((*self, self._alpha), dtype=np.float64)
+
+    def __getattr__(self, name: str):
+        if name in _NOT_CARRIED:
+            raise AttributeError(f"ManimColor.{name} is Manim's, not carried by Palladion: a colour is its sRGB tuple "
+                                 "(r, g, b) in [0, 1]; read it with tuple(c), c.to_rgb() or c.to_rgba(), and make one "
+                                 "with ManimColor.from_rgb(...) or ManimColor.from_rgba(...)")
+        raise AttributeError(f"'{type(self).__name__}' object has no attribute {name!r}")
+
+    # -- conversions -------------------------------------------------------------------------
+    def to_integer(self) -> int:
+        return int.from_bytes((np.array(self) * 255).astype(dtype=np.byte).tobytes(), "big")
+
+    def to_rgb(self) -> np.ndarray:
+        return np.array(self, dtype=np.float64)
+
+    def to_int_rgb(self) -> np.ndarray:
+        return (np.array(self, dtype=np.float64) * 255).astype(int)
+
+    def to_rgba(self) -> np.ndarray:
+        return self._rgba()
+
+    def to_int_rgba(self) -> np.ndarray:
+        return (self._rgba() * 255).astype(int)
+
+    def to_rgba_with_alpha(self, alpha: float) -> np.ndarray:
+        return np.array((*self, alpha), dtype=np.float64)
+
+    def to_int_rgba_with_alpha(self, alpha: float) -> np.ndarray:
+        tmp = self._rgba() * 255
+        tmp[3] = alpha * 255
+        return tmp.astype(int)
+
+    def to_hex(self, with_alpha: bool = False) -> str:
+        r, g, b = self
+        out = f"#{int(r * 255):02X}{int(g * 255):02X}{int(b * 255):02X}"
+        return out + f"{int(self._alpha * 255):02X}" if with_alpha else out
+
+    def to_hsv(self) -> np.ndarray:
+        return np.array(colorsys.rgb_to_hsv(*self.to_rgb()))
+
+    def to_hsl(self) -> np.ndarray:
+        hls = colorsys.rgb_to_hls(*self.to_rgb())
+        return np.array([hls[0], hls[2], hls[1]])
+
+    # -- new colours ---------------------------------------------------------------------------
+    def invert(self, with_alpha: bool = False) -> ManimColor:
+        new = 1.0 - self._rgba()
+        if not with_alpha:
+            new[-1] = self._alpha
+        return self._from_internal(new)
+
+    def interpolate(self, other: ManimColor, alpha: float) -> ManimColor:
+        """The colour `alpha` of the way to `other`, over red, green, blue and alpha in encoded sRGB."""
+        alpha = float(alpha)  # a varying alpha raises the read guard here (root I1)
+        return self._from_internal(self._rgba() * (1 - alpha) + ManimColor(other)._rgba() * alpha)
+
+    def darker(self, blend: float = 0.2) -> ManimColor:
+        return self.interpolate(ManimColor("#000000"), blend).opacity(self._alpha)
+
+    def lighter(self, blend: float = 0.2) -> ManimColor:
+        return self.interpolate(ManimColor("#FFFFFF"), blend).opacity(self._alpha)
+
+    def contrasting(self, threshold: float = 0.5, light=None, dark=None) -> ManimColor:
+        luminance, _, _ = colorsys.rgb_to_yiq(*self.to_rgb())
+        if luminance < threshold:
+            return light if light is not None else ManimColor("#FFFFFF")
+        return dark if dark is not None else ManimColor("#000000")
+
+    def opacity(self, opacity: float) -> ManimColor:
+        return self._of(self, opacity)
+
+    def into(self, class_type):
+        return class_type._from_internal(self._rgba())
+
+    @classmethod
+    def from_rgb(cls, rgb, alpha: float = 1.0) -> ManimColor:
+        return cls._from_internal(ManimColor(rgb, alpha)._rgba())
+
+    @classmethod
+    def from_rgba(cls, rgba) -> ManimColor:
+        return cls(rgba)
+
+    @classmethod
+    def from_hex(cls, hex_str: str, alpha: float = 1.0) -> ManimColor:
+        return cls._from_internal(ManimColor(hex_str, alpha)._rgba())
+
+    @classmethod
+    def from_hsv(cls, hsv, alpha: float = 1.0) -> ManimColor:
+        return cls._from_internal(ManimColor(colorsys.hsv_to_rgb(*hsv), alpha)._rgba())
+
+    @classmethod
+    def from_hsl(cls, hsl, alpha: float = 1.0) -> ManimColor:
+        return cls._from_internal(ManimColor(colorsys.hls_to_rgb(hsl[0], hsl[2], hsl[1]), alpha)._rgba())
+
+    @classmethod
+    def parse(cls, color, alpha: float = 1.0):
+        """One colour, or a list of colours from a list or tuple of them."""
+        if isinstance(color, (list, tuple)) and not isinstance(color, Color):
+            return [cls._from_internal(ManimColor(c, alpha)._rgba()) for c in color]
+        return cls._from_internal(ManimColor(color, alpha)._rgba())
+
+    @staticmethod
+    def gradient(colors, length):
+        raise NotImplementedError("ManimColor.gradient is not implemented in Manim either: use color_gradient")
+
+    # -- Manim's dunders -----------------------------------------------------------------------
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}('{self.to_hex()}')"
+
+    def __str__(self) -> str:
+        return self.to_hex()
+
+    def __eq__(self, other) -> bool:
+        if isinstance(other, Color):  # Manim's: red, green, blue and alpha, to numpy's closeness
+            return bool(np.allclose(self._rgba(), ManimColor(other)._rgba()))
+        return tuple.__eq__(self, other)
+
+    def __ne__(self, other) -> bool:
+        eq = self.__eq__(other)
+        return eq if eq is NotImplemented else not eq
+
+    __hash__ = tuple.__hash__
+
+    def _arith(self, other, op) -> ManimColor:
+        if isinstance(other, (int, float, np.integer, np.floating)) and not isinstance(other, bool):
+            return self._from_internal(op(self._rgba(), float(other)))
+        if isinstance(other, Color):
+            return self._from_internal(op(self._rgba(), ManimColor(other)._rgba()))
+        return NotImplemented
+
+    def __add__(self, other): return self._arith(other, np.add)
+    def __radd__(self, other): return self + other
+    def __sub__(self, other): return self._arith(other, np.subtract)
+    def __rsub__(self, other): return self - other  # Manim's own (it is not other - self)
+    def __mul__(self, other): return self._arith(other, np.multiply)
+    def __rmul__(self, other): return self * other
+    def __truediv__(self, other): return self._arith(other, np.true_divide)
+    def __rtruediv__(self, other): return self / other  # Manim's own, as __rsub__
+
+    def _not_carried(self, *_):
+        raise TypeError("this operator of Manim's colour is not carried by Palladion: compute on c.to_rgba() and make "
+                        "the colour with ManimColor.from_rgba(...)")
+
+    __floordiv__ = __rfloordiv__ = __mod__ = __rmod__ = __pow__ = __rpow__ = _not_carried
+    __and__ = __or__ = __xor__ = _not_carried
+
+    def __invert__(self) -> ManimColor:
+        return self.invert()
+
+    def __int__(self) -> int:
+        return self.to_integer()
+
+    def __getitem__(self, index):
+        if isinstance(index, (int, np.integer)) and index == 3:
+            return self._alpha  # Manim's index 3 is the alpha
+        return tuple.__getitem__(self, index)
+
+    def __getnewargs__(self):
+        return ((*self, self._alpha),)
+
+
+def _from_hex(hex_: str, alpha: float) -> tuple:
+    if len(hex_) in (3, 4):
+        hex_ = "".join(x * 2 for x in hex_)
+    if len(hex_) == 6:
+        hex_ += "FF"
+    elif len(hex_) == 8:
+        alpha = (int(hex_, 16) & 0xFF) / 255
+    else:
+        raise ValueError("Hex colors must be specified with either 0x or # as prefix and contain 6 or 8 hexadecimal "
+                         "numbers")
+    tmp = int(hex_, 16)
+    return (((tmp >> 24) & 0xFF) / 255, ((tmp >> 16) & 0xFF) / 255, ((tmp >> 8) & 0xFF) / 255, alpha)
+
+
+def _from_name(name: str, alpha: float) -> tuple:
+    c = COLORS.get(name.upper())
+    if c is None:
+        raise ValueError(f"Color {name} not found")
+    return (*c, alpha)
+
+
+ParsableManimColor = ManimColor | int | str | tuple | list | np.ndarray
+"""What Manim's colour arguments accept (a type alias, as Manim's)."""
+
+
+# -- Manim's colour functions (`manim/utils/color/core.py`) --------------------------------
+
+def color_to_rgb(color: ParsableManimColor) -> np.ndarray:
+    return ManimColor(color).to_rgb()
+
+
+def color_to_rgba(color: ParsableManimColor, alpha: float = 1.0) -> np.ndarray:
+    return ManimColor(color).to_rgba_with_alpha(alpha)
+
+
+def color_to_int_rgb(color: ParsableManimColor) -> np.ndarray:
+    return ManimColor(color).to_int_rgb()
+
+
+def color_to_int_rgba(color: ParsableManimColor, alpha: float = 1.0) -> np.ndarray:
+    return ManimColor(color).to_int_rgba_with_alpha(alpha)
+
+
+def rgb_to_color(rgb) -> ManimColor:
+    return ManimColor.from_rgb(rgb)
+
+
+def rgba_to_color(rgba) -> ManimColor:
+    return ManimColor.from_rgba(rgba)
+
+
+def rgb_to_hex(rgb) -> str:
+    return ManimColor.from_rgb(rgb).to_hex()
+
+
+def hex_to_rgb(hex_code: str) -> np.ndarray:
+    return ManimColor(hex_code).to_rgb()
+
+
+def color_gradient(reference_colors, length_of_output: int) -> list[ManimColor]:
+    """`length_of_output` colours spread evenly over `reference_colors`, in encoded sRGB."""
+    if length_of_output == 0:
+        return []
+    parsed = [ManimColor(c) for c in reference_colors]
+    num_colors = len(parsed)
+    if num_colors == 0:
+        raise ValueError("Expected 1 or more reference colors. Got 0 colors.")
+    if num_colors == 1:
+        return parsed * length_of_output
+    rgbs = [c.to_rgb() for c in parsed]
+    alphas = np.linspace(0, (num_colors - 1), length_of_output)
+    floors = alphas.astype("int")
+    alphas_mod1 = alphas % 1
+    alphas_mod1[-1] = 1
+    floors[-1] = num_colors - 2
+    return [rgb_to_color((rgbs[i] * (1 - alpha)) + (rgbs[i + 1] * alpha))
+            for i, alpha in zip(floors, alphas_mod1, strict=True)]
+
+
+def interpolate_color(color1: ParsableManimColor, color2: ParsableManimColor, alpha: float) -> ManimColor:
+    """`color1.interpolate(color2, alpha)`: over red, green, blue and alpha in encoded sRGB."""
+    return ManimColor(color1).interpolate(color2, alpha)
+
+
+def random_bright_color() -> ManimColor:
+    """One of Manim's colours drawn with Python's `random`, averaged with white."""
+    curr_rgb = color_to_rgb(random.choice(_ALL))
+    return ManimColor(0.5 * (curr_rgb + np.ones(3)))
+
+
+WHITE = ManimColor("#FFFFFF")
+GRAY_A = ManimColor("#DDDDDD")
+GREY_A = ManimColor("#DDDDDD")
+GRAY_B = ManimColor("#BBBBBB")
+GREY_B = ManimColor("#BBBBBB")
+GRAY_C = ManimColor("#888888")
+GREY_C = ManimColor("#888888")
+GRAY_D = ManimColor("#444444")
+GREY_D = ManimColor("#444444")
+GRAY_E = ManimColor("#222222")
+GREY_E = ManimColor("#222222")
+BLACK = ManimColor("#000000")
+LIGHTER_GRAY = ManimColor("#DDDDDD")
+LIGHTER_GREY = ManimColor("#DDDDDD")
+LIGHT_GRAY = ManimColor("#BBBBBB")
+LIGHT_GREY = ManimColor("#BBBBBB")
+GRAY = ManimColor("#888888")
+GREY = ManimColor("#888888")
+DARK_GRAY = ManimColor("#444444")
+DARK_GREY = ManimColor("#444444")
+DARKER_GRAY = ManimColor("#222222")
+DARKER_GREY = ManimColor("#222222")
+PURE_RED = ManimColor("#FF0000")
+PURE_GREEN = ManimColor("#00FF00")
+PURE_BLUE = ManimColor("#0000FF")
+PURE_CYAN = ManimColor("#00FFFF")
+PURE_MAGENTA = ManimColor("#FF00FF")
+PURE_YELLOW = ManimColor("#FFFF00")
+BLUE_A = ManimColor("#C7E9F1")
+BLUE_B = ManimColor("#9CDCEB")
+BLUE_C = ManimColor("#58C4DD")
+BLUE_D = ManimColor("#29ABCA")
+BLUE_E = ManimColor("#236B8E")
+BLUE = ManimColor("#58C4DD")
+DARK_BLUE = ManimColor("#236B8E")
+TEAL_A = ManimColor("#ACEAD7")
+TEAL_B = ManimColor("#76DDC0")
+TEAL_C = ManimColor("#5CD0B3")
+TEAL_D = ManimColor("#55C1A7")
+TEAL_E = ManimColor("#49A88F")
+TEAL = ManimColor("#5CD0B3")
+GREEN_A = ManimColor("#C9E2AE")
+GREEN_B = ManimColor("#A6CF8C")
+GREEN_C = ManimColor("#83C167")
+GREEN_D = ManimColor("#77B05D")
+GREEN_E = ManimColor("#699C52")
+GREEN = ManimColor("#83C167")
+YELLOW_A = ManimColor("#FFF1B6")
+YELLOW_B = ManimColor("#FFEA94")
+YELLOW_C = ManimColor("#F7D96F")
+YELLOW_D = ManimColor("#F4D345")
+YELLOW_E = ManimColor("#E8C11C")
+YELLOW = ManimColor("#F7D96F")
+GOLD_A = ManimColor("#F7C797")
+GOLD_B = ManimColor("#F9B775")
+GOLD_C = ManimColor("#F0AC5F")
+GOLD_D = ManimColor("#E1A158")
+GOLD_E = ManimColor("#C78D46")
+GOLD = ManimColor("#F0AC5F")
+RED_A = ManimColor("#F7A1A3")
+RED_B = ManimColor("#FF8080")
+RED_C = ManimColor("#FC6255")
+RED_D = ManimColor("#E65A4C")
+RED_E = ManimColor("#CF5044")
+RED = ManimColor("#FC6255")
+MAROON_A = ManimColor("#ECABC1")
+MAROON_B = ManimColor("#EC92AB")
+MAROON_C = ManimColor("#C55F73")
+MAROON_D = ManimColor("#A24D61")
+MAROON_E = ManimColor("#94424F")
+MAROON = ManimColor("#C55F73")
+PURPLE_A = ManimColor("#CAA3E8")
+PURPLE_B = ManimColor("#B189C6")
+PURPLE_C = ManimColor("#9A72AC")
+PURPLE_D = ManimColor("#715582")
+PURPLE_E = ManimColor("#644172")
+PURPLE = ManimColor("#9A72AC")
+PINK = ManimColor("#D147BD")
+LIGHT_PINK = ManimColor("#DC75CD")
+ORANGE = ManimColor("#FF862F")
+LIGHT_BROWN = ManimColor("#CD853F")
+DARK_BROWN = ManimColor("#8B4513")
+GRAY_BROWN = ManimColor("#736357")
+GREY_BROWN = ManimColor("#736357")
+LOGO_WHITE = ManimColor("#ECE7E2")
+LOGO_GREEN = ManimColor("#87C2A5")
+LOGO_BLUE = ManimColor("#525893")
+LOGO_RED = ManimColor("#E07A5F")
+LOGO_BLACK = ManimColor("#343434")
+
+COLORS = {name: value for name, value in globals().items() if isinstance(value, ManimColor)}
+_ALL = list(COLORS.values())  # Manim's `_all_manim_colors`, in its order
+__all__ = ["Color", "color", "srgb_to_linear", "linear_to_srgb", "COLORS", *COLORS, "ManimColor", "ParsableManimColor",
+           "color_to_rgb", "color_to_rgba", "color_to_int_rgb", "color_to_int_rgba", "rgb_to_color", "rgba_to_color",
+           "rgb_to_hex", "hex_to_rgb", "color_gradient", "interpolate_color", "random_bright_color"]

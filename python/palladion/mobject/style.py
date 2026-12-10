@@ -127,7 +127,7 @@ class StyleMixin:
                 if authored is not None and srgb_to_linear(authored) == base:
                     return authored
                 c = linear_to_srgb(base)
-                return Color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
+                return _color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
             if name == "fill_opacity":
                 return self.node.base("opacity")
             return self._style[name]
@@ -137,7 +137,7 @@ class StyleMixin:
         if name == "stroke_width":
             return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
         if name.endswith("color"):
-            return Color(tuple(v))
+            return _color(tuple(v))
         return v
 
     def _set_paint(self, name: str, value) -> None:
@@ -286,7 +286,7 @@ class StyleMixin:
         _guard_family(self, family)
         if self._has_own_points():
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
-            self.set_color(Color(new_color), family=False)
+            self.set_color(_color(new_color), family=False)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
@@ -317,7 +317,7 @@ class StyleMixin:
                                       "or give the gradient to the other members and colour it apart")
         new_colors = mm.color_gradient([_color(c) for c in colors], len(mobs))
         for mob, c in zip(mobs, new_colors, strict=True):
-            mob.set_color(Color(c), family=False)
+            mob.set_color(_color(c), family=False)
         return self
 
     def set_z_index(self, z_index_value, family: bool = True):

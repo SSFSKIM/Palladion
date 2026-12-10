@@ -50,7 +50,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.theme import constants as C
-from palladion.theme.colors import Color, srgb_to_linear
+from palladion.theme.colors import srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
@@ -1205,7 +1205,7 @@ class _View:
                 raise NotImplementedError(f"`.animate.fade_to` reads the colour {self._real!r} has when the animation "
                                           "starts, which a surface's material holds linear and a colour of the SDK "
                                           "cannot hold as it varies: set the colour outright")
-            self._set_paint("fill_color", Color(mm.interpolate_color(cur, _color(color), alpha)))
+            self._set_paint("fill_color", _color(mm.interpolate_color(cur, _color(color), alpha)))
         if family:
             for m in self.submobjects:
                 m.fade_to(color, alpha)
