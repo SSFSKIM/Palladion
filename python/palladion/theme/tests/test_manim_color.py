@@ -117,12 +117,16 @@ def test_functions() -> None:
 
 
 def test_random_bright_color_is_manims_draw() -> None:
-    random.seed(7)
-    pick = random.choice(list(COLORS.values()))
-    random.seed(7)
-    c = random_bright_color()
-    assert isinstance(c, ManimColor)
-    assert c.to_rgb().tolist() == (0.5 * (np.array(pick) + np.ones(3))).tolist()
+    state = random.getstate()
+    try:
+        random.seed(7)
+        c = random_bright_color()
+        assert isinstance(c, ManimColor)
+        # the pinned release's draw for seed 7
+        assert c.to_hex() == "#E3F0D6"
+        assert c.to_rgb().tolist() == [0.8941176470588235, 0.9431372549019608, 0.8411764705882353]
+    finally:
+        random.setstate(state)
 
 
 def test_a_manim_colour_is_accepted_wherever_a_colour_is() -> None:
@@ -158,3 +162,92 @@ def test_interpolation_by_a_varying_alpha_raises_the_read_guard() -> None:
 
     with pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
         interpolate_color(RED, BLUE, palladion.ValueTracker(0.5).get_value())
+
+
+# -- the HIGH review's cases and C3's ruling on number tuples -------------------------------
+
+def test_equality_and_hash_agree() -> None:
+    """Exact equality over red, green, blue and alpha (a plain colour or tuple is opaque),
+    with the tuple's hash: equal colours hash alike, and equality is transitive. Manim
+    compares within numpy's allclose, which no hash can agree with: a named difference."""
+    near = ManimColor((RED[0] + 1e-12, RED[1], RED[2]))
+    assert near != RED and near not in {RED}
+    assert ManimColor("#FC6255") in {RED} and {RED: 1}[Color("#FC6255")] == 1 and {Color("#FC6255"): 1}[RED] == 1
+    faded = RED.opacity(0.3)
+    assert faded != tuple(RED) and tuple(RED) != faded and faded != RED and Color("#FC6255") != faded
+    assert tuple(RED) == RED == Color("#FC6255")
+    assert len({RED, Color("#FC6255"), tuple(RED), ManimColor("#FC6255")}) == 1
+
+
+def test_the_coercion_keeps_a_bare_six_digit_hex() -> None:
+    assert color("FC6255") == RED and color("#FC6255") == RED
+
+
+def test_getters_give_opaque_manim_colours() -> None:
+    from palladion import VGroup
+    from palladion.theme import DEFAULT_THEME, set_theme
+    from palladion.theme.default import current_theme
+
+    g = VGroup().set_color(RED.opacity(0.2))
+    assert g.get_color() == RED and g.get_color().to_rgba()[3] == 1.0
+    sq = Square().set_stroke(RED.opacity(0.2), background=True)
+    assert sq.get_stroke_color(background=True).to_rgba()[3] == 1.0
+    import dataclasses
+
+    before = current_theme()
+    try:
+        set_theme(dataclasses.replace(DEFAULT_THEME, color=Color("#FC6255")))
+        got = VGroup().get_color()
+        assert isinstance(got, ManimColor) and got == RED
+    finally:
+        set_theme(before)
+
+
+def test_a_theme_converts_to_a_dict() -> None:
+    import dataclasses
+
+    from palladion.theme import DEFAULT_THEME
+
+    d = dataclasses.asdict(DEFAULT_THEME)
+    assert d["color"] == DEFAULT_THEME.color
+
+
+def test_the_material_decode_takes_an_rgb_triple() -> None:
+    from palladion.theme.colors import linear_to_srgb
+
+    with pytest.raises(ValueError):
+        linear_to_srgb((0.1, 0.2))
+    with pytest.raises(ValueError):
+        linear_to_srgb((0.1, 0.2, 0.3, 0.4))
+
+
+def test_a_plain_colour_takes_the_alpha_given() -> None:
+    assert rgba(ManimColor(Color("#FFFFFF"), 0.4)) == [1.0, 1.0, 1.0, 0.4]
+
+
+@pytest.mark.parametrize("value", [(255, 128, 0), [1.0, 0.5, 2.0], np.array([0.5, -0.1, 0.0])])
+def test_a_number_tuple_outside_0_1_is_refused(value) -> None:
+    for make in (Color, color, lambda v: Square(color=v), lambda v: Square().set_fill(v)):
+        with pytest.raises(ValueError) as e:
+            make(value)
+        msg = str(e.value)
+        assert '"#FF8000"' in msg and "[0, 1]" in msg and "ManimColor((255, 128, 0))" in msg
+
+
+def test_manim_colour_reads_a_tuple_as_manim_does() -> None:
+    assert ManimColor((255, 128, 0)).to_hex() == "#FF8000"
+    assert Square(color=ManimColor((255, 128, 0))).get_color().to_hex() == "#FF8000"
+    assert color((1, 0, 0)) == ManimColor("#FF0000")  # floats in [0, 1]: Palladion's form
+
+
+def test_what_the_sdk_computes_is_never_refused() -> None:
+    from palladion.theme.colors import linear_to_srgb
+
+    sq = Square(color=RED).fade_to(BLUE, 1.5)  # Manim's unclamped blend
+    want = (np.array(RED) * -0.5 + np.array(BLUE) * 1.5).tolist()
+    assert list(sq.get_color()) == want and max(want) > 1
+    sq = Square()
+    sq.node.fill_color = (2.0, 0.5, 0.0)  # a core paint outside [0, 1], set on the node
+    assert list(sq.get_fill_color()) == [2.0, 0.5, 0.0]
+    decoded = linear_to_srgb((2.0, 0.5, 0.0))  # a material's linear value above 1
+    assert decoded[0] > 1 and isinstance(decoded, ManimColor)

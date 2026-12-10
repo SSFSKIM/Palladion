@@ -12,7 +12,8 @@ scenes call on a colour; every constant here is one, and so is what `color()` re
 so a style keyword takes either as it takes a tuple. Its alpha is not paint: Manim's
 style reads a colour's red, green and blue and takes opacity from its own keywords, as
 here. Its methods compute in encoded sRGB as Manim's do (interpolation included), with
-Manim's rounding (`to_hex` truncates). A method of Manim's colour that scenes do not
+Manim's rounding (`to_hex` truncates). Its equality is exact over red, green, blue and
+alpha where Manim's is numpy's allclose, so a colour keys a dict or a set as a tuple does. A method of Manim's colour that scenes do not
 call is not carried: reaching it raises, naming the tuple form to write.
 """
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 import colorsys
 import random
 import re
+from collections.abc import Iterator
 
 import numpy as np
 
@@ -28,8 +30,24 @@ _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
 _MANIM_HEX = re.compile("((?<=#)|(?<=0x))[A-F0-9]{3,8}", re.IGNORECASE)  # Manim's `re_hex`
 
 
+_RANGE = ('a colour written as numbers is red, green and blue as floats in [0, 1]; got {rgb}. Write "#FF8000", '
+          'floats in [0, 1] such as (1.0, 0.5, 0.0), or ManimColor((255, 128, 0)) for Manim\'s 0-255 integers')
+
+
+def _triple(values) -> tuple:
+    rgb = tuple(float(c) for c in values)
+    if len(rgb) != 3:
+        raise ValueError(f"a colour has 3 components, got {len(rgb)}")
+    return rgb
+
+
 class Color(tuple):
-    """An sRGB-encoded colour, `Color("#58C4DD")` or `Color((r, g, b))`."""
+    """An sRGB-encoded colour, `Color("#58C4DD")` or `Color((r, g, b))` with floats in [0, 1].
+
+    Numbers outside [0, 1] are refused: Manim reads `(255, 128, 0)` as 0-255 integers (and
+    `(1, 0, 0)` as 1/255 red), so a tuple written the Manim way would otherwise draw wrong
+    in silence. `ManimColor(...)` reads a tuple as Manim does. A colour the SDK computes
+    (a blend, a decoded material, a read paint) is built without this check."""
 
     def __new__(cls, value):
         if isinstance(value, str):
@@ -39,9 +57,9 @@ class Color(tuple):
             h = m.group(1)
             rgb = tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
         else:
-            rgb = tuple(float(c) for c in value)
-            if len(rgb) != 3:
-                raise ValueError(f"a colour has 3 components, got {len(rgb)}")
+            rgb = _triple(value)
+            if not isinstance(value, Color) and not all(0.0 <= c <= 1.0 for c in rgb):
+                raise ValueError(_RANGE.format(rgb=tuple(c.item() if isinstance(c, np.generic) else c for c in value)))
         return super().__new__(cls, rgb)
 
     @property
@@ -53,15 +71,22 @@ class Color(tuple):
 
 
 def color(value) -> ManimColor:
-    """A colour from a `Color`, a string (Manim's hex forms or a colour name) or three
-    numbers in [0, 1], as a `ManimColor`."""
+    """A colour from a `Color`, a string ('#RRGGBB' or 'RRGGBB', Manim's other hex forms, a
+    colour name) or three numbers in [0, 1] (others are refused: `Color`), as a `ManimColor`."""
     if isinstance(value, ManimColor):
         return value
     if isinstance(value, Color):
         return ManimColor._of(value, 1.0)
     if isinstance(value, str):
-        return ManimColor(value)
+        return ManimColor._of(Color(value), 1.0) if _HEX.match(value) else ManimColor(value)
     return ManimColor._of(Color(value), 1.0)
+
+
+def _computed(values) -> ManimColor:
+    """An opaque colour the SDK computed (a blend, a decoded material, a paint read back):
+    three numbers, which may lie outside [0, 1] (Manim's unclamped arithmetic). Not for an
+    author's input, which `color()` checks."""
+    return ManimColor._of(_triple(values), 1.0)
 
 
 def srgb_to_linear(c: Color) -> tuple[float, float, float]:
@@ -71,7 +96,7 @@ def srgb_to_linear(c: Color) -> tuple[float, float, float]:
 
 def linear_to_srgb(c) -> ManimColor:
     """The sRGB transfer function: a lit material's linear reflectance as a colour."""
-    return ManimColor._of(tuple(12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in c), 1.0)
+    return _computed([12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055 for x in _triple(c)])
 
 
 # Manim's colour methods Palladion does not carry (no scene calls them): reaching one says
@@ -99,10 +124,12 @@ class ManimColor(Color):
         elif isinstance(value, ManimColor):
             rgba = (*value, value._alpha)
         elif isinstance(value, Color):
-            rgba = (*value, 1.0)
+            rgba = (*value, alpha)  # a plain colour has no alpha to keep
         elif isinstance(value, (int, np.integer)) and not isinstance(value, bool):
             v = int(value)
             rgba = (((v >> 16) & 0xFF) / 255, ((v >> 8) & 0xFF) / 255, (v & 0xFF) / 255, alpha)
+        elif isinstance(value, Iterator):
+            return cls(tuple(value), alpha)  # how dataclasses.asdict and copy rebuild a tuple
         elif isinstance(value, str):
             m = _MANIM_HEX.search(value)
             rgba = _from_hex(m.group(), alpha) if m is not None else _from_name(value, alpha)
@@ -250,8 +277,13 @@ class ManimColor(Color):
         return self.to_hex()
 
     def __eq__(self, other) -> bool:
-        if isinstance(other, Color):  # Manim's: red, green, blue and alpha, to numpy's closeness
-            return bool(np.allclose(self._rgba(), ManimColor(other)._rgba()))
+        # Exact over red, green, blue and alpha; a plain colour or tuple is opaque. Manim's is
+        # numpy's allclose, which is not transitive and which no hash can agree with: a
+        # named difference, so a colour keys a dict and a set as a tuple does.
+        if isinstance(other, ManimColor):
+            return tuple.__eq__(self, other) and self._alpha == other._alpha
+        if isinstance(other, tuple):
+            return tuple.__eq__(self, other) and self._alpha == 1.0
         return tuple.__eq__(self, other)
 
     def __ne__(self, other) -> bool:

@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from palladion import expr as X
-from palladion.theme.colors import BLACK, Color, linear_to_srgb, srgb_to_linear
+from palladion.theme.colors import BLACK, Color, _computed, linear_to_srgb, srgb_to_linear
 from palladion.theme.colors import color as _color
 
 from . import manim_math as mm
@@ -87,7 +87,7 @@ def _or_none(color: Color, opacity):
     transparent reads as no colour."""
     if isinstance(opacity, (int, float)) and opacity == 0 and not any(tuple(color)):
         return None
-    return color
+    return _computed(color)  # a getter's colour is opaque RGB: its paint's opacity is apart, as in Manim
 
 
 def _pending(what: str, who: str):
@@ -127,6 +127,8 @@ class StyleMixin:
                 if authored is not None and srgb_to_linear(authored) == base:
                     return authored
                 c = linear_to_srgb(base)
+                if not all(0.0 <= x <= 1.0 for x in c):
+                    return c  # a linear value above 1 has no 8-bit colour
                 return _color(c.hex) if srgb_to_linear(Color(c.hex)) == base else c
             if name == "fill_opacity":
                 return self.node.base("opacity")
@@ -137,7 +139,7 @@ class StyleMixin:
         if name == "stroke_width":
             return v / STROKE_WIDTH_UNIT if isinstance(v, float) else v * (1 / STROKE_WIDTH_UNIT)
         if name.endswith("color"):
-            return _color(tuple(v))
+            return _computed(tuple(v))  # what the node holds, unchecked: the SDK's own value
         return v
 
     def _set_paint(self, name: str, value) -> None:
@@ -286,7 +288,7 @@ class StyleMixin:
         _guard_family(self, family)
         if self._has_own_points():
             new_color = mm.interpolate_color(self.get_color(), _color(color), alpha)
-            self.set_color(_color(new_color), family=False)
+            self.set_color(_computed(new_color), family=False)
         if family:
             for s in self._submobjects:
                 s.fade_to(color, alpha)
@@ -317,7 +319,7 @@ class StyleMixin:
                                       "or give the gradient to the other members and colour it apart")
         new_colors = mm.color_gradient([_color(c) for c in colors], len(mobs))
         for mob, c in zip(mobs, new_colors, strict=True):
-            mob.set_color(_color(c), family=False)
+            mob.set_color(_computed(c), family=False)
         return self
 
     def set_z_index(self, z_index_value, family: bool = True):
