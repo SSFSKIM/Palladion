@@ -1022,6 +1022,41 @@ TEST(Avoid, AContainerOrAnItemInAFlowCannotAvoid) {
   }
 }
 
+/// Each remedy, applied as its refusal words it, gives a package that validates.
+TEST(Avoid, EachRefusalsRemedyAppliedValidates) {
+  {
+    // "place the container by its own transform, or let a node that holds no container avoid": the container
+    // states no avoid and keeps its transform; a node that holds none (the label) avoids, and the container may
+    // be its obstacle.
+    AvoidPkg p;
+    p.avoid(1, {{0, 0}}, {8}, 0.1);
+    ASSERT_EQ(messages(p.validate(), "LAYOUT_UNSUPPORTED").size(), 1u);
+    p.pkg->composition->nodes[1]->avoid.reset();
+    p.base(1, S::PropertyId::Translation, {p.b.constant(2), p.b.constant(0), p.b.constant(0)});
+    p.avoid(6, {{0, 0}, {3, 3}}, {1, 8}, 0.1);
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << dump(d);
+  }
+  // "take it out of the flow (in_flow false, set by no pose)": an item that stated nothing, one that stated
+  // in_flow true, and one out of the flow that a pose's set named.
+  for (const int start : {0, 1, 2}) {
+    AvoidPkg p;
+    if (start == 1) p.item(2).in_flow = true;
+    if (start == 2) {
+      p.item(2).in_flow = false;
+      S::LayoutItemT state;
+      state.grow = 1;
+      p.set(p.pose(1), 2, std::move(state), {2});
+    }
+    p.avoid(2, {{0, 0}}, {8}, 0.1);
+    ASSERT_EQ(messages(p.validate(), "LAYOUT_UNSUPPORTED").size(), 1u) << start;
+    p.item(2).in_flow = false;                     // out of the flow
+    p.pkg->composition->layout_poses.clear();      // set by no pose
+    const ir::Diagnostics d = p.validate();
+    EXPECT_TRUE(d.items().empty()) << start << ": " << dump(d);
+  }
+}
+
 /// A pose with no sets is a re-choice, valid on a node that states avoid; on a flex or grid container it changes
 /// nothing; on any other node it is refused. A pose with sets names a container, as before.
 TEST(Avoid, APoseWithNoSetsIsARechoiceOfANodeThatAvoids) {
