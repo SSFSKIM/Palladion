@@ -12,7 +12,6 @@ from palladion.animation import Create, DrawBorderThenFill, ShowPassingFlash, Un
 from palladion.animation.dashed_reveal import _ByDash
 from palladion.geometry import Arc, Arrow, Circle, DashedLine, DashedVMobject, Line, Rectangle, Square
 from palladion.mobject import VGroup
-from palladion.mobject import manim_math as mm
 from palladion.theme.colors import Color
 from palladion.timeline import AnimationGroup, Scene, Sequential
 from palladion.timeline.animation import Animation, Change
@@ -73,14 +72,64 @@ def _dash_tol(case) -> float | None:
     return None if static < 1e-9 else 1.25 * static + 5e-5
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
-def test_the_evaluated_package_equals_manim_at_every_frame(case, pld_ir, tmp_path) -> None:
-    ev, keys = golden.compare(case, pld_ir, tmp_path, dash_tol=_dash_tol(case))
+def _cut_kept() -> bool:
+    """Whether a dashed shape keeps the cut Manim made when it was made (V4's
+    `manim_dash_cut`), which a case moved after dashing needs where a dash meets a joint."""
+    from palladion.geometry.dashed import _Dashed
+
+    return hasattr(_Dashed, "manim_dash_cut")
+
+
+def _needs_cut(case) -> bool:
+    """Whether the dashes Manim cut when the shape was made (its spans before the moves
+    after dashing) start or end on other curves than the moved points place them on."""
+    from palladion.animation.dashed_reveal import _Dash
+
+    def made(steps):
+        d = golden.PROGRAMS.run(steps, golden.Namespace(), Color, lambda step, v: None)["d"]
+        curves = len(d._pts) // 4
+        return [(x.li, x.ui) for x in (_Dash(a, b, curves) for a, b in d.get_dash_proportions())]
+
+    moved = [st for st in case["steps"] if not (st[0] == "do" and st[1] == "d")]
+    return len(moved) != len(case["steps"]) and made(moved) != made(case["steps"])
+
+
+ORIGIN = np.zeros(3)
+
+
+def _played_before(case):
+    """A case moved after dashing, its moves played as one `.animate` before the Create:
+    the steps without them, and the animation (Manim's steps make its end state)."""
+    steps = [st for st in case["steps"] if not (st[0] == "do" and st[1] == "d")]
+
+    def before(objs):
+        return [objs["d"].animate.shift([2.0, 1.0, 0.0]).rotate(0.7, about_point=ORIGIN)
+                .scale(1.3, about_point=ORIGIN)]
+
+    return steps, before
+
+
+RUNS = [(c, False) for c in CASES] + [(c, True) for c in CASES if "turned and scaled" in c["name"]]
+
+
+@pytest.mark.parametrize("case, animated", [
+    pytest.param(c, a, marks=pytest.mark.xfail(_needs_cut(c) and not a and not _cut_kept(), strict=True,
+                                               reason="needs V4's manim_dash_cut (Manim's cut, kept from when the "
+                                                      "shape was made)"))
+    for c, a in RUNS], ids=[c["name"] + (", by an animation before" if a else "") for c, a in RUNS])
+def test_the_evaluated_package_equals_manim_at_every_frame(case, animated, pld_ir, tmp_path) -> None:
+    """Manim's frames in evaluation of the built package: the dashes drawn within 1e-9, or
+    the shape's own static difference where dashes by equal lengths are placed where
+    Manim's estimate misses; the evaluated trim end at every frame exactly where Manim's
+    dash being drawn ends (`golden.check_trim_ends`, within 1e-9 in every case)."""
+    steps, before = _played_before(case) if animated else (None, None)
+    ev, keys = golden.compare(case, pld_ir, tmp_path, dash_tol=_dash_tol(case), steps=steps, before=before)
     if case["steps"][-1][2] != "Create":
         return
     # A finished Create leaves each path whole: its range is exactly [0, 1].
+    o = ev.spans["play"][0]
     for key in keys:
-        for frame in (1 + case["frames"], 2 + case["frames"]):
+        for frame in (o + case["frames"], o + 1 + case["frames"]):
             assert ev.prop(key, "trim_start", frame) == [0.0] and ev.prop(key, "trim_end", frame) == [1.0]
 
 
@@ -112,49 +161,19 @@ def _first_dash(case) -> int:
     return 1 if case["watch"][0] == "sq" else 0
 
 
-def _at(m, e: float) -> np.ndarray:
-    """The point of path `m` at proportion `e` of its curves, in the scene."""
-    pts = np.asarray(m._pts, dtype=float)
-    i, t = mm.integer_interpolate(0, len(pts) // 4, e)
-    local = mm.bezier(pts[4 * i:4 * i + 4])(t)
-    return np.asarray(m._world(np.array([local])), dtype=float)[0]
-
-
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+@pytest.mark.parametrize("case", [
+    pytest.param(c, marks=pytest.mark.xfail(_needs_cut(c) and not _cut_kept(), strict=True,
+                                            reason="needs V4's manim_dash_cut"))
+    for c in CASES], ids=[c["name"] for c in CASES])
 def test_the_trim_end_is_where_manims_dash_being_drawn_ends(case) -> None:
-    """Without the engine: at each frame the trim end is where Manim's part-drawn dash ends
-    (within 1e-9, equal lengths included: the moving end is Manim's own), else in the void
-    after the last whole dash, so the trim shows exactly the dashes Manim has drawn."""
+    """Without the engine, the map itself (`golden.check_trim_ends`): at each frame the
+    trim end is where Manim's part-drawn dash ends, within 1e-9 (equal lengths included:
+    the moving end is Manim's own), else in the void after the last whole dash."""
     anim, f = _program(case)
-    first, n, frames = _first_dash(case), len(f.dashes), case["frames"]
-    spans = f.member.get_dash_proportions()
-    dashes = [golden.decode(p) if isinstance(p, dict) else [golden.decode(q) for q in p]
-              for p in case["points"][first:first + n]]
-    partial_seen = 0
-    for k in range(frames + 1):
-        e = float(f(anim, k / frames))
-        drawn = []
-        for d in dashes:
-            now, whole = d[k], d[frames] if case["steps"][-1][2] == "Create" else d[0]
-            if np.ptp(now, axis=0).max() < 1e-12:
-                drawn.append("none")
-            elif now.shape == whole.shape and np.allclose(now, whole, rtol=0, atol=1e-12):
-                drawn.append("whole")
-            else:
-                drawn.append("part")
-        assert drawn.count("part") <= 1, f"frame {k}: {drawn}"
-        if "part" in drawn:
-            j = drawn.index("part")
-            assert drawn[:j] == ["whole"] * j and set(drawn[j + 1:]) <= {"none"}, f"frame {k}: {drawn}"
-            np.testing.assert_allclose(_at(f.member, e), dashes[j][k][-1], rtol=0, atol=1e-9, err_msg=f"frame {k}")
-            partial_seen += 1
-        else:
-            whole = drawn.count("whole")
-            assert drawn == ["whole"] * whole + ["none"] * (n - whole), f"frame {k}: {drawn}"
-            lo = spans[whole - 1][1] if whole else 0.0
-            hi = spans[whole][0] if whole < n else 1.0
-            assert lo - 1e-12 <= e <= hi + 1e-12, f"frame {k}: {e} outside [{lo}, {hi}]"
-    assert partial_seen >= frames // 3
+    frames = case["frames"]
+    ends = [f(anim, k / frames) for k in range(frames + 1)]
+    assert golden.check_trim_ends(case, f.member, _first_dash(case), ends,
+                                  lambda m, e, k: golden.point_at(m, e)) >= frames // 3
 
 
 def test_manims_spans_take_no_slot_for_the_dashed_shape() -> None:
@@ -277,10 +296,10 @@ class _Offset(Animation):
 
 def test_a_dash_offset_moved_beside_or_before_is_refused_and_one_moved_after_builds() -> None:
     d = _dashed_circle()
-    with pytest.raises(NotImplementedError, match="_Offset changes its dash_offset beside it"):
+    with pytest.raises(NotImplementedError, match="_Offset changes its dash offset beside it"):
         _wire(AnimationGroup(Create(d), _Offset(d, 0.25)))
     d = _dashed_circle()
-    with pytest.raises(NotImplementedError, match="_Offset changes its dash_offset before it"):
+    with pytest.raises(NotImplementedError, match="_Offset changes its dash offset before it"):
         _wire(_Offset(d, 0.25), Create(d))
     d = _dashed_circle()
     _wire(Create(d), _Offset(d, 0.25))
@@ -288,17 +307,76 @@ def test_a_dash_offset_moved_beside_or_before_is_refused_and_one_moved_after_bui
     _wire(_Offset(d, 0.0), Create(d))  # moved back to where the dashes were placed
 
 
-def test_a_warp_before_is_refused_by_equal_lengths_and_builds_by_proportion() -> None:
-    """A change of shape moves dashes laid by equal lengths (the engine lays them on the
-    shape at each instant), and leaves dashes laid by proportion of curves where they are."""
+def _quartic(p):
+    return np.array([p[0], p[1] + p[0] ** 4, p[2]])
+
+
+@pytest.mark.parametrize("equal", [True, False])
+def test_a_warp_not_proven_affine_before_or_beside_is_refused_whatever_the_dashes(equal) -> None:
+    """Manim maps each cut dash's anchors and handles, and the engine lays its dashes on
+    the mapped path: a map that is not affine moves them apart, by proportion of curves
+    too (the reviewer's two-dash line under y += x^4: at 0.25 Manim's end is
+    (-0.75, 0.31328), the engine's would be (-0.75, 0.13371)). The controls: the node's own
+    transform, and a warp after the Create."""
     from palladion.animation import ApplyPointwiseFunction
 
-    bend = lambda p: np.array([p[0] + 0.1 * p[1] ** 2, p[1], p[2]])  # noqa: E731
+    def line():
+        return DashedVMobject(Line([-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]), num_dashes=2, equal_lengths=equal)
+
+    d = line()
+    with pytest.raises(NotImplementedError, match="ApplyPointwiseFunction changes its points before it by a map not "
+                                                  "proven affine"):
+        _wire(ApplyPointwiseFunction(_quartic, d), Create(d, rate_func=R.linear))
+    d = line()
+    with pytest.raises(NotImplementedError, match="ApplyPointwiseFunction changes its points beside it"):
+        _wire(AnimationGroup(ApplyPointwiseFunction(_quartic, d, run_time=1.0), Create(d)))
+    d = line()
+    _wire(d.animate.shift([1.0, 0.0, 0.0]).rotate(0.5).scale(2.0), Create(d))
+    d = line()
+    _wire(Create(d), ApplyPointwiseFunction(_quartic, d))
+
+
+def test_apply_matrix_before_builds_where_cutting_commutes_with_it() -> None:
+    """An affine map takes the subcurve of an image to the image of the subcurve: dashes by
+    proportion of curves stay Manim's under any, dashes by equal lengths under a
+    similarity (a turn and a uniform scale, a reflection); a stretch is refused there."""
+    from palladion.animation import ApplyMatrix
+
+    similar = [[0.0, -2.0], [2.0, 0.0]]
+    stretch = [[2.0, 0.0], [0.0, 1.0]]
+    for equal, matrix in ((True, similar), (True, [[-1.0, 0.0], [0.0, 1.0]]), (False, stretch)):
+        d = _dashed_circle(equal_lengths=equal)
+        _wire(ApplyMatrix(matrix, d), Create(d))
     d = _dashed_circle()
-    with pytest.raises(NotImplementedError, match="changes its geometry before it"):
-        _wire(ApplyPointwiseFunction(bend, d), Create(d))
-    d = _dashed_circle(equal_lengths=False)
-    _wire(ApplyPointwiseFunction(bend, d), Create(d))
+    with pytest.raises(NotImplementedError, match="ApplyMatrix changes its points before it by a map that is not a "
+                                                  "similarity"):
+        _wire(ApplyMatrix(stretch, d), Create(d))
+
+
+@pytest.mark.parametrize("cap", ["round", "square"])
+def test_dashes_with_round_or_square_caps_are_refused_and_butt_caps_build(cap) -> None:
+    """Manim's dash not yet begun is a curve of no length, which Cairo's round or square
+    cap draws as a dot; the trim draws nothing past it. One dash has none such."""
+    from palladion.core.nodes import CAPS
+
+    d = _dashed_circle()
+    d.node.cap = CAPS[cap]
+    with pytest.raises(NotImplementedError, match=f"whose stroke has {cap} caps.*butt caps"):
+        _wire(Create(d))
+    _wire(Create(_dashed_circle()))
+    one = _dashed_circle(num_dashes=1)
+    one.node.cap = CAPS[cap]
+    _wire(Create(one))
+
+
+def test_a_rate_function_that_meets_one_within_roundoff_builds() -> None:
+    """`ease_in_sine(1)` is 0.9999999999999999: its last dash is whole to a sliver no frame
+    shows. The control of the turning rates' refusal is kept: there_and_back stays refused."""
+    assert R.ease_in_sine(1.0) < 1.0
+    for rate in (R.ease_in_sine, R.ease_out_sine, R.ease_in_out_sine, R.ease_in_quad, R.ease_out_cubic):
+        _wire(Create(_dashed_circle(), rate_func=rate))
+    with pytest.raises(NotImplementedError, match="under the rate function there_and_back"):
+        _wire(Create(_dashed_circle(), rate_func=R.there_and_back))
 
 
 def test_a_plain_line_beside_a_dashed_one_keeps_its_own_slot() -> None:

@@ -22,9 +22,11 @@ So one trim end does it, a function of progress:
   `Create` leaves the range exactly [0, 1]; before dash `j` begins, the middle of the
   void before it.
 
-The spans are Manim's (`get_dash_proportions`: by proportion of curves, or with equal
-lengths mapped through its ten-chord length estimate), and the trim is by proportion of
-curves in both cases. With equal lengths the engine lays its dashes by exact arc length
+The spans are Manim's as it cut them when the shape was made (`manim_dash_cut`, else
+`get_dash_proportions` of the points as they are: by proportion of curves, or with equal
+lengths mapped through its ten-chord length estimate); a dash end that meets a joint is
+on the side Manim's cut put it, whatever an edit since rounds it to. The trim is by
+proportion of curves in both cases. With equal lengths the engine lays its dashes by exact arc length
 where Manim's estimate can miss (V4's named difference: nothing on a line or a circle,
 0.035 units on one cubic whose speed varies): the moving end is still Manim's, and only
 where a dash begins and ends differs, by that.
@@ -40,10 +42,14 @@ import math
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import manim_math as mm
 
 _SAMPLES = 1024  # a rate function is asked at this many points of each range it must keep (composition's rule)
+# A rate function's ends within roundoff of 0 and 1 (`ease_in_sine(1)` is 0.9999999999999999):
+# the dash it leaves part drawn by that much is a sliver no frame shows.
+_ROUNDOFF = 1e-12
 
 
 def _floor(x):
@@ -169,7 +175,7 @@ class _ByDash:
         rate = anim.rate_func
         before = [float(rate(-reach * i / _SAMPLES)) for i in range(1, _SAMPLES + 1)]
         after = [float(rate(lag + (reach + 1 - lag) * i / _SAMPLES)) for i in range(_SAMPLES + 1)]
-        if any(v > 0 for v in before) or any(v < 1 for v in after):
+        if any(v > _ROUNDOFF for v in before) or any(v < 1 - _ROUNDOFF for v in after):
             name = getattr(rate, "__name__", repr(rate))
             raise NotImplementedError(
                 f"{what} of {shape} under the rate function {name}, which is not 0 or less before a dash's turn "
@@ -207,7 +213,14 @@ def plan(member, what: str):
             "a copy of them, drawn between the dashes, where here they are kept once. Create the dashed path and "
             "those members apart")
     try:
-        spans = member.get_dash_proportions()
+        spans = member.get_dash_proportions()  # also refuses points or an offset that vary
+        # Manim's cut, taken when the shape was made: the curve each dash starts and ends on
+        # holds through every edit since, where the points now can round a dash end that
+        # meets a joint to the other side of it (V4's `manim_dash_cut`).
+        cut = getattr(member, "manim_dash_cut", None)
+        made = cut() if cut is not None else None
+        if made is not None:
+            spans = made
         offset = constant(node.dash_offset, "the dash offset of a dashed shape Create draws")
     except DiagnosticError as e:
         raise NotImplementedError(
@@ -225,6 +238,12 @@ def plan(member, what: str):
                 f"{what} of {shape}: Manim's dash {j + 1} lies before dash {j} on the path (an offset that carries "
                 "a dash past the open path's end makes it again at the start), so it draws them out of order "
                 "along the path, which one visible range cannot hold. Give it a dash offset of 0")
+    if len(spans) > 1 and node.cap != fb.LineCap.Butt:
+        cap = {fb.LineCap.Round: "round", fb.LineCap.Square: "square"}.get(node.cap, str(node.cap))
+        raise NotImplementedError(
+            f"{what} of {shape}, whose stroke has {cap} caps: Manim holds each dash not yet begun as a curve of "
+            "no length, which a cap draws as a dot at its start, and here a dash past the trim draws nothing. "
+            "Give it butt caps (the default) to Create it dash after dash")
     return spans, offset, dash.equal_lengths
 
 
