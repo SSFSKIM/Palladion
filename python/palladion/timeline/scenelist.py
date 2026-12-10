@@ -46,14 +46,16 @@ which cleans up every animation of a play at the play's end).
 
 **Order.** What the tree orders is applied in that order. The children of a `Par` start
 at one instant, their first set-ups in authored order; past that, two branches are
-ordered by the solve, not the tree. Each pair of such edits that can change a list and
-reach a common part of the scene (through members, a replacement's source and target, an
-animation group's group, or the foreground list every `add` puts back on top) is applied
-in both orders, and `run` compares what the model decides: where each replacement
-writes, in the two edits and in every later play, and whether Manim raises. If they
-differ, `OrderRefused` names the two items and the `Par` (the SDK's `Parallel`) whose
-branches hold them. The order of the list's entries alone is not compared, since paint
-order is presence's (`presence.py`), except where a later replacement's search reads it.
+ordered by the solve, not the tree. Two edits the solve orders commute when both orders
+give the compile the same answers to everything it takes from the model: where every
+replacement writes (these two and every later one in the timeline) and what every owner
+holds after each play. The order of the scene's list is not something the compile takes
+(paint order is presence's, `presence.py`), so it is compared only through a later
+replacement's search. Each pair of such edits that can change a list and reach a common
+part of the scene (through members, a replacement's source and target, an animation
+group's group, or the foreground list every `add` puts back on top) is applied both ways;
+where they do not commute, `OrderRefused` names the two items and the `Sequential` that
+would order them, in place of their branches of the `Parallel`.
 
 Departures from Manim's source, each where it is ported:
 
@@ -182,7 +184,7 @@ class SceneList:
         self._points = has_points or _has_points
         self._authored: dict[int, tuple] = {}
         self._objects: dict[int, object] = {}  # keeps every object keyed by id alive
-        self.edited: dict[int, list] = {}  # members Manim's replace changed, by the owner's id
+        self.edited: dict[int, tuple] = {}  # members Manim's replace changed, by the owner's id (replaced whole)
         self._family: dict[int, frozenset] = {}
         self.writes: list[Write] = []
         self._members_key, self._members_ids, self._version = None, set(), 0
@@ -204,11 +206,13 @@ class SceneList:
         return got
 
     def _editable(self, m) -> list:
-        got = self.edited.get(id(m))
-        if got is None:
-            got = self.edited[id(m)] = list(self.submobjects(m))
-            self._objects[id(m)] = m
-        return got
+        """A copy of `m`'s members to edit; `_put` stores it (states share what is unchanged)."""
+        self._objects[id(m)] = m
+        return list(self.submobjects(m))
+
+    def _put(self, owner, members: list) -> None:
+        self.edited[id(owner)] = tuple(members)
+        self._members_changed()
 
     def _members_changed(self) -> None:
         self._family.clear()
@@ -305,12 +309,14 @@ class SceneList:
                 lst = self._editable(owner) if owner is not None else lst
                 del lst[next(i for i, x in enumerate(lst) if x is new_mobject)]
                 removed.append(owner if owner is not None else list_name)
-                self._members_changed()
+                if owner is not None:
+                    self._put(owner, lst)
             for i in range(len(lst)):
                 if lst[i] is old_mobject:
                     lst = self._editable(owner) if owner is not None else lst
                     lst[i] = new_mobject
-                    self._members_changed()
+                    if owner is not None:
+                        self._put(owner, lst)
                     self.writes.append(Write(owner, list_name, i, old_mobject, new_mobject, tuple(removed)))
                     return True
             for mob in list(lst):
@@ -393,15 +399,16 @@ class SceneList:
 
     # -- state, for applying two orders ----------------------------------------------
     def _state(self):
-        return (list(self.mobjects), list(self.foreground_mobjects),
-                {k: list(v) for k, v in self.edited.items()}, len(self.writes))
+        return (list(self.mobjects), list(self.foreground_mobjects), dict(self.edited), len(self.writes))
 
     def _restore(self, state) -> None:
         mob, fg, edited, n = state
         self.mobjects, self.foreground_mobjects = list(mob), list(fg)
-        self.edited = {k: list(v) for k, v in edited.items()}
+        same = self.edited.keys() == edited.keys() and all(self.edited[k] is edited[k] for k in edited)
+        self.edited = dict(edited)
         del self.writes[n:]
-        self._members_changed()
+        if not same:
+            self._members_changed()
 
     def _same_up_to_order(self, other_state) -> bool:
         """The same entries (as a multiset), the same foreground list and the same edited
@@ -410,13 +417,19 @@ class SceneList:
         mob, fg, edited, _ = other_state
         ids = lambda xs: [id(x) for x in xs]  # noqa: E731
         return (sorted(ids(self.mobjects)) == sorted(ids(mob)) and ids(self.foreground_mobjects) == ids(fg)
-                and {k: ids(v) for k, v in self.edited.items()} == {k: ids(v) for k, v in edited.items()})
+                and _same_members(self.edited, edited))
 
     def _same(self, other_state) -> bool:
         mob, fg, edited, _ = other_state
         ids = lambda xs: [id(x) for x in xs]  # noqa: E731
         return (ids(self.mobjects) == ids(mob) and ids(self.foreground_mobjects) == ids(fg)
-                and {k: ids(v) for k, v in self.edited.items()} == {k: ids(v) for k, v in edited.items()})
+                and _same_members(self.edited, edited))
+
+
+def _same_members(a: dict, b: dict) -> bool:
+    if a.keys() != b.keys():
+        return False
+    return all(a[k] is b[k] or [id(x) for x in a[k]] == [id(x) for x in b[k]] for k in a)
 
 
 # -- the animations (each Manim class's list effects) ----------------------------------
@@ -946,6 +959,17 @@ class _Order:
             for p in preds.get(id(e), ()):
                 bits |= self.anc[p.index] | (1 << p.index)
             self.anc.append(bits)
+        # Descendants, for the order check: built backwards over the direct successors.
+        succ: list[list[int]] = [[] for _ in self.events]
+        for e in self.events:
+            for p in preds.get(id(e), ()):
+                succ[p.index].append(e.index)
+        self.desc = [0] * len(self.events)
+        for i in range(len(self.events) - 1, -1, -1):
+            bits = 0
+            for k in succ[i]:
+                bits |= self.desc[k] | (1 << k)
+            self.desc[i] = bits
         seen = set()
         for e in self.events:
             if id(e.play) not in seen:
@@ -1056,8 +1080,7 @@ def _differ_from(scene: SceneList, events: list, start_state, plans, fps) -> tup
             raised = (id(ev), type(e).__name__, str(e))
             break
         writes.append((id(ev), tuple(w.key() for w in scene.writes[n:])))
-    edited = {k: tuple(id(x) for x in v) for k, v in scene.edited.items()}
-    return (sorted(writes), raised, edited)
+    return (sorted(writes), raised, dict(scene.edited))
 
 
 def _copy_plan(p: _Plan) -> _Plan:
@@ -1116,45 +1139,69 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
 
 def _check_order(order: _Order, scene: SceneList, states: list, ev_writes: list, later: list, foreground: list,
                  fps) -> None:
-    """Each pair of events the tree does not order, both of which can change a list
-    (`_inert`) and whose plays reach a common part of the scene (`_components`): the
-    canonical run's segment from the earlier to the later is compared with the segment
-    with the later pulled before the earlier (with what it needs of the events between).
-    They must write the same. Where they leave the same entries in another order and the
-    canonical run has an order-sensitive replace after them (`later`,
-    `SceneList._sensitive`), or leave different entries, the rest of the timeline is
-    played after the swapped segment and its writes compared with the canonical run's."""
+    """Each pair of events x before y that the tree does not order, both of which can
+    change a list (`_inert`) and whose plays reach a common part of the scene
+    (`_components`), applied both ways in a context the solve can reach: everything the
+    canonical order puts before x, then what y needs of the events between them. The two
+    must write the same. Where they leave different entries, or the same entries in
+    another order while a replacement after x reads the order (`later`,
+    `SceneList._sensitive`), the canonical run is compared with the run that pulls y
+    before x and plays the rest of the timeline after it.
+
+    The context for each x is built once and grown along a branch (what y needs only
+    grows as y advances in its branch), so a pair costs a few events, not the length of
+    the timeline between them."""
     comps = _components(order, scene, foreground)
     events = order.events
     live = [not _inert(ev) for ev in events]
-    for j, y in enumerate(events):
-        if not live[j]:
+    live_bits = sum(1 << k for k, v in enumerate(live) if v)
+
+    def run_from(state, plans, evs):
+        return _differ_from(scene, evs, state, plans, fps)
+
+    for i, x in enumerate(events):
+        if not live[i]:
             continue
-        earlier = ((1 << j) - 1) & ~order.anc[j]
-        while earlier:
-            low = earlier & -earlier
-            i = low.bit_length() - 1
-            earlier ^= low
-            x = events[i]
-            if not live[i] or x.play is y.play or not (comps[id(x.play)] & comps[id(y.play)]):
-                continue
-            pulled = [z for z in events[i + 1:j] if order.anc[j] >> z.index & 1]
-            pulled_ids = {id(z) for z in pulled}
-            swapped = pulled + [y, x] + [z for z in events[i + 1:j] if id(z) not in pulled_ids]
-            state, plans = states[i]
-            after = states[j + 1][0]
-            a = (sorted((id(e), ev_writes[e.index]) for e in events[i:j + 1]), None,
-                 {k: tuple(map(id, v)) for k, v in after[2].items()})
-            b = _differ_from(scene, swapped, state, plans, fps)
-            if a != b:
+        later_than_x = ~((1 << (i + 1)) - 1)
+        bits = live_bits & later_than_x & ~order.desc[i]
+        concurrent = []
+        while bits:
+            low = bits & -bits
+            j = low.bit_length() - 1
+            bits ^= low
+            if events[j].play is not x.play and comps[id(x.play)] & comps[id(events[j].play)]:
+                concurrent.append(j)
+        if not concurrent:
+            continue
+        ctx_bits, ctx = 0, None  # the events applied after states[i], and the state they leave
+        for j in concurrent:
+            y = events[j]
+            need = order.anc[j] & later_than_x & ((1 << j) - 1)
+            if ctx is None or need & ctx_bits != ctx_bits:
+                ctx_bits, base = 0, states[i]
+                scene._restore(base[0])
+                plans = {k: _copy_plan(v) for k, v in base[1].items()}
+            else:
+                scene._restore(ctx[0])
+                plans = {k: _copy_plan(v) for k, v in ctx[1].items()}
+            extra = need & ~ctx_bits
+            while extra:
+                low = extra & -extra
+                _apply(events[low.bit_length() - 1], scene, plans, fps)
+                extra ^= low
+            ctx_bits, ctx = need, (scene._state(), {k: _copy_plan(v) for k, v in plans.items()})
+            a = run_from(ctx[0], ctx[1], [x, y])
+            a_state = scene._state()
+            b = run_from(ctx[0], ctx[1], [y, x])
+            if a[0] != b[0] or a[1] != b[1]:
                 raise OrderRefused(_order_message(order, x, y, a, b))
-            if scene._same(after) or (scene._same_up_to_order(after) and not later[j + 1]):
+            if scene._same(a_state) or (scene._same_up_to_order(a_state) and not later[i + 1]):
                 continue
-            rest = events[j + 1:]
-            a = (sorted((id(e), ev_writes[e.index]) for e in events[i:]), None,
-                 {k: tuple(map(id, v)) for k, v in states[-1][0][2].items()})
-            b = _differ_from(scene, swapped + rest, state, plans, fps)
-            if a != b:
+            pulled = [events[k] for k in range(i + 1, j) if need >> k & 1]
+            rest = [events[k] for k in range(i + 1, j) if not need >> k & 1]
+            a = (sorted((id(e), ev_writes[e.index]) for e in events[i:]), None, states[-1][0][2])
+            b = run_from(states[i][0], states[i][1], pulled + [y, x] + rest + events[j + 1:])
+            if a[0] != b[0] or a[1] != b[1] or not _same_members(a[2], b[2]):
                 raise OrderRefused(_order_message(order, x, y, a, b))
 
 
@@ -1208,13 +1255,17 @@ def _order_message(order: _Order, x: _Event, y: _Event, a, b) -> str:
 
     cx, cy = chain(x.node), chain(y.node)
     ids_y = {id(n) for n in cy}
-    common = next((n for n in cx if id(n) in ids_y), None)
+    k = next((k for k, n in enumerate(cx) if id(n) in ids_y), None)
+    common = cx[k] if k is not None else None
+    bx = cx[k - 1] if k else x.node
+    by = cy[[id(n) for n in cy].index(id(common)) - 1] if common is not None else y.node
     what = "whether Manim raises" if a[1] != b[1] else "where a replacement writes its target" \
-        if a[0] != b[0] or a[2] != b[2] else "what the scene holds after them"
+        if a[0] != b[0] or not _same_members(a[2], b[2]) else "what the scene holds after them"
     where = f"the Parallel {_label(common)}" if common is not None and common.item is not None else "a Parallel"
     return (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
-            f"(they are in different branches of {where}), and the two orders differ in {what}: put them in a "
-            "Sequential, in the order Manim should play them")
+            f"(they are in different branches of {where}), and the two orders differ in {what}. Order them "
+            f"with a Sequential: Sequential({_label(bx)}, {_label(by)}) plays the first branch before the second, "
+            "in place of those two branches of the Parallel (or the other way round, as Manim should play them)")
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------

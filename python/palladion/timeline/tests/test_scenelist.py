@@ -241,24 +241,54 @@ def test_edits_the_solve_orders_that_commute_build():
     assert results[-1].members(g) == (t, r) and results[-1].members(h) == (s,)
 
 
-def test_a_late_write_that_depends_on_the_order_is_refused():
-    """The two orders agree at the edits themselves (introductions in different orders)
-    but not in where a later replacement writes: `p` sits in `g` and in `h`, and which of
-    them the search finds first is the list order."""
+# The observable two orders are compared on (the module's docstring): where every
+# replacement writes and what every owner holds; the list's order only through a later
+# replacement's search. (a) and (b) are the two sides of it.
+def test_a_two_orders_that_differ_in_list_order_alone_build(monkeypatch):
+    """(a) The two branches put `a` and `b` on the scene in either order; nothing later
+    reads that order (the group the next play adds takes both off the top level, so the
+    replacement finds `a` in one place). The scene builds, and the pair was compared."""
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    group = P.AnimationGroup(P.Indicate(a), P.Indicate(b))
+    tree = P.Sequential(P.Parallel(P.Sequential(P.Wait(1), P.FadeIn(a)), P.Sequential(P.Wait(2), P.FadeIn(b))),
+                        group, P.ReplacementTransform(a, t))
+    compared = []
+    real = SL._differ_from
+    monkeypatch.setattr(SL, "_differ_from", lambda *args, **kw: compared.append(1) or real(*args, **kw))
+    results = SL.run(SL.SceneList(), SL.from_timeline(tree))
+    assert compared
+    [w] = results[-1].writes
+    assert isinstance(w.owner, SL.Made) and w.owner.animation.item is group and (w.source, w.target) == (a, t)
+
+
+def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_the_remedy_builds():
+    """(b) `p` sits in `g` and in `h`. Whichever of them the branches bring on second
+    breaks the first apart, so the later replacement writes into `h` in one order and into
+    `g` in the other. Refused, naming both edits and the Sequential that would order them;
+    that Sequential, written as the message words it, builds and writes into `h`."""
     p, r, q, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
     g, h = P.VGroup(p, r), P.VGroup(p, q)
-    scene = SL.SceneList()
-    tree = P.Sequential(P.Parallel(P.Sequential(P.Wait(1), P.FadeIn(g)), P.Sequential(P.Wait(2), P.FadeIn(h))),
-                        P.ReplacementTransform(p, t))
-    with pytest.raises(SL.OrderRefused, match="where a replacement writes its target"):
-        SL.run(scene, SL.from_timeline(tree))
+    fade_g, fade_h = P.FadeIn(g), P.FadeIn(h)
+    first, second = P.Sequential(P.Wait(1), fade_g), P.Sequential(P.Wait(2), fade_h)
+    tree = P.Sequential(P.Parallel(first, second), P.ReplacementTransform(p, t))
+    with pytest.raises(SL.OrderRefused, match="where a replacement writes its target") as e:
+        SL.run(SL.SceneList(), SL.from_timeline(tree))
+    msg = str(e.value)
+    assert f"FadeIn at {fade_g.site[0]}:{fade_g.site[1]}" in msg and f"FadeIn at {fade_h.site[0]}:{fade_h.site[1]}" in msg
+    remedy = (f"Sequential(Sequential at {first.site[0]}:{first.site[1]}, "
+              f"Sequential at {second.site[0]}:{second.site[1]})")
+    assert remedy in msg
+    rt = P.ReplacementTransform(p, t)
+    results = SL.run(SL.SceneList(), SL.from_timeline(P.Sequential(P.Sequential(first, second), rt)))
+    [w] = results[-1].writes
+    assert (w.owner, w.index, w.source, w.target) == (h, 0, p, t)
 
 
 def test_the_model_reads_members_and_never_changes_them():
     scene, g, p, r, t, u = _owned()
     SL.run(scene, SL.from_timeline(P.ReplacementTransform(p, t)))
     assert list(g.submobjects) == [p, r]
-    assert scene.submobjects(g) == [t, r]
+    assert list(scene.submobjects(g)) == [t, r]
 
 
 def test_cost_on_a_few_hundred_plays():

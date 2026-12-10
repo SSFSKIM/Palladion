@@ -39,8 +39,9 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
 
 - `padding`: a list or a named group's members holds an object nobody named. Manim's
   `Transform.begin` aligns the source's family with the target's (`align_data` pads a
-  member list with copies) and `FadeTransformPieces.begin` pads the source's members;
-  the SDK reads members as authored and never changes them, so these are a deliberate
+  member list with copies) and `FadeTransformPieces.begin` pads the source's members.
+  The SDK never pads: its morph is a node of its own whose geometry the build aligns, so
+  it reads members as authored and never adds a copy to an owner. These are a deliberate
   difference, not the model's to match.
 - `raises`: Manim raises outside `Scene.replace`, which is not a list behaviour: a
   transform whose two families cannot be aligned (`zip(..., strict=True)` in
@@ -224,6 +225,13 @@ def rows() -> list[dict]:
          "steps": [["add", ["g"]],
                    ["play", [{"a": "LaggedStart", "label": "ls", "anims": [rt("p", "t", "a1"), rt("r", "u", "a2")]}]],
                    ["play", [fade("FadeOut", "g", "a3")]]]},
+        # Not a row of the note's table: a source on the scene's list and on the foreground
+        # list. Manim's replace searches `mobjects` first and stops there, so the source is
+        # replaced on the scene's list only (its first place there: `add_foreground_mobjects`
+        # lists it twice) and stays on the foreground list.
+        {"name": "row_foreground", "leaves": {**pr, "t": "Triangle"}, "groups": [],
+         "steps": [["add", ["r"]], ["add_foreground", ["p"]], ["play", [rt("p", "t", "a1")]],
+                   ["play", [fade("FadeOut", "r", "a2")]]]},
         {"name": "row17", "leaves": {**pr, "t": "Triangle", "u": "Star"}, "groups": g,
          "steps": [["add", ["g"]], ["play", [rt("p", "t", "a1"), rt("r", "u", "a2")]],
                    ["play", [fade("FadeOut", "g", "a3")]]]},
