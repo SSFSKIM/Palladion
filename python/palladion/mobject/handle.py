@@ -186,6 +186,7 @@ class Mobject(Placement, StyleMixin):
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
         _guard_edit(self, membership=True)
+        MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -202,6 +203,8 @@ class Mobject(Placement, StyleMixin):
             link(self, members, old)
             self._sync_members_view()
             raise
+        finally:
+            MEMBERSHIP[0] += 1
 
     def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
@@ -568,6 +571,17 @@ class _Members(list):
 
     def __reduce_ex__(self, protocol):
         return (list, (list(self),))  # pickled or copied, it is a plain list
+
+
+# Counts the changes of any handle's members through `_set_members`: each change bumps it at least
+# once before and once after (an early raise may leave one bump, which only invalidates). A read that
+# rests on a family's structure (the refusals of `Placement._refuse_point_reads`) holds while it is
+# the same: V7's cache of a number line's ends. Not counted: a new handle's family (a copy, its
+# first members); a lazy glyph selection filling its own members (glyph handles only, never one that
+# refuses a read); a layout item group's `_parents` (an object's parents, not its family: a reader
+# keys the chain of owners above from the state itself, never from this count).
+MEMBERSHIP = [0]
+
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
