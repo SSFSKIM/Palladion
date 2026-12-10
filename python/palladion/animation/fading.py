@@ -149,13 +149,32 @@ def _times(v, k: float):
     return as_point(v) * k
 
 
+def known_number(v) -> float | None:
+    """`v` as a number where it is one known when the timeline is built: a Python or
+    NumPy real (`np.float32(0)` included), or an expression of no free variable (no time,
+    input, parameter or loop leaf: a constant); else None. Judged the same whether `==` of
+    an expression is identity or a traced condition (C1's K1.j)."""
+    import numbers
+
+    from palladion import expr as X
+
+    if isinstance(v, X.Expr):
+        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+            return None
+        return float(v)
+    if isinstance(v, numbers.Real):
+        return float(v)
+    return None
+
+
 def _is_zero(v) -> bool:
-    """Whether `v` is the number 0 (an expression is not, whatever its `==` builds)."""
-    return isinstance(v, (int, float)) and v == 0
+    """Whether `v` is known to be 0 (`known_number`); an expression that varies is not,
+    whatever its `==` builds."""
+    return known_number(v) == 0
 
 
 def _is_one(v) -> bool:
-    return isinstance(v, (int, float)) and v == 1
+    return known_number(v) == 1
 
 
 __all__ = ["FadeIn", "FadeOut"]
