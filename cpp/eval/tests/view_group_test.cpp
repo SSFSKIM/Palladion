@@ -307,6 +307,7 @@ TEST(ViewGroup, AViewGroupInAContainersFlowIsRefused) {
                         Case{"an implicit grid item", true, -1, false, true},
                         Case{"a stated item in flow", false, 1, false, true},
                         Case{"out of the flow", true, 0, false, false},
+                        Case{"out of a flex container's flow, in_flow false stated", false, 0, false, false},
                         Case{"out of the flow, set by a pose", false, 0, true, true}}) {
     SCOPED_TRACE(c.name);
     Package s;
@@ -438,13 +439,27 @@ TEST(ViewGroup, AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow) {
          place(s, hud, add_read(s, mark, C::PointsBox, 0, kWorld));
        },
        "Composition.reads[0]: a PointsBox read of Group[view] (node 1) is unframed"},
-      // Not a read of the group or of anything under it, so the rule as package.fbs states it leaves
-      // it alone, though its box takes in the group's content through the camera (reported to C3).
-      {"a box of an ancestor of the group",
+      // A box of a node that holds the group (an ancestor of it) takes in the camera's content,
+      // whatever its frame; a World read of it does not.
+      {"an AnchorBox of an ancestor of the group",
        [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
          const std::uint32_t apart = s.path(0, unit_square());  // a root of its own: not in the box it reads
          s.pkg->composition->nodes[apart]->parent = -1;
-         place(s, apart, add_read(s, 0, C::AnchorBox, 0, 0));
+         place(s, apart, add_read(s, 0, C::AnchorBox, 0, kWorld));
+       },
+       "Composition.reads[0]: an AnchorBox read of Scene (node 0), which holds the view group Group[view] (node 1)"},
+      {"a PointsBox of an ancestor of the group, in its own frame",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
+         const std::uint32_t apart = s.path(0, unit_square());
+         s.pkg->composition->nodes[apart]->parent = -1;
+         place(s, apart, add_read(s, 0, C::PointsBox, 3, 0));
+       },
+       "Composition.reads[0]: a PointsBox read of Scene (node 0), which holds the view group Group[view] (node 1)"},
+      {"a World read of an ancestor of the group",
+       [](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t) {
+         const std::uint32_t apart = s.path(0, unit_square());
+         s.pkg->composition->nodes[apart]->parent = -1;
+         place(s, apart, add_read(s, 0, C::World, 12, kWorld));
        },
        ""},
       {"unframed, through a tracker beside the group",

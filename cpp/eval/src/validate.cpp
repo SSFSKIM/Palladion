@@ -854,10 +854,21 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   // A writer outside the view group that reads camera content in world coordinates (a label fixed
   // to the screen) is refused; it is opened by whoever adds content fixed to the frame (`C5`), with
   // the flow analysis it needs.
+  // A box (AnchorBox or PointsBox) of a node that holds the group, an ancestor of it, takes in the
+  // camera's content whatever its frame: refused. A World read of it is its own transform alone.
+  std::vector<char> above(count, 0);
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) above[std::size_t(a)] = 1;
   if (const auto* reads = comp->reads())
     for (std::uint32_t r = 0; r < reads->size(); ++r) {
       const schema::Read& e = *reads->Get(r);
       if (e.channel() == schema::ReadChannel::Property || e.node() >= count) continue;
+      if (above[e.node()] && e.channel() != schema::ReadChannel::World) {
+        const std::string channel = schema::EnumNameReadChannel(e.channel());
+        fail(e.node(), "Composition.reads[" + std::to_string(r) + "]: " + (channel[0] == 'A' ? "an " : "a ") +
+                           channel + " read of " + name(e.node()) + ", which holds the view group " + group +
+                           ": the box takes in the camera's content, whatever its frame");
+        continue;
+      }
       if (e.node() != g && !below[e.node()]) continue;
       const std::uint32_t f = e.frame();
       if (f != kWorldFrame && f < count && (f == g || below[f])) continue;

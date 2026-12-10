@@ -2570,9 +2570,11 @@ void expect_near(const std::vector<double>& got, const std::vector<double>& want
   for (std::size_t k = 0; k < got.size(); ++k) EXPECT_NEAR(got[k], want[k], tol) << "value " << k;
 }
 
-// A morph with no paint track of its own draws as before schema version 21: the snapshots
-// and frame keys of a morph and of a chain, at one and at eight shutter steps, are those the
-// engine gave at the endpoint head (ed4f484f), pinned here.
+// A morph with no paint track of its own draws as before schema version 21: the snapshots of a
+// morph and of a chain, at one and at eight shutter steps, are those the engine gave at the
+// endpoint head (ed4f484f), pinned here. Their frame keys are this branch's (C3 V1's view group,
+// whose Draw2D.scene_map member moves the key of every frame with a Draw2D): ed4f484f's keys no
+// longer reproduce.
 TEST(MorphPaint, AMorphWithNoPaintTrackDrawsAsBefore) {
   struct Pin {
     const char* what;
