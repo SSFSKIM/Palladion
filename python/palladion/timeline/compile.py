@@ -273,6 +273,7 @@ class Compiler(PresenceMixin):
         self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
+        self._write_generated()
         self.emit_leaves()
         self._check_clocked()
         self._check_stretches()
@@ -985,6 +986,13 @@ class Compiler(PresenceMixin):
             from palladion.generation.generation import check_conditioning
 
             check_conditioning(self)
+
+    def _write_generated(self) -> None:
+        """The placed generated videos' records, in declaration order: `generation`'s."""
+        if getattr(self.s, "generated", None):
+            from palladion.generation.generation import write_records
+
+            write_records(self)
 
     def before(self, a: Item, b: Item) -> bool:
         """Whether `a` is proved to end no later than `b` starts by the timeline's structure

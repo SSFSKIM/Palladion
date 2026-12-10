@@ -197,6 +197,18 @@ def test_an_anchor_that_is_no_placed_video_is_refused_at_its_line(tmp_path) -> N
     s2.to_wire()
 
 
+def test_a_copy_placed_instead_of_its_video_is_the_anchor(tmp_path) -> None:
+    s = scene(tmp_path)
+    a = s.video("gen/a", "push in", duration_s=2, first=True, last=True)
+    b = s.video("gen/b", "pull out", duration_s=2, first=True)
+    s.timeline = Sequential(Wait(1), a.copy(), b, Wait(1))  # the ring is the copy's as the original's
+    with pytest.raises(DiagnosticError) as e:
+        s.to_wire()
+    assert e.value.code == "CONDITIONING_CYCLE"
+    s.timeline = Sequential(Wait(1), a.copy(), Wait(1), b, Wait(1))
+    s.to_wire()
+
+
 def test_a_frame_before_the_scene_or_after_it_is_refused(tmp_path) -> None:
     s = scene(tmp_path)
     line = here()

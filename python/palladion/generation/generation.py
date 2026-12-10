@@ -342,7 +342,9 @@ class GeneratedVideo(_Generated, Animation):
         build the video's own interval, under its asset id, at its declared length on the
         grid: an animation group that absorbs or retimes it, or a wrapper that takes its
         place under another key or length. A Sequential, a Parallel, a Succession that plays
-        it at its length, or `.at`, builds it. Then writes the clip's record on that interval."""
+        it at its length, or `.at`, builds it. Refuses a second placement of the same asset (a
+        copy beside its original), and keeps the interval for the clip's record
+        (`write_records`)."""
         if compiler.s is not self.scene:
             raise ValueError(f"video {self.asset_id!r} belongs to another scene: declare it with this scene's "
                              "video()")
@@ -356,9 +358,29 @@ class GeneratedVideo(_Generated, Animation):
             raise ValueError(f"video {self.asset_id!r} is built as {got}: its length is fixed by its request, and "
                              "an animation group or a wrapper that absorbs, retimes or relabels it is refused; "
                              "place it in a Sequential or Parallel (or with .at)")
-        # The clip's record (package.fbs GeneratedClip), bound or not: its key is the asset id
-        # (its grammar and its uniqueness in the scene refused at the declaration, where the
-        # author's line is known), its blob the bound entry's (role generated-video).
+        # One placement per asset: its record's key is the asset id, which the engine refuses
+        # on two intervals with a clip index only.
+        placed = compiler.__dict__.setdefault("generated_placed", {})
+        first = placed.get(self.asset_id)
+        if first is not None:
+            file, line = self.site
+            raise ValueError(f"{file}:{line}: video {self.asset_id!r} is placed twice on the timeline (first by "
+                             f"{first[0].site[0]}:{first[0].site[1]}): a video's request is one clip on one "
+                             f"interval, so declare the second with its own id: "
+                             f"scene.video('{self.asset_id}-2', ...)")
+        placed[self.asset_id] = (self, iv)
+
+    def _copy_tree(self, made: dict):
+        """A copy is a second placement of the same request: its site is where it was copied,
+        so a refusal of it names that line."""
+        new = super()._copy_tree(made)
+        new.site = call_site()
+        return new
+
+    def _write_record(self, compiler, iv) -> None:
+        """The clip's record (package.fbs GeneratedClip) on `iv`, bound or not: its key is the
+        asset id (its grammar and its uniqueness in the scene refused at the declaration, where
+        the author's line is known), its blob the bound entry's (role generated-video)."""
         e = self.entry
         compiler.core.generated_clip(self.asset_id, iv, duration_flicks=self.duration_flicks,
                                      sha256=None if e is None else e["blob"].removeprefix("sha256:"),
@@ -406,7 +428,8 @@ def check_conditioning(compiler) -> None:
         return
     shape = _Shape(compiler)
     videos = {g.asset_id: g for g in generated if isinstance(g, GeneratedVideo)}
-    placed = {a: v for a, v in videos.items() if shape.placed(v)}
+    # each asset's one placement (its declared video or a copy of it), as `_plan` kept it
+    placed = {a: item for a, (item, _) in compiler.__dict__.get("generated_placed", {}).items()}
     edges: dict[str, list[tuple[str, str]]] = {}  # request id -> (the id it waits on, why)
     for g in generated:
         out = edges.setdefault(g.asset_id, [])
@@ -503,9 +526,6 @@ class _Shape:
         self.places, self.root = compiler.places, compiler.root_item
         self.Sequential, self.Parallel = Sequential, Parallel
 
-    def placed(self, item) -> bool:
-        return id(item) in self.places
-
     def _climb(self, item):
         """The item before which `item`'s start lies, structurally: (the item that ends where
         `item` starts, or None at the scene's start); False when nothing is proved."""
@@ -555,3 +575,17 @@ class _Shape:
             if rel >= anchor.frames and rel - anchor.frames < v.frames and self.meets(anchor, v):
                 return v.asset_id
         return None
+
+
+def write_records(compiler) -> None:
+    """Every placed video's record, in `scene.video()` declaration order (Composition.generated's
+    order), each on the interval its placement was given; a video declared and not placed
+    writes none."""
+    placed = compiler.__dict__.get("generated_placed")
+    if not placed:
+        return
+    for g in compiler.s.generated:
+        got = placed.get(g.asset_id) if isinstance(g, GeneratedVideo) else None
+        if got is not None:
+            item, iv = got
+            item._write_record(compiler, iv)
