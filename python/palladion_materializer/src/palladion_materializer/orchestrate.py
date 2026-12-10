@@ -15,8 +15,9 @@ narration's length at module level stops there, and the exit hook writes a parti
 such a script needs one build per place it reads a length, so additions before the first
 complete build are how it proceeds, and a request a partial manifest held that the complete
 build does not is reported as materialized and not used, with its cost. So is a video the
-complete build declares and its package does not play: no ``GeneratedClip`` of that key (the
-runner's report ``generated``; a report without it, an older runner's, counts every video used).
+complete build declares and its package does not play: no ``GeneratedClip`` of that key, from
+the runner's report ``generated``, read only when that report names the manifest served
+(``requests_manifest``, ``Build.generated``); otherwise nothing is said of use.
 
 The loop stops, naming the ids, when a build reports unbound a request this run's speech
 step found or made locked (the script reads another lock directory or blob store than the
@@ -225,11 +226,12 @@ def run(
 
 def _unused_videos(log: RunLog, b: Build, lock: LockDirectory, materializer: Materializer, outcomes) -> None:
     """Each video the build's manifest declares that its package plays in no ``GeneratedClip``
-    (``report["generated"]``, the keys the runner read from the package) and that was
-    materialized (a lock entry, or an attempt of this run's generation step), as an ``unused``
-    step with what it cost, as speech's (C6-D11). A report without ``generated`` names nothing."""
-    played = b.report.get("generated")
-    if not isinstance(played, list):
+    (``Build.generated``, the keys the runner read from the package) and that was materialized
+    (a lock entry, or an attempt of this run's generation step), as an ``unused`` step with what
+    it cost, as speech's (C6-D11). A report without ``generated``, or one that does not name
+    the manifest served, says nothing of use."""
+    played = b.generated
+    if played is None:
         return
     attempts = {o.asset: o for o in outcomes if o.attempt}
     for r in (b.manifest or {}).get("requests", []):

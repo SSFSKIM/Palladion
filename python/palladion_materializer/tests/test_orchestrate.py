@@ -133,9 +133,15 @@ def test_a_scene_made_and_not_run_is_reported_with_its_cost_not_refused(tmp_path
         assert len(_calls(m)) == 2
 
 
+def _use_said(log) -> list[str]:
+    """What the run log says of use: its unused steps and their lines."""
+    return [s["id"] for s in log.steps if s["step"] == "unused"] + [ln for ln in log.lines() if "not used" in ln]
+
+
 def test_a_video_the_package_does_not_play_is_reported_with_its_cost_not_refused(tmp_path):
     """A video the complete build declares and its package plays in no GeneratedClip (the
-    runner's report `generated`) was bought for no frame: materialized and not used."""
+    runner's report `generated`, of the manifest served) was bought for no frame: materialized
+    and not used, with what it cost."""
     lock = tmp_path / "riemann.lock"
     played, forgotten = video("gen/played"), video("gen/forgotten")
     with _materializer(tmp_path) as m:
@@ -150,11 +156,39 @@ def test_a_video_the_package_does_not_play_is_reported_with_its_cost_not_refused
         assert len(_calls(m)) == 2  # declaring it still ordered it
 
 
-def test_a_report_without_generated_counts_every_video_used(tmp_path):
+def test_a_report_without_generated_says_nothing_of_use(tmp_path):
+    """An older runner's report: nothing is known of which videos the package plays."""
     lock = tmp_path / "riemann.lock"
     with _materializer(tmp_path) as m:
         log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock), m, lock)
-        assert log.ok and log.unused == []
+        assert log.ok and log.unused == [] and _use_said(log) == []
+
+
+def test_a_report_of_another_manifest_says_nothing_of_use(tmp_path):
+    """The report names another requests.json than the one served (an earlier build's, another
+    scene's): its `generated` is not this manifest's package's."""
+    lock = tmp_path / "riemann.lock"
+    with _materializer(tmp_path) as m:
+        log = run(FakeBuilder(lambda bound: ([video("gen/a")], True), lock, generated=[],
+                              manifest_id="sha256:" + "0" * 64), m, lock)
+        assert log.ok and log.unused == [] and _use_said(log) == []
+
+
+def test_a_run_that_stops_at_unbound_requests_says_nothing_of_use(tmp_path, monkeypatch):
+    """A run stopped before a package was built: even a report that claims one plays nothing
+    is not read for use."""
+    lock = tmp_path / "riemann.lock"
+
+    class Claims(FakeBuilder):
+        def build(self):
+            b = super().build()
+            b.report["generated"] = []  # as if a package played nothing
+            return b
+
+    with _materializer(tmp_path) as m:
+        monkeypatch.setenv("PALLADION_MOCK_FAULTS", "drop_reply")  # the speech step leaves it unbound
+        log = run(Claims(lambda bound: ([speech(), video("gen/a")], True), lock), m, lock)
+    assert not log.ok and log.stopped and log.unused == [] and _use_said(log) == []
 
 
 def test_a_build_that_still_reports_what_this_run_bound_stops_and_a_rerun_makes_no_call(tmp_path):

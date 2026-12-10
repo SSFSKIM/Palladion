@@ -441,6 +441,15 @@ class Scene:
         for the request manifest (C1 FD3; C6-D6)."""
         return [d.request for d in self._declared]
 
+    def _check_requests(self) -> None:
+        """Called by the runner as it writes the request manifest (before anything is built or
+        bought): warns at the declaring lines of what the requests would buy for nothing, or
+        bind with a caveat (`generation.check_requests`)."""
+        if self.generated:
+            from palladion.generation.generation import check_requests
+
+            check_requests(self)
+
     @property
     def speech_requests(self) -> list[dict]:
         """The scene's speech requests: `requests`' speech view."""

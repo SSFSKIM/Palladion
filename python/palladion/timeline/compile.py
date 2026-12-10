@@ -259,7 +259,6 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
-            self._write_generated()  # no video is placed: each declared one is warned of
             self._check_conditioning()
             self.trackers()
             return
@@ -1002,13 +1001,11 @@ class Compiler(PresenceMixin):
             check_conditioning(self)
 
     def _write_generated(self) -> None:
-        """The placed generated videos' records, in declaration order, and a warning of each
-        video placed on no timeline: `generation`'s."""
+        """The placed generated videos' records, in declaration order: `generation`'s."""
         if getattr(self.s, "generated", None):
-            from palladion.generation.generation import warn_unplaced, write_records
+            from palladion.generation.generation import write_records
 
             write_records(self)
-            warn_unplaced(self)
 
     def before(self, a: Item, b: Item) -> bool:
         """Whether `a` is proved to end no later than `b` starts by the timeline's structure

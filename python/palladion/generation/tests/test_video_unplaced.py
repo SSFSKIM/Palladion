@@ -1,5 +1,7 @@
 """A generated video declared and never placed (C3 V3; main's ruling): declaring it still orders
-it, so the build warns, naming the asset and its declaring line, before the draft is bought."""
+it, so when the runner writes the scene's requests (`Scene._check_requests`, before anything is
+built or bought) it is warned of, naming the asset and its declaring line, with the timeline as
+authored. The runner's report and lint carry it (runner/tests/test_builder_diagnostics.py)."""
 
 from __future__ import annotations
 
@@ -21,9 +23,10 @@ def scene(tmp_path: Path) -> Scene:
 
 
 def built(s: Scene) -> list[GenerationWarning]:
+    """The warnings of the scene's requests as the runner writes them."""
     with warnings.catch_warnings(record=True) as got:
         warnings.simplefilter("always")
-        s.to_wire()
+        s._check_requests()
     return [w for w in got if issubclass(w.category, GenerationWarning)]
 
 
@@ -62,4 +65,39 @@ def test_the_warning_is_an_error_where_the_author_asks(tmp_path) -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", GenerationWarning)
         with pytest.raises(GenerationWarning, match="GENERATED_VIDEO_UNPLACED"):
-            s.to_wire()
+            s._check_requests()
+
+
+def test_building_does_not_warn_again(tmp_path) -> None:
+    """The warning is the requests', given once by the runner; a build of the scene gives none."""
+    s = scene(tmp_path)
+    s.video("gen/a", "push in", duration_s=2)
+    s.timeline = Wait(1)
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        s.to_wire()
+    assert [w for w in got if issubclass(w.category, GenerationWarning)] == []
+
+
+def test_a_declarations_warning_is_given_again_with_the_requests(tmp_path) -> None:
+    """DRAFT_ASSET_BOUND, given at the declaration, is given again at its line when the runner
+    writes the requests, so the run's report carries it."""
+    from palladion.generation.tests.test_generation import _bind, _entries, _request
+
+    s = scene(tmp_path)
+    req = _request("video", "gen/clip", "final", prompt="push in", duration_s=5)
+    draft = {**_entries().video_entry()["media"], "width": 854, "height": 480}
+    _bind(s, s.blob_store, req, tier="draft", rendition={"resolution": "480p"}, media=draft)
+    line = here(2)
+    with pytest.warns(GenerationWarning, match="DRAFT_ASSET_BOUND"):
+        vid = s.video("gen/clip", "push in", duration_s=5, tier="final")
+    s.timeline = vid
+    [w] = built(s)
+    assert (w.message.code, Path(w.filename).name, w.lineno) == ("DRAFT_ASSET_BOUND", "test_video_unplaced.py", line)
+
+
+def test_a_warning_code_is_a_registered_warning() -> None:
+    with pytest.raises(KeyError):
+        GenerationWarning("NOT_A_CODE", "gen/a", "x")
+    with pytest.raises(ValueError, match="not a warning code"):
+        GenerationWarning("MANIFEST_INVALID", "gen/a", "x")

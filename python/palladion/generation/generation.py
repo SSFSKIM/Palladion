@@ -36,12 +36,18 @@ ASSET_ID = ("an asset id is one or more '/'-separated segments of [a-z0-9][a-z0-
 
 
 class GenerationWarning(UserWarning):
-    """A bound image or video the build uses with a caveat (C6's warning codes): its
-    request or conditioning changed since it was made (`STALE_CONDITIONING`), or a draft
-    is bound where the scene wants final (`DRAFT_ASSET_BOUND`)."""
+    """A generated asset the build uses with a caveat, under a registered warning code: its
+    request or conditioning changed since it was made (C6's `STALE_CONDITIONING`), a draft is
+    bound where the scene wants final (`DRAFT_ASSET_BOUND`), or a video is declared and placed
+    on no timeline (`GENERATED_VIDEO_UNPLACED`). The runner reports each as a builder
+    diagnostic (`code`, `asset_id`, `text`)."""
 
     def __init__(self, code: str, asset_id: str, message: str):
-        self.code, self.asset_id = code, asset_id
+        from palladion.ir.diagnostics import registry
+
+        if registry()[code].severity != "warning":  # a KeyError for a code no registry file defines
+            raise ValueError(f"{code} is not a warning code")
+        self.code, self.asset_id, self.text = code, asset_id, message
         super().__init__(f"{code}: {asset_id}: {message}")
 
 
@@ -292,6 +298,8 @@ class _Generated:
         scene._declared.append(self)
 
     def _warn(self, code: str, message: str, file: str, line: int) -> None:
+        """Warns at the author's line, and keeps the warning for the runner (`check_requests`)."""
+        self.__dict__.setdefault("_warned", []).append((code, message, file, line))
         warnings.warn_explicit(GenerationWarning(code, self.asset_id, message), GenerationWarning, file, line)
 
     @property
@@ -623,17 +631,23 @@ class _Shape:
         return None
 
 
-def warn_unplaced(compiler) -> None:
-    """Warns, at its declaring line, of each video declared in the scene and placed on no
-    timeline (main's ruling): its declaration still orders it, so the materializer would buy a
-    draft that no frame shows. A copy placed instead of its video places it."""
-    placed = compiler.__dict__.get("generated_placed", {})
-    for g in compiler.s.generated:
+def check_requests(scene) -> None:
+    """What the runner reads when it writes the scene's requests, before anything is built or
+    bought, as GenerationWarnings at the declaring lines: each asset's warnings of its
+    declaration again (STALE_CONDITIONING, DRAFT_ASSET_BOUND), and a warning of each video
+    declared and placed on no timeline as authored (main's ruling): its declaration still
+    orders it, so the materializer would buy a draft no frame shows. A copy of a video placed
+    on the timeline places it."""
+    placed = {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo)}
+    for g in scene.generated:
+        for code, message, file, line in g.__dict__.get("_warned", ()):
+            warnings.warn_explicit(GenerationWarning(code, g.asset_id, message), GenerationWarning, file, line)
         if isinstance(g, GeneratedVideo) and g.asset_id not in placed:
             file, line = g.declared_at
-            g._warn("GENERATED_VIDEO_UNPLACED", "is on no timeline: its declaration still orders it, so the "
-                    "materializer buys it (a draft by default) for no frame; place it (scene.timeline, a "
-                    "Sequential or Parallel), or remove the declaration", file, line)
+            warnings.warn_explicit(GenerationWarning(
+                "GENERATED_VIDEO_UNPLACED", g.asset_id, "is on no timeline: its declaration still orders it, so "
+                "the materializer buys it (a draft by default) for no frame; place it (scene.timeline, a "
+                "Sequential or Parallel), or remove the declaration"), GenerationWarning, file, line)
 
 
 def write_records(compiler) -> None:
