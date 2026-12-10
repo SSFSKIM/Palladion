@@ -2,7 +2,8 @@
 
 An outcome is one of three, ordered: `builds` (the daemon builds the scene, and what it draws
 changes over the play, frame by frame, where its control's does not; for Manim's `Add`, whose
-effect is presence alone, its last frame differs from the scene's without the subject; or it changes nothing, as the pinned
+effect is presence alone, its last frame is the control's, which shows the subject (for a selection,
+not the frame of the scene without it); or it changes nothing, as the pinned
 release's own run of the cell changes nothing drawn, recorded `no-op`, owned by no one) above
 `refused` (the SDK raises a diagnostic at the author's call, naming its fix) above `gap`
 (anything else: an exception that names no fix, a build the daemon refuses or does not finish,
@@ -156,13 +157,24 @@ class _Unevaluated(Exception):
     pass
 
 
+def _without_visibility(node: dict) -> dict:
+    """A node's evaluated state but its visibility, the inherited one and the property alike."""
+    out = {p: v for p, v in node.items() if p != "visible"}
+    if isinstance(out.get("properties"), dict):
+        out["properties"] = {p: v for p, v in out["properties"].items() if p.lower() != "visible"}
+    return out
+
+
+class GridStopped(BaseException):
+    """The observation cannot go on (its private daemon is blocked): no cell's handler records it."""
+
+
 def states_beyond_presence(evaluated: list[dict]) -> int:
     """How many different evaluated states the frames hold, each node's visibility left out:
     putting a node on screen or taking it off is not an effect."""
     seen = set()
     for frame in evaluated:
-        seen.add(json.dumps({k: {p: v for p, v in n.items() if p != "visible"} for k, n in frame["nodes"].items()},
-                            sort_keys=True))
+        seen.add(json.dumps({k: _without_visibility(n) for k, n in frame["nodes"].items()}, sort_keys=True))
     return len(seen)
 
 
@@ -178,7 +190,7 @@ def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0) -> t
     try:
         built = runner.build(scene.to_wire(), package)
     except QueueTimeout as e:  # the private daemon is blocked: no later cell can be told apart from it
-        raise RuntimeError(f"the grid's daemon started no job within {DEADLINE:.0f} s; the observation stops") from e
+        raise GridStopped(f"the grid's daemon started no job within {DEADLINE:.0f} s; the observation stops") from e
     except DeadlineExceeded:  # the client has replaced the daemon
         return None, f"build DeadlineExceeded: no answer within {DEADLINE:.0f} s"
     if not built:
@@ -203,7 +215,7 @@ SELECTING = {  # each provider line's scene script: the selection an author writ
 }
 
 
-SELECTION_LINES = (3, 4)  # the script's lines that select and resolve: a refusal elsewhere is not the selection's
+SELECTION_LINES = (4,)  # the script's line that selects and resolves: a refusal elsewhere is not the selection's
 
 
 def provider_selects(runtime: Path, what: str) -> dict:
@@ -274,13 +286,20 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                 key = cell_name(name, kind)
                 if key in skip or (only is not None and key not in only):
                     continue
-                ck = (kind, name in recipe.BOTH_SHOWN, presence)
-                if ck not in controls:  # first: a fixture that does not build is no animation's outcome
-                    try:
-                        controls[ck] = _build(runner, out, cells.control_for(name, kind), "control", pld_ir, floor=-1)
-                    except Exception as e:  # noqa: BLE001
-                        controls[ck] = (None, f"{type(e).__name__}: {e}")
-                base, why = controls[ck]
+                def control(subject: bool = True):
+                    ck = (kind, name in recipe.BOTH_SHOWN, subject)
+                    if ck not in controls:  # first: a fixture that does not build is no animation's outcome
+                        try:
+                            controls[ck] = _build(runner, out, cells.control_for(name, kind, subject), "control",
+                                                  pld_ir, floor=-1)
+                        except Exception as e:  # noqa: BLE001
+                            controls[ck] = (None, f"{type(e).__name__}: {e}")
+                    return controls[ck]
+
+                base, why = control()
+                if base is not None and presence:
+                    blank, why = control(subject=False)
+                    base = None if blank is None else base
                 if base is None:
                     found[key] = {"outcome": "gap", "saw": "no control", "detail": f"the {kind} control: {why}"[:300]}
                     continue
@@ -298,11 +317,12 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     continue
                 if failed:
                     found[key] = {"outcome": "gap", "saw": failed.split(":")[0], "detail": failed[:300]}
-                elif presence:  # Add's effect is its subject shown: its last frame is not the control's, without it
-                    shows = got["last"] != base["last"]
-                    found[key] = ({"outcome": "builds", "detail": "its last frame shows what the control's lacks"} if shows
+                elif presence:  # Add's effect is its subject shown: as the control with it, or for a selection
+                    # (shown without the rest of its root) at least not as the control without it
+                    shows = got["last"] != blank["last"] if kind in recipe.SELECTIONS else got["last"] == base["last"]
+                    found[key] = ({"outcome": "builds", "detail": "its last frame shows its subject"} if shows
                                   else {"outcome": "gap", "saw": "no effect",
-                                        "detail": "its last frame is the control's, without the subject"})
+                                        "detail": "its last frame does not show its subject as the control does"})
                 elif got["effect"] > base["effect"]:
                     found[key] = {"outcome": "builds", "detail": f"draws {got['effect']}, control {base['effect']}"}
                 elif key in still:

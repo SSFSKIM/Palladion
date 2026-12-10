@@ -7003,5 +7003,5 @@
  ],
  "generator": "tests/parity/generators/v10_authoring.py",
  "manim": "0.20.1",
- "recipe": "7fc13272e2aa34b1444806964b3f904b7498fb72dedb76a663e993493527fa71"
+ "recipe": "cace09d5ca26e4aa690d9d61d6d439797f950180d977fd7d93a0391f879ef311"
 }

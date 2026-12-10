@@ -88,4 +88,9 @@ def test_a_node_put_on_screen_or_taken_off_is_not_an_effect():
         return {"nodes": {"1": {"visible": visible, "opacity": opacity}}}
 
     assert grid.states_beyond_presence([frame("0x1p+0", "0x1p+0"), frame("0x0p+0", "0x1p+0")]) == 1
+
+    def evaluated(visible, opacity):  # as `pld-ir evaluate` gives it: inherited and as a property
+        return {"nodes": {"1": {"visible": visible, "opacity": opacity, "properties": {"visible": [visible]}}}}
+
+    assert grid.states_beyond_presence([evaluated("0x1p+0", "0x1p+0"), evaluated("0x0p+0", "0x1p+0")]) == 1
     assert grid.states_beyond_presence([frame("0x1p+0", "0x1p+0"), frame("0x1p+0", "0x1p-1")]) == 2

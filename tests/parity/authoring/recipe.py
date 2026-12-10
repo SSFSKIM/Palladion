@@ -43,6 +43,8 @@ INTRODUCES = {"Add", "AddTextLetterByLetter", "Create", "DrawBorderThenFill", "F
               "Write"}
 # The release's `Add` only puts its subjects on screen, so for it alone a change of visibility is the effect.
 PRESENCE_ONLY = {"Add"}
+# The kinds whose subject is a selection of its root, not the root itself.
+SELECTIONS = {"part", "letter"}
 TWO_SUBJECTS = {"ReplacementTransform", "Transform", "TransformFromCopy", "TransformMatchingTex",
                 "TransformMatchingShapes", "FadeTransform", "FadeTransformPieces", "ClockwiseTransform",
                 "CounterclockwiseTransform", "Swap", "CyclicReplace", "MaintainPositionRelativeTo"}
@@ -179,12 +181,12 @@ def subjects_of(ns, name: str, kind: str):
     return s, roots, shown, s2, roots2
 
 
-def added(name: str, roots, shown, roots2, *, animated: bool = True) -> list:
-    """What the scene adds before it plays: what is shown whatever the class, the subject unless
-    the class introduces it (always, in the control, but for a class whose effect is presence
-    alone: its control is the scene without the subject), and a second subject on screen."""
+def added(name: str, roots, shown, roots2, *, animated: bool = True, subject: bool = True) -> list:
+    """What the scene adds before it plays: what is shown whatever the class, the subject's roots
+    unless the class introduces them (in a control, which plays nothing, unless `subject` is
+    false), and a second subject on screen."""
     out = list(shown)
-    if (animated and name not in INTRODUCES) or (not animated and name not in PRESENCE_ONLY):
+    if (animated and name not in INTRODUCES) or (not animated and subject):
         out += list(roots)
     if name in BOTH_SHOWN:
         out += list(roots2)
