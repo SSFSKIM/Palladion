@@ -508,12 +508,15 @@ def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_pat
 
 # A daemon as a gate job leaves one: detached (a new session, parent 1), its working directory
 # in the checkout, its socket in the run's runtime directory, and re-executed through a file
-# named "exe" (palladiond's /proc/self/exe), so its command name is not its file's.
+# named "exe" (palladiond's /proc/self/exe), so its command name is not its file's. It lives far
+# longer than any run meant to end it (a loaded host stretches a run past seconds), and a test
+# ends whatever of its own is left by pid (end_standins): never by a pattern, which would reach
+# every other suite's stand-ins on the machine.
 STANDIN = """#!/usr/bin/env bash
 # as palladiond does: detached, its socket in the run's runtime directory, re-executed through a
 # file named exe (argv[0] its own file, command name "exe"), and still running a shell's child
 mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe
-(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 30; :" k0-standin --socket "$2"' _ \\
+(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 600; :" k0-standin --socket "$2"' _ \\
   "$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" > /dev/null 2>&1 < /dev/null &)
 """
 
@@ -531,6 +534,13 @@ def daemons_in(path):
             and str(Path(f"/proc/{p}/cwd").resolve()).startswith(str(path))]
 
 
+def end_standins(path):
+    """End the stand-ins working under `path` (this test's own tmp directory), by pid."""
+    for pid in daemons_in(path):
+        with contextlib.suppress(ProcessLookupError, ValueError):
+            os.kill(int(pid), 9)
+
+
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the stand-in daemon's setsid and /proc are Linux's")
 def test_a_run_passes_over_and_then_ends_the_processes_its_own_nodes_left(world, tmp_path):
     checkout, machines, _ = world
@@ -542,7 +552,7 @@ def test_a_run_passes_over_and_then_ends_the_processes_its_own_nodes_left(world,
         assert daemons_in(machines / "main") == []  # nothing of the run is left behind
         assert not Path(f"/tmp/pld-run-{on_tag(s['run_id'])}").exists()
     finally:
-        subprocess.run(["pkill", "-f", "k0-standin"], check=False)
+        end_standins(tmp_path)
 
 
 @pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="the stand-in daemon's setsid and /proc are Linux's")
@@ -583,7 +593,8 @@ def test_a_resume_accepts_the_first_attempts_leftovers_and_ends_them(world, tmp_
     finally:
         if p.poll() is None:
             p.kill()
-        subprocess.run(["pkill", "-f", "k0-standin"], check=False)
+            p.wait()
+        end_standins(tmp_path)
 
 
 def on_tag(run_id):
