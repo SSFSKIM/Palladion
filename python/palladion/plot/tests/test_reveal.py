@@ -193,8 +193,8 @@ def test_the_reveal_ends_where_the_pinned_manims_ends() -> None:
 
 
 def _draw_points(snapshot) -> np.ndarray:
-    """The points of the one stroked path a snapshot draws (pld-ir's JSON: numbers, or
-    float32 as "f32:<hex>")."""
+    """The points of the one stroked path a snapshot draws (pld-ir's JSON: each point
+    `{"x", "y"}`, a number or float32 as "f32:<hex>")."""
     import struct
 
     found = []
@@ -206,7 +206,7 @@ def _draw_points(snapshot) -> np.ndarray:
         if isinstance(v, dict):
             if v.get("_type") == "Draw2D" and v.get("stroke"):
                 path = (v.get("geometry") or {}).get("value") or {}
-                found.append(np.array([num(x) for x in path["points"]]).reshape(-1, 2))
+                found.append(np.array([(num(q["x"]), num(q["y"])) for q in path["points"]]))
                 return
             for x in v.values():
                 walk(x)
