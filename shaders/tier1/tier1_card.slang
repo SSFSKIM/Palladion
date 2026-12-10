@@ -220,7 +220,10 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
 // The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B)
 // (tier1_depth.slang's cardPlaneDepth says why and how).
 [ForceInline]
-float3 cardDepth(uint draw, int2 p) { return cardPlaneDepth(gScene.draws[draw].plane, gScene.step.size.xy, p); }
+float3 cardDepth(uint draw, int2 p) {
+    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane, in that record's mvp
+    return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], p);
+}
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores
 // them (halves), is not zero. A layer whose alpha rounds to zero still adds its radiance (a faint card

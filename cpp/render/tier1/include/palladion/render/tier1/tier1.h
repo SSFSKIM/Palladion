@@ -20,9 +20,11 @@
 //
 // Ties at equal depth (snapshot.fbs: at equal depth as computed the later draw is in front, then the
 // sub-element), and exactly where they hold:
-//   layers of one card        every layer's depth is the card's plane's (tier1_card.slang, cardDepth),
-//                             the same bits for each at every sample, on every device and whatever
-//                             compiled it: the card's content paints in its draw order, always (K6.g).
+//   layers of one card        every layer's depth is the card's plane's, made once per card and step
+//                             from its matrix alone (tier1.cpp, card_depth_plane) and evaluated in one
+//                             fixed order (tier1_depth.slang): the same bits for each at every sample, on
+//                             every device and whatever compiled it: the card's content paints in its
+//                             draw order, always (K6.g).
 //   cards with one transform  the same plane, the same bits: the later card, always.
 //   opaque vs opaque          the rasteriser's depth on both, test GreaterEqual: the later draw where
 //                             the two rasterised depths are equal (the same triangles: always).

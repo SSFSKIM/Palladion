@@ -338,14 +338,17 @@ int argc, char** argv) try {
       const std::vector<uint8_t> bytes(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
       const Hash h = palladion::ir::blake3(bytes);
       card_paths.emplace(h, bytes);
-      const double W = a.width, H = a.height, t = 0.5;  // tilted about X by t radians: depth varies down the frame
+      // Tilted about X by t radians, so depth varies down the frame: the plane rises towards the camera by
+      // H tan t over the frame's height, at most 900 m so every card stays between the near and far planes
+      // (0.5 and 1000 m); its bottom edge is 20 m away.
+      const double W = a.width, H = a.height, t = std::atan(std::min(std::tan(0.5), 900.0 / H));
       for (uint32_t k = 0; k < n; ++k) {
         auto card = std::make_unique<S::InWorldCardT>();
         card->entity = 1 + k;
         card->domain = S::RadiometricDomain::DisplayReferred;
         // Plane units are pixels: x across, y up the tilted plane, which spans the frame's height on screen.
         const float m[16] = {1, 0, 0, 0, 0, float(std::cos(t)), float(std::sin(t)), 0, 0, float(-std::sin(t)), float(std::cos(t)), 0,
-                             float(-W / 2 + 3.0 * k), float(-H / 2 + 2.0 * k), float(-20.0 - 0.5 * k), 1};
+                             float(-W / 2 + 3.0 * k), float(-H / 2 + 2.0 * k), float(-20.0 - H * std::tan(t) - 0.5 * k), 1};
         card->plane.push_back(S::Mat4f(flatbuffers::span<const float, 16>(m)));
         const double hp = H / std::cos(t);
         auto glyph = [&](std::array<float, 6> map, std::array<float, 4> c, float opacity) {

@@ -84,7 +84,7 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
   ASSERT_TRUE(pipe);
   const uint64_t out_bytes = uint64_t(kBlock) * kBlock * 5 * 4;
   rhi::Buffer* out = d.createBuffer({out_bytes, rhi::kBufStorage | rhi::kBufCopySrc, "test.card_depth.out"});
-  rhi::Buffer* args = d.createBuffer({32, rhi::kBufStorage | rhi::kBufCopyDst, "test.card_depth.args"});
+  rhi::Buffer* args = d.createBuffer({64, rhi::kBufStorage | rhi::kBufCopyDst, "test.card_depth.args"});
   rhi::Buffer* rb = d.createBuffer({out_bytes, rhi::kBufReadback | rhi::kBufCopyDst, "test.card_depth.read"});
   ASSERT_TRUE(out && args && rb);
   const rhi::BindGroupEntry entries[] = {{0, out}, {1, args}};
@@ -105,14 +105,15 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
     const M mvp = mul(perspective(0.9, double(c.W) / c.H, 0.1, 100), plane_matrix(c.ax, c.ay, c.tx, c.ty, c.tz));
     float mf[16];
     for (int i = 0; i < 16; ++i) mf[i] = float(mvp[i]);
-    const std::array<float, 4> q = t1::card_depth_plane(mf, c.W, c.H);
-    const uint32_t xy = std::bit_cast<uint32_t>(q[3]);
+    const t1::CardPlane q = t1::card_depth_plane(mf, c.W, c.H);
+    const std::array<float, 2> sl = t1::card_sample_slopes(q);
+    const uint32_t xy = std::bit_cast<uint32_t>(q[10]);
     const uint32_t bw = std::min(kBlock, c.W), bh = std::min(kBlock, c.H);
     const uint32_t x0 = uint32_t(std::clamp<int>(int(xy & 0xFFFFu) - int(bw / 2), 0, int(c.W - bw)));
     const uint32_t y0 = uint32_t(std::clamp<int>(int(xy >> 16) - int(bh / 2), 0, int(c.H - bh)));
-    uint32_t a[8];
-    std::memcpy(a, q.data(), 16);
-    a[4] = c.W, a[5] = c.H, a[6] = x0, a[7] = y0;
+    uint32_t a[16] = {};
+    std::memcpy(a, q.data(), sizeof q);
+    a[12] = c.W, a[13] = c.H, a[14] = x0, a[15] = y0;
     d.writeBuffer(args, 0, a, sizeof a);
     rhi::CommandEncoder* e = d.beginCommands();
     rhi::BindGroup* groups[] = {group};
@@ -129,9 +130,9 @@ TEST(CardDepthGpu, TheDeviceComputesTheCardDepthBitForBitAsTheCpu) {
     for (uint32_t y = 0; y < bh; ++y)
       for (uint32_t x = 0; x < bw; ++x) {
         const int px = int(x0 + x), py = int(y0 + y);
-        const float z = t1::card_centre_depth(q, px, py, c.W, c.H);
+        const float z = t1::card_centre_depth(q, px, py);
         uint32_t want[5] = {std::bit_cast<uint32_t>(z)};
-        for (int s = 0; s < 4; ++s) want[1 + s] = std::bit_cast<uint32_t>(sample_depth(z, q[1], q[2], s));
+        for (int s = 0; s < 4; ++s) want[1 + s] = std::bit_cast<uint32_t>(sample_depth(z, sl[0], sl[1], s));
         for (int k = 0; k < 5; ++k) {
           const uint32_t g = got[(size_t(y) * kBlock + x) * 5 + size_t(k)];
           ++compared;

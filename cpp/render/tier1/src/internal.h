@@ -58,39 +58,45 @@ struct DrawRecord {
   float base[4];
   float emission[4];
   float params[4];
-  std::uint32_t meta[4];
-  float plane[4];  // a card's depth plane (card_depth_plane); zero for a mesh
+  std::uint32_t meta[4];  // flags, mirrored, first entity slot; a card's: [3] the record of its depth plane
 };
-static_assert(sizeof(DrawRecord) == 256);
+static_assert(sizeof(DrawRecord) == 240);
 
-// ---- a card's depth (K6.g; shaders/tier1/tier1_card.slang, cardDepth) ------------------------------
+// ---- a card's depth (K6.g; shaders/tier1/tier1_depth.slang, cardPlaneDepth) ------------------------
 //
 // Every layer of a card lies in the card's plane, so every layer takes its depth from the plane, not
 // from its own primitive: the same bits for every layer of the card at a pixel and a sample, whatever
-// stage computes them and however it was compiled, so that the layers tie exactly and the card's
-// order decides (tier1.h, ties). The plane, from the card's clip matrix alone, per step:
-//   plane[0]  z0, the depth at the centre of the anchor pixel (X0, Y0)
-//   plane[1]  A, the depth's slope per pixel in x, rounded to 2 k significant bits
-//   plane[2]  B, the slope in y, likewise
-//   plane[3]  the anchor's bits: X0 | Y0 << 16 (the card's origin projected, clamped to the frame)
-// with k = card_piece_bits(width, height). A pixel's centre depth is
-//   z = (((z0 + A1 dx) + A2 dx) + B1 dy) + B2 dy,   dx = px - X0, dy = py - Y0,
-// A1 the top k significant bits of A and A2 = A - A1 (B likewise). Each product is exact (k bits by
-// an integer below 2^(24 - k)) and each sum is one correctly rounded addition in a fixed order, so
-// neither a fused multiply-add nor anything else a compiler may do without fast math changes a bit.
-// A sample's depth adds A and B times the sample's offset from the centre (msaa.slang's standard
-// positions: odd eighths), exact products again (2 k <= 22 bits by 3 / 8). An exactly edge-on card
-// (the plane holds the view direction) takes slopes 0 and its origin's depth; slopes beyond 2^64
-// per pixel are clamped and below 2^-100 are 0, neither visible at any depth a float holds.
+// stage computes them, so that the layers tie exactly and the card's order decides (tier1.h, ties).
+// The plane, from the card's clip matrix alone, per step, is held in a record of its own after the
+// step's draws (Prepared::records; the card's record names it in meta[3]), in that record's first
+// twelve floats (its mvp):
+//   [0..3]   A1..A4, the depth's slope per pixel in x as four pieces of k significant bits, each the
+//            truncation of what the ones before leave of A (to 4 k bits, A's sign)
+//   [4..7]   B1..B4, likewise in y
+//   [8], [9] the depth at the centre of the anchor pixel (X0, Y0), as a float and the float of what
+//            it leaves (hi + lo)
+//   [10]     the anchor's bits: X0 | Y0 << 16 (the card's origin projected, clamped to the frame)
+// with k = card_piece_bits(width, height). A pixel's centre depth is, with dx = px - X0, dy = py - Y0,
+//   s = A1 dx + B1 dy;  s += A2 dx + B2 dy;  s += A3 dx + B3 dy;  s += A4 dx + B4 dy;  z = (s + hi) + lo
+// Each product is exact (k bits by an integer below 2^(24 - k)), so contraction changes no bit; the
+// expression is `precise` (SPIR-V NoContraction, which also forbids reassociation; Metal compiles in
+// safe math), so its order is the order written. The largest pieces go first, x and y together, so
+// that where a steep card's two terms cancel they cancel exactly (Sterbenz) and the depth keeps about
+// 44 bits of the slope far from the anchor. A sample's depth adds the 2 k-bit slopes A1 + A2 and
+// B1 + B2 (exact sums) times the sample's offset (odd eighths: exact products again). An exactly
+// edge-on card (the plane holds the view direction) takes slopes 0 and its origin's depth.
 inline std::uint32_t card_piece_bits(std::uint32_t width, std::uint32_t height) {
   std::uint32_t m = std::max(width, height), bits = 0;
   while (m >> bits) ++bits;
   return std::min<std::uint32_t>(11, 24 - bits);
 }
+using CardPlane = std::array<float, 12>;
 // The plane of a card whose plane-local -> clip matrix is `mvp` (columns), for a frame of width x height.
-std::array<float, 4> card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height);
-// The centre depth of pixel (px, py) on the plane, by the shader's arithmetic (tests).
-float card_centre_depth(const std::array<float, 4>& plane, int px, int py, std::uint32_t width, std::uint32_t height);
+CardPlane card_depth_plane(const float mvp[16], std::uint32_t width, std::uint32_t height);
+// The centre depth of pixel (px, py) on the plane, by the shader's arithmetic in its order (tests).
+float card_centre_depth(const CardPlane& plane, int px, int py);
+// The slopes a sample's offset is taken with: A1 + A2, B1 + B2.
+inline std::array<float, 2> card_sample_slopes(const CardPlane& q) { return {q[0] + q[1], q[4] + q[5]}; }
 
 // One Draw2D of an in-world card (shaders/tier1/tier1_card.slang's CardGlyph).
 struct CardGlyph {
@@ -164,7 +170,8 @@ struct Prepared {
   std::uint32_t draw_count = 0, steps3d = 1;
   std::uint32_t lights = 0;                         // directional lights, the same at every step
   std::vector<detail::StepUniforms> steps;          // per 3D step, band fields filled at begin
-  std::vector<detail::DrawRecord> records;          // step-major: steps3d x draw_count
+  std::uint32_t record_count = 0;                   // records a step: the draws, then a depth plane per card
+  std::vector<detail::DrawRecord> records;          // step-major: steps3d x record_count
   std::vector<std::uint32_t> entities;              // the entity table: per mesh draw (slot = draw), then per card
                                                     // Draw2D (slot = the card record's meta[2] + position)
   std::vector<std::shared_ptr<const detail::Mesh>> meshes;  // the meshes drawn; pins them in the cache

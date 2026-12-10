@@ -34,7 +34,7 @@ def main() -> int:
                 continue
             on = np.isin(e[i], card) | np.isin(e[i - 1], card)
             ch = on & (e[i] != e[i - 1])
-            col = on & (np.abs(c[i] - c[i - 1]).max(axis=2) > 1)
+            col = ch & (np.abs(c[i] - c[i - 1]).max(axis=2) > 1)
             rows.append({"frame": int(fr[i]), "entity_changed": int(ch.sum()), "colour_changed": int(col.sum())})
         tot = sum(r["entity_changed"] for r in rows)
         out["backends"][f] = {"pairs": len(rows), "entity_changes": tot,

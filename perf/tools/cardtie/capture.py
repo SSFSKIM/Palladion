@@ -42,9 +42,8 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="cardtie-", dir=out.parent))
     env = dict(os.environ)
-    env["PALLADION_RUNTIME_DIR"] = str(scratch / "rt")
-    (scratch / "rt").mkdir(mode=0o700)
-    os.chmod(scratch / "rt", 0o700)
+    rt = Path(tempfile.mkdtemp(prefix="cardtie-rt-", dir="/tmp"))  # short: the daemon's socket path has a length limit
+    env["PALLADION_RUNTIME_DIR"] = str(rt)
     try:
         q = subprocess.run([str(BIN), "render", str(Path(a.package).resolve()), "--preset", a.preset, "--size", a.size,
                             "--frames", a.frames, "--entity", "--no-cache", "--no-reuse", "--out", str(scratch / "r")],
@@ -70,6 +69,7 @@ def main() -> int:
         return 0
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+        shutil.rmtree(rt, ignore_errors=True)
 
 
 if __name__ == "__main__":
