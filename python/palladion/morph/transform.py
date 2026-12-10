@@ -82,9 +82,14 @@ class Transform(Morphing):
     every other route to the source after it, or beside it, by one text naming
     `ReplacementTransform` (`standing.py`); also a target that changes while the play runs,
     and a source drawn inside an owner with a node of its own or following something.
-    `remover=True` and `replace_mobject_with_target_in_scene=True` are refused,
-    naming what to write. The script's own reads of the source (`a.get_center()`) are the
+    `remover=True` is refused, naming what to write;
+    `replace_mobject_with_target_in_scene=True` makes the `ReplacementTransform` it is. The script's own reads of the source (`a.get_center()`) are the
     source as authored (AD15)."""
+
+    def __new__(cls, *args, replace_mobject_with_target_in_scene: bool = False, **kwargs):
+        if replace_mobject_with_target_in_scene:  # Manim's ReplacementTransform, which it is
+            return ReplacementTransform(*args, **kwargs)
+        return super().__new__(cls)
 
     def __init__(self, mobject, target_mobject, *, path_func=None, path_arc: float = 0, path_arc_axis=OUT,
                  path_arc_centers=None, replace_mobject_with_target_in_scene: bool = False, run_time=1.0,
@@ -92,9 +97,6 @@ class Transform(Morphing):
                  name: str | None = None, remover: bool = False, suspend_mobject_updating: bool = True,
                  introducer: bool = False, key: str | None = None):
         what = type(self).__name__
-        if replace_mobject_with_target_in_scene:
-            raise NotImplementedError(f"{what}(replace_mobject_with_target_in_scene=True) is Manim's "
-                                      "ReplacementTransform: write ReplacementTransform(mobject, target_mobject)")
         if remover:
             raise NotImplementedError(f"{what}(remover=True), whose results go off at its end and which its source "
                                       "still stands for, is not built yet: write it without remover, then FadeOut "

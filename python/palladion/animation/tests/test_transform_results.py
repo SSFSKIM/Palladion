@@ -74,15 +74,20 @@ def test_a_group_of_one_drawable_given_twice_is_one_member_and_builds(built) -> 
 
 # -- the class's own keywords --------------------------------------------------------------
 
-def test_replace_mobject_with_target_in_scene_is_refused_naming_replacement_transform_which_builds(built) -> None:
-    from palladion import ReplacementTransform, Square, Triangle
+def test_replace_mobject_with_target_in_scene_is_a_replacement_transform() -> None:
+    """Manim's `Transform(..., replace_mobject_with_target_in_scene=True)` is its
+    `ReplacementTransform`: the same animation, and the same wire."""
+    from palladion import Circle, ReplacementTransform, Square
     from palladion.morph import Transform
 
-    with pytest.raises(NotImplementedError, match=r"write ReplacementTransform\(mobject, target_mobject\)"):
-        Transform(Square(), Triangle(), replace_mobject_with_target_in_scene=True)
-    a, b = Square(), Triangle()
-    ev = built(ReplacementTransform(a, b, key="m"), adds=[a])
-    assert "m.morph" in ev.ids
+    def wire(cls, **kw):
+        a, b = Square(), Circle()
+        a.node.key, b.node.key = "a", "b"
+        return _scene(cls(a, b, key="m", **kw), adds=[a]).to_wire()
+
+    made = Transform(Square(), Circle(), replace_mobject_with_target_in_scene=True)
+    assert type(made) is ReplacementTransform
+    assert wire(Transform, replace_mobject_with_target_in_scene=True) == wire(ReplacementTransform)
 
 
 def test_remover_is_refused_and_its_remedy_builds(built) -> None:
