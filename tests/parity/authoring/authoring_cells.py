@@ -4,7 +4,8 @@ writes. The cells themselves are `recipe.py`'s, which the pinned release's side 
 
 `scene_for(name, kind)` builds the scene: what `recipe.added` says is added first, and the play
 is `Sequential(animation, Wait(0.5))` at 30 fps. `control_for(name, kind)` is the same scene
-with the animation left out: the same subjects added (an introduced one too) and held."""
+with the animation left out: the same subjects added (an introduced one too) and held; for
+`Add`, whose effect is its subject shown, the scene without the subject."""
 from __future__ import annotations
 
 import sys
@@ -78,6 +79,8 @@ def control_for(name: str, kind: str) -> Scene:
     ns = namespace()
     _, roots, shown, _, roots2 = recipe.subjects_of(ns, name, kind)
     scene = Scene(fps=30)
-    scene.add(*recipe.added(name, roots, shown, roots2, animated=False))
+    first = recipe.added(name, roots, shown, roots2, animated=False)
+    if first:
+        scene.add(*first)
     scene.timeline = Sequential(Wait(1), Wait(0.5))
     return scene

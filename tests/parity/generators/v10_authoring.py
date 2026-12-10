@@ -11,7 +11,7 @@ adapters below), as the grid plays it: the animation then a half-second wait in 
 begin, every frame's interpolation and the finish, and writes no frame. A case records "ok" or
 the type of the exception the release raised making or playing the animation, and for "ok",
 `changes`: whether anything drawn (each member's points, fill, stroke and stroke width, over
-everything on screen) differs between before the play, any frame of it, and after it.
+everything on screen, in no order) differs between before the play, any frame of it, and after it.
 
 A subject the release cannot make, or a still scene of a kind's subjects it cannot play, stops
 the run: that is the environment's or the fixture's failure (no TeX, say), never a refusal.
@@ -63,7 +63,8 @@ def classes() -> list[str]:
 
 def drawn(scene) -> tuple:
     """What the scene draws, as bytes per member with points: its points, fill and stroke colours
-    with their opacities, and its stroke width, rounded to a millionth."""
+    with their opacities, and its stroke width, rounded to a millionth; sorted, so the order the
+    scene keeps its members in is not a change of the picture."""
     out = []
     for top in scene.mobjects:
         for m in top.family_members_with_points():
@@ -74,7 +75,7 @@ def drawn(scene) -> tuple:
                     parts.append(np.round(np.asarray(v, dtype=float), 6).tobytes())
             parts.append(repr(round(float(getattr(m, "stroke_width", 0.0) or 0.0), 6)).encode())
             out.append(b"|".join(parts))
-    return tuple(out)
+    return tuple(sorted(out))
 
 
 def _config(media: str):

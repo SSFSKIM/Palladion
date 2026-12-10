@@ -729,11 +729,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 
@@ -805,11 +805,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 
@@ -1717,7 +1717,7 @@ group = "builds"
 
 "group with text" = "builds"
 
-letter = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
+letter = "no-op"
 
 number = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: let", saw = "NotImplementedError"}
 
@@ -1793,11 +1793,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 
@@ -1831,11 +1831,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 
@@ -2287,11 +2287,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 
@@ -2363,11 +2363,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 3 '4' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 1 '2' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 
@@ -2515,11 +2515,11 @@ group = "builds"
 
 "group with text" = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-letter = {gap = "V5", why = "<TextGlyph 0 'H' of Text> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range, ", saw = "NotImplementedError"}
+letter = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-number = {gap = "V5", why = "<TexGlyph 0 '3' of DecimalNumber> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible", saw = "NotImplementedError"}
+number = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
-part = {gap = "V5", why = "<TexGlyph 0 'a' of MathTex> cannot be revealed by proportion: it is a Glyph node, and the engine's trim (a visible range", saw = "NotImplementedError"}
+part = {gap = "V6", why = "a reveal by proportion of a typeset node or its glyphs", saw = "NotImplementedError"}
 
 shape = "builds"
 

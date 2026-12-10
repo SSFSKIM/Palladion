@@ -2,7 +2,7 @@
 
 An outcome is one of three, ordered: `builds` (the daemon builds the scene, and what it draws
 changes over the play, frame by frame, where its control's does not; for Manim's `Add`, whose
-effect is presence alone, the play shows its subject; or it changes nothing, as the pinned
+effect is presence alone, its last frame differs from the scene's without the subject; or it changes nothing, as the pinned
 release's own run of the cell changes nothing drawn, recorded `no-op`, owned by no one) above
 `refused` (the SDK raises a diagnostic at the author's call, naming its fix) above `gap`
 (anything else: an exception that names no fix, a build the daemon refuses or does not finish,
@@ -39,7 +39,6 @@ HERE = Path(__file__).resolve().parent
 OUTCOMES = HERE / "outcomes.toml"
 RANK = {"builds": 2, "no-op": 2, "refused": 1, "gap": 0}
 GOLDEN = HERE.parent / "goldens" / "v10_authoring.json"
-VISIBLE = 5  # PropertyId.Visible: putting a node on screen or taking it off, which is not an effect
 DEADLINE = 60.0  # seconds a cell's build job may wait to start, and run, before it is given up
 PROVIDER = "the runner's default provider"
 SELECTS = {"selects a part of an equation": "equation", "selects a letter of a text": "text"}
@@ -143,61 +142,68 @@ def daemon():
             shutil.rmtree(out, ignore_errors=True)
 
 
-def _drawn(pld_ir: str, package: Path) -> int:
-    """How many different things the package's frames draw: the distinct hashes of their snapshots."""
-    p = subprocess.run([pld_ir, "keys", str(package)], capture_output=True, text=True, timeout=DEADLINE)
+def _run(pld_ir: str, *args) -> list[dict]:
+    """`pld-ir`'s JSON lines, or _Unevaluated naming its first diagnostic."""
+    p = subprocess.run([pld_ir, *args], capture_output=True, text=True, timeout=DEADLINE)
     if p.returncode:
         lines = [ln for ln in p.stderr.splitlines() if ln.strip()]
         d = json.loads(lines[0]) if lines and lines[0].startswith("{") else {}
         raise _Unevaluated(f"evaluate {d.get('code', '?')}: {d.get('message', p.stderr.strip()[:200])}")
-    return len({json.loads(ln)["snapshot"] for ln in p.stdout.splitlines() if ln.strip()})
+    return [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip()]
 
 
 class _Unevaluated(Exception):
     pass
 
 
-def _build(runner, out: Path, scene, tag: str, pld_ir: str, presence: bool) -> tuple[int | None, str]:
-    """(effect, "") when the daemon builds the scene and its frames evaluate, else (None, "build
-    CODE: message" or "evaluate CODE: message"). The effect is how many different things the
-    frames draw, or with `presence` how many visibility clips the package holds."""
+def states_beyond_presence(evaluated: list[dict]) -> int:
+    """How many different evaluated states the frames hold, each node's visibility left out:
+    putting a node on screen or taking it off is not an effect."""
+    seen = set()
+    for frame in evaluated:
+        seen.add(json.dumps({k: {p: v for p, v in n.items() if p != "visible"} for k, n in frame["nodes"].items()},
+                            sort_keys=True))
+    return len(seen)
+
+
+def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0) -> tuple[dict | None, str]:
+    """({"effect", "last"}, "") when the daemon builds the scene and its frames evaluate, else
+    (None, "build CODE: message" or "evaluate CODE: message"). `effect` is the fewer of the
+    different colour frames the frames draw (`pld-ir keys`' frame key, which leaves out entity
+    ids) and the different evaluated states beyond visibility (asked only when the first is above
+    `floor`, the control's, since the fewer cannot exceed it otherwise); `last` is the last frame's key."""
     from palladion.client import DeadlineExceeded, QueueTimeout
 
     package = out / f"{tag}.pldn"
     try:
         built = runner.build(scene.to_wire(), package)
-    except (DeadlineExceeded, QueueTimeout) as e:
-        return None, f"build {type(e).__name__}: no answer within {DEADLINE:.0f} s"
+    except QueueTimeout as e:  # the private daemon is blocked: no later cell can be told apart from it
+        raise RuntimeError(f"the grid's daemon started no job within {DEADLINE:.0f} s; the observation stops") from e
+    except DeadlineExceeded:  # the client has replaced the daemon
+        return None, f"build DeadlineExceeded: no answer within {DEADLINE:.0f} s"
     if not built:
         diags = runner.report["jobs"][-1]["diagnostics"]
         d = diags[0] if diags else {}
         return None, f"build {d.get('code', '?')}: {d.get('message', '')}"
     try:
-        if presence:
-            dump = subprocess.run([pld_ir, "dump", str(package)], capture_output=True, text=True, check=True,
-                                  timeout=DEADLINE).stdout
-            return _visibility(json.loads(dump)), ""
-        return _drawn(pld_ir, package), ""
+        frames = _run(pld_ir, "keys", str(package))
+        drawn = len({f["frame_key"] for f in frames})
+        if drawn > floor:
+            drawn = min(drawn, states_beyond_presence(_run(pld_ir, "evaluate", str(package))))
+        return {"effect": drawn, "last": frames[-1]["frame_key"] if frames else ""}, ""
     except _Unevaluated as e:
         return None, str(e)
     finally:
         package.unlink(missing_ok=True)
 
 
-def _visibility(obj) -> int:
-    """The clips of the package's visibility tracks."""
-    if isinstance(obj, dict):
-        own = len(obj["clips"]) if isinstance(obj.get("clips"), list) and obj.get("property") in (VISIBLE, "Visible") else 0
-        return own + sum(_visibility(v) for v in obj.values())
-    if isinstance(obj, list):
-        return sum(_visibility(v) for v in obj)
-    return 0
-
-
 SELECTING = {  # each provider line's scene script: the selection an author writes, resolved, then a still scene
     "equation": "whole = MathTex('a^2', '+', 'b^2')\nmembers = whole[0].family_members_with_points()",
     "text": "whole = Text('Hello')\nmembers = whole[0].family_members_with_points()",
 }
+
+
+SELECTION_LINES = (3, 4)  # the script's lines that select and resolve: a refusal elsewhere is not the selection's
 
 
 def provider_selects(runtime: Path, what: str) -> dict:
@@ -220,7 +226,7 @@ def provider_selects(runtime: Path, what: str) -> dict:
         diag = json.loads(report.read_text()).get("diagnostic") if report.exists() else None
     if p.returncode == 0:
         return {"outcome": "builds", "detail": f"{what} in a scene script's run"}
-    if diag and diag.get("line") is not None and Path(diag.get("file") or "").name == "selects.py":
+    if diag and diag.get("line") in SELECTION_LINES and Path(diag.get("file") or "").name == "selects.py":
         return {"outcome": "refused", "code": diag["code"], "detail": diag["message"].splitlines()[0][:300]}
     lines = [ln for ln in p.stderr.splitlines() if ln.strip() and not ln.startswith("palladion: ")]
     last = lines[-1] if lines else f"exit {p.returncode}"
@@ -229,6 +235,7 @@ def provider_selects(runtime: Path, what: str) -> dict:
 
 
 _CALL_LINES = None
+PREREQUISITES = {"MoveToTarget": {"generate_target"}, "Restore": {"save_state"}}  # Manim members the call reads first
 
 
 def _at_author(e, name: str) -> bool:
@@ -244,8 +251,8 @@ def _at_author(e, name: str) -> bool:
     if e.code == "MANIM_IDIOM":
         from palladion.compat.table import ROWS
 
-        text = str(e)
-        return any(r.form and r.form.rstrip(".") in text and (r.name == name or f"{r.name}" in text) for r in ROWS)
+        text, called = str(e), {name} | PREREQUISITES.get(name, set())
+        return any(r.form and r.name in called and r.form.rstrip(".") in text for r in ROWS)
     return " Fix: " in str(e)
 
 
@@ -270,7 +277,7 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                 ck = (kind, name in recipe.BOTH_SHOWN, presence)
                 if ck not in controls:  # first: a fixture that does not build is no animation's outcome
                     try:
-                        controls[ck] = _build(runner, out, cells.control_for(name, kind), "control", pld_ir, presence)
+                        controls[ck] = _build(runner, out, cells.control_for(name, kind), "control", pld_ir, floor=-1)
                     except Exception as e:  # noqa: BLE001
                         controls[ck] = (None, f"{type(e).__name__}: {e}")
                 base, why = controls[ck]
@@ -279,7 +286,7 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     continue
                 try:
                     scene = cells.scene_for(name, kind)
-                    effect, failed = _build(runner, out, scene, "cell", pld_ir, presence)
+                    got, failed = _build(runner, out, scene, "cell", pld_ir, floor=base["effect"])
                 except DiagnosticError as e:
                     first = str(e).splitlines()[0][:300]
                     found[key] = ({"outcome": "refused", "code": e.code, "detail": first} if _at_author(e, name) else
@@ -291,12 +298,19 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     continue
                 if failed:
                     found[key] = {"outcome": "gap", "saw": failed.split(":")[0], "detail": failed[:300]}
-                elif effect > base:
-                    found[key] = {"outcome": "builds", "detail": f"draws {effect}, control {base}"}
+                elif presence:  # Add's effect is its subject shown: its last frame is not the control's, without it
+                    shows = got["last"] != base["last"]
+                    found[key] = ({"outcome": "builds", "detail": "its last frame shows what the control's lacks"} if shows
+                                  else {"outcome": "gap", "saw": "no effect",
+                                        "detail": "its last frame is the control's, without the subject"})
+                elif got["effect"] > base["effect"]:
+                    found[key] = {"outcome": "builds", "detail": f"draws {got['effect']}, control {base['effect']}"}
                 elif key in still:
-                    found[key] = {"outcome": "no-op", "detail": f"draws {effect}, control {base}, as Manim's run"}
+                    found[key] = {"outcome": "no-op",
+                                  "detail": f"draws {got['effect']}, control {base['effect']}, as Manim's run"}
                 else:
-                    found[key] = {"outcome": "gap", "saw": "no effect", "detail": f"draws {effect}, control {base}"}
+                    found[key] = {"outcome": "gap", "saw": "no effect",
+                                  "detail": f"draws {got['effect']}, control {base['effect']}"}
     return found
 
 

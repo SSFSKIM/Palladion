@@ -181,9 +181,10 @@ def subjects_of(ns, name: str, kind: str):
 
 def added(name: str, roots, shown, roots2, *, animated: bool = True) -> list:
     """What the scene adds before it plays: what is shown whatever the class, the subject unless
-    the class introduces it (always, in the control), and a second subject on screen."""
+    the class introduces it (always, in the control, but for a class whose effect is presence
+    alone: its control is the scene without the subject), and a second subject on screen."""
     out = list(shown)
-    if not animated or name not in INTRODUCES:
+    if (animated and name not in INTRODUCES) or (not animated and name not in PRESENCE_ONLY):
         out += list(roots)
     if name in BOTH_SHOWN:
         out += list(roots2)

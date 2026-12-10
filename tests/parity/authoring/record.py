@@ -28,6 +28,7 @@ CAUSES = [  # (text of the detail, owner, why)
     ("cannot be revealed by proportion: it is a Integer node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
     ("cannot be revealed by proportion: it is a Paragraph node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
     ("cannot be revealed by proportion: it is a Title node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
+    ("cannot be revealed by proportion: it is a Glyph node", "V6", "a reveal by proportion of a typeset node or its glyphs"),
     ("dash after dash", "V5", "a reveal of a dashed path, dash after dash"),
     ("has members of their own", "V5", "a morph of one family into another"),
     ("no control points", "V5", "a morph whose source has no control points of its own"),

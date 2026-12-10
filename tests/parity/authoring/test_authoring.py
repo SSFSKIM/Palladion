@@ -83,8 +83,9 @@ def test_a_no_op_that_starts_failing_falls_below_its_line_and_one_that_acts_is_r
     assert len(moved) == 1 and moved[0].startswith("B x shape")
 
 
-def test_visibility_clips_are_counted_for_add_alone():
-    package = {"tracks": [{"node": 1, "property": grid.VISIBLE, "clips": [{}]},
-                          {"node": 1, "property": 4, "clips": [{}, {}]}]}
-    assert grid._visibility(package) == 1
-    assert grid._visibility({"tracks": [{"node": 1, "property": 4, "clips": [{}]}]}) == 0
+def test_a_node_put_on_screen_or_taken_off_is_not_an_effect():
+    def frame(visible, opacity):
+        return {"nodes": {"1": {"visible": visible, "opacity": opacity}}}
+
+    assert grid.states_beyond_presence([frame("0x1p+0", "0x1p+0"), frame("0x0p+0", "0x1p+0")]) == 1
+    assert grid.states_beyond_presence([frame("0x1p+0", "0x1p+0"), frame("0x1p+0", "0x1p-1")]) == 2

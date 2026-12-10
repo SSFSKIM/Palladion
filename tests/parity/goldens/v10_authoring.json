@@ -277,7 +277,7 @@
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "AddTextWordByWord",
    "kind": "letter",
    "manim": "ok"
@@ -289,7 +289,7 @@
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "AddTextWordByWord",
    "kind": "part",
    "manim": "ok"
@@ -3604,109 +3604,109 @@
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "arrow",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "axes",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "brace",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "dashed",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "equation",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "flex layout",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "graph",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "grid layout",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "group",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "group with text",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "letter",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "number",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "part",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "shape",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "surface",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "table",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "text",
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "MaintainPositionRelativeTo",
    "kind": "world group",
    "manim": "ok"
@@ -4744,7 +4744,7 @@
    "manim": "ok"
   },
   {
-   "changes": true,
+   "changes": false,
    "class": "ShowIncreasingSubsets",
    "kind": "letter",
    "manim": "ok"
@@ -7003,5 +7003,5 @@
  ],
  "generator": "tests/parity/generators/v10_authoring.py",
  "manim": "0.20.1",
- "recipe": "746f313f29a81b9c987ce4e75c4020991d00d85d99e07ab2b553533c61a84be8"
+ "recipe": "7fc13272e2aa34b1444806964b3f904b7498fb72dedb76a663e993493527fa71"
 }
