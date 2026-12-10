@@ -585,8 +585,177 @@ def test_a_paint_of_the_typeset_alone_from_a_paint_of_the_whole_before_it_is_ref
     """The parent's opacity when the fade starts is what the whole was painted with, a value
     of the start that its record cannot hold."""
     eq = _typeset("MathTex")
-    with pytest.raises(NotImplementedError, match="fill_opacity"):
+    with pytest.raises(NotImplementedError, match="fill_opacity") as refused:
         play(eq, eq.animate.set_fill(opacity=0.4), eq.animate.fade(0.5, family=False))
+    assert str(refused.value).endswith(REMEDY["fill_opacity"])
+    assert "Play" not in str(refused.value) and "Write" not in str(refused.value)  # they already play in order
+    eq = _typeset("MathTex")  # the remedy, as written
+    whole = eq.animate.set_fill(opacity=0.4)
+    pl = play(eq, whole, eq.animate.set_fill(opacity=0.4, family=False).fade(0.5, family=False))
+    assert not eq.glyphs_declared and _same(eq.get_fill_opacity(), 0.2)
+    assert pl.prop(eq, P.FillOpacity, 60) == pytest.approx((0.4,))
+
+
+@pytest.mark.parametrize("order", ["width chain first", "scale first"])
+def test_a_cleared_paint_read_after_the_glyphs_are_declared_is_checked_against_the_order(order, composed) -> None:
+    """The width set alone, cleared by a chain of the whole written first; the glyphs then
+    declared; a chain that reads the width written after. Played after the width chain it
+    reads 4 (each glyph ends at 8); played before, the parent still holds the width set
+    alone, which it did not read: refused."""
+    eq = _typeset("MathTex")
+    eq.set_stroke(width=1, family=False)
+    widened = eq.animate.set_stroke(width=4)
+    glyphs = eq.declare_glyphs()
+    scaled = eq.animate.scale(2, scale_stroke=True)
+    if order == "scale first":
+        with pytest.raises(NotImplementedError, match="stroke_width"):
+            play(eq, scaled, widened)
+        return
+    pl = play(eq, widened, scaled)
+    pl.by_node = {pl.index(h): h for h in (eq, *glyphs)}
+    for g in glyphs:
+        assert pl.prop(g, P.StrokeWidth, 60)[0] == pytest.approx(8 * STROKE_WIDTH_UNIT)
+
+
+def test_a_paint_of_the_typeset_alone_read_from_a_value_that_varies_is_refused(composed) -> None:
+    """Its own record is kept as plain numbers: a fade of it alone from an opacity a
+    tracker drives would keep half the tracker."""
+    eq = _typeset("MathTex")
+    k = M.ValueTracker(0.5)
+    eq.set_fill(opacity=k.get_value())
+    with pytest.raises(NotImplementedError, match="fill_opacity"):
+        eq.animate.fade(0.5, family=False)
+
+
+@pytest.mark.parametrize("darkness", ["a live read of itself", "a parameter"])
+def test_a_paint_of_the_typeset_alone_to_a_value_that_varies_is_refused(darkness, composed) -> None:
+    from palladion import expr as X
+
+    eq = _typeset("MathTex")
+    d = eq.live.get_fill_opacity() if darkness == "a live read of itself" else X.param(0)
+    with pytest.raises(NotImplementedError, match="fill_opacity"):
+        eq.animate.fade(d, family=False)
+
+
+def test_a_colour_of_the_typeset_alone_given_as_a_generator_is_its_own(composed) -> None:
+    eq = _typeset("MathTex")
+    eq.animate.set_fill((i / 2 for i in range(3)), family=False)
+    assert _rgb(eq.get_fill_color()) == (0.0, 0.5, 1.0)
+
+
+# -- each refusal of a typeset's own paint, and its remedy as the message words it -------------------
+# The refusal's scene, the remedy's exact words, and each scene the remedy makes of it, which builds.
+REMEDY = {name: f"Set its {name} in this chain first, as `.{call}<a number>, family=False)` before the call that "
+                "reads it" for name, call in (("fill_opacity", "set_fill(opacity="),
+                                              ("stroke_width", "set_stroke(width="))}
+SET_AS_NUMBER = "Set it as `.set_fill(opacity=<a number>, family=False)` instead"
+
+
+def _refusal_scene(case):
+    """`(eq, timeline)` for each refused case; the chains are written in this order."""
+    from palladion import expr as X
+
+    eq = _typeset("MathTex")
+    if case in ("captured value", "live value", "parameter"):
+        chain = (eq.animate.set_fill(opacity=M.at_start(eq).get_fill_opacities(), family=False)
+                 if case == "captured value" else
+                 eq.animate.fade(eq.live.get_fill_opacity() if case == "live value" else X.param(0), family=False))
+        return eq, TL.Sequential(chain)
+    if case == "varying read":
+        k = M.ValueTracker(0.5)
+        eq.set_fill(opacity=k.get_value())
+        return eq, TL.Sequential(eq.animate.fade(0.5, family=False))
+    if case == "cleared own read":
+        eq.set_fill(opacity=0.4, family=False)
+        whole = eq.animate.set_fill(opacity=1.0)
+        return eq, TL.Sequential(whole, eq.animate.fade(0.5, family=False))
+    if case == "whole before own":
+        return eq, TL.Sequential(eq.animate.set_fill(opacity=0.4), eq.animate.fade(0.5, family=False))
+    eq.set_stroke(width=1, family=False)
+    if case in ("record read, whole first", "record read, whole beside"):
+        scaled, widened = eq.animate.scale(2, scale_stroke=True), eq.animate.set_stroke(width=4)
+        return eq, (TL.Sequential(widened, scaled) if case.endswith("first") else TL.Parallel(widened, scaled))
+    widened, scaled = eq.animate.set_stroke(width=4), eq.animate.scale(2, scale_stroke=True)
+    return eq, (TL.Sequential(scaled, widened) if case.endswith("after") else TL.Parallel(scaled, widened))
+
+
+REFUSED = {  # case -> (refused when, the remedy's words, its scenes)
+    "captured value": ("called", SET_AS_NUMBER, ["set as a number"]),
+    "live value": ("called", SET_AS_NUMBER, ["set as a number"]),
+    "parameter": ("called", SET_AS_NUMBER, ["set as a number"]),
+    "varying read": ("called", REMEDY["fill_opacity"], ["opacity set in the chain"]),
+    "cleared own read": ("called", REMEDY["fill_opacity"], ["opacity set in the chain"]),
+    "whole before own": ("compiled", REMEDY["fill_opacity"], ["opacity set in the chain"]),
+    "record read, whole first": ("compiled", REMEDY["stroke_width"], ["width set in the chain"]),
+    "record read, whole beside": ("compiled", "Play this chain before the `.animate` chain at ", ["played first"]),
+    "cleared read, whole after": ("compiled", "Write this chain before the `.animate` chain at ",
+                                  ["written first", "width set in the chain"]),
+    "cleared read, whole beside": ("compiled", "Play the `.animate` chain at ", ["whole played first"]),
+}
+
+
+def _remedy_scene(case, remedy):
+    """The scene of `case` with `remedy` applied as the message words it."""
+    eq = _typeset("MathTex")
+    if remedy == "set as a number":
+        return eq, TL.Sequential(eq.animate.set_fill(opacity=0.5, family=False))
+    if remedy == "opacity set in the chain":
+        own = eq.animate.set_fill(opacity=0.5, family=False).fade(0.5, family=False)
+        if case == "varying read":
+            k = M.ValueTracker(0.5)
+            eq.set_fill(opacity=k.get_value())
+            return eq, TL.Sequential(own)
+        if case == "cleared own read":
+            eq.set_fill(opacity=0.4, family=False)
+            whole = eq.animate.set_fill(opacity=1.0)
+            return eq, TL.Sequential(whole, eq.animate.set_fill(opacity=0.5, family=False).fade(0.5, family=False))
+        whole = eq.animate.set_fill(opacity=0.4)
+        return eq, TL.Sequential(whole, eq.animate.set_fill(opacity=0.4, family=False).fade(0.5, family=False))
+    eq.set_stroke(width=1, family=False)
+    if case.startswith("record read"):
+        if remedy == "played first":  # the same chains, written as before, this one played first
+            scaled, widened = eq.animate.scale(2, scale_stroke=True), eq.animate.set_stroke(width=4)
+            return eq, TL.Sequential(scaled, widened)
+        scaled = eq.animate.set_stroke(width=4, family=False).scale(2, scale_stroke=True)
+        return eq, TL.Sequential(eq.animate.set_stroke(width=4), scaled)
+    if remedy == "written first":
+        scaled, widened = eq.animate.scale(2, scale_stroke=True), eq.animate.set_stroke(width=4)
+        return eq, TL.Sequential(scaled, widened)
+    if remedy == "whole played first":
+        widened, scaled = eq.animate.set_stroke(width=4), eq.animate.scale(2, scale_stroke=True)
+        return eq, TL.Sequential(widened, scaled)
+    widened = eq.animate.set_stroke(width=4)
+    scaled = eq.animate.set_stroke(width=4, family=False).scale(2, scale_stroke=True)
+    return eq, TL.Sequential(scaled, widened)
+
+
+def _wire(eq, timeline):
+    s = TL.Scene(fps=30)
+    s.add(eq)
+    s.timeline = timeline
+    return s.to_wire()
+
+
+@pytest.mark.parametrize("case", list(REFUSED))
+def test_an_own_paint_refusal_names_its_remedy(case, composed) -> None:
+    when, words, _ = REFUSED[case]
+    with pytest.raises(NotImplementedError) as refused:
+        eq, timeline = _refusal_scene(case)
+        assert when == "compiled", "refused when the scene was written"
+        _wire(eq, timeline)
+    message = str(refused.value)
+    assert (message.endswith(words) if words.startswith("Set") else words in message), message
+    if words.startswith("Set"):
+        assert "Play" not in message and "Write" not in message, "an order remedy where none applies"
+    if "beside" in case:  # a value set in the chain leaves the two chains' clips unordered
+        assert "in this chain first" not in message
+
+
+@pytest.mark.parametrize("case,remedy", [(c, r) for c, (_, _, rs) in REFUSED.items() for r in rs])
+def test_an_own_paint_refusal_remedy_as_written_builds(case, remedy, composed) -> None:
+    eq, timeline = _remedy_scene(case, remedy)
+    assert _wire(eq, timeline)
+    assert not eq.glyphs_declared and not composed.asked
 
 
 def test_the_package_of_a_paint_of_the_typeset_alone_builds(tmp_path, built) -> None:
@@ -607,3 +776,19 @@ def test_the_package_of_a_paint_of_the_typeset_alone_builds(tmp_path, built) -> 
                           script=tmp_path / "own_paint.py") == runner.EXIT_OK
     # settled: the width set alone (the opacity set alone, the whole's paint after it cleared)
     assert eq.glyphs_declared and _same(eq.get_stroke_width(), 2.0)
+
+
+def test_the_own_paint_refusal_remedies_build_through_the_daemon(tmp_path, built) -> None:
+    """Each remedy as written, built by the daemon (typesetting each equation)."""
+    from palladion import runner
+    from palladion.glyphs.structure import TypesetToolProvider
+
+    _, tool = built
+    for i, (case, remedy) in enumerate((c, r) for c, (_, _, rs) in REFUSED.items() for r in rs):
+        with using_measure_provider(TypesetToolProvider(tool)):
+            eq, timeline = _remedy_scene(case, remedy)
+            s = TL.Scene(fps=30)
+            s.add(eq)
+            s.timeline = timeline
+            got = runner.run(s, ["--build", "--out", str(tmp_path / f"out{i}")], script=tmp_path / f"remedy{i}.py")
+        assert got == runner.EXIT_OK, (case, remedy)

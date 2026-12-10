@@ -176,8 +176,9 @@ class AnimationBuilder(Animation):
           before this one cleared its record (`_View._set_paint`), where none is proved to
           come before the chain, refused: the parent still holds what was set on it alone."""
         def by(w) -> str:
-            return type(w).__name__ + (f" {w.key!r}" if w.key is not None else "") \
-                + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
+            return ("the `.animate` chain" if isinstance(w, AnimationBuilder) else type(w).__name__) \
+                + (f" {w.key!r}" if w.key is not None else "") \
+                + (f" at {w.site[0]}:{w.site[1]}" if w.site[1] > 0 else "")
 
         for v in self._views.views.values():
             read, after = v.__dict__.get("_own_read"), v.__dict__.get("_own_after_whole")
@@ -187,22 +188,33 @@ class AnimationBuilder(Animation):
             nodes = {id(n): n for n in (real.node, *real._paint_nodes())}
             for name in sorted(read or ()):
                 for w in (w for n in nodes.values() for w in compiler.writers(n, name)):
-                    if w is not self and not compiler.before(self, w):
-                        raise NotImplementedError(
-                            f"`.animate` on {real!r} reads its own {name} as it was before the timeline (set on it "
-                            f"alone, `family=False`, or the one its glyphs start from), and {by(w)} writes the {name} "
-                            "of its whole before the chain or beside it: Manim's paint of the whole sets the parent "
-                            "too, so the value read is not the one it holds when the chain starts, and its own paint "
-                            "is kept as a number, which cannot hold that one. Write the chains in the order they "
-                            f"play, or set its {name} in this chain before reading it")
-            for name in sorted(after or ()):
-                if not any(w is not self and compiler.before(w, self)
-                           for n in nodes.values() for w in compiler.writers(n, name)):
+                    if w is self or compiler.before(self, w):
+                        continue
+                    first = compiler.before(w, self)
                     raise NotImplementedError(
-                        f"`.animate` on {real!r} reads its {name} as its whole is painted when the chain starts, "
-                        f"since a chain of the whole written before this one replaced the {name} set on it alone "
-                        "(`family=False`); the timeline does not play that chain before this one, so the parent "
-                        "may still hold the value set on it alone. Write the chains in the order they play")
+                        f"`.animate` on {real!r} reads its own {name} as it was before the timeline (set on it "
+                        f"alone, `family=False`, or the one its glyphs start from), and {by(w)} writes the {name} of "
+                        f"its whole {'before the chain' if first else 'beside the chain, in no order with it'}: "
+                        "Manim's paint of the whole sets the parent too, so the value read is not the one it holds "
+                        "when the chain starts, and its own paint is kept as a number, which cannot hold that one. "
+                        # beside it, a value set in the chain would not order the two chains' clips
+                        + (_own_remedy(name) if first else f"Play this chain before {by(w)} (in a Sequential)"))
+            for name in sorted(after or ()):
+                writers = [w for n in nodes.values() for w in compiler.writers(n, name) if w is not self]
+                if any(compiler.before(w, self) for w in writers):
+                    continue
+                later = next((w for w in writers if compiler.before(self, w)), None)
+                beside = next((w for w in writers if not compiler.before(self, w)), None)
+                remedy = _own_remedy(name)
+                if beside is not None:
+                    remedy = f"Play {by(beside)} before this chain (in a Sequential)"
+                elif later is not None:
+                    remedy = f"Write this chain before {by(later)}, as they play, or {_own_remedy(name, lead='set')}"
+                raise NotImplementedError(
+                    f"`.animate` on {real!r} reads its {name} as its whole is painted when the chain starts, since a "
+                    f"chain of the whole written before this one replaced the {name} set on it alone "
+                    "(`family=False`); the timeline does not play that chain before this one, so the parent may "
+                    f"still hold the value set on it alone. {remedy}")
 
     def _collapsed_beside(self, compiler, v, n) -> None:
         """Refuses an edit of a member beside a clip on the scale of `n` (a node it is drawn
@@ -1226,23 +1238,28 @@ class _View:
             v = self._paint[name]
             return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v  # recorded in engine units
         real = self._real
+        cleared = self._vs.builder is not None and name in real.__dict__.get("_own_cleared", ())
         if self._vs.builder is not None and _keeps_own_paint(real):
-            cleared = name in real.__dict__.get("_own_cleared", ())
             if self.__dict__.get("_paint_scope") == "own":
                 # Read for a paint of it alone, which its record keeps as a number: the base its
                 # glyphs start from, as the direct call reads it (`_own_paint_read_before`).
                 if cleared:
                     raise NotImplementedError(
-                        f"{_caller_name()} under `.animate` reads the {name} of {real!r} alone, which a chain of "
-                        f"its whole written before this one replaced: its own paint is kept as a number, and the "
-                        "value it has when this chain starts is a value of the engine's state. Set it in this "
-                        "chain as a number first")
-                self.__dict__["_own_read"].add(name)
+                        f"`.animate` reads the {name} of {real!r} alone (`family=False`), which a chain of its whole "
+                        "written before this one replaced: its own paint is kept as a number, and the value it has "
+                        f"when this chain starts is a value of the engine's state. {_own_remedy(name)}")
                 from .style import StyleMixin
 
-                return StyleMixin._get_paint(real, name)
-            if cleared:
-                self.__dict__["_own_after_whole"].add(name)
+                v = StyleMixin._get_paint(real, name)
+                if not _constant(v):
+                    raise NotImplementedError(
+                        f"`.animate` reads the {name} of {real!r} alone (`family=False`), which varies (an "
+                        f"expression, {v!r}): its own paint, which none of its glyphs draws, is kept as a number. "
+                        f"{_own_remedy(name)}")
+                self.__dict__["_own_read"].add(name)
+                return v
+        if cleared:  # declared since or not: what draws its glyphs is read only after that chain
+            self.__dict__["_own_after_whole"].add(name)
         material = self._material() and name in MATERIAL_PAINT  # a surface's fill is its material's
         if not self._paints() and not material:
             return self._style[name]
@@ -1309,15 +1326,16 @@ class _View:
             # A typeset's own paint while its glyphs are undeclared: its own record, the real
             # one's as the direct call writes it (V6's seam), declaring nothing and drawing
             # nothing (Manim's parent has no points); the view's copy is what the chain reads.
-            # The record is a base once the glyphs are declared (`_settle_own_paint`): a value
-            # read at a clip's start (a captured read) is refused, as the value it would store.
+            # The record is a base once the glyphs are declared (`_settle_own_paint`), kept as plain
+            # numbers: a value that varies (a read, a parameter, time) is refused, as the value it would store.
             from .handle import settling
 
-            if _reads_the_start(_paint_color(value) if name.endswith("color") else _one_value(value, name)):
+            value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+            if not _constant(value):
                 raise NotImplementedError(
-                    f"{_caller_name()}(..., family=False) under `.animate` sets the {name} of {real!r} alone to a "
-                    "value read when the animation starts (a captured read): while its glyphs are not declared its "
-                    "own paint, which none of them draws, is kept as a number. Set it as a number")
+                    f"`.animate` sets the {name} of {real!r} alone (`family=False`) to a value that varies (an "
+                    f"expression, {value!r}): while its glyphs are not declared its own paint, which none of them "
+                    f"draws, is kept as a number. Set it as {_own_setter(name)} instead")
             with settling(), real._painting(False):  # the timeline's edit, never the author's base edit
                 real._set_paint(name, value)
             self.__dict__["_own_paint"] = {**(own or {}), name: real.__dict__["_own_paint"][name]}
@@ -1416,17 +1434,28 @@ def _keeps_own_paint(real) -> bool:
     return getattr(type(real), "_own_only", None) is not None and real._glyphs is None
 
 
-def _reads_the_start(value) -> bool:
-    """Whether a paint value (normalised: a colour's components, or one value) reads a state
-    captured at a clip's start."""
-    from palladion.ir import schema_fb as fb
+_OWN_SETTERS = {"fill_color": "set_fill(color=", "fill_opacity": "set_fill(opacity=",
+                "stroke_color": "set_stroke(color=", "stroke_width": "set_stroke(width=",
+                "stroke_opacity": "set_stroke(opacity="}
 
-    for c in (tuple(value) if isinstance(value, (tuple, list, np.ndarray)) else (value,)):
-        c = fold(c)
-        if is_expr(c) and any(leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False)
-                              for leaf in X.leaves(c)):
-            return True
-    return False
+
+def _own_setter(name: str) -> str:
+    """The call that sets a typeset's own `name` to a constant: `.set_fill(opacity=<a number>, family=False)`."""
+    what = "<a colour>" if name.endswith("color") else "<a number>"
+    return f"`.{_OWN_SETTERS[name]}{what}, family=False)`"
+
+
+def _own_remedy(name: str, lead: str = "Set") -> str:
+    """The remedy for a read of a typeset's own paint: set it in the chain as a constant."""
+    return f"{lead} its {name} in this chain first, as {_own_setter(name)} before the call that reads it"
+
+
+def _constant(value) -> bool:
+    """Whether a paint value (normalised: a colour, or one value) is what a node's base holds
+    as a typeset's own paint: numbers, no expression left once folded (a read, captured or
+    live, a parameter, time)."""
+    return not any(is_expr(fold(c)) for c in (tuple(value) if isinstance(value, (tuple, list, np.ndarray))
+                                              else (value,)))
 
 
 def _drop_own(real, name: str) -> bool:
