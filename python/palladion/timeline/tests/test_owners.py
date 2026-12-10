@@ -869,6 +869,21 @@ def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
     assert _named(refused(s), t=t, r=r, u=u) == R3["p1_2"]
 
 
+def test_an_edit_of_manims_members_the_model_cannot_follow_is_refused():
+    """After `s.replace(p, t)` Manim's `g` is `[t, r]`; an in-place append to the members
+    list is Manim's append to its own list (`[t, r, q]`), which the SDK's setter, given the
+    whole list, cannot tell from an assignment: the scene is refused, naming `g`."""
+    p, r, t, q, u = Square(), Circle(), Triangle(), Dot(), Star()
+    g = VGroup(p, r)
+    s = TL.Scene(fps=30)
+    s.add(g)
+    s.replace(p, t)
+    g.submobjects.append(q)
+    s.timeline = Sequential(ReplacementTransform(q, u), FadeOut(g))
+    with pytest.raises(O.OwnerRefused, match="cannot follow"):
+        s.to_wire()
+
+
 def test_p1_3_an_owner_is_judged_against_the_sdks_members():
     """Manim's search puts `p` into `h` before the timeline where the SDK's does not (the
     SDK's `h` holds `[x, y]`); the replacements `p -> u -> p` leave Manim's `h` as it was
