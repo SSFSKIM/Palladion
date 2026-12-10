@@ -149,7 +149,11 @@ def main() -> int:
                 for label, exe in builds.items():
                     row = {"scene": scene, "steps": steps, "build": label, "frames": frames, "runs": a.runs,
                            "per_frame_ms": round((statistics.median(many[label]) - statistics.median(one[label]))
-                                                 / frames * 1000, 2)}
+                                                 / frames * 1000, 2),
+                           # each run's own figure and the raw seconds, so the medians and the
+                           # run-to-run spread can be recomputed from the row alone
+                           "per_run_ms": [round((m - o) / frames * 1000, 3) for o, m in zip(one[label], many[label])],
+                           "one_s": [round(x, 6) for x in one[label]], "many_s": [round(x, 6) for x in many[label]]}
                     if a.profile:
                         row.update(profile(exe, pldn, steps, frames, tmp))
                         row["loop_ms"] = {k: round(v * row["per_frame_ms"] / 100, 2) for k, v in row["loop_pct"].items()}
