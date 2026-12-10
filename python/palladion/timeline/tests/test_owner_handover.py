@@ -183,13 +183,15 @@ def test_a_sibling_is_handed_over_where_the_compile_emits_it() -> None:
             s.to_wire()
 
 
-@pytest.mark.parametrize("sibling", ["builds", "refuses"])
-def test_an_owner_above_a_handle_only_read_is_handed_over_whole(monkeypatch, sibling) -> None:
+@pytest.mark.parametrize("scene", ["refused", "the width taken off", "the letter read outside the panel"])
+def test_an_owner_above_a_handle_only_read_is_handed_over_whole_and_its_refusals_remedy_builds(monkeypatch,
+                                                                                                 scene) -> None:
     """A path a move only reads attaches nothing: its card, never added, emits no node.
-    The card is still handed over with everything it reaches (the rule does not copy what
-    the compile emits), so a sibling that could not itself be added refuses the build
-    with its own message; with none, the scene builds and its package holds only the
-    root and the dot."""
+    The card is still handed over with everything it reaches (the rule does not copy
+    what the compile emits), so a Text in it whose letter was read under a panel's width
+    refuses the build, naming the Text and the panel. Each remedy the refusal names,
+    applied as written, builds the scene, whose package holds only the root and the dot:
+    the panel without its `width`, or the letter read from a text no width reaches."""
     from palladion.animation import MoveAlongPath
     from palladion.core import scene as core_scene
     from palladion.geometry import Circle, Dot, Rectangle
@@ -201,16 +203,22 @@ def test_an_owner_above_a_handle_only_read_is_handed_over_whole(monkeypatch, sib
     monkeypatch.setattr(core_scene._Emitter, "emit", lambda self: (out := emit(self), counts.append(len(self.node_index)))[0])
     with using_measure_provider(Laid()):
         t = Text("hello world", key="t")
-        if sibling == "refuses":
+        if scene == "the letter read outside the panel":
+            Text("hello world", key="elsewhere")[0].get_center()
+        else:
             t[0].get_center()
+        width = {} if scene == "the width taken off" else {"width": 3.0}
         path = Circle(key="path")
-        InWorld(path, Flex(t, Rectangle(), width=3.0, key="panel"))
+        InWorld(path, Flex(t, Rectangle(), key="panel", **width))
         dot = Dot()
         s = TL.Scene(fps=30)
         s.add(dot)
         s.timeline = TL.Sequential(MoveAlongPath(dot, path))
-        if sibling == "refuses":
-            with pytest.raises(ValueError, match=r"Text 'hello world': a letter of it was read at .*by the hand-over"):
+        if scene == "refused":
+            with pytest.raises(ValueError, match=r"Text 'hello world': a letter of it was read at .*, and the `width` "
+                                                 r"of Flex 'panel' reaches the text by the hand-over.*remove or change "
+                                                 r"what gives the width \(named above\), or read the letter of a text "
+                                                 r"no layout width reaches"):
                 s.to_wire()
         else:
             s.to_wire()
