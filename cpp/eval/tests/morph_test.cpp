@@ -2507,6 +2507,9 @@ TEST(Morph, ATieOnTheCameraIsNoConcernOfAMorphBelowIt) {
     s.pkg->composition->view_group = view;
     s.tween(view, P::Translation, z1, constant({2, 0, 0}), constant({2, 0, 0}));
     s.tween(view, P::Translation, z2, constant({6, 0, 0}), constant({6, 0, 0}));
+    // Then a pan over the morph: the tie is in the state before activation alone, which no
+    // frame shows (as ATieInWhatASampleReachesIsRefused's).
+    s.tween(view, P::Translation, iv, constant({1, 0, 0}), constant({0, 0, 0}));
     const std::uint32_t inner = parent_is_group ? view : s.group(view);
     const auto a = s.path(inner, data_of(kSquare)), z = s.path(inner, data_of(kTriangle));
     morph(s, inner, a, z, iv);
