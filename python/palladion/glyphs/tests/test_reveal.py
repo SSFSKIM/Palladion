@@ -39,6 +39,10 @@ P = fb.PropertyId
 ALL = golden.load("v6_glyph_reveal")
 CASES = [c for c in ALL if "classes" not in c]  # glyphs only: V5's comparison
 MIXED = [c for c in ALL if "classes" in c]  # a number, a table, a brace label: glyphs and paths in one walk
+# what the mixed cases must hold: a missing one fails here, never skips
+assert sorted((c["steps"][-1][2], c["steps"][next(i for i, st in enumerate(c["steps"]) if st[1] == c["subject"]
+                                                  and st[0] == "new" and st[2] != "VGroup")][2]) for c in MIXED) == \
+    sorted((a, s) for a in ("Write", "Create") for s in ("DecimalNumber", "Table", "BraceLabel")), MIXED
 # Our drawn member's class -> Manim's
 MANIM_CLASS = {"TexGlyph": "VMobjectFromSVGPath", "TextGlyph": "VMobjectFromSVGPath", "Line": "Line",
                "Brace": "Brace"}
@@ -124,13 +128,6 @@ def _order(ours: list, case: dict) -> None:
             assert (float(m.width) > float(m.height)) == (w > h), m
 
 
-def _declare(m) -> None:
-    """Declares the glyphs of every typeset in `m`'s family."""
-    m._resolve_for_view()
-    for s in m.submobjects:
-        _declare(s)
-
-
 def _compare_mixed(case) -> None:
     """V5's comparison (`test_typeset_reveals._compare`: the play between one-frame waits,
     presence and every frame's range and paint), for a subject that is its own owner and
@@ -142,23 +139,31 @@ def _compare_mixed(case) -> None:
         assert objs[case["steps"][0][1]] is subject and not case["add_owner"]  # its own owner (the generator's)
         anim.key = "w"
         fps, frames = case["fps"], case["frames"]
-        _declare(subject)  # here, so the members' nodes can be keyed before the wire is written
-        ours = drawn_members(subject)
-        for i, m in enumerate(ours):
-            m.node.key = f"member{i}"
         scene = Scene(fps=fps)
+        # The nodes at the top of the subject's family, keyed as they stand (nothing declared):
+        # the members the compile's walk finds are found under them on the wire after it.
+        tops = {id(m.node): m.node for m in subject.get_family() if m.node is not None and _top(scene, m.node)}
+        for i, node in enumerate(tops.values()):
+            node.key = f"top{i}"
         if case["add"]:
             scene.add(subject)
         scene.timeline = Sequential(Wait(1 / fps, key="before"), anim, Wait(1 / fps, key="after"))
-        model = Model(scene.to_wire())
-        spans = v5._spans(model, fps, {"before": (0, 1), "w": (1, 1 + frames), "after": (1 + frames, 2 + frames)})
+        model = Model(scene.to_wire())  # the walk declares what it walks (the BraceLabel's label) here
+        laid = v5._in_succession(model, fps, ("before", "w", "after"))
+        assert [b - a for a, b in laid.values()] == [1, frames, 1], f"frames on the wire {laid}, Manim's {frames}"
+        spans = v5._spans(model, fps, laid)
         assert (anim.run_time, anim.rate_func.__name__) == (case["run_time"], case["rate_func"])
         assert anim.lag_ratio == pytest.approx(case["lag_ratio"], abs=1e-15)
-        assert all(a is b for a, b in zip(drawn_members(subject), ours, strict=True))
+        ours = drawn_members(subject)
         assert len(ours) == len(case["owner_x"]), f"{len(ours)} drawn members, Manim's {len(case['owner_x'])}"
         assert case["units"] == list(range(len(ours)))
         _order(ours, case)
-        index = [model.node(f"member{i}") for i in range(len(ours))]
+        index = []
+        for m in ours:
+            top = m.node
+            while not _top(scene, top):
+                top = top.parent
+            index.append(_on_wire(model, model.node(top.key), top, m.node))
 
         def prop(i, pid, k):
             return model.value(index[i], pid, k, spans, unset=UNSET[pid])
@@ -197,6 +202,25 @@ def _compare_mixed(case) -> None:
                 if m[7] > 0 and m[8] > 0:
                     np.testing.assert_allclose(prop(i, P.StrokeColor, 1 + k)[:3], m[4:7], rtol=0, atol=golden.TOL,
                                                err_msg=f"{at}: stroke colour")
+
+
+def _top(scene, node) -> bool:
+    """Whether `node` stands at the top of what a scene draws (no parent, or the root's)."""
+    return node.parent is None or node.parent is scene.root
+
+
+def _on_wire(model, at: int, root, node) -> int:
+    """The wire index of `node`, a descendant of `root` (whose wire index is `at`): the
+    same path of child positions down the wire's tree, the emitter keeping each node's
+    children in order."""
+    path, n = [], node
+    while n is not root:
+        path.append(next(i for i, c in enumerate(n.parent.children) if c is n))
+        n = n.parent
+    for i in reversed(path):
+        at = [k for k, parent in enumerate(model.parents) if parent == at][i]
+    assert model.types[at] == node.type_name, (model.types[at], node.type_name)
+    return at
 
 
 @pytest.mark.parametrize("case", MIXED, ids=[c["name"] for c in MIXED])
@@ -280,6 +304,7 @@ def test_uncreate_after_a_linear_lagged_create_of_an_equation_builds() -> None:
         made = pl.spans[pl.model.labels.index("create")][1]
         end = pl.spans[pl.model.labels.index("uncreate")][1]
         for g in glyphs:
-            got = pl.model.value(index[id(g)], P.TrimEnd, made, pl.spans, unset=UNSET[P.TrimEnd])[0]
+            # the left limit at Create's end, which is Uncreate's start: what Create left
+            got = pl.model.value(index[id(g)], P.TrimEnd, made, pl.spans, unset=UNSET[P.TrimEnd], left=True)[0]
             assert got == pytest.approx(1.0, abs=1e-12), (g, got)
             assert pl.model.value(index[id(g)], P.TrimEnd, end, pl.spans, unset=UNSET[P.TrimEnd]) == (0.0,), g
