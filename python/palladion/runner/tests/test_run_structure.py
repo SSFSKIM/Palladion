@@ -16,6 +16,7 @@ import sys
 import pytest
 
 from palladion import runner
+from palladion.client import default_daemon
 
 from .test_runner import needs_daemon, runtime  # noqa: F401 (fixture)
 
@@ -35,8 +36,12 @@ palladion.run(s)
 @needs_daemon
 def test_a_number_a_part_and_a_letter_build_through_run_with_the_default_provider(tmp_path, runtime) -> None:  # noqa: F811
     (tmp_path / "scene.py").write_text(SCRIPT)
-    p = subprocess.run([sys.executable, "scene.py"], cwd=tmp_path, capture_output=True, text=True,
-                       env={**os.environ, "PALLADION_RUNTIME_DIR": str(runtime)}, stdin=subprocess.DEVNULL)
+    # The daemon as this process resolves it (a relative PALLADION_DAEMON would be read from the
+    # script's directory), and a bound on the scene so the fixture's teardown stops the daemon
+    # even if a reply never comes.
+    env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_DAEMON": str(default_daemon().resolve())}
+    p = subprocess.run([sys.executable, "scene.py"], cwd=tmp_path, capture_output=True, text=True, env=env,
+                       stdin=subprocess.DEVNULL, timeout=600)
     assert p.returncode == runner.EXIT_OK, p.stderr
     report = json.loads((tmp_path / "scene.out" / "report.json").read_text())
     # The import-time default provider answered (its client started the daemon), not one set by hand.

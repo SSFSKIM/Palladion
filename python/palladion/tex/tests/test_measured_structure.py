@@ -5,8 +5,10 @@ tool gives (`TypesetToolProvider`) for the registered equations of the parity go
 with each item's shape signature as `Item.shape`.
 
 The two producers agree exactly on the syntax tree, the items and their order, every
-item's node, source range, origin, rule and whether it draws. They differ in one named
-way: an item's ink box. The daemon's is the library's (`PldTsItem.ink`: the placed
+item's node, source range, origin, rule and whether it draws. With a tool built before its
+`items` mode printed the library's own item ink, they differ in one named way: an item's
+ink box (a tool that prints the library's ink gives the same boxes, which the bound
+below also admits). The daemon's is the library's (`PldTsItem.ink`: the placed
 outline's extrema through the item's f64 transform, rounded to f32 once); the tool
 recomputes it in f64 through the transform as the library reports it, already rounded to
 f32 (`pld-typeset-corpus items`). The two then differ by at most the rounding of the
@@ -103,7 +105,7 @@ def differences(daemon, tool) -> list:
 def test_the_daemons_structure_is_the_tools_on_the_registered_equations(client, tool):
     provider = DaemonMeasure(lambda: client)
     measured = client.measure([Math(t) for t in EQUATIONS])
-    found, exact, rounded = {}, 0, 0
+    found, exact = {}, 0
     for tex, m in zip(EQUATIONS, measured, strict=True):
         request = TypesetRequest("math", tex)
         daemon = provider.structure(request)
@@ -114,9 +116,8 @@ def test_the_daemons_structure_is_the_tools_on_the_registered_equations(client, 
         for a, b in zip(daemon.items, tool.structure(request).items):
             if a.ink is not None:
                 exact += a.ink == b.ink
-                rounded += a.ink != b.ink
     assert not found, found
-    assert len(EQUATIONS) > 150 and exact and rounded  # the named difference is still there, and bounded
+    assert len(EQUATIONS) > 150 and exact  # boxes compared; any rounded ones are within the named bound
 
 
 @needs_daemon
