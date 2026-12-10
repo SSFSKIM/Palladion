@@ -87,13 +87,16 @@ float footT(float a, float b, float c0, float y1, float Y) {
     float lo = min(c0, y1), hi = max(c0, y1);
     if (Y <= lo) return c0 <= y1 ? 0.0 : 1.0;
     if (Y >= hi) return c0 <= y1 ? 1.0 : 0.0;
-    float c = c0 - Y;
-    float t;
+    precise float c = c0 - Y;
+    precise float t;
     if (abs(a) <= 1e-7 * abs(b)) {
         t = -c / b;
     } else {
-        float q = -0.5 * (b + (b >= 0.0 ? 1.0 : -1.0) * sqrt(max(b * b - 4.0 * a * c, 0.0)));
-        float t1 = q / a, t2 = c / q;
+        precise float bb = b * b;
+        precise float ac4 = 4.0 * a * c;
+        precise float q = -0.5 * (b + (b >= 0.0 ? 1.0 : -1.0) * sqrt(max(bb - ac4, 0.0)));
+        precise float t1 = q / a;
+        precise float t2 = c / q;
         t = abs(t2 - 0.5) < abs(t1 - 0.5) ? t2 : t1;
     }
     return clamp(t, 0.0, 1.0);
@@ -156,16 +159,22 @@ float footEdge(float2 A, float2 B, float2 C, float y1, float2 vi, float2 vj, flo
 bool footSlice(float2 vi, float2 vj, float y, out float x) {
     x = 0.0;
     if (vj.y == vi.y || y < min(vi.y, vj.y) || y > max(vi.y, vj.y)) return false;
-    x = vi.x + (y - vi.y) * (vj.x - vi.x) / (vj.y - vi.y);
+    precise float s = (y - vi.y) * (vj.x - vi.x) / (vj.y - vi.y);
+    precise float xs = vi.x + s;
+    x = xs;
     return true;
 }
 
 // Where a curve that crosses no edge of P inside an edge's interval lies at height y: -1 left of P's
-// slice there, 1 right of it, 0 inside it (y(t) = A.y t^2 + B.y t + C.y, its end at y1).
+// slice there, 1 right of it, 0 inside it (y(t) = A.y t^2 + B.y t + C.y, its end at y1). The point and
+// the slice's ends are precise (footT's and footSlice's arithmetic too), so the branch is the same in
+// every compilation: a contraction could put a point that lies on P's edge to float precision on either
+// side of it.
 [ForceInline]
 int footSide(float2 A, float2 B, float2 C, float y1, float2 V0, float2 V1, float2 V2, float2 V3, float y) {
     float t = footT(A.y, B.y, C.y, y1, y);
-    float px = (A.x * t + B.x) * t + C.x;
+    precise float pa = A.x * t + B.x;
+    precise float px = pa * t + C.x;
     float xl = 1e30, xr = -1e30, x;
     if (footSlice(V0, V1, y, x)) { xl = min(xl, x); xr = max(xr, x); }
     if (footSlice(V1, V2, y, x)) { xl = min(xl, x); xr = max(xr, x); }
