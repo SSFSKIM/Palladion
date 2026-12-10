@@ -71,7 +71,8 @@ namespace palladion::eval {
 /// (its interval ends after the start of the morph that names it; plan_morphs decides it at
 /// build). MORPH_PAINT_DURING, on a package that carries solved intervals: a clip on a Morph
 /// node's fill or stroke (the five of morph_style) that starts before its interval's solved
-/// end (plan_morphs decides it at build). EXPR_READ_CYCLE: morphs that name one another as
+/// end (plan_morphs decides it at build). BAKE_INPUT_UNAVAILABLE: a Spring on a Morph's fill or
+/// stroke, which would start from the morph's style. EXPR_READ_CYCLE: morphs that name one another as
 /// source or target round a cycle, or one that names itself. RUNTIME_INPUT_IN_BAKED_SINK: a
 /// runtime input that
 /// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
@@ -84,8 +85,8 @@ bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 
 /// Springs bake before morphs, each from its own track: BAKE_INPUT_UNAVAILABLE for each track
 /// that holds a Spring where an expression of the track (a clip's, or the property's base
-/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach), and
-/// for a Spring on a Morph's fill or stroke, which starts from the morph's style (C3 AD15).
+/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach). (A
+/// Spring on a Morph's own fill or stroke is check_morphs', C3 AD15.)
 /// Needs no solved times: the build's validation stage runs it, before any bake. Says nothing
 /// of a package whose expressions or reads do not validate.
 bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
@@ -96,7 +97,9 @@ bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagno
 /// interval's start with the steps there applied, the target in the left limit of its end,
 /// the parent at both. What a node depends on at an instant and state follows its parent, the
 /// reads of its base values and geometry, and the reads of the clips that can give a value
-/// there (started, and not released and over), a captured read at the start of its clip
+/// there (started, and not released and over), a captured read at the start of its clip, and
+/// for a clip on a Morph's fill or stroke that starts from its style (C3 AD15) what the node
+/// depends on at that clip's start
 /// (morph_bake.cpp's SampleReach states the rules; they may count more than evaluation reads,
 /// never less). So a clip that starts after a sample, a released clip that ended before it,
 /// and what a captured node comes to depend on after the capture are no dependency. On a
