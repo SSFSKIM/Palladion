@@ -84,6 +84,34 @@ std::array<std::int64_t, 3> bake_roots(const S::Composition& comp, std::uint32_t
 }
 constexpr const char* kRootNames[3] = {"source", "target", "parent"};
 
+/// C3 AD15: a morph's endpoint may be an earlier morph held at its end, which the bake reads as
+/// it draws there (its shape and paint at its last progress, as Manim's transformed object
+/// holds them): one whose solved interval ends at or before the start of the morph that names
+/// it, as source or as target. False, with MORPH_ENDPOINT, where endpoint `k` of the morph
+/// `node`, itself a Morph, has not ended by then: still playing, or not yet started, where its
+/// shape is not one Manim's object holds. True where it has, and where the package holds no
+/// solved intervals to tell by (the wire form: the build decides it after the solve, in
+/// plan_morphs). An interval that does not exist is reported by check_morphs.
+bool held_endpoint(const S::ScenePackage& pkg, std::uint32_t node, std::size_t k, ir::Diagnostics& d) {
+  const S::Composition& comp = *pkg.composition();
+  const S::Morph& m = *morph_of(*comp.nodes()->Get(node));
+  const std::uint32_t end = k == 0 ? m.source() : m.target();
+  const S::Morph* e = end < comp.nodes()->size() ? morph_of(*comp.nodes()->Get(end)) : nullptr;
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+  if (e == nullptr || solved == nullptr || m.interval() >= solved->size() || e->interval() >= solved->size())
+    return true;
+  const S::SolvedInterval& own = *solved->Get(m.interval());
+  const S::SolvedInterval& its = *solved->Get(e->interval());
+  if (its.end() <= own.start()) return true;
+  return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                name_of(comp, node) + ": its morph's " + kRootNames[k] + " " + name_of(comp, end) +
+                    " is a Morph that has not ended by this morph's start: it runs over frames " +
+                    std::to_string(its.start()) + " to " + std::to_string(its.end()) +
+                    ", and this morph starts at frame " + std::to_string(own.start()) +
+                    ". A morph's endpoint may be an earlier morph held at its end: order the two so that "
+                    "it ends by this one's start, or name a shape of its own.");
+}
+
 /// Calls `visit(expression)` for every ExprGraph node a clip's content names (kNone where a
 /// tween has no rate).
 template <class F>
@@ -468,12 +496,8 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       const S::Node& e = *nodes->Get(ends[k]);
       const S::NodeKind kind = e.kind_type();
       auto what = [&] { return std::string(kRootNames[k]) + " " + name_of(*comp, ends[k]) + " is "; };
-      if (morph_of(e))
-        ok = report(d, ir::code("MORPH_ENDPOINT"), *comp, i,
-                    name_of(*comp, i) + ": its morph's " + what() +
-                        "itself a Morph. A morph runs between two shapes that have points of their own: name the "
-                        "shape that morph ends at (its target), or the one it starts from.") &&
-             ok;
+      if (morph_of(e))  // a morph held at its end (C3 AD15), where the package is solved
+        ok = held_endpoint(pkg, i, k, d) && ok;
       else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
                kind != S::NodeKind::Glyph)
         ok = bad(what() + "a " + std::string(S::EnumNameNodeKind(kind)) + ", which has no control points to morph") &&
@@ -594,6 +618,13 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   if (morphs.empty()) return levels;
   std::vector<std::int32_t> slot(count, -1);  // a Morph node's index in `morphs`
   for (std::size_t k = 0; k < morphs.size(); ++k) slot[morphs[k]] = std::int32_t(k);
+
+  // An endpoint that is a morph is one held at its end (C3 AD15): decided here, where the
+  // intervals are solved, as check_morphs decides it on a package that carries them.
+  bool held = true;
+  for (std::uint32_t m : morphs)
+    for (std::size_t k = 0; k < 2; ++k) held = held_endpoint(pkg, m, k, d) && held;
+  if (!held) return std::nullopt;
 
   std::optional<SampleReach> reach = SampleReach::of(pkg, d);
   if (!reach) return std::nullopt;
@@ -853,9 +884,20 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
                      what + " has no finite place in the morph's parent space at the morph's instant: a point or "
                             "a transform it is drawn through is not finite");
   out.point = empty_choice;
-  out.points = empty_choice ? std::vector<double>{path.points[0], path.points[1], path.points[0], path.points[1],
-                                                  path.points[0], path.points[1], path.points[0], path.points[1]}
-                            : curve::manim_points(path);
+  if (empty_choice) {
+    out.points = {path.points[0], path.points[1], path.points[0], path.points[1],
+                  path.points[0], path.points[1], path.points[0], path.points[1]};
+  } else if (morph_of(*comp.nodes()->Get(x))) {
+    // A morph held at its end (C3 AD15): its points as Manim's transformed object holds them,
+    // a curve per aligned cubic, padding included and no closing curve added.
+    try {
+      out.points = curve::aligned_manim_points(path);
+    } catch (const std::invalid_argument& error) {
+      return invalid(d, comp, node, what + " is a morph whose drawn path is not one of cubics (" + error.what() + ")");
+    }
+  } else {
+    out.points = curve::manim_points(path);
+  }
   const std::array<double, 4>& fill = n[S::PropertyId::FillColor];
   const std::array<double, 4>& stroke = n[S::PropertyId::StrokeColor];
   out.style = {fill[0], fill[1], fill[2], n[S::PropertyId::FillOpacity][0], stroke[0], stroke[1], stroke[2],

@@ -17,7 +17,13 @@
 // an empty path, which aligns as a point at choice 0's placement, so the morph grows from or
 // shrinks to that point (C3 AD9): every contour of the other end meets it (under the topology
 // rule, whose box map cannot scale from a point, the empty end's points are set to it). Its
-// Choice counts as its transform in what may not reach a runtime input.
+// Choice counts as its transform in what may not reach a runtime input. An endpoint may be an
+// earlier Morph held at its end (C3 AD15): one whose solved interval ends at or before the
+// start of the morph that names it. It is taken as it draws at the sample, its shape and paint
+// at its progress there (its last, unless a later clip moves it), its points a curve per
+// aligned cubic, padding included and no closing curve added (curve::aligned_manim_points), as
+// Manim's transformed object holds them; so a chain of morphs aligns as Manim's chain of
+// Transforms of one object does, and a later link bakes after the earlier ones (plan_morphs).
 //
 // Evaluation interpolates by the node's MorphProgress p: the points along Manim's straight
 // path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's
@@ -54,8 +60,10 @@ namespace palladion::eval {
 /// The validation stage, on a wire package and again on a built one. PACKAGE_INVALID: a
 /// morph whose source, target or interval does not exist, whose rule is unknown or whose
 /// path arc is not finite, an endpoint without control points of its own (named by kind),
-/// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT: an
-/// endpoint that is itself a Morph. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
+/// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT, on
+/// a package that carries solved intervals: an endpoint that is a Morph not held at its end
+/// (its interval ends after the start of the morph that names it; plan_morphs decides it at
+/// build). RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
 /// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
 /// dash offset, warps), its fill and stroke, or a transform property of an endpoint, of the
 /// morph's parent or of a node above either; directly, or through what such a value reads
@@ -82,8 +90,10 @@ bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagno
 /// never less). So a clip that starts after a sample, a released clip that ended before it,
 /// and what a captured node comes to depend on after the capture are no dependency. On a
 /// package not solved yet every read counts at every instant (reads.h NodeReach).
+/// MORPH_ENDPOINT, first, for each endpoint that is a Morph not held at its end (check_morphs).
 /// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: a morph whose source,
-/// target or parent depends on the morph is refused here. Empty levels for a package without
+/// target or parent depends on the morph is refused here, and so are held morphs that name
+/// each other, which the held rule allows only at zero length; none of them is baked. Empty levels for a package without
 /// morphs.
 std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const schema::ScenePackage& package,
                                                                    ir::Diagnostics& diagnostics);

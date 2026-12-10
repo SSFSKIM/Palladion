@@ -951,6 +951,39 @@ std::vector<double> morph_points(const Aligned& aligned, double t) {
   return out;
 }
 
+std::vector<double> aligned_manim_points(const PathD& path) {
+  std::vector<double> out;
+  std::size_t k = 0;  // in coordinates
+  bool pen = false;
+  double x = 0, y = 0;
+  auto take = [&](std::size_t n) {
+    if (k + 2 * n > path.points.size()) throw std::invalid_argument("morph: points do not match the verbs");
+    k += 2 * n;
+  };
+  for (std::uint8_t v : path.verbs) {
+    switch (Verb(v)) {
+      case Verb::Move:
+        take(1);
+        x = path.points[k - 2];
+        y = path.points[k - 1];
+        pen = true;
+        break;
+      case Verb::Cubic:
+        if (!pen) throw std::invalid_argument("morph: a cubic before any move");
+        take(3);
+        out.insert(out.end(), {x, y});
+        out.insert(out.end(), path.points.begin() + std::ptrdiff_t(k - 6), path.points.begin() + std::ptrdiff_t(k));
+        x = path.points[k - 2];
+        y = path.points[k - 1];
+        break;
+      case Verb::Close: break;
+      default: throw std::invalid_argument("morph: a verb aligned verbs do not hold");
+    }
+  }
+  if (k != path.points.size()) throw std::invalid_argument("morph: points do not match the verbs");
+  return out;
+}
+
 PathD path_of_manim_points(std::span<const double> p) {
   require_layout(p, "path");
   PathD out;
