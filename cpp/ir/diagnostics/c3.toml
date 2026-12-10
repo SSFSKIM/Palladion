@@ -1,6 +1,6 @@
 # Diagnostic codes of C3 (authoring surface, mathematics and charts): the engine
-# values of V1, the engine paths of V2 and the SDK kernel's of V3 share this file
-# (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
+# values of V1, the engine paths of V2, the SDK kernel's of V3 and V5's animations
+# share this file (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
 
 # -- V3, the SDK kernel: root I1's guarded reads that C3 adds to K1's two (AD3), the
 # base edit the timeline would lose (AD2), and the Manim idioms (AD3, compat/).
@@ -99,3 +99,10 @@ fix = "Declare a re-choice pose where the way clears (.animate(...).avoid()), ad
 severity = "warning"
 summary = "An obstacle of a node placed by avoidance has an unbounded footprint (a plane with no ranges), so it is taken as background and obstructs nothing."
 fix = "Name the bounded things drawn on it as obstacles instead; the message names the obstacle and the node."
+
+# -- V5, the animations: a subject whose points or box an animation needs are not there to use.
+
+[SUBJECT_GEOMETRY_UNAVAILABLE]
+severity = "error"
+summary = "An animation needs its subject's points or its box, and they are not there to use. Points: a warp maps a subject's own points and a morph interpolates them, and a layout container (its items are the shapes), a surface (the build samples its function), an in-world card (its node draws its members) or a value tracker holds none. Box: a fade that fits one box onto the other reads a box the build makes (a surface's) or one a layout places, which Python reads only where the run's measure answers the layout."
+fix = "Write the form the message names for the animation and the subject's kind (it differs between them): the shapes the subject holds in its place, the map written into a surface's function, a tracker's value animated, or a fade by a shift given as numbers."
