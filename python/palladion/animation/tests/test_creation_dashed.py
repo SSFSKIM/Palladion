@@ -353,19 +353,23 @@ def test_apply_matrix_before_builds_where_cutting_commutes_with_it() -> None:
         _wire(ApplyMatrix(stretch, d), Create(d))
 
 
-@pytest.mark.parametrize("cap", ["round", "square"])
-def test_dashes_with_round_or_square_caps_are_refused_and_butt_caps_build(cap) -> None:
-    """Manim's dash not yet begun is a curve of no length, which Cairo's round or square
-    cap draws as a dot; the trim draws nothing past it. One dash has none such."""
+def test_dashes_with_round_caps_are_refused_and_butt_or_square_caps_build() -> None:
+    """Manim's dash not yet begun is a curve of no length, which Cairo's round cap draws as
+    a dot and its square cap as nothing (pinned Manim: a square-capped three-dash line
+    draws no pixel at progress 0, and only the dash being drawn at 0.1); the trim draws
+    nothing past it. One dash has none such."""
     from palladion.core.nodes import CAPS
 
     d = _dashed_circle()
-    d.node.cap = CAPS[cap]
-    with pytest.raises(NotImplementedError, match=f"whose stroke has {cap} caps.*butt caps"):
+    d.node.cap = CAPS["round"]
+    with pytest.raises(NotImplementedError, match="whose stroke has round caps.*butt or square caps"):
         _wire(Create(d))
-    _wire(Create(_dashed_circle()))
+    for cap in ("butt", "square"):
+        d = _dashed_circle()
+        d.node.cap = CAPS[cap]
+        _wire(Create(d))
     one = _dashed_circle(num_dashes=1)
-    one.node.cap = CAPS[cap]
+    one.node.cap = CAPS["round"]
     _wire(Create(one))
 
 
@@ -375,6 +379,12 @@ def test_a_rate_function_that_meets_one_within_roundoff_builds() -> None:
     assert R.ease_in_sine(1.0) < 1.0
     for rate in (R.ease_in_sine, R.ease_out_sine, R.ease_in_out_sine, R.ease_in_quad, R.ease_out_cubic):
         _wire(Create(_dashed_circle(), rate_func=rate))
+    # It finishes whole: the trim end at the end is exactly 1, so a Create after it builds.
+    d = _dashed_circle()
+    c = Create(d, rate_func=R.ease_in_sine)
+    _wire(c, Create(d))
+    (f, made), = c._ready()
+    assert made[0].value(f(c, 1.0), (1.0,)) == (1.0,)
     with pytest.raises(NotImplementedError, match="under the rate function there_and_back"):
         _wire(Create(_dashed_circle(), rate_func=R.there_and_back))
 

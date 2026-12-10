@@ -127,7 +127,11 @@ class _ByDash:
 
     def _leaf(self, j: int, s):
         d = self.dashes[j]
-        return _where(s >= 1, self.whole[j], _where(s <= 0, self.unbegun[j], d.end(_clip(s, 0.0, 1.0))))
+        # Whole or not begun within roundoff, as `check` admits a rate function's ends: a
+        # finished Create leaves the range [0, 1] under `ease_in_sine` (whose 1 is
+        # 0.9999999999999999) too.
+        return _where(s >= 1 - _ROUNDOFF, self.whole[j],
+                      _where(s <= _ROUNDOFF, self.unbegun[j], d.end(_clip(s, 0.0, 1.0))))
 
     def __call__(self, anim, p):
         n = len(self.dashes)
@@ -238,12 +242,13 @@ def plan(member, what: str):
                 f"{what} of {shape}: Manim's dash {j + 1} lies before dash {j} on the path (an offset that carries "
                 "a dash past the open path's end makes it again at the start), so it draws them out of order "
                 "along the path, which one visible range cannot hold. Give it a dash offset of 0")
-    if len(spans) > 1 and node.cap != fb.LineCap.Butt:
-        cap = {fb.LineCap.Round: "round", fb.LineCap.Square: "square"}.get(node.cap, str(node.cap))
+    if len(spans) > 1 and node.cap == fb.LineCap.Round:
+        # Cairo draws a round cap on a curve of no length as a dot, and a square cap as
+        # nothing (pinned Manim: a square-capped three-dash line draws no pixel at progress 0).
         raise NotImplementedError(
-            f"{what} of {shape}, whose stroke has {cap} caps: Manim holds each dash not yet begun as a curve of "
-            "no length, which a cap draws as a dot at its start, and here a dash past the trim draws nothing. "
-            "Give it butt caps (the default) to Create it dash after dash")
+            f"{what} of {shape}, whose stroke has round caps: Manim holds each dash not yet begun as a curve of "
+            "no length, which Cairo's round cap draws as a dot at its start, and here a dash past the trim draws "
+            "nothing. Give it butt or square caps to Create it dash after dash")
     return spans, offset, dash.equal_lengths
 
 
