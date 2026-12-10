@@ -248,37 +248,31 @@ def test_a_key_map_by_handle_of_a_keyed_member_names_its_key() -> None:
     assert wire(True) == wire(False)
 
 
-def test_a_glyph_is_refused_naming_the_signature_the_build_does_not_return_yet() -> None:
-    from palladion import Group, Square, TransformMatchingShapes
-    from palladion.core import Glyph
-    from palladion.mobject import Mobject
-
-    glyph = Mobject(Glyph((0, 1)))
-    scene = Scene(fps=30)
-    a = Group(Square())
-    scene.add(a)
-    scene.timeline = Sequential(TransformMatchingShapes(a, Group(glyph)))
-    with pytest.raises(NotImplementedError, match=r"glyph of a typeset object.*`measure` does not return yet"):
-        scene.to_wire()
-
-
-def test_a_key_map_naming_equations_by_handle_still_matches_their_glyphs_by_shape() -> None:
-    """Manim's `key_map` holds shape keys: an equation, a group of glyphs, has none of its
-    own, so `{a: b}` pairs nothing there and Manim matches the glyphs by shape, which
-    needs the signature the build does not return yet: refused, naming it, as without a
-    key_map. The control: a handle of a shape names its shape key, so `{a[0]: b[0]}`
-    pairs both squares with both circles (Manim's members of those keys)."""
+def test_a_key_map_naming_equations_by_handle_is_refused_and_dropped_builds() -> None:
+    """An equation, a group of glyphs, has no key of its own, so `{a: b}` names no key of
+    either side: Manim skips such an entry; here an entry that names no key of its side
+    is refused (C3's ruling, wave 4), and the remedy as worded, the entry dropped, builds
+    (the glyphs matched by shape). The control: a handle of a shape names its shape key,
+    so `{a[0]: b[0]}` pairs both squares with both circles (Manim's members of those
+    keys)."""
     from palladion import Circle, MathTex, Square, TransformMatchingShapes, VGroup
     from palladion.mobject import using_measure_provider
-    from palladion.tex.tests.conftest import FakeStructures
 
-    with using_measure_provider(FakeStructures()):
-        a, b = MathTex("x"), MathTex("y")
-        scene = Scene(fps=30)
-        scene.add(a)
-        scene.timeline = Sequential(TransformMatchingShapes(a, b, key_map={a: b}))
-        with pytest.raises(NotImplementedError, match=r"glyph of a typeset object.*`measure` does not return yet"):
-            scene.to_wire()
+    from .signed import signed
+
+    with using_measure_provider(signed()):
+        for km in ("equations", None):
+            a, b = MathTex("x^2 + y"), MathTex("y + x^2")
+            scene = Scene(fps=30)
+            scene.add(a)
+            scene.timeline = Sequential(TransformMatchingShapes(a, b, key_map={a: b} if km else None, key="t"),
+                                        Wait(1 / 30))
+            if km:
+                with pytest.raises(NotImplementedError, match=r"key_map pairs <MathTex> with <MathTex>, and the "
+                                                              r"source has no member of that key .*drop the entry"):
+                    scene.to_wire()
+            else:
+                assert scene.to_wire()
 
     a = VGroup(Square(), Square().shift([2.0, 0.0, 0.0]))
     b = VGroup(Circle(), Circle().shift([0.0, 2.0, 0.0]))
@@ -295,7 +289,7 @@ def test_a_key_map_naming_equations_by_handle_still_matches_their_glyphs_by_shap
 
 def _signed(source: str):
     """A structure for `source` (one item per character, 0.5 em apart) whose items carry
-    a shape signature, as the daemon's `measure` will report it: one per character."""
+    a shape signature, as the daemon's `measure` reports it: one per character."""
     from palladion.tex.structure import Item, Structure, SyntaxNode
 
     syntax = [SyntaxNode(None, 0, len(source), "ScopeRoot")]
@@ -307,10 +301,6 @@ def _signed(source: str):
     return Structure(tuple(items), tuple(syntax))
 
 
-@pytest.mark.xfail(strict=True, raises=NotImplementedError,
-                   reason="a glyph's shape key is the build's outline signature, which only the daemon's `measure` "
-                          "returns (K3.g through K9); until TransformMatchingShapes keys a glyph by `Item.shape`, an "
-                          "equation's glyphs are refused. This turns on when it does.")
 def test_equations_pair_their_glyphs_by_the_signature_measure_returns() -> None:
     """Two equations whose structure reports each item's shape signature: the glyphs of
     one signature morph into each other (`x` into `x`, `y` into `y`), the rest fade."""
