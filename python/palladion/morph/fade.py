@@ -304,18 +304,11 @@ def check_copied(compiler, item, targets) -> None:
                 held = None if prop == "geometry" else compiler.held(n, prop, at=item)
                 if held is not None and _same(held, n.base(prop)):
                     continue
-                what = type(item).__name__
-                # one sentence for every animation refused here, naming none (the first one named
-                # would leave the others to refuse after the remedy): played after the fade, an
-                # animation is skipped above whatever it writes. Its end written into the base
-                # builds only with the animation removed (a geometry writer is refused whatever
-                # it ends on), and loses its move
+                whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
                 raise NotImplementedError(
-                    f"{what} at {item.site[0]}:{item.site[1]}: an animation not proved to start after it changes the "
-                    "target or a node the target is drawn inside, and the play fades in a copy of the target as "
-                    "authored (Manim copies it as it stands): play every animation that changes the target or a node "
-                    f"it is drawn inside after the {what}, in a Sequential; the copy then fades in where the target "
-                    "was authored")
+                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
+                    f"{prop} of {whose} before it, and the play fades in a copy of the target as authored: "
+                    "write the change into the target before the timeline, or apply it after the fade")
 
 
 def _delayed(compiler, item) -> bool:
