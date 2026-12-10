@@ -287,6 +287,102 @@ def quiet(s):
     return out
 
 
+def _fresh():
+    sc = _Scene()
+    sc.setup()
+    return sc
+
+
+def _names_of(xs, names: dict) -> list:
+    return [names.get(id(x), type(x).__name__) for x in xs]
+
+
+def review(s):
+    """The HIGH read's reproducing scenes (`test_owners`' review cases), each: the edited
+    owner's members after the replacements, the scene's list, and what is on screen at
+    the end."""
+    out = {}
+
+    sc = _fresh()  # B.7: a foreground group is on Manim's list twice
+    p, q, t1, t2, u = M.Square(), M.Circle(), M.Triangle(), M.Star(), M.Dot()
+    g, t = M.VGroup(p, q), M.VGroup(t1, t2)
+    sc.add_foreground_mobject(g)
+    names = {id(g): "g", id(p): "p", id(q): "q", id(t): "t", id(u): "u"}
+    first = _names_of(sc.mobjects, names)
+    sc.play(M.ReplacementTransform(g, t))
+    sc.play(M.ReplacementTransform(p, u))
+    out["b7"] = {"mobjects_first": first, "g": _names_of(g.submobjects, names),
+                 "mobjects": _names_of(sc.mobjects, names)}
+
+    sc = _fresh()  # B.8: Scene.remove removes by identity
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    sc.add_foreground_mobject(g)
+    sc.remove(M.VGroup(p))
+    sc.play(M.ReplacementTransform(p, t))
+    names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t"}
+    out["b8"] = {"g": _names_of(g.submobjects, names), "mobjects": _names_of(sc.mobjects, names)}
+
+    sc = _fresh()  # B.9: a replace before the timeline, Manim's search on Manim's list
+    x, y, p, u, v = M.Square(), M.Circle(), M.Square(), M.Triangle(), M.Star()
+    h, eq = M.VGroup(x, y), M.MathTex("a", "+", "b")
+    eq.add(p)
+    sc.add(h, eq)
+    sc.add(eq[1])
+    sc.replace(p, x)
+    names = {id(h): "h", id(x): "x", id(y): "y", id(p): "p", id(u): "u", id(v): "v"}
+    before = _names_of(h.submobjects, names)
+    sc.play(M.ReplacementTransform(x, u))
+    sc.play(M.ReplacementTransform(x, v))
+    out["b9"] = {"h_before": before, "h": _names_of(h.submobjects, names)}
+    sc.play(M.FadeOut(h))
+    out["b9"]["on"] = _on(sc, {"x": x, "y": y, "u": u, "v": v})
+
+    for case, back in (("c10", "replace_back"), ("c11", "after")):  # the covered fade
+        sc = _fresh()
+        p, r, t, q = M.Square(), M.Circle(), M.Triangle(), M.Dot()
+        g = M.VGroup(p, r)
+        sc.add(g, q)
+        sc.play(M.ReplacementTransform(p, t))
+        if back == "replace_back":
+            sc.play(M.ReplacementTransform(q, p))
+        sc.play(M.FadeOut(g))  # Manim's fade of the owner, which `FadeOut(g, t)` stands for
+        if back == "after":
+            sc.play(M.FadeIn(p))
+        out[case] = _on(sc, {"p": p, "r": r, "t": t, "q": q})
+
+    sc = _fresh()  # C.12: a fade towards an owner Manim wrote into
+    p, r, q, w, t, u = M.Square(), M.Circle(), M.Square(), M.Circle(), M.Triangle(), M.Star()
+    g, h = M.VGroup(p, r), M.VGroup(q, w)
+    sc.add(g, h)
+    sc.play(M.ReplacementTransform(p, t))
+    sc.play(M.ReplacementTransform(q, u))
+    _held("c12_g", g, {"t": t, "g[1]": r})
+    _held("c12_h", h, {"u": u, "h[1]": w})
+    out["c12"] = {"target": _centre(h)}
+
+    for order in ("rt_first", "indicate_first"):  # A.2: the two orders, each as plays of their own
+        sc = _fresh()
+        p, r, t = M.Square(), M.Circle(), M.Triangle()
+        g = M.VGroup(p, r)
+        sc.add(g)
+        plays = [M.ReplacementTransform(p, t), M.Indicate(g, scale_factor=1, remover=True)]
+        for a in plays if order == "rt_first" else plays[::-1]:
+            sc.play(a)
+        names = {id(g): "g", id(p): "p", id(r): "r", id(t): "t"}
+        out[f"a2_{order}"] = {"g": _names_of(g.submobjects, names), "mobjects": _names_of(sc.mobjects, names)}
+
+    sc = _fresh()  # A.6: adds at one instant, then a replacement
+    p, t, a, b = M.Square(), M.Triangle(), M.Dot(), M.Circle()
+    sc.add(p)
+    sc.add(a)
+    sc.add(b)
+    sc.play(M.ReplacementTransform(p, t))
+    names = {id(p): "p", id(t): "t", id(a): "a", id(b): "b"}
+    out["a6"] = _names_of(sc.mobjects, names)
+    return out
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -297,7 +393,7 @@ def moved_after(s):
 
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
-         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet]
+         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review]
 
 
 def _writable(case) -> bool:

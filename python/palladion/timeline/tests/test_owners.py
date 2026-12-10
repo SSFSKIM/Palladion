@@ -584,7 +584,10 @@ def test_edits_the_solve_orders_are_refused_naming_the_chain_that_joins_them_and
     assert f"FadeIn at {at(second.items[1])} through `b` in `m`, `b` and `s` in `VGroup(s, b)`" in msg
     assert e.value.remedy == f"Sequential(Sequential at {at(first)}, Sequential at {at(second)})"
     assert f"Order them with a Sequential: {e.value.remedy}" in msg
-    shared(placed=True, ordered=True)[0].to_wire()  # the remedy, as worded
+
+
+def test_the_order_remedy_as_worded_builds_a_package(pld_ir):
+    _package(pld_ir, shared(placed=True, ordered=True)[0])
 
 
 def test_edits_a_parallel_of_constant_lengths_orders_build():
@@ -606,6 +609,157 @@ def test_a_parallel_of_a_fade_and_a_create_that_share_nothing_with_the_replaceme
                                                    Sequential(lead(), Create(axes, run_time=2))),
                                           ReplacementTransform(eq[0], t)))
             s.to_wire()
+
+
+# -- the HIGH read's cases (each checked against the pinned Manim: `owners_manim.json`'s `review`)
+REVIEW = MANIM["review"]
+
+
+def _package(pld_ir, s):
+    """The scene built to a package: a remedy builds through the build's solve, not only
+    to the wire."""
+    built = pld_ir.build(s)
+    assert built.returncode == 0, built.stderr
+
+
+def _named(err, **handles) -> list:
+    names = {id(h): k for k, h in handles.items()}
+    return [names.get(id(m), "?") for m in err.members]
+
+
+def test_b7_a_foreground_group_is_on_manims_list_twice():
+    """`add_foreground_mobject(g)` puts `g` on Manim's list twice (the add, and the
+    foreground put back on top): the replacement of `g` takes the first, and the
+    replacement of `p` writes `u` into the second `g`, so the fade of `g` is refused."""
+    p, q, t1, t2, u = Square(), Circle(), Triangle(), Star(), Dot()
+    g, t = VGroup(p, q), VGroup(t1, t2)
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobject(g)
+    assert [x is g for x in s._manim_list] == [True] * len(REVIEW["b7"]["mobjects_first"])
+    s.timeline = Sequential(ReplacementTransform(g, t), ReplacementTransform(p, u), FadeOut(g))
+    assert _named(refused(s), u=u, q=q) == REVIEW["b7"]["g"]
+
+
+def test_b8_manims_remove_takes_off_only_what_it_is_given():
+    """Manim's `Scene.remove` removes its arguments by identity: a fresh `VGroup(p)` is on
+    no list, so nothing leaves, and the replacement of `p` writes into `g`."""
+    p, r, t = Square(), Circle(), Triangle()
+    g = VGroup(p, r)
+    s = TL.Scene(fps=30)
+    s.add_foreground_mobject(g)
+    s.remove(VGroup(p))
+    s.timeline = Sequential(ReplacementTransform(p, t), FadeOut(g))
+    assert _named(refused(s), t=t, r=r) == REVIEW["b8"]["g"]
+
+
+def test_b9_a_replace_before_the_timeline_runs_manims_search_on_manims_lists():
+    """Manim's list holds `eq`'s parts (`add(eq[1])` dissolved it), so its replace of `p`
+    by `x` finds `p` on the top level and leaves `h` holding `x`; the SDK's own search
+    (over its handles, `eq` whole) takes `x` out of `h`. The second replacement of `x`
+    writes into Manim's `h`, so the fade of `h` is refused."""
+    with using_measure_provider(FakeStructures()):
+        x, y, p, u, v = Square(), Circle(), Square(), Triangle(), Star()
+        h, eq = VGroup(x, y), MathTex("a", "+", "b")
+        eq.add(p)
+        s = TL.Scene(fps=30)
+        s.add(h, eq)
+        s.add(eq[1])
+        s.replace(p, x)
+        s.timeline = Sequential(ReplacementTransform(x, u), ReplacementTransform(x, v), FadeOut(h))
+        assert _named(refused(s), v=v, y=y) == REVIEW["b9"]["h"]
+
+
+def _covered_case(between=(), after=()):
+    p, r, t, q = Square(), Circle(), Triangle(), Dot()
+    g = VGroup(p, r)
+    ns = dict(p=p, r=r, t=t, q=q, g=g)
+    tl = Sequential(ReplacementTransform(p, t), *(eval(x, globals(), ns) for x in between), FadeOut(g, t),
+                    *(eval(x, globals(), ns) for x in after))
+    return scene(g, q, timeline=tl), ns
+
+
+def test_c10_a_replacement_that_writes_the_source_back_counts_as_bringing_it_on():
+    """`ReplacementTransform(q, p)` puts `p` back on the scene at its clean-up; Manim's
+    `FadeOut(g)` then leaves `p` on, which `FadeOut(g, t)` takes off: refused."""
+    assert REVIEW["c10"]["p"] is True
+    refused(_covered_case(between=["ReplacementTransform(q, p)"])[0])
+
+
+def test_c11_a_source_brought_on_after_the_fade_does_not_refuse_it():
+    """`FadeIn(p)` after the fade is after its clean-up: the fade takes off what Manim's
+    does, and the scene builds."""
+    assert REVIEW["c11"]["t"] is False
+    _covered_case(after=["FadeIn(p)"])[0].to_wire()
+
+
+def test_c12_a_fade_towards_an_owner_manim_wrote_into_rewrites_both_operands(pld_ir):
+    """`FadeOut(g, target_position=h)` with both written into: one remedy names both as
+    Manim holds them, and it builds."""
+    def make(fix=None):
+        p, r, q, w, t, u = Square(), Circle(), Square(), Circle(), Triangle(), Star()
+        g, h = VGroup(p, r), VGroup(q, w)
+        out = eval(fix) if fix else FadeOut(g, target_position=h)
+        return scene(g, h, timeline=Sequential(ReplacementTransform(p, t), ReplacementTransform(q, u), out))
+
+    err = refused(make())
+    assert err.rewritten == "FadeOut(VGroup(t, g[1]), target_position=VGroup(u, h[1]))"
+    assert MANIM["held"]["c12_g"] == ["t", "g[1]"] and MANIM["held"]["c12_h"] == ["u", "h[1]"]
+    _package(pld_ir, make(err.rewritten))
+
+
+def _pinned(ordered: bool, unpin: bool = False):
+    """The shared case with both branches pinned at 2 s (`unpin`: the second's pin taken
+    off, as the refusal words it)."""
+    s, b, c, t = Square(), Circle(), Dot(), Triangle()
+    E, m = VGroup(s, b), VGroup(b, c)
+    out = FadeOut(c).at(2)
+    back = FadeIn(m) if unpin else FadeIn(m).at(2)
+    both = Sequential(out, back) if ordered else Parallel(out, back)
+    return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
+
+
+def test_c13_the_order_remedy_names_the_pins_a_sequential_cannot_keep(pld_ir):
+    """Both branches pinned at 2 s: a Sequential of them cannot start the second at 2 s
+    too. The refusal names the second's pin to take off, and the remedy so applied
+    builds a package."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    s, (out, back) = _pinned(False)
+    with pytest.raises(OrderRefused) as e:
+        s.to_wire()
+    assert [x is back for x in e.value.unpinned] == [True]
+    assert f"taking off the `.at` of the FadeIn at {at(back)}" in str(e.value)
+    assert pld_ir.build(_pinned(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
+    _package(pld_ir, _pinned(True, unpin=True)[0])
+
+
+def test_a2_a_pair_the_replay_raises_in_is_judged():
+    """The model's order (the indication's removal of `g` cleaned up first) makes the
+    replacement's search fail; the build may order the replacement first, which writes
+    into `g`, and Manim's two orders differ (`review`'s `a2_*`). The pair reaches the
+    replacement's part: refused, not left unchecked."""
+    from palladion.timeline.scenelist import OrderRefused
+
+    assert REVIEW["a2_rt_first"]["g"] != REVIEW["a2_indicate_first"]["g"]
+    p, r, t = Square(), Circle(), Triangle()
+    g = VGroup(p, r)
+    s = scene(g, timeline=Parallel(ReplacementTransform(p, t), Sequential(
+        Wait(.02), Wait(.02), Indicate(g, scale_factor=1, remover=True, run_time=.98))))
+    with pytest.raises(OrderRefused):
+        s.to_wire()
+
+
+def test_a6_adds_at_one_instant_inside_a_timed_parallel_build():
+    """A zero-length `Add` beside another in a Parallel nested in a timed one: the events'
+    order is topological over every edge, and the replacement writes at the top level,
+    as Manim's (`review`'s `a6`)."""
+    p, t, a, b = Square(), Triangle(), Dot(), Circle()
+    s = scene(p, timeline=Sequential(Parallel(Sequential(Wait(1), Parallel(Add(a), Add(b, run_time=1))), Wait(3)),
+                                     ReplacementTransform(p, t)))
+    s.to_wire()
+    tab = Compiler(s).owners
+    [w] = tab.scene_list.writes
+    assert w.owner is None and REVIEW["a6"][0] == "t"
 
 
 # -- the table ------------------------------------------------------------------------------
@@ -1113,3 +1267,14 @@ def test_the_windows_order_events_as_the_build_solves_them(pld_ir, tmp_path):
     print(f"\n{checked} built scenes, {pairs} ordered pairs checked against the solve; {conflicts} scenes the "
           "build refuses (two clips of one node at once)")
     assert checked >= 200
+
+
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_every_owner_remedy_builds_a_package(name, pld_ir):
+    """Each case's remedy, as worded, builds through the build's solve, not only to the wire."""
+    if name == "equation":
+        with using_measure_provider(FakeStructures()):
+            s, _, _ = MAKERS[name](REFUSED[name][3])
+            _package(pld_ir, s)
+        return
+    _package(pld_ir, MAKERS[name](REFUSED[name][3])[0])
