@@ -120,17 +120,19 @@ def figures(report: dict) -> dict:
             "entity_fraction": ent["fraction"] if ent else None}
 
 
-REPORTS_KEPT = 200  # pld-compare reports kept beside the JSON, so a broad failure stays under the gate's artifact cap
+REPORT_BYTES = 16 * 2**20  # pld-compare reports kept beside the JSON, at most: a broad failure stays under the cap
 _kept = [0]
 _kept_lock = threading.Lock()
 
 
-def keep_report() -> bool:
-    """Whether another frame's pld-compare report may be kept (the first REPORTS_KEPT are; every row keeps its
-    verdict and figures regardless)."""
+def keep_report(text: str) -> bool:
+    """Whether a frame's pld-compare report (`text`) may be kept: while the reports kept so far and it stay within
+    REPORT_BYTES. Every row keeps its verdict and figures regardless; the rows carry no per-pixel lists."""
     with _kept_lock:
-        _kept[0] += 1
-        return _kept[0] <= REPORTS_KEPT
+        if _kept[0] + len(text) > REPORT_BYTES:
+            return False
+        _kept[0] += len(text)
+        return True
 
 
 def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here: Path, work: Path, size: str,
@@ -171,11 +173,11 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
         return {**row, "pass": False, "why": f"pld-compare exited {p.returncode}: {(p.stdout + p.stderr)[-1500:]}"}
     row["excepted"] = len(report.get("isolated_pixels", []))
     if p.returncode == 0:
-        if row["excepted"] and keep_report():  # what the profile let through is kept for a reader
+        if row["excepted"] and keep_report(p.stdout):  # what the profile let through is kept for a reader
             (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
             row["report"] = f"{scene}-{n:06d}.json"
         return {**row, "pass": True}
-    if keep_report():
+    if keep_report(p.stdout):
         (out / f"{scene}-{n:06d}.json").write_text(p.stdout)
         row["report"] = f"{scene}-{n:06d}.json"
     failed = [c for c in report.get("checks", []) if not c.get("pass")]

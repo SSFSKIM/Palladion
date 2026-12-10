@@ -350,12 +350,33 @@ def test_a_short_buffer_is_refused(monkeypatch, tmp_path):
 
 
 def test_a_payload_span_shared_by_two_frames_fails_uncompared(monkeypatch, tmp_path):
-    def share(m):
+    def share(m):  # the last frame's colour payload dropped and pointed at the one before it
         last, prev = m["frames"][-1], m["frames"][-2]
+        assert "entity" not in last  # the last frame is 2D-only, so its colour payload ends frames.bin
+        cut = last["rgba"][0]
         last["rgba"] = list(prev["rgba"])
-    mac = _mac(tmp_path / "mac", ["s"], monkeypatch, edit=share)
+        return cut
+    mac = _mac(tmp_path / "mac", ["s"], monkeypatch)
+    m = json.loads((mac / "s" / "xbackend" / "frames.json").read_text())
+    cut = share(m)
+    (mac / "s" / "xbackend" / "frames.json").write_text(json.dumps(m))
+    with open(mac / "s" / "xbackend" / "frames.bin", "r+b") as f:
+        f.truncate(cut)  # the file now ends where the shared span's tiling would reach
     status, compares, results = _cross(monkeypatch, tmp_path, mac, ["s"])
     assert status == 1 and compares == [] and "tile" in results[0]["why"]
+
+
+def test_the_carrier_alone_refuses_an_output_linked_to_its_input(monkeypatch, tmp_path):
+    monkeypatch.setattr(RC, "supported", lambda: [("s", [])])
+    monkeypatch.setattr(RC, "scene_name", lambda s: s)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "in" / "s" / "run").mkdir(parents=True)
+    (tmp_path / "in" / "s" / "run" / "keep").write_text("x")
+    (tmp_path / "out" / "s").symlink_to(tmp_path / "in" / "s")
+    monkeypatch.setattr(sys, "argv", ["x", "--out", str(tmp_path / "out"), "--xbackend-only", str(tmp_path / "in")])
+    with pytest.raises(SystemExit):
+        RC.main()
+    assert (tmp_path / "in" / "s" / "run" / "keep").is_file()
 
 
 def test_the_carrier_alone_refuses_an_output_over_its_input(monkeypatch, tmp_path):
@@ -367,3 +388,10 @@ def test_the_carrier_alone_refuses_an_output_over_its_input(monkeypatch, tmp_pat
     with pytest.raises(SystemExit):
         RC.main()
     assert (tmp_path / "r" / "s" / "run" / "keep").is_file()
+
+
+def test_reports_kept_stay_within_their_byte_budget(monkeypatch, tmp_path):
+    xb = _load("examples_xbackend")
+    monkeypatch.setattr(xb, "REPORT_BYTES", 10)
+    monkeypatch.setattr(xb, "_kept", [0])
+    assert xb.keep_report("x" * 6) and not xb.keep_report("x" * 6) and xb.keep_report("x" * 4)

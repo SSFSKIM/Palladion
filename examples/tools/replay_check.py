@@ -522,9 +522,10 @@ def main() -> int:
         ap.error(f"--out {args.out}: inside examples/, where the check would empty a scene's own directory")
     if args.xbackend_only:
         source = Path(args.xbackend_only).resolve()
+        sources = [(source / sc).resolve() for sc in scenes]
         for scene in scenes:  # claiming the output empties it: it must not hold the replay it reads
-            o, i = out / scene, source / scene
-            if o == i or i in o.parents or o in i.parents:
+            o = (out / scene).resolve()
+            if any(o == i or i in o.parents or o in i.parents for i in sources):
                 ap.error(f"--out {args.out} overlaps --xbackend-only {args.xbackend_only} at {scene}: the carrier "
                          "would empty the replay it reads")
     out.mkdir(parents=True, exist_ok=True)

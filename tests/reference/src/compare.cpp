@@ -120,7 +120,8 @@ CodeDiff diff_codes(const ImageU8& ref_in, const ImageU8& cand_in, const std::ve
   return d;
 }
 
-std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref_in, const ImageU8& cand_in, int beyond, int isolation) {
+std::vector<IsolatedPixel> pixels_beyond(const ImageU8& ref_in, const ImageU8& cand_in) {
+  constexpr int beyond = 8, isolation = 1;  // xbackend-3d's clause, word for word
   WithAlpha ra(ref_in), ca(cand_in);
   const ImageU8 &ref = *ra.img, &cand = *ca.img;
   same_shape(ref, cand);
