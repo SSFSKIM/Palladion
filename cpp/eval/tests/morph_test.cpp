@@ -12,6 +12,7 @@
 #include <map>
 #include <string>
 
+#include "../../curve/tests/json_lite.h"
 #include "palladion/curve/morph.h"
 #include "palladion/curve/shape_key.h"
 #include "palladion/eval/captures.h"
@@ -887,22 +888,342 @@ TEST(Morph, TheWireCarriesNoMorphBakes) {
   EXPECT_NE(messages(d).find("only the build writes"), std::string::npos) << messages(d);
 }
 
-TEST(Morph, AnEndpointThatIsAMorphIsRefused) {
-  for (const bool as_source : {true, false}) {
-    SquareToRing f;
-    const auto other = f.s.path(0, data_of(kTriangle));
-    as_source ? morph(f.s, 0, f.m, other, f.iv) : morph(f.s, 0, other, f.m, f.iv);
-    const ir::Diagnostics d = refused(f.s);
-    EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << as_source << messages(d);
-    EXPECT_NE(messages(d).find(as_source ? "source" : "target"), std::string::npos) << messages(d);
-  }
-  // A morph of itself is one too.
+// ---------------------------------------------------------------- chains (C3 AD15)
+
+/// A square that morphs into a ring over `first` and then, as the morph held at its end, into
+/// a triangle over `second`: the morph `m` names the first one as its source, or as its target
+/// with the triangle its source.
+struct Chain {
   Package s;
-  s.t().root = s.frames(10);
-  const auto a = s.path(0, data_of(kSquare));
-  const auto m = morph(s, 0, a, a, 0);
-  s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = m;
-  EXPECT_TRUE(refused(s).contains("MORPH_ENDPOINT"));
+  std::uint32_t a = 0, z = 0, tri = 0, one = 0, two = 0, first = 0, second = 0;
+  Chain(bool as_source = true, double end = 1) {
+    first = s.frames(10);
+    second = s.frames(10);
+    s.t().root = s.seq({s.frames(2), first, second, s.frames(2)});
+    a = s.path(0, data_of(kSquare));
+    z = s.path(0, data_of(kRing));
+    tri = s.path(0, data_of(moved(kTriangle, 1, 1, 0.5, 0)));
+    style(s, a, {1, 0, 0}, 1, {0, 0, 1}, 1, 0.04);
+    style(s, z, {0, 1, 0}, 0.5, {1, 1, 0}, 0.5, 0.12);
+    style(s, tri, {0, 0, 1}, 0.25, {1, 0, 1}, 0.75, 0.08);
+    one = morph(s, 0, a, z, first);
+    s.tween(one, P::MorphProgress, first, constant({0}), constant({end}));
+    two = as_source ? morph(s, 0, one, tri, second) : morph(s, 0, tri, one, second);
+    s.tween(two, P::MorphProgress, second, constant({0}), constant({1}));
+  }
+};
+
+std::vector<double> lerp(const std::vector<double>& a, const std::vector<double>& b, double p) {
+  std::vector<double> out(a.size());
+  for (std::size_t i = 0; i < a.size(); ++i) out[i] = (1 - p) * a[i] + p * b[i];
+  return out;
+}
+
+// An earlier morph held at its end is an endpoint: taken as it draws there, its points at its
+// last progress as Manim's object holds them (a curve per aligned cubic, the padding its first
+// alignment gave it included) and its paint at that progress; as source or as target, its
+// rate ending at 1, between, or at 0 (where it is its source as aligned, not its source).
+TEST(Morph, AnEndpointMorphHeldAtItsEndIsTakenAsItDraws) {
+  for (const bool as_source : {true, false})
+    for (const double end : {1.0, 0.5, 0.0}) {
+      SCOPED_TRACE(std::string(as_source ? "source" : "target") + " ending at " + std::to_string(end));
+      Chain f(as_source, end);
+      auto built = build(f.s);
+      ASSERT_TRUE(built);
+      const auto one = bake_of(*built, f.one), two = bake_of(*built, f.two);
+      ASSERT_TRUE(one && two);
+      const curve::Aligned first{one->verbs, one->source, one->target};
+      const std::vector<double> held =
+          curve::aligned_manim_points({one->verbs, curve::morph_points(first, end)});
+      EXPECT_EQ(held.size(), 8 * std::size_t(std::count(one->verbs.begin(), one->verbs.end(),
+                                                          std::uint8_t(curve::Verb::Cubic))));
+      const std::vector<double> tri = curve::manim_points(moved(kTriangle, 1, 1, 0.5, 0));
+      const curve::Aligned want = as_source ? curve::align(held, tri, curve::MorphRule::Manim)
+                                            : curve::align(tri, held, curve::MorphRule::Manim);
+      EXPECT_EQ(two->verbs, want.verbs);
+      EXPECT_EQ(two->source, want.source);
+      EXPECT_EQ(two->target, want.target);
+      const std::vector<double> paint = lerp(one->source_style, one->target_style, end);
+      EXPECT_EQ(as_source ? two->source_style : two->target_style, paint);
+      // The second morph waits for the first: one level each, in that order.
+      ir::Diagnostics d;
+      const auto levels = plan_morphs(*built->container->package(), d);
+      ASSERT_TRUE(levels) << messages(d);
+      EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{f.one}, {f.two}}));
+    }
+}
+
+// Held means ended by the start of the morph that names it: one still playing there, or not
+// started yet, is refused, as source or as target, naming it and its frames.
+TEST(Morph, AnEndpointMorphNotEndedByTheStartIsRefused) {
+  for (const bool as_source : {true, false})
+    for (const char* when : {"overlapping", "later", "the same interval"}) {
+      SCOPED_TRACE(std::string(as_source ? "source " : "target ") + when);
+      Package s;
+      const std::string w = when;
+      const auto iv1 = s.frames(10), iv2 = w == "the same interval" ? iv1 : s.frames(10);
+      if (w == "overlapping")  // the second starts 5 frames into the first
+        s.t().root = s.seq({s.par({iv1, s.seq({s.frames(5), iv2})}), s.frames(2)});
+      else
+        s.t().root = s.seq({iv1, w == "later" ? iv2 : s.frames(1), s.frames(2)});
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+      const auto first_iv = w == "later" ? iv2 : iv1;  // later: the first plays after the second
+      const auto second_iv = w == "later" ? iv1 : iv2;
+      const auto one = morph(s, 0, a, z, first_iv);
+      const auto two = as_source ? morph(s, 0, one, tri, second_iv) : morph(s, 0, tri, one, second_iv);
+      const ir::Diagnostics d = refused(s);
+      EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << messages(d);
+      EXPECT_NE(messages(d).find("node " + std::to_string(two) + "): its morph's " + (as_source ? "source" : "target") +
+                                 " Morph (node " + std::to_string(one) + ") is a Morph that has not ended"),
+                std::string::npos)
+          << messages(d);
+    }
+  // The daemon's validation decides it on a built package, which carries the solved intervals:
+  // a chain that was held, with the first interval moved to end after the second starts.
+  Chain f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  ir::Diagnostics ok;
+  {
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+    EXPECT_TRUE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), ok)) << messages(ok);
+  }
+  const std::uint32_t first = t->composition->nodes[f.one]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::uint32_t second = t->composition->nodes[f.two]->kind.AsPath2D()->source.AsMorph()->interval;
+  t->baked->solved[first] = S::SolvedInterval(t->baked->solved[first].start(), t->baked->solved[second].start() + 1);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("MORPH_ENDPOINT")) << messages(d);
+}
+
+// A chain of three bakes in three levels, in node order; and editing the first target re-bakes
+// every later link: the middle one ends half way, so what the last starts from holds the first
+// target's shape. The package's bytes, which every key is of, change with them.
+TEST(Morph, AChainBakesLinkByLinkAndAnEditReachesEveryLaterLink) {
+  auto chain = [](const curve::PathD& first_target, std::vector<std::uint32_t>& ms) {
+    auto s = std::make_unique<Package>();
+    const auto iv1 = s->frames(10), iv2 = s->frames(10), iv3 = s->frames(10);
+    s->t().root = s->seq({iv1, iv2, iv3, s->frames(2)});
+    const auto a = s->path(0, data_of(kSquare)), z = s->path(0, data_of(first_target));
+    const auto tri = s->path(0, data_of(kTriangle)), ring = s->path(0, data_of(moved(kRing, 0.5, 0.5, 1, 0)));
+    ms.clear();
+    ms.push_back(morph(*s, 0, a, z, iv1));
+    ms.push_back(morph(*s, 0, ms[0], tri, iv2));
+    ms.push_back(morph(*s, 0, ms[1], ring, iv3));
+    const std::uint32_t ivs[3] = {iv1, iv2, iv3};
+    for (int k = 0; k < 3; ++k)
+      s->tween(ms[std::size_t(k)], P::MorphProgress, ivs[k], constant({0}), constant({k == 1 ? 0.5 : 1.0}));
+    return s;
+  };
+  std::vector<std::uint32_t> ms, ms2;
+  auto s1 = chain(kRing, ms);
+  auto s2 = chain(moved(kRing, 1.5, 1, 0.25, 0), ms2);
+  auto b1 = build(*s1), b2 = build(*s2);
+  ASSERT_TRUE(b1 && b2);
+  ir::Diagnostics d;
+  const auto levels = plan_morphs(*b1->container->package(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{ms[0]}, {ms[1]}, {ms[2]}}));
+  for (std::size_t k = 0; k < 3; ++k) {
+    SCOPED_TRACE(k);
+    const auto x = bake_of(*b1, ms[k]), y = bake_of(*b2, ms[k]);
+    ASSERT_TRUE(x && y);
+    EXPECT_FALSE(x->source == y->source && x->target == y->target);  // every link changed
+  }
+  EXPECT_NE(b1->file, b2->file);
+}
+
+// Under the held rule two morphs can name each other only at zero length: refused as a read
+// cycle, naming both, and neither is baked. A morph of itself likewise, at any length. And on a
+// built package that carries both bakes, by the daemon's validation.
+TEST(Morph, MorphsThatNameEachOtherAreRefused) {
+  {
+    Package s;
+    const auto zero1 = s.frames(0), zero2 = s.frames(0);
+    s.t().root = s.seq({s.frames(5), s.par({zero1, zero2}), s.frames(5)});
+    const auto a = s.path(0, data_of(kSquare));
+    const auto one = morph(s, 0, a, a, zero1), two = morph(s, 0, a, a, zero2);
+    s.pkg->composition->nodes[one]->kind.AsPath2D()->source.AsMorph()->source = two;
+    s.pkg->composition->nodes[two]->kind.AsPath2D()->source.AsMorph()->source = one;
+    ir::Diagnostics d;
+    EXPECT_FALSE(ir::build_package(s.wire(), d));
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(one)), std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find("node " + std::to_string(two)), std::string::npos) << messages(d);
+  }
+  for (const std::int64_t length : {0, 10}) {
+    SCOPED_TRACE(length);
+    Package s;
+    const auto iv = s.frames(length);
+    s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+    const auto a = s.path(0, data_of(kSquare));
+    const auto m = morph(s, 0, a, a, iv);
+    s.pkg->composition->nodes[m]->kind.AsPath2D()->source.AsMorph()->target = m;
+    const ir::Diagnostics d = refused(s);
+    EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+    EXPECT_NE(messages(d).find("is the morph itself"), std::string::npos) << messages(d);
+  }
+  // The daemon's validation, on a built package that carries both bakes: a held chain whose
+  // intervals are made zero length at one instant, the first then naming the second.
+  Chain f;
+  auto built = build(f.s);
+  ASSERT_TRUE(built);
+  std::unique_ptr<S::ScenePackageT> t(built->container->package()->UnPack());
+  auto& nodes = t->composition->nodes;
+  const std::uint32_t first = nodes[f.one]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::uint32_t second = nodes[f.two]->kind.AsPath2D()->source.AsMorph()->interval;
+  const std::int64_t at = t->baked->solved[second].start();
+  t->baked->solved[first] = S::SolvedInterval(at, at);
+  t->baked->solved[second] = S::SolvedInterval(at, at);
+  nodes[f.one]->kind.AsPath2D()->source.AsMorph()->source = f.two;
+  ASSERT_EQ(t->baked->morphs.size(), 2u);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ScenePackage::Pack(fbb, t.get()));
+  ir::Diagnostics d;
+  EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(fbb.GetBufferPointer()), d));
+  EXPECT_TRUE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+  EXPECT_FALSE(d.contains("MORPH_ENDPOINT")) << messages(d);  // both held, at zero length
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.one)), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("node " + std::to_string(f.two)), std::string::npos) << messages(d);
+  // A morph of itself over a span of its own, on a built package: the cycle alone, not also an
+  // endpoint that has not ended by its own start.
+  {
+    std::unique_ptr<S::ScenePackageT> u(built->container->package()->UnPack());
+    u->composition->nodes[f.one]->kind.AsPath2D()->source.AsMorph()->target = f.one;
+    flatbuffers::FlatBufferBuilder self;
+    self.Finish(S::ScenePackage::Pack(self, u.get()));
+    ir::Diagnostics e;
+    EXPECT_FALSE(check_morphs(*flatbuffers::GetRoot<S::ScenePackage>(self.GetBufferPointer()), e));
+    EXPECT_TRUE(e.contains("EXPR_READ_CYCLE")) << messages(e);
+    EXPECT_FALSE(e.contains("MORPH_ENDPOINT")) << messages(e);
+    EXPECT_EQ(e.items().size(), 1u) << messages(e);
+  }
+}
+
+// A closed contour whose ends, part way, are apart by more than manim_points' 1e-4 (they are
+// equal within Manim's relative tolerance at coordinates of a hundred): the held morph keeps its
+// curve count, with no closing curve added.
+TEST(Morph, AHeldMorphsClosedContourGainsNoClosingCurve) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  // Polygons whose last point stops short of the first, closed within Manim's tolerance.
+  const curve::PathD from{{0, 1, 1, 1, 1}, {-100, -100, 100, -100, 100, 100, -100, 100, -100, -99.9995}};
+  const curve::PathD to{{0, 1, 1, 1, 1}, {-120, -120, 120, -120, 120, 120, -120, 120, -120, -119.9995}};
+  const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to));
+  const auto tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, 0, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({0.5}));
+  const auto two = morph(s, 0, one, tri, iv2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto first = bake_of(*built, one), second = bake_of(*built, two);
+  ASSERT_TRUE(first && second);
+  EXPECT_EQ(std::count(first->verbs.begin(), first->verbs.end(), std::uint8_t(curve::Verb::Close)), 1);
+  const curve::PathD drawn{first->verbs, curve::morph_points({first->verbs, first->source, first->target}, 0.5)};
+  const std::vector<double> held = curve::aligned_manim_points(drawn);
+  EXPECT_EQ(curve::manim_points(drawn).size(), held.size() + 8);  // what manim_points would add
+  EXPECT_EQ(second->source, curve::align(held, curve::manim_points(kTriangle), curve::MorphRule::Manim).source);
+}
+
+// A contour the morph closes (each end on its start within Manim's tolerance, which is relative)
+// can stop short of its start by more than that tolerance part way, where its points come near
+// the origin: the drawn path's spline then holds its closing edge as a line, and a trim of the
+// held morph that is not whole exposes it as a Line verb. It is raised to a cubic as
+// manim_points raises one, so the morph that names it aligns the trimmed shape as drawn.
+TEST(Morph, ATrimmedHeldMorphsLineIsRaisedToACubic) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  // Short of its start by 5e-4 at coordinates of a hundred; at 0.9 of the way to the square,
+  // whose corner is at 100/9, by 5e-5 at the origin.
+  const curve::PathD from{{0, 1, 1, 1, 1}, {-100, -100, 100, -100, 100, 100, -100, 100, -100, -99.9995}};
+  const double c = 100.0 / 9;
+  const curve::PathD to{{0, 1, 1, 1, 1}, {c, c, c + 5, c, c + 5, c + 5, c, c + 5, c, c}};
+  const auto a = s.path(0, data_of(from)), z = s.path(0, data_of(to)), tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, 0, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({0.9}));
+  s.base(one, P::TrimStart, constant({0.1}));  // to the end: the closing edge, not the whole contour
+  const auto two = morph(s, 0, one, tri, iv2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(10 * s.frame);  // as held at the second's start
+  const EvaluatedPath& drawn = geometry(scene, one);
+  ASSERT_NE(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Line)), drawn.verbs.end());
+  ASSERT_EQ(std::find(drawn.verbs.begin(), drawn.verbs.end(), std::uint8_t(curve::Verb::Close)), drawn.verbs.end());
+  const auto second = bake_of(*built, two);
+  ASSERT_TRUE(second);
+  EXPECT_EQ(second->source,
+            curve::align(curve::manim_points({drawn.verbs, drawn.points}), curve::manim_points(kTriangle),
+                         curve::MorphRule::Manim)
+                .source);
+}
+
+// Chains of Transforms of one object against the pinned Manim's (tests/parity/goldens/
+// v2_morph_chain.json, made by tests/parity/generators/v2_morph_chain.py, through Manim's Animation
+// API): each link's object at three progresses, points and style, every curve of Manim's
+// included (its count is the padding the links before gave it), within the 1e-12 of the other
+// morph goldens. The links play one after another over 20 frames each; a link Manim plays with
+// a rate whose value at 1 is r is a tween of progress to r, which is all a later link reads.
+TEST(MorphParity, AChainEqualsManimsChainOfTransforms) {
+  const auto g = json_lite::read_file(std::string(PALLADION_PARITY_GOLDENS) + "/v2_morph_chain.json");
+  ASSERT_EQ(g["manim"].s, "0.20.1");
+  double worst = 0;
+  int samples = 0;
+  for (const auto& c : g["cases"].a) {
+    SCOPED_TRACE(c["name"].s);
+    Package s;
+    const auto& links = c["links"].a;
+    std::vector<std::uint32_t> ivs, seq = {s.frames(2)};
+    for (std::size_t k = 0; k < links.size(); ++k) {
+      ivs.push_back(s.frames(20));
+      seq.push_back(ivs.back());
+    }
+    seq.push_back(s.frames(2));
+    s.t().root = s.seq(seq);
+    std::vector<std::uint32_t> shapes;
+    for (std::size_t k = 0; k < c["shapes"].a.size(); ++k) {
+      shapes.push_back(s.path(0, data_of(curve::path_of_manim_points(c["shapes"][k].numbers()))));
+      const auto st = c["styles"][k].numbers();
+      style(s, shapes.back(), {st[0], st[1], st[2]}, st[3], {st[4], st[5], st[6]}, st[7], st[8]);
+    }
+    std::vector<std::uint32_t> ms;
+    for (std::size_t k = 0; k < links.size(); ++k) {
+      ms.push_back(morph(s, 0, k == 0 ? shapes[0] : ms.back(), shapes[k + 1], ivs[k], links[k]["path_arc"].n));
+      s.tween(ms.back(), P::MorphProgress, ivs[k], constant({0}), constant({links[k]["rate_end"].n}));
+    }
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    for (const auto& x : c["samples"].a) {
+      const std::size_t k = std::size_t(x["link"].n);
+      SCOPED_TRACE("link " + std::to_string(k) + " at " + std::to_string(x["alpha"].n));
+      ASSERT_EQ(links[k]["rate_end"].n, 1.0);  // sampled on a linear progress
+      const EvaluatedScene scene = e->evaluate((2 + 20 * std::int64_t(k) + std::llround(x["alpha"].n * 20)) * s.frame);
+      const EvaluatedPath& path = geometry(scene, ms[k]);
+      const std::vector<double> got = curve::aligned_manim_points({path.verbs, path.points});
+      const auto want = x["points"].numbers();
+      ASSERT_EQ(got.size(), want.size());
+      double diff = max_diff(got, want);
+      const EvaluatedNode& n = scene.nodes[ms[k]];
+      const std::vector<double> paint = {n[P::FillColor][0],   n[P::FillColor][1],   n[P::FillColor][2],
+                                         n[P::FillOpacity][0], n[P::StrokeColor][0], n[P::StrokeColor][1],
+                                         n[P::StrokeColor][2], n[P::StrokeOpacity][0], n[P::StrokeWidth][0]};
+      diff = std::max(diff, max_diff(paint, x["style"].numbers()));
+      EXPECT_LE(diff, 1e-12);
+      if (std::isfinite(diff)) worst = std::max(worst, diff);
+      ++samples;
+    }
+  }
+  EXPECT_EQ(samples, 24);
+  std::printf("largest deviation from Manim's chain of Transforms: %.3g units\n", worst);
 }
 
 TEST(Morph, EndpointsAndTheIntervalAreChecked) {
@@ -1074,6 +1395,52 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
     EXPECT_EQ(built, !c.refused) << messages(d);
     EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), c.refused) << messages(d);
   }
+}
+
+// A held morph read as an endpoint (C3 AD15) is its points and style at its progress, so a
+// runtime input in that progress (its base value, a clip, or a node it reads) would be baked into
+// the morph that names it: refused. The same morph with no morph naming it is accepted, as a
+// morph's own progress may follow a slider.
+TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
+  for (const char* how : {"base", "clip", "read"})
+    for (const bool named : {true, false}) {
+      SCOPED_TRACE(std::string(how) + (named ? ", named" : ", not named"));
+      Package s;
+      const auto iv1 = s.frames(10), iv2 = s.frames(10);
+      s.t().root = s.seq({iv1, iv2, s.frames(2)});
+      const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+      const auto one = morph(s, 0, a, z, iv1);
+      const std::string h = how;
+      if (h == "base") {
+        s.base(one, P::MorphProgress, expr({s.slider("k").id}));
+      } else if (h == "clip") {
+        s.tween(one, P::MorphProgress, iv1, constant({0}), expr({s.slider("k").id}));
+      } else {
+        const auto t = tracker(s);
+        s.base(t, P::Value, expr({s.slider("k").id, s.b.constant(0).id}));
+        s.base(one, P::MorphProgress, expr({read(s, t, C::Property, 0, P::Value).id}));
+      }
+      const auto two = morph(s, 0, named ? one : z, tri, iv2);
+      ir::Diagnostics d;
+      const bool built = ir::build_package(s.wire(), d).has_value();
+      EXPECT_EQ(built, !named) << messages(d);
+      EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), named) << messages(d);
+      if (named)
+        EXPECT_NE(messages(d).find("node " + std::to_string(two) + "): a Morph is baked at build, but its source Morph (node " +
+                                   std::to_string(one) + ")'s progress"),
+                  std::string::npos)
+            << messages(d);
+    }
+  // A plain path may carry a progress (it does nothing there): on a slider it is no refusal of
+  // the morph that names the path, whose bake does not read it.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv, s.frames(2)});
+  const auto a = s.path(0, data_of(kSquare)), tri = s.path(0, data_of(kTriangle));
+  s.base(a, P::MorphProgress, expr({s.slider("k").id}));
+  morph(s, 0, a, tri, iv);
+  ir::Diagnostics d;
+  EXPECT_TRUE(ir::build_package(s.wire(), d).has_value()) << messages(d);
 }
 
 // ---------------------------------------------------------------- a Glyph's Choice (C3 AD9)
@@ -1568,6 +1935,53 @@ TEST(Morph, ASourceReadingAGroupsBoxInItsOwnCoordinatesIsNoCycle) {
   ir::Diagnostics d;
   EXPECT_TRUE(ir::build_package(s.wire(), d)) << messages(d);
   EXPECT_FALSE(d.contains("EXPR_READ_CYCLE")) << messages(d);
+}
+
+// Chains and framed reads together (C3 AD15 with V1's Read.frame): morph A lives in a group
+// moved off the origin; morph B starts from A held at its end, under a group placed by the box
+// of A's group in that group's own coordinates. B waits for A (its source, and what its parent
+// reads), the box at B's start is the held shape's in the group's frame (the group's own place
+// not in it), and B bakes from the held shape carried into its parent's space.
+TEST(Morph, AChainUnderAFramedBoxReadOfTheHeldMorphsGroup) {
+  Package s;
+  const auto iv1 = s.frames(10), iv2 = s.frames(10);
+  s.t().root = s.seq({iv1, iv2, s.frames(2)});
+  const auto g = s.group();
+  s.base(g, P::Translation, constant({2, 1, 0}));
+  const auto a = s.path(0, data_of(kSquare)), z = s.path(0, data_of(kRing)), tri = s.path(0, data_of(kTriangle));
+  const auto one = morph(s, g, a, z, iv1);
+  s.tween(one, P::MorphProgress, iv1, constant({0}), constant({1}));
+  const auto holder = s.group();
+  s.base(holder, P::Translation, expr({read(s, g, C::PointsBox, 3).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.pkg->composition->reads.back()->frame = g;
+  const auto two = morph(s, holder, one, tri, iv2);
+  s.tween(two, P::MorphProgress, iv2, constant({0}), constant({1}));
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto levels = plan_morphs(*built->container->package(), d);
+  ASSERT_TRUE(levels) << messages(d);
+  EXPECT_EQ(*levels, (std::vector<std::vector<std::uint32_t>>{{one}, {two}}));
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const EvaluatedScene scene = e->evaluate(10 * s.frame);  // B's start: A held at its end
+  const EvaluatedPath& held = geometry(scene, one);
+  double right = -INFINITY;
+  for (std::size_t k = 0; k + 1 < held.points.size(); k += 2) right = std::max(right, held.points[k]);
+  const double tx = scene.nodes[holder][P::Translation][0];
+  EXPECT_EQ(tx, right);  // in the group's frame: its own (2, 1) is not in it
+  // The ring's right edge, at 2 in the world, is at 0 in the group placed at (2, 1); in the
+  // world's coordinates the box would give 2.
+  EXPECT_EQ(right, 0.0);
+  std::vector<double> from = curve::aligned_manim_points({held.verbs, held.points});
+  for (std::size_t k = 0; k + 1 < from.size(); k += 2) {
+    from[k] = (from[k] + 2) - tx;  // through the group to the world, then into B's parent
+    from[k + 1] = from[k + 1] + 1;
+  }
+  const auto bake = bake_of(*built, two);
+  ASSERT_TRUE(bake);
+  EXPECT_LE(max_diff(bake->source, curve::align(from, curve::manim_points(kTriangle), curve::MorphRule::Manim).source),
+            1e-12);
 }
 
 /// A WarpClip on `node` over `interval`: (x, y) to (x + progress y, y).
