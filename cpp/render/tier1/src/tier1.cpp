@@ -561,6 +561,7 @@ struct Tier1Pass::Impl {
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
   BindGroupLayout* card_layouts[3] = {};  // the scene, the cards (gCard), the build (gBuild)
   RenderPipeline* card_build = nullptr;
+  std::uint32_t card_pipelines_made = 0;  // make_cards' creations (tests: 0 until a card, then 1)
   // The tile variant: its native pass, its scene layout, and the copy of its depth into Y10.
   std::unique_ptr<detail::TilePass> tile_pass;
   ShaderModule* tile_depth_module = nullptr;
@@ -684,6 +685,34 @@ struct Tier1Pass::Impl {
     }
     slot.resize(n);
   }
+
+  // The card-only pipelines (abuf_px_cs's card build; the tile pass's card pipeline), made on demand:
+  // a pass that has seen no card makes none (Tier1Pass::make_card_pipelines). Idempotent.
+  void make_cards() {
+    if (tile) {
+      card_pipelines_made += tile_pass->make_cards() ? 1u : 0u;
+      return;
+    }
+    if (card_build) return;
+    if (!card_module) {
+      const ShaderSource& src = shaders::tier1_card_build();
+      if (!(card_module = createShaderModule(dev, src)))
+        throw std::runtime_error(std::string("Tier1Pass: the device refused the shader module ") + src.name);
+      for (uint32_t g = 0; g < 3; ++g)
+        if (!(card_layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
+    }
+    RenderPipelineDesc c;  // no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
+    c.vertex = {card_module, "vsCard"};
+    c.fragment = {card_module, metal ? "fsCardBuildGated" : "fsCardBuild"};
+    c.bindGroupLayouts = card_layouts;
+    c.depth = {Format::Depth32Float, CompareOp::Always, false};
+    c.cullMode = CullMode::None;
+    c.sampleCount = 4;
+    c.label = "tier1.abuf_px_cs.build.cards";
+    if (!(card_build = dev.createRenderPipeline(c))) throw std::runtime_error("Tier1Pass: card build pipeline");
+    ++card_pipelines_made;
+  }
+
   ~Impl() { destroy_all(); }
 
   uint64_t most_nodes() const { return detail::most_nodes(limit, node_bytes, tile); }
@@ -713,18 +742,6 @@ struct Tier1Pass::Impl {
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
     resolve_module = module(shaders::tier1_resolve(), resolve_layouts, 2);
-    {  // cards: no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
-      card_module = module(shaders::tier1_card_build(), card_layouts, 3);
-      RenderPipelineDesc c;
-      c.vertex = {card_module, "vsCard"};
-      c.fragment = {card_module, metal ? "fsCardBuildGated" : "fsCardBuild"};
-      c.bindGroupLayouts = card_layouts;
-      c.depth = {Format::Depth32Float, CompareOp::Always, false};
-      c.cullMode = CullMode::None;
-      c.sampleCount = 4;
-      c.label = "tier1.abuf_px_cs.build.cards";
-      if (!(card_build = dev.createRenderPipeline(c))) throw std::runtime_error("Tier1Pass: card build pipeline");
-    }
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;
@@ -1097,6 +1114,9 @@ Tier1Pass::~Tier1Pass() = default;
 
 const Resolved3D& Tier1Pass::y10() const { return impl_->y10; }
 uint32_t Tier1Pass::bands() const { return impl_->bands; }
+void Tier1Pass::make_card_pipelines() { impl_->make_cards(); }
+std::uint32_t Tier1Pass::card_pipelines_made() const { return impl_->card_pipelines_made; }
+
 expr::PrepassStats Tier1Pass::prepass_stats() const { return impl_->prepass ? impl_->prepass->stats() : expr::PrepassStats{}; }
 uint64_t Tier1Pass::node_capacity() const { return impl_->node_cap; }
 uint64_t Tier1Pass::store_capacity() const { return impl_->store_cap; }
@@ -1126,6 +1146,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
   // A fragment's key holds the draw in 16 bits, and 0xFFFFFFFF is no draw (tier1_list.slang).
   if (uint64_t(ndraws) + ncards > 65535)
     refuse(ir::code("TIER1_DRAWS_EXCEEDED"), "tier1: " + std::to_string(ndraws) + " draws and " + std::to_string(ncards) + " cards, at most 65535");
+  if (ncards) I.make_cards();  // the card-only pipelines, on the first snapshot with a card (make_card_pipelines)
 
   PreparedPtr p(new Prepared);
   p->draw_count = ndraws + ncards;

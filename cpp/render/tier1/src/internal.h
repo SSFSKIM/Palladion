@@ -301,8 +301,11 @@ struct TileBindings {
 class TilePass {
  public:
   virtual ~TilePass() = default;
-  // Records one band of step `step` as one native pass.
+  // Records one band of step `step` as one native pass; a frame with cards needs make_cards first.
   virtual void record(rhi::CommandEncoder&, const Prepared&, std::uint32_t step, const TileBindings&) = 0;
+  // Makes the card pipeline if it is not made; true when this call made it. Throws std::runtime_error
+  // when the device refuses it.
+  virtual bool make_cards() = 0;
 };
 // The tile pass for a device with Metal 4 tile memory, else null. Throws std::runtime_error when the
 // device refuses its pipelines.

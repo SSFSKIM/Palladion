@@ -334,7 +334,6 @@ class MtlTilePass final : public TilePass {
 
     lib_ = lib;
     compiler_ = compiler;
-    card_ = render("vsTileCard", "fsTileCard", 0b11u, -1);  // cards shade through the loop (tier1_tile.slang)
     MTL4TileRenderPipelineDescriptor* td = [MTL4TileRenderPipelineDescriptor new];
     td.label = @"tier1.tile.resolve";
     td.tileFunctionDescriptor = function(lib, "tkTileResolve");
@@ -406,6 +405,14 @@ class MtlTilePass final : public TilePass {
     id<MTLRenderPipelineState> p = [compiler_ newRenderPipelineStateWithDescriptor:pd compilerTaskOptions:nil error:&e];
     if (!p) fail((std::string("render pipeline ") + fs).c_str(), e);
     return p;
+  }
+
+  // The card pipeline (cards shade through the loop, tier1_tile.slang): made by make_cards, never by a
+  // pass that has seen no card (Tier1Pass::make_card_pipelines says why).
+  bool make_cards() override {
+    if (card_) return false;
+    card_ = render("vsTileCard", "fsTileCard", 0b11u, -1);
+    return true;
   }
 
   // The opaque and build pipelines of a light form, made on its first use (in record). A creation

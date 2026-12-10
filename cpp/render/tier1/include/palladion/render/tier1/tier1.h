@@ -300,6 +300,16 @@ class Tier1Pass {
   // the counters' readback (a failed submission, rhi.h's mapRead).
   Usage check(std::uint32_t slot);
 
+  // Makes the card-only pipelines (abuf_px_cs's card build, the tile variant's card pipeline) if they
+  // are not made; prepare() calls it for a snapshot with a card. The constructor makes none: a pass
+  // that has seen no card holds no card pipeline. On the L4, the mesh build pass of a frame without a
+  // card was 0.10 ms (2.5%) slower while this gate's card build pipeline merely existed, with that
+  // pass's shaders byte-identical (K6.h report; the cause inside the driver is unknown, and a scene
+  // with cards still pays it). Throws std::runtime_error when the device refuses a pipeline.
+  void make_card_pipelines();
+  // How many times the card-only pipelines were made: 0 until a card, then 1 (tests).
+  std::uint32_t card_pipelines_made() const;
+
   // The expression pre-pass's counters since the pass was made (all zero until a frame with a
   // KernelGeometry draw made the pre-pass): a frame's evaluations by each evaluator are their change
   // across its prepass() calls.

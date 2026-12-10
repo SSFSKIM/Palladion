@@ -2362,6 +2362,43 @@ cf::Built tilted_card(double turn, bool backing, std::array<std::array<double, 2
                      false, edit);
 }
 
+// K6.h: a pass that has seen no card makes no card pipeline (tier1.h, make_card_pipelines). One pass
+// prepares and records three frames without a card, then three of a card on a plane that moves per
+// shutter step (four steps), then a cardless frame again: the card pipelines are made at the first card
+// snapshot, once, and every recording completes.
+TEST_P(FrameGpuTest, APassMakesItsCardPipelinesAtItsFirstCardAndOnlyThen) {
+  namespace t1 = palladion::render::tier1;
+  constexpr uint32_t W = 160, H = 90;
+  kit::Scene s(W, H, 1);
+  s.draw(s.quad_mesh({10, 10, 80, 60}, 5.0), 1, S::RadiometricDomain::DisplayReferred, true, {0.2, 0.6, 0.4}, 0.5, {0, 0, 0});
+  cf::Built plain;
+  s.finish(plain, "test:reinhard-w4", 4);
+  const cf::Built card = square_card(W, H, {{1.0, 0.0, 0.0}, {1.0, 3.0, 1.0}, {1.0, 6.0, 2.0}, {1.0, 9.0, 3.0}},
+                                     S::RadiometricDomain::DisplayReferred, {{{8, 0, 0, 8, 20, 20}, {1, 1, 1}}});
+  uint32_t seen = dev_->errorCount();
+  t1::Tier1Pass pass(*dev_, W, H, 1, {}, GetParam().variant);
+  EXPECT_EQ(pass.card_pipelines_made(), 0u) << "the constructor made a card pipeline";
+  auto frame = [&](const cf::Built& b) {
+    t1::PreparedPtr p = pass.prepare(*flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()), 4, input(b).resources);
+    pass.begin(0, *p);
+    rhi::CommandEncoder* e = dev_->beginCommands();
+    for (uint32_t k = 0; k < t1::Tier1Pass::steps_3d(*p); ++k) pass.record(*e, 0, *p, k);
+    dev_->wait(dev_->submit(e));
+    const t1::Usage u = pass.check(0);
+    EXPECT_FALSE(u.overflow);
+  };
+  for (int f = 0; f < 3; ++f) frame(plain);
+  EXPECT_EQ(pass.card_pipelines_made(), 0u) << "cardless frames made a card pipeline";
+  for (int f = 0; f < 3; ++f) {
+    frame(card);
+    EXPECT_EQ(pass.card_pipelines_made(), 1u) << "after card frame " << f;
+  }
+  frame(plain);
+  pass.make_card_pipelines();
+  EXPECT_EQ(pass.card_pipelines_made(), 1u) << "make_card_pipelines is not idempotent";
+  expect_no_new_errors(*dev_, seen, "render");
+}
+
 // The layers of one card lie in its plane, so they tie in depth and their order on the card decides
 // which is in front, at every sample, on every backend (K6.g; tier1.h, ties at equal depth): a tilted
 // card under a perspective camera, at 21 angles a quarter of a degree apart. Inside the white square
