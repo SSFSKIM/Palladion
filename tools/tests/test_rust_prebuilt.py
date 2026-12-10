@@ -337,3 +337,13 @@ def test_retargeting_a_directory_link_changes_the_key(env):
     assert rp.key_of(c, "release", CARGO, True) != k
     (c / "src/loop").symlink_to("..")  # a cycle ends the walk there
     rp.key_of(c, "release", CARGO, True)
+
+
+def test_no_integration_test_bakes_a_tool_path_at_compile_time():
+    """A stored test executable runs from every checkout with the same crate, so a path it holds
+    from `env!("CARGO_BIN_EXE_…")` names the checkout that built it, which may be gone. An
+    integration test reads the path when it runs, through its crate's tests/common/mod.rs (the
+    one file that may name the compile-time variable, as the fallback under plain `cargo test`)."""
+    baked = [str(p.relative_to(REPO)) for p in sorted((REPO / "rust").glob("*/tests/**/*.rs"))
+             if "CARGO_BIN_EXE_" in p.read_text() and p.relative_to(REPO).parts[-2:] != ("common", "mod.rs")]
+    assert baked == []
