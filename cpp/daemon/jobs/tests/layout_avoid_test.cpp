@@ -2330,4 +2330,49 @@ TEST(ViewGroupLayout, AnItemWhoseOwnWidthReadsTheCameraIsRefused) {
   EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
 }
 
+// The Visible and Opacity a sink under the group inherits from the group and its ancestors are held
+// to the closure's rule: a group whose Visible reads its own Translation (the camera's pan shows or
+// hides every obstacle under it) is refused by name, and the remedy as worded builds; a constant
+// Visible, or one reading a tracker under the group, builds.
+TEST(ViewGroupLayout, AnInheritedVisibleThatReadsTheCameraIsRefused) {
+  enum class Shown { Pan, Constant, Tracker };
+  const auto scene = [](Camera& c, Shown shown) {
+    c.p.base(c.g, P::Translation, et::constant({0, 0, 0}));
+    if (shown == Shown::Pan) {
+      c.p.base(c.g, P::Visible, et::expr({read(c.p, c.g, S::ReadChannel::Property, 0, P::Translation).id}));
+    } else if (shown == Shown::Constant) {
+      c.p.base(c.g, P::Visible, et::constant({1}));
+    } else {
+      S::NodeKindUnion k;
+      k.Set(S::TrackerT{});
+      const std::uint32_t t = c.keyed(c.p.add(std::move(k), c.g, "Tracker"), "t");
+      c.p.base(t, P::Value, et::constant({1, 0}));
+      c.p.base(c.g, P::Visible, et::expr({read(c.p, t, S::ReadChannel::Property, 0, P::Value).id}));
+    }
+    const std::uint32_t o = c.keyed(square(c.p, 0.3, {0, 0}, c.g), "o");
+    filled(c.p, o);
+    const std::uint32_t label = c.keyed(square(c.p, 0.2, {0, 0}, c.g), "label");
+    avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
+    return label;
+  };
+  {
+    Camera c;
+    const std::uint32_t label = scene(c, Shown::Pan);
+    const std::string m = refusal(c.p);
+    EXPECT_TRUE(has(m, "Path[label] (node 3, scene.py:13): its box reads the visible or opacity it inherits from Group[view] "
+                       "(node 1, scene.py:11), which reads the translation of Group[view] (node 1, scene.py:11), the "
+                       "camera's view group"))
+        << m;
+    EXPECT_TRUE(has(m, ", so its choice could follow the camera. Drop its avoid and the re-choice poses on it")) << m;
+    c.p.pkg->composition->nodes[label]->avoid.reset();
+    builds(c.p);
+  }
+  for (const Shown shown : {Shown::Constant, Shown::Tracker}) {
+    SCOPED_TRACE(shown == Shown::Constant ? "a constant Visible" : "a Visible reading a tracker under the group");
+    Camera c;
+    scene(c, shown);
+    builds(c.p);
+  }
+}
+
 }  // namespace
