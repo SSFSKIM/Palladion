@@ -129,15 +129,16 @@ def test_the_recorded_structures_are_the_daemons(tmp_path, monkeypatch) -> None:
 
 # -- refusals, each with its remedy as worded --------------------------------------------
 NO_KEY = (r"TransformMatchingShapes: <TexGlyph 0 'x' of MathTex> has no shape key: .*the provider its object was "
-          r"measured with reported none .*Make the two objects again with no measure provider set, so that "
-          r"palladion\.run\(scene\) measures them through the daemon, or morph them with ReplacementTransform")
+          r"measured with reported none \(one set by hand, such as a RecordedStructure whose items carry no shape: the "
+          r"daemon's measure and TypesetToolProvider report one\), which the glyph keeps\. Morph the two objects with "
+          r"ReplacementTransform$")
 
 
 def test_a_glyph_with_no_signature_is_refused_and_replacement_transform_builds() -> None:
-    """A provider that reports no signature (the stand-in's; `TypesetToolProvider`'s)
-    leaves the glyphs with no key: refused, naming the cause. The remedy
-    `ReplacementTransform`, on the very objects refused (declared without signatures),
-    builds; the other is the daemon's run below."""
+    """A provider that reports no signature (here the tests' stand-in, a recorded structure
+    whose items carry no shape) leaves the glyphs with no key: refused, naming the cause.
+    The one remedy, `ReplacementTransform`, applied as worded to the very objects refused
+    (declared without signatures), builds."""
     from palladion import ReplacementTransform
     from palladion.tex.tests.conftest import FakeStructures
 
@@ -403,28 +404,28 @@ def _run(scene, tmp_path):
     return _built(out / "cell.pldn")
 
 
-def test_the_no_signature_remedy_as_worded_builds_through_the_daemon(daemon, tmp_path) -> None:
-    """From the refused scene (its equations declared under a provider that reports no
-    signature), the remedy as worded: the provider set no more, the two objects made
-    again, `palladion.run(scene)`: the run measures them through the daemon and builds
-    Manim's four pairs."""
-    import palladion
-    from palladion.mobject.typeset import current_measure_provider
-    from palladion.tex.tests.conftest import FakeStructures
+@pytest.fixture
+def tool():
+    """The library's tool (`TypesetToolProvider`, which asks `pld-measure`), set."""
+    from palladion.tex import TypesetToolProvider
+    from palladion.tex.structure import typeset_tool
 
-    case = CASES[0]
-    with using_measure_provider(FakeStructures()):
-        scene, _ = _played(case)
-        with pytest.raises(NotImplementedError, match=NO_KEY):
-            scene.to_wire()
-    with using_measure_provider(None):
-        assert current_measure_provider() is None
-        a, b = signed.make("math", case["source"]), signed.make("math", case["target"])
-        scene = Scene(fps=30)
-        scene.add(a)
-        scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30))
-        morphs = _run(scene, tmp_path)
-    assert len(morphs) == len(case["pairs"])
+    exe = typeset_tool()
+    if exe is None:
+        if os.environ.get("PALLADION_REQUIRE_TYPESET_TOOL") == "1":
+            pytest.fail("PALLADION_REQUIRE_TYPESET_TOOL=1 and no pld-measure: build it or set PALLADION_TYPESET_TOOL")
+        pytest.skip("no pld-measure (build the release preset, or set PALLADION_TYPESET_TOOL)")
+    with using_measure_provider(TypesetToolProvider(exe)) as p:
+        yield p
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_the_librarys_tool_reports_signatures_so_its_glyphs_pair_as_the_daemons(case, tool) -> None:
+    """The refusal of a glyph with no signature is not reached through the library's tool:
+    `TypesetToolProvider` reports each item's signature (K3.i), so the objects it measures
+    key and pair as the daemon's measure has them."""
+    scene, _ = _played(case)
+    assert _pairs(Model(scene.to_wire())) == NAMED.get(case["name"], case)["pairs"]
 
 
 def test_frames_of_one_outline_pair_frame_into_frame_through_the_daemon(measuring, tmp_path) -> None:
