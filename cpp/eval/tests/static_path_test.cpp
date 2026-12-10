@@ -5,8 +5,8 @@
 // the world and in a moving frame), constant expressions, runtime inputs with two input sets, ProgressClips reading
 // their progress and their elapsed time, 3D content and an in-world card, layout
 // poses and travels, morphs (in and out of their spans, chained, painted after their end,
-// trimmed and dashed, under a moving parent and a view group, and unbaked at layout);
-// every frame of each, at 1, 2 and 8 shutter steps.
+// trimmed and dashed, under a moving parent and a view group, captured by a step, and
+// unbaked at layout); every frame of each, at 1, 2 and 8 shutter steps.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -953,6 +953,40 @@ TEST(StaticPathMorph, InsideItsSpanOutsideItAndAtEachEnd) {
     EXPECT_EQ(rerun_of(*e, frame).count(f.m), 0u);
     expect_steps_in_full(*e, frame);
   }
+}
+
+TEST(StaticPathMorph, ACaptureOfItsStyleTakenWhileItPlays) {
+  // A tracker's step (a zero-length ProgressClip) at frame 12, inside the morph's span, captures
+  // the morph's fill red as it is then; a square is placed by the tracker, live. A captured read
+  // is taken once, at its clip's start, so the tracker holds over every frame: before the step,
+  // its base value; from the frame that opens at it, the capture. Its frames are the reference's.
+  Package s;
+  Spans span{s, {}};
+  const auto m = square_to_triangle(s, span(5, 20));
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({0, 0}));
+  progress(s, t, P::Value, span(12, 0), {read(s, m, C::Property, 0, P::FillColor, true), s.b.constant(0)});
+  const auto placed = s.path(0, unit_square());
+  s.base(placed, P::Translation, expr({read(s, t, C::Property, 0, P::Value).id, s.b.constant(2).id, s.b.constant(0).id}));
+  style(s, placed, {0.2, 0.4, 0.8}, 1, {1, 1, 1}, 0.05);
+  span.finish(30);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  same_as_reference("morph-captured-style", *built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  for (std::int64_t frame = 0; frame < 30; ++frame) {
+    SCOPED_TRACE(frame);
+    EXPECT_EQ(rerun_of(*e, frame).count(t), 0u);
+    expect_steps_in_full(*e, frame);
+  }
+  // The capture is the morph's fill red at the step: neither the source's nor the target's.
+  const double at_step = impl.evaluate(12 * s.frame).nodes[m][P::FillColor][0];
+  EXPECT_GT(at_step, 0.0);
+  EXPECT_LT(at_step, 1.0);
+  EXPECT_EQ(impl.evaluate(20 * s.frame).nodes[t][P::Value][0], at_step);
+  EXPECT_EQ(impl.evaluate(11 * s.frame).nodes[t][P::Value][0], 0.0);
 }
 
 TEST(StaticPathMorph, AMorphNotPlayingLeavesTheWholeStaticPath) {
