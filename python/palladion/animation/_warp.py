@@ -290,20 +290,41 @@ def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
 NO_GEOMETRY = "SUBJECT_GEOMETRY_UNAVAILABLE"
 
 
-def shapes_form(h, name: str) -> str:
-    """How a refusal spells the shapes `h` (named `name` in the message) holds: its members
-    in a VGroup where each is a shape or a collection, else the leaves of its family (a
-    container whose member is a container, which a VGroup does not take)."""
-    if all(m.node is None or hasattr(m.node, "warp") for m in h.submobjects):
+def shapes_form(h, name: str) -> str | None:
+    """How a refusal spells the shapes `h` (named `name` in the message) holds, each checked on
+    `h` itself: `VGroup(*name.submobjects)` where a VGroup takes every member and each draws
+    a shape; else the VMobjects of its family with points, where a VGroup takes them, each
+    draws a shape and none is drawn by another of them; else None (no form that applies)."""
+    def shapes(ms) -> bool:
+        return bool(ms) and all(m._VECTOR and m.family_members_with_points() and
+                                all(hasattr(k.node, "warp") for k in m.family_members_with_points()) for m in ms)
+
+    if shapes(h.submobjects):
         return f"VGroup(*{name}.submobjects)"
-    return f"VGroup(*[m for m in {name}.get_family() if not m.submobjects])"
+    from palladion.mobject.vmobject import VMobject
+
+    picked = [m for m in h.family_members_with_points() if isinstance(m, VMobject)]
+    ids = {id(m) for m in picked}
+    if shapes(picked) and not any(id(k) in ids for m in picked for k in m.get_family()[1:]):
+        return f"VGroup(*[m for m in {name}.family_members_with_points() if isinstance(m, VMobject)])"
+    return None
+
+
+def _value(m) -> str:
+    """The form a refusal names for a tracker node: its value animated, where it is a
+    ValueTracker; else a ValueTracker to hold the value."""
+    from palladion.mobject.tracker import ValueTracker
+
+    if isinstance(m, ValueTracker):
+        return "animate its value instead: t.animate.set_value(v)"
+    return "hold the value in a ValueTracker instead, and animate that: ValueTracker(v).animate.set_value(w)"
 
 
 def warped(animation, members: list) -> list:
     """`members` (the drawn members a warp maps), refused at `animation`'s line where one's
     node has no geometry to warp, naming the form that builds for its kind: the shapes it
-    holds warped instead, the map written into a surface's function, or a tracker's value
-    animated."""
+    holds warped instead, the map written into a surface's function or a mesh's vertices,
+    or a tracker's value animated."""
     bare = [m for m in members if not hasattr(m.node, "warp")]
     if not bare:
         return members
@@ -314,8 +335,11 @@ def warped(animation, members: list) -> list:
     kind = m.node.type_name
     a = "an" if kind[:1] in "AEIOU" else "a"
     if isinstance(m.node, Tracker):
-        message = (f"{m!r} is {a} {kind} node, which holds a value, not points to warp; animate its value instead: "
-                   "t.animate.set_value(v)")
+        message = f"{m!r} is {a} {kind} node, which holds a value, not points to warp; {_value(m)}"
+    elif isinstance(m.node, Surface) and m.node.mesh is not None:
+        message = (f"{m!r} is {a} {kind} node drawn from a mesh, whose vertices are given when it is made, with no "
+                   "points of its own for a warp to map; transform its vertices instead and make the surface from "
+                   "them (for an affine map, apply the matrix to positions)")
     elif isinstance(m.node, Surface):
         message = (f"{m!r} is {a} {kind} node, whose geometry the build samples from its function, with no points of "
                    "its own to warp; write the map into that function instead, its progress a ValueTracker's value "
@@ -324,11 +348,14 @@ def warped(animation, members: list) -> list:
     elif m.submobjects:
         subject = m is animation.mobject
         form = shapes_form(m, "subject" if subject else "x")
-        nested = not form.endswith(".submobjects)")
         place = "as the subject" if subject else f"in its place, x being {m!r}"
-        message = (f"{m!r} is {a} {kind} node holding its members, with no points of its own to warp; "
-                   + (f"warp the shapes it holds instead: give {form} {place}" if nested else
-                      f"warp the members instead: give {form} {place}"))
+        message = f"{m!r} is {a} {kind} node holding its members, with no points of its own to warp; "
+        if form is None:
+            message += "it holds no shapes for a warp to map; warp a shape instead"
+        elif form.endswith(".submobjects)"):
+            message += f"warp the members instead: give {form} {place}"
+        else:
+            message += f"warp the shapes it holds instead: give {form} {place}"
     else:
         message = f"{m!r} is {a} {kind} node, which draws no points for a warp to map; warp a shape instead"
     raise DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *animation.site)

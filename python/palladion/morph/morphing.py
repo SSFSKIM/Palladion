@@ -297,42 +297,47 @@ class Morphing(ManimAnimation):
     def _refuse_no_points(self, bare: list):
         """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair
         (`(side, handle)`) drawn by a node with no control points, naming the form that
-        builds for its kind: a tracker's value animated, a fade where an end holds no
-        shapes, else the shapes they hold morphed one by one."""
-        from palladion.animation._warp import NO_GEOMETRY, shapes_form
+        builds for its kind: a tracker's value animated, the shapes they hold morphed one
+        by one where a form of them applies, else a fade."""
+        from palladion.animation._warp import NO_GEOMETRY, _value, shapes_form
         from palladion.core import Surface, Tracker
         from palladion.ir.diagnostics import DiagnosticError
 
         what = type(self).__name__
         tracker = next(((side, h) for side, h in bare if isinstance(h.node, Tracker)), None)
-        empty = next(((side, h) for side, h in bare if not h.submobjects), None)
+        forms = {side: shapes_form(h, side if h is self._end_root(side) else "x") for side, h in bare}
+        empty = next(((side, h) for side, h in bare if forms[side] is None), None)
         if tracker is not None:
             side, h = tracker
             message = (f"its {side} {h!r} is a {h.node.type_name} node, which holds a value, not control points for "
-                       "the morph to interpolate; animate its value instead: t.animate.set_value(v)")
+                       f"the morph to interpolate; {_value(h)}")
         elif empty is not None:
             side, h = empty
             keeps = self._replaced() is not self.mobject  # TransformFromCopy keeps its source on screen
             form = ("fade the target in instead: FadeIn(target)" if keeps else
                     "fade from one to the other instead: AnimationGroup(FadeOut(source), FadeIn(target))")
-            made = "whose geometry the build makes, with" if isinstance(h.node, Surface) else "which draws"
-            message = (f"its {side} {h!r} is a {h.node.type_name} node, {made} no control points for the morph to "
-                       f"interpolate; {form}")
+            if isinstance(h.node, Surface) and h.node.mesh is None:
+                made = "whose geometry the build makes, with no control points"
+            elif h.submobjects:
+                made = "which holds no shapes with control points"
+            else:
+                made = "which has no control points"
+            message = f"its {side} {h!r} is a {h.node.type_name} node, {made} for the morph to interpolate; {form}"
         else:
             one = len(bare) == 1
             names = " and ".join(f"its {side} {h!r}" for side, h in bare)
             kinds = " and ".join(dict.fromkeys(h.node.type_name for _, h in bare))
-            forms, nested = [], False
-            for side, h in bare:
-                root = h is (self.mobject if side == "source" else self.target_mobject)
-                form = shapes_form(h, side if root else "x")
-                nested = nested or not form.endswith(".submobjects)")
-                forms.append(f"{form} as the {side}" if root else f"{form} in its place, x being {h!r}")
+            given = [f"{forms[side]} as the {side}" if h is self._end_root(side) else
+                     f"{forms[side]} in its place, x being {h!r}" for side, h in bare]
+            nested = any(not forms[side].endswith(".submobjects)") for side, _ in bare)
             how = "the shapes they hold instead, shape by shape" if nested else "the items instead, item by item"
             message = (f"{names} {'is a' if one else 'are'} {kinds} node{'' if one else 's'} holding items, with no "
                        f"control points of {'its' if one else 'their'} own for the morph to interpolate; morph {how}: "
-                       f"give {' and '.join(forms)}")
+                       f"give {' and '.join(given)}")
         return DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *self.site)
+
+    def _end_root(self, side: str):
+        return self.mobject if side == "source" else self.target_mobject
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's."""

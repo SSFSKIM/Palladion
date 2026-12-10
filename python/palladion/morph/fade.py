@@ -164,7 +164,6 @@ class FadeTransform(ManimAnimation):
         from palladion.ir.diagnostics import DiagnosticError
         from palladion.layout import measure
         from palladion.mobject.handle import Mobject
-        from palladion.mobject.membership import owner_of
 
         tb = e.__traceback__
         while tb.tb_next is not None:
@@ -173,14 +172,13 @@ class FadeTransform(ManimAnimation):
         form = ("fade out the source and in the target by a shift given as numbers instead: "
                 "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the source's "
                 "place to the target's")
+        failed = tb.tb_frame.f_locals  # the read that failed names what it read
         if code is Mobject._point_groups.__code__:  # a node whose extent is the build's (a surface)
-            built = next((m for h in (g.handle, g.onto) for m in h.get_family()
-                          if type(m)._point_groups is Mobject._point_groups), None)
+            built = failed.get("self")
             name = f"{built!r} is a {built.node.type_name} node" if built is not None else "a subject is a node"
             why = f"{name}, whose geometry and box the build makes"
-        elif code is measure._ask.__code__:  # the provider does not answer the layout
-            laid = next((m for h in (g.handle, g.onto) for m in h.get_family()
-                         if measure.is_container(m) or measure.is_container(owner_of(m))), None)
+        elif code is measure._ask.__code__:  # the provider does not answer the layout of `root`
+            laid = failed.get("root")
             name = "the subject" if laid is None else repr(laid)
             why = (f"{name} has its box where a layout puts it, which the build solves and this run's measure does "
                    "not answer")

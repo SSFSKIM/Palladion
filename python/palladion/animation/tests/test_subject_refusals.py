@@ -9,11 +9,12 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 import palladion
-from palladion import (RIGHT, UP, AnimationGroup, Circle, FadeIn, FadeOut, ParametricSurface, Square, ValueTracker,
-                       VGroup)
+from palladion import (RIGHT, UP, AnimationGroup, Circle, FadeIn, FadeOut, Group, ParametricSurface, Square,
+                       ValueTracker, VGroup, VMobject)
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex, Grid
 from palladion.mobject import InWorld, Mobject
@@ -174,48 +175,77 @@ def test_a_fade_transform_of_a_subject_whose_box_python_cannot_read_is_refused_a
 
 
 # -- the forms named for other subjects of these kinds --------------------------------------------
-def _nested(up: bool = False):
-    """A row holding a row of a square (a layout container whose member is one too)."""
-    s = Flex(Flex(Square(), gap=0.5), gap=0.5)
+_SHAPES = "VGroup(*[m for m in {} if isinstance(m, VMobject)])"
+
+
+def _nested(up: bool = False, kind: str = "row"):
+    """A layout container whose members a VGroup does not take: a row holding a row of a square
+    and an empty row ("row"), or a row holding a plain Group of two shapes ("group")."""
+    if kind == "row":
+        s = Flex(Flex(Square(), Flex(), gap=0.5), gap=0.5)
+    else:
+        s = Flex(Group(Square(), Circle().shift(2 * RIGHT)), gap=0.5)
     return s.shift(2 * UP) if up else s
 
 
-def _leaves(h) -> VGroup:
-    """The form the refusals name for a container whose members are containers: its leaves."""
-    return VGroup(*[m for m in h.get_family() if not m.submobjects])
+def _shapes(h) -> VGroup:
+    """The form the refusals name for such a container, as worded."""
+    return VGroup(*[m for m in h.family_members_with_points() if isinstance(m, VMobject)])
 
 
-def test_a_warp_of_a_nested_layout_names_its_leaves_and_that_form_builds(pld_ir, tmp_path) -> None:
-    """`VGroup(*row.submobjects)` of a row whose member is a row raises; the form named for it
-    is the leaves of its family."""
+@pytest.mark.parametrize("kind", ["row", "group"])
+def test_a_warp_of_a_layout_whose_members_a_vgroup_does_not_take_names_its_shapes_and_that_form_builds(
+        kind, pld_ir, tmp_path) -> None:
+    """`VGroup(*row.submobjects)` of a row whose member is a row or a plain Group raises, and so
+    does a VGroup of its family's leaves where one is an empty row: the form named is the
+    VMobjects of its family with points."""
     def played(make) -> Scene:
-        s = _nested()
+        s = _nested(kind=kind)
         scene = Scene(fps=30)
         scene.add(s)
         scene.timeline = Sequential(make(s), Wait(0.5))
         return scene
 
     line = _here() + 1
-    message = _refused(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], s)), "SUBJECT_GEOMETRY_UNAVAILABLE",
-                       line)
-    assert ("warp the shapes it holds instead: give VGroup(*[m for m in subject.get_family() if not m.submobjects]) "
-            "as the subject") in message
-    _builds(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], _leaves(s))), pld_ir, tmp_path)
+    message = _refused(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], s)), NO, line)
+    form = _SHAPES.format("subject.family_members_with_points()")
+    assert f"warp the shapes it holds instead: give {form} as the subject" in message
+    _builds(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], _shapes(s))), pld_ir, tmp_path)
 
 
-def test_a_morph_between_nested_layouts_names_their_leaves_and_that_form_builds(pld_ir, tmp_path) -> None:
+@pytest.mark.parametrize("kind", ["row", "group"])
+def test_a_morph_between_layouts_whose_members_a_vgroup_does_not_take_names_their_shapes_and_that_form_builds(
+        kind, pld_ir, tmp_path) -> None:
     def played(make) -> Scene:
-        a, b = _nested(), _nested(up=True)
+        a, b = _nested(kind=kind), _nested(up=True, kind=kind)
         scene = Scene(fps=30)
         scene.add(a)
         scene.timeline = Sequential(make(a, b), Wait(0.5))
         return scene
 
     line = _here() + 1
-    message = _refused(played(lambda a, b: palladion.ReplacementTransform(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
-    assert ("give VGroup(*[m for m in source.get_family() if not m.submobjects]) as the source and "
-            "VGroup(*[m for m in target.get_family() if not m.submobjects]) as the target") in message
-    _builds(played(lambda a, b: palladion.ReplacementTransform(_leaves(a), _leaves(b))), pld_ir, tmp_path)
+    message = _refused(played(lambda a, b: palladion.ReplacementTransform(a, b)), NO, line)
+    assert (f"give {_SHAPES.format('source.family_members_with_points()')} as the source and "
+            f"{_SHAPES.format('target.family_members_with_points()')} as the target") in message
+    _builds(played(lambda a, b: palladion.ReplacementTransform(_shapes(a), _shapes(b))), pld_ir, tmp_path)
+
+
+def test_a_warp_of_a_layout_that_holds_no_shapes_says_so_and_warping_a_shape_builds(pld_ir, tmp_path) -> None:
+    def played(make) -> Scene:
+        s = Flex(Flex(), gap=0.5)
+        scene = Scene(fps=30)
+        scene.add(s)
+        scene.timeline = Sequential(make(s), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], s)), NO, line)
+    assert "it holds no shapes for a warp to map; warp a shape instead" in message
+    assert "VGroup" not in message
+    square = Square()
+    scene = played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], square))
+    scene.add(square)
+    _builds(scene, pld_ir, tmp_path)
 
 
 def test_a_warp_of_a_value_tracker_names_the_value_animation_and_that_form_builds(pld_ir, tmp_path) -> None:
@@ -250,10 +280,64 @@ def test_a_morph_of_a_value_tracker_names_the_value_animation_and_that_form_buil
     _builds(played(lambda t, u: t.animate.set_value(1.0)), pld_ir, tmp_path)
 
 
+@pytest.mark.parametrize("name", ["ApplyMatrix", "ReplacementTransform"])
+def test_a_tracker_node_that_is_no_value_tracker_is_told_to_make_one_and_that_builds(name, pld_ir, tmp_path) -> None:
+    """`t.animate.set_value` is a ValueTracker's: a handle of a bare tracker node is told to hold
+    its value in a ValueTracker, and animating one builds."""
+    from palladion.core import Tracker
+
+    t, u = Mobject(Tracker()), Mobject(Tracker())
+    scene = Scene(fps=30)
+    scene.add(t)
+    if name == "ApplyMatrix":
+        animation, line = palladion.ApplyMatrix([[1, 1], [0, 1]], t), _here()
+    else:
+        animation, line = palladion.ReplacementTransform(t, u), _here()
+    scene.timeline = Sequential(animation, Wait(0.5))
+    message = _refused(scene, NO, line)
+    assert "set_value" not in message.split("instead")[0]
+    assert "hold the value in a ValueTracker instead, and animate that: ValueTracker(v).animate.set_value(w)" in message
+    v = ValueTracker(0.0)
+    scene = Scene(fps=30)
+    scene.add(v)
+    scene.timeline = Sequential(v.animate.set_value(1.0), Wait(0.5))
+    _builds(scene, pld_ir, tmp_path)
+
+
+def _mesh(positions):
+    from palladion.core import Surface
+
+    return Mobject(Surface(positions=positions, indices=np.array([[0, 1, 2], [0, 2, 3]])))
+
+
+def test_a_warp_of_a_mesh_surface_is_told_to_transform_its_vertices_and_that_builds(pld_ir, tmp_path) -> None:
+    """A mesh's points are its vertices, given when it is made: no function to write a map into.
+    Applying the matrix to its positions, as the message says, builds."""
+    positions = np.array([[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]])
+    m = palladion.ApplyMatrix([[1, 1], [0, 1]], _mesh(positions)).initialize_matrix([[1, 1], [0, 1]])
+
+    def played(make) -> Scene:
+        s = _mesh(positions)
+        scene = Scene(fps=30)
+        scene.add(*_camera(), s)
+        scene.timeline = Sequential(make(s), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda s: palladion.ApplyMatrix([[1, 1], [0, 1]], s)), NO, line)
+    assert "ParametricSurface" not in message
+    assert ("transform its vertices instead and make the surface from them (for an affine map, apply the matrix to "
+            "positions)") in message
+    scene = Scene(fps=30)
+    scene.add(*_camera(), _mesh(positions @ m.T))
+    scene.timeline = Sequential(Wait(0.5))
+    _builds(scene, pld_ir, tmp_path)
+
+
 def test_a_fade_transform_of_a_group_holding_a_row_builds_as_before(pld_ir, tmp_path) -> None:
     """The animation reads the group's box through its view, which needs no layout measure:
     no refusal reads it beforehand by another route."""
-    from palladion import FadeTransform, Group
+    from palladion import FadeTransform
 
     a, b = Group(Flex(Square())), Group(Flex(Square())).shift(2 * UP)
     scene = Scene(fps=30)
@@ -296,3 +380,21 @@ def test_the_pieces_of_a_laid_out_row_name_their_second_blocker_and_the_whole_do
     blocker = ("and where a measure answers the layout, the pieces would still stretch each item, which a laid-out "
                "item takes only as a translation")
     assert blocker in pieces and blocker not in whole
+
+
+def test_a_fade_transform_names_the_end_whose_box_could_not_be_read(pld_ir, tmp_path) -> None:
+    """The source, a group holding a row, is read through the view; the target's row is the read
+    that fails, and the message names it, not the source's."""
+    from palladion import FadeTransform
+
+    def played(make) -> Scene:
+        a, b = Group(Flex(Square(), key="left")), Flex(Square(), key="right").shift(2 * UP)
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(make(a, b), Wait(0.5))
+        return scene
+
+    line = _here() + 1
+    message = _refused(played(lambda a, b: FadeTransform(a, b)), NO, line)
+    assert "'right'" in message and "'left'" not in message
+    _builds(played(lambda a, b: AnimationGroup(FadeOut(a, shift=2 * UP), FadeIn(b, shift=2 * UP))), pld_ir, tmp_path)
