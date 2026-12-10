@@ -29,7 +29,13 @@ timeout = 40
 # 2D-only frame and `xbackend-3d` for a frame with Tier-1 content
 # (examples/tools/examples_xbackend.py). One package on both sides (root I3: the package crosses
 # hosts), so the verdict is about the backends and not the builders' maths libraries. Rendering
-# reads no blob, so the job carries none.
+# reads no blob, so the job carries none. Which scenes: every line of examples/SUPPORTED (a scene
+# with no artifacts fails). Which frames: four, chosen from the kept render's frame count and the
+# class (2D-only or Tier-1) of 32 probe frames so that each class present is compared; both hosts
+# derive the same four by rule, and the reference must be Metal, the candidate Vulkan
+# (replay_check.xbackend_choice). Bound: an entity buffer is 4 bytes a pixel, uncompressed, and
+# the frames are 640x360 (0.9 MB); four at 4K (33 MB each) would pass the replay job's 64 MiB
+# artifact cap, so a supported scene at more than about 1920x1080 needs another carrier first.
 # In `premerge` again since K6.g: foundation_seams' frame 1695 had failed all three xbackend-3d
 # checks (6.81e-4 of pixels beyond one code, largest difference 143 codes, 2.56e-4 of entity ids
 # differing) because a tilted card's layers took their depths from their own quads, which the two

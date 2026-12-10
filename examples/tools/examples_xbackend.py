@@ -1,12 +1,17 @@
 """K9's member of `xbackend` (C1 FD15): the example scenes' frames on Metal (the mini) against
 the same frames of the same package on Vulkan (this host, the L4, in the `cross` role).
 
-`replay` on the mini leaves, per scene of examples/SUPPORTED, the package it built
-(DIR/<scene>/run/scene.pldn, with report.json naming its preset and size) and four frames
-rendered from it with no cache, as DIR/<scene>/xbackend/<frame>.png with frames.json saying
-whether each ran the 3D pass and, for one that did, its entity buffer <frame>.entity. This
-script renders those frames of that same package here, the same way (`replay_check`'s
-`xbackend_frames`), and compares each pair with K4's pld-compare under FD15's profile for it:
+`replay` on the mini leaves, per scene of examples/SUPPORTED, the package it built and the
+render it kept (DIR/<scene>/run/: scene.pldn, frames.json, report.json naming its preset and
+size) and four frames rendered from it with no cache, chosen to cover each class of frame
+(2D-only, Tier-1 content) among 32 probes, as DIR/<scene>/xbackend/<frame>.png with frames.json
+(the frame count, each probe's class, the device, and per frame whether it ran the 3D pass and,
+for one that did, its entity buffer <frame>.entity). This script takes the scenes from
+examples/SUPPORTED, not from the artifacts, so a scene with none fails; derives the frames from
+the kept render's frame count and the choice rule, so a manifest that lists other or fewer
+frames fails; requires the reference from Metal; renders the same package here the same way
+(`replay_check`'s `xbackend_frames`), requiring Vulkan, the same probe classes and the same
+frames; and compares each pair, by frame id, with K4's pld-compare under FD15's profile for it:
 `within-1` (every pixel within one code) for a 2D-only frame, `xbackend-3d` (which includes the
 entity measure) for a frame with Tier-1 content. Both sides render one package because the
 package is what crosses hosts (root I3): a package built on each host would compare the
@@ -32,15 +37,35 @@ ROOT = Path(__file__).resolve().parents[2]
 COMPARE = ROOT / "build" / "release" / "bin" / "pld-compare"
 
 
-def render_here(mac_scene: Path, frames: list[int], env: dict[str, str], out: Path) -> list[str]:
-    """Renders the mini's listed frames of the mini's package on this host into `out`, as replay
-    did there; returns the failures."""
+def sized_of(mac_scene: Path) -> list[str]:
     report = json.loads((mac_scene / "run" / "report.json").read_text())
     size = report.get("size") or [0, 0]
-    sized = ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
-    result: dict = {"failures": []}
-    replay_check.xbackend_frames(mac_scene / "run" / "scene.pldn", frames, sized, env, out, result)
-    return result["failures"]
+    return ["--preset", report["preset"]] + (["--size", f"{size[0]}x{size[1]}"] if size[0] else [])
+
+
+def frame_count(mac_scene: Path) -> int:
+    """The frame count of the render the mini kept, from which the frames compared are derived."""
+    return len(json.loads((mac_scene / "run" / "frames.json").read_text())["frames"])
+
+
+def manifest_problems(m: dict, count: int, backend: str) -> list[str]:
+    """What is wrong with one host's xbackend manifest for a scene of `count` frames: its count,
+    its probes (exactly the probe frames, each once), its frames (exactly xbackend_choice of its
+    own probes, each once) and its device's backend."""
+    out = []
+    if m.get("count") != count:
+        out.append(f"count {m.get('count')}, the kept render has {count}")
+    probes = [p["frame"] for p in m.get("probes", [])]
+    if probes != replay_check.xbackend_probes(count):
+        out.append(f"probes {probes} are not the probe frames of {count}")
+        return out
+    want = replay_check.xbackend_choice(count, {p["frame"]: bool(p["tier1"]) for p in m["probes"]})
+    got = [f["frame"] for f in m.get("frames", [])]
+    if got != want:
+        out.append(f"frames {got}, the rule asks for {want}")
+    if not str(m.get("device", "")).startswith(backend + " "):
+        out.append(f"rendered on {m.get('device')!r}, not {backend}")
+    return out
 
 
 def compare(scene: str, f: dict, g: dict, mac: Path, here: Path, out: Path) -> dict:
@@ -60,17 +85,45 @@ def compare(scene: str, f: dict, g: dict, mac: Path, here: Path, out: Path) -> d
     return {**row, "pass": passed, "report": report.name, **({} if passed else {"why": (p.stdout + p.stderr)[-1500:]})}
 
 
+def check_scene(scene: str, mac: Path, env: dict[str, str], rt: Path, out: Path) -> list[dict]:
+    """The rows of one supported scene: one failing row when an artifact or a manifest is wrong,
+    else one row per compared frame."""
+    fail = lambda why: [{"scene": scene, "pass": False, "why": why}]  # noqa: E731
+    ms = mac / scene
+    try:
+        count = frame_count(ms)
+        reference = json.loads((ms / "xbackend" / "frames.json").read_text())
+        sized = sized_of(ms)
+    except (OSError, KeyError, ValueError, TypeError) as e:
+        return fail(f"the mini's artifacts for this supported scene: {type(e).__name__}: {e}")
+    if problems := manifest_problems(reference, count, "metal"):
+        return fail("the mini's manifest: " + "; ".join(problems))
+    here = rt / scene
+    result: dict = {"failures": []}
+    replay_check.xbackend_frames(ms / "run" / "scene.pldn", count, sized, env, here, result)
+    if result["failures"]:
+        return fail("; ".join(result["failures"]))
+    candidate = json.loads((here / "frames.json").read_text())
+    if problems := manifest_problems(candidate, count, "vulkan"):
+        return fail("this host's manifest: " + "; ".join(problems))
+    # The same frames, by id: both lists are xbackend_choice of their own probes, so a difference
+    # in which probes ran the 3D pass shows here.
+    if [p["tier1"] for p in reference["probes"]] != [p["tier1"] for p in candidate["probes"]]:
+        differ = [p["frame"] for p, q in zip(reference["probes"], candidate["probes"]) if p["tier1"] != q["tier1"]]
+        return fail(f"the hosts disagree on which probe frames ran the 3D pass: {differ}")
+    theirs = {g["frame"]: g for g in candidate["frames"]}
+    return [compare(scene, f, theirs[f["frame"]], ms / "xbackend", here, out) for f in reference["frames"]]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("mac")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("mac", type=lambda p: Path(p).resolve())
+    ap.add_argument("--out", required=True, type=lambda p: Path(p).resolve())
     a = ap.parse_args()
-    mac, out = Path(a.mac), Path(a.out)
+    mac, out = a.mac, a.out
     out.mkdir(parents=True, exist_ok=True)
-    scenes = sorted(d.parent.name for d in mac.glob("*/xbackend"))
-    results, ok = [], bool(scenes)
-    if not scenes:
-        print("examples-xbackend: the mini's replay left no xbackend frames")
+    scenes = [replay_check.scene_name(s) for s, _ in replay_check.supported()]
+    results = []
     with tempfile.TemporaryDirectory(prefix="pldxb-", dir="/tmp") as rt:
         runtime = Path(rt) / "rt"
         runtime.mkdir(mode=0o700)
@@ -78,23 +131,10 @@ def main() -> int:
         env.update(PALLADION_RUNTIME_DIR=str(runtime), PALLADION_CACHE_DIR=str(Path(rt) / "cache"))
         try:
             for scene in scenes:
-                here = Path(rt) / scene
-                try:
-                    listed = json.loads((mac / scene / "xbackend" / "frames.json").read_text())["frames"]
-                    failures = render_here(mac / scene, [f["frame"] for f in listed], env, here)
-                except (OSError, KeyError, ValueError) as e:  # the mini's replay left this scene incomplete
-                    failures = [f"the mini's artifacts: {type(e).__name__}: {e}"]
-                if failures:
-                    results.append({"scene": scene, "pass": False, "why": "; ".join(failures)})
-                    ok = False
-                    continue
-                mine = json.loads((here / "frames.json").read_text())["frames"]
-                for f, g in zip(listed, mine):
-                    r = compare(scene, f, g, mac / scene / "xbackend", here, out)
-                    ok = ok and r["pass"]
-                    results.append(r)
+                results += check_scene(scene, mac, env, Path(rt), out)
         finally:
             replay_check.daemon(env, "stop")
+    ok = bool(scenes) and all(r["pass"] for r in results)
     (out / "examples-xbackend.json").write_text(json.dumps(results, indent=2) + "\n")
     for r in results:
         print(f"examples-xbackend: {r['scene']} {r.get('frame', '')} {r.get('profile', '')}: "
