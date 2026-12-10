@@ -914,9 +914,13 @@ class PresenceMixin:
         """Puts on the scene every value tracker the scene reads or animates that is not on
         it: a tracker has no geometry and no presence, and a read names a node of the scene."""
         from palladion.core import Tracker
+        from palladion.expr import Expr
 
         view = self.s.__dict__.get("_view")  # the camera's group, put in only at the end (`view.py`)
-        reads = _reads_in_scene(self.core.root, self.extra_exprs + (_stated_exprs(view) if view is not None else []))
+        mine = [] if view is None else _stated_exprs(view) + [
+            x for c in view.clips() for v in (c.start, c.end, c.expr, c.rate, c.spring)
+            for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr)]  # its authored clips too
+        reads = _reads_in_scene(self.core.root, self.extra_exprs + mine)
         stack = [r.node for r in reads] + [n for n, _ in self.touched.values()]
         seen = set()
         while stack:

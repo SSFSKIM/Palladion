@@ -105,22 +105,20 @@ class _Place:
 def wire(scene) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
+    view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     try:
         compiler = Compiler(scene)
         core = scene.core
-        view = scene.__dict__.get("_view")  # the camera's view group: the compile may write it (`view.py`)
-        try:
-            with core.compiling(also=compiler.outside() + ([view] if view is not None else [])):
-                compiler.compile()
-                from .view import emit
+        with core.compiling(also=compiler.outside() + ([view] if view is not None else [])):
+            compiler.compile()
+            from .view import emit
 
-                emit(scene)
-                raise _Rollback(core.to_wire())
-        except _Rollback as done:
-            return done.wire
-        finally:
-            scene._view = view  # a group an animation made during the compile goes with it (`view_group`)
+            emit(scene)
+            raise _Rollback(core.to_wire())
+    except _Rollback as done:
+        return done.wire
     finally:
+        scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
 

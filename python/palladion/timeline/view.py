@@ -156,22 +156,24 @@ def _elide(root: Node, g: Node) -> None:
     """A still camera's group is not put in, so a read of it answers what it would: a
     property its value (the identity's, or a value stated on it, which is the default),
     its world transform the identity, and its box the root's (it would hold every child of
-    the root, at the identity)."""
+    the root, at the identity); a read framed at it is framed at the root."""
     from palladion.core.nodes import Prop
 
     names = {p.pid: name for name in dir(type(g)) if isinstance(p := getattr(type(g), name, None), Prop)}
 
     def leaf(e):
-        if e.op != ExprOp.Read or e.owner.node is not g:
+        if e.op != ExprOp.Read:
             return None
         o = e.owner
+        if o.node is not g:  # a read framed at the group answers at the root, which it would hang from
+            return X.read(replace(o, frame=root)) if o.frame is g else None
         if o.channel == "property":
             v = g.base(names[o.property])
             v = v[o.component] if isinstance(v, tuple) else v
             return v if isinstance(v, X.Expr) else X.const(float(v))
         if o.channel == "world":
             return X.const(1.0 if o.component in (0, 5, 10, 15) else 0.0)
-        return X.read(replace(o, node=root, frame=None))
+        return X.read(replace(o, node=root, frame=None if o.frame is None else root))
 
     _replace_reads(root, leaf)
 
@@ -216,7 +218,8 @@ def _stroke_scale(g: Node) -> None:
         raise NotImplementedError(
             f"the 2D camera's frame is not one positive zoom ({uneven}): a stroke has one width, which cannot "
             "follow two zooms, and a frame's width and height are extents, never 0 or negative; zoom the frame "
-            "evenly and by a positive factor, one for its width and its height")
+            "evenly and by a positive factor, one for its width and its height: set it with set_frame(scene, "
+            "center, height) and animate it with frame_changes")
     g.stroke_scale = stroke_scale_of(g)
 
 
@@ -236,20 +239,32 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     numbers or expressions, so a camera can follow a read of its content) and height
     `height` (a positive number) in the scene's coordinates, either kept where not given.
     The group's scale is the magnification `k = H / height` (H the scene's frame height),
-    one value for x and y, and its translation `-k · center`."""
+    one value for x and y, and its translation `-k · center`. A centre that follows a
+    value (an expression) is taken at the magnification in effect, the group's scale read
+    live, so a zoom keeps it centred during the zoom and after it. A height not given
+    keeps the zoom, which must be a positive number."""
     from palladion.mobject.values import fold
 
     g = view_group(scene)
-    c = frame_of(scene)[0] if center is None else (fold(center[0]), fold(center[1]))
     if height is None:
         k = fold(g.base("scale")[0])  # kept as it is
+        if isinstance(k, X.Expr) or not k > 0:
+            raise ValueError(f"the camera's frame keeps its zoom where no height is given, and its zoom is not a "
+                             f"positive number ({k!r}): give the frame's height, set_frame(scene, center=..., "
+                             "height=<a positive number>)")
     else:
         h = float(height)
         if not h > 0:
             raise ValueError(f"the camera's frame has a positive height, not {h}: zoom by a positive factor")
         k = frame_height(scene) / h
+    c = frame_of(scene)[0] if center is None else (fold(center[0]), fold(center[1]))
     g.scale = (k, k, 1.0)
-    g.translation = (-k * c[0], -k * c[1], 0.0)
+    if any(isinstance(x, X.Expr) for x in c):  # followed: at the magnification in effect
+        live = g.read("scale", 0)
+        g.translation = (-live * c[0], -live * c[1], 0.0)
+    else:
+        g.translation = (-k * c[0], -k * c[1], 0.0)
+    scene._view_centre = c
 
 
 def frame_of(scene) -> tuple[tuple, float]:
@@ -262,7 +277,17 @@ def frame_of(scene) -> tuple[tuple, float]:
         return (0.0, 0.0), frame_height(scene)
     k = fold(g.base("scale")[0])
     t = [fold(x) for x in g.base("translation")]
+    if _followed(g) and scene.__dict__.get("_view_centre") is not None:  # the centre set_frame followed
+        return scene.__dict__["_view_centre"], fold(frame_height(scene) / k)
     return (fold(-t[0] / k), fold(-t[1] / k)), fold(frame_height(scene) / k)
+
+
+def _followed(g: Node) -> bool:
+    """Whether the group's translation follows a value (`set_frame`'s followed centre, at
+    the group's scale read live)."""
+    from palladion.mobject.values import fold
+
+    return any(isinstance(fold(x), X.Expr) for x in g.base("translation"))
 
 
 def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
@@ -270,9 +295,12 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
     centre `center` and height `height` (either kept where not given), as Manim's
     `camera.frame.animate.move_to(c).set(height=h)` does: Manim interpolates the frame's
     points, so the centre and the height are linear in the (rated) progress, and the
-    magnification `k = H / h` is not. `rate(p)` is that progress (linear when None).
-    The group's scale is `(k, k, 1)` and its translation `-k · c`, the start read from
-    the group's current values (its scale captured at the start)."""
+    magnification `k = H / h` is not. `rate(p)` is that progress (linear when None), one
+    of `palladion.rate`'s that stay in [0, 1] (`_IN_UNIT`, by identity), so the height
+    `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
+    and its translation `-k · c`, the start read from the group's current values (its
+    scale captured at the start); a followed centre (`set_frame`) is kept where no centre
+    is given, at the magnification in effect."""
     from .animation import Change
 
     g, H = view_group(scene), frame_height(scene)
@@ -281,18 +309,18 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
     c1 = None if center is None else (float(center[0]), float(center[1]))
     if h1 is not None and not h1 > 0:
         raise ValueError(f"the camera's frame has a positive height, not {h1}: zoom by a positive factor")
-    if h1 is not None and rate is not None and rate not in _IN_UNIT:
+    if h1 is not None and rate is not None and not any(rate is f for f in _IN_UNIT):
         raise ValueError(
             f"the camera's frame zooms by the rate {getattr(rate, '__name__', rate)!r}, which is not known to stay in "
-            "[0, 1]: its height h0 + r(p)(h1 - h0) could overshoot through 0, which turns the picture over, and the "
-            "start height h0 is the frame's when the animation starts, which the build's solve places; zoom by a "
-            "rate that does not overshoot (linear, smooth, or another of palladion.rate's that stays in [0, 1])")
+            "[0, 1]: its height (1 - r(p)) h0 + r(p) h1 could overshoot through 0, which turns the picture over, and "
+            "the start height h0 is the frame's when the animation starts, which the build's solve places; remove "
+            "`rate_func` (Manim's default, `smooth`)")
 
     def k_at(p, k0):
         if h1 is None:
             return k0
-        h0 = H / k0
-        return H / (h0 + r(p) * (h1 - h0))
+        h0, q = H / k0, r(p)
+        return H / ((1 - q) * h0 + q * h1)
 
     def scale(p, cur):
         k = k_at(p, cur[0])
@@ -309,7 +337,7 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
     out = []
     if h1 is not None:
         out.append(Change(g, "scale", scale))
-    if h1 is not None or c1 is not None:
+    if c1 is not None or (h1 is not None and not _followed(g)):  # a followed centre follows the scale itself
         out.append(Change(g, "translation", translation))
     return out
 
@@ -339,7 +367,9 @@ def _uneven(g: Node) -> str | None:
     def where(c) -> str:
         return f"a change of its scale at {c.site[0]}:{c.site[1]}"
 
-    why = form(tuple(g.base("scale")))
+    x = fold(_plain(g.base("scale")[0]))
+    why = "its scale is not a positive number (an expression)" if isinstance(x, X.Expr) else form(
+        tuple(g.base("scale")))
     if why:
         return f"{why}: its scale is {tuple(g.base('scale'))}"
     for c in g.clips("scale"):
@@ -441,7 +471,7 @@ def _choose_frames(root: Node, g: Node) -> None:
         if e.op != ExprOp.Read or e.owner.channel not in _SPATIAL:
             return None
         o = e.owner
-        if o.node is root and o.channel != "world":
+        if o.node is root and o.channel != "world" and (o.frame is None or o.frame is root):
             return X.read(replace(o, node=g, frame=g))
         if id(o.node) in content and (o.frame is None or o.frame is root):
             return X.read(replace(o, frame=g))
