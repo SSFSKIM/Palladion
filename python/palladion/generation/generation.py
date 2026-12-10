@@ -128,10 +128,13 @@ def _conditioning(scene, references, reference_video, first=None, last=None, ass
         out.append({"role": role, "source": src})
     if isinstance(references, (str, _Generated, ConditioningFrame)):
         references = (references,)
-    if not isinstance(references, (tuple, list)):
+    try:
+        references = iter(references)
+    except TypeError:
         file, line = call_site()
-        raise RequestRefused("MANIFEST_INVALID", f"{asset_id}: references= is a frame, an image, a blob id or a "
-                             f"tuple of them, not {type(references).__name__}: drop references=", file, line)
+        raise RequestRefused("MANIFEST_INVALID", f"{asset_id}: references= is a frame, an image, a blob id or an "
+                             f"iterable of them, not {type(references).__name__}: drop references=",
+                             file, line) from None
     for r in references:
         what = repr(r.asset_id) if isinstance(r, _Generated) else repr(r)
         out.append({"role": "reference", "source": _source(scene, r, "reference", _drop("reference", what=what))})
@@ -255,8 +258,12 @@ def _validator_drop(request: dict, where: str, message: str) -> str | None:
         return None
     if "last_frame requires a first_frame" in message:
         return "drop last="
-    if "together with first/last frames" in message:
-        return "drop references="
+    if "together with first/last frames" in message:  # the reference arguments given, all of them
+        given = [a for role, a in (("reference", "references="), ("reference_video", "reference_video="))
+                 if any(c["role"] == role for c in cond)]
+        return "drop " + " and ".join(given)
+    if "together with a reference video" in message:
+        return "drop reference_video="
     m = re.search(r"accepts no (\w+) input", message)
     if m:
         role = m.group(1)
