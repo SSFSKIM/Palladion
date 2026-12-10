@@ -240,6 +240,59 @@ def LaggedGroups() -> Scene:
                   Wait(0.2))
 
 
+# ---------------------------------------------------------------------------- animations
+# Manim's `self.play(*anims, run_time=1)` sets the run time on each animation; an
+# animation that introduces its mobject (a fade in, a creation) needs no `add` first.
+def FadeWithShiftAndScale() -> Scene:
+    a = Square(side_length=1.0, color=R, **SOLID).move_to([-4.0, 0, 0])
+    b = Circle(radius=0.6, color=G, **SOLID).move_to([0, 1.0, 0])
+    c = Rectangle(width=1.5, height=0.5, color=B, **SOLID).move_to([4.0, -1.0, 0])
+    return played([],
+                  Parallel(FadeIn(a, shift=UP), FadeIn(b, scale=0.5), FadeIn(c)),
+                  Wait(0.2),
+                  Parallel(FadeOut(a, shift=2 * RIGHT), FadeOut(b, scale=2)),
+                  Wait(0.2))
+
+
+def CreateShapes() -> Scene:
+    line = Line([-6.0, 2.5, 0], [2.0, 2.5, 0], color=R)
+    square = Square(side_length=2.0, color=G).move_to([-3.0, -1.0, 0])
+    circle = Circle(radius=1.2, color=B).move_to([3.0, -1.0, 0])
+    return played([],
+                  Parallel(Create(line, run_time=2), Create(square, run_time=2), Create(circle, run_time=2)),
+                  Wait(0.2))
+
+
+def IndicateShapes() -> Scene:
+    a = Square(side_length=1.0, color=R, **SOLID).move_to([-4.0, 0, 0])
+    b = Circle(radius=0.6, color=G, **SOLID).move_to([0, 0, 0])
+    c = Rectangle(width=1.6, height=0.6, color=B, **SOLID).move_to([4.0, 0, 0])
+    return played([a, b, c],
+                  Parallel(Indicate(a, color=R), Indicate(b, color=G, scale_factor=1.5),
+                           Indicate(c, color=B, rate_func=smooth)),
+                  Wait(0.2))
+
+
+def GrowShapes() -> Scene:
+    a = Square(side_length=1.6, color=R, **SOLID).move_to([-4.0, 1.0, 0])
+    b = Rectangle(width=3.0, height=0.8, color=G, **SOLID).move_to([1.0, 2.0, 0])
+    arrow = Arrow([-2.0, -2.0, 0], [4.0, -1.0, 0], color=B, buff=0)
+    return played([],
+                  Parallel(GrowFromCenter(a), GrowFromEdge(b, LEFT), GrowArrow(arrow)),
+                  Wait(0.2))
+
+
+def RotateAndMoveAlongPath() -> Scene:
+    a = Rectangle(width=2.0, height=0.5, color=R, **SOLID).move_to([-3.0, 1.0, 0])
+    b = Square(side_length=0.6, color=G, **SOLID).move_to([2.0, -2.0, 0])
+    path = Arc(radius=2.0, start_angle=-PI / 2, angle=PI).move_arc_center_to([2.0, 0, 0])
+    c = Square(side_length=0.5, color=B, **SOLID).move_to([-5.0, -2.5, 0])
+    return played([a, b, c],
+                  Parallel(Rotate(a, angle=PI / 2, about_point=[-3.0, 0, 0], run_time=2),
+                           MoveAlongPath(b, path, run_time=2), Rotate(c, angle=PI, run_time=2)),
+                  Wait(0.2))
+
+
 # ---------------------------------------------------------------------------- rate functions
 # The order of `composed_manim.RATE_FUNCTIONS`, three to a scene; the two that take a
 # function are registered on `smooth`.
@@ -301,7 +354,8 @@ SCENES = {f.__name__: f for f in (
     ToEdgeAndCorner, ScaleAndStretch, AlignTo, FitAndRotate, ArrangeInGridAndMatch, LineDotRectangle,
     SurroundingAndRounded, PolygonArcSquare, TriangleDoubleArrowEllipse, GroupsReduceDifferentPoints,
     HalfOpacityOverBlack, CircleArrowDashedLine, AnimateMoveShiftScale, AnimatePlacement, TrackerDrivesShapes,
-    FollowersOfMovingShapes, LaggedGroups, *RATE_SCENES.values())}
+    FollowersOfMovingShapes, LaggedGroups, FadeWithShiftAndScale, CreateShapes, IndicateShapes, GrowShapes,
+    RotateAndMoveAlongPath, *RATE_SCENES.values())}
 
 # Every registered scene not in `SCENES`, with what its script waits for. A name is a
 # name of `from palladion import *`, written `Name(p, q)` where the script needs those
@@ -310,11 +364,6 @@ SCENES = {f.__name__: f for f in (
 # has no name to check yet, so its scene is never reported owed: V10 reads those again by
 # hand at each rerun. Nothing is written around a missing name.
 WAITS = {
-    "FadeWithShiftAndScale": ("FadeIn(shift, scale)", "FadeOut(shift, scale)"),
-    "CreateShapes": ("Create",),
-    "IndicateShapes": ("Indicate(color, scale_factor, rate_func)",),
-    "GrowShapes": ("GrowFromCenter", "GrowFromEdge", "GrowArrow"),
-    "RotateAndMoveAlongPath": ("Rotate(angle, about_point)", "MoveAlongPath"),
     "ShortMemberInAPlay": ("Scene(frame_clock)",),
     "FractionalPlayAndWaits": ("Scene(frame_clock)", "<V5.M5: a time-step updater and its zero step>"),
     "ElapsedTimeUpdaters": ("<V5.M5: a time-step updater>",),
