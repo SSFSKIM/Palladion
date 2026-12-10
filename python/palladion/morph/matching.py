@@ -19,7 +19,8 @@ scale keep it), groups the members of each key, and plays as one `AnimationGroup
 
 The keyword arguments go to those animations (`run_time`, `rate_func`, `lag_ratio`,
 `path_arc`); the group itself runs linearly, with no lag. At the end the source is taken
-off and the target is put on screen at the top.
+off and the target is put on screen at the top (a target drawn inside an owner as
+`FadeTransform`'s is, `fade.py`).
 
 Here the morphs are one animation's morph nodes (`morphing.py`), drawing the matched
 members in the place of the source's first, brought to the top as Manim's play does; the
@@ -198,9 +199,9 @@ class TransformMatchingShapes(ManimAnimation):
             lone = next((k.handle for k in shapes if isinstance(k, _Unkeyed)), None)
             if lone is not None:
                 raise NotImplementedError(
-                    f"{what}: {lone!r} has no shape key: its points are not numbers Python holds (an expression "
-                    "path's vary). Pair it in key_map by its handle (key_map={source_part: target_part}), or morph "
-                    "it with ReplacementTransform")
+                    f"{what}: {lone!r} has no shape key: its points are not numbers Python holds ({_unread(lone)}). "
+                    "Pair it in key_map by its handle (key_map={source_part: target_part}), or morph it with "
+                    "ReplacementTransform")
         common = [k for k in source if k in target]
         left_s = [k for k in source if k not in target]
         left_t = [k for k in target if k not in source]
@@ -340,6 +341,16 @@ class TransformMatchingShapes(ManimAnimation):
                 a._check_as(compiler, self)
             elif getattr(a, "_target_copy", False):  # so is the copy of what is left of the target
                 check_copied(compiler, self, a._originals)
+
+
+def _unread(h) -> str:
+    """Why Python does not hold `h`'s points: the read's own refusal, else an expression
+    path's, which vary."""
+    try:
+        np.asarray(h.points, dtype=float)
+    except (TypeError, ValueError, AttributeError, DiagnosticError) as e:
+        return str(e)
+    return "an expression path's vary"
 
 
 def _outermost(parts: list) -> list:

@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/glyph_nodes.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/render/tier0/overlay.h"
@@ -284,6 +285,63 @@ TEST(GlyphNodes, AGlyphIsANodeThatMoves) {
   EXPECT_NEAR(s1.nodes[first].bounds.min[0] - s0.nodes[first].bounds.min[0], 1, 1e-12);
   EXPECT_NEAR(s1.nodes[first].bounds.min[1] - s0.nodes[first].bounds.min[1], 2, 1e-12);
   EXPECT_EQ(s1.nodes[first + 1].bounds.min[0], s0.nodes[first + 1].bounds.min[0]);
+}
+
+TEST(GlyphNodes, AReadInAFrameCarriesTheItemsPlacement) {
+  // A glyph's world and its equation's boxes read in the coordinates of the equation and
+  // of a group above it (Read.frame): the item's placement is in the glyph's local, so in
+  // what a read in a frame composes; each equals the world read carried back through the
+  // frame's world inverse.
+  Typeset ts(kTex);
+  Package s;
+  const auto g = s.group();
+  s.base(g, P::Translation, constant({1, -0.5, 0}));
+  s.base(g, P::Scale, constant({1.25, 1.25, 1}));
+  const auto e = equation(s, kTex, ts, true, "eq");
+  s.pkg->composition->nodes[e]->parent = std::int32_t(g);
+  s.base(e, P::Angle, constant({0.3}));
+  const auto glyph = e + 2;
+  s.t().root = s.frames(4);
+  auto read = [&](std::uint32_t node, S::ReadChannel channel, std::uint32_t component, std::uint32_t frame) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node;
+    r->channel = channel;
+    r->component = component;
+    r->frame = frame;
+    s.pkg->composition->reads.push_back(std::move(r));
+    return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+  };
+  const S::ReadChannel boxes[2] = {S::ReadChannel::AnchorBox, S::ReadChannel::PointsBox};
+  E sum = s.b.constant(1);
+  for (std::uint32_t frame : {std::uint32_t(g), e})
+    for (std::uint32_t c = 0; c < 16; ++c) sum = sum + read(glyph, S::ReadChannel::World, c, frame) * 0.0;
+  for (S::ReadChannel channel : boxes)
+    for (std::uint32_t frame : {std::uint32_t(g), kWorldFrame})
+      for (std::uint32_t c = 0; c < 6; ++c) sum = sum + read(e, channel, c, frame) * 0.0;
+  s.base(s.group(), P::Opacity, expr({sum.id}));
+  ir::Diagnostics d;
+  auto b = build_typeset(s, {e}, ts, d);
+  ASSERT_TRUE(b) << messages(d);
+  auto ev = evaluator(*b);
+  ASSERT_TRUE(ev);
+  const auto sc = ev->evaluate(0);
+  const auto& gl = sc.nodes[glyph];
+  ASSERT_TRUE(gl.local[12] != 0 || gl.local[13] != 0);  // the item's placement
+  std::uint32_t r = 0;
+  for (std::uint32_t frame : {std::uint32_t(g), e}) {
+    const Mat4 bits = frame == e ? gl.local : multiply(sc.nodes[e].local, gl.local);
+    const Mat4 near = multiply(inverse(sc.nodes[frame].world), gl.world);
+    for (std::uint32_t c = 0; c < 16; ++c, ++r) {
+      EXPECT_EQ(sc.reads[r], bits[c]) << "frame " << frame << " element " << c;
+      EXPECT_NEAR(sc.reads[r], near[c], 1e-12) << "frame " << frame << " element " << c;
+    }
+  }
+  for (int k = 0; k < 2; ++k, r += 12)
+    for (std::uint32_t c = 0; c < 6; ++c) {  // g's inverse: less its translation, over its scale
+      const double world = sc.reads[r + 6 + c], in_g = sc.reads[r + c];
+      EXPECT_NEAR(in_g, (world - (c % 3 == 0 ? 1.0 : c % 3 == 1 ? -0.5 : 0.0)) / (c % 3 == 2 ? 1.0 : 1.25), 1e-12)
+          << k << " " << c;
+    }
 }
 
 TEST(GlyphNodes, AStaleDeclarationIsRefused) {

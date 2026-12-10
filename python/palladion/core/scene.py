@@ -881,12 +881,16 @@ class _Emitter:
         for r in self.graph.reads:
             if id(r.node) not in self.node_index:
                 raise ValueError(f"{r!r} reads a node that is not in this scene")
+            if r.frame is not None and id(r.frame) not in self.node_index:
+                raise ValueError(f"{r!r} answers in a frame that is not in this scene")
             fb.ReadStart(b)
             fb.ReadAddNode(b, self.node_index[id(r.node)])
             fb.ReadAddChannel(b, N.READ_CHANNELS[r.channel])
             fb.ReadAddProperty(b, r.property)
             fb.ReadAddComponent(b, r.component)
             fb.ReadAddCaptured(b, r.captured)
+            if r.frame is not None:
+                fb.ReadAddFrame(b, self.node_index[id(r.frame)])
             reads.append(fb.ReadEnd(b))
         reads_vec = self.vector(fb.CompositionStartReadsVector, reads)
         nodes_vec = self.vector(fb.CompositionStartNodesVector, node_offsets)

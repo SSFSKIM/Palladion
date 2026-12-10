@@ -17,6 +17,7 @@
 // The CPU builds the data (cpp/render/tier1/src/slug.cpp).
 #pragma once
 #include "tier1_geometry.slang"
+#include "tier1_depth.slang"
 
 // One Draw2D of a card at the frame (tier1 internal.h CardGlyph).
 struct CardGlyph {
@@ -154,7 +155,6 @@ float slugCoverage(CardGlyph g, float2 rc, float2 unitsPerPixel) {
 
 struct CardVSOut {
     float4 pos : SV_Position;
-    float4 clip : CLIPPOS;  // the depth plane's source (msaa.slang)
     float3 world : WORLDPOS;
     float2 local : PATHPOS;  // path-local position: Slug's sample point, at the pixel centre
     nointerpolation uint glyph : GLYPHIDX;
@@ -173,7 +173,6 @@ CardVSOut vsCard(uint vid : SV_VulkanVertexID) {
     DrawRec d = gScene.draws[g.meta.x];
     CardVSOut o;
     o.pos = mulCols(d.mvp, q, 1.0);
-    o.clip = o.pos;
     o.world = mulCols(d.model, q, 1.0).xyz;
     o.local = l;
     o.glyph = gi;
@@ -216,6 +215,14 @@ float4 cardColour<let NL : int>(uint gi, float2 local, float4 d, float3 world, b
     r.base = float4(g.color.rgb, 1.0);
     bool mirrored = g.xf.x * g.xf.w - g.xf.z * g.xf.y < 0.0;
     return float4(sceneRadiance<NL>(r, world, r.normal[2].xyz, front != mirrored) * a, a);
+}
+
+// The depth of card draw `draw`'s plane at the centre of pixel p, and its slopes per pixel: (z, A, B)
+// (tier1_depth.slang's cardPlaneDepth says why and how).
+[ForceInline]
+float3 cardDepth(uint draw, int2 p) {
+    DrawRec q = gScene.draws[gScene.draws[draw].meta.w];  // the card's depth plane, in that record's mvp
+    return cardPlaneDepth(q.mvp[0], q.mvp[1], q.mvp[2], q.mvp[3], p);
 }
 
 // Whether a card fragment adds a layer: its premultiplied colour or its alpha, as the layer stores

@@ -81,7 +81,11 @@ def placed_by_layout(handle) -> bool:
 
 def member_read(handle) -> None:
     """Asks each owner up the chain above `handle` whether its member may be read now
-    (`Owner._member_read`), before the member's own geometry is evaluated."""
+    (`Owner._member_read`), before the member's own geometry is evaluated; a read of an
+    outline an edit before the timeline maps is refused (`typeset.refuse_bent_read`)."""
+    from .typeset import refuse_bent_read
+
+    refuse_bent_read(handle)
     h = handle
     while (o := owner_of(h)) is not None:
         o._member_read(h)
@@ -114,6 +118,31 @@ def _affine(a, off):
     """`(A, b)` from the probe (`_PROBE`) mapped to `a`, with offset `off`."""
     from .frame import add
 
+    return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
+
+
+def embedding_affine(handle):
+    """`(A, b)` with `x = A u + b` from `handle`'s own coordinates to those of its node's
+    embedding, as the evaluator hands a warp its points (`captures.cpp`'s
+    `embedding_frame`): the scene's (`scene_affine`); on an in-world card, the card's own,
+    through the owners below the card alone. None when no owner maps it."""
+    from .embed import _card_above
+    from .frame import add
+
+    card = None if handle.node is None else _card_above(handle.node)
+    if card is None:
+        return scene_affine(handle)
+    groups, h = [(_PROBE.copy(), (None, None, None))], handle
+    while (o := owner_of(h)) is not None and o.node is not card:
+        groups = o._member_groups(h, groups)
+        h = o
+    if o is None:
+        raise NotImplementedError(f"{handle!r} lies on the in-world card {card.type_name} {card.key or ''}".rstrip()
+                                  + ", which no owner above it holds: a warp's coordinates there are the card's, "
+                                  "and they are read through its owners")
+    if h is handle:
+        return None
+    (a, off), = groups
     return (a[1:] - a[0]).T, [a[0][i] if off[i] is None else add(off[i], a[0][i]) for i in range(3)]
 
 
