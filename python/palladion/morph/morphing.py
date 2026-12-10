@@ -148,11 +148,13 @@ class Morphing(ManimAnimation):
         self._between: list = []  # objects of the members' band between them in the scene's order (`_one_band`)
         self._read: dict[int, float] = {}  # end node -> the opacity number `changes` read for it (`_check_as`)
         self._compiler, self._held_at = None, None  # the compile asking, and the item that plays this (`_plan_as`)
+        self._marked: list[Mobject] = []  # a read-only handle on each pair's node, which keeps its node's mark
 
     # -- what a subclass says --------------------------------------------------------
     def _families(self) -> list[tuple[End, End]]:
         """The aligned pairs (source end, target end), in Manim's order."""
-        return align(tree(self.mobject), tree(self.target_mobject), type(self).__name__)
+        what = type(self).__name__
+        return align(tree(self.mobject, what), tree(self.target_mobject, what), what)
 
     def _replaced(self):
         """The handle the drawn node replaces at the start (off screen there; the drawn
@@ -183,6 +185,11 @@ class Morphing(ManimAnimation):
             self._group = Mobject(CoreGroup(type_name="Morphs"))
             read_only(self._group, owner=self, why=_WHY)
         return self._group
+
+    def _owner(self):
+        """The item whose clips write the pairs' nodes: this animation, or the one that
+        plays it as a part of itself."""
+        return self
 
     def _stand(self) -> Mobject:
         return self._group if self._group is not None else self._single
@@ -241,7 +248,23 @@ class Morphing(ManimAnimation):
             if self._single is None or self._single.node is not self._nodes[0]:
                 self._single = Mobject(self._nodes[0])
             self._nodes[0].z_index = band
+        self._mark_read_only()
         return pairs
+
+    def _mark_read_only(self) -> None:
+        """Marks each pair's node read only, owned by the item that writes it (`_owner`),
+        as the drawn group's is (`morph`): a clip that reaches a pair's node by the node
+        itself, not through the group, is refused too (`read_only` marks a handle's own
+        node and its family's, and the group's handle holds no pair as a member). A node
+        already marked keeps its handle, which takes this owner."""
+        from palladion.mobject.handle import read_only_node
+
+        for node in self._nodes:
+            h = read_only_node(node)
+            if h is None:
+                h = Mobject(node)
+                self._marked.append(h)
+            read_only(h, owner=self._owner(), why=_WHY)
 
     def _one_band(self, replaced: list) -> None:
         """Refuses a replaced family drawn by scene objects (the root's children, or nodes
@@ -788,7 +811,8 @@ def _opaque(node) -> bool:
     return isinstance(base, (int, float)) and base == 1 and not _faded_by_clip(node)
 
 
-_WHY = "it draws a morph, which the animation that owns it writes"
+_WHY = ("it draws a morph, which the animation that owns it writes: animate the target after the play, or the "
+        "source before it")
 
 
 __all__ = ["Morphing", "arc_about_out", "child_key"]
