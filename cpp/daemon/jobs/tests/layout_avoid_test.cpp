@@ -1494,38 +1494,37 @@ TEST(ViewGroupLayout, TheCurveObstacleDecidesUnderEveryCamera) {
   }
 }
 
-// A node and an obstacle measured in two frames are refused by name: an obstacle outside the view
-// group for a node under it, and one that holds the group.
+// A node and an obstacle on two sides of the view group are refused by validation (check_view_group,
+// PACKAGE_INVALID) before the stage measures them: an obstacle outside the group for a node under
+// it, one that is the group, one under it for a node outside it. The remedy as worded (both under
+// the group) builds. TheStageRefusesAcrossTheGroupWithoutValidation holds the stage's own copy.
 TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
+  const auto refused = [](et::Package& p, const std::string& part) {
+    ir::Diagnostics d;
+    EXPECT_FALSE(run(p, d));
+    const auto said = messages_of(d, "PACKAGE_INVALID");
+    ASSERT_EQ(said.size(), 1u) << et::messages(d);
+    EXPECT_TRUE(has(said[0], part)) << said[0];
+    EXPECT_TRUE(has(said[0], "an avoider and its obstacles are on one side of the view group, all under it or none "
+                             "under it nor holding it"))
+        << said[0];
+  };
   ViewLayout s(view_cameras()[1]);
   const std::uint32_t outside = square(s.p, 0.3, {3, 3}, 0);
   s.p.pkg->composition->nodes[s.label]->avoid->obstacles.push_back(outside);
-  ir::Diagnostics d;
-  EXPECT_FALSE(run(s.p, d));
-  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
-  ASSERT_EQ(said.size(), 1u) << et::messages(d);
-  EXPECT_TRUE(has(said[0], "lies outside the camera's view group")) << said[0];
-  EXPECT_TRUE(has(said[0], "put both under the group, or both outside it")) << said[0];
+  refused(s.p, "which lies outside the view group Group[view] (node 1), while it lies under it");
 
   et::Package p;
   const std::uint32_t g = p.group();
+  p.pkg->composition->nodes[g]->key = "view";
   p.pkg->composition->view_group = g;
   p.t().root = p.frames(10);
   const std::uint32_t inside = square(p, 0.3, {0, 0}, g);
   const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
   avoid(p, label, {{3, 0}}, {g});
-  ir::Diagnostics e;
-  EXPECT_FALSE(run(p, e));
-  const auto held = messages_of(e, "LAYOUT_UNSUPPORTED");
-  ASSERT_EQ(held.size(), 1u) << et::messages(e);
-  EXPECT_TRUE(has(held[0], "holds the camera's view group")) << held[0];
-  // A node outside the group with an obstacle under it.
+  refused(p, "which is the view group Group[view] (node 1), while it lies outside it");
   p.pkg->composition->nodes[label]->avoid->obstacles = {inside};
-  ir::Diagnostics f;
-  EXPECT_FALSE(run(p, f));
-  const auto under = messages_of(f, "LAYOUT_UNSUPPORTED");
-  ASSERT_EQ(under.size(), 1u) << et::messages(f);
-  EXPECT_TRUE(has(under[0], "lies under the camera's view group")) << under[0];
+  refused(p, "which lies under the view group Group[view] (node 1), while it lies outside it");
   // The remedy as worded: both under the group builds.
   p.pkg->composition->nodes[label]->parent = std::int32_t(g);
   ir::Diagnostics ok;
@@ -1604,27 +1603,13 @@ struct ViewRow {
   }
 };
 
-// Whether validation's allow-list under the view group (validate.cpp check_view_group, V1's) admits
-// a flex or grid container. Until V1's commit opens it, a container under the group is refused
-// there, and this test holds that refusal (a strict expected failure); the commit that merges V1's
-// opening sets this true, and the test holds the property.
-constexpr bool kContainersUnderTheGroup = false;
-
 TEST(ViewGroupLayout, AContainerAndAvoidanceBakeTheSameRowsUnderEveryCamera) {
   std::optional<std::string> want;
-  std::size_t refused = 0, cameras = 0;
   for (const ViewCamera& c : view_cameras()) {
     SCOPED_TRACE(c.name);
     ViewRow s(c);
     ir::Diagnostics d;
     auto x = run(s.p, d);
-    if (c.view && !kContainersUnderTheGroup) {
-      ++cameras;
-      EXPECT_FALSE(x) << "a container under the view group is laid out: V1 opened check_view_group's allow-list; "
-                         "set kContainersUnderTheGroup";
-      refused += !x && has(et::messages(d), "is a FlexContainer under the view group");
-      continue;
-    }
     ASSERT_TRUE(x) << et::messages(d);
     EXPECT_TRUE(d.items().empty()) << et::messages(d);
     expect_origins(*x, s.label, {{0, {1, 1.4}}});
@@ -1635,7 +1620,6 @@ TEST(ViewGroupLayout, AContainerAndAvoidanceBakeTheSameRowsUnderEveryCamera) {
     if (!want) want = got;
     EXPECT_EQ(got, *want) << "the baked rows differ from the first camera's";
   }
-  EXPECT_EQ(refused, cameras);
 }
 
 // The avoidance pass alone, on a build no validation stage has read (solved and resolved).
