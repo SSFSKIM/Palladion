@@ -210,11 +210,14 @@ requirements and never relaxes a plan.
   - A run's own processes are its own: a `palladiond` one of its nodes left (each node's
     daemons live in `/tmp/pld-run-<tag>`, `PALLADION_RUNTIME_DIR`) passes the checks, and when
     a machine's last node is done the gate ends them there (`ended the run's own processes`).
-    It ends there too every `palladiond` whose executable is in the run's checkout, wherever it
-    works and whatever its environment (a test fixture's daemon), and does both for a run
-    stopped by a signal; the run directory's `ended.json` (and `summary.json`'s `ended`) names
-    what it ended. A daemon of another checkout is never touched. A resume keeps the run id, so
-    a killed attempt's leftovers are the resume's.
+    It ends there too the `palladiond` processes whose executable is in the run's checkout,
+    wherever they work and whatever their environment (a test fixture's daemon): in a checkout
+    `tools/on` made, every one; in a git worktree, only those not running when the run began
+    (a person's daemon, shared by other clients, is left). It does both for a run stopped by a
+    signal too; the run directory's `ended.json` (and `summary.json`'s `ended` and `kept`) names
+    what it ended and what it left. A daemon of another checkout is never touched. Two runs from
+    one worktree at once on one machine can end each other's daemons: one at a time. A resume
+    keeps the run id, so a killed attempt's leftovers are the resume's.
   - Before a node starts in a checkout where another run or command still has processes, the
     gate fails it, naming each pid, its command and the run that left it. It stops nothing
     there. A leftover whose run has no live `tools/gate run` (with that id, on the machine that

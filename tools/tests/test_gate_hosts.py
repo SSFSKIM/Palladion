@@ -654,11 +654,12 @@ def test_a_daemon_the_checkouts_build_runs_is_ended_and_another_checkouts_is_not
     mine = detached(sleeper(root / "build/release/bin/palladiond"), scratch)
     theirs = detached(sleeper(other / "build/release/bin/palladiond"), scratch)
     named = detached(sleeper(root / "build/release/bin/helper"), scratch)  # in the checkout, not a daemon
+    (root / ".pld-sync-commit").write_text("worktree\n")  # a checkout tools/on made
     try:
         time.sleep(0.3)
         assert gate_mod.daemons_from(root) == {mine.pid: "palladiond build/release/bin/palladiond"}
-        ended = gate_mod.reap_here(root, "20261210-000000-wt-abc-1", grace=2)
-        assert ended == [f"{mine.pid} palladiond build/release/bin/palladiond"]
+        ended, kept = gate_mod.reap_here(root, "20261210-000000-wt-abc-1", grace=2)
+        assert ended == [f"{mine.pid} palladiond build/release/bin/palladiond"] and kept == []
         assert mine.wait(timeout=10) is not None
         assert theirs.poll() is None and named.poll() is None  # another checkout's daemon, and no daemon
     finally:
@@ -666,6 +667,44 @@ def test_a_daemon_the_checkouts_build_runs_is_ended_and_another_checkouts_is_not
             if p.poll() is None:
                 p.kill()
             p.wait()
+
+
+def fake_table(monkeypatch, gate_mod, table, git):
+    """A process table: pid -> start of this checkout's daemons; nothing is signalled."""
+    monkeypatch.setattr(gate_mod, "daemons_from", lambda root: {pid: "palladiond build/release/bin/palladiond"
+                                                                 for pid in table})
+    monkeypatch.setattr(gate_mod, "started_at", lambda pid: table.get(pid, ""))
+    monkeypatch.setattr(gate_mod, "procs_in_checkout", lambda root: [])
+    monkeypatch.setattr(gate_mod, "synced_checkout", lambda root: not git)
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: (_ for _ in ()).throw(ProcessLookupError()),
+                        raising=False)  # every one gone before a signal: none is sent
+
+
+def test_in_a_git_checkout_only_daemons_the_run_started_are_its_to_end(monkeypatch, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    fake_table(monkeypatch, gate_mod, {101: "t1", 102: "t2"}, git=True)
+    before = gate_mod.daemons_before(tmp_path)  # a person's daemon, and one other clients share
+    fake_table(monkeypatch, gate_mod, {101: "t1", 102: "t9", 103: "t3"}, git=True)  # 102 is a reused pid
+    picked = {}
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: picked.setdefault(pid, None) or
+                        (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    ended, kept = gate_mod.reap_here(tmp_path, "20261210-000000-wt-abc-1", before, grace=0)
+    assert sorted(picked) == [102, 103]  # only what is new since the run began is taken to end
+    assert kept == ["101 palladiond build/release/bin/palladiond (running before the run began: not the run's)"]
+    _, kept = gate_mod.reap_here(tmp_path, "20261210-000000-wt-abc-1", None, grace=0)  # nothing to tell them by
+    assert [k.split(" (")[1] for k in kept] == ["not a synced checkout, and no record of what ran before the run)"] * 3
+
+
+def test_in_a_synced_checkout_every_daemon_of_its_build_is_the_runs_to_end(monkeypatch, tmp_path):
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    fake_table(monkeypatch, gate_mod, {101: "t1", 103: "t3"}, git=False)
+    picked = {}
+    monkeypatch.setattr(gate_mod.os, "pidfd_open", lambda pid: picked.setdefault(pid, None) or
+                        (_ for _ in ()).throw(ProcessLookupError()), raising=False)
+    ended, kept = gate_mod.reap_here(tmp_path, "20261210-000000-wt-abc-1", {101: "t1"}, grace=0)
+    assert sorted(picked) == [101, 103] and kept == []  # an earlier run's leak included
 
 
 @pytest.mark.skipif(not shutil.which("cc"), reason="the stand-in daemon is built with cc")
@@ -678,8 +717,8 @@ def test_a_run_ends_a_daemon_its_build_runs_outside_its_runtime_directory_and_re
         assert nodes(s)[("build", "g")]["status"] == "pass", r.stdout + r.stderr
         assert gone(pid), f"{pid} still runs"
         said = f"{pid} palladiond build/release/bin/palladiond"
-        assert s["ended"] == {"main": [said]}, s.get("ended")
-        assert json.loads((rd / "ended.json").read_text()) == {"main": [said]}
+        assert s["ended"] == {"main": [said]} and s["kept"] == {}, (s.get("ended"), s.get("kept"))
+        assert json.loads((rd / "ended.json").read_text()) == {"ended": {"main": [said]}}
         assert f"main: ended the run's own processes: {said}" in r.stdout, r.stdout
     finally:
         with contextlib.suppress(ProcessLookupError):
@@ -704,7 +743,7 @@ def test_a_stopped_run_still_ends_the_daemons_and_records_them(world, tmp_path):
         out, _ = p.communicate(timeout=120)
         assert gone(pid), f"{pid} still runs:\n{out}"
         said = f"{pid} palladiond build/release/bin/palladiond"
-        assert json.loads((rd / "ended.json").read_text())["main"] == [said], out
+        assert json.loads((rd / "ended.json").read_text())["ended"]["main"] == [said], out
     finally:
         if pid:
             with contextlib.suppress(ProcessLookupError):

@@ -779,17 +779,68 @@ def daemons_from(root: Path) -> dict[int, str]:
     return found
 
 
-def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
-    """End the processes in this checkout that are the run's own, and every palladiond the
-    checkout's build runs (daemons_from) (SIGTERM, then SIGKILL after `grace` seconds), and
-    remove the run's runtime directory. Nothing else is touched: on Linux each process is held
-    by a pidfd taken before a second scan confirms it is still one of them, and signalled
-    through it, so a pid reused meanwhile is never signalled; elsewhere a process is confirmed
-    again before each signal. Returns `<pid> <name>` per process ended."""
+def started_at(pid: int) -> str:
+    """When process `pid` started, as the kernel says ("" when it cannot be read): with the
+    pid, an identity a reused pid does not share."""
+    if os.path.isdir("/proc/self"):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]  # starttime
+        except (OSError, IndexError):
+            return ""
+    r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def synced_checkout(root: Path) -> bool:
+    """A checkout tools/on made (no git; `.pld-sync-commit` says what it carries): only gate
+    runs work there, one at a time (the live lock), so every daemon of its build is a run's."""
+    return (root / ".pld-sync-commit").is_file() and \
+        subprocess.run(["git", "rev-parse", "--git-dir"], cwd=root, capture_output=True).returncode != 0
+
+
+def daemons_before(root: Path) -> dict[int, str]:
+    """The daemons of this checkout's build running as a run begins: pid -> started_at."""
+    return {pid: started_at(pid) for pid in daemons_from(root)}
+
+
+def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
+              grace: float = 5.0) -> tuple[list[str], list[str]]:
+    """End the processes in this checkout that are the run's own, and the palladiond processes
+    its build runs (daemons_from) that are the run's to end (SIGTERM, then SIGKILL after
+    `grace` seconds), and remove the run's runtime directory. Returns (ended, kept): `<pid>
+    <name>` per process ended, and per daemon left running with why.
+
+    Which daemons: in a synced checkout (synced_checkout), every one, an earlier run's leak
+    included. In a git checkout, where a person or a session may run a daemon that other
+    clients share (one per user runtime directory: CLAUDE.md's traps), only those not running
+    when the run began (`before`, daemons_before; a pid whose start differs is a new process);
+    with no `before` (a remote `tools/gate reap` in a git checkout), none. Two runs from one
+    git checkout at once on one machine can still end each other's daemons: on a shared
+    machine, one run per checkout.
+
+    Nothing else is touched: on Linux each process is held by a pidfd taken before a second
+    scan confirms it is still one of them, and signalled through it, so a pid reused meanwhile
+    is never signalled; elsewhere a process is confirmed again before each signal."""
+    synced = synced_checkout(root)
+    kept: dict[int, str] = {}
+
     def owned() -> dict[int, str]:
+        found = {}
+        for pid, label in daemons_from(root).items():
+            if synced:
+                found[pid] = label
+            elif before is None:
+                kept[pid] = f"{pid} {label} (not a synced checkout, and no record of what ran before the run)"
+            elif pid in before and before[pid] == started_at(pid):
+                kept[pid] = f"{pid} {label} (running before the run began: not the run's)"
+            else:
+                found[pid] = label
         rows = (x.split("\t") for x in procs_in_checkout(root) if on.own(x, run_id))
-        found = {int(f[1]): f[2] for f in rows if f[1].isdigit() and int(f[1]) > 1}  # never a group or init
-        return {**found, **daemons_from(root)}
+        for f in rows:  # the run's own, by its environment or runtime directory, whatever else holds
+            if f[1].isdigit() and int(f[1]) > 1:  # never a group or init
+                found[int(f[1])] = f[2]
+                kept.pop(int(f[1]), None)
+        return found
 
     first = owned()
     held: dict[int, int | None] = {}
@@ -836,7 +887,7 @@ def reap_here(root: Path, run_id: str, grace: float = 5.0) -> list[str]:
             if h is not None:
                 os.close(h)
     shutil.rmtree(runtime_dir(run_id), ignore_errors=True)
-    return [f"{pid} {first[pid]}" for pid in held]
+    return [f"{pid} {first[pid]}" for pid in held], [kept[pid] for pid in sorted(kept) if pid not in held]
 
 
 def alive(pid: int) -> bool:
@@ -984,8 +1035,11 @@ def cmd_hold(a) -> int:
 def cmd_reap(a) -> int:
     """Remote half: end this run's own processes in this checkout (Machine.reap)."""
     check_run_id(a.run_id)
-    for x in reap_here(ROOT, a.run_id):
+    ended, kept = reap_here(ROOT, a.run_id)
+    for x in ended:
         print(f"gate-reap: {x}", flush=True)
+    for x in kept:
+        print(f"gate-kept: {x}", flush=True)
     return 0
 
 
@@ -1056,6 +1110,8 @@ class Machine:
         self.reap_lock = threading.Lock()
         self.reaped = False
         self.ended: list[str] = []  # `<pid> <name>` per process its reaping ended
+        self.kept: list[str] = []  # `<pid> <name> (why)` per daemon of the checkout it left running
+        self.before: dict[int, str] | None = None  # this machine's: daemons_before, as the run began
 
     def broke(self, what: str, text: str) -> Exception:
         """What an ssh exit 255 mid-run is: a refusal retrying cannot change, or a loss."""
@@ -1079,12 +1135,13 @@ class Machine:
             if self.reaped or self.lost or not self.contacted:
                 return  # done; never contacted again; or not contacted at all (every node resumed)
             if self.ssh is None:
-                ended = reap_here(root, run_id)
+                ended, kept = reap_here(root, run_id, self.before)
             else:
                 r = bounded([str(root / "tools/on"), self.reach, "--no-sync",
                              f"tools/gate reap --run-id {shlex.quote(run_id)}"], 60 if stopping else 120,
                             force=stopping)
                 ended = [x[len("gate-reap: "):] for x in r.stdout.splitlines() if x.startswith("gate-reap: ")]
+                kept = [x[len("gate-kept: "):] for x in r.stdout.splitlines() if x.startswith("gate-kept: ")]
                 if r.returncode:
                     print(f"gate: {self.name}: could not end the run's processes there (exit {r.returncode})",
                           flush=True)
@@ -1092,8 +1149,11 @@ class Machine:
                         return  # refused as the run stops: the stop's own reaping goes there
             self.reaped = True
             self.ended += ended
+            self.kept += kept
         if ended:
             print(f"gate: {self.name}: ended the run's own processes: {', '.join(ended)}", flush=True)
+        if kept:
+            print(f"gate: {self.name}: left running: {', '.join(kept)}", flush=True)
 
     def release(self, root: Path, run_id: str, hosts: dict[str, dict]) -> None:
         """The run has no more nodes here: remove its line (release_here)."""
@@ -1816,11 +1876,15 @@ def cmd_run(a) -> int:
     lock_hash = subprocess.run([str(ROOT / "tools/env"), "--lock-hash"], capture_output=True, text=True,
                                check=True).stdout.strip()  # what the remote machines must have installed
     machines: dict[str, Machine] = {}
+    # the daemons this checkout's build runs here as the run begins: in a git checkout, not the run's to end
+    before_here = None if synced_checkout(ROOT) else daemons_before(ROOT)
 
     def machine(name: str) -> Machine:
         if name not in machines:
             machines[name] = Machine("local", None, run_id=run_id) if name == "local" else \
                 Machine(name, cfg.machines[name]["ssh"], cfg.machines[name], sync_commit, run_id)
+            if name == "local":
+                machines[name].before = before_here
         return machines[name]
 
     machine_of: dict[tuple[str, str], str | None] = {}
@@ -2095,13 +2159,15 @@ def cmd_run(a) -> int:
             for h in m.holds:
                 h.remove()
         ended = {m.name: m.ended for m in machines.values() if m.ended}
-        if ended:  # the run's record of what it stopped, however it ended (summary.json's too, when one is
-            # written); a resume's adds to its earlier attempts'
-            were: dict[str, list[str]] = {}
+        kept = {m.name: m.kept for m in machines.values() if m.kept}
+        if ended or kept:  # the run's record of what it stopped and what it left, however it ended
+            # (summary.json's too, when one is written); a resume's adds to its earlier attempts'
+            were: dict[str, dict[str, list[str]]] = {}
             with contextlib.suppress(OSError, ValueError):
                 were = json.loads((run_dir / "ended.json").read_text()) if a.resume else {}
-            for k, v in ended.items():
-                were[k] = were.get(k, []) + v
+            for key, now in (("ended", ended), ("kept", kept)):
+                for k, v in now.items():
+                    were.setdefault(key, {}).setdefault(k, []).extend(v)
             (run_dir / "ended.json").write_text(json.dumps(were, indent=2) + "\n")
 
     lost = {m.name: m.lost for m in machines.values() if m.lost}
@@ -2118,7 +2184,7 @@ def cmd_run(a) -> int:
               "(those on other machines ran the commit)", flush=True)
     summary = {"run_id": run_id, "commit": head, "dirty": dirty, "changed_during_run": changed,
                "requested": a.names, "hosts": hosts, "as": here,
-               "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended,
+               "picks": picks, "lost": lost, "gate_errors": crashed, "ended": ended, "kept": kept,
                "left_out": [{"job": e.name, "entry": e.source, "hosts": e.hosts} for e in dropped],
                "nodes": [{"job": n.job, "host": n.host, "machine": n.machine, "status": n.status, "reason": n.reason,
                           "seconds": round(n.seconds, 1),
