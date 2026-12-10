@@ -226,11 +226,12 @@ def run(
 
 def _unused_videos(log: RunLog, b: Build, lock: LockDirectory, materializer: Materializer, outcomes) -> None:
     """Each video the build's manifest declares that its package plays in no ``GeneratedClip``
-    (``Build.generated``, the keys the runner read from the package) and that has a confirmed
-    result, as an ``unused`` step with what it cost, as speech's (C6-D11): a delivered candidate
-    of this run's generation step (its own ledger row's cost and attempt), else the take the lock
-    binds (its provenance). ``paid_this_run`` is whether this invocation made the call. A report
-    without ``generated``, or one that does not name the manifest served, says nothing of use."""
+    (``Build.generated``, the keys the runner read from the package) and that has a result, as
+    an ``unused`` step with what it cost, as speech's (C6-D11). Its cost and attempt are one
+    attempt's ledger row: the attempt this invocation sent (``Outcome.called``, whatever came of
+    it, so ``paid_this_run``), or else a delivered candidate's; with neither, the take the lock
+    binds, at its provenance, not paid this run. A report without ``generated``, or one that
+    does not name the manifest served, says nothing of use."""
     played = b.generated
     if played is None:
         return
@@ -240,15 +241,15 @@ def _unused_videos(log: RunLog, b: Build, lock: LockDirectory, materializer: Mat
         if r["kind"] != "video" or rid in played:
             continue
         o = by_asset.get(rid)
-        if o is not None and o.outcome == "candidate" and o.attempt:
+        called = bool(o is not None and o.called)
+        if o is not None and o.attempt and (called or o.outcome == "candidate"):
             cost, attempt = _attempt_cost(materializer, o.attempt), o.attempt
         else:
             entry = lock.read_asset(rid) if lock.header_path.is_file() and lock.asset_path(rid).is_file() else None
             if entry is None:
-                continue  # nothing delivered for it (refused, rejected, waiting for its go-ahead)
+                continue  # nothing sent or bound for it (refused before a call, waiting for its go-ahead)
             cost, attempt = entry["provenance"]["cost"], entry["provenance"]["client_request_id"]
-        item = {"id": rid, "request_kind": "video", "cost": cost, "attempt": attempt,
-                "paid_this_run": bool(o is not None and o.called)}
+        item = {"id": rid, "request_kind": "video", "cost": cost, "attempt": attempt, "paid_this_run": called}
         log.unused.append(item)
         log.step("unused", **item)
 

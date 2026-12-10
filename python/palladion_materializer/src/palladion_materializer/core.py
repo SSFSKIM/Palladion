@@ -889,9 +889,9 @@ class Materializer:
         if isinstance(res, L.Candidate) and r.kind != "speech":
             return self._outcome(res.row, "a candidate awaits approval; no call (--regenerate for a new take)")
         outcome = self._drive(res.row.id, wait=True, submit=isinstance(res, L.New))
-        if isinstance(res, L.New) and outcome.outcome not in ("refused", "failed", "rejected"):
-            outcome.called = True  # this invocation's own call (C6-D11's paid_this_run)
         row = self.ledger.get(res.row.id)
+        if isinstance(res, L.New) and row.submitted_at is not None and not row.not_created:
+            outcome.called = True  # this invocation sent it, whatever came of it (C6-D11's paid_this_run)
         if row.state == L.LOCKED and not isinstance(res, L.New):
             # Locked by the invocation we waited on: if its entry went to another checkout,
             # adopt it here, over the entry this run's decision was made on (r.lock_base) only.
