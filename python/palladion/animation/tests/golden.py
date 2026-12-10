@@ -16,7 +16,8 @@ package with `pld-ir build`, evaluates it frame by frame in double precision
 - the animation's run time, rate function and lag ratio, which are Manim's as executed.
 
 Frame 0 is before the play, frame 1 + k Manim's `interpolate(k / frames)`, and frame
-1 + frames the state Manim's `finish()` leaves.
+1 + frames the state Manim's `finish()` leaves (each later by the frames of the
+animations a test plays before, `compare`'s `before`).
 """
 
 from __future__ import annotations
@@ -250,8 +251,177 @@ def during(case: dict, frame: int) -> list:
     return [v for k, v in case["present"]["during"] if k <= frame][-1]
 
 
+def dash_slots(m) -> int:
+    """How many of Manim's drawn members a drawn member stands for: a dashed shape's
+    dashes (Manim's dashed shape has no points and holds each dash as a member), else 1."""
+    from palladion.geometry.dashed import _Dashed
+
+    return len(m.get_dash_proportions()) if isinstance(m, _Dashed) and m.node.dash is not None else 1
+
+
+def drawn_curves(points: np.ndarray, sliver: float) -> np.ndarray:
+    """A path's cubic curves (four points each) less those whose points all lie within
+    `sliver` of their first: what a butt-capped stroke of the path draws, curve by curve.
+    Manim's dash not yet drawn is one degenerate curve, and the engine draws none there."""
+    curves = np.asarray(points, dtype=float).reshape(-1, 4, 3)
+    extent = np.abs(curves - curves[:, :1]).max(axis=(1, 2)) if len(curves) else np.zeros(0)
+    return curves[extent >= sliver]
+
+
+def _sampled(curves: np.ndarray, n: int = 65) -> np.ndarray:
+    """Each curve as `n - 1` chords, (curves · (n - 1)) x 2 x 3."""
+    if not len(curves):
+        return np.zeros((0, 2, 3))
+    t = np.linspace(0.0, 1.0, n)[:, None]
+    b = np.stack([(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3], axis=1)  # n x 4 x 1
+    pts = np.einsum("nk,ckd->cnd", b[..., 0], curves)  # curves x n x 3
+    return np.stack([pts[:, :-1], pts[:, 1:]], axis=2).reshape(-1, 2, 3)
+
+
+def _farthest(a: np.ndarray, chords: np.ndarray) -> float:
+    """The largest distance from a point of `a` (m x 3) to the nearest of `chords`."""
+    if not len(a):
+        return 0.0
+    if not len(chords):
+        return float("inf")
+    p0, d = chords[:, 0], chords[:, 1] - chords[:, 0]
+    dd = np.maximum((d * d).sum(-1), 1e-300)
+    rel = a[:, None, :] - p0[None]
+    t = np.clip((rel * d[None]).sum(-1) / dd[None], 0.0, 1.0)
+    dist = np.linalg.norm(rel - t[..., None] * d[None], axis=-1)
+    return float(dist.min(axis=1).max())
+
+
+def drawn_apart(got: np.ndarray, want: np.ndarray, tol: float) -> float:
+    """How far apart two drawings of curves are, for dashes whose ends differ by up to `tol`
+    (V4's named difference): the largest distance from a point of a curve of either that
+    spans more than `2 · tol` to the other's curves (a sliver shorter than that may be
+    drawn on one side only, where the two place a dash's end on either side of the trim)."""
+    def kept(c):
+        return c[np.abs(c - c[:, :1]).max(axis=(1, 2)) >= 2 * tol] if len(c) else c
+
+    return max(_farthest(_sampled(kept(got)).reshape(-1, 3), _sampled(want)),
+               _farthest(_sampled(kept(want)).reshape(-1, 3), _sampled(got)))
+
+
+def manim_spans(member) -> list:
+    """A dashed shape's dash spans as Manim cut them when it was made (V4's
+    `manim_dash_cut`), else as its points place them now."""
+    cut = getattr(member, "manim_dash_cut", None)
+    made = cut() if cut is not None else None
+    return member.get_dash_proportions() if made is None else made
+
+
+def point_at(member, e: float, world: np.ndarray | None = None) -> np.ndarray:
+    """The point of path `member` at proportion `e` of its curves, in the scene: through
+    `world` (a node's evaluated 4 x 4) where given, else the handle's own placement."""
+    from palladion.mobject import manim_math as mm
+
+    pts = np.asarray(member._pts, dtype=float)
+    i, t = mm.integer_interpolate(0, len(pts) // 4, e)
+    local = mm.bezier(pts[4 * i:4 * i + 4])(t)
+    if world is None:
+        return np.asarray(member._world(np.array([local])), dtype=float)[0]
+    return world[:3, :3] @ local + world[:3, 3]
+
+
+def check_trim_ends(case, member, first: int, ends, at=point_at) -> int:
+    """That the trim ends `ends` (one per frame of the play, `frames + 1`) of a dashed
+    shape show the dashes Manim recorded, from its member `first` on: at each frame the
+    dashes Manim has drawn are a run from the first, at most one part drawn; where one is,
+    the path's point at the trim end (`at(member, e, k)`) is that dash's last recorded
+    point within 1e-9; else the trim end lies in the void after the last whole dash. The
+    whole dash is the one recorded at the end of a Create, at the start of an Uncreate.
+    Returns how many frames had a dash part drawn."""
+    spans, frames = manim_spans(member), case["frames"]
+    n = len(spans)
+    whole_at = frames if case["steps"][-1][2] == "Create" else 0
+    dashes = [decode(p) if isinstance(p, dict) else [decode(q) for q in p] for p in case["points"][first:first + n]]
+    partial = 0
+    for k in range(frames + 1):
+        e = float(ends[k])
+        drawn = []
+        for d in dashes:
+            now, whole = d[k], d[whole_at]
+            if np.ptp(now, axis=0).max() < 1e-12:
+                drawn.append("none")
+            elif now.shape == whole.shape and np.allclose(now, whole, rtol=0, atol=1e-12):
+                drawn.append("whole")
+            else:
+                drawn.append("part")
+        assert drawn.count("part") <= 1, f"{case['name']}, frame {k}: {drawn}"
+        if "part" in drawn:
+            j = drawn.index("part")
+            assert drawn[:j] == ["whole"] * j and set(drawn[j + 1:]) <= {"none"}, f"frame {k}: {drawn}"
+            np.testing.assert_allclose(at(member, e, k), dashes[j][k][-1], rtol=0, atol=1e-9,
+                                       err_msg=f"{case['name']}, frame {k}: the trim end {e!r}")
+            partial += 1
+        else:
+            whole = drawn.count("whole")
+            assert drawn == ["whole"] * whole + ["none"] * (n - whole), f"frame {k}: {drawn}"
+            lo = spans[whole - 1][1] if whole else 0.0
+            hi = spans[whole][0] if whole < n else 1.0
+            assert lo - 1e-12 <= e <= hi + 1e-12, f"{case['name']}, frame {k}: trim end {e} outside [{lo}, {hi}]"
+    return partial
+
+
+def _compare_dashed(case, ev, member, first, count, o, style, tol, dash_tol) -> None:
+    """A dashed shape's node against Manim's `count` dashes from member `first`: at each
+    frame the curves the node draws (its dashes as the trim leaves them) equal the dashes'
+    curves in order, each less its degenerate curves, within `tol`; or, given a wider
+    `dash_tol` (V4's named difference of dashes laid by equal lengths), the two drawings
+    lie within it of each other (`drawn_apart`). Its paint is each dash's, its presence
+    theirs. Its evaluated trim end shows Manim's dashes exactly (`check_trim_ends`), within
+    1e-9 whatever `dash_tol`. Frame `o + k` of the evaluation is Manim's frame `k`."""
+    if not count:  # no dash: Manim has no member to compare with
+        return
+    key, frames = member.node.key, case["frames"]
+    present = case["present"]
+    idx = range(first, first + count)
+    what = f"{case['name']}: dashes {first}..{first + count - 1}"
+    for when, frame in (("before", o - 1), ("after", o + frames)):
+        flags = {present[when][i] for i in idx}
+        assert len(flags) == 1, f"{what}: Manim's dashes differ on screen {when} the play"
+        assert ev.visible(key, frame) == flags.pop(), f"{what}: on screen {when} the play"
+    stored = [case["points"][i] for i in idx]
+    per_dash = [decode(p) if isinstance(p, dict) else [decode(q) for q in p] for p in stored]
+    for k in range(frames + 1):
+        at = f"{what}, frame {k}"
+        if k < frames:
+            flags = {during(case, k)[i] for i in idx}
+            assert len(flags) == 1 and ev.visible(key, o + k) == flags.pop(), f"{at}: on screen"
+        elif not present["after"][first]:
+            continue
+        want = [drawn_curves(d[k], 1e-9) for d in per_dash]
+        want = np.concatenate(want) if want else np.zeros((0, 4, 3))
+        got = drawn_curves(ev.points(key, o + k), 1e-9)
+        if dash_tol > tol:
+            apart = drawn_apart(got, want, dash_tol)
+            assert apart <= dash_tol, f"{at}: the drawings are {apart:.3g} apart"
+        else:
+            assert got.shape == want.shape, f"{at}: {len(got)} curves drawn, Manim's {len(want)}"
+            np.testing.assert_allclose(got, want, rtol=0, atol=tol, err_msg=at)
+        g = ev.style(key, o + k)
+        for i in idx:
+            m = style[k, i]
+            np.testing.assert_allclose(g[[3, 7]], m[[3, 7]], rtol=0, atol=tol, err_msg=f"{at}: opacity")
+            if m[3] > 0:
+                np.testing.assert_allclose(g[:3], m[:3], rtol=0, atol=tol, err_msg=f"{at}: fill colour")
+            if m[7] > 0 and m[8] > 0:
+                np.testing.assert_allclose(g[4:7], m[4:7], rtol=0, atol=tol, err_msg=f"{at}: stroke colour")
+            if m[7] > 0:
+                np.testing.assert_allclose(g[8], m[8], rtol=0, atol=tol, err_msg=f"{at}: stroke width")
+    ends = [ev.prop(key, "trim_end", o + k)[0] for k in range(frames + 1)]
+
+    def at(m, e, k):
+        return point_at(m, e, _hex(ev.node(key, o + k)["world"]).reshape(4, 4).T)
+
+    check_trim_ends(case, member, first, ends, at)
+
+
 def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict | None = None,
-            steps: list | None = None, drawn_during: dict | None = None, keys: dict | None = None) -> tuple:
+            steps: list | None = None, drawn_during: dict | None = None, keys: dict | None = None,
+            dash_tol: float | None = None, before=None) -> tuple:
     """Compares `case` (the module's docstring) and returns the evaluation and the keys
     of the recorded members' nodes, for what a test asserts beyond the golden. `extra`
     adds names to the program's namespace (those its generator gave Manim's); `steps`
@@ -264,7 +434,15 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     presence are that node's, and its own node is off screen; before and after the play
     that node is off. A stand-in draws one member only, and is not a watched member.
     `keys` gives the program's animations named there their `key=` (a group's members,
-    whose nodes a stand-in names)."""
+    whose nodes a stand-in names).
+
+    A dashed shape stands for Manim's dashes, its members there (`dash_slots`), and is
+    compared with them together (`_compare_dashed`), within `dash_tol` (`tol` if not
+    given).
+
+    `before(objs)` gives animations played one after another before the recorded one (Manim's
+    program makes their end state in its steps instead): "before the play" is then the
+    frame before it starts."""
     objs = PROGRAMS.run(case["steps"] if steps is None else steps, Namespace(**(extra or {})), Color,
                         lambda step, v: None)
     names = [case["play"]] if isinstance(case["play"], str) else case["play"]
@@ -275,11 +453,14 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     assert anim.run_time == case["run_time"], f"run time {anim.run_time}, Manim's {case['run_time']}"
     assert anim.rate_func.__name__ == case["rate_func"], f"rate {anim.rate_func.__name__}, Manim's {case['rate_func']}"
     assert anim.lag_ratio == case["lag_ratio"], f"lag ratio {anim.lag_ratio}, Manim's {case['lag_ratio']}"
-    units, stand_ins = [], []
+    units, stand_ins, slots = [], [], []
     for name, count in zip(case["watch"], case["members"], strict=True):
         members = resolve(objs, name).family_members_with_points()
-        assert len(members) == count, f"{name}: {len(members)} drawn members, Manim's {count}"
+        took = [dash_slots(m) for m in members]
+        assert sum(took) == count, f"{name}: {sum(took)} drawn members, Manim's {count}"
+        assert drawn_during is None or took == [1] * len(took), f"{name}: a stand-in for a dashed shape"
         units.extend(members)
+        slots.extend(took)
         drawn = (drawn_during or {}).get(name)
         assert drawn is None or len(drawn) == count, f"{name}: {len(drawn)} nodes draw it during the play, not {count}"
         assert drawn is None or all(isinstance(d, str) for d in drawn), f"{name}: a stand-in is a node's key"
@@ -295,33 +476,44 @@ def compare(case: dict, pld_ir: str, tmp: Path, *, tol: float = TOL, extra: dict
     anim.key = "play"
     played = anim if len(names) == 1 else Parallel(*[objs[n] for n in names])
     again = [Add(*[objs[n] for n in case["add_after"]])] if case.get("add_after") else []
-    scene.timeline = Sequential(Wait(1 / fps), played, *again, Wait(1 / fps))
+    prelude = list(before(objs)) if before is not None else []
+    scene.timeline = Sequential(Wait(1 / fps), *prelude, played, *again, Wait(1 / fps))
     ev = Evaluated(pld_ir, scene, tmp)
-    assert ev.spans["play"] == (1, 1 + frames), ev.spans
+    o = ev.spans["play"][0]  # the play's first frame: 1, after a wait of one
+    assert ev.spans["play"] == (o, o + frames) and (o == 1 or prelude), ev.spans
     style = decode(case["style"])
     present = case["present"]
-    for i, u in enumerate(units):
+    first = 0
+    for u, took in zip(units, slots, strict=True):  # Manim's members from `first` on are `u`'s
+        if getattr(u.node, "dash", None) is not None:
+            _compare_dashed(case, ev, u, first, took, o, style, tol, tol if dash_tol is None else dash_tol)
+        first += took
+    first = 0
+    for u, took in zip(units, slots, strict=True):
+        i, first = first, first + took
+        if getattr(u.node, "dash", None) is not None:
+            continue
         own, stand_in, what = u.node.key, stand_ins[i], f"{case['name']}: member {i}"
-        assert ev.visible(own, 0) == present["before"][i], f"{what}: on screen before the play"
-        assert ev.visible(own, 1 + frames) == present["after"][i], f"{what}: on screen after the play"
+        assert ev.visible(own, o - 1) == present["before"][i], f"{what}: on screen before the play"
+        assert ev.visible(own, o + frames) == present["after"][i], f"{what}: on screen after the play"
         if stand_in is not None:
-            assert not ev.visible(stand_in, 0), f"{what}: {stand_in} on screen before the play"
-            assert not ev.visible(stand_in, 1 + frames), f"{what}: {stand_in} on screen after the play"
+            assert not ev.visible(stand_in, o - 1), f"{what}: {stand_in} on screen before the play"
+            assert not ev.visible(stand_in, o + frames), f"{what}: {stand_in} on screen after the play"
         stored = case["points"][i]
         expected = decode(stored) if isinstance(stored, dict) else [decode(p) for p in stored]
         for k in range(frames + 1):
             at = f"{what}, frame {k}"
             key = own if stand_in is None or k == frames else stand_in
             if k < frames:
-                assert ev.visible(key, 1 + k) == during(case, k)[i], f"{at}: on screen"
+                assert ev.visible(key, o + k) == during(case, k)[i], f"{at}: on screen"
                 if key != own:
-                    assert not ev.visible(own, 1 + k), f"{at}: its own node on screen beside {key}"
+                    assert not ev.visible(own, o + k), f"{at}: its own node on screen beside {key}"
             elif not present["after"][i]:
                 continue  # removed: nothing is drawn of it
-            got = ev.points(key, 1 + k)
+            got = ev.points(key, o + k)
             assert got.shape == expected[k].shape, f"{at}: {len(got)} points, Manim's {len(expected[k])}"
             np.testing.assert_allclose(got, expected[k], rtol=0, atol=tol, err_msg=at)
-            g, m = ev.style(key, 1 + k), style[k, i]
+            g, m = ev.style(key, o + k), style[k, i]
             np.testing.assert_allclose(g[[3, 7]], m[[3, 7]], rtol=0, atol=tol, err_msg=f"{at}: opacity")
             if m[3] > 0:
                 np.testing.assert_allclose(g[:3], m[:3], rtol=0, atol=tol, err_msg=f"{at}: fill colour")

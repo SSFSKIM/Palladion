@@ -1,0 +1,99 @@
+{
+ "cases": [
+  {
+   "curves": 60,
+   "end_x": {
+    "f64le": "/f//////B8A0MzMzMzMDwPj///////e/AAAAAAAA8DwQAAAAAAD4P0AzMzMzMwNAAAAAAAAACEA=",
+    "shape": [
+     7
+    ]
+   },
+   "function": "sin",
+   "name": "sin",
+   "proportions": {
+    "f64le": "AAAAAAAAAACamZmZmZm5PwAAAAAAANA/AAAAAAAA4D8AAAAAAADoP83MzMzMzOw/AAAAAAAA8D8=",
+    "shape": [
+     7
+    ]
+   },
+   "x_range": [
+    -3.0,
+    3.0
+   ]
+  },
+  {
+   "curves": 60,
+   "end_x": {
+    "f64le": "/f//////B8A0MzMzMzMDwPj///////e/AAAAAAAA8DwQAAAAAAD4P0AzMzMzMwNA+yhcj8L1B0A=",
+    "shape": [
+     7
+    ]
+   },
+   "function": "sin",
+   "name": "sin, a short last curve",
+   "proportions": {
+    "f64le": "AAAAAAAAAACamZmZmZm5PwAAAAAAANA/AAAAAAAA4D8AAAAAAADoP83MzMzMzOw/AAAAAAAA8D8=",
+    "shape": [
+     7
+    ]
+   },
+   "x_range": [
+    -3.0,
+    2.995
+   ]
+  },
+  {
+   "curves": 62,
+   "discontinuities": [
+    -1.5707963267948966,
+    1.5707963267948966
+   ],
+   "end_x": {
+    "f64le": "/f//////B8BPIaKNPQoDwMqY3YYuVfi/AJgnAZLnnT+w8ES41uT4P3MDOtw3mwNAAAAAAAAACEA=",
+    "shape": [
+     7
+    ]
+   },
+   "function": "tan",
+   "name": "tan, breaks declared",
+   "proportions": {
+    "f64le": "AAAAAAAAAACamZmZmZm5PwAAAAAAANA/AAAAAAAA4D8AAAAAAADoP83MzMzMzOw/AAAAAAAA8D8=",
+    "shape": [
+     7
+    ]
+   },
+   "x_range": [
+    -3.0,
+    3.0
+   ]
+  },
+  {
+   "curves": 58,
+   "discontinuities": [
+    -1.5707963267948966,
+    1.5707963267948966
+   ],
+   "dt": 0.1,
+   "end_x": {
+    "f64le": "/f//////B8BZp3wxKVwDwLTG3e2Uu/a/ACNbVZHnnT8g0wscPUv3P5j3/IIs7QNAAAAAAAAACEA=",
+    "shape": [
+     7
+    ]
+   },
+   "function": "tan",
+   "name": "tan, breaks declared, dt 0.1",
+   "proportions": {
+    "f64le": "AAAAAAAAAACamZmZmZm5PwAAAAAAANA/AAAAAAAA4D8AAAAAAADoP83MzMzMzOw/AAAAAAAA8D8=",
+    "shape": [
+     7
+    ]
+   },
+   "x_range": [
+    -3.0,
+    3.0
+   ]
+  }
+ ],
+ "generator": "tests/parity/generators/v7_reveal.py",
+ "manim": "0.20.1"
+}

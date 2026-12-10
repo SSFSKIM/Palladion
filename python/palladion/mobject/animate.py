@@ -50,7 +50,7 @@ import numpy as np
 from palladion import expr as X
 from palladion.compat import idioms
 from palladion.theme import constants as C
-from palladion.theme.colors import Color, srgb_to_linear
+from palladion.theme.colors import _computed, srgb_to_linear
 from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
@@ -355,7 +355,12 @@ class AnimationBuilder(Animation):
         hook that fails leaves the container's members as they were, and is asked again
         next time. What it brought in is structure, not presence: those handles are on
         screen from the pose (`_presence`), not from frame 0, unless the scene already
-        had them on screen (`on_scene`, ids of the handles `scene.add` put there)."""
+        had them on screen (`on_scene`, ids of the handles `scene.add` put there). It is
+        judged node by node, and a handle that draws nothing of its own never hides a
+        member that was on screen: a new collection with no node is never structure, and
+        a new grouping owner (a layout's item group) is structure, its whole subtree off
+        until the pose as one item, only when nothing it holds was on screen; otherwise
+        each member it holds has its own presence."""
         if not self._layout_calls or self._adopted is not None:
             return
         from .membership import reachable
@@ -368,7 +373,21 @@ class AnimationBuilder(Animation):
             real._set_members(members)
             raise
         seen = {id(h) for h in before}
-        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene]
+        holds_on: dict[int, bool] = {}
+
+        def grouping(h) -> bool:
+            return h._owns_members() and not h.RIGID
+
+        def any_on(h) -> bool:  # whether a handle at or below `h` that draws was on screen, memoized
+            got = holds_on.get(id(h))
+            if got is None:
+                holds_on[id(h)] = False  # a cycle adds nothing
+                got = holds_on[id(h)] = (h.node is not None and not grouping(h) and id(h) in on_scene) or \
+                    any(any_on(m) for m in h._placed_members())
+            return got
+
+        self._adopted = [h for h in reachable([real]) if id(h) not in seen and id(h) not in on_scene
+                         and h.node is not None and not (grouping(h) and any_on(h))]
         self._members_before = members
         self._layout_undo = undo  # this adoption's own undo of what it wrote on the items, or None
 
@@ -693,8 +712,17 @@ class _View:
         self._vs._catch_up(self)
 
     # -- what reads see ----------------------------------------------------------------------
-    def _carriers(self) -> list:
+    def _carriers(self, reads: bool = False, anchors: bool = True) -> list:
+        # a view reads boxes of what its edits reach (`_boxes`), not a handle's `_base_box`
         return [self._vs.view(m) for m in self._real._carriers()]
+
+    def _base_box(self, which: str):
+        """None: a view reads its own way (`.live` the engine's geometry), never the
+        handle's base box, and a point read it cannot follow keeps its refusal."""
+        return None
+
+    def _gives_boxes(self) -> bool:
+        return False
 
     def _carries(self) -> bool:
         return self._real._carries()
@@ -1205,7 +1233,7 @@ class _View:
                 raise NotImplementedError(f"`.animate.fade_to` reads the colour {self._real!r} has when the animation "
                                           "starts, which a surface's material holds linear and a colour of the SDK "
                                           "cannot hold as it varies: set the colour outright")
-            self._set_paint("fill_color", Color(mm.interpolate_color(cur, _color(color), alpha)))
+            self._set_paint("fill_color", _computed(mm.interpolate_color(cur, _color(color), alpha)))
         if family:
             for m in self.submobjects:
                 m.fade_to(color, alpha)

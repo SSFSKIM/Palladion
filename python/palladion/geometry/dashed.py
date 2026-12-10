@@ -6,9 +6,10 @@ ratio and equal lengths as the node's `dash` and its offset, in periods, as the 
 animatable `dash_offset`. So the dashes follow the path wherever the timeline moves it,
 and with equal lengths they are placed by exact arc length, where Manim estimates the
 length of each curve from ten chords: the two agree on a straight curve whose handles
-sit at thirds (Manim's lines and polygon sides), and elsewhere differ by what ten chords
-miss (about 1e-4 units on the arcs and curves of the goldens, more on a curve whose
-speed varies sharply, such as a straight cubic with its handles at one end).
+sit at thirds (Manim's lines and polygon sides: nothing), and elsewhere differ by what
+ten chords miss: about 1e-4 units on the arcs and circles of the goldens (5e-5 to 8e-5 on
+a unit circle cut in 7 or 15 dashes), and as much as about 0.035 units (about 5 px at
+1080p) on a still cubic whose speed varies (V5's measured case).
 
 `manim_dash_pieces` is Manim's own placement, ported from `DashedVMobject.__init__` in
 `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT; licences in this
@@ -39,6 +40,7 @@ import numpy as np
 
 from palladion.core import Dash
 from palladion.expr import _internal, call_site
+from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
@@ -119,24 +121,95 @@ def manim_dash_spans(points: np.ndarray, num_dashes: int, dashed_ratio: float, d
     return dash_starts, dash_ends
 
 
-def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, dash_offset: float = 0,
-                      equal_lengths: bool = True) -> list[np.ndarray]:
-    """The control points of each of Manim's dashes of the path `points`."""
+def manim_dash_proportions(points: np.ndarray, num_dashes: int, dashed_ratio: float, dash_offset: float = 0,
+                           equal_lengths: bool = True) -> list[tuple[float, float]]:
+    """Where each of Manim's dashes of the path `points` starts and ends, in the path's own
+    parameter (Manim's `alpha`, a proportion of its curves): with equal lengths, the spans
+    of length mapped through Manim's ten-chord estimate of each curve's length. On a closed
+    path a dash with `a > b` runs across the start: `[a, 1]` then `[0, b]`."""
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     if len(points) < 4:
         return []
     dash_starts, dash_ends = manim_dash_spans(points, num_dashes, dashed_ratio, dash_offset)
     if not equal_lengths:
-        return [_subcurve(points, a, b) for a, b in zip(dash_starts, dash_ends, strict=True)]
+        return [(float(a), float(b)) for a, b in zip(dash_starts, dash_ends, strict=True)]
     norms = np.array(0)
     for k in range(len(points) // 4):
         norms = np.append(norms, _curve_length_pieces(points[4 * k:4 * (k + 1)]))
     length_vals = np.cumsum(norms)
     ref_points = np.linspace(0, 1, length_vals.size)
     curve_length = length_vals[-1]
-    return [_subcurve(points, np.interp(a * curve_length, length_vals, ref_points),
-                      np.interp(b * curve_length, length_vals, ref_points))
+    return [(float(np.interp(a * curve_length, length_vals, ref_points)),
+             float(np.interp(b * curve_length, length_vals, ref_points)))
             for a, b in zip(dash_starts, dash_ends, strict=True)]
+
+
+def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, dash_offset: float = 0,
+                      equal_lengths: bool = True) -> list[np.ndarray]:
+    """The control points of each of Manim's dashes of the path `points`."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    return [_subcurve(points, a, b)
+            for a, b in manim_dash_proportions(points, num_dashes, dashed_ratio, dash_offset, equal_lengths)]
+
+
+MAX_DASHES = 1 << 20  # the engine's limit (curve::manim_dashes); past it no dash is drawn
+
+
+def _similar(a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether the points `b` are, point by point, one similarity of the points `a`
+    (`b_i = s Q a_i + t`, `Q` orthogonal, a mirror included, `s >= 0`) to within rounding:
+    1e-9 of the shape's size, and the rounding of coordinates as large as `b`'s."""
+    if a.shape != b.shape or not (np.isfinite(a).all() and np.isfinite(b).all()):
+        return False
+    if len(a) == 0:
+        return True
+    a0, b0 = a - a.mean(axis=0), b - b.mean(axis=0)
+    u, sv, vt = np.linalg.svd(a0.T @ b0)
+    q = u @ vt
+    norm = float((a0 * a0).sum())
+    s = float(sv.sum()) / norm if norm > 0 else 0.0
+    tol = 1e-9 * float(np.abs(b0).max()) + 64 * np.finfo(float).eps * float(np.abs(b).max())
+    return float(np.abs(b0 - s * (a0 @ q)).max()) <= tol
+
+
+def emitted_ends(verbs, points) -> tuple[tuple, tuple] | None:
+    """The first and last points of a path as the engine reads them (`curve::Spline`): the
+    first point given, and the end of the last verb, a close ending where its subpath began
+    (None for a path with no point). `points` are the node's, x and y interleaved."""
+    if len(points) == 0:
+        return None
+    xy = [(points[2 * i], points[2 * i + 1]) for i in range(len(points) // 2)]
+    consumes = {fb.PathVerb.MoveTo: 1, fb.PathVerb.LineTo: 1, fb.PathVerb.QuadTo: 2, fb.PathVerb.CubicTo: 3,
+                fb.PathVerb.Close: 0}
+    k, last, start, open_ = 0, xy[0], xy[0], False
+    for v in verbs:
+        n = consumes[int(v)]
+        if v == fb.PathVerb.MoveTo:
+            start = last = xy[k]
+            open_ = True
+        elif v == fb.PathVerb.Close:
+            if open_:
+                last, open_ = start, False
+        else:
+            if not open_:  # drawing after a close starts a new subpath where the last ended
+                open_ = True
+            last = xy[k + n - 1]
+        k += n
+    return xy[0], last
+
+
+def manim_line_count(first, last, dash_length: float, ratio: float) -> int | None:
+    """Manim's DashedLine count as the engine takes it from a dash length
+    (`curve::manim_dash_count`): `max(2, ceil((chord / dash_length) * ratio))` in binary64,
+    in that order, the chord from the path's first point to its last (`emitted_ends`) in its
+    plane. A count that is not a number is 2; one past the engine's limit is None (no dash
+    drawn)."""
+    dx, dy = float(last[0]) - float(first[0]), float(last[1]) - float(first[1])
+    with np.errstate(all="ignore"):
+        count = np.ceil((np.sqrt(np.float64(dx * dx + dy * dy)) / np.float64(dash_length)) * np.float64(ratio))
+    if count > MAX_DASHES:
+        return None
+    return 2 if not count >= 2 else int(count)
 
 
 def _from_sdk() -> bool:
@@ -195,20 +268,100 @@ class _Dashed:
         self.node.dash = Dash(count=max(0, int(num_dashes)), ratio=float(dashed_ratio),
                               equal_lengths=bool(equal_lengths))
         self.node.dash_offset = dash_offset
+        # Manim cuts its dashes here, once, and every later edit moves the pieces it cut: the
+        # curve each dash starts and ends on, which rounding decides where a dash meets a
+        # joint, holds from now on (a shift can move 0.25 to 0.2499999999999999, a sliver of
+        # the curve before). The placement it cut by is kept (one copy of the points, no
+        # dash read here) for the reads that need that split (`manim_dash_cut`).
+        self._dash_made = None
+        try:
+            made = self._dash_placement()
+        except (DiagnosticError, TypeError, ValueError):  # points or an offset that vary: no one cut
+            return
+        if made is not None:
+            pts = np.array(made[0], dtype=float).reshape(-1, 3)
+            pts.setflags(write=False)
+            self._dash_made = (pts, *made[1:])
 
-    def _manim_dash_pieces(self) -> list[np.ndarray]:
-        """Manim's dashes placed as the engine places them: on the path's own points, then
-        through the node's constant transform (not the translation an expression gives)."""
+    def manim_dash_cut(self) -> list[tuple[float, float]] | None:
+        """Each dash's `(a, b)` in the path's parameter as Manim cut it when the shape was
+        made: the split among the path's curves that its dashes keep through the edits that
+        move the cut pieces. It is given only while the dash (count, ratio, offset, equal
+        lengths) is the one it was made with and the path's points are, point by point, one
+        similarity of those it was made with (a shift, a turn, a uniform scale, a mirror, to
+        within rounding); otherwise, after an edit that re-places the dashes (a stretch,
+        points set anew, a reversal, another dash or offset), where no cut was taken or none
+        is defined (a count past the engine's limit, a dash period of zero), None."""
+        made = getattr(self, "_dash_made", None)
+        if made is None:
+            return None
+        try:
+            now = self._dash_placement()
+        except (DiagnosticError, TypeError, ValueError):
+            return None
+        if now is None:
+            return None
+        pts0, count, ratio, offset, equal = made
+        pts1 = np.asarray(now[0], dtype=float).reshape(-1, 3)
+        # Exact comparisons of numbers (a NaN offset or ratio equals nothing, so it gives None).
+        if (now[1] != count or not float(now[2]) == float(ratio) or not float(now[3]) == float(offset)
+                or bool(now[4]) is not bool(equal) or count > MAX_DASHES or not _similar(pts0, pts1)):
+            return None
+        try:
+            with np.errstate(all="raise"):
+                return manim_dash_proportions(pts0, count, ratio, offset, equal)
+        except (ZeroDivisionError, FloatingPointError, ValueError):
+            return None
+
+    def _dash_placement(self):
+        """The path's own points (numbers), the count, the ratio, the offset and equal
+        lengths the engine places the dashes by; None with no dash (or none drawn)."""
         node = self.node
         dash = node.dash
         if dash is None:
-            return []
+            return None
         if dash.pattern:
             raise ValueError(f"this {type(self).__name__}'s node.dash is a pattern of on and off lengths "
                              f"({dash.pattern}), which Manim's dash reads do not describe: they read a count "
                              "and ratio")
         offset = constant(node.dash_offset, "a dash read")
-        pieces = manim_dash_pieces(self._pts, dash.count, dash.ratio, offset, dash.equal_lengths)
+        pts = self._pts
+        try:  # the path where it stands, if that is one answer
+            if len(pts) and pts.dtype == object:
+                pts = np.array(pts, dtype=float)
+            ends = emitted_ends(node.verbs, node.points) if dash.dash_length > 0 else None
+            if ends is not None:
+                ends = tuple((float(x), float(y)) for x, y in ends)
+        except DiagnosticError as e:
+            raise DiagnosticError(
+                e.code, f"a dash read of a {type(self).__name__} whose points vary: the engine places its dashes "
+                "on the path at each instant (and, given a dash length, counts them from its chord then), so "
+                "where they are has no one answer when the scene is written. Animate the shape itself, or its "
+                "dash offset; its dashes follow it", e.file, e.line) from None
+        count = dash.count
+        if dash.dash_length > 0:  # Manim's DashedLine: counted from the chord (the engine's rule)
+            if ends is None:
+                return None
+            count = manim_line_count(*ends, dash.dash_length, dash.ratio)
+            if count is None:
+                return None
+        return pts, count, dash.ratio, offset, dash.equal_lengths
+
+    def get_dash_proportions(self) -> list[tuple[float, float]]:
+        """Each dash's start and end `(a, b)` in the path's own parameter (Manim's `alpha`, a
+        proportion of its curves), by the arithmetic `get_dash_pieces` places them with; on a
+        closed path a dash with `a > b` runs across the start, `[a, 1]` then `[0, b]`."""
+        placement = self._dash_placement()
+        return [] if placement is None else manim_dash_proportions(*placement)
+
+    def _manim_dash_pieces(self) -> list[np.ndarray]:
+        """Manim's dashes placed as the engine places them: on the path's own points, then
+        through the node's constant transform (not the translation an expression gives)."""
+        placement = self._dash_placement()
+        if placement is None:
+            return []
+        node = self.node
+        pieces = manim_dash_pieces(*placement)
         c = np.array([split_constant(v)[1] for v in node.translation])
         L = None if _identity(node) else linear_of(node).T
         return [(p if L is None else p @ L) + c for p in pieces]

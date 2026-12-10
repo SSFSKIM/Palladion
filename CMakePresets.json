@@ -31,6 +31,7 @@
       "name": "release",
       "configurePreset": "release",
       "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "$env{PALLADION_CTEST_LABEL_EXCLUDE}" } },
       "execution": { "jobs": 8, "noTestsAction": "error" },
       "environment": { "PALLADION_SELF_CHECK": "1" }
     },
@@ -38,6 +39,7 @@
       "name": "sanitize",
       "configurePreset": "sanitize",
       "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "$env{PALLADION_CTEST_LABEL_EXCLUDE}" } },
       "execution": { "jobs": 8, "noTestsAction": "error" },
       "environment": {
         "ASAN_OPTIONS": "abort_on_error=1:strict_string_checks=1:detect_stack_use_after_return=1",

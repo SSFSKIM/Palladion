@@ -17,3 +17,10 @@ add_executable(pld-w3d tools/pld_w3d.cpp)
 target_compile_options(pld-w3d PRIVATE -Wall -Wextra)
 target_link_libraries(pld-w3d PRIVATE pld_perf_w3d pld_render_frame_testing pld_closedform_k6 pld_closedform_s3 pld_reference)
 set_target_properties(pld-w3d PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+# Without a Vulkan driver the GPU test skips, or fails under PALLADION_REQUIRE_GPU=1, naming the
+# device (K6.d, issue #2); on Linux only, where its device is Vulkan's. No GPU needed: `unit` runs it.
+if(NOT APPLE)
+  add_test(NAME pld_perf_w3d_gpu_test_no_device
+    COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:pld_perf_w3d_gpu_test> "-DFILTER=W3dGpu.*"
+            "-DEXPECT=no vulkan device (rhi::createDevice" -P ${CMAKE_SOURCE_DIR}/cpp/render/frame/tests/no_device.cmake)
+endif()

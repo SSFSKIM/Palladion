@@ -61,8 +61,10 @@ class Clock:
     `Compiler.clock`): `interval`, whose linear progress p runs from 0 to 1, and the
     animation's window there, `start` to `end`, exact fractions of that progress. An
     animation on a clock of its own has the window (0, 1). `frames` is the whole number
-    of frames the interval spans at the scene's rate (a lagged group's clock always is),
-    None where its length is not whole frames or is solved at build. A lagged group's member runs on
+    of frames the interval spans at the scene's rate, None where its authored length is not
+    whole frames (the core then places the beat on the nearer frame at build) or is solved
+    at build; a lagged group's clock counts as whole only where the group's length is
+    fixed and whole frames. A lagged group's member runs on
     the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
     what it captures is captured there, and its progress is Manim's member alpha.
     `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
@@ -71,7 +73,7 @@ class Clock:
     interval: T.Interval
     start: Fraction = Fraction(0)
     end: Fraction = Fraction(1)
-    frames: int | None = None  # the whole frames `interval` spans at the scene's rate; None where it is not whole
+    frames: int | None = None  # the whole frames the authored length spans at the scene's rate; None where it is not whole
 
     def progress(self, p):
         """The animation's linear progress at the clock's progress `p` (an expression or a
@@ -112,8 +114,6 @@ def wire(scene) -> bytes:
                 raise _Rollback(core.to_wire())
         except _Rollback as done:
             return done.wire
-        finally:
-            compiler.restore_enrolled()
     finally:
         _STAND_INS.reset(token)
 
@@ -182,20 +182,12 @@ class Compiler(PresenceMixin):
             exprs = []
             for n in _subtree(tree):
                 exprs.extend(_stated_exprs(n))
-                for c in n._clips:
+                for c in n.clips():
                     for v in (c.start, c.end, c.expr, c.rate, c.spring):
                         exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
             for r in _read_targets(exprs, walked):
                 top_of(r.node)
-        self._outside_ids = seen
         return out
-
-    def restore_enrolled(self) -> None:
-        """Puts back the clips of each node outside the transaction that this compile wrote
-        on (`_enroll`): a node only the compile's own clips reach, which `outside()` could
-        not list before they were written. A clip write only appends to the node's clips."""
-        for node, clips in self.__dict__.pop("enrolled", {}).values():
-            node._clips[:] = clips
 
     def _index(self, item: Item, parent: Item | None, index: int) -> None:
         stand = played(item)
@@ -462,6 +454,9 @@ class Compiler(PresenceMixin):
         M = Fraction(g.max_end_time)
         R = Fraction(g.run_time)
         N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+        # `Clock.frames`: N only where the group's length is fixed and whole frames (an
+        # elastic group's run time is its lower bound)
+        whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
 
         def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
             return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
@@ -484,8 +479,8 @@ class Compiler(PresenceMixin):
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
             self.member_span[id(a)] = (b0, b1, N)
-            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, N) if M
-                                        else Clock(iv, Fraction(0), Fraction(0), N))
+            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, whole) if M
+                                        else Clock(iv, Fraction(0), Fraction(0), whole))
             self.member_group[id(a)] = g
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
@@ -1058,7 +1053,7 @@ class Compiler(PresenceMixin):
         `at`'s own clips (and a group's clip `at` alone writes) are not before it."""
         recs = self.written.get((id(node), prop), [])
         p = getattr(type(node), prop)
-        if sum(1 for c in node._clips if c.prop is p) != len(recs):  # a clip this compile did not write
+        if len(node.clips(prop)) != len(recs):  # a clip this compile did not write
             return None
         value = _numbers(node.base(prop), p.components)
         if value is None:
@@ -1117,16 +1112,14 @@ class Compiler(PresenceMixin):
         self._enroll(node)
 
     def _enroll(self, node: Node) -> None:
-        """Before a clip is written on `node`: when its tree is outside the transaction
-        (`outside`), its clips as they are, put back when the wire is done (`restore_enrolled`)."""
-        inside = self.__dict__.get("_outside_ids")  # the trees the transaction restores (`outside`)
-        enrolled = self.__dict__.setdefault("enrolled", {})
-        if inside is not None and id(node) not in enrolled:
-            top = node
-            while top.parent is not None:
-                top = top.parent
-            if id(top) not in inside:  # its clips as they were, put back when the wire is done
-                enrolled[id(node)] = (node, list(node._clips))
+        """Before a clip is written on `node`: its tree joins the transaction (`Scene.enroll`),
+        so what the compile writes there goes when the wire is done: a node only the
+        compile's own clips reach, which `outside()` could not list before they were
+        written. A tree the transaction holds already is left as it is."""
+        top = node
+        while top.parent is not None:
+            top = top.parent
+        self.core.enroll(top)
 
     def _wrote(self, node: Node, prop: str, stretches: bool = False, from_scene: bool = False,
                chain: object = None, planar: bool = False, deepens: bool = False, by: tuple = (),

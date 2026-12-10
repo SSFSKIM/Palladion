@@ -33,7 +33,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <unordered_map>
 
+#include "palladion/eval/curve_clip.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
@@ -44,6 +46,10 @@ namespace palladion::eval {
 namespace {
 
 float f32(double v) { return static_cast<float>(v); }
+
+std::atomic<bool> g_clip_reuse{true};          // set_clip_reuse
+std::atomic<std::uint64_t> g_clip_entries{0};  // clip_entries
+
 double clamp01(double v) { return v > 0 ? (v < 1 ? v : 1) : 0; }
 
 S::Mat4f mat4f(const Mat4& m) {
@@ -180,10 +186,27 @@ class Realizer {
     }
   }
 
+  /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its
+  /// path, local bounds, world matrix and box (drawn_half_extents: a stroke scale can change
+  /// while the rest holds) are bit-identical from one shutter step to the next
+  /// (the steps' scenes hold every path alive while the frame is realized). Never kept past it.
+  std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i) const {
+    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) return drawn_path(e_, n, i);
+    Cut& c = cuts_[i];
+    const std::array<double, 2> half = drawn_half_extents(e_, n, i);
+    if (c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
+        same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))
+      return c.drawn;
+    c = {n.geometry.path.get(), n.world, n.local_bounds, half, drawn_path(e_, n, i)};
+    return c.drawn;
+  }
+
   /// Node i's geometry as a snapshot union, or nothing when it has none to draw.
   std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i) const {
     S::Geometry2DUnion u;
-    const EvaluatedPath* path = n.geometry.kind == NodeGeometry::Kind::Path ? n.geometry.path.get() : nullptr;
+    const std::shared_ptr<const EvaluatedPath> drawn =
+        n.geometry.kind == NodeGeometry::Kind::Path ? drawn_once(n, i) : nullptr;  // a plot cut to the view
+    const EvaluatedPath* path = drawn.get();
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i)) {
         S::PathGeometryT g;
@@ -191,126 +214,10 @@ class Realizer {
         u.Set(std::move(g));
         return u;
       }
-      path = prep(i).ops_source.get();  // another step of the frame draws it cut: inline here too
+      path = prep(i).ops_source_at(n).get();  // another step of the frame draws it cut: inline here too
     }
     if (!path) return std::nullopt;
-    // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
-    // cannot hold, as with a non-finite one, is left out and ends the run; the next
-    // segment starts a new one where the pen is: at the left-out segment's end when
-    // that point holds (a curve lost to a handle), else at its own end.
-    //
-    // A Close returns the pen to where the authored subpath started (`sub`). When the
-    // emitted run starts there, it is a Close. When a segment of the subpath was left
-    // out, the run starts elsewhere, and its closing edge is drawn as a line to `sub`
-    // (from the pen, when the left-out segment was the last before the Close), with no
-    // Close: closing the run would draw an edge the path does not have. The subpath's
-    // first run (from `sub` to the first left-out segment) then follows that line, so
-    // the closed subpath stays one run with its one break where the segment was: a fill
-    // closes each run, and two would fill a region the path does not bound.
-    S::InlinePathT g;
-    const EvaluatedPath& p = *path;
-    bool open = false;
-    bool run_is_sub = false;  // the open run starts at `sub`
-    bool dropped = false;     // a segment of the current subpath was left out
-    std::size_t at = 0;       // the next point
-    std::optional<S::Vec2f> sub, resume;
-    // Where the subpath's first run starts and ends in `g` (verb, point), when it starts at `sub`.
-    std::optional<std::pair<std::size_t, std::size_t>> prefix, prefix_end;
-    auto move = [&](const S::Vec2f& q) {
-      g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
-      g.points.push_back(q);
-    };
-    auto first_run = [&] {  // a run that starts at `sub` with nothing of the subpath left out
-      prefix.emplace(g.verbs.size() - 1, g.points.size() - 1);
-      prefix_end.reset();
-    };
-    for (std::size_t k = 0; k < p.verbs.size(); ++k) {
-      const auto verb = S::PathVerb(p.verbs[k]);
-      const std::size_t count = verb == S::PathVerb::Close     ? 0
-                                : verb == S::PathVerb::QuadTo  ? 2
-                                : verb == S::PathVerb::CubicTo ? 3
-                                                               : 1;
-      if (2 * (at + count) > p.points.size()) break;  // a malformed tail draws nothing
-      if (verb == S::PathVerb::Close) {
-        if (open && run_is_sub) {
-          g.verbs.push_back(std::uint8_t(verb));
-        } else if (dropped && sub) {
-          if (!open && resume) move(*resume);
-          if (open || resume) {
-            g.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
-            g.points.push_back(*sub);
-            if (prefix && prefix_end) {  // the first run's segments follow, its MoveTo dropped
-              const auto [bv, bp] = *prefix;
-              const auto [ev, ep] = *prefix_end;
-              const std::vector<std::uint8_t> verbs(g.verbs.begin() + std::ptrdiff_t(bv + 1),
-                                                    g.verbs.begin() + std::ptrdiff_t(ev));
-              const std::vector<S::Vec2f> points(g.points.begin() + std::ptrdiff_t(bp + 1),
-                                                 g.points.begin() + std::ptrdiff_t(ep));
-              g.verbs.erase(g.verbs.begin() + std::ptrdiff_t(bv), g.verbs.begin() + std::ptrdiff_t(ev));
-              g.points.erase(g.points.begin() + std::ptrdiff_t(bp), g.points.begin() + std::ptrdiff_t(ep));
-              g.verbs.insert(g.verbs.end(), verbs.begin(), verbs.end());
-              g.points.insert(g.points.end(), points.begin(), points.end());
-            }
-          }
-        }
-        // Where the subpath started is not known (its first point was not finite, or a
-        // path with no MoveTo was first placed by a segment that was not), the Close is
-        // a segment back to that point: left out, as are the next subpath's segments
-        // from it: a finite segment only places the pen, and the start stays unknown
-        // until a finite MoveTo.
-        open = false;
-        dropped = !sub;
-        prefix.reset();
-        resume = sub;
-        continue;
-      }
-      bool finite = true;
-      std::array<S::Vec2f, 3> pts;
-      for (std::size_t j = 0; j < count; ++j) {
-        pts[j] = S::Vec2f(f32(p.points[2 * (at + j)]), f32(p.points[2 * (at + j) + 1]));
-        finite = finite && std::isfinite(pts[j].x()) && std::isfinite(pts[j].y());
-      }
-      at += count;
-      if (!finite) {
-        if (prefix && !prefix_end && !dropped) prefix_end.emplace(g.verbs.size(), g.points.size());
-        open = false;
-        dropped = true;
-        const S::Vec2f& end = pts[count - 1];
-        if (verb != S::PathVerb::MoveTo && std::isfinite(end.x()) && std::isfinite(end.y()))
-          resume = end;
-        else
-          resume.reset();
-        if (verb == S::PathVerb::MoveTo) {  // where this subpath starts is not known
-          sub.reset();
-          prefix.reset();
-        }
-        continue;
-      }
-      if (verb == S::PathVerb::MoveTo) {
-        move(pts[0]);
-        sub = pts[0];
-        run_is_sub = true;
-        dropped = false;
-        first_run();
-      } else if (!open && !resume) {  // no pen: the segment only places it
-        move(pts[count - 1]);
-        run_is_sub = !dropped;
-        if (!dropped) {
-          sub = pts[count - 1];
-          first_run();
-        }
-      } else {
-        if (!open) {  // after a Close, or a left-out segment: the pen is at `resume`
-          move(*resume);
-          run_is_sub = !dropped;
-          if (!dropped) first_run();
-        }
-        g.verbs.push_back(std::uint8_t(verb));
-        g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
-      }
-      open = true;
-      resume.reset();
-    }
+    S::InlinePathT g = narrowed_path(*path);
     if (g.verbs.empty()) return std::nullopt;
     u.Set(std::move(g));
     return u;
@@ -349,7 +256,7 @@ class Realizer {
       d->opacity = opacity;
       return d;
     };
-    if (fills) {
+    if (fills) {  // the one fill test: a curve that can reach it is never clipped (scene.cpp clips_curve)
       auto d = make(S::PropertyId::FillColor, fill);
       d->fill_rule = prep(i).fill_rule;
       out.push_back(std::move(d));
@@ -583,6 +490,16 @@ class Realizer {
   mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
+  struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
+    const EvaluatedPath* source = nullptr;
+    Mat4 world{};
+    Bounds local_bounds;
+    std::array<double, 2> half{};
+    std::shared_ptr<const EvaluatedPath> drawn;
+  };
+  // Mutable in a const Realizer: each realize() call builds its own Realizer and runs it on one
+  // thread, so the memo is never shared between threads or outlives its frame.
+  mutable std::unordered_map<std::uint32_t, Cut> cuts_;
 };
 
 std::atomic<bool> g_static_path{true};
@@ -615,6 +532,155 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
 
 }  // namespace
 
+/// A path's points narrowed to float32 for the snapshot's InlinePath (declared in
+/// scene_impl.h): Realizer::geometry's narrowing, a free function so a test can drive it.
+S::InlinePathT narrowed_path(const EvaluatedPath& p) {
+  // Verbs kept (a curve stays a curve). Narrowed: a segment with a point float32
+  // cannot hold, as with a non-finite one, is left out and ends the run; the next
+  // segment starts a new one where the pen is: at the left-out segment's end when
+  // that point holds (a curve lost to a handle), else at its own end.
+  //
+  // A Close returns the pen to where the authored subpath started (`sub`). When the
+  // emitted run starts there, it is a Close. When a segment of the subpath was left
+  // out, the run starts elsewhere, and its closing edge is drawn as a line to `sub`
+  // (from the pen, when the left-out segment was the last before the Close), with no
+  // Close: closing the run would draw an edge the path does not have. The subpath's
+  // first run (from `sub` to the first left-out segment) then follows that line, so
+  // the closed subpath stays one run with its one break where the segment was: a fill
+  // closes each run, and two would fill a region the path does not bound.
+  S::InlinePathT g;
+  bool open = false;
+  bool run_is_sub = false;  // the open run starts at `sub`
+  bool dropped = false;     // a segment of the current subpath was left out
+  std::size_t at = 0;       // the next point
+  std::optional<S::Vec2f> sub, resume;
+  // Where the subpath's first run starts and ends in `g` (verb, point), when it starts at `sub`.
+  std::optional<std::pair<std::size_t, std::size_t>> prefix, prefix_end;
+  auto move = [&](const S::Vec2f& q) {
+    g.verbs.push_back(std::uint8_t(S::PathVerb::MoveTo));
+    g.points.push_back(q);
+  };
+  auto first_run = [&] {  // a run that starts at `sub` with nothing of the subpath left out
+    prefix.emplace(g.verbs.size() - 1, g.points.size() - 1);
+    prefix_end.reset();
+  };
+  for (std::size_t k = 0; k < p.verbs.size(); ++k) {
+    const auto verb = S::PathVerb(p.verbs[k]);
+    const std::size_t count = verb == S::PathVerb::Close     ? 0
+                              : verb == S::PathVerb::QuadTo  ? 2
+                              : verb == S::PathVerb::CubicTo ? 3
+                                                             : 1;
+    if (2 * (at + count) > p.points.size()) break;  // a malformed tail draws nothing
+    if (verb == S::PathVerb::Close) {
+      if (open && run_is_sub) {
+        g.verbs.push_back(std::uint8_t(verb));
+      } else if (dropped && sub) {
+        if (!open && resume) move(*resume);
+        if (open || resume) {
+          g.verbs.push_back(std::uint8_t(S::PathVerb::LineTo));
+          g.points.push_back(*sub);
+          if (prefix && prefix_end) {  // the first run's segments follow, its MoveTo dropped
+            const auto [bv, bp] = *prefix;
+            const auto [ev, ep] = *prefix_end;
+            const std::vector<std::uint8_t> verbs(g.verbs.begin() + std::ptrdiff_t(bv + 1),
+                                                  g.verbs.begin() + std::ptrdiff_t(ev));
+            const std::vector<S::Vec2f> points(g.points.begin() + std::ptrdiff_t(bp + 1),
+                                               g.points.begin() + std::ptrdiff_t(ep));
+            g.verbs.erase(g.verbs.begin() + std::ptrdiff_t(bv), g.verbs.begin() + std::ptrdiff_t(ev));
+            g.points.erase(g.points.begin() + std::ptrdiff_t(bp), g.points.begin() + std::ptrdiff_t(ep));
+            g.verbs.insert(g.verbs.end(), verbs.begin(), verbs.end());
+            g.points.insert(g.points.end(), points.begin(), points.end());
+          }
+        }
+      }
+      // Where the subpath started is not known (its first point was not finite, or a
+      // path with no MoveTo was first placed by a segment that was not), the Close is
+      // a segment back to that point: left out, as are the next subpath's segments
+      // from it: a finite segment only places the pen, and the start stays unknown
+      // until a finite MoveTo.
+      open = false;
+      dropped = !sub;
+      prefix.reset();
+      resume = sub;
+      continue;
+    }
+    bool finite = true;
+    std::array<S::Vec2f, 3> pts;
+    for (std::size_t j = 0; j < count; ++j) {
+      pts[j] = S::Vec2f(f32(p.points[2 * (at + j)]), f32(p.points[2 * (at + j) + 1]));
+      finite = finite && std::isfinite(pts[j].x()) && std::isfinite(pts[j].y());
+    }
+    at += count;
+    if (!finite) {
+      if (prefix && !prefix_end && !dropped) prefix_end.emplace(g.verbs.size(), g.points.size());
+      open = false;
+      dropped = true;
+      const S::Vec2f& end = pts[count - 1];
+      if (verb != S::PathVerb::MoveTo && std::isfinite(end.x()) && std::isfinite(end.y()))
+        resume = end;
+      else
+        resume.reset();
+      if (verb == S::PathVerb::MoveTo) {  // where this subpath starts is not known
+        sub.reset();
+        prefix.reset();
+      }
+      continue;
+    }
+    if (verb == S::PathVerb::MoveTo) {
+      move(pts[0]);
+      sub = pts[0];
+      run_is_sub = true;
+      dropped = false;
+      first_run();
+    } else if (!open && !resume) {  // no pen: the segment only places it
+      move(pts[count - 1]);
+      run_is_sub = !dropped;
+      if (!dropped) {
+        sub = pts[count - 1];
+        first_run();
+      }
+    } else {
+      if (!open) {  // after a Close, or a left-out segment: the pen is at `resume`
+        move(*resume);
+        run_is_sub = !dropped;
+        if (!dropped) first_run();
+      }
+      g.verbs.push_back(std::uint8_t(verb));
+      g.points.insert(g.points.end(), pts.begin(), pts.begin() + std::ptrdiff_t(count));
+    }
+    open = true;
+    resume.reset();
+  }
+  return g;
+}
+
+std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
+                                                std::uint32_t i) {
+  // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
+  // cut: an in-world card's content is PlanarInWorld, never clipped.
+  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path)
+    return n.geometry.path;
+  g_clip_entries.fetch_add(1, std::memory_order_relaxed);
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, drawn_half_extents(e, n, i));
+}
+
+std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {
+  // The reach of the stroke as `draws` writes it: its width as float32 (in frame units after
+  // the transform, snapshot.fbs Stroke, so in the box's units whatever the node's matrix)
+  // and a Miter join's limit capped at float32's largest, both promoted to double. A Miter
+  // join reaches miter_limit half widths at most (never less than 1), a square cap sqrt(2)
+  // (the corner of its square), a round or bevel join and a butt or round cap one. A width
+  // float32 writes as infinite is taken at float32's largest, so the reach stays under
+  // about 2^255.
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  const NodePrep& p = e.nodes[i];
+  const double written = std::abs(double(f32(stroke_width(n))));
+  const double width = written > kFloatMax ? kFloatMax : written;  // NaN stays: it reaches nothing
+  double factor = p.join == S::LineJoin::Miter ? std::max(1.0, double(f32(std::min(p.miter_limit, kFloatMax)))) : 1.0;
+  if (p.cap == S::LineCap::Square) factor = std::max(factor, std::sqrt(2.0));
+  return curve_clip_half_extents(e.frame_size, width / 2 * factor);
+}
+
 bool opacity_shows(double opacity) { return f32(clamp01(opacity)) > 0; }
 bool fill_shows(double fill_opacity) { return f32(clamp01(fill_opacity)) > 0; }
 bool stroke_shows(double stroke_width, double stroke_opacity) {
@@ -623,6 +689,8 @@ bool stroke_shows(double stroke_width, double stroke_opacity) {
 double stroke_width(const EvaluatedNode& n) { return n[S::PropertyId::StrokeWidth][0] * n.stroke_scale; }
 
 void set_static_path(bool on) { g_static_path.store(on, std::memory_order_relaxed); }
+void set_clip_reuse(bool on) { g_clip_reuse.store(on, std::memory_order_relaxed); }
+std::uint64_t clip_entries() { return g_clip_entries.load(std::memory_order_relaxed); }
 
 std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t frame, std::uint32_t shutter_steps,
                                                                   ir::Diagnostics& diagnostics) const {

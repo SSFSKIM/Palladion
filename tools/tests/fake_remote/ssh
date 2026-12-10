@@ -1,13 +1,46 @@
 #!/usr/bin/env python3
-"""A stand-in for ssh in the gate's tests: the "remote machine" is this one, at $HOME."""
+"""A stand-in for ssh in the gate's tests: the "remote machine" is this one, at $HOME.
+
+With $FAKE_MACHINES set, each host is a machine of its own at $FAKE_MACHINES/<host>
+(its $HOME), and markers beside it stand for what a real machine does:
+  <host>.down    it does not answer: ssh exits 255 (refused), and a session already
+                 open when the marker appears is cut off (255, connection closed)
+  <host>.prompt  its login asks for a second factor, which BatchMode refuses (255)
+  <host>.wake    holds seconds: the first contact waits that long (a machine booting),
+                 then the marker goes
+"""
 import os
 import subprocess
 import sys
+import time
 
 args = sys.argv[1:]
 while args and args[0].startswith("-"):
     args = args[2:] if args[0] in ("-o", "-p", "-i", "-l") else args[1:]
 host, cmd = args[0], " ".join(args[1:])
-with open(os.path.join(os.environ["HOME"], "ssh.log"), "a") as f:
+machines = os.environ.get("FAKE_MACHINES")
+home = os.path.join(machines, host) if machines else os.environ["HOME"]
+with open(os.path.join(machines or home, "ssh.log"), "a") as f:
     f.write(f"{host} {cmd}\n")
-sys.exit(subprocess.run(["bash", "-c", cmd], cwd=os.environ["HOME"]).returncode)
+env = dict(os.environ)
+if machines:
+    mark = os.path.join(machines, host)
+    if os.path.exists(mark + ".prompt"):
+        print(f"{host}: Permission denied (keyboard-interactive).", file=sys.stderr)
+        sys.exit(255)
+    if os.path.exists(mark + ".down") or not os.path.isdir(home):
+        print(f"ssh: connect to host {host} port 22: Connection refused", file=sys.stderr)
+        sys.exit(255)
+    if os.path.exists(mark + ".wake"):
+        time.sleep(float(open(mark + ".wake").read() or 0))
+        os.unlink(mark + ".wake")
+    env["HOME"] = home
+    p = subprocess.Popen(["bash", "-c", cmd], cwd=home, env=env, start_new_session=True)
+    while p.poll() is None:
+        if os.path.exists(mark + ".down"):
+            os.killpg(p.pid, 9)
+            print(f"Connection to {host} closed by remote host.", file=sys.stderr)
+            sys.exit(255)
+        time.sleep(0.1)
+    sys.exit(p.returncode)
+sys.exit(subprocess.run(["bash", "-c", cmd], cwd=home).returncode)

@@ -4,6 +4,7 @@ checkout's release build. Without one they skip, unless PALLADION_REQUIRE_PLD_IR
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -27,4 +28,19 @@ def pld_ir_build(tmp_path: Path):
         return subprocess.run([exe, "build", str(wire), "-o", str(tmp_path / "scene.pldn")], capture_output=True,
                               text=True)
 
+    def snapshot(frame: int = 0) -> subprocess.CompletedProcess:
+        """The built package's snapshot at `frame` (after `build`): refused where a curve
+        is not resolved (PLOT_UNRESOLVED)."""
+        return subprocess.run([exe, "snapshot", str(tmp_path / "scene.pldn"), "--frame", str(frame), "-o",
+                               str(tmp_path / "frame.snap")], capture_output=True, text=True)
+
+    def snapshot_json(frame: int = 0):
+        """The built package's snapshot at `frame` as pld-ir prints it (JSON)."""
+        out = subprocess.run([exe, "snapshot", str(tmp_path / "scene.pldn"), "--frame", str(frame)],
+                             capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    build.snapshot = snapshot
+    build.snapshot_json = snapshot_json
     return build

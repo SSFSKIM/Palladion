@@ -20,7 +20,7 @@
 
 namespace palladion::render::tier0 {
 
-uint16_t to_half(float f) {  // half.slang's f2h, on the CPU
+uint16_t to_half(float f) {  // the rule half.slang's f2h, the device's cast, must equal
   uint32_t x = std::bit_cast<uint32_t>(f);
   uint32_t sign = (x >> 16) & 0x8000u;
   int e = int((x >> 23) & 0xFFu) - 112;

@@ -21,7 +21,7 @@ namespace {
 
 S::LayoutPoseT& add_pose(et::Package& p, std::uint32_t node) {
   auto x = std::make_unique<S::LayoutPoseT>();
-  x->container = node;
+  x->node = node;
   p.pkg->composition->layout_poses.push_back(std::move(x));
   return *p.pkg->composition->layout_poses.back();
 }

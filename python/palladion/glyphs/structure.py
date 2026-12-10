@@ -12,10 +12,11 @@ A **structure provider** is the measure provider of `palladion.mobject.typeset`
 answering one more question, `structure(request) -> Structure` (V6's method on Z4's
 provider), for a math request and a text request alike. Structure is authoritative
 from whoever will typeset (AD9): for the in-process engine that is the typesetting
-library. Until `K9`'s `measure` returns structure over the daemon,
+library. The daemon's provider (`palladion.runner.measure.DaemonMeasure`) answers an
+equation's and a text's structure from `K9`'s `measure` (`from_measure` converts its reply);
 `TypesetToolProvider` asks the library's own tool (`pld-typeset-corpus`) the same
-question of the same library, so the glyphs a typeset declares are the items the build
-will typeset. `RecordedStructure` stands in for tests.
+question of the same library, for equations and texts, so the glyphs a typeset declares
+are the items the build will typeset. `RecordedStructure` stands in for tests.
 
 The tool's `items` mode gives all of it in one query (`all_items`, every item in the
 typesetter's order, and `syntax`), but for an item's shape signature (AD8), which is
@@ -316,6 +317,22 @@ def _tex_order(st: Structure) -> list[int]:
     return walk(top)
 
 
+def from_measure(measured) -> Structure:
+    """The Structure of the daemon's answer: `Measurement.structure` of a `measure` asked
+    with `structure=True` (a `palladion.client.Structure`), in this module's types. The
+    items stay in the library's emission order, each with its node, source range, origin,
+    ink box and rule as the reply holds them and its shape signature as `shape`; the
+    reply carries no glyph id or font, so those are None (the matcher keys on `shape`
+    where it is given). A node whose source range is unknown has UNKNOWN at both ends, as
+    the tool gives it. The ink is the items' union, which is the reply's own ink box (the
+    library's, the union of its items')."""
+    syntax = tuple(SyntaxNode(n.parent, *(n.source if n.source is not None else (UNKNOWN, UNKNOWN)), n.kind)
+                   for n in measured.nodes)
+    items = tuple(Item(source=it.source, node=it.node, ink=it.ink, origin=it.origin, rule=it.rule, shape=it.signature)
+                  for it in measured.items)
+    return Structure(items, syntax)
+
+
 def ask_structure(request: TypesetRequest) -> Structure:
     """The structure of `request` from the current provider, naming what to set when it
     cannot answer."""
@@ -326,7 +343,7 @@ def ask_structure(request: TypesetRequest) -> Structure:
         whose = "parts" if request.kind == "math" else "letters"
         raise RuntimeError(f"the {whose} of {request.source!r} need its structure from a provider, and {what}: set "
                            "palladion.tex.TypesetToolProvider() with palladion.mobject.set_measure_provider (the "
-                           "daemon's measure once K9 returns structure; RecordedStructure in tests)")
+                           "daemon's measure, palladion.runner.measure.DaemonMeasure; RecordedStructure in tests)")
     return ask(request)
 
 
@@ -408,4 +425,4 @@ class TypesetToolProvider(MeasureProvider):
 
 
 __all__ = ["Item", "SyntaxNode", "Structure", "RecordedStructure", "TypesetToolProvider", "ask_structure",
-           "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]
+           "from_measure", "typeset_tool", "UNKNOWN", "TOOL_ENV", "CELL_SEPARATORS"]

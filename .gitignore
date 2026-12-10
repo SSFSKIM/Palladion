@@ -20,3 +20,7 @@ __pycache__/
 .doperpowers/sde-ledger*
 .DS_Store
 .doperpowers/sde/
+
+# Manim writes its renders to ./media/ when run from the checkout: they may hold the owner's
+# material, so they never reach a commit (anchored: cpp/media/ is the engine's media library)
+/media/

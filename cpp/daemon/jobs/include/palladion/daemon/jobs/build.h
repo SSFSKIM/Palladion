@@ -44,9 +44,10 @@ std::uint64_t typeset_calls();
 bool typeset_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
 /// Binds every declared Glyph to its item (C3 AD9): per Text or Equation with Glyph children,
-/// the children's keys in node order against its typeset items' keys (eval::bind_glyphs,
-/// GlyphBinding::Declared), writing each Glyph's `item`. A mismatch is GLYPH_STRUCTURE_STALE
-/// naming the typeset node, its id and source line. The one writer of `Glyph.item`, and a stage
+/// the children's keys in node order, each child's own key then its alternates', against its
+/// typeset items' keys (eval::bind_glyphs, GlyphBinding::Declared), writing each Glyph's `item`
+/// and each alternate's. A mismatch is GLYPH_STRUCTURE_STALE naming the typeset node, its id and
+/// source line. The one writer of `Glyph.item` and `GlyphAlt.item`, and a stage
 /// of its own in the build's sequence, so it can move to after layout when text re-wraps (V8).
 bool glyph_stage(ir::PackageBuild& build, ir::Diagnostics& diagnostics);
 
@@ -106,6 +107,9 @@ void set_blob_clock_offset(std::chrono::nanoseconds offset);
 struct BuildOptions {
   unsigned threads = 0;
   std::filesystem::path blob_root;  // the request's blobs root (C6's store); empty: none given
+  /// When set, each stage that ran, in order, with its wall time in seconds ("finish" last):
+  /// the edit loop's build phases, by owner (K9.c).
+  std::vector<std::pair<std::string, double>>* stage_seconds = nullptr;
 };
 
 /// Every stage, in FD3's order, from the wire to the package.

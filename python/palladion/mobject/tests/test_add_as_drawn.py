@@ -114,6 +114,221 @@ def test_a_layout_container_is_refused() -> None:
     _refused(g, placed(2.0), "layout")
 
 
+def _slotted(*members, wrap=(), touch=None):
+    """A test layout container in the style of `test_membership._placing`: each collection
+    in `wrap` is one item, under a grouping owner of its own that settlement places in its
+    place. An item's slot is a translation that moves with its extent, modelled here by the
+    nodes under the item's (10 units each along x; 5 for an item with none), then the
+    container's transform. A read of a slot settles what `touch`, an item, left pending, as
+    a layout's measurement may centre a typeset: its node moves and its flag clears."""
+    import weakref
+
+    from palladion.mobject.frame import frame_of
+    from palladion.mobject.owner import LayoutOwner
+
+    def below(n) -> int:
+        return sum(1 + below(c) for c in n.children)
+
+    class ItemGroup(Owner):
+        RIGID = False
+
+    class Slotted(LayoutOwner):
+        def __init__(self):
+            super().__init__(Group(type_name="Slotted", key="box"))
+            self._wrapped = []
+            for c in wrap:
+                g = ItemGroup(Group(type_name="Item"), c)
+                g._parents[id(self)] = weakref.ref(self)
+                self._wrapped.append((c, g))
+            self.add(*members)
+
+        def _placed_members(self) -> list:
+            return [next((g for c, g in self.__dict__.get("_wrapped", ()) if c is m), m) for m in self._submobjects]
+
+        def _member_groups(self, member, groups):
+            if touch is not None and getattr(touch, "pending", False):
+                touch.node.translation = (-1.0, -0.5, 0.0)
+                touch.pending = False
+            o = np.array([10.0 * below(member.node) or 5.0, 0.0, 0.0])
+            return frame_of(self).map_groups([(a + o, off) for a, off in groups])
+
+    return Slotted()
+
+
+def test_a_piece_added_to_an_item_a_layout_lays_out_is_mapped_by_the_slot_read_before() -> None:
+    # The item's slot moves from 10 to 20 along x as the add grows it; the piece is mapped
+    # by the slot it was built against, so it keeps its place beside the item's other piece.
+    from palladion.mobject.membership import owner_of
+
+    a = tri("a")
+    g = Collection(a)
+    box = _slotted(g, wrap=[g])
+    box.node.scale = 2.0
+    (_, item), = box._wrapped
+    built = a.get_center() + 2 * UP  # a read of the item, as the label's frame makes it
+    p = tri("p").move_to(built)
+    add_as_drawn(g, p)
+    assert owner_of(p) is item and p.node.parent is item.node
+    assert np.allclose(p.get_center() - a.get_center(), 2 * UP)  # beside its piece, in the slot as it now is
+    assert np.allclose(a.get_center(), built - 2 * UP + 2 * 10 * RIGHT)  # the slot did move, by 10 at scale 2
+
+
+def test_a_piece_under_a_rigid_owner_inside_an_item_is_mapped_by_the_slot_read_before() -> None:
+    # The whole destination frame is read before the add: the rigid owner's transform and
+    # the item's slot under it, which the add moves.
+    from palladion.mobject.membership import owner_of
+
+    a = tri("a")
+    inner = VGroup(a)
+    w = Owner(Group(type_name="Rigid"), inner)
+    w.node.scale = 0.5
+    g = Collection(w)
+    box = _slotted(g, wrap=[g])
+    p = tri("p").move_to(a.get_center() + 10 * RIGHT)
+    add_as_drawn(inner, p)
+    assert owner_of(p) is w
+    assert np.allclose(p.get_center() - a.get_center(), 10 * RIGHT)
+
+
+def test_a_piece_added_to_an_empty_collection_in_an_item_is_mapped_by_its_slot() -> None:
+    a, sub = tri("a"), VGroup()
+    g = Collection(a, sub)
+    _slotted(g, wrap=[g])
+    p = tri("p").move_to(a.get_center() + 3 * UP)
+    add_as_drawn(sub, p)
+    assert np.allclose(p.get_center() - a.get_center(), 3 * UP)
+
+
+def test_a_layouts_own_item_moving_into_another_item_is_refused() -> None:
+    # What it draws may change with the move (a text is centred on its ink only inside an
+    # item), so its place is not kept by a map: refused, and nothing changes.
+    p, b = tri("p"), tri("b")
+    h = Collection(b, tri("c"))
+    box = _slotted(p, h, wrap=[h])
+    before, pts = _tree(box.node, p.node, b.node), p.get_center()
+    with pytest.raises(TypeError, match="remove"):
+        add_as_drawn(h, p)
+    assert h.submobjects[0] is b and len(h.submobjects) == 2 and _tree(box.node, p.node, b.node) == before
+    assert np.allclose(p.get_center(), pts)
+
+
+def test_a_refusal_undoes_what_a_read_before_the_add_settled() -> None:
+    # Reading the slot settles an item elsewhere in the layout; the collapsed container
+    # refuses the add, and that item is put back as it was, pending, its node unmoved.
+    class Settling(VMobject):
+        _READ_SETTLED = ("pending",)  # what a read settles, as a typeset's centring
+
+    t, a = Settling(key="t").set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN]), tri("a")
+    t.pending = True
+    g = Collection(a)
+    box = _slotted(t, g, wrap=[g], touch=t)
+    box.node.scale = (0.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(g, placed(2.0))
+    assert t.pending is True and tuple(t.node.base("translation")) == (0.0, 0.0, 0.0)
+
+
+def test_a_refusal_undoes_what_a_read_settled_beside_the_destination_in_its_item() -> None:
+    # The settled handle is in the item that holds the destination: the walk of the layout
+    # tree reaches it through the item, which the add's own snapshot holds too.
+    class Settling(VMobject):
+        _READ_SETTLED = ("pending",)
+
+    t, dest = Settling(key="t").set_points_as_corners([ORIGIN, RIGHT, UP, ORIGIN]), VGroup(tri("a"))
+    t.pending = True
+    g = Collection(dest, t)
+    box = _slotted(g, wrap=[g], touch=t)
+    box.node.scale = (0.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(dest, placed(2.0))
+    assert t.pending is True and tuple(t.node.base("translation")) == (0.0, 0.0, 0.0)
+
+
+def test_an_owner_shared_by_many_paths_above_the_collection_is_read_once() -> None:
+    # Twelve levels above the collection, each held by two wrappers of the next: 4096
+    # paths up to the owner, whose frame is read once, not once per path.
+    reads = []
+
+    class Counted(Owner):
+        def _member_groups(self, member, groups):
+            reads.append(member)
+            return super()._member_groups(member, groups)
+
+    dest = VGroup(tri("a"))
+    c = dest
+    for _ in range(12):
+        c = VGroup(VGroup(c), VGroup(c))
+    Counted(Group(type_name="Counted"), c)
+    add_as_drawn(dest, placed(1.0))
+    assert len(reads) <= 2  # the frame before the add; the piece's own read, if any
+
+
+def test_an_unrelated_lazy_selection_is_not_resolved() -> None:
+    # The add reads nothing a lazy selection beside the destination holds: it stays
+    # unresolved (resolving would ask the provider for the equation's glyphs).
+    from palladion.tex import MathTex
+
+    from palladion.mobject import RecordedBoxes, using_measure_provider
+
+    dest, x = VGroup(), MathTex("x+y").get_part_by_tex("x")
+    top = Collection(x, dest)
+    p = tri("p")
+    with using_measure_provider(RecordedBoxes(default=(0.0, -0.25, 1.0, 0.75))):
+        add_as_drawn(dest, p)
+    assert dest.submobjects == [p] and top.submobjects == [x, dest] and not x.resolved
+
+
+def test_an_unrelated_siblings_geometry_is_not_copied() -> None:
+    import tracemalloc
+
+    from palladion.theme import RIGHT as R
+
+    big = VMobject().set_points_as_corners([i * 1e-3 * R for i in range(66667)])
+    dest = VGroup()
+    top = Collection(big, dest)
+    tracing = tracemalloc.is_tracing()  # a caller's tracer stays on, and its baseline is taken off
+    if not tracing:
+        tracemalloc.start()
+    try:
+        base = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+        add_as_drawn(dest, tri("p"))
+        peak = tracemalloc.get_traced_memory()[1] - base
+    finally:
+        if not tracing:
+            tracemalloc.stop()
+    assert top.submobjects == [big, dest] and peak < big.points.nbytes // 4
+
+
+def test_a_refusal_keeps_an_untouched_siblings_containers() -> None:
+    # A VDict beside the destination keeps its dict, so a view taken from it still follows it.
+    from palladion.geometry import Square
+    from palladion.mobject import VDict
+
+    dest, d = VGroup(tri("a")), VDict({"a": Square()})
+    view = d.get_all_submobjects()
+    w = InWorld(Collection(dest, d), key="w")
+    w.node.scale = (0.0, 1.0, 1.0)
+    with pytest.raises(ValueError, match="collapsed"):
+        add_as_drawn(dest, placed(2.0))
+    sq = Square()
+    d.add({"b": sq})
+    assert sq in list(view)
+
+
+def test_a_piece_that_would_be_a_layouts_own_item_is_refused() -> None:
+    g = VGroup(tri("a"))
+    _slotted(g)  # a collection with no item group: its members are items one by one
+    _refused(g, placed(2.0), "layout")
+
+
+def test_an_unreadable_slot_is_refused_and_nothing_changes() -> None:
+    g = Collection(tri("a"))
+    box = _slotted(g, wrap=[g])
+    box.node.translation = (X.time(), 0.0, 0.0)
+    _refused(g, placed(2.0), "varies")
+
+
 def _tree(*nodes) -> list:
     """Each node's parent and children, to compare the scene graph before and after."""
     return [(n.parent, list(n.children)) for n in nodes]

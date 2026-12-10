@@ -34,7 +34,7 @@ import numpy as np  # noqa: E402
 import manim  # noqa: E402
 from _golden import f64, write  # noqa: E402
 from programs import run as run_program  # noqa: E402
-from v7_record import family, label_box, record  # noqa: E402
+from v7_record import FUNCTIONS, family, label_box, record  # noqa: E402
 
 SCRATCH = Path.home() / ".local" / "share" / "palladion-c3" / "v7" / "manim-media"
 manim.config.media_dir = str(SCRATCH)
@@ -70,13 +70,16 @@ def Dict(*pairs) -> dict:  # noqa: N802
 
 
 class Namespace:
-    """Manim's classes, `ClassRef(name)`, `List` and `Dict` (also in the test's namespace)."""
+    """Manim's classes, `ClassRef(name)`, `List`, `Dict` and `Fn(name)`, a function of
+    `v7_record.FUNCTIONS` (also in the test's namespace)."""
 
     def __getattr__(self, name):
         if name == "ClassRef":
             return lambda n: getattr(self, n)
         if name in ("List", "Dict"):
             return globals()[name]
+        if name == "Fn":
+            return lambda n: FUNCTIONS[n]
         return getattr(manim, name)
 
 
