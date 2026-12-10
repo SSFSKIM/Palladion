@@ -2167,11 +2167,11 @@ arrow = "builds"
 
 axes = "builds"
 
-brace = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'x' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+brace = "builds"
 
 dashed = "builds"
 
-equation = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'a' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+equation = "builds"
 
 "flex layout" = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
 
@@ -2181,21 +2181,21 @@ graph = "builds"
 
 group = "builds"
 
-"group with text" = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'x' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+"group with text" = "builds"
 
-letter = {gap = "V5", why = "TransformMatchingShapes: <TextGlyph 0 'H' of Text> is a glyph of a typeset object, whose shape key is the build's outlin", saw = "NotImplementedError"}
+letter = "builds"
 
-number = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 '3' of DecimalNumber> is a glyph of a typeset object, whose shape key is the build'", saw = "NotImplementedError"}
+number = "builds"
 
-part = {gap = "V5", why = "TransformMatchingShapes: <TexGlyph 0 'a' of MathTex> is a glyph of a typeset object, whose shape key is the build's outl", saw = "NotImplementedError"}
+part = "builds"
 
 shape = "builds"
 
 surface = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
 
-table = {gap = "V5", why = "TransformMatchingShapes: <TextGlyph 0 '1' of Text> is a glyph of a typeset object, whose shape key is the build's outlin", saw = "NotImplementedError"}
+table = "builds"
 
-text = {gap = "V5", why = "TransformMatchingShapes: <TextGlyph 0 'H' of Text> is a glyph of a typeset object, whose shape key is the build's outlin", saw = "NotImplementedError"}
+text = "builds"
 
 "world group" = {gap = "V5", why = "shapes matched by key on a subject with none", saw = "NotImplementedError"}
 
