@@ -9,6 +9,7 @@ build); tests that need it skip without it, unless PALLADION_REQUIRE_TYPESET_TOO
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -68,6 +69,43 @@ class FakeStructures(RecordedStructure):
 
     def ink_box(self, request):
         return self._get(request).ink
+
+
+# Structures the daemon's `measure` answered (`from_measure`), shape signatures included,
+# recorded so tests can pair shapes without a daemon: one letter on the baseline and in
+# both script positions (`x`, `x^2`, `x_x`) and a rule (`\frac{a}{b}`).
+# test_measured_structure.py checks the file against the daemon of the checkout; to
+# record it again, write `measured_record(client)` to MEASURED as JSON with indent=1.
+MEASURED = Path(__file__).with_name("measured_structures.json")
+MEASURED_SOURCES = ("x", "x^2", "x_x", r"\frac{a}{b}")
+
+
+def measured_record(client) -> dict:
+    """The recording of MEASURED_SOURCES through `client` (a connected `palladion.client.Client`)."""
+    from palladion.runner.measure import DaemonMeasure
+    from palladion.mobject.typeset import TypesetRequest
+
+    provider, out = DaemonMeasure(lambda: client), {}
+    for source in MEASURED_SOURCES:
+        st = provider.structure(TypesetRequest("math", source))
+        out[source] = {"syntax": [[n.parent, n.start, n.end, n.kind] for n in st.syntax],
+                       "items": [{"source": it.source, "node": it.node, "origin": it.origin, "ink": it.ink,
+                                  "rule": it.rule, "shape": it.shape.hex()} for it in st.items]}
+    return json.loads(json.dumps(out))  # as the file reads back: lists for tuples
+
+
+def _measured(rec: dict) -> Structure:
+    tup = lambda v: None if v is None else tuple(v)  # noqa: E731
+    return Structure(tuple(Item(source=tup(it["source"]), node=it["node"], ink=tup(it["ink"]),
+                                origin=tuple(it["origin"]), rule=it["rule"], shape=bytes.fromhex(it["shape"]))
+                           for it in rec["items"]),
+                     tuple(SyntaxNode(*n) for n in rec["syntax"]))
+
+
+def measured_structures() -> RecordedStructure:
+    """A provider answering MEASURED_SOURCES with the daemon's recorded structures, shapes
+    included (`with using_measure_provider(measured_structures()): ...`)."""
+    return RecordedStructure({s: _measured(r) for s, r in json.loads(MEASURED.read_text()).items()})
 
 
 @pytest.fixture
