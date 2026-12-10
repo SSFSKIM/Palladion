@@ -2510,24 +2510,85 @@ TEST(ViewGroupLayout, WithoutAViewGroupTheTrialIsTrunks) {
 }
 
 // The order: an obstacle of the first avoider reads X framed on X's parent F, whose parent P avoids
-// later; the read does not reach P (trunk's reached), and the scene builds as on trunk.
-TEST(ViewGroupLayout, WithoutAViewGroupTheOrderIsTrunks) {
+// later; the read does not reach P (trunk's reached), so the order is trunk's. The outcome is this
+// head's: trunk refuses a framed World read in an avoidance input as not enclosed yet (range.cpp
+// framed()), and the head encloses it, so the answer is checked as well as the build. X slides
+// from 0.5 to 1 in F, F sits at x = 2 in P, and P takes (-5, -5): the obstacle's x is X's x in F
+// minus 0.75, so it sweeps the label's first candidate and the label must take its second. Read as
+// a world value (X's x plus F's and P's) the obstacle would sit near x = -3 and the first candidate
+// would be clear.
+//
+// At every frame and each of 8 shutter steps: the obstacle's x as playback evaluates it (the
+// scene evaluator's framed read, scene.cpp relative()) is X's own x in F less 0.75, and lies in
+// what the range evaluator encloses for that instant and for the whole scene (the span the
+// label's choice determines). The baked choice is the first candidate those exact boxes keep
+// clear by the clearance.
+TEST(ViewGroupLayout, WithoutAViewGroupAFramedReadIsOrderedAsTrunkAndEnclosed) {
   et::Package p;
-  p.t().root = p.frames(10);
+  const std::uint32_t move = p.frames(10);
+  p.t().root = move;
   const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
   const std::uint32_t o = square(p, 0.3, {0, 0}, 0);
   filled(p, o);
   const std::uint32_t later = p.group();
   const std::uint32_t f = p.group(later);
+  p.base(f, P::Translation, et::constant({2, 0, 0}));
   const std::uint32_t x = square(p, 0.2, {0.5, 0}, f);
+  p.tween(x, P::Translation, move, et::constant({0.5, 0, 0}), et::constant({1, 0, 0}));
   const std::uint32_t q = square(p, 0.3, {5, 5}, 0);
   filled(p, q);
   const ev::E tx = framed(p, x, S::ReadChannel::World, 12, f);
-  p.base(o, P::Translation, et::expr({(tx + 3.0).id, p.b.constant(0.0).id, p.b.constant(0.0).id}));
-  avoid(p, label, {{0, 0}, {0, 2}}, {o});
+  p.base(o, P::Translation, et::expr({(tx + -0.75).id, p.b.constant(0.0).id, p.b.constant(0.0).id}));
+  const std::vector<XY> candidates = {{0, 0}, {0, 2}};
+  avoid(p, label, candidates, {o});
   avoid(p, later, {{-5, -5}, {-5, -7}}, {q});
   ir::Diagnostics d;
-  EXPECT_TRUE(run(p, d)) << et::messages(d);
+  auto built = run(p, d);
+  ASSERT_TRUE(built) << et::messages(d);
+  Seen seen(*built);
+  ASSERT_TRUE(seen.e);
+  auto r = ev::RangeEvaluator::create(*seen.container, d);
+  ASSERT_TRUE(r) << et::messages(d);
+
+  std::vector<std::int64_t> instants;
+  for (std::int64_t fr = 0; fr <= 10; ++fr)
+    for (const std::int64_t t : seen.e->step_times(fr, 8)) instants.push_back(t);
+  const auto whole = r->property(o, P::Translation, 0, 0, instants.back() + 1, d);
+  ASSERT_TRUE(whole) << et::messages(d);
+  // Whether candidate c keeps the clearance from the obstacle's box at every instant, the
+  // obstacle's x taken as playback has it or as its world read would be.
+  const double clearance = 0.1, reach = 0.02;  // the obstacle's stroke, 0.04 wide
+  std::array<bool, 2> clear = {true, true}, clear_as_world = {true, true};
+  for (const std::int64_t t : instants) {
+    SCOPED_TRACE(t);
+    const ev::EvaluatedScene sc = seen.e->evaluate(t);
+    const double exact = sc.nodes[o][P::Translation][0];
+    EXPECT_EQ(exact, sc.nodes[x][P::Translation][0] - 0.75) << "X's x in F, not its world x";
+    EXPECT_GE(exact, -0.25);
+    EXPECT_LE(exact, 0.25);
+    const auto at = r->property(o, P::Translation, 0, t, t + 1, d);
+    ASSERT_TRUE(at) << et::messages(d);
+    EXPECT_TRUE(at->contains(exact)) << exact << " not in [" << at->lo << ", " << at->hi << "]";
+    EXPECT_TRUE(whole->contains(exact)) << exact << " not in [" << whole->lo << ", " << whole->hi << "]";
+    std::array<double, 4> ob = seen.box(sc, o);
+    ob = {ob[0] - reach, ob[1] - reach, ob[2] + reach, ob[3] + reach};
+    const double world = sc.nodes[x].world[12] - 0.75;
+    const std::array<double, 4> ob_world = {ob[0] - exact + world, ob[1], ob[2] - exact + world, ob[3]};
+    for (std::size_t k = 0; k < candidates.size(); ++k) {
+      const XY& c = candidates[k];
+      const std::array<double, 4> lb = {c[0] - 0.2, c[1] - 0.2, c[0] + 0.2, c[1] + 0.2};
+      if (gap(lb, ob) < clearance) clear[k] = false;
+      if (gap(lb, ob_world) < clearance) clear_as_world[k] = false;
+    }
+  }
+  EXPECT_TRUE(d.items().empty()) << et::messages(d);
+  ASSERT_FALSE(clear[0]) << "the obstacle sweeps the first candidate";
+  ASSERT_TRUE(clear[1]);
+  EXPECT_TRUE(clear_as_world[0]) << "a world read would have left the first candidate clear";
+  const auto boxes = built->boxes(label);
+  ASSERT_EQ(boxes.size(), 1u);
+  EXPECT_EQ(boxes[0]->origin()->x(), candidates[1][0]);
+  EXPECT_EQ(boxes[0]->origin()->y(), candidates[1][1]);
 }
 
 }  // namespace
