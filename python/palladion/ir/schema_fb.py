@@ -1540,7 +1540,10 @@ def ExprPathEnd(builder):
 # interval `interval`, taken before activation (C3 AD7), to node `target`'s
 # evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
 # Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
-# `path_arc` radians) and style (in encoded sRGB).
+# `path_arc` radians) and style (in encoded sRGB). That style is the base value of
+# this node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (C3
+# AD15): its own clips of those five apply over it, and each starts at or after the
+# interval's end.
 class Morph(object):
     __slots__ = ['_tab']
 
