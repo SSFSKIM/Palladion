@@ -226,26 +226,29 @@ def run(
 
 def _unused_videos(log: RunLog, b: Build, lock: LockDirectory, materializer: Materializer, outcomes) -> None:
     """Each video the build's manifest declares that its package plays in no ``GeneratedClip``
-    (``Build.generated``, the keys the runner read from the package) and that was materialized
-    (a lock entry, or an attempt of this run's generation step), as an ``unused`` step with what
-    it cost, as speech's (C6-D11). A report without ``generated``, or one that does not name
-    the manifest served, says nothing of use."""
+    (``Build.generated``, the keys the runner read from the package) and that has a confirmed
+    result, as an ``unused`` step with what it cost, as speech's (C6-D11): a delivered candidate
+    of this run's generation step (its own ledger row's cost and attempt), else the take the lock
+    binds (its provenance). ``paid_this_run`` is whether this invocation made the call. A report
+    without ``generated``, or one that does not name the manifest served, says nothing of use."""
     played = b.generated
     if played is None:
         return
-    attempts = {o.asset: o for o in outcomes if o.attempt}
+    by_asset = {o.asset: o for o in outcomes}
     for r in (b.manifest or {}).get("requests", []):
         rid = r["id"]
         if r["kind"] != "video" or rid in played:
             continue
-        entry = lock.read_asset(rid) if lock.header_path.is_file() and lock.asset_path(rid).is_file() else None
-        o = attempts.get(rid)
-        if entry is None and o is None:
-            continue  # nothing was bought for it (a final waiting for its go-ahead, a cap reached)
-        cost = entry["provenance"]["cost"] if entry else _attempt_cost(materializer, o.attempt)
-        item = {"id": rid, "request_kind": "video", "cost": cost,
-                "attempt": entry["provenance"]["client_request_id"] if entry else o.attempt,
-                "paid_this_run": bool(o and o.outcome in ("locked", "candidate"))}  # adopted: no call
+        o = by_asset.get(rid)
+        if o is not None and o.outcome == "candidate" and o.attempt:
+            cost, attempt = _attempt_cost(materializer, o.attempt), o.attempt
+        else:
+            entry = lock.read_asset(rid) if lock.header_path.is_file() and lock.asset_path(rid).is_file() else None
+            if entry is None:
+                continue  # nothing delivered for it (refused, rejected, waiting for its go-ahead)
+            cost, attempt = entry["provenance"]["cost"], entry["provenance"]["client_request_id"]
+        item = {"id": rid, "request_kind": "video", "cost": cost, "attempt": attempt,
+                "paid_this_run": bool(o is not None and o.called)}
         log.unused.append(item)
         log.step("unused", **item)
 
