@@ -693,8 +693,8 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
           if (input) {
             ok = report(d, ir::code("RUNTIME_INPUT_IN_BAKED_SINK"), comp, node,
                         name_of(comp, node) + ": a Morph is baked at build, but its " + kRootNames[k] + " " +
-                            name_of(comp, std::uint32_t(roots[k])) + " is a ParametricCurve under the camera's group " +
-                            name_of(comp, group) + ", sampled at the scale the camera gives it, which runtime input '" +
+                            name_of(comp, std::uint32_t(roots[k])) + ", a ParametricCurve under the camera's group " +
+                            name_of(comp, group) + ", is sampled at the scale the camera gives it, which runtime input '" +
                             *input + "' drives. Morph the same function sampled at build (a SampledCurve) in its place: " +
                             "its points do not follow the camera's scale.");
             found = true;

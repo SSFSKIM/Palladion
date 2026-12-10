@@ -1579,8 +1579,9 @@ TEST(Morph, UnderTheViewGroupACurveEndpointSamplesAtTheCamerasOctave) {
     ir::Diagnostics d;
     EXPECT_FALSE(ir::build_package(s.wire(), d).has_value());
     EXPECT_TRUE(d.contains("RUNTIME_INPUT_IN_BAKED_SINK")) << messages(d);
-    EXPECT_NE(messages(d).find("whose transform depends,"), std::string::npos) << messages(d);
-    EXPECT_NE(messages(d).find("on a runtime input"), std::string::npos) << messages(d);
+    // A constant curve: the message names the input and the remedy
+    // (AConstantCurveUnderACameraOnARuntimeInputIsRefusedWithItsRemedy).
+    EXPECT_NE(messages(d).find("runtime input 'zoom'"), std::string::npos) << messages(d);
   }
 }
 
