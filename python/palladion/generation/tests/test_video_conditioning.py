@@ -129,7 +129,7 @@ def test_a_frame_just_outside_the_own_span_is_not_refused(tmp_path, edge, offset
 
 
 # -- the compile's refusals -----------------------------------------------------------------------------
-def test_back_to_back_clips_conditioned_on_each_other_are_a_ring(pld_ir, tmp_path) -> None:
+def test_back_to_back_clips_conditioned_on_each_other_are_a_ring(tmp_path) -> None:
     s = scene(tmp_path)
     line_a = here()
     a = s.video("gen/a", "push in", duration_s=2, first=True, last=True)
@@ -139,13 +139,21 @@ def test_back_to_back_clips_conditioned_on_each_other_are_a_ring(pld_ir, tmp_pat
     with pytest.raises(DiagnosticError) as e:
         s.to_wire()
     assert e.value.code == "CONDITIONING_CYCLE" and at(e.value, line_b)
-    assert f"{NAME}:{line_a}" in str(e.value) and "condition forward only" in str(e.value)
-    # the remedy: A takes no frame from B, so B waits for A (C6-D10) and A is made first
-    s2 = scene(tmp_path / "fixed")
+    assert f"{NAME}:{line_a}" in str(e.value) and "Condition forward only" in str(e.value)
+    remedy(tmp_path / "fixed").to_wire()
+
+
+def remedy(tmp_path: Path) -> Scene:
+    """The ring's remedy: A takes no frame from B, so B waits for A (C6-D10) and A is made first."""
+    s2 = scene(tmp_path)
     a = s2.video("gen/a", "push in", duration_s=2, first=True)
     b = s2.video("gen/b", "pull out", duration_s=2, first=True)
     s2.timeline = Sequential(Wait(1, key="before"), a, b, Wait(1, key="after"))
-    p = pld_ir.build(s2)
+    return s2
+
+
+def test_pld_ir_builds_the_rings_remedy(pld_ir, tmp_path) -> None:
+    p = pld_ir.build(remedy(tmp_path))
     assert p.returncode == 0, p.stderr
 
 
