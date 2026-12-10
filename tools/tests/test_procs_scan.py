@@ -1,7 +1,9 @@
 """tools/lib/on.py's process scan (`procs_under`): on Linux one `find` selects the processes whose
 working directory is in the root, and only those are read. The lines it prints are the ones the
 scan that read every process printed (REFERENCE below, kept as it was), over the same processes,
-with a root that has glob characters and spaces in it and a sibling that shares its prefix."""
+with a root that has glob characters and spaces in it and a sibling that shares its prefix.
+macOS is not covered here, and need not be: it has no /proc, so procs_under takes its lsof half
+there, which the selection step does not touch (test_on.py and test_gate_hosts.py exercise it)."""
 
 import os
 import subprocess
