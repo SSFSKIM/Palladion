@@ -1,6 +1,7 @@
 #include "palladion/render/delegate/frame_cache.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -44,29 +45,29 @@ std::string random_hex() {
   return b;
 }
 
-// The file's bytes, when it holds at least `min` and at most `max` (checked before anything
-// is allocated for it).
+// The file's bytes, when it is a regular file holding at least `min` and at most `max` (checked
+// before anything is allocated for it). Opened non-blocking, so a FIFO or device under the name
+// does not block the open; anything but a regular file is refused once opened.
 bool read_bounded(const std::filesystem::path& path, std::size_t min, std::size_t max, std::vector<std::uint8_t>& out) {
-  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return false;
-  bool ok = true;
-  const off_t size = ::lseek(fd, 0, SEEK_END);
-  if (size < 0 || std::uint64_t(size) < min || std::uint64_t(size) > max || ::lseek(fd, 0, SEEK_SET) != 0) ok = false;
-  if (ok) {
-    out.resize(std::size_t(size));
-    std::size_t got = 0;
-    while (got < out.size()) {
-      const ssize_t n = ::read(fd, out.data() + got, out.size() - got);
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) {
-        ok = false;
-        break;
-      }
-      got += std::size_t(n);
+  struct Fd {
+    int fd;
+    ~Fd() {
+      if (fd >= 0) ::close(fd);
     }
+  } f{::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC)};
+  if (f.fd < 0) return false;
+  struct stat st;
+  if (::fstat(f.fd, &st) != 0 || !S_ISREG(st.st_mode)) return false;
+  if (st.st_size < 0 || std::uint64_t(st.st_size) < min || std::uint64_t(st.st_size) > max) return false;
+  out.resize(std::size_t(st.st_size));
+  std::size_t got = 0;
+  while (got < out.size()) {  // O_NONBLOCK does not apply to a regular file's reads
+    const ssize_t n = ::pread(f.fd, out.data() + got, out.size() - got, off_t(got));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return false;
+    got += std::size_t(n);
   }
-  ::close(fd);
-  return ok;
+  return true;
 }
 
 constexpr std::size_t kCheckAt = 112, kCheckBytes = 16;
@@ -147,9 +148,15 @@ std::optional<std::vector<std::uint8_t>> FrameCache::decode(std::span<const std:
       get64(h + 104) != e.size() - kHeaderBytes)
     return std::nullopt;
   const std::span<const std::uint8_t> body = e.subspan(kHeaderBytes);
-  // The frame must state its content size, and state this one: a stream that would expand
-  // further is refused before any output is allocated beyond it.
-  if (ZSTD_getFrameContentSize(body.data(), body.size()) != raw) return std::nullopt;
+  // The body is exactly one zstd frame that states this content size (a stream that would
+  // expand further is refused before any output is allocated beyond it) and carries a content
+  // checksum: ZSTD_decompress verifies the checksum only when the frame has one, so a frame
+  // without it would decode unverified.
+  ZSTD_FrameHeader fh;
+  if (ZSTD_findFrameCompressedSize(body.data(), body.size()) != body.size() ||
+      ZSTD_getFrameHeader(&fh, body.data(), body.size()) != 0 || fh.frameType != ZSTD_frame || !fh.checksumFlag ||
+      fh.frameContentSize != raw)
+    return std::nullopt;
   std::vector<std::uint8_t> out(raw);
   const std::size_t n = ZSTD_decompress(out.data(), out.size(), body.data(), body.size());
   // ZSTD_decompress checks the frame's content checksum and fails on a mismatch.
