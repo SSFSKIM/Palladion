@@ -58,10 +58,12 @@ def test_a_path_whose_ends_meet_only_in_its_own_units_states_no_close() -> None:
     assert list(p.node.verbs) == [V.MoveTo] + [V.CubicTo] * 3
 
 
-def _outline(pld_ir, name: str, corners, *, closed: bool, scale=(1.0, 1.0, 1.0), dash=None) -> bytes:
+def _outline(pld_ir, name: str, corners, *, closed: bool | int, scale=(1.0, 1.0, 1.0), dash=None,
+             edit=None) -> bytes:
     """The stroke's outline as the renderer draws it: `pld-overlay-pdl` (the renderer's own
-    stroker, after the evaluator's dashing) on frame 0 of a scene holding the path built
-    from `corners`, given an explicit Close where `closed`."""
+    stroker, after the evaluator's dashing and trimming) on frame 0 of a scene holding the
+    path built from `corners` and then `edit`, given an explicit Close where `closed` (at
+    the end, or before the verb of that index)."""
     tool = Path(pld_ir.exe).parents[2] / "bin" / "pld-overlay-pdl"
     if not tool.is_file():
         if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
@@ -69,11 +71,14 @@ def _outline(pld_ir, name: str, corners, *, closed: bool, scale=(1.0, 1.0, 1.0),
         pytest.skip(f"no {tool} (build the release preset)")
     s = Scene()
     p = VMobject(key="p").set_points_as_corners(corners)
+    if edit is not None:
+        edit(p)
     p.node.scale = scale
     if dash is not None:
         p.node.dash = dash
-    if closed:
-        p.node.verbs = np.append(p.node.verbs, V.Close).astype(np.uint8)
+    if closed is not False:
+        at = len(p.node.verbs) if closed is True else closed
+        p.node.verbs = np.insert(p.node.verbs, at, V.Close).astype(np.uint8)
     s.add(p)
     s.timeline = Sequential(Wait(0.1))
     built = pld_ir.build(s, name)
@@ -105,6 +110,22 @@ def test_a_dash_pattern_clear_of_the_seam_draws_alike_with_or_without_a_close(pl
     dash = Dash(pattern=(1.0, 1.0))
     assert _outline(pld_ir, "clear", SQUARE, closed=False, dash=dash) == _outline(pld_ir, "clear_c", SQUARE,
                                                                                   closed=True, dash=dash)
+
+
+def test_a_trimmed_whole_square_is_joined_by_the_engine_as_a_closed_one_is(pld_ir) -> None:
+    # The engine's partial emission writes a Close only where the source has one, so a whole
+    # subpath of a trimmed path stated with no Close reaches the stroker open and is joined by
+    # the stroke's own test in scene units (C1's K5.c): drawn as the explicit Close draws it.
+    def whole(p):
+        p.node.trim_start, p.node.trim_end = 0.0, 1.0
+
+    def square_then_line(p):  # the square whole, the line after it cut at half its length
+        p.start_new_path((2, 0, 0)).add_line_to((3, 0, 0))
+        p.node.trim_start, p.node.trim_end = 0.0, 0.9
+
+    for name, edit, at in (("whole", whole, True), ("partial", square_then_line, 5)):
+        assert _outline(pld_ir, name, SQUARE, closed=False, edit=edit) == _outline(pld_ir, f"{name}_c", SQUARE,
+                                                                                   closed=at, edit=edit)
 
 
 @pytest.mark.xfail(strict=True, reason=(
