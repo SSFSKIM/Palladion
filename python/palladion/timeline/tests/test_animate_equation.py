@@ -20,6 +20,8 @@ from palladion.tex import MathTex, TexGlyph
 from palladion.theme import constants as C
 from palladion.theme.colors import BLUE, GREEN, RED, WHITE
 
+from palladion.glyphs.tests.test_reveal_built import built  # noqa: F401 (a fixture: daemon, pld-ir, typesetting tool)
+
 from .test_animate import Played
 
 P = fb.PropertyId
@@ -587,14 +589,21 @@ def test_a_paint_of_the_typeset_alone_from_a_paint_of_the_whole_before_it_is_ref
         play(eq, eq.animate.set_fill(opacity=0.4), eq.animate.fade(0.5, family=False))
 
 
-def test_the_package_of_a_paint_of_the_typeset_alone_builds(pld_ir, composed) -> None:
-    """The package is valid (pld-ir) with the typeset's own record settled on its node as
-    base when another item declares the glyphs."""
-    eq = _typeset("MathTex")
-    s = TL.Scene(fps=30)
-    s.add(eq)
-    s.timeline = TL.Sequential(eq.animate.fade(0.5, family=False).set_stroke(width=2, family=False),
-                               eq.animate.set_fill(opacity=eq.get_fill_opacity()), FadeIn(eq[0]))
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    assert eq.glyphs_declared and _same(eq.node.base("fill_opacity"), 0.5)
+def test_the_package_of_a_paint_of_the_typeset_alone_builds(tmp_path, built) -> None:
+    """The package is valid as the daemon builds it (typesetting the equation and binding
+    its glyphs) with the typeset's own record settled on its node as base when another
+    item declares the glyphs."""
+    from palladion import runner
+    from palladion.glyphs.structure import TypesetToolProvider
+
+    _, tool = built
+    with using_measure_provider(TypesetToolProvider(tool)):
+        eq = MathTex("x", "y")
+        s = TL.Scene(fps=30)
+        s.add(eq)
+        s.timeline = TL.Sequential(eq.animate.fade(0.5, family=False).set_stroke(width=2, family=False),
+                                   eq.animate.set_fill(opacity=eq.get_fill_opacity()), FadeIn(eq[0]))
+        assert runner.run(s, ["--build", "--out", str(tmp_path / "out")],
+                          script=tmp_path / "own_paint.py") == runner.EXIT_OK
+    # settled: the width set alone (the opacity set alone, the whole's paint after it cleared)
+    assert eq.glyphs_declared and _same(eq.get_stroke_width(), 2.0)
