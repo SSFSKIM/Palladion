@@ -157,3 +157,23 @@ Each change is marked `Palladion:` in the source.
   row whose text item was set narrower under the min-content height). Example: a block with
   no width holding a single-line column that holds an auto-height wrapping column of two 3 ×
   4 items: CSS gives all three 3 wide; taffy with the column patch gave 6.
+- **`src/compute/flexbox.rs`, `determine_container_main_size` and `compute_preliminary`: a
+  row with no width that nothing stretches took its items' flex bases as its width.** Such a
+  row (an item of a column aligned other than `stretch`, a grid item justified other than
+  `stretch`, an absolute box) is laid out under a definite available width, and its width is
+  fit-content (css-sizing-3 §5.2; css-flexbox-1 §9.2): its max-content width if that fits the
+  available width, else its min-content width floored by the available width. taffy summed
+  its items' flex bases (floored by their min widths), and with several lines took the larger
+  of that and the inner available width. The row now measures both widths with taffy's own
+  intrinsic algorithm (css-flexbox-1 §9.9.1, factored out as `intrinsic_main_size`), all its
+  items on one line for max-content and its largest item for a wrapping row's min-content.
+  A wrapping row whose width was determined this way, or under a max-content or min-content
+  constraint, collected its lines against the available width (one line under max-content,
+  one per item under min-content); it now collects them again against its own inner width,
+  as css-flexbox-1 §9.3 does, so its height counts the lines it is laid out with. Columns
+  are unchanged: a column's automatic height is its max-content height. Examples, each as
+  Chromium lays it out: in a 3-em column with `align-items: center`, a row holding an empty
+  item with `flex-basis: 4em` is 0 wide, not 4, and a row holding a fixed 0.5-em item, a
+  basis-0 grower 1.5 em wide and a basis-4 item 1 em wide is 3 wide, not 4.5; in a 6-em
+  column with `align-items: center`, a wrapping row of two empty basis-4 items is 0 wide with
+  one item per line, not 6 wide with one line.
