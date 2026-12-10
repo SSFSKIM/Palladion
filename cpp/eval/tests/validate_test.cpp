@@ -1115,7 +1115,8 @@ TEST(Avoid, APoseWithNoSetsIsARechoiceOfANodeThatAvoids) {
 }
 
 /// A runtime input that reaches what the choice reads (the geometry, transform and Visible of the node and of each
-/// obstacle with their ancestors; an obstacle's opacity, stroke width and opacity, and fill opacity; a re-choice's
+/// obstacle with their ancestors; an obstacle's opacity and stroke scale with its ancestors', its stroke width and
+/// opacity, and fill opacity; a re-choice's
 /// rate) is refused at validation, naming Node.avoid and the chain; elsewhere it stays a run-time value.
 TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
   using P = S::PropertyId;
@@ -1131,6 +1132,9 @@ TEST(Avoid, ARuntimeInputInWhatTheChoiceReadsIsRefusedNamingTheChain) {
        "it reads the stroke_width of N (node 9), under its obstacle N (node 8), which depends on runtime input"},
       {[&](AvoidPkg& p) { p.base(9, P::FillOpacity, {slider(p)}); }, "the fill_opacity of N (node 9), under its"},
       {[&](AvoidPkg& p) { p.base(9, P::StrokeOpacity, {slider(p)}); }, "the stroke_opacity of N (node 9), under its"},
+      {[&](AvoidPkg& p) { p.base(9, P::StrokeScale, {slider(p)}); },  // the drawn width's inherited factor
+       "it reads the stroke_scale of N (node 9), under its obstacle N (node 8), which depends on runtime input"},
+      {[&](AvoidPkg& p) { p.base(7, P::StrokeScale, {slider(p)}); }, "the stroke_scale of N (node 7), an ancestor of its"},
       {[&](AvoidPkg& p) { p.base(7, P::Opacity, {slider(p)}); }, "the opacity of N (node 7), an ancestor of its"},
       {[&](AvoidPkg& p) { p.base(6, P::Scale, {slider(p), slider(p), slider(p)}); },
        "it reads its own scale, which depends on runtime input 'slider'"},

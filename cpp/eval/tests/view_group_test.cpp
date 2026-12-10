@@ -1015,7 +1015,7 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
 // outside it, and the package validates.
 /// An avoidance choice under the view group reads what the layout stage reads for it: the transforms
 /// below the group and the group's and its holders' inherited Visible and Opacity, never what places
-/// the group or a node that holds it (the stage composes below the group). So a camera driven by a
+/// the group or a node that holds it, nor their stroke scale (the stage composes below the group). So a camera driven by a
 /// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle;
 /// a slider below the group, on a curve's points, or on the group's presence is still refused, naming
 /// it; and without a view group the same group's transform is read, as it places the avoider.
@@ -1073,6 +1073,23 @@ TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
          c.x = (s.b.param(0) + pan).id;
        },
        "the geometry of its obstacle"},
+      {"a stroke scale below the camera", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t sub, std::uint32_t, E pan) {
+         s.base(sub, P::StrokeScale, expr({pan.id}));
+       },
+       "the stroke_scale of Group (node 3), an ancestor of its obstacle"},
+      {"the camera's stroke scale, its own scale's", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         const E k = pan + 1.0;
+         s.base(mark, P::Scale, expr({k.id, k.id, s.b.constant(1.0).id}));
+         auto r = std::make_unique<S::ReadT>();
+         r->node = mark;
+         r->channel = S::ReadChannel::Property;
+         r->property = P::Scale;
+         s.pkg->composition->reads.push_back(std::move(r));
+         s.base(mark, P::StrokeScale, expr({s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)).id}));
+       },
+       ""},
       {"the camera's visible", false, false,
        [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
          s.base(mark, P::Visible, expr({pan.id}));
