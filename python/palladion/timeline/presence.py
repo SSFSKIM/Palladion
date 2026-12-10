@@ -906,7 +906,7 @@ class PresenceMixin:
             top = node
             while top.parent is not None:
                 top = top.parent
-            if top is not self.core.root:
+            if top is not self.core.root and top is not self.s.__dict__.get("_view"):  # the camera's (`view.py`)
                 raise ValueError(f"{type(item).__name__} acts on {_name(node)}, which is never on screen: add it with "
                                  "scene.add, or introduce it first (FadeIn, ...)")
 

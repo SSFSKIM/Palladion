@@ -108,9 +108,13 @@ def wire(scene) -> bytes:
     try:
         compiler = Compiler(scene)
         core = scene.core
+        view = scene.__dict__.get("_view")  # the camera's view group: the compile may write it (`view.py`)
         try:
-            with core.compiling(also=compiler.outside()):
+            with core.compiling(also=compiler.outside() + ([view] if view is not None else [])):
                 compiler.compile()
+                from .view import emit
+
+                emit(scene)
                 raise _Rollback(core.to_wire())
         except _Rollback as done:
             return done.wire
