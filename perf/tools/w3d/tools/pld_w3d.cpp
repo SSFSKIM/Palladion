@@ -3,13 +3,24 @@
 //
 //   pld-w3d [--size 1080p|4k|WxH] [--frames N] [--steps N] [--transparency abuf_px_cs|tile] [--sync derived|oracle]
 //           [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b,...]]
-//           [--passes all|NAME,NAME,...] [--no-profile]
+//           [--passes all|NAME,NAME,...] [--no-profile] [--hash FILE [--png-frames a,b,...]]
 //   pld-w3d --fixture NAME [--frames N] [...]   the same timing of a closed-form fixture (K4.b's registry), its
 //                                               one frame rendered N times at its own size and preset
 //   pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]   one opaque quad over the whole
 //                                               frame, scene-referred (the view runs at every pixel) or
 //                                               display-referred (no view runs). A view's cost: the composite's
 //                                               time on `--flat scene` under it, less under test:reinhard-w4
+//   pld-w3d --flat layers:N [...]                 N full-frame translucent scene-referred quads at distinct
+//                                               depths: every covered sample's list is N long (the sorts'
+//                                               shallow and deep cases)
+//
+// --hash FILE: for each frame of --png-frames, one JSON line of BLAKE3 hashes of everything the frame
+// stores, taken in the untimed first pass: the 8-bit target and the entity buffer, Y5 (the overlay's
+// records), and per shutter step every part of Y10 through the capture seam: ow, s, entity and depth;
+// edge as whether the pixel's samples differ, and the store's record of each such pixel in pixel order
+// (which slot a pixel takes depends on the order invocations reach an atomic, so the index itself is
+// not hashed). Two builds whose files are equal stored the same values (K6.f: the identity a change of
+// shader code must keep).
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
 // frame from the frame pipeline's own pair of timestamps around each recording (FrameOptions::profile:
@@ -42,6 +53,7 @@
 
 #include "closedform_render.h"
 #include "palladion/reference/closedform_kit.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 #include "palladion/reference/closedform.h"
 #include "palladion/perf/w3d.h"
@@ -50,6 +62,7 @@
 #include "palladion/rhi/rhi.h"
 
 namespace fr = palladion::render::frame;
+namespace tier1 = palladion::render::tier1;
 namespace rhi = palladion::rhi;
 namespace w3d = palladion::perf::w3d;
 namespace cf = palladion::reference::closedform;
@@ -60,7 +73,7 @@ namespace {
 
 struct Args {
   uint32_t width = 1920, height = 1080, frames = 120, slots = 3, steps = 8;
-  std::string transparency = "abuf_px_cs", sync = "derived", backend, png, view = "AgX", fixture, flat;
+  std::string transparency = "abuf_px_cs", sync = "derived", backend, png, view = "AgX", fixture, flat, hash;
   std::vector<uint32_t> png_frames = {0, 60};
   bool entity = false, validation = false, profile = true;
   uint32_t passes = 0;  // FrameOptions::passes
@@ -71,8 +84,8 @@ struct Args {
                "pld-w3d: %s\nusage: pld-w3d [--size 1080p|4k|WxH] [--frames N] [--steps N] [--transparency abuf_px_cs|tile] [--sync derived|oracle]\n"
                "               [--slots K] [--view NAME] [--entity] [--validation] [--backend metal|vulkan] [--png DIR [--png-frames a,b]]\n"
                "       pld-w3d --fixture NAME [--frames N] [...]\n"
-               "       pld-w3d --flat scene|display [--size ...] [--steps N] [--view NAME] [...]\n"
-               "       [--passes all|NAME,...] [--no-profile]\n",
+               "       pld-w3d --flat scene|display|layers:N [--size ...] [--steps N] [--view NAME] [...]\n"
+               "       [--passes all|NAME,...] [--no-profile] [--hash FILE]\n",
                why.c_str());
   std::exit(2);
 }
@@ -100,6 +113,7 @@ Args parse(int argc, char** argv) {
     else if (k == "--slots") a.slots = uint32_t(std::stoul(value()));
     else if (k == "--backend") a.backend = value();
     else if (k == "--png") a.png = value();
+    else if (k == "--hash") a.hash = value();
     else if (k == "--png-frames") {
       a.png_frames.clear();
       std::string v = value();
@@ -129,7 +143,7 @@ Args parse(int argc, char** argv) {
     else usage("unknown argument " + k);
   }
   if (a.sync != "derived" && a.sync != "oracle") usage("--sync is derived or oracle");
-  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display") usage("--flat is scene or display");
+  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0) usage("--flat is scene, display or layers:N");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   return a;
 }
@@ -160,9 +174,116 @@ std::string load_average() {
   return b;
 }
 
+// --hash: what a frame stores, copied through the capture seam into readback buffers and hashed after
+// finish. Rows of a texture copy are 256-byte aligned; only each row's pixels are hashed.
+class StoredHash {
+ public:
+  explicit StoredHash(rhi::Device& dev) : dev_(dev) {}
+  ~StoredHash() { clear(); }
+  StoredHash(const StoredHash&) = delete;
+  StoredHash& operator=(const StoredHash&) = delete;
+
+  fr::CaptureFn fn() {
+    return [this](rhi::CommandEncoder& e, const fr::StepCapture& c) {
+      if (c.step == 0 && c.overlay && c.overlay->overlay && c.overlay->steps) {
+        y5_bytes_ = uint64_t(c.overlay->width) * c.overlay->height * 16 * c.overlay->steps;
+        if (!y5_) y5_ = readback(y5_bytes_);
+        e.copyBufferToBuffer(c.overlay->overlay, 0, y5_, 0, y5_bytes_);
+      }
+      if (!c.backdrop) return;
+      if (steps_.size() <= c.step) steps_.resize(c.step + 1);
+      Step& st = steps_[c.step];  // a re-render after an overflow copies again, over the same buffers
+      const tier1::Resolved3D& y = *c.backdrop;
+      st.w = y.width, st.h = y.height;
+      rhi::Texture* const tex[5] = {y.ow, y.s, y.edge, y.entity, y.depth};
+      for (int i = 0; i < 5; ++i) {
+        st.row[i] = (st.w * kBpp[i] + 255) / 256 * 256;
+        if (!st.tex[i]) st.tex[i] = readback(uint64_t(st.row[i]) * st.h);
+        e.copyTextureToBuffer(tex[i], st.tex[i], 0, st.row[i]);
+      }
+      st.store_bytes = y.store->desc.size;
+      if (st.store && st.store->desc.size < st.store_bytes) dev_.destroy(st.store), st.store = nullptr;
+      if (!st.store) st.store = readback(st.store_bytes);
+      e.copyBufferToBuffer(y.store, 0, st.store, 0, st.store_bytes);
+    };
+  }
+
+  // One JSON object of the frame's hashes (after finish).
+  std::string json(const fr::CpuFrame& frame) {
+    static const char* const names[5] = {"ow", "s", "edge", "entity", "depth"};
+    auto hex = [](std::span<const uint8_t> b) { return palladion::ir::blake3(b).hex(); };
+    std::string o = "{\"rgba8\": \"" + hex(frame.rgba8) + "\", \"entity\": \"" +
+                    hex({reinterpret_cast<const uint8_t*>(frame.entity.data()), frame.entity.size() * 4}) + "\"";
+    o += ", \"y5\": " + (y5_ ? "\"" + hex({static_cast<const uint8_t*>(dev_.mapRead(y5_)), size_t(y5_bytes_)}) + "\"" : std::string("null"));
+    o += ", \"steps\": [";
+    for (size_t k = 0; k < steps_.size(); ++k) {
+      const Step& st = steps_[k];
+      o += k ? ", {" : "{";
+      const size_t px = size_t(st.w) * st.h;
+      for (int i = 0; i < 5; ++i) {
+        const auto* p = static_cast<const uint8_t*>(dev_.mapRead(st.tex[i]));
+        std::vector<uint8_t> packed(px * kBpp[i]);
+        for (uint32_t r = 0; r < st.h; ++r) std::memcpy(&packed[size_t(r) * st.w * kBpp[i]], p + size_t(r) * st.row[i], size_t(st.w) * kBpp[i]);
+        if (i != 2) {
+          o += std::string(i ? ", " : "") + "\"" + names[i] + "\": \"" + hex(packed) + "\"";
+          continue;
+        }
+        // edge: whether the pixel's samples differ, and the store's record of each such pixel
+        const auto* store = static_cast<const uint8_t*>(dev_.mapRead(st.store));
+        std::vector<uint8_t> differ(px), records;
+        uint64_t named = 0;
+        for (size_t q = 0; q < px; ++q) {
+          uint32_t e;
+          std::memcpy(&e, &packed[q * 4], 4);
+          if (!e) continue;
+          differ[q] = 1;
+          ++named;
+          const uint64_t at = uint64_t(e - 1) * 64;  // four samples of four words
+          if (at + 64 > st.store_bytes) throw std::runtime_error("--hash: an edge names a record past the store");
+          records.insert(records.end(), store + at, store + at + 64);
+        }
+        o += ", \"edge\": \"" + hex(differ) + "\", \"store\": \"" + hex(records) + "\", \"unresolved\": " + std::to_string(named);
+      }
+      o += "}";
+    }
+    return o + "]}";
+  }
+
+  void clear() {
+    for (Step& st : steps_) {
+      for (rhi::Buffer* b : st.tex)
+        if (b) dev_.destroy(b);
+      if (st.store) dev_.destroy(st.store);
+    }
+    steps_.clear();
+    if (y5_) dev_.destroy(y5_);
+    y5_ = nullptr;
+  }
+
+ private:
+  static constexpr uint32_t kBpp[5] = {8, 8, 4, 4, 4};
+  struct Step {
+    rhi::Buffer* tex[5] = {};
+    rhi::Buffer* store = nullptr;
+    uint64_t store_bytes = 0;
+    uint32_t row[5] = {};
+    uint32_t w = 0, h = 0;
+  };
+  rhi::Buffer* readback(uint64_t bytes) {
+    rhi::Buffer* b = dev_.createBuffer({std::max<uint64_t>(bytes, 16), rhi::kBufReadback | rhi::kBufCopyDst, "pld-w3d.hash"});
+    if (!b) throw std::runtime_error("--hash: no readback buffer");
+    return b;
+  }
+  rhi::Device& dev_;
+  std::vector<Step> steps_;
+  rhi::Buffer* y5_ = nullptr;
+  uint64_t y5_bytes_ = 0;
+};
+
 }  // namespace
 
-int main(int argc, char** argv) try {
+int main(
+int argc, char** argv) try {
   const Args a = parse(argc, argv);
   using clock = std::chrono::steady_clock;
   auto seconds = [](clock::time_point t0) { return std::chrono::duration<double>(clock::now() - t0).count(); };
@@ -180,9 +301,17 @@ int main(int argc, char** argv) try {
     namespace kit = cf::kit;
     kit::Scene sc(a.width, a.height, a.steps);
     const bool scene = a.flat == "scene";
-    sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0), 1,
-            scene ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred, false, {0.5, 0.4, 0.3}, 1,
-            scene ? cf::Rgb{2.0, 1.5, 1.0} : cf::Rgb{0, 0, 0});
+    if (a.flat.rfind("layers:", 0) == 0) {
+      const uint32_t n = uint32_t(std::stoul(a.flat.substr(7)));
+      if (n == 0 || n > 64) usage("--flat layers:N takes N from 1 to 64");
+      for (uint32_t k = 0; k < n; ++k)
+        sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0 + 0.5 * k), 1 + k, S::RadiometricDomain::SceneReferred, true,
+                {0.2 + 0.05 * (k % 8), 0.3, 0.5 - 0.03 * (k % 8)}, 0.25, {0.1, 0.1, 0.1});
+    } else {
+      sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0), 1,
+              scene ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred, false, {0.5, 0.4, 0.3}, 1,
+              scene ? cf::Rgb{2.0, 1.5, 1.0} : cf::Rgb{0, 0, 0});
+    }
     sc.finish(fixture, a.view, 4);
     snapshots.assign(a.frames, fixture.snapshot);
     preset = fixture.preset;
@@ -226,6 +355,14 @@ int main(int argc, char** argv) try {
   fo.passes = a.passes;    // FrameStats::passes
   fo.slots = a.slots;
   fr::FrameRenderer r(*dev, fr::testing::resolve(preset, dev->caps(), a.transparency), fo);
+  const bool hashing = !a.hash.empty();
+  std::unique_ptr<StoredHash> hasher;
+  std::FILE* hash_file = nullptr;
+  if (hashing) {
+    hash_file = std::fopen(a.hash.c_str(), "w");
+    if (!hash_file) throw std::runtime_error("--hash: cannot write " + a.hash);
+  }
+  auto kept = [&](uint32_t f) { return std::find(a.png_frames.begin(), a.png_frames.end(), f) != a.png_frames.end(); };
   auto input = [&](uint32_t f) {
     fr::FrameInput in;
     in.snapshot = snapshots[f];
@@ -239,30 +376,49 @@ int main(int argc, char** argv) try {
 
   // One pass over every frame, K in flight; the frame's stats as finish reports them.
   std::vector<fr::FrameStats> stats(a.frames);
-  auto pass = [&](bool keep_png) {
+  auto pass = [&](bool first) {
     std::deque<std::pair<fr::Ticket, uint32_t>> queue;
     auto drain_one = [&] {
       const auto [ticket, f] = queue.front();
       queue.pop_front();
       const fr::FrameOutput out = r.finish(ticket);
       stats[f] = out.stats;
-      if (keep_png && std::find(a.png_frames.begin(), a.png_frames.end(), f) != a.png_frames.end()) {
+      if (first && kept(f) && (!a.png.empty() || hashing)) {
         const fr::CpuFrame c = r.read(out);
-        palladion::reference::ImageU8 img;
-        img.width = int(c.width), img.height = int(c.height), img.channels = 4;
-        img.v = c.rgba8;
-        palladion::reference::write_png((std::filesystem::path(a.png) / ("w3d-" + a.transparency + "-" + std::to_string(f) + ".png")).string(), img);
+        if (!a.png.empty()) {
+          palladion::reference::ImageU8 img;
+          img.width = int(c.width), img.height = int(c.height), img.channels = 4;
+          img.v = c.rgba8;
+          palladion::reference::write_png((std::filesystem::path(a.png) / ("w3d-" + a.transparency + "-" + std::to_string(f) + ".png")).string(), img);
+        }
+        if (hashing && hasher) {
+          std::fprintf(hash_file, "{\"frame\": %u, \"transparency\": \"%s\", \"steps\": %u, \"hashes\": %s}\n", f, a.transparency.c_str(),
+                       a.steps, hasher->json(c).c_str());
+          hasher->clear();
+        }
       }
     };
     for (uint32_t f = 0; f < a.frames; ++f) {
       if (queue.size() == a.slots) drain_one();
-      queue.emplace_back(r.submit(input(f)), f);
+      fr::FrameInput in = input(f);
+      if (first && hashing && kept(f)) {
+        // One frame's capture at a time: what is in flight drains first, so the buffers are this frame's.
+        while (!queue.empty()) drain_one();
+        if (!hasher) hasher = std::make_unique<StoredHash>(*dev);
+        in.capture = hasher->fn();
+        queue.emplace_back(r.submit(in), f);
+        drain_one();
+        continue;
+      }
+      queue.emplace_back(r.submit(in), f);
     }
     while (!queue.empty()) drain_one();
   };
   if (!a.png.empty()) std::filesystem::create_directories(a.png);
   const auto t_warm = clock::now();
-  pass(!a.png.empty());
+  pass(true);
+  if (hash_file) std::fclose(hash_file);
+  hasher.reset();
   const double warm_s = seconds(t_warm);
   const rhi::SyncCounters sync0 = dev->syncCounters();
   const auto t_run = clock::now();
@@ -319,7 +475,7 @@ int main(int argc, char** argv) try {
       "\"barriers_per_frame\": %.1f, \"layout_changes_per_frame\": %.1f, \"cpu_submit_ms_median\": %.3f, \"renders\": %llu, \"nodes_max\": %llu, "
       "\"unresolved_max\": %llu, \"layers_max\": %u, \"bands_max\": %u, \"tier1_mib\": %.1f, \"draws\": %u, \"cards\": %u, \"glyphs\": %u, "
       "\"triangles\": %llu, \"build_s\": %.2f, \"warm_s\": %.2f, \"backend_messages\": %llu, \"load\": %s}\n",
-      !a.flat.empty() ? (a.flat == "scene" ? "flat scene" : "flat display") : a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
+      !a.flat.empty() ? (a.flat == "scene" ? "flat scene" : a.flat == "display" ? "flat display" : a.flat.c_str()) : a.fixture.empty() ? "W-3d" : a.fixture.c_str(), rhi::backendName(backend), ps.view_transform()->c_str(), a.transparency.c_str(),
       a.sync.c_str(), a.slots, ps.output_width(), ps.output_height(), a.frames, ps.shutter_steps(),
       a.entity ? "true" : "false", a.validation ? "true" : "false", double(a.frames) / run_s, run_s * 1e3 / a.frames,
       a.profile ? "true" : "false", ms_or_null(gpu, median(gpu)).c_str(), ms_or_null(gpu, percentile(gpu, 0.9)).c_str(),
