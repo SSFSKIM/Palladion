@@ -8117,8 +8117,13 @@ def MaterialEnd(builder):
 
 
 
-# At equal depth the later draw in Tier1Section.draws is in front, then
-# sub-element order within a draw. A DisplayReferred draw shows
+# At equal depth as computed the later draw is in front (Tier1Section.draws,
+# then the cards, in order), then sub-element order within a draw. The layers of
+# one InWorldCard take their depth from the card's plane, so they paint in their
+# order (InWorldCard.draws) at every sample on every device. Surfaces that
+# coincide only in exact arithmetic (a card against a mesh, two cards whose plane
+# matrices differ, two tilted coplanar meshes) compare their depths as each is
+# rounded, which may decide differently on different devices. A DisplayReferred draw shows
 # material.base_color.rgb as display-linear colour with alpha base_color.a, unlit,
 # emission ignored. A scene-referred draw with no light and a zero environment
 # shows its emission, with straight alpha base_color.a.
