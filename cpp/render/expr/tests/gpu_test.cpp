@@ -1138,6 +1138,10 @@ TEST_P(Streams, ClosedRangesAreWatertight) {
     expect_regular_indices(on, c.f.grid, c.f.name);
     expect_flags_by_rule(on, c.f.name);
     log_ratios(GetParam(), off, c.f, c.closes);
+    if (c.f.name == "ends 2^-20 apart")  // the reference keeps the ends apart, so a disabled copy fails here everywhere
+      for (std::uint32_t st = 0; st < off.o.steps; ++st)
+        for (std::uint32_t y = 0; y < c.f.grid.v; ++y)
+          EXPECT_NE(std::memcmp(off.p(st, y * c.f.grid.u), off.p(st, y * c.f.grid.u + c.f.grid.u - 1), 12), 0) << "row " << y;
   }
 }
 
