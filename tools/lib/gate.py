@@ -1815,7 +1815,7 @@ def cmd_run(a) -> int:
             raise GateError("--post runs exactly `tools/gate run premerge --post [--machine ROLE=MACHINE]`: a status "
                             "says the whole of premerge ran at that commit, so no filter or resume goes with it")
         if dirty or subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True).returncode:
-            raise GateError("--post needs a clean git worktree (no changes, no untracked files): "
+            raise GateError("--post needs a clean worktree (a git checkout, with no changes and no untracked files): "
                             "a status says what one exact commit did")
         if subprocess.run(["gh", "api", f"repos/{{owner}}/{{repo}}/commits/{head}", "--silent"], cwd=ROOT,
                           capture_output=True).returncode:

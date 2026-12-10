@@ -956,7 +956,7 @@ def test_a_synced_checkouts_run_names_the_commit_and_may_not_post(world, tmp_pat
     s = json.loads((tmp_path / "there/summary.json").read_text())
     assert s["commit"] == head and s["dirty"] is False and head[:7] in s["run_id"], r.stdout + r.stderr
     r = run_group([str(wt / "tools/gate"), "run", "premerge", "--post"], cwd=wt, env=env, timeout=60)
-    assert r.returncode != 0 and "--post needs a clean git worktree" in r.stderr, r.stdout + r.stderr
+    assert r.returncode != 0 and "--post needs a clean worktree (a git checkout" in r.stderr, r.stdout + r.stderr
 
 
 def test_a_stop_kills_every_group_in_flight_though_one_cannot_be_signalled(monkeypatch):
