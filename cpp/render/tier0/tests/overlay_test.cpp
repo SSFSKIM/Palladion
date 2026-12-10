@@ -2,6 +2,7 @@
 // strokes, resources, one list per step given, and refusals.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -131,6 +132,59 @@ TEST(Overlay, ATwentyDegreeCornerIsMitredAtLimitTenAndBevelledAtFour) {
     EXPECT_EQ(px(four, 204, y)[3], 0.f) << y;
   }
   EXPECT_EQ(px(ten, 212, 90)[3], 0.f);  // x 2.6..2.65: past the tip
+}
+
+TEST(Overlay, AStrokeWhoseEndsCoincideInFrameUnitsIsJoinedAtEveryOutputSize) {
+  // C1 K5.c: Manim's camera closes a subpath whose ends are one by consider_points_equals_2d on
+  // the points in the scene; Tier 0 decides the same in frame units (curve::stroke_draw), so the
+  // corner is joined, not capped, whatever the output size. Squares of side 2, 0.4 units wide,
+  // butt caps and miter joins.
+  auto open = [](float gap) { return Outline().move(-1, -1).line(1, -1).line(1, 1).line(-1, 1).line(-1, -1 + gap); };
+  auto small = [](float gap) {
+    return Outline().move(-1e-5f, -1e-5f).line(1e-5f, -1e-5f).line(1e-5f, 1e-5f).line(-1e-5f, 1e-5f).line(-1e-5f,
+                                                                                                    -1e-5f + gap);
+  };
+  for (auto [w, h] : {std::pair{320, 180}, {3840, 2160}}) {
+    SnapshotScene s(16, 9);
+    S::OverlayStepT& step = s.step();
+    auto add = [&](std::unique_ptr<S::Draw2DT> d, float scale = 1) {
+      d->transform = affine2f(scale, 0, 0, scale, 0, 0);
+      d->stroke = std::make_unique<S::StrokeT>();
+      d->stroke->width = 0.4f;
+      d->stroke->cap = S::LineCap::Butt;
+      step.draws.push_back(std::move(d));
+    };
+    add(inline_draw(Outline().move(-1, -1).line(1, -1).line(1, 1).line(-1, 1).close(), {1, 1, 1, 1}, 1, 1));
+    add(inline_draw(open(5e-6f), {1, 1, 1, 1}, 1, 1));  // within 1e-6 + 1e-5 at |y| = 1
+    add(inline_draw(open(2e-5f), {1, 1, 1, 1}, 1, 1));  // outside
+    add(s.resource_draw(7, open(5e-6f), {1, 1, 1, 1}, 1));
+    add(inline_draw(small(5e-11f), {1, 1, 1, 1}, 1, 1), 1e5f);  // 5e-6 in frame units: joined
+    add(inline_draw(small(2e-10f), {1, 1, 1, 1}, 1, 1), 1e5f);  // 2e-5 in frame units, though
+                                                                 // 2e-10 where it lies: capped
+    OverlayLists l = lists_of(s, w, h);
+    const std::vector<Draw>& d = l.steps.at(0).draws;
+    ASSERT_EQ(d.size(), 6u);
+    auto same = [&](int i, int j) {
+      return d[i].path->verbs() == d[j].path->verbs() && d[i].path->points() == d[j].path->points();
+    };
+    auto contours = [&](int i) {
+      return std::count(d[i].path->verbs().begin(), d[i].path->verbs().end(), palladion::curve::Verb::Move);
+    };
+    EXPECT_EQ(contours(0), 2) << w;  // a closed outline: its outer and inner sides
+    EXPECT_TRUE(same(1, 0)) << w;
+    EXPECT_TRUE(same(3, 0)) << w;
+    EXPECT_EQ(contours(2), 1) << w;  // open: one contour round both caps
+    EXPECT_EQ(contours(4), 2) << w;
+    EXPECT_EQ(contours(5), 1) << w;
+  }
+  // Resolved at 20 px per unit: the seam corner's outer square, x and y in [-1.2, -1], is the
+  // miter's when joined and empty when capped. Pixel (138, 112) covers x in [-1.1, -1.05] and y in
+  // [-1.15, -1.1].
+  for (float gap : {5e-6f, 2e-5f}) {
+    const Overlay o = stroked(open(gap), 0.4f, S::LineJoin::Miter, S::LineCap::Butt);
+    EXPECT_EQ(px(o, 138, 112)[3], gap < 1e-5f ? 1.f : 0.f) << gap;
+    EXPECT_EQ(px(o, 138, 100)[3], 1.f) << gap;  // the left side, x in [-1.1, -1.05], y near -0.5
+  }
 }
 
 TEST(Overlay, EveryStepGivenIsOneListAndResourcesAreRead) {
