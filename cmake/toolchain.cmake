@@ -106,6 +106,10 @@ if(CMAKE_HOST_APPLE)
   execute_process(COMMAND xcrun --sdk macosx --show-sdk-path
     OUTPUT_VARIABLE _pld_sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
   set(CMAKE_OSX_SYSROOT "${_pld_sdk}" CACHE PATH "The macOS SDK (cmake/toolchain.cmake)" FORCE)
+  # and the toolchain /usr/bin/clang runs now, for the check after the build
+  execute_process(COMMAND xcrun --find clang
+    OUTPUT_VARIABLE _pld_clang OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+  set(PALLADION_COMPILER "${_pld_clang}" CACHE INTERNAL "")
   set(CMAKE_C_COMPILER /usr/bin/clang)
   set(CMAKE_CXX_COMPILER /usr/bin/clang++)
   set(CMAKE_OBJC_COMPILER /usr/bin/clang)
@@ -115,4 +119,5 @@ else()
   find_program(PALLADION_CLANGXX clang++-20 REQUIRED)
   set(CMAKE_C_COMPILER "${PALLADION_CLANG}")
   set(CMAKE_CXX_COMPILER "${PALLADION_CLANGXX}")
+  set(PALLADION_COMPILER "${PALLADION_CLANGXX}" CACHE INTERNAL "")  # for the check after the build
 endif()

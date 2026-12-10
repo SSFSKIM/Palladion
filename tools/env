@@ -85,6 +85,10 @@ for uv_dir in "$deps_root/$platform"/tools/uv-*; do [ -x "$uv_dir/uv" ] && PATH=
 [ -d /opt/homebrew/bin ] && PATH="$PATH:/opt/homebrew/bin"
 [ -d "$HOME/.cargo/bin" ] && PATH="$PATH:$HOME/.cargo/bin"
 export PATH
+# A compiler's include path variables come ahead of the install's -isystem directories
+# (CPATH=/opt/homebrew/include would read Homebrew's zstd.h over the lock's): a build reads
+# headers only from where its compile lines say (tools/lib/check_build_deps.py).
+unset CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCLUDE_PATH
 # The source tree is the Python import root: the SDK and C6's materializer side by side.
 export PYTHONPATH="$root/python:$root/python/palladion_materializer/src${PYTHONPATH:+:$PYTHONPATH}"
 machine_env="${PALLADION_MACHINE_ENV:-$HOME/.config/palladion/machine.env}"

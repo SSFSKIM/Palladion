@@ -30,6 +30,7 @@ install does not carry (Homebrew's ninja on macOS, cargo, clang) are not judged.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -57,12 +58,28 @@ OUTSIDE: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 
-def allowed_roots() -> list[str]:
-    deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
+def allowed_roots(build: Path) -> list[str]:
+    """The dependency install the build was configured against (its packages, by its
+    manifest; never the whole store, which holds other locks' packages), and Cargo's and
+    rustup's."""
     cargo = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
     rustup = os.environ.get("RUSTUP_HOME") or str(Path.home() / ".rustup")
-    return [os.path.realpath(deps) + "/", os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/",
-            os.path.realpath(rustup) + "/"]
+    roots = [os.path.realpath(cargo) + "/registry/", os.path.realpath(cargo) + "/git/", os.path.realpath(rustup) + "/"]
+    install = cache_value(build, "PALLADION_CONFIGURED_INSTALL")
+    if not install:  # a build directory configured before the install was recorded: the store
+        deps = os.environ.get("PALLADION_DEPS") or str(Path.home() / ".local/share/palladion-deps")
+        return [os.path.realpath(deps) + "/", *roots]
+    roots.append(os.path.realpath(install) + "/")
+    try:
+        manifest = json.loads((Path(install) / "manifest.json").read_text())
+    except (OSError, ValueError):
+        raise SystemExit(f"check_build_deps: no manifest in {install}, the install {build} was configured against")
+    for pkg in manifest.get("packages", []):
+        roots.append(os.path.realpath(pkg["dir"]) + "/")
+        # a package's sources and build tree, where its own headers may be read from (googletest's)
+        roots.append(os.path.realpath(os.path.join(os.path.dirname(pkg["dir"]), ".build",
+                                                   os.path.basename(pkg["dir"]))) + "/")
+    return roots
 
 
 def cache_value(build: Path, name: str) -> str:
@@ -82,28 +99,26 @@ def run(*cmd: str) -> str:
 
 
 def platform_places(build: Path) -> tuple[list[str], set[str]]:
-    """(directories, files) of the toolchain and the platform SDK, real paths."""
+    """(directories, files) of the toolchain and the platform SDK the build was configured
+    with: directories by real path; files as the platform lists them, never through a link."""
     dirs: list[str] = []
     files: set[str] = set()
-    if sys.platform == "darwin":
-        sdk = cache_value(build, "CMAKE_OSX_SYSROOT") or run("xcrun", "--show-sdk-path")
-        clang = run("xcrun", "--find", "clang")
-        if sdk:
-            dirs.append(os.path.realpath(sdk) + "/")
-        if clang:  # .../<toolchain>/usr/bin/clang: the toolchain is everything under <toolchain>
-            dirs.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(clang)))) + "/")
-        return dirs, files
-    cxx = cache_value(build, "CMAKE_CXX_COMPILER")
-    if cxx:
-        real = os.path.realpath(cxx)  # /usr/lib/llvm-20/bin/clang: its prefix is the compiler's
-        dirs.append(os.path.dirname(os.path.dirname(real)) + "/")
-        res = run(cxx, "-print-resource-dir")
+    compiler = cache_value(build, "PALLADION_COMPILER") or cache_value(build, "CMAKE_CXX_COMPILER")
+    if compiler:  # the compiler's own headers (its resource directory)
+        res = run(compiler, "-print-resource-dir")
         if res:
             dirs.append(os.path.realpath(res) + "/")
+    if sys.platform == "darwin":
+        sdk = cache_value(build, "CMAKE_OSX_SYSROOT") or run("xcrun", "--show-sdk-path")
+        if sdk:
+            dirs.append(os.path.realpath(sdk) + "/")
+        if compiler:  # .../<toolchain>/usr/bin/clang: the toolchain's usr (its libc++ and headers)
+            dirs.append(os.path.dirname(os.path.dirname(os.path.realpath(compiler))) + "/")
+        return dirs, files
     pkgs = [p for p in run("dpkg-query", "-W", "-f", "${Package}\n").splitlines()
             if PLATFORM_PACKAGES.fullmatch(p.split(":")[0])]
     if pkgs:
-        files = {os.path.realpath(f) for f in run("dpkg", "-L", *pkgs).splitlines() if f.startswith("/")}
+        files = {f for f in run("dpkg", "-L", *pkgs).splitlines() if f.startswith("/") and not os.path.islink(f)}
     return dirs, files
 
 
@@ -190,8 +205,8 @@ def foreign(root: Path, build: Path) -> list[tuple[str, str]]:
     """(object, file) per recorded dependency outside every place a build may read."""
     root, build = root.resolve(), build.resolve()
     platform_dirs, platform_files = platform_places(build)
-    ok = allowed_roots() + platform_dirs
-    outside = {os.path.realpath(p): set(objects) for p, (objects, _) in OUTSIDE.items()}
+    ok = allowed_roots(build) + platform_dirs
+    outside = {p: set(objects) for p, (objects, _) in OUTSIDE.items()}  # the file itself, never through a link
     tree = Tree(root)
     crate_dirs = sorted({p.parent for p in root.rglob("Cargo.toml") if build not in p.parents
                          and "target" not in p.parts and "vendor" not in p.relative_to(root).parts})

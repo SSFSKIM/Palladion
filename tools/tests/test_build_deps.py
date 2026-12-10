@@ -95,7 +95,8 @@ def depfile(root: Path, *paths: str) -> Path:
     return root / "build"
 
 
-def test_the_checker_names_what_lies_in_another_checkout(tmp_path):
+def test_the_checker_names_what_lies_in_another_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv("PALLADION_DEPS", str(tmp_path / "deps"))  # no configured install: the store
     root, other = tmp_path / "wt", tmp_path / "other"
     (root / "crate/src").mkdir(parents=True)
     (root / "crate/Cargo.toml").write_text("")
@@ -158,6 +159,11 @@ def test_a_header_read_from_outside_the_four_places_is_named_with_its_object(tmp
     r = subprocess.run(["cmake", "--build", build], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     assert check_build_deps.foreign(src, build) == [("CMakeFiles/t.dir/other.cpp.o", header)]
+    # a compiler's include path variable cannot put a header ahead of the build's: tools/env clears them
+    r = subprocess.run([str(REPO / "tools/env"), "bash", "-c", "echo ${CPATH-unset} ${CPLUS_INCLUDE_PATH-unset}"],
+                       env={**os.environ, "CPATH": str(shadow), "CPLUS_INCLUDE_PATH": str(shadow)},
+                       capture_output=True, text=True)
+    assert r.stdout.split() == ["unset", "unset"], r.stdout + r.stderr
     if sys.platform == "darwin":  # the SDK is named outright, so Apple clang adds no -I/usr/local/include
         cache = (build / "CMakeCache.txt").read_text()
         assert "CMAKE_OSX_SYSROOT:PATH=/" in cache, cache
