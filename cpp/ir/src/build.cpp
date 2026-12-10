@@ -258,6 +258,42 @@ std::optional<BuiltPackage> PackageBuild::finish(Diagnostics& diagnostics) {
     }
     return std::nullopt;
   }
+  // A node whose placement the layout stage computes (C3 V8) is placed by the rows it writes
+  // (Baked.layout), and an evaluator places a node without one by its own transform alone, so a
+  // package closed without them would draw it in the wrong place and say nothing: a node that
+  // states avoid, and an item in the flow of a container a declared pose (one with sets) lays out.
+  // Presence only: what the rows hold is the stage's.
+  {
+    std::vector<bool> has_row(nodes.size(), false);
+    if (package_->baked)
+      for (const auto& b : package_->baked->layout)
+        if (b && b->node < nodes.size()) has_row[b->node] = true;
+    std::vector<const char*> why(nodes.size(), nullptr);
+    for (const auto& p : package_->composition->layout_poses)
+      if (p && !p->sets.empty() && p->node < nodes.size())
+        for (std::uint32_t i = p->node + 1; i < nodes.size(); ++i)
+          if (nodes[i]->parent == std::int32_t(p->node) && (!nodes[i]->layout_item || nodes[i]->layout_item->in_flow))
+            why[i] = "a declared pose of its container lays it out";
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (nodes[i]->avoid) why[i] = "it states avoid";
+    std::uint32_t at = 0, unplaced = 0;
+    for (std::uint32_t i = 0; i < nodes.size(); ++i)
+      if (why[i] && !has_row[i] && unplaced++ == 0) at = i;
+    if (unplaced) {
+      const schema::NodeT& n = *nodes[at];
+      Diagnostic& diag = diagnostics.add(
+          code("PACKAGE_INVALID"),
+          "node " + std::to_string(at) + " is placed by the layout stage (" + why[at] + ") and has no layout row" +
+              (unplaced > 1 ? ", as are " + std::to_string(unplaced - 1) + " more" : "") +
+              ": no stage of this build wrote one, and the layout stage (jobs::layout_stage) places every one");
+      diag.node_id = n.id;
+      if (n.provenance) {
+        diag.file = n.provenance->file;
+        diag.line = n.provenance->line;
+      }
+      return std::nullopt;
+    }
+  }
   // A deferred choice (validate_stage's list, which bake_stage empties once it has checked it)
   // still here was never checked: a constant choice that selects no item would draw nothing.
   if (!deferred_choices.empty()) {

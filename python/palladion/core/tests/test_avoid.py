@@ -139,13 +139,17 @@ def built(pld_ir: str, s: Scene, tmp: File) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
-def test_the_engine_validates_what_the_core_writes(pld_ir, tmp_path) -> None:
+def test_the_engine_reads_what_the_core_writes(pld_ir, tmp_path) -> None:
+    # pld-ir builds without the layout stage, which places a node that avoids: the package passes
+    # validation and is refused at its close, naming the node, for want of the stage's rows.
     s, obstacle, _, label = labelled()
     a = s.beat(1)
     s.timeline = s.seq(s._intervals[0], a)
     s.rechoice(label, during=a, rate=lambda p: p * p)
     p = built(pld_ir, s, tmp_path)
-    assert p.returncode == 0, p.stdout + p.stderr
+    assert p.returncode != 0, p.stdout
+    assert "PACKAGE_INVALID" in p.stderr and "node 4 is placed by the layout stage (it states avoid)" in p.stderr, \
+        p.stderr
     # What only the validator refuses: an obstacle that holds the node, and a runtime input in what the
     # choice reads.
     s2, obstacle2, _, label2 = labelled()

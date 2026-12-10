@@ -65,7 +65,9 @@ class PackageBuild {
 
   /// Stage 8: the package closed (closed_so_far), once it holds what the stages owe it.
   /// PACKAGE_INVALID for a Morph node with no bake, or a glyph left in `deferred_choices`: the
-  /// build did not run the bake stage.
+  /// build did not run the bake stage; and for a node the layout stage places (one that states
+  /// avoid, an item in the flow of a container a pose with sets lays out) with no layout row:
+  /// the build did not run the layout stage (jobs::layout_stage), which ir does not link.
   std::optional<BuiltPackage> finish(Diagnostics& diagnostics);
 
   /// The glyphs whose constant Choice validation could not evaluate (it reads a world or a
