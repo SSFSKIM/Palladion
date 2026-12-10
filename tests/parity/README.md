@@ -48,5 +48,8 @@ release's own run of it changes nothing drawn; both come from the golden
 `goldens/v10_authoring.json`. A class that introduces its subject is also held to its place at
 the end, where the release's own run leaves the subject at rest: a cell's expected end state
 comes from the release's run, not from a still scene of ours (the cells it does not reach are
-listed in `outcomes.toml`'s header). A head edits the line of a cell whose outcome it changes;
+listed in `outcomes.toml`'s header). The last frame is held to the still scene's by its draws, or,
+where the draws differ, by both frames rendered on the CPU (`pld-overlay-pdl` and `pld-tier0`, so the
+grid needs the release build's `bin/` as well as `pld-ir`); a cell at its place only in pixels reads
+`{builds = "pixels"}`. A head edits the line of a cell whose outcome it changes;
 everything else in `authoring/` is V10's.

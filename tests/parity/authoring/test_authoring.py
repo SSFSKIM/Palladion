@@ -101,3 +101,57 @@ def test_a_picture_leaves_out_entity_ids_and_rounds_to_a_thousandth():
     b = {"draws": [{"entity": 9, "transform": {"m": ["f32:3f800001", "f32:80000000"]}}]}
     c = {"draws": [{"entity": 1, "transform": {"m": ["f32:3f800000", "f32:3c23d70a"]}}]}  # 0.01 off
     assert grid.picture(a) == grid.picture(b) != grid.picture(c)
+
+
+def test_a_cell_at_its_place_only_in_pixels_reads_so_and_a_change_of_it_is_reported(tmp_path, monkeypatch):
+    import record
+
+    lines = [record.line("text", {"outcome": "builds", "by": "pixels"}), record.line("shape", {"outcome": "builds"})]
+    (tmp_path / "outcomes.toml").write_text("[Write]\n" + "\n".join(lines) + "\n")
+    monkeypatch.setattr(grid, "OUTCOMES", tmp_path / "outcomes.toml")
+    rec = grid.recorded()
+    assert rec == {"Write x text": {"outcome": "builds", "by": "pixels"}, "Write x shape": {"outcome": "builds"}}
+    worse, better, moved = grid.compare(rec, {"Write x text": {"outcome": "builds", "detail": "d"},
+                                              "Write x shape": {"outcome": "builds", "by": "pixels", "detail": "d"}})
+    assert not worse and not better and len(moved) == 2
+
+
+def test_a_gap_keeps_its_owner_only_while_it_meets_what_it_met():
+    import record
+
+    old = {"A x shape": {"outcome": "gap", "owner": "V5", "why": "the class is not on trunk", "saw": "NotExported"}}
+    same = {"A x shape": {"outcome": "gap", "saw": "NotExported", "detail": "module 'palladion' has no attribute 'A'"}}
+    other = {"A x shape": {"outcome": "gap", "saw": "TypeError", "detail": "A() takes no argument 'x'"}}
+    assert record.gap_owned("A x shape", same, old, "V6")["why"] == "the class is not on trunk"
+    got = record.gap_owned("A x shape", other, old, "V6")
+    assert (got["owner"], got["why"]) == ("V6", "A() takes no argument 'x'")
+
+
+def test_the_position_control_sees_one_picture_in_other_draws_and_not_a_shifted_one(pld_ir):
+    from palladion.client import default_daemon
+    from palladion.glyphs.structure import typeset_tool
+
+    if not default_daemon().exists() or typeset_tool() is None:
+        pytest.fail("no palladiond or pld-typeset-corpus built: the grid builds through the daemon, measured by the tool")
+
+    def still(dx: float):
+        ns = cells.namespace()
+        _, roots, shown, _, roots2 = recipe.subjects_of(ns, "Write", "text")
+        for r in roots:
+            r.shift(dx * ns["RIGHT"])
+        scene = cells.Scene(fps=30)
+        scene.add(*recipe.added("Write", roots, shown, roots2, animated=False))
+        scene.timeline = cells.Sequential(cells.Wait(1), cells.Wait(0.5))
+        return scene
+
+    with grid.daemon() as (runner, out, _):
+        def last(scene):
+            got, failed = grid._build(runner, out, scene, "t", pld_ir, floor=-1, placed=True)
+            assert not failed, failed
+            return got
+
+        at_rest = last(still(0.0))
+        assert grid.drawn_alike(pld_ir, at_rest, last(still(0.0))) == "structure"
+        # Write reveals the text glyph by glyph, each at its own scale; the still draws one path
+        assert grid.drawn_alike(pld_ir, last(cells.scene_for("Write", "text")), at_rest) == "pixels"
+        assert grid.drawn_alike(pld_ir, last(still(0.02)), at_rest) is None  # about 1.4 pixels off

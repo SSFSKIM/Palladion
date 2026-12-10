@@ -1,7 +1,8 @@
 """Writes `outcomes.toml` from this checkout's observations (V10's tool; a lane flips one cell's
-line by hand). A cell that stays a gap keeps its recorded owner and why; a new gap takes the
-owner and why of the first cause below that its detail matches, else the class's owner from the
-coverage table, and is read by V10 before it is committed.
+line by hand). A cell that stays a gap and meets what it met before keeps its recorded owner and
+why; a new gap, or one that now meets something else, takes the owner and why of the first cause
+below that its detail matches, else the class's owner from the coverage table, and is read by V10
+before it is committed.
 
     tools/env python3 tests/parity/authoring/record.py   (with this checkout's release build)
 """
@@ -57,8 +58,12 @@ HEADER = """\
 # from that order, owned by no one, and not observed; only V10 records it, from that golden.
 # A class that introduces its subject and ends with it at rest is also held to its place: its
 # last frame against a still scene of the subject at rest (for a part or a letter, its whole with
-# the other glyphs hidden), to a thousandth, where the pinned release's own run of the cell leaves
-# its subject as a fresh one at rest (`rests` in the golden). The release does not, so the
+# the other glyphs hidden), where the pinned release's own run of the cell leaves its subject as a
+# fresh one at rest (`rests` in the golden). The two frames agree when their draws do, to a
+# thousandth, or else when both rendered on the CPU (pld-overlay-pdl, then pld-tier0, which the
+# record and its test need built) agree within 0.1 in every channel: the same picture drawn as
+# other draws (a whole's glyphs one by one at their own scale, against one path for the whole).
+# Such a cell reads {builds = "pixels"}: at its place only as drawn. The release does not, so the
 # control does not reach: AddTextLetterByLetter on axes, dashed, flex layout, grid layout, group,
 # group with text, table and world group; SpiralIn on axes, brace, equation, group with text and table.
 # Cells are one to a line with a blank line between, so two heads that flip neighbouring
@@ -79,6 +84,8 @@ def line(kind: str, rec: dict) -> str:
     key = kind if kind.replace("_", "").isalnum() or kind.startswith('"') else toml_str(kind)
     if rec["outcome"] == "manim":
         return f"{key} = {{manim = {toml_str(rec['manim'])}}}"
+    if rec["outcome"] == "builds" and rec.get("by"):
+        return f"{key} = {{builds = {toml_str(rec['by'])}}}"
     if rec["outcome"] in ("builds", "no-op"):
         return f'{key} = "{rec["outcome"]}"'
     if rec["outcome"] == "refused":
@@ -91,7 +98,7 @@ def gap_owned(key: str, got: dict, old: dict, default_owner: str) -> dict:
     g = dict(got[key])
     if g["outcome"] == "gap":
         prev = old.get(key, {})
-        if prev.get("outcome") == "gap":
+        if prev.get("outcome") == "gap" and prev.get("saw") == g.get("saw"):
             g["owner"], g["why"] = prev["owner"], prev["why"]
         else:
             g["owner"], g["why"] = default_owner, re.sub(r"\S*/\S*\.py:\d+:? ?", "<line> ", g["detail"]).replace("<line> )", "<line>)")[:120]

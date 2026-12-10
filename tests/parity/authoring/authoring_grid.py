@@ -71,12 +71,14 @@ def manim_rests() -> set[str]:
 
 def recorded() -> dict[str, dict]:
     """Each cell's record: {"outcome": ..., and for a refusal "code", for a gap "owner", "why",
-    "saw", for a cell the release refuses "manim"}."""
+    "saw", for a cell the release refuses "manim", for one at its place only in pixels "by"}."""
     out = {}
     for name, row in tomllib.loads(OUTCOMES.read_text()).items():
         for kind, v in row.items():
             if v in ("builds", "no-op"):
                 out[cell_name(name, kind)] = {"outcome": v}
+            elif "builds" in v:
+                out[cell_name(name, kind)] = {"outcome": "builds", "by": v["builds"]}
             elif "manim" in v:
                 out[cell_name(name, kind)] = {"outcome": "manim", "manim": v["manim"]}
             elif "refused" in v:
@@ -207,7 +209,8 @@ def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0,
     different colour frames the frames draw (`pld-ir keys`' frame key, which leaves out entity
     ids) and the different evaluated states beyond visibility (asked only when the first is above
     `floor`, the control's, since the fewer cannot exceed it otherwise); `last` is the last frame's key,
-    and with `placed`, `picture` is the last frame's `picture`."""
+    and with `placed`, `picture` is the last frame's `picture` (with the package and that frame, for
+    `drawn_alike`)."""
     from palladion.client import DeadlineExceeded, QueueTimeout
 
     package = out / f"{tag}.pldn"
@@ -233,11 +236,43 @@ def _build(runner, out: Path, scene, tag: str, pld_ir: str, floor: int = 0,
             if p.returncode:
                 raise _Unevaluated(f"evaluate snapshot: {p.stderr.strip()[:200]}")
             got["picture"] = picture(json.loads(p.stdout))
+            got["package"], got["frame"] = package.read_bytes(), frames[-1]["frame"]
         return got, ""
     except _Unevaluated as e:
         return None, str(e)
     finally:
         package.unlink(missing_ok=True)
+
+
+PIXELS = "960x540"  # the CPU render `drawn_alike` compares at
+SHIFT = 0.1  # a channel apart by more than this is a different drawing: a shift of about a tenth of a pixel
+
+
+def drawn_alike(pld_ir: str, a: dict, b: dict) -> str | None:
+    """How two last frames are found to draw the same picture: "structure" when their `picture`s
+    are equal, else "pixels" when both frames rendered on the CPU (`pld-overlay-pdl`, then
+    `pld-tier0`) agree channel by channel within SHIFT, since one picture can be drawn as different
+    draws (a whole's path, or its glyphs' paths, each in its own units); None when they differ."""
+    if a["picture"] == b["picture"]:
+        return "structure"
+    tools = Path(pld_ir).resolve().parents[2] / "bin"
+    with tempfile.TemporaryDirectory(prefix="pld-grid-pixels-") as d:
+        images = []
+        for tag, got in (("a", a), ("b", b)):
+            package, pdl = Path(d) / f"{tag}.pldn", Path(d) / f"{tag}.pdl"
+            package.write_bytes(got["package"])
+            for cmd in ([str(tools / "pld-overlay-pdl"), str(package), "--frame", str(got["frame"]), "--size", PIXELS,
+                         "--out", str(pdl)],
+                        [str(tools / "pld-tier0"), "render", str(pdl), "--out", str(Path(d) / tag), "--frames", "0"]):
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=DEADLINE)
+                if p.returncode:
+                    raise _Unevaluated(f"evaluate render: {Path(cmd[0]).name}: {p.stderr.strip()[:200]}")
+            (image,) = Path(d).glob(f"{tag}_f*_s*.f32")
+            images.append(image.read_bytes())
+    if len(images[0]) != len(images[1]):
+        return None
+    x, y = memoryview(images[0]).cast("f"), memoryview(images[1]).cast("f")
+    return "pixels" if all(abs(u - v) <= SHIFT for u, v in zip(x, y)) else None
 
 
 SELECTING = {  # each provider line's scene script: the selection an author writes, resolved, then a still scene
@@ -362,6 +397,12 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     found[key] = {"outcome": "gap", "saw": type(e).__name__,
                                   "detail": (str(e).splitlines() or [""])[0][:300]}
                     continue
+                alike = "structure"  # how a cell held to its place is found there
+                if not failed and not presence and placed and got["effect"] > base["effect"]:
+                    try:
+                        alike = drawn_alike(pld_ir, got, rest)
+                    except _Unevaluated as e:
+                        failed = str(e)
                 if failed:
                     found[key] = {"outcome": "gap", "saw": failed.split(":")[0], "detail": failed[:300]}
                 elif presence:  # Add's effect is its subject shown: its last frame is the still scene's that
@@ -370,11 +411,13 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                     found[key] = ({"outcome": "builds", "detail": "its last frame shows its subject"} if shows
                                   else {"outcome": "gap", "saw": "no effect",
                                         "detail": "its last frame does not show its subject as the control does"})
-                elif got["effect"] > base["effect"] and placed and got["picture"] != rest["picture"]:
+                elif alike is None:
                     found[key] = {"outcome": "gap", "saw": "misplaced",
                                   "detail": "its last frame does not draw its subject as the still scene of it at rest does"}
                 elif got["effect"] > base["effect"]:
                     found[key] = {"outcome": "builds", "detail": f"draws {got['effect']}, control {base['effect']}"}
+                    if alike == "pixels":  # at its place only as drawn: its draws differ from the still scene's
+                        found[key].update(by="pixels", detail=found[key]["detail"] + ", at its place in pixels")
                 elif key in still:
                     found[key] = {"outcome": "no-op",
                                   "detail": f"draws {got['effect']}, control {base['effect']}, as Manim's run"}
@@ -405,7 +448,7 @@ def compare(rec: dict, got: dict) -> tuple[list[str], list[str], list[str]]:
         elif RANK[g["outcome"]] > RANK[r["outcome"]]:
             better.append(f"{key} now {now} (outcomes.toml records {was}): flip its line in "
                           f"tests/parity/authoring/outcomes.toml in this head")
-        elif g["outcome"] != r["outcome"] or (
+        elif g["outcome"] != r["outcome"] or g.get("by") != r.get("by") or (
                 (g.get("code"), g.get("saw")) != (r.get("code"), r.get("saw")) and g["outcome"] not in ("builds", "no-op")):
             moved.append(f"{key}: {now} where outcomes.toml records {was}. {g['detail']}")
     return worse, better, moved
