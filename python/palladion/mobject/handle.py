@@ -64,6 +64,9 @@ class Mobject(Placement, StyleMixin):
     _BOUNDARY_ANCHORS = False  # Manim's Mobject: get_points_defining_boundary is every point
     _VECTOR = False  # a VMobject in Manim's sense: a VGroup may hold it
     _VECTOR_MEMBERS = False  # a VGroup: its submobjects are VMobjects
+    # The attributes a read of its place may settle on it (a typeset's centring and ink),
+    # which an undone edit that read elsewhere in its layout puts back (`membership._Undo`).
+    _READ_SETTLED: tuple[str, ...] = ()
 
     def __init__(self, node: Node | None = None, **manim_kwargs):
         """`Mobject(node)` wraps a core node. Manim's bare `Mobject()`, a container, is
@@ -368,6 +371,26 @@ class Mobject(Placement, StyleMixin):
     def _owns_members(self) -> bool:
         """An owner's members' nodes are its node's children: they come with it."""
         return False
+
+    def _base_box(self, which: str):
+        """`(lo, hi)`, two 3-lists of numbers in this handle's own coordinates (where its
+        points are), that placement reads take in place of its points (`which`: "anchor"
+        for what `get_critical_point` reduces, "points" for every point), or None to read
+        the points. A handle that gives one is read by it even with no points of its own
+        (`Placement._reads_own`); edits and point counts still go by its points. For one whose points Python cannot read (a region whose points
+        are expressions of a tracker): the box at its base state, so `next_to` places
+        against it once, as Manim's does where the line runs. The reads map its corners up
+        the owners above as they map points: under a turned owner they take the box of
+        the turned box. `.live` reads the engine's box and does not consult it."""
+        return None
+
+    def _refuses_point_reads(self) -> str | None:
+        """For a handle that gives a box (`_base_box`): the message a read that hands its
+        points out (`get_all_points`, `get_points_defining_boundary`, `get_boundary_point`,
+        `get_center_of_mass`, `get_start`, `get_end`) raises as a TypeError, on it or on a
+        group holding it, or None to hand out what the reads reduce (the box's corners).
+        Box reads (centre, width, `next_to`, corners, `replace`) take the box either way."""
+        return None
 
     def _placed_members(self) -> list:
         """What settlement places under this handle (`membership`), apart from the

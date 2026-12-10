@@ -894,7 +894,8 @@ def test_an_additive_clocked_tween_beside_another_clip_of_the_property_is_writte
 
 def test_a_clock_counts_its_whole_frames() -> None:
     """`Clock.frames`: the whole frames its interval spans at the scene's rate, or None
-    where the span is not whole frames."""
+    where the span is not whole frames, a lagged group's clock included (its beat is the
+    nearer whole frame, but its run time is what counts)."""
     a, b, c = path("a"), path("b"), path("c")
     s = TL.Scene(fps=30)
     s.add(a, b, c)
@@ -908,3 +909,11 @@ def test_a_clock_counts_its_whole_frames() -> None:
     s.timeline = TL.Sequential(whole)
     s.to_wire()
     assert whole.clock.frames == 15
+    ga, gb = Slide(a, run_time=1), Slide(b, run_time=0.75)
+    s.timeline = TL.Sequential(TL.AnimationGroup(ga, gb, lag_ratio=0.5))  # 1.25 s: 37.5 frames
+    s.to_wire()
+    assert ga.clock.frames is gb.clock.frames is None
+    ea, eb = Slide(a, run_time=0.5), Slide(b, run_time=0.5)
+    s.timeline = TL.Sequential(TL.AnimationGroup(ea, eb, lag_ratio=1, run_time=(1, 2)))  # elastic: 1 s is a bound
+    s.to_wire()
+    assert ea.clock.frames is eb.clock.frames is None
