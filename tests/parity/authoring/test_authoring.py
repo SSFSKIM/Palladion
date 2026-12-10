@@ -49,8 +49,10 @@ def test_the_release_refuses_the_cells_recorded_as_its_refusals_and_only_those()
 def test_no_cell_does_worse_or_better_than_its_line(observed):
     worse, better, moved = grid.compare(grid.recorded(), observed)
     grid.MOVED[:] = moved
-    assert not worse and not better, "\n".join(
-        ["worse than recorded:"] + worse + ["better than recorded:"] + better)
+    unseen = [f"{k}: {g['uncompared']}" for k, g in sorted(observed.items()) if g.get("uncompared")]
+    assert not worse and not better and not unseen, "\n".join(
+        ["worse than recorded:"] + worse + ["better than recorded:"] + better +
+        ["not observed (its draws differ from the still scene's, and its pixels could not be compared):"] + unseen)
 
 
 def test_the_comparison_orders_and_names(monkeypatch):

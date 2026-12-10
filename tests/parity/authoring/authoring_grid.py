@@ -257,8 +257,10 @@ def drawn_alike(pld_ir: str, a: dict, b: dict) -> str | None:
     not of the expected size): that is no observation of the cell."""
     if a["picture"] == b["picture"]:
         return "structure"
-    tools = next((t for t in (Path(pld_ir).resolve().parents[2] / "bin", HERE.parents[2] / "build" / "release" / "bin")
-                  if (t / "pld-overlay-pdl").is_file() and (t / "pld-tier0").is_file()), None)
+    exe = Path(pld_ir).resolve()  # a build tree's cpp/ir/pld-ir has its tools in bin/; an installed one, beside it
+    places = [exe.parent] + ([exe.parents[2] / "bin"] if len(exe.parents) > 2 else []) + \
+             [HERE.parents[2] / "build" / "release" / "bin"]
+    tools = next((t for t in places if (t / "pld-overlay-pdl").is_file() and (t / "pld-tier0").is_file()), None)
     if tools is None:
         raise _Uncompared(f"no pld-overlay-pdl and pld-tier0 beside {pld_ir} or in this checkout's build/release/bin")
     size = PIXELS[0] * PIXELS[1] * 4 * 4  # premultiplied RGBA float32
@@ -459,9 +461,9 @@ def compare(rec: dict, got: dict) -> tuple[list[str], list[str], list[str]]:
         owner = r.get("owner") or class_owner(name)
         was = r["outcome"] + (f" {r['code']}" if "code" in r else "") + (f" ({r['saw']}, {r['owner']})" if r["outcome"] == "gap" else "")
         now = g["outcome"] + (f" {g.get('code', g.get('saw', ''))}" if g["outcome"] != "builds" else "")
-        if g.get("by") != r.get("by"):  # at its place by its draws, or only in pixels
+        if g.get("by") != r.get("by"):  # a build at its place by its draws, or only in pixels
             was, now = (f"{x} (at its place {'in pixels' if h.get('by') == 'pixels' else 'by its draws'})"
-                        for x, h in ((was, r), (now, g)))
+                        if h["outcome"] == "builds" else x for x, h in ((was, r), (now, g)))
         if RANK[g["outcome"]] < RANK[r["outcome"]]:
             worse.append(f"{key}: {now} where outcomes.toml records {was}; owner {owner}. {g['detail']}")
         elif RANK[g["outcome"]] > RANK[r["outcome"]]:
