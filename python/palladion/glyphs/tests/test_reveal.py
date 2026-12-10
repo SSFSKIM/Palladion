@@ -7,8 +7,10 @@ The layer: the compiled wire's clips, evaluated per glyph and per frame with
 `timeline/tests/wiremodel.py` (the engine's clip rules, modelled), against the pinned
 Manim's decisions: V5's golden `v5_typeset_reveals` (its test,
 `animation/tests/test_typeset_reveals.py`) and this one, `v6_glyph_reveal`, of the cases
-V5's leaves out, compared by V5's comparison. Frames rendered through the engine stay
-unproven here: `pld-ir` cannot evaluate a glyph-drawn equation until K9.b.
+V5's leaves out, compared by V5's comparison. These compare compiled wire values;
+`test_reveal_built.py` checks one frame's geometry and paint as `pld-ir evaluate` gives
+them for a package palladiond builds. Neither compares rendered pixels, and neither
+compares presence before and after the play (V5's recorder does not record it).
 
 The trim properties of the Python `Glyph` node are V1's; until they land, the tests that
 compile a reveal skip."""
