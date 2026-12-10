@@ -183,6 +183,7 @@ std::vector<Dash> pattern_dashes(const Spline& spline, const ArcLengths& lengths
     // through the seam (as SVG renderers join it), unless one dash already covers the whole contour.
     if (closed_for_dashing(spline, sp) && head != SIZE_MAX && tail != SIZE_MAX && head != tail) {
       Dash merged = std::move(out[tail]);
+      merged.seam = true;
       merged.parts.insert(merged.parts.end(), out[head].parts.begin(), out[head].parts.end());
       out[head] = std::move(merged);
       out.erase(out.begin() + std::ptrdiff_t(tail));
@@ -212,12 +213,18 @@ void draw_dashes(const Spline& spline, std::span<const Dash> dashes, const Span*
       spline.extract(cut.from, cut.to, out);
       // Continue the previous part through the seam it reached: the same contour's start, or
       // the path's start after its end (a Manim dash across a closed path's start).
+      // A pattern's dash through a seam closed for dashing joins at its contour's start by that
+      // decision (closed_for_dashing, ends_meet: relative to the last point), not by the joint's
+      // test, whose order is the other one; it still writes no Close.
       bool joins = false;
       if (joint && cut.from.t == 0 && points >= 2 && out.verbs.size() > verbs &&
-          out.verbs[verbs] == std::uint8_t(Verb::Move) && allclose(out.points[points - 2], out.points[points]) &&
-          allclose(out.points[points - 1], out.points[points + 1])) {  // (previous end, next start), Manim's order
+          out.verbs[verbs] == std::uint8_t(Verb::Move)) {
         const auto& sp = spline.subpaths()[spline.curves()[joint->index].subpath];
-        joins = cut.from.index == sp.first || (joint->index == spline.size() - 1 && cut.from.index == 0);
+        if (dash.seam && cut.from.index == sp.first)
+          joins = true;
+        else if (allclose(out.points[points - 2], out.points[points]) &&
+                 allclose(out.points[points - 1], out.points[points + 1]))  // (previous end, next start), Manim's order
+          joins = cut.from.index == sp.first || (joint->index == spline.size() - 1 && cut.from.index == 0);
       }
       if (joins) {
         out.verbs.erase(out.verbs.begin() + std::ptrdiff_t(verbs));

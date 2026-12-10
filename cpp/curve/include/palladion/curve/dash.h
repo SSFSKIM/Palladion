@@ -36,6 +36,9 @@ struct DashPattern {
 // One dash: its parts are drawn as one piece (two parts only across a closed path's start).
 struct Dash {
   std::vector<Span> parts;
+  // pattern_dashes joined it through the start of a contour closed for dashing: draw_dashes draws
+  // its parts as one run there whatever the joint's own test says of the two ends.
+  bool seam = false;
 };
 
 // Whether a subpath is closed for a pattern's dashes: it ends with a Close, or its first and last
