@@ -181,13 +181,16 @@ def test_circumscribe_frames_a_part_by_its_box(fake) -> None:
 
 
 def test_a_reveal_of_a_part_stays_refused(fake) -> None:
+    """The walk reaches the part's glyphs (`reveal.declared`), and a glyph answers no
+    `_reveal` until V6's `TypesetGlyph._reveal` (and V1's glyph trim properties): the
+    refusal is the glyph's. `test_typeset_reveals.py` holds the frames it will draw."""
     from palladion import Create
 
     eq = _equation()
     s = Scene(fps=30)
     s.add(eq)
     s.timeline = Sequential(Create(eq[1]))
-    with pytest.raises(NotImplementedError, match="cannot be revealed by proportion"):
+    with pytest.raises(NotImplementedError, match="cannot be revealed by proportion: it is a Glyph node"):
         s.to_wire()
 
 
