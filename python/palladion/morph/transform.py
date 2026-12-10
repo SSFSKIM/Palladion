@@ -176,13 +176,14 @@ class Transform(Morphing):
 
     def _keep_target(self, compiler) -> None:
         """The bake reads the target at the morph's end, and this morph never shows it:
-        where it is on no scene and no item of the timeline puts it on screen, its own top
-        nodes are kept in the morph's hidden group, so the package holds them, never drawn
+        where a top node of it is on no scene and no item of the timeline puts it on screen
+        (it, a member under it, or an owner over it), that top node is kept in the morph's
+        hidden group, so the package holds it, never drawn
         (as presence keeps a source drawn inside an owner never on screen). This happens
         inside the compile, which puts every parent back when the wire is written, and only
-        where nothing else places the target; where an item shows it (`FadeIn(b)`, a
-        replacement into it) or `scene.add` holds it, presence puts it on the scene and
-        this does nothing, so the target never has two parents and stays the author's."""
+        where nothing else places it; where an item shows it (`FadeIn(b)`, a replacement
+        into it) or `scene.add` holds it, presence puts it on the scene and this leaves it,
+        so the target never has two parents and stays the author's."""
         from palladion.mobject.handle import Mobject
         from palladion.timeline.animation import Animation
 
@@ -191,17 +192,17 @@ class Transform(Morphing):
         tops = list({id(t): t for t in map(_top, nodes) if t.parent is None and t.type_name != "Scene"}.values())
         if not tops:
             return
-        ids = {id(n) for n in nodes}
+        shown = set()  # the tops of what an item puts on screen: presence adds those to the scene
         for it in compiler.items:
             if it is self or not isinstance(it, Animation) or getattr(it, "animations", None):
                 continue
             on = [*it.introduces(), *(h for h, _ in it.introduces_at_end()), *(h for h, _ in it.replaces())]
             on = [h for h in on if isinstance(h, Mobject)]
-            if any(id(n) in ids for n in family_nodes(on, type(it).__name__)):
-                return  # put on screen by that item: presence adds it to the scene
+            shown.update(id(_top(n)) for n in family_nodes(on, type(it).__name__))
         hidden = self._hidden()
         for top in tops:
-            hidden.node.add(top)
+            if id(top) not in shown:
+                hidden.node.add(top)
 
 
 class _FadedCopy:

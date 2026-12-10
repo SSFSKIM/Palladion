@@ -427,3 +427,24 @@ def test_a_speed_changed_transform_then_a_later_link_builds(built) -> None:
     ev = built(ChangeSpeed(Transform(a, Triangle(), key="t0"), {0.0: 1.0, 1.0: 2.0}), Transform(a, Circle(), key="t1"),
                adds=[a])
     assert "t1.morph" in ev.ids
+
+
+def test_a_target_group_one_member_of_which_is_shown_later_builds(built) -> None:
+    """Whether the target is kept off screen for the bake is decided per drawn member: one
+    shown later (by itself, or with an owner shown later) is the scene's, the rest is
+    kept hidden for the bake, never drawn."""
+    from palladion import Circle, FadeIn, Square, Triangle, VGroup
+    from palladion.morph import Transform
+
+    from .golden import Owned
+
+    a, b, c = VGroup(Square(), Circle()), Triangle(), Square(0.5)
+    b.node.key, c.node.key = "b", "c"
+    ev = built(Transform(a, VGroup(b, c)), FadeIn(b), adds=[a])
+    last = len(ev.frames) - 1
+    assert ev.visible("b", last) and not any(ev.visible("c", f) for f in range(last + 1))
+    a, b, c = VGroup(Square(), Circle()), Triangle(), Square(0.5)
+    owner = Owned(b, key="owner")
+    c.node.key = "c"
+    ev = built(Transform(a, VGroup(b, c)), FadeIn(owner), adds=[a])
+    assert ev.visible("owner", len(ev.frames) - 1) and not ev.visible("c", len(ev.frames) - 1)
