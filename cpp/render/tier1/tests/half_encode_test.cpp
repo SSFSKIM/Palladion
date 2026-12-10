@@ -90,7 +90,11 @@ class HalfEncode : public ::testing::Test {
     rhi::ShaderModule* m = rhi::createShaderModule(d, t1s::tier1_half_encode_check());
     rhi::BindGroupLayout* layout = rhi::createBindGroupLayout(d, t1s::tier1_half_encode_check(), 0);
     EXPECT_TRUE(m && layout);
-    if (!m || !layout) return r;
+    if (!m || !layout) {
+      if (layout) d.destroy(layout);
+      if (m) d.destroy(m);
+      return r;
+    }
     rhi::BindGroupLayout* layouts[] = {layout};
     rhi::ComputePipelineDesc pd;
     pd.compute = {m, entry};
@@ -98,7 +102,11 @@ class HalfEncode : public ::testing::Test {
     pd.label = "test.half_encode";
     rhi::ComputePipeline* pipe = d.createComputePipeline(pd);
     EXPECT_TRUE(pipe);
-    if (!pipe) return r;
+    if (!pipe) {
+      d.destroy(layout);
+      d.destroy(m);
+      return r;
+    }
     rhi::Buffer* out[2] = {};
     rhi::Buffer* base[2] = {};
     rhi::Buffer* rb[2] = {};
