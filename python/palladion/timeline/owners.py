@@ -30,8 +30,11 @@ of a `Parallel` that the tree does not order against an item is kept too
 compile: an item whose subject, an argument or any handle it names (`Item._handles`)
 reaches, through its authored family at any depth, an owner whose members Manim had
 changed by its start (or by a clean-up of it that takes it off) is refused, and so is a
-live read through such an owner (`mob.live`, `a.always.<method>(...)`, wherever written:
-it holds for the whole scene). An owner Manim did not write into is never refused, nor
+live read through such an owner that this scene holds (`_Holds`): an `.always` method's,
+whose subject's base holds it for the whole scene, and a `.live` read, held while the item
+it is written in plays (judged at that item's start, as what the item names) or, written
+outside any item, for the whole scene. A live read another scene holds is never this
+one's. An owner Manim did not write into is never refused, nor
 one whose members a later replacement put back as authored. Where the model stops early
 (Manim raises, or a play reaches what the model does not port) the items after it are
 not judged. `OrderRefused` from the model is the compile's refusal, unchanged.
@@ -319,11 +322,171 @@ def refuse(compiler) -> None:
         return
     from palladion.mobject.animate import live_reads
 
-    for handle, site, what, role in live_reads():
-        hit = _reach([(handle, role)], lambda h: id(h) in ever)
+    reads = live_reads()
+    holds = _Holds(compiler) if reads else None
+    for handle, site, what, role, subject in reads:
+        item = None
+        if subject is not None:  # `.always`: its subject's base holds the read, for the whole scene
+            if not holds.on_scene(subject):
+                continue
+        else:  # `.live`: held while an item plays, if written in one whose values hold it; else for the scene
+            item = holds.item_of(site, handle)
+            if item is None and not holds.anywhere(handle):
+                continue
+        if item is None:
+            hit = _reach([(handle, role)], lambda h: id(h) in ever)
+            if hit is not None:
+                names = names or _Names(compiler)
+                raise _live(names, handle, site, what, hit, ever[id(hit[3])])
+            continue
+        if owners._mark(item, "start") is None:
+            continue
+
+        def changed(h, item=item):
+            if id(h) not in edited:
+                return False
+            held = owners.held(item, h)
+            return (held is not None and held.changed) or owners.unordered(item, h) is not None
+
+        hit = _reach([(handle, role)], changed)
         if hit is not None:
             names = names or _Names(compiler)
-            raise _live(names, handle, site, what, hit, ever[id(hit[3])])
+            owner = hit[3]
+            loose = owners.unordered(item, owner)
+            held = owners.held(item, owner) if loose is None else owners.final().get(id(owner))
+            raise _live(names, handle, site, what, hit, held, item=item, loose=loose)
+
+
+class _Holds:
+    """What the compiling scene holds that a live read written for it reaches (`refuse`):
+    the nodes of its trees (`Compiler.outside`), those that the expressions they state (and
+    the clips written on them) read live, and per item, those its values read live. A
+    read another scene holds is not this one's: a live read is judged only where it is
+    held (an `.always` method's subject on this scene; a `.live` read's value in an item
+    or a node of this scene, by the nodes it reads)."""
+
+    def __init__(self, compiler):
+        from palladion.expr import Expr
+
+        from .presence import _stated_exprs, _subtree
+
+        trees = getattr(compiler, "trees", None)
+        if trees is None:
+            compiler.outside()
+            trees = compiler.trees
+        self.items = compiler.items
+        self.nodes, exprs = set(), []
+        for tree in trees:
+            for n in _subtree(tree):
+                self.nodes.add(id(n))
+                exprs.extend(_stated_exprs(n))
+                for c in n.clips():
+                    for v in (c.start, c.end, c.expr, c.rate, c.spring):
+                        exprs.extend(x for x in (v if isinstance(v, tuple) else (v,)) if isinstance(x, Expr))
+        self.based = _live_nodes(exprs)
+        self._reads: dict[int, set] = {}
+        self._families: dict[int, set] = {}
+        self._anywhere: set | None = None
+
+    def family(self, h) -> set:
+        """The ids of the nodes of `h`'s authored family, and of what they draw."""
+        from .presence import _subtree
+
+        got = self._families.get(id(h))
+        if got is None:
+            got, stack, seen = set(), [h], set()
+            while stack:
+                x = stack.pop()
+                if id(x) in seen:
+                    continue
+                seen.add(id(x))
+                n = getattr(x, "node", None)
+                if n is not None:
+                    got.update(id(m) for m in _subtree(n))
+                stack.extend(_members_now(x))
+            self._families[id(h)] = got
+        return got
+
+    def reads(self, item) -> set:
+        """The ids of the nodes `item`'s values read live."""
+        got = self._reads.get(id(item))
+        if got is None:
+            exprs: list = []
+            _exprs_in(list(vars(item).values()), exprs)
+            got = self._reads[id(item)] = _live_nodes(exprs)
+        return got
+
+    def on_scene(self, h) -> bool:
+        return not self.nodes.isdisjoint(self.family(h))
+
+    def item_of(self, site, h):
+        """The item the read at `site` was written in: one whose statement holds that line
+        and whose values read `h`'s family live."""
+        for item in self.items:
+            at = getattr(item, "site", None)
+            if at is None or at[0] != site[0]:
+                continue
+            span = _statement(at)
+            if span is not None and span[0] <= site[1] <= span[1] and not self.reads(item).isdisjoint(self.family(h)):
+                return item
+        return None
+
+    def anywhere(self, h) -> bool:
+        """Whether a node or an item of the scene reads `h`'s family live."""
+        if self._anywhere is None:
+            self._anywhere = set(self.based)
+            for item in self.items:
+                self._anywhere |= self.reads(item)
+        return not self._anywhere.isdisjoint(self.family(h))
+
+
+def _live_nodes(exprs) -> set:
+    from .presence import _read_targets
+
+    return {id(r.node) for r in _read_targets(exprs) if not r.captured}
+
+
+def _exprs_in(value, out: list, depth: int = 0) -> None:
+    """The expressions in `value`, through lists, tuples, sets, dicts and arrays of objects
+    (an item's values: its arguments, `.animate`'s recorded calls)."""
+    import numpy as np
+
+    from palladion.expr import Expr
+
+    if isinstance(value, Expr):
+        out.append(value)
+        return
+    if depth > 6:
+        return
+    if isinstance(value, np.ndarray):
+        if value.dtype == object:
+            for v in value.ravel():
+                _exprs_in(v, out, depth + 1)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for v in value:
+            _exprs_in(v, out, depth + 1)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _exprs_in(v, out, depth + 1)
+
+
+_STATEMENTS: dict[tuple, tuple | None] = {}
+
+
+def _statement(site) -> tuple | None:
+    """The first and last lines of the innermost simple statement holding `site`'s line."""
+    key = (site[0], site[1])
+    if key in _STATEMENTS:
+        return _STATEMENTS[key]
+    text, tree = _source(site[0])
+    best = None
+    for n in ast.walk(tree) if tree is not None else ():
+        if isinstance(n, ast.stmt) and not hasattr(n, "body") and n.lineno <= site[1] <= (n.end_lineno or n.lineno):
+            span = (n.lineno, n.end_lineno or n.lineno)
+            if best is None or span[1] - span[0] < best[1] - best[0]:
+                best = span
+    _STATEMENTS[key] = best
+    return best
 
 
 def _real(h):
@@ -467,23 +630,43 @@ def _said(what) -> str:
     return f"`.always.{name}`, {which}"
 
 
-def _live(names: _Names, handle, site, what, hit, held: Held) -> OwnerRefused:
+def _live(names: _Names, handle, site, what, hit, held: Held | None, item=None, loose: Edge | None = None
+          ) -> OwnerRefused:
+    """A live read through an owner Manim's clean-ups change: held for the whole scene
+    (`item` None), or while `item` plays, which starts after the change or is not ordered
+    against it (`loose`)."""
     root, role, path, owner = hit
     node, text, _ = _live_node(site, what)
     named_text = ast.get_source_segment(text, node) if node is not None else names.of(handle)
     owner_text = names.owner_text(root, named_text, path)
-    replacement = names.rewrite(root, named_text, path, held, node, text if node is not None else None)
-    rewritten = names.live_rewritten(site, what, replacement)
+    members = held.members if held is not None else ()
+    replacement = rewritten = None
+    if held is not None:
+        replacement = names.rewrite(root, named_text, path, held, node, text if node is not None else None)
+        rewritten = names.live_rewritten(site, what, replacement)
     inner = names.path_text(root, named_text, path)
     which = "" if not path else f", whose member `{inner}` is `{owner_text}`," if owner_text != inner else \
         f", whose member `{inner}` is,"
-    msg = (f"`{named_text}`{which} is read live at {_site(site)} ({_said(what)}), and Manim's clean-ups change "
-           f"what `{owner_text}` holds: {_what_edges(names, owner, held.edges, owner_text)}. From there Manim's reads of "
-           f"`{owner_text}` follow {names.listing(owner, held.members, owner_text)}, while this read follows "
-           f"what was authored for the whole scene. Read its members as they are: write "
-           + (f"`{rewritten}` in place of `{named_text}.live`" if what[0] == "live" and rewritten else
-              _form(rewritten, replacement, named_text)))
-    return OwnerRefused(msg, item=None, site=site, owner=owner, members=held.members, named=named_text,
+    head = f"`{named_text}`{which} is read live at {_site(site)} ({_said(what)})"
+    write = ("" if held is None else f"`{rewritten}` in place of `{named_text}.live`" if what[0] == "live" and rewritten
+             else _form(rewritten, replacement, named_text))
+    if loose is not None:
+        msg = (f"{head}, in the {_cls(item)} at {_site(item)}, whose order against Manim's clean-up of the "
+               f"{_cls(loose.item)} at {_site(loose.item)}, in another branch of a Parallel, the tree leaves to the "
+               f"solve, and Manim's reads of `{owner_text}` follow other members after that replacement than before "
+               f"it. Order the two with a Sequential, and after the replacement read its members as they are"
+               + (f": write {write}" if held is not None else ""))
+    elif item is not None:
+        msg = (f"{head}, in the {_cls(item)} at {_site(item)}, which starts after Manim's clean-ups changed what "
+               f"`{owner_text}` holds: {_what_edges(names, owner, held.edges, owner_text)}. From there Manim's reads "
+               f"of `{owner_text}` follow {names.listing(owner, members, owner_text)}, while this read follows what "
+               f"was authored. Read its members as they are: write {write}")
+    else:
+        msg = (f"{head}, and Manim's clean-ups change what `{owner_text}` holds: "
+               f"{_what_edges(names, owner, held.edges, owner_text)}. From there Manim's reads of `{owner_text}` "
+               f"follow {names.listing(owner, members, owner_text)}, while this read follows what was authored for "
+               f"the whole scene. Read its members as they are: write {write}")
+    return OwnerRefused(msg, item=item, site=site, owner=owner, members=members, named=named_text,
                         replacement=replacement, rewritten=rewritten)
 
 

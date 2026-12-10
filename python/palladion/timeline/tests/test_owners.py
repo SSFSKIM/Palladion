@@ -325,6 +325,51 @@ def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
                                    atol=1e-6)
 
 
+# -- live reads: judged where they are held ------------------------------------------------
+def live_in_an_earlier_item():
+    """A `.live` read inside an item before the edge: read while it plays, before Manim's
+    clean-up writes into `g`."""
+    p, r, t, g, d = placed()
+    early = d.animate.move_to(g.live.get_center())
+    return scene(g, d, timeline=Sequential(early, ReplacementTransform(p, t), Wait(1))), keyed(d=d)
+
+
+def test_a_live_read_in_an_item_before_the_edge_is_not_refused():
+    s, _ = live_in_an_earlier_item()
+    s.to_wire()
+
+
+def test_a_live_read_in_an_item_before_the_edge_places_the_dot_where_manim_does(pld_ir):
+    s, _ = live_in_an_earlier_item()
+    ev, last = _evaluated(pld_ir, s)
+    pts = ev.points("d", last)
+    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["live_in_an_earlier_item"],
+                               atol=1e-6)
+
+
+@pytest.mark.parametrize("how", ["always", "live"])
+def test_a_live_read_another_scene_holds_leaves_this_scenes_build_as_it_is(how, monkeypatch):
+    """A build is a function of its scene: a live read through `g`, refused on the scene
+    that holds it, does not reach another scene that later takes `g` (and, for a `.live`
+    read an item holds, the dot that reads it): that scene builds, to the bytes it builds
+    to with no live read written anywhere."""
+    import palladion.mobject.animate as A
+
+    p, r, t, g, d = placed()
+    if how == "always":
+        d.always.next_to(g, UP)
+        first = scene(g, d, timeline=Sequential(ReplacementTransform(p, t), Wait(1)))
+    else:
+        first = scene(g, d, timeline=Sequential(ReplacementTransform(p, t), d.animate.move_to(g.live.get_center())))
+    refused(first)
+    first.remove(g, d)
+    second = scene(*((g,) if how == "always" else (g, d)),
+                   timeline=Sequential(ReplacementTransform(p, t), FadeOut(VGroup(t, g[1]))))
+    wire = second.to_wire()
+    monkeypatch.setattr(A, "_LIVE_READS", {})
+    assert second.to_wire() == wire
+
+
 # -- the table ------------------------------------------------------------------------------
 def table(s) -> O.Owners:
     return Compiler(s).owners

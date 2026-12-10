@@ -1490,15 +1490,16 @@ def live(handle):
     return _Views(captured=False).view(handle)
 
 
-# The live reads the author wrote (`mob.live`, `a.always.<method>(...)`), which hold for the
-# whole scene: the compile refuses one through an owner whose members Manim's clean-up
-# changes (`timeline/owners.py`). id(handle) -> (a weak reference to it, [(site, what,
-# role)]), dropped with the handle. The SDK's own reads, made at a hand-over or a compile,
-# are not the author's and are not kept.
+# The live reads the author wrote (`mob.live`, `a.always.<method>(...)`), for the refusal of
+# one through an owner whose members Manim's clean-up changes (`timeline/owners.py`), which
+# judges only those the compiling scene holds. id(handle read) -> (a weak reference to it,
+# [(site, what, role, the `.always` subject's weak reference or None)]), dropped with the
+# handle. The SDK's own reads, made at a hand-over or a compile, are not the author's and
+# are not kept.
 _LIVE_READS: dict[int, tuple] = {}
 
 
-def _record_live(handle, what: tuple, role: str) -> None:
+def _record_live(handle, what: tuple, role: str, subject=None) -> None:
     import weakref
 
     from palladion.expr import call_site
@@ -1513,18 +1514,24 @@ def _record_live(handle, what: tuple, role: str) -> None:
     got = _LIVE_READS.get(key)
     if got is None or got[0]() is not handle:
         got = _LIVE_READS[key] = (weakref.ref(handle, lambda _r, key=key: _LIVE_READS.pop(key, None)), [])
-    got[1].append((call_site(), what, role))
+    sub = None if subject is None else weakref.ref(subject.__dict__.get("_real", subject))
+    got[1].append((call_site(), what, role, sub))
 
 
 def live_reads() -> list[tuple]:
-    """`(handle, site, what, role)` of every live read the author wrote whose handle is
-    alive: `what` is `("live", None, None)` or `("always", method, index)`, `index` None
-    for the subject, else the argument's position or keyword."""
+    """`(handle, site, what, role, subject)` of every live read the author wrote whose
+    handles are alive: `what` is `("live", None, None)` or `("always", method, index)`,
+    `index` None for the subject, else the argument's position or keyword; `subject` is
+    the handle an `.always` method edits (whose base holds the read), None for `.live`."""
     out = []
     for ref, reads in list(_LIVE_READS.values()):
         h = ref()
-        if h is not None:
-            out.extend((h, site, what, role) for site, what, role in reads)
+        if h is None:
+            continue
+        for site, what, role, sub in reads:
+            subject = None if sub is None else sub()
+            if sub is None or subject is not None:
+                out.append((h, site, what, role, subject))
     return out
 
 
@@ -1558,11 +1565,11 @@ class Always:
             from .handle import Mobject
 
             method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
-            _record_live(self._handle, ("always", name, None), "its subject")
+            _record_live(self._handle, ("always", name, None), "its subject", self._handle)
             for index, a in [*enumerate(args), *kwargs.items()]:
                 for h in (a if isinstance(a, (list, tuple)) else (a,)):
                     if isinstance(h, Mobject):
-                        _record_live(h, ("always", name, index), "its argument")
+                        _record_live(h, ("always", name, index), "its argument", self._handle)
             return self
 
         return update

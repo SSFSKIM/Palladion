@@ -202,6 +202,15 @@ def live_in_a_later_item(s):
     return _centre(d)
 
 
+def live_in_an_earlier_item(s):
+    """A read of the owner in a play before the replacement: what was authored."""
+    p, r, t, g, d = _placed()
+    s.add(g, d)
+    s.play(d.animate.move_to(g.get_center()))
+    s.play(M.ReplacementTransform(p, t))
+    return _centre(d)
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -212,7 +221,7 @@ def moved_after(s):
 
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, live_before,
-         live_after, live_in_a_later_item, read_after, moved_after]
+         live_after, live_in_a_later_item, live_in_an_earlier_item, read_after, moved_after]
 
 
 def _writable(case) -> bool:
