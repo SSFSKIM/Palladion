@@ -90,6 +90,18 @@ CASES = [
     case("Indicate by 1 of an arrow its stroke narrowed before it", "Indicate",
          steps=SLANTED + [["do", "ar", "set_stroke", [], {"width": 2, "family": False}]], add=True, scale_factor=1),
     case("GrowFromPoint of an arrow from a point off its plane", "GrowFromPoint", [0.5, -0.5, 2.0], frames=15),
+    # A curved line in a turned, scaled and moved owner: its box is bounded by its anchors.
+    case("Indicate of a curved arrow in a placed owner", "Indicate",
+         steps=CURVED + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [0.12]], ["do", "o", "scale", [1.3]],
+                         ["do", "o", "shift", [[0.0, 1.0, 0.0]]]], add=["o"]),
+    case("Indicate by 0 of a curved arrow in a placed owner", "Indicate",
+         steps=CURVED + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [0.12]], ["do", "o", "scale", [1.3]],
+                         ["do", "o", "shift", [[0.0, 1.0, 0.0]]]], add=["o"], scale_factor=0),
+    # A tip not where `add_tip` puts it: Manim's `scale(1)` pops it and puts it back,
+    # pulling the line's end to its base.
+    case("Indicate by 1 of an arrow whose tip was scaled", "Indicate",
+         steps=[["new", "ar", "Arrow", [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0], {"buff": 0}],
+                ["let", "t", "ar", "get_tip", []], ["do", "t", "scale", [2]]], add=True, scale_factor=1),
     case("GrowFromCenter of an arrow in a placed owner", "GrowFromCenter",
          steps=RIGHTWARD + [["new", "o", "Owned", "$ar"], ["do", "o", "rotate", [-0.6]], ["do", "o", "scale", [1.3]],
                             ["do", "o", "shift", [[-0.5, 0.5, 0.0]]]], add=["o"]),

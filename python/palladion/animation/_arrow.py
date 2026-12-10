@@ -212,6 +212,15 @@ def _re_im(z):
     return (z[0], z[1]) if isinstance(z, tuple) else (z.real, z.imag)
 
 
+def _identity(part: Part) -> bool:
+    """Whether the part's map to the copy is the identity (as numbers): Manim's `scale(1)`
+    moves no point of it. It may move some: it pops the tips and puts them back, which
+    pulls the line's end to a tip's base where the tip is not where `add_tip` puts it."""
+    (a_re, a_im), (c_re, c_im) = _re_im(part.a), part.c
+    values = (a_re - 1, a_im, c_re, c_im)
+    return not any(isinstance(v, Expr) for v in values) and max(abs(float(v)) for v in values) <= _TOL
+
+
 def _zero(w) -> bool:
     return not isinstance(w, Expr) and float(w) == 0.0
 
@@ -219,7 +228,8 @@ def _zero(w) -> bool:
 @dataclass(frozen=True)
 class Shaft:
     """The arrow's line with its tips popped, as authored (what Manim's `scale` scales,
-    about its box's centre): its points as complex numbers, and that centre. A straight
+    about its box's centre): the points that bound it (its anchors) as complex numbers,
+    and that centre. A straight
     shaft's box centre is its midpoint, which every similarity keeps; a curved one's is
     not (`posed_centre`)."""
 
@@ -234,7 +244,8 @@ def shaft(arrow) -> Shaft | None:
     popped.pop_tips()
     if _varies(popped.points):
         return None
-    pts = np.asarray(popped.points, dtype=float).reshape(-1, 3)
+    # Manim bounds a path by its anchors (`get_points_defining_boundary`), not its handles.
+    pts = np.asarray(popped.get_points_defining_boundary(), dtype=float).reshape(-1, 3)
     z = pts[:, 0] + 1j * pts[:, 1]
     centre = complex(*np.asarray(popped.get_center(), dtype=float)[:2])
     chord = z[-1] - z[0]
@@ -386,7 +397,7 @@ def changes(anim, made: list[Part], weight, *, point=None, depth=0.0, sh: Shaft 
             h = _hypot(re, im)
             return (h * cur[0], h * cur[1], cur[2])
 
-        if not one:  # by 1 Manim's `scale` moves no point: only the line's stroke changes
+        if not (one and _identity(part)):  # by 1, where `scale` moves no point, only the line's stroke changes
             out += [Change(node, "translation", translation), Change(node, "angle", angle, from_scene=True),
                     Change(node, "scale", scale)]
         if part.stroke is not None:
