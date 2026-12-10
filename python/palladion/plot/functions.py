@@ -22,6 +22,13 @@ so the box follows the camera and no pan or pull-back can show the cut. A plot w
 points must reach farther than 128 frame heights from the view's centre is drawn only
 to there: give it a parameter range that stays inside, or move the view to it.
 
+**A reveal is Manim's.** `Create`, `Write` and their kin show the part of a plot that
+Manim's `pointwise_become_partial` shows, by proportion of Manim's curves (one per sample
+step, counted across the pieces): a traced plot by its own parameter range, the source
+traced over the unit parameter mapped onto a range whose ends follow the reveal; a sampled
+one by its trim, mapped to the share of its samples. A plot whose range already reads a
+value is refused there: the value is its reveal.
+
 **Reads are Manim's points.** Placement, `points` and the areas built on a graph read the
 control points Manim's construction gives (the function at Manim's sample parameters,
 joined as corners and smoothed), computed in Python when first read and carried through
@@ -111,6 +118,38 @@ class _Deferred:
             fresh = ValueError(*self.args)
         fresh.add_note("raised when the plot's placement points were computed, at construction:\n" + self.where)
         raise fresh
+
+
+def _clamped(a):
+    """A proportion held to [0, 1], as Manim's `pointwise_become_partial` clips one."""
+    return X.minimum(X.maximum(a, 0.0), 1.0) if isinstance(a, Expr) else min(max(float(a), 0.0), 1.0)
+
+
+def _piecewise(knots: list, a):
+    """The value at `a` of the function linear between `knots` (`(a, v)` pairs, `a`
+    rising; two at one `a` a step there, its right value taken from that `a` on): an
+    expression of `a`, each end exact (`v0 (1 - w) + v1 w`)."""
+    segs = [(a0, v0, a1, v1) for (a0, v0), (a1, v1) in zip(knots, knots[1:]) if a1 > a0]
+
+    def on(seg):
+        a0, v0, a1, v1 = seg
+        w = (a - a0) / (a1 - a0)
+        return v0 * (1.0 - w) + v1 * w
+
+    out = on(segs[-1])
+    for seg in reversed(segs[:-1]):
+        out = X.where(a < seg[2], on(seg), out) if isinstance(a, Expr) else (on(seg) if a < seg[2] else out)
+    return out
+
+
+def _sample_share(pieces: list, t: float) -> float:
+    """The proportion of a sampled plot's segments (n - 1 a piece, each piece uniform in
+    its range) that ends at parameter `t`."""
+    for j, (t1, t2) in enumerate(pieces):
+        if min(t1, t2) <= t <= max(t1, t2):
+            w = 0.0 if t2 == t1 else (t - t1) / (t2 - t1)
+            return (j + w) / len(pieces)
+    raise ValueError(f"{t} lies in no piece of the plot")
 
 
 class ParametricFunction(Mobject):
@@ -222,6 +261,84 @@ class ParametricFunction(Mobject):
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
                             **stroke)
+
+    # -- the reveal (C3 AD8; the kernel's `_reveal`, V5's reveals) -------------------------
+    def _has_own_points(self) -> bool:
+        """A plot draws its curve whatever its points read (a value that varies leaves no
+        numbers in Python, but the curve is drawn)."""
+        return True
+
+    def _manim_curve_knots(self) -> list[tuple[float, float]]:
+        """Where the parameter lies against the proportion of Manim's curves, which is what
+        `Create` reveals (`pointwise_become_partial`, counted across the pieces): `(a, t)`
+        pairs, `a` rising from 0 to 1, between which `t` is linear in `a`. Manim samples each
+        piece at `np.arange(t1, t2, step)` and its end, one curve between two samples, so
+        within a piece the curves are equal steps but the last, which ends at the piece's
+        end; two pairs at one `a` are a break (the parameter leaps across `2 dt`)."""
+        times = self._boundary_times()
+        pieces = []
+        for t1, t2 in zip(times[0::2], times[1::2], strict=True):
+            step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)
+            ts = np.arange(t1, t2, step)  # Manim's samples before the end; one curve from each
+            pieces.append((float(t1), float(t2), float(ts[-1]) if len(ts) else float(t1), len(ts)))
+        total = sum(n for *_, n in pieces)
+        if total == 0:  # a range of no length: no curve to count
+            return [(0.0, float(times[0])), (1.0, float(times[-1]))]
+        knots, c = [], 0
+        for t1, t2, last, n in pieces:
+            if n == 0:
+                continue
+            knots.append((c / total, t1))
+            if n > 1:
+                knots.append(((c + n - 1) / total, last))
+            c += n
+            knots.append((c / total, t2))
+        return knots
+
+    def _reveal(self, start, end) -> list:
+        """The part of the plot between two proportions (`Mobject._reveal`), by proportion of
+        Manim's curves as Manim's `Create` shows it. A traced plot answers with its own
+        parameter range: its source becomes the range form (the curve traced over the unit
+        parameter, mapped onto a range whose ends read a tracker of the reveal's, its two
+        components the two proportions, base (0, 1)), and the changes move that tracker. A
+        sampled plot answers with its trim, which counts its samples: each proportion is
+        mapped to the share of samples where Manim's curves end. Asked again, the same."""
+        from palladion.timeline.animation import Change
+
+        name = type(self).__name__
+        if self._ranged():
+            raise NotImplementedError(
+                f"a reveal of {self!r}: its range reads a value that varies, which already shows the part of the "
+                "plot it reaches; animate the value instead (`tracker.animate.set_value(...)`), or create a plot "
+                "over a range of numbers")
+        knots = self._manim_curve_knots()
+        node = self.node
+        if isinstance(node, SampledCurve):
+            times = self._boundary_times()
+            pieces = list(zip(times[0::2], times[1::2], strict=True))
+            shares = [(a, _sample_share(pieces, t)) for a, t in knots]
+            ends = (("trim_start", start), ("trim_end", end))
+            return [Change(node, prop, lambda p, cur, f=f: (_piecewise(shares, _clamped(f(p))),))
+                    for prop, f in ends if f is not None]
+        share = getattr(node, "_reveal_share", None)
+        if share is None:
+            from palladion.core import Tracker
+
+            share = Tracker(label=f"the reveal of {name}" + (f" {node.key!r}" if node.key else ""))
+            share.value = (0.0, 1.0)
+            share.site = node.site
+            lo = _piecewise(knots, _clamped(share.read("value", 0)))
+            hi = _piecewise(knots, _clamped(share.read("value", 1)))
+            scale = self.scaling.function
+            traced = CoreCurve(lambda u: _planar(self.function(scale(lo + u * (hi - lo))), name), (0.0, 1.0))
+            node.components, node.t_range = traced.components, (0.0, 1.0)
+            node._reveal_share = share  # on the node: a compile that rolls the node back rolls this back too
+            share.visible_range = node  # `ShowPartial._check`: its two components are this curve's range's ends
+
+        def value(p, cur, start=start, end=end):
+            return (cur[0] if start is None else start(p), cur[1] if end is None else end(p))
+
+        return [Change(share, "value", value)]
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
