@@ -1,0 +1,801 @@
+"""What Manim's owners hold over the timeline, and the refusal of a later use of one that
+Manim's clean-up wrote into (C3 V3; owner V3).
+
+After `ReplacementTransform(p, t)` Manim's clean-up (`Scene.replace`) writes `t` into the
+first slot where the scene's search finds `p`, so a group `g = VGroup(p, r)` on the scene
+holds `t` from then on: a later `FadeOut(g)` takes `t` off. Here a Python handle's
+members are what was authored, always: `g` still holds `p`. A scene that names such an
+owner after the replacement would draw a picture other than Manim's, so it is refused,
+naming the replacement and the form that draws Manim's picture: the owner's members as
+Manim holds them, written out (`VGroup(t, g[1])`).
+
+**The table** (`table`, once per compile). The timeline as authored is played through
+the port of Manim's scene lists (`scenelist.py`) from the scene's lists as `Scene.add`
+left them. `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
+entry per member that Manim's replace has changed by the moment Manim begins the item:
+in owner `g`, the member authored at slot `i`, source → target (`Owners.entries`; `at`
+gathers them per owner, as `Held`). A later `Sequential` leaf, or a `Succession`'s later
+member, reads after the clean-ups the tree orders before it; the members of one
+animation group begin together, at the group's start; and a `Succession`'s members are
+cleaned up only at its end, as Manim's are (`AnimationGroup.clean_up_from_scene`; its
+`next_animation` only finishes a member). The same is kept before a clean-up of the
+item that takes its subject off (a remover's, a replacement's, `FadeTransform`'s), which
+a write earlier in the same play reaches. Only handles the author can name are owners
+here (the groups Manim makes are not). Members are read as they stand without declaring
+anything (`membership.members_now`), and no handle is changed. A write in another branch
+of a `Parallel` that the tree does not order against an item is kept too
+(`Owners.unordered`): which of the two comes first is the solve's.
+
+**The refusal** (`refuse`) is the table's one consumer, asked once, at the start of the
+compile: an item whose subject, an argument or any handle it names (`Item._handles`)
+reaches, through its authored family at any depth, an owner whose members Manim had
+changed by its start (or by a clean-up of it that takes it off) is refused, and so is a
+live read through such an owner (`mob.live`, `a.always.<method>(...)`, wherever written:
+it holds for the whole scene). An owner Manim did not write into is never refused, nor
+one whose members a later replacement put back as authored. Where the model stops early
+(Manim raises, or a play reaches what the model does not port) the items after it are
+not judged. `OrderRefused` from the model is the compile's refusal, unchanged.
+
+Names in a message are what the author can write, read from the source lines of the
+timeline's items (`_Names`): the text an item's call gave the handle (`t` from
+`ReplacementTransform(a, t)`, `g` from `FadeOut(Group(a, g))`), an authored member as its
+owner's text indexed (`g[1]`), and otherwise the class and the line that made it.
+"""
+
+from __future__ import annotations
+
+import ast
+import inspect
+import linecache
+from dataclasses import dataclass
+
+from . import scenelist as SL
+
+
+class OwnerRefused(ValueError):
+    """A later use of an owner Manim's clean-up wrote into. `item` is the refused item
+    (None for a live read), `site` its line, `named` the text the author gave the handle
+    that reaches the owner (None where not found), `replacement` the text to write in its
+    place, `rewritten` the item's call (or the live read's line) with it in place (None
+    where the source is not at hand), `owner` the owner, `members` Manim's members of it."""
+
+    def __init__(self, message: str, *, item, site, owner, members, named=None, replacement=None, rewritten=None):
+        super().__init__(message)
+        self.item, self.site, self.owner, self.members = item, site, owner, tuple(members)
+        self.named, self.replacement, self.rewritten = named, replacement, rewritten
+
+
+@dataclass(frozen=True, eq=False)
+class Edge:
+    """One edit of Manim's `Scene.replace` of `owner`'s members: `target` took `source`'s
+    place at `index` of the members as they then stood, or (`index` None) `target` was
+    taken out of them, which Manim's replace does to each list it searches. `item` is the
+    replacing SDK item, `event` the index of its event in the order the model applied."""
+
+    owner: object
+    index: int | None
+    source: object
+    target: object
+    item: object
+    event: int
+
+
+@dataclass(frozen=True, eq=False)
+class Entry:
+    """One entry of the table: in `owner`, the member authored at `slot` (`source`) is
+    `target` in Manim (None: taken out), after `edges`, its edits in order."""
+
+    owner: object
+    slot: int
+    source: object
+    target: object | None
+    edges: tuple
+
+
+@dataclass(frozen=True, eq=False)
+class Held:
+    """What `owner` holds in Manim at a point of the timeline: `members`, after `edges`
+    (every edit of it so far, in order); `authored` is what the handle holds."""
+
+    owner: object
+    members: tuple
+    authored: tuple
+    edges: tuple
+
+    @property
+    def changed(self) -> bool:
+        return len(self.members) != len(self.authored) or any(a is not b for a, b in zip(self.members, self.authored))
+
+
+def _members_now(h) -> tuple:
+    if isinstance(h, SL.Made):
+        return h.members
+    from palladion.mobject.membership import members_now
+
+    return tuple(members_now(h))
+
+
+def _is_owner(x) -> bool:
+    return x is not None and not isinstance(x, (str, SL.Made))
+
+
+class Owners:
+    """The per-item table (the module's docstring): its entries are per member
+    (`entries`: in owner `g`, the member authored at slot `i`, source → target), and
+    `at` gathers them per owner."""
+
+    def __init__(self, scene_list: SL.SceneList | None = None, marks: dict | None = None,
+                 stopped: Exception | None = None):
+        self.scene_list, self.marks, self.stopped = scene_list, marks or {}, stopped
+        self.edges: list[Edge] = []
+        self._upto = [0]  # writes -> the edges they made
+        self._states: dict[int, tuple] = {}
+        if scene_list is None:
+            return
+        for w, ev in zip(scene_list.writes, scene_list.write_events, strict=True):
+            item = getattr(w.animation, "item", None)
+            for x in w.removed_from:
+                if _is_owner(x):
+                    self.edges.append(Edge(x, None, w.source, w.target, item, ev))
+            if _is_owner(w.owner):
+                self.edges.append(Edge(w.owner, w.index, w.source, w.target, item, ev))
+            self._upto.append(len(self.edges))
+
+    def __bool__(self) -> bool:
+        """Whether Manim's replace edits any owner the author can name."""
+        return bool(self.edges)
+
+    def _state(self, n: int) -> tuple:
+        """After the first `n` writes: `(entries, held)`, the entries by `(id(owner), slot)`
+        of every member Manim changed, and every edited owner's `Held` by its id."""
+        got = self._states.get(n)
+        if got is None:
+            slots: dict[int, list] = {}  # id(owner) -> [(slot, member)] as Manim holds them
+            touched: dict[tuple, list] = {}  # (id(owner), slot) -> its edits
+            owned: dict[int, list] = {}  # id(owner) -> its edits
+            objs: dict[int, object] = {}
+            for e in self.edges[:self._upto[n]]:
+                key = id(e.owner)
+                objs[key] = e.owner
+                cur = slots.get(key)
+                if cur is None:
+                    cur = slots[key] = list(enumerate(self._authored(e.owner)))
+                if e.index is None:
+                    k = next(k for k, (_, m) in enumerate(cur) if m is e.target)
+                    slot = cur.pop(k)[0]
+                else:
+                    slot = cur[e.index][0]
+                    cur[e.index] = (slot, e.target)
+                touched.setdefault((key, slot), []).append(e)
+                owned.setdefault(key, []).append(e)
+            entries, held = {}, {}
+            for key, cur in slots.items():
+                owner, authored = objs[key], self._authored(objs[key])
+                now = dict(cur)
+                for slot, source in enumerate(authored):
+                    target = now.get(slot)
+                    if target is not source:
+                        entries[(key, slot)] = Entry(owner, slot, source, target, tuple(touched.get((key, slot), ())))
+                held[key] = Held(owner, tuple(m for _, m in cur), authored, tuple(owned[key]))
+            got = self._states[n] = (entries, held)
+        return got
+
+    def _authored(self, owner) -> tuple:
+        got = self.scene_list._authored.get(id(owner))
+        return tuple(got) if got is not None else _members_now(owner)
+
+    def _mark(self, item, kind: str):
+        return self.marks.get((id(item), kind)) if self else None
+
+    def entries(self, item, kind: str = "start") -> dict:
+        """The table's entries for `item`: every member of an owner that Manim's replace
+        has changed by the moment Manim begins `item` (`kind` "start"), or by a clean-up of
+        it that takes its subject off ("cleanup"), by `(id(owner), slot)`. Empty where none
+        has changed or the model did not reach `item`."""
+        mark = self._mark(item, kind)
+        return self._state(mark[0])[0] if mark is not None else {}
+
+    def at(self, item, kind: str = "start") -> dict | None:
+        """The same gathered per owner, by its id (`Held`: what Manim's owner holds then);
+        None where the model has no such point of `item` (no clean-up that takes it off)."""
+        mark = self._mark(item, kind)
+        if mark is None:
+            return {} if kind == "start" else None
+        return self._state(mark[0])[1]
+
+    def unordered(self, item, kind: str = "start") -> list[Edge]:
+        """The edits whose order against `item`'s start (or clean-up) the tree leaves to the
+        solve: in another branch of a `Parallel`, neither before nor after it."""
+        mark = self._mark(item, kind)
+        order = self.scene_list.applied if self.scene_list is not None else None
+        if mark is None or order is None:
+            return []
+        i = mark[1]
+        tied = order.anc[i] | order.desc[i]
+        return [e for e in self.edges if e.event != i and not tied >> e.event & 1]
+
+    def final(self) -> dict:
+        """What every edited owner holds at the timeline's end, by its id."""
+        return self._state(len(self._upto) - 1)[1] if self else {}
+
+    def changed_ever(self) -> dict:
+        """Every owner whose members Manim's replace changed at some point, by id: its
+        state after the last edit that left it changed."""
+        out: dict = {}
+        for n in range(1, len(self._upto)):
+            if self._upto[n] != self._upto[n - 1]:
+                for key, held in self._state(n)[1].items():
+                    if held.changed:
+                        out[key] = held
+        return out
+
+
+def table(compiler) -> Owners:
+    """The compile's per-item table: the timeline as authored played through Manim's scene
+    lists, from the scene's lists as `Scene.add` left them. `OrderRefused` raises; where
+    Manim raises or the model meets what it does not port, the table stops there."""
+    scene = compiler.s
+    root = compiler.root_item
+    if root is None:
+        return Owners()
+    plays = SL.from_timeline(root)
+    if plays is None:
+        return Owners()
+    sl = SL.SceneList(list(scene._handles), list(scene._foreground), members=_members_now)
+    marks: dict = {}
+    stopped = None
+    try:
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks)
+    except (SL.ManimRaises, SL.Unmodelled) as e:
+        stopped = e
+    return Owners(sl, marks, stopped)
+
+
+# -- the refusal ---------------------------------------------------------------------------
+def refuse(compiler) -> None:
+    """The refusal (the module's docstring), raising `OwnerRefused` at the first item, in
+    authored order, that uses an owner Manim wrote into, then at a live read of one."""
+    owners: Owners = compiler.owners
+    if not owners:
+        return
+    from .composition import AnimationGroup
+
+    names = None
+    for item in compiler.items:
+        named = _named(item, AnimationGroup)
+        if not named:
+            continue
+        for kind in ("start", "cleanup"):
+            held = owners.at(item, kind)
+            if held is None:
+                continue
+            changed = {k: h for k, h in held.items() if h.changed}
+            loose = {}
+            for e in owners.unordered(item, kind):
+                loose.setdefault(id(e.owner), e)
+            if not changed and not loose:
+                continue
+            hit = _reach(named, set(changed) | set(loose))
+            if hit is None:
+                continue
+            names = names or _Names(compiler)
+            root, role, path, owner = hit
+            if id(owner) in loose:
+                final = owners.final().get(id(owner))
+                raise _unordered(names, item, root, role, path, owner, loose[id(owner)], final)
+            if kind == "cleanup" and id(owner) not in {k for k, h in owners.at(item).items() if h.changed}:
+                raise _in_play(names, item, root, role, path, changed[id(owner)], owners.at(item).get(id(owner)))
+            raise _later(names, item, root, role, path, changed[id(owner)])
+    ever = owners.changed_ever()
+    if not ever:
+        return
+    from palladion.mobject.animate import live_reads
+
+    for handle, site, what, role in live_reads():
+        hit = _reach([(handle, role)], set(ever))
+        if hit is not None:
+            names = names or _Names(compiler)
+            raise _live(names, handle, site, what, hit, ever[id(hit[3])])
+
+
+def _real(h):
+    """A view's handle (`.animate`'s, `.live`'s), else `h`."""
+    return h.__dict__.get("_real", h)
+
+
+def _named(item, group_cls) -> list:
+    """`(handle, role)` of each handle `item` names: its subjects, then its arguments; a
+    lagged group's only the group given to it (its members are items of their own)."""
+    from palladion.mobject.handle import Mobject
+
+    if isinstance(item, group_cls):
+        g = getattr(item, "group", None)
+        return [(_real(g), "its group")] if isinstance(g, Mobject) else []
+    out, seen = [], set()
+    subjects = {id(_real(m)) for m in getattr(item, "mobjects", ()) if isinstance(m, Mobject)}
+    for h in item._handles():
+        if not isinstance(h, Mobject):
+            continue
+        h = _real(h)
+        if id(h) not in seen:
+            seen.add(id(h))
+            out.append((h, "its subject" if id(h) in subjects else "its argument"))
+    return out
+
+
+def _reach(named, owner_ids: set):
+    """The first of `named`'s handles whose authored family reaches one of `owner_ids`,
+    depth first: `(root, role, path of member indices, owner)`, else None."""
+    for root, role in named:
+        stack, seen = [(root, ())], set()
+        while stack:
+            h, path = stack.pop()
+            if id(h) in owner_ids:
+                return root, role, path, h
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            members = _members_now(h)
+            stack.extend((m, (*path, i)) for i, m in reversed(list(enumerate(members))))
+    return None
+
+
+# -- messages ------------------------------------------------------------------------------
+def _site(x) -> str:
+    site = x if isinstance(x, tuple) else getattr(x, "site", None)
+    return f"{site[0]}:{site[1]}" if site is not None and site[1] > 0 else "an unknown line"
+
+
+def _cls(item) -> str:
+    return type(item).__name__ if not hasattr(item, "_calls") else "`.animate`"
+
+
+def _what_edges(names: _Names, owner, edges, owner_text: str) -> str:
+    """The edits of `owner`, in words: runs of writes into one slot as a chain."""
+    parts, k = [], 0
+    edges = list(edges)
+    while k < len(edges):
+        e = edges[k]
+        if e.index is None:
+            parts.append(f"the {_cls(e.item)} at {_site(e.item)} took `{names.of(e.target)}` out of it "
+                         "(Manim's `Scene.replace` takes its target out of each list it searches)")
+            k += 1
+            continue
+        run = [e]
+        while k + len(run) < len(edges) and edges[k + len(run)].index == e.index \
+                and edges[k + len(run)].source is run[-1].target:
+            run.append(edges[k + len(run)])
+        k += len(run)
+        if len(run) == 1:
+            parts.append(f"the {_cls(e.item)} at {_site(e.item)} wrote `{names.of(e.target)}` into its slot "
+                         f"{e.index}, where `{names.source_text(owner, e.source, owner_text)}` was")
+        else:
+            first = names.source_text(owner, run[0].source, owner_text)
+            chain = " → ".join([f"`{first}`"] + [f"`{names.of(x.target)}`" for x in run])
+            sites = ", ".join(_site(x.item) for x in run)
+            parts.append(f"the replacements at {sites} wrote into its slot {e.index} in turn: {chain}")
+    return "; ".join(parts)
+
+
+def _lead(names: _Names, item, root, role, path, named_text: str) -> str:
+    """"FadeOut at f:L names its subject `g`," (with which member of it is the owner)."""
+    head = f"{_cls(item)} at {_site(item)} names {role} `{named_text}`"
+    if not path:
+        return head + ","
+    inner = names.path_text(root, named_text, path)
+    owner_text = names.owner_text(root, named_text, path)
+    return head + (f", whose member `{inner}` is `{owner_text}`," if owner_text != inner else
+                   f", whose member `{inner}` is")
+
+
+def _form(rewritten, replacement, named_text) -> str:
+    return f"`{rewritten}`" if rewritten else f"`{replacement}` in place of `{named_text}`"
+
+
+def _later(names: _Names, item, root, role, path, held: Held) -> OwnerRefused:
+    named_text, replacement, rewritten = names.remedy(item, root, path, held)
+    owner_text = names.owner_text(root, named_text, path)
+    msg = (f"{_lead(names, item, root, role, path, named_text)} a {type(held.owner).__name__} whose members Manim's "
+           f"clean-up changed before it starts: {_what_edges(names, held.owner, held.edges, owner_text)}. From there Manim's "
+           f"`{owner_text}` holds {names.listing(held.owner, held.members, owner_text)}, while here it holds what "
+           f"was authored (a handle's members never change), so this {_cls(item)} would draw a picture other than "
+           f"Manim's. Name its members as they are: write {_form(rewritten, replacement, named_text)}")
+    return OwnerRefused(msg, item=item, site=item.site, owner=held.owner, members=held.members, named=named_text,
+                        replacement=replacement, rewritten=rewritten)
+
+
+def _in_play(names: _Names, item, root, role, path, held: Held, before: Held | None) -> OwnerRefused:
+    named_text, replacement, rewritten = names.remedy(item, root, path, held)
+    owner_text = names.owner_text(root, named_text, path)
+    done = len(before.edges) if before is not None else 0
+    msg = (f"{_lead(names, item, root, role, path, named_text)} which its clean-up takes off at the end of its "
+           f"play; before that clean-up, in the same play, {_what_edges(names, held.owner, held.edges[done:], owner_text)}. "
+           f"So Manim's clean-up takes off what `{owner_text}` holds by then, "
+           f"{names.listing(held.owner, held.members, owner_text)}, while here it takes off what was authored. "
+           f"Play it after that replacement, in a Sequential, naming the members as they are: "
+           f"{_form(rewritten, replacement, named_text)}")
+    return OwnerRefused(msg, item=item, site=item.site, owner=held.owner, members=held.members, named=named_text,
+                        replacement=replacement, rewritten=rewritten)
+
+
+def _unordered(names: _Names, item, root, role, path, owner, edge: Edge, final: Held | None) -> OwnerRefused:
+    named_text = names.named(item, root)
+    owner_text = names.owner_text(root, named_text, path)
+    members = final.members if final is not None else ()
+    msg = (f"{_lead(names, item, root, role, path, named_text)} whose members Manim's clean-up of the "
+           f"{_cls(edge.item)} at {_site(edge.item)} changes, in another branch of a Parallel: the tree leaves "
+           f"their order to the solve, and Manim's `{owner_text}` holds other members after that replacement than "
+           f"before it. Order the two with a Sequential, and after the replacement name its members as they are"
+           + (f": {names.listing(owner, members, owner_text)}" if final is not None else ""))
+    return OwnerRefused(msg, item=item, site=item.site, owner=owner, members=members, named=named_text)
+
+
+def _said(what) -> str:
+    kind, name, index = what
+    if kind == "live":
+        return "`.live`"
+    which = "its subject" if index is None else f"its argument `{index}`" if isinstance(index, str) else \
+        f"its argument {index}"
+    return f"`.always.{name}`, {which}"
+
+
+def _live(names: _Names, handle, site, what, hit, held: Held) -> OwnerRefused:
+    root, role, path, owner = hit
+    node, text, _ = _live_node(site, what)
+    named_text = ast.get_source_segment(text, node) if node is not None else names.of(handle)
+    owner_text = names.owner_text(root, named_text, path)
+    replacement = names.rewrite(root, named_text, path, held, node, text if node is not None else None)
+    rewritten = names.live_rewritten(site, what, replacement)
+    inner = names.path_text(root, named_text, path)
+    which = "" if not path else f", whose member `{inner}` is `{owner_text}`," if owner_text != inner else \
+        f", whose member `{inner}` is,"
+    msg = (f"`{named_text}`{which} is read live at {_site(site)} ({_said(what)}), and Manim's clean-ups change "
+           f"what `{owner_text}` holds: {_what_edges(names, owner, held.edges, owner_text)}. From there Manim's reads of "
+           f"`{owner_text}` follow {names.listing(owner, held.members, owner_text)}, while this read follows "
+           f"what was authored for the whole scene. Read its members as they are: write "
+           + (f"`{rewritten}` in place of `{named_text}.live`" if what[0] == "live" and rewritten else
+              _form(rewritten, replacement, named_text)))
+    return OwnerRefused(msg, item=None, site=site, owner=owner, members=held.members, named=named_text,
+                        replacement=replacement, rewritten=rewritten)
+
+
+# -- names the author can write -----------------------------------------------------------
+_SOURCES: dict[str, tuple] = {}  # file -> (text, tree or None)
+
+
+def _source(file: str):
+    lines = linecache.getlines(file)
+    text = "".join(lines)
+    got = _SOURCES.get(file)
+    if got is None or got[0] != text:
+        try:
+            tree = ast.parse(text) if text else None
+        except SyntaxError:
+            tree = None
+        got = _SOURCES[file] = (text, tree)
+    return got
+
+
+def _terminal(func) -> str | None:
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+_GROUPS = ("Group", "VGroup")
+
+
+def _writable(node) -> bool:
+    """Whether the text of `node` names the same handle wherever it is written: names,
+    attributes, indices by constants or names, and groups of those."""
+    if isinstance(node, ast.Name):
+        return True
+    if isinstance(node, ast.Attribute):
+        return _writable(node.value)
+    if isinstance(node, ast.Subscript):
+        sl = node.slice
+        return _writable(node.value) and (isinstance(sl, ast.Constant) or (isinstance(sl, ast.UnaryOp) and isinstance(
+            sl.operand, ast.Constant)) or isinstance(sl, ast.Name))
+    if isinstance(node, ast.Call):
+        return _terminal(node.func) in _GROUPS and not node.keywords and all(
+            _writable(a) for a in node.args) and _writable_func(node.func)
+    return False
+
+
+def _writable_func(func) -> bool:
+    return isinstance(func, ast.Name) or (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name))
+
+
+class _Names:
+    """Names the author can write for the handles of a refusal (the module's docstring)."""
+
+    def __init__(self, compiler):
+        self.c = compiler
+        self.texts: dict[int, str] = {}  # id(handle) -> a writable text the author gave it
+        self.calls: dict[int, tuple] = {}  # id(item) -> (text, call node, {id(handle): arg node})
+        self.prefix = ""  # how the file names the SDK's classes (`P.` in `P.FadeOut`)
+        stood = {id(s) for s in compiler.stood.values()}
+        groups: dict[tuple, list] = {}
+        for it in compiler.items:
+            if id(it) in stood or it.site[1] <= 0:
+                continue
+            groups.setdefault((it.site, _cls(it)), []).append(it)
+        for (_, _), items in groups.items():
+            for k, it in enumerate(items):
+                self._read_call(it, k, len(items))
+
+    def _read_call(self, item, k: int, count: int) -> None:
+        text, tree = _source(item.site[0])
+        if tree is None:
+            return
+        line = item.site[1]
+        builder = hasattr(item, "_calls")
+        want = item._calls[-1][0] if builder and item._calls else type(item).__name__
+        found = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno <= line <= (n.end_lineno or n.lineno)
+                 and _terminal(n.func) == want and (not builder or _animate_of(n) is not None)]
+        found.sort(key=lambda n: (n.lineno, n.col_offset))
+        if len(found) == 1:
+            call = found[0]
+        elif len(found) == count:
+            call = found[k]
+        else:
+            return
+        args = _builder_args(item, call) if builder else _args(item, call)
+        self.calls[id(item)] = (text, call, args)
+        if not self.prefix and not builder and isinstance(call.func, ast.Attribute) \
+                and isinstance(call.func.value, ast.Name):
+            self.prefix = call.func.value.id + "."
+        for key, (_, node) in args.items():
+            self._learn(key, node, text)
+
+    def _learn(self, key: int, node, text: str) -> None:
+        if _writable(node):
+            self.texts.setdefault(key, ast.get_source_segment(text, node))
+
+    def named(self, item, root) -> str:
+        got = self.calls.get(id(item))
+        if got is not None and id(root) in got[2]:
+            return ast.get_source_segment(got[0], got[2][id(root)][1])
+        return self.of(root)
+
+    def of(self, h) -> str:
+        """A text for `h`: one an item's call gave it, else its class and where it was made."""
+        got = self.texts.get(id(h))
+        if got is not None:
+            return got
+        node = getattr(h, "node", None)
+        site = getattr(node, "site", None)
+        if site is not None and site[1] > 0:
+            return f"<the {type(h).__name__} made at {site[0]}:{site[1]}>"
+        return f"<a {type(h).__name__} of {len(_members_now(h))} members>"
+
+    def path_text(self, root, root_text: str, path) -> str:
+        return root_text + "".join(f"[{i}]" for i in path)
+
+    def owner_text(self, root, root_text: str, path) -> str:
+        """The owner at `path` under `root`: its own text where an item gave it one, else the path."""
+        h = root
+        for i in path:
+            h = _members_now(h)[i]
+        if not path:
+            return root_text
+        return self.texts.get(id(h), self.path_text(root, root_text, path))
+
+    def listing(self, owner, members, owner_text: str) -> str:
+        return "[" + ", ".join(self._member_text(owner, m, owner_text) for m in members) + "]"
+
+    def source_text(self, owner, m, owner_text: str) -> str:
+        """A replaced member: the text an item gave it, else as its owner's member."""
+        return self.texts.get(id(m)) or self._member_text(owner, m, owner_text)
+
+    def _member_text(self, owner, m, owner_text: str) -> str:
+        authored = _members_now(owner)
+        i = next((i for i, x in enumerate(authored) if x is m), None)
+        return f"{owner_text}[{i}]" if i is not None else self.of(m)
+
+    def group_name(self, h, members) -> str:
+        name = type(h).__name__
+        if name not in _GROUPS:
+            name = "VGroup" if all(getattr(m, "_VECTOR", False) for m in members) else "Group"
+        return self.prefix + name
+
+    def rewrite(self, h, text: str, path, held: Held, node, src: str | None) -> str:
+        """The text that names what Manim's `h` (written `text`, or `node` in the source)
+        holds: the owner at `path` written as a group of its members as Manim holds them,
+        each authored member as its owner's text indexed, each other as its own text."""
+        if not path:
+            return self.group_name(held.owner, held.members) + "(" + ", ".join(
+                self._member_text(held.owner, m, text) for m in held.members) + ")"
+        members = list(_members_now(h))
+        i = path[0]
+        args = node.args if src is not None and _group_call(node, h) else None
+        parts = []
+        for k, m in enumerate(members):
+            sub = ast.get_source_segment(src, args[k]) if args is not None else f"{text}[{k}]"
+            if k == i:
+                sub = self.rewrite(m, sub, path[1:], held, args[k] if args is not None else None, src)
+            parts.append(sub)
+        func = ast.get_source_segment(src, node.func) if args is not None else self.group_name(h, members)
+        return f"{func}({', '.join(parts)})"
+
+    def remedy(self, item, root, path, held: Held):
+        """`(named, replacement, rewritten)`: the text the author gave `root` in `item`'s
+        call, the text to write in its place, and the call with it in place."""
+        got = self.calls.get(id(item))
+        node = got[2][id(root)][1] if got is not None and id(root) in got[2] else None
+        named = ast.get_source_segment(got[0], node) if node is not None else self.of(root)
+        replacement = self.rewrite(root, named, path, held, node, got[0] if node is not None else None)
+        if node is None:
+            return named, replacement, None
+        return named, replacement, _replaced(got[0], got[1], node, replacement)
+
+    def live_rewritten(self, site, what, replacement: str) -> str | None:
+        """The live read's statement with `replacement` in place (`.always`), or
+        `replacement.live` (a `.live` read, written inside whatever expression holds it)."""
+        node, text, tree = _live_node(site, what)
+        if node is None:
+            return None
+        if what[0] == "live":
+            return f"{replacement}.live"
+        stmt = _enclosing(tree, site[1], node)
+        return _replaced(text, stmt, node, replacement) if stmt is not None else None
+
+
+def _replaced(text: str, outer, inner, replacement: str) -> str:
+    """`outer`'s source with `inner`'s replaced by `replacement`."""
+    raw = text.encode()
+    starts = [0]
+    for line in raw.splitlines(keepends=True):
+        starts.append(starts[-1] + len(line))
+
+    def at(lineno, col):
+        return starts[lineno - 1] + col
+
+    a, b = at(outer.lineno, outer.col_offset), at(outer.end_lineno, outer.end_col_offset)
+    i, j = at(inner.lineno, inner.col_offset), at(inner.end_lineno, inner.end_col_offset)
+    return (raw[a:i] + replacement.encode() + raw[j:b]).decode()
+
+
+def _args(item, call) -> dict:
+    """`{id(handle): node}` for each argument of `item`'s call that is a handle: positional
+    ones bound to the constructor's parameters, read back from the item (`mobjects`, or an
+    attribute of the parameter's name), and keywords read the same way."""
+    from palladion.mobject.handle import Mobject
+
+    out: dict = {}
+    try:
+        params = [p for p in inspect.signature(type(item).__init__).parameters.values()][1:]
+    except (TypeError, ValueError):
+        return out
+    mobjects = tuple(getattr(item, "mobjects", ()))
+
+    def value(name: str, k: int, first: bool):
+        got = item.__dict__.get(name)
+        if got is None and first and k < len(mobjects):
+            got = mobjects[k]
+        return got
+
+    k = 0
+    for n, arg in enumerate(call.args):
+        if isinstance(arg, ast.Starred):
+            break
+        if n >= len(params):
+            break
+        p = params[min(n, len(params) - 1)]
+        if p.kind == inspect.Parameter.VAR_POSITIONAL:
+            got = mobjects[n] if n < len(mobjects) else None
+        elif p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            got = value(p.name, k, n == 0)
+        else:
+            break
+        k += 1
+        if isinstance(got, Mobject):
+            out.setdefault(id(_real(got)), (_real(got), arg))
+        if p.kind == inspect.Parameter.VAR_POSITIONAL:
+            params.insert(n + 1, p)
+    for kw in call.keywords:
+        got = item.__dict__.get(kw.arg) if kw.arg is not None else None
+        if isinstance(got, Mobject):
+            out.setdefault(id(_real(got)), (_real(got), kw.value))
+    _members_of_groups(out)
+    return out
+
+
+def _animate_of(call):
+    """The node under `.animate` of a chain ending in `call`, else None."""
+    node = call.func
+    while True:
+        if isinstance(node, ast.Attribute):
+            if node.attr == "animate":
+                return node.value
+            node = node.value
+        elif isinstance(node, ast.Call):
+            node = node.func
+        else:
+            return None
+
+
+def _builder_args(item, call) -> dict:
+    """`{id(handle): node}` for a `.animate` chain: its subject, and each handle among the
+    recorded calls' arguments, matched call by call."""
+    from palladion.mobject.handle import Mobject
+
+    calls, node = [], call
+    while isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr != "animate":
+        calls.append(node)
+        node = node.func.value
+    calls.reverse()
+    out: dict = {}
+    subject = _animate_of(call)
+    if subject is not None:
+        out[id(_real(item.mobjects[0]))] = (_real(item.mobjects[0]), subject)
+    if len(calls) != len(item._calls):
+        return out
+    for (name, args, kwargs), c in zip(item._calls, calls, strict=True):
+        if c.func.attr != name:
+            return out
+        for a, n in zip(args, c.args, strict=False):
+            if isinstance(a, Mobject):
+                out.setdefault(id(_real(a)), (_real(a), n))
+        for kw in c.keywords:
+            a = kwargs.get(kw.arg)
+            if isinstance(a, Mobject):
+                out.setdefault(id(_real(a)), (_real(a), kw.value))
+    _members_of_groups(out)
+    return out
+
+
+def _members_of_groups(out: dict) -> None:
+    """The members of a group written in the call as `Group(a, g)`: each its argument."""
+    pending = list(out.values())
+    while pending:
+        h, node = pending.pop()
+        if not _group_call(node, h):
+            continue
+        for m, a in zip(_members_now(h), node.args, strict=True):
+            if id(m) not in out:
+                out[id(m)] = (m, a)
+                pending.append((m, a))
+
+
+def _group_call(node, h) -> bool:
+    """Whether `node` writes `h` as `Group(...)` or `VGroup(...)` of its members, one argument each."""
+    return isinstance(node, ast.Call) and _terminal(node.func) in _GROUPS and not node.keywords \
+        and not any(isinstance(a, ast.Starred) for a in node.args) and len(node.args) == len(_members_now(h))
+
+
+def _live_node(site, what):
+    """The node of the live read at `site`: the argument (or subject) of an
+    `.always.<method>(...)` call, or the value under `.live`."""
+    text, tree = _source(site[0])
+    if tree is None:
+        return None, text, None
+    kind, name, index = what
+    line = site[1]
+    found = []
+    for n in ast.walk(tree):
+        if not (getattr(n, "lineno", None) and n.lineno <= line <= (n.end_lineno or n.lineno)):
+            continue
+        if kind == "live" and isinstance(n, ast.Attribute) and n.attr == "live":
+            found.append(n.value)
+        elif kind == "always" and isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
+                and n.func.attr == name and isinstance(n.func.value, ast.Attribute) and n.func.value.attr == "always":
+            if index is None:
+                found.append(n.func.value.value)
+            elif isinstance(index, int) and index < len(n.args):
+                found.append(n.args[index])
+            elif isinstance(index, str):
+                found.extend(kw.value for kw in n.keywords if kw.arg == index)
+    return (found[0] if len(found) == 1 else None), text, tree
+
+
+def _enclosing(tree, line: int, node):
+    """The outermost statement on `line` that holds `node` (an expression statement's value)."""
+    best = None
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Expr, ast.Assign, ast.AnnAssign, ast.AugAssign)) and n.lineno <= line <= (
+                n.end_lineno or n.lineno) and any(x is node for x in ast.walk(n)):
+            return n.value if isinstance(n, ast.Expr) else n
+    return best

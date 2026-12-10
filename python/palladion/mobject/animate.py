@@ -1486,7 +1486,46 @@ def _caller_name() -> str:
 
 def live(handle):
     """`handle.live`: its view through the engine (`_LiveView`)."""
+    _record_live(handle, ("live", None, None), "its read")
     return _Views(captured=False).view(handle)
+
+
+# The live reads the author wrote (`mob.live`, `a.always.<method>(...)`), which hold for the
+# whole scene: the compile refuses one through an owner whose members Manim's clean-up
+# changes (`timeline/owners.py`). id(handle) -> (a weak reference to it, [(site, what,
+# role)]), dropped with the handle. The SDK's own reads, made at a hand-over or a compile,
+# are not the author's and are not kept.
+_LIVE_READS: dict[int, tuple] = {}
+
+
+def _record_live(handle, what: tuple, role: str) -> None:
+    import weakref
+
+    from palladion.expr import call_site
+    from palladion.timeline.animation import _STAND_INS
+
+    from .handle import _EMITTING, _QUIET
+
+    if _QUIET[0] or _EMITTING[0] or _STAND_INS.get() is not None:
+        return
+    handle = handle.__dict__.get("_real", handle)
+    key = id(handle)
+    got = _LIVE_READS.get(key)
+    if got is None or got[0]() is not handle:
+        got = _LIVE_READS[key] = (weakref.ref(handle, lambda _r, key=key: _LIVE_READS.pop(key, None)), [])
+    got[1].append((call_site(), what, role))
+
+
+def live_reads() -> list[tuple]:
+    """`(handle, site, what, role)` of every live read the author wrote whose handle is
+    alive: `what` is `("live", None, None)` or `("always", method, index)`, `index` None
+    for the subject, else the argument's position or keyword."""
+    out = []
+    for ref, reads in list(_LIVE_READS.values()):
+        h = ref()
+        if h is not None:
+            out.extend((h, site, what, role) for site, what, role in reads)
+    return out
 
 
 def at_start(handle):
@@ -1516,7 +1555,14 @@ class Always:
         views = _Views(captured=False)
 
         def update(*args, **kwargs):
+            from .handle import Mobject
+
             method(*[views.viewed(a) for a in args], **{k: views.viewed(v) for k, v in kwargs.items()})
+            _record_live(self._handle, ("always", name, None), "its subject")
+            for index, a in [*enumerate(args), *kwargs.items()]:
+                for h in (a if isinstance(a, (list, tuple)) else (a,)):
+                    if isinstance(h, Mobject):
+                        _record_live(h, ("always", name, index), "its argument")
             return self
 
         return update

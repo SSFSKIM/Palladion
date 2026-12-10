@@ -332,6 +332,8 @@ class SceneList:
                     if owner is not None:
                         self._put(owner, lst)
                     self.writes.append(Write(owner, list_name, i, old_mobject, new_mobject, tuple(removed), by))
+                    if self._marks is not None:
+                        self.write_events.append(self._event)
                     return True
             for mob in list(lst):
                 if replace_in_list(self.submobjects(mob), mob, "submobjects"):
@@ -1158,8 +1160,6 @@ def _run(scene: SceneList, order: _Order, check: bool, foreground: list, fps: fl
         except Unmodelled as e:
             raise Unmodelled(f"{_label(ev.play)}: {e}") from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
-        if scene._marks is not None:
-            scene.write_events.extend([ev.index] * (len(scene.writes) - n))
         sensitive.append(scene.order_sensitive - before)
         ev_writes.append(tuple(w.key() for w in scene.writes[n:]))
         if ev.kind == "end":
