@@ -39,7 +39,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shlex
 import shutil
 import signal
@@ -141,25 +140,16 @@ def main() -> int:
         runtime = private / "rt"
         runtime.mkdir(mode=0o700)
         env = {**os.environ, "PALLADION_RUNTIME_DIR": str(runtime), "PALLADION_CACHE_DIR": str(private / "cache")}
-        started: list[int] = []  # the pid of the daemon this probe's runs use
-
         def stop() -> None:
-            """Stops this probe's daemon only (the runtime directory is its own), and if the CLI
-            cannot, that daemon by its pid, so it never outlives its runtime directory."""
+            """Stops this probe's daemon only: the runtime directory is its own. A stop that fails
+            is raised; the daemon then also exits on its own when its socket's directory goes."""
             try:
                 q = subprocess.run([str(PALLADION), "daemon", "stop", "--wait", "30"], cwd=ROOT, env=env,
-                                   capture_output=True, text=True)
-                failed = None if q.returncode == 0 else f"exited {q.returncode}: {q.stderr.strip()[-500:]}"
-            except OSError as e:
-                failed = str(e)
-            if failed is None:
-                return
-            for p in started:
-                try:
-                    os.kill(p, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-            raise RuntimeError(f"palladion daemon stop {failed}; daemon pid {started} sent SIGTERM")
+                                   capture_output=True, text=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise RuntimeError(f"palladion daemon stop: {e}") from e
+            if q.returncode != 0:
+                raise RuntimeError(f"palladion daemon stop exited {q.returncode}: {q.stderr.strip()[-500:]}")
         stack.callback(stop)  # runs before the directories go, so a failed stop is reported first
         stack.callback(cancellable, False)  # runs first on the way out: teardown is not interrupted
         cancellable(True)
@@ -178,14 +168,11 @@ def main() -> int:
                 print(p.stderr[-3000:], file=sys.stderr)
                 return 1
             report = json.loads((run_out / "report.json").read_text())
-            if k == 0:  # the first run warms the daemon, and starts it
-                q = subprocess.run([str(PALLADION), "daemon", "status"], cwd=ROOT, env=env, capture_output=True,
-                                   text=True)
-                m = re.search(r"^running: palladiond pid (\d+)", q.stdout)
-                started.extend([int(m.group(1))] if m else [])
-            else:
+            if k > 0:  # the first run warms the daemon
                 runs.append(phases(report, wall))
         imports = [import_seconds(env) for _ in range(a.runs)]
+    if term["pending"]:  # a SIGTERM held through teardown ends the probe now, with nothing left behind
+        sys.exit(128 + signal.SIGTERM)
     keys = list(runs[0])
     median = {key: statistics.median(r[key] for r in runs) for key in keys}
     median["import"] = statistics.median(imports)

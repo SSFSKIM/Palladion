@@ -114,6 +114,21 @@ def test_a_term_during_setup_is_held_until_scratch_is_covered(monkeypatch, tmp_p
     assert len(made) == 2 and not any(d.exists() for d in made)
 
 
+def test_a_term_held_through_teardown_still_ends_the_probe(monkeypatch, tmp_path):
+    mod, calls, made = _harness(monkeypatch, tmp_path, scene_status=0, stop_status=0)
+    real_run = mod.subprocess.run
+
+    def run(cmd, **kw):
+        if cmd[1:3] == ["daemon", "stop"]:
+            mod.signal.raise_signal(mod.signal.SIGTERM)  # arrives while the stop runs
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 1, "", "scene failed")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    assert mod.main() == 1  # nonzero, and the teardown completed
+    assert not any(d.exists() for d in made)
+
+
 def test_every_k_in_the_edit_varies(monkeypatch, tmp_path):
     mod, _, _ = _harness(monkeypatch, tmp_path, scene_status=1, stop_status=0)
     written = []
