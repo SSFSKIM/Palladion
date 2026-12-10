@@ -860,29 +860,43 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
   const std::string remedy =
       ": the item's box would be measured through the camera. Take the view group out of the item, or take the item "
       "out of the flow (LayoutItem.in_flow false, set by no layout pose)";
+  // And any other LayoutSet that names a holder, whatever its state (a container's own members
+  // included) and whatever the holder's parent: closed by default, as package.fbs states it. One
+  // diagnostic per holder.
+  const auto* poses = comp->layout_poses();
   for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) {
     const std::uint32_t h = std::uint32_t(a);
-    const std::int64_t c = parent(h);
-    if (c < 0) continue;
-    const schema::NodeKind ck = nodes->Get(std::uint32_t(c))->kind_type();
-    if (ck != schema::NodeKind::FlexContainer && ck != schema::NodeKind::GridContainer) continue;
     const std::string who = name(h) + ", which holds the view group " + group + ", ";
-    const auto* item = nodes->Get(h)->layout_item();
-    if (!item || item->in_flow()) {
-      fail(h, who + "is an in-flow item of " + name(std::uint32_t(c)) + remedy);
-      continue;
-    }
-    if (const auto* poses = comp->layout_poses())
-      for (std::uint32_t k = 0; k < poses->size(); ++k) {
+    const std::int64_t c = parent(h);
+    const schema::NodeKind ck = c >= 0 ? nodes->Get(std::uint32_t(c))->kind_type() : schema::NodeKind::NONE;
+    if (ck == schema::NodeKind::FlexContainer || ck == schema::NodeKind::GridContainer) {
+      const auto* item = nodes->Get(h)->layout_item();
+      if (!item || item->in_flow()) {
+        fail(h, who + "is an in-flow item of " + name(std::uint32_t(c)) + remedy);
+        continue;
+      }
+      bool posed = false;
+      for (std::uint32_t k = 0; poses && k < poses->size() && !posed; ++k) {
         const auto* sets = poses->Get(k)->sets();
         if (sets && std::any_of(sets->begin(), sets->end(), [&](const schema::LayoutSet* x) {
               return x->node() == h && x->state_type() == schema::LayoutState::LayoutItem;
             })) {
           fail(h, who + "is set by a layout pose (Composition.layout_poses[" + std::to_string(k) + "]) as an item of " +
                       name(std::uint32_t(c)) + remedy);
-          break;
+          posed = true;
         }
       }
+      if (posed) continue;
+    }
+    bool set = false;
+    for (std::uint32_t k = 0; poses && k < poses->size() && !set; ++k)
+      for (std::uint32_t j = 0; poses->Get(k)->sets() && j < poses->Get(k)->sets()->size() && !set; ++j)
+        if (poses->Get(k)->sets()->Get(j)->node() == h) {
+          fail(h, who + "is set by a layout pose (Composition.layout_poses[" + std::to_string(k) + "].sets[" +
+                      std::to_string(j) + "]): a pose would change the layout of a node that holds the camera. "
+                      "Remove that set from the pose");
+          set = true;
+        }
   }
   // A layout row names no node under the group, nor the group, nor a node that holds it: the build
   // writes one only for a container's in-flow item or an avoider, none of which is there, so a row

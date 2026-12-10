@@ -483,6 +483,67 @@ TEST(ViewGroup, AContainerThatHoldsTheGroupOutOfItsFlow) {
   }
 }
 
+// A layout pose sets no node that holds the view group, whatever the set's state and whatever
+// the holder's parent (closed by default, as package.fbs states it): a root container holding the
+// group out of its flow, its own direction set by a pose, is refused, naming the pose and the
+// holder. With that set taken out of the pose (a re-layout that sets nothing), or with no pose, it
+// validates; and a pose on a container that neither holds the group nor lies under it validates.
+TEST(ViewGroup, APoseSetsNoNodeThatHoldsTheGroup) {
+  enum class Case { Posed, SetRemoved, Unposed, ContainerApart };
+  for (const Case c : {Case::Posed, Case::SetRemoved, Case::Unposed, Case::ContainerApart}) {
+    SCOPED_TRACE(c == Case::Posed        ? "a set on the holding container"
+                 : c == Case::SetRemoved ? "that set removed from the pose"
+                 : c == Case::Unposed    ? "no pose"
+                                         : "a pose on a container apart");
+    Package s;
+    const std::uint32_t span = s.frames(2);
+    s.t().root = span;
+    const std::uint32_t outer = s.group();  // 1: an ordinary group
+    S::NodeKindUnion k;
+    k.Set(S::FlexContainerT{});
+    const std::uint32_t flex = s.add(std::move(k), outer, "Flex");  // 2
+    s.path(flex, unit_square());                                    // 3: an in-flow item beside the group
+    const std::uint32_t mark = s.group(flex);                       // 4
+    auto li = std::make_unique<S::LayoutItemT>();
+    li->in_flow = false;
+    s.pkg->composition->nodes[mark]->layout_item = std::move(li);
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());  // 5
+    S::NodeKindUnion k2;
+    k2.Set(S::FlexContainerT{});
+    const std::uint32_t apart = s.add(std::move(k2), 0, "Apart");  // 6
+    s.path(apart, unit_square());                                  // 7
+    if (c != Case::Unposed) {
+      auto pose = std::make_unique<S::LayoutPoseT>();
+      pose->node = c == Case::ContainerApart ? apart : flex;
+      pose->interval = span;
+      if (c != Case::SetRemoved) {
+        auto set = std::make_unique<S::LayoutSetT>();
+        set->node = pose->node;
+        S::FlexContainerT column;
+        column.direction = S::FlexDirection::Column;
+        set->state.Set(std::move(column));
+        set->fields = {0};  // direction
+        pose->sets.push_back(std::move(set));
+      }
+      s.pkg->composition->layout_poses.push_back(std::move(pose));
+    }
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (c != Case::Posed) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("PACKAGE_INVALID: Composition.view_group: Flex (node 2), which holds the view group Group "
+                       "(node 4), is set by a layout pose (Composition.layout_poses[0].sets[0]): a pose would change "
+                       "the layout of a node that holds the camera. Remove that set from the pose"),
+              std::string::npos)
+        << all;
+  }
+}
+
 // The camera turns its content in the frame's plane, by Angle: the group and every node that holds
 // it have no Rotation but the constant identity (absent, or a constant whose matrix the evaluator
 // computes as exactly the identity: (0, 0, 0, 1) or (0, 0, 0, -1), properties.cpp unit_quaternion
