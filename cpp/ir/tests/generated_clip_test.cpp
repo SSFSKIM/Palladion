@@ -6,9 +6,11 @@
 
 #include <array>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 #include "palladion/eval/validate.h"
 #include "palladion/ir/build.h"
@@ -133,11 +135,50 @@ std::string unescape_id(const std::string& f, int line) {
   return id;
 }
 
+// Whether `s` is UTF-8 as a strict decoder (Python's) takes it: no overlong form, no surrogate,
+// nothing above U+10FFFF, no truncated sequence.
+bool valid_utf8(std::string_view s) {
+  for (std::size_t i = 0; i < s.size();) {
+    const unsigned char b = s[i];
+    int more = 0;
+    unsigned char lo = 0x80, hi = 0xBF;  // the bounds of the first continuation byte
+    if (b < 0x80) {
+      more = 0;
+    } else if (b >= 0xC2 && b <= 0xDF) {
+      more = 1;
+    } else if (b >= 0xE0 && b <= 0xEF) {
+      more = 2;
+      if (b == 0xE0) lo = 0xA0;
+      if (b == 0xED) hi = 0x9F;
+    } else if (b >= 0xF0 && b <= 0xF4) {
+      more = 3;
+      if (b == 0xF0) lo = 0x90;
+      if (b == 0xF4) hi = 0x8F;
+    } else {
+      return false;
+    }
+    if (more > static_cast<int>(s.size() - i - 1)) return false;  // truncated
+    for (int k = 1; k <= more; ++k) {
+      const unsigned char c = s[i + k];
+      if (c < (k == 1 ? lo : 0x80) || c > (k == 1 ? hi : 0xBF)) return false;
+    }
+    i += 1 + more;
+  }
+  return true;
+}
+
 // The vectors of the file's text. Throws, naming the line, on a malformed line, and when there are none.
 std::vector<IdVector> parse_id_vectors(std::istream& in) {
   std::vector<IdVector> out;
   std::string line;
   for (int n = 1; std::getline(in, line); ++n) {
+    // The file's contract, checked on every physical line, comments included.
+    for (const char c : line) {
+      if (static_cast<unsigned char>(c) >= 0x80)
+        throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": not ASCII");
+      if (c == '\r')
+        throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": a carriage return (lines end in LF alone)");
+    }
     if (line.empty() || line[0] == '#') continue;
     std::vector<std::string> fields;
     std::size_t from = 0;
@@ -150,6 +191,8 @@ std::vector<IdVector> parse_id_vectors(std::istream& in) {
     if (!(v.accept ? fields.size() == 2 : fields[0] == "refuse" && fields.size() == 3))
       throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": not accept<TAB>id or refuse<TAB>id<TAB>reason");
     v.id = unescape_id(fields[1], n);
+    if (!valid_utf8(v.id))
+      throw std::runtime_error("asset_ids.txt line " + std::to_string(n) + ": the unescaped id is not valid UTF-8");
     if (!v.accept) v.reason = fields[2];
     out.push_back(std::move(v));
   }
@@ -187,6 +230,39 @@ TEST(GeneratedClip, TheVectorReaderTakesOnlyItsOwnEscapes) {
   for (const char* none : {"", "# only a comment\n\n"}) {
     std::istringstream in(none);
     EXPECT_THROW(parse_id_vectors(in), std::runtime_error) << "no vectors";
+  }
+}
+
+// The fixture's contract, failing at the named line: the file is ASCII (comments included), its lines
+// end in LF alone, and every unescaped id is valid UTF-8 (as Python's strict decoder takes it). The
+// materializer test feeds the same rows.
+TEST(GeneratedClip, TheVectorReaderHoldsTheFilesContract) {
+  struct Case {
+    const char* text;
+    int line;
+    const char* what;
+  };
+  for (const Case& c : std::initializer_list<Case>{
+      {"# header\naccept\ta\n\nrefuse\t\\xff\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\ta\\xc3\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\t\\xc0\\x80\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\t\\xed\\xa0\\x80\twhy\n", 4, "UTF-8"},
+      {"# header\naccept\ta\n\nrefuse\t\\xf4\\x90\\x80\\x80\twhy\n", 4, "UTF-8"},
+      {"# header\r\naccept\ta\n", 1, "carriage return"},
+      {"# header\naccept\ta\r\n", 2, "carriage return"},
+      {"# header\n\r\naccept\ta\n", 2, "carriage return"},
+      {"# caf\xe9" "\naccept\ta\n", 1, "ASCII"},
+      {"# header\naccept\ta\n\nrefuse\tb\twhy \xe9" "\n", 4, "ASCII"},
+       }) {
+    std::istringstream in{std::string(c.text)};
+    try {
+      parse_id_vectors(in);
+      ADD_FAILURE() << c.text << " was read";
+    } catch (const std::exception& e) {
+      const std::string m = e.what();
+      EXPECT_TRUE(m.find("line " + std::to_string(c.line) + ":") != std::string::npos && m.find(c.what) != std::string::npos)
+          << c.text << ": " << m;
+    }
   }
 }
 

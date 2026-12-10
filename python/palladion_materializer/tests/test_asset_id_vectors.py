@@ -29,7 +29,10 @@ def unescape(field: str, line: int) -> str:
             raise ValueError(f"asset_ids.txt line {line}: a backslash not followed by \\\\ or \\xHH")
         out += b"\\" if m.group(0) == "\\\\" else bytes([int(m.group(1), 16)]) if m.group(1) else m.group(0).encode()
         at = m.end()
-    return out.decode("utf-8")
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise ValueError(f"asset_ids.txt line {line}: the unescaped id is not valid UTF-8 ({e.reason})") from None
 
 
 def parse_vectors(text: str) -> list[tuple[int, bool, str, str]]:
@@ -37,6 +40,11 @@ def parse_vectors(text: str) -> list[tuple[int, bool, str, str]]:
     naming it, and on a text of no vectors."""
     out = []
     for n, line in enumerate(text.split("\n"), 1):
+        # The file's contract, checked on every physical line, comments included.
+        if not line.isascii():
+            raise ValueError(f"asset_ids.txt line {n}: not ASCII")
+        if "\r" in line:
+            raise ValueError(f"asset_ids.txt line {n}: a carriage return (lines end in LF alone)")
         if not line or line.startswith("#"):
             continue
         fields = line.split("\t")
@@ -49,7 +57,9 @@ def parse_vectors(text: str) -> list[tuple[int, bool, str, str]]:
 
 
 def vectors() -> list[tuple[int, bool, str, str]]:
-    return parse_vectors(VECTORS.read_text(encoding="ascii"))
+    # Latin-1 maps each byte to one character and translates no line ending, so parse_vectors sees
+    # the file's bytes as they are and its per-line checks name the line of a stray byte.
+    return parse_vectors(VECTORS.read_bytes().decode("latin-1"))
 
 
 def test_the_file_holds_the_vectors():
@@ -84,4 +94,24 @@ def test_the_vector_reader_takes_only_its_own_escapes(bad):
 @pytest.mark.parametrize("text", ["", "# only a comment\n\n"])
 def test_a_file_of_no_vectors_fails(text):
     with pytest.raises(ValueError, match="no vectors"):
+        parse_vectors(text)
+
+
+# The fixture's contract, failing at the named line: the file is ASCII (comments included), its lines
+# end in LF alone, and every unescaped id is valid UTF-8. generated_clip_test.cpp feeds the same rows
+# (TheVectorReaderHoldsTheFilesContract); a non-ASCII character here stands for that byte.
+@pytest.mark.parametrize("text,line,what", [
+    ('# header\naccept\ta\n\nrefuse\t\\xff\twhy\n', 4, 'UTF-8'),
+    ('# header\naccept\ta\n\nrefuse\ta\\xc3\twhy\n', 4, 'UTF-8'),
+    ('# header\naccept\ta\n\nrefuse\t\\xc0\\x80\twhy\n', 4, 'UTF-8'),
+    ('# header\naccept\ta\n\nrefuse\t\\xed\\xa0\\x80\twhy\n', 4, 'UTF-8'),
+    ('# header\naccept\ta\n\nrefuse\t\\xf4\\x90\\x80\\x80\twhy\n', 4, 'UTF-8'),
+    ('# header\r\naccept\ta\n', 1, 'carriage return'),
+    ('# header\naccept\ta\r\n', 2, 'carriage return'),
+    ('# header\n\r\naccept\ta\n', 2, 'carriage return'),
+    ('# caf\xe9\naccept\ta\n', 1, 'ASCII'),
+    ('# header\naccept\ta\n\nrefuse\tb\twhy \xe9\n', 4, 'ASCII'),
+])
+def test_the_vector_reader_holds_the_files_contract(text, line, what):
+    with pytest.raises(ValueError, match=rf"line {line}: .*{what}"):
         parse_vectors(text)
