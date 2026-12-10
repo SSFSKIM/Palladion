@@ -88,13 +88,19 @@ std::filesystem::path FrameCache::path_of(const ir::Hash& key) const {
 
 std::vector<std::uint8_t> FrameCache::encode(const ir::Hash& key, std::uint32_t width, std::uint32_t height,
                                              std::span<const std::uint8_t> rgba8, WriteCost* cost) const {
+  const std::span<const std::uint8_t> e = encode_scratch(key, width, height, rgba8, cost);
+  return {e.begin(), e.end()};
+}
+
+std::span<const std::uint8_t> FrameCache::encode_scratch(const ir::Hash& key, std::uint32_t width, std::uint32_t height,
+                                                         std::span<const std::uint8_t> rgba8, WriteCost* cost) const {
   using Clock = std::chrono::steady_clock;
   const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
   const std::size_t bound = ZSTD_compressBound(rgba8.size());
-  // Compressed into this thread's scratch (not a fresh zero-filled buffer of the bound's size
-  // per entry); the entry is then the header and the n bytes written.
+  // The whole entry is made in this thread's scratch (the header, then the frame compressed
+  // straight after it): no buffer of the bound's size is allocated or copied per entry.
   thread_local std::vector<std::uint8_t> scratch;
-  if (scratch.size() < bound) scratch.resize(bound);
+  if (scratch.size() < kHeaderBytes + bound) scratch.resize(kHeaderBytes + bound);
   const auto t0 = Clock::now();
   thread_local std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> cctx(ZSTD_createCCtx(), &ZSTD_freeCCtx);
   if (!cctx) throw std::runtime_error("zstd: no compression context");
@@ -102,12 +108,11 @@ std::vector<std::uint8_t> FrameCache::encode(const ir::Hash& key, std::uint32_t 
   ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_compressionLevel, level_);
   ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_checksumFlag, 1);
   ZSTD_CCtx_setParameter(cctx.get(), ZSTD_c_contentSizeFlag, 1);
-  const std::size_t n = ZSTD_compress2(cctx.get(), scratch.data(), bound, rgba8.data(), rgba8.size());
+  const std::size_t n = ZSTD_compress2(cctx.get(), scratch.data() + kHeaderBytes, bound, rgba8.data(), rgba8.size());
   if (ZSTD_isError(n)) throw std::runtime_error(std::string("zstd: ") + ZSTD_getErrorName(n));
   const auto t1 = Clock::now();
-  std::vector<std::uint8_t> out(kHeaderBytes + n, 0);
-  std::memcpy(out.data() + kHeaderBytes, scratch.data(), n);
-  std::uint8_t* h = out.data();
+  std::uint8_t* h = scratch.data();
+  std::memset(h, 0, kHeaderBytes);
   std::memcpy(h, kMagic, 8);
   put32(h + 8, kVersion);
   put32(h + 12, kLayoutRgba8);
@@ -124,7 +129,7 @@ std::vector<std::uint8_t> FrameCache::encode(const ir::Hash& key, std::uint32_t 
   put64(h + 96, rgba8.size());
   put64(h + 104, n);
   header_check(h, h + kCheckAt);
-  return out;
+  return {scratch.data(), kHeaderBytes + n};
 }
 
 std::optional<std::vector<std::uint8_t>> FrameCache::decode(std::span<const std::uint8_t> e, const ir::Hash& key,
@@ -185,9 +190,9 @@ std::optional<std::filesystem::path> FrameCache::stage(const ir::Hash& key, std:
     return std::nullopt;
   };
   if (rgba8.size() != std::size_t(width) * height * 4) return fail("the frame's bytes do not match its size");
-  std::vector<std::uint8_t> bytes;
+  std::span<const std::uint8_t> bytes;
   try {
-    bytes = encode(key, width, height, rgba8, cost);
+    bytes = encode_scratch(key, width, height, rgba8, cost);
   } catch (const std::exception& e) {
     return fail(e.what());
   }
@@ -252,22 +257,28 @@ EntryWriter::EntryWriter(const FrameCache& cache, std::uint32_t width, std::uint
   depth_ = 2 * threads;
   cap_ = 2 * depth_;
   counts_.threads = threads;
-  for (unsigned i = 0; i < threads; ++i) threads_.emplace_back([this] { work(); });
+  try {
+    for (unsigned i = 0; i < threads; ++i) threads_.emplace_back([this] { work(); });
+  } catch (...) {  // the ones started are stopped and joined before the error leaves
+    {
+      std::lock_guard<std::mutex> l(m_);
+      closing_ = true;
+    }
+    ready_.notify_all();
+    for (std::thread& t : threads_) t.join();
+    throw;
+  }
 }
 
 EntryWriter::~EntryWriter() { finish(false); }
 
 void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::shared_ptr<const std::vector<std::uint8_t>> rgba8) {
-  const auto t0 = std::chrono::steady_clock::now();
-  struct Waited {
-    EntryWriter* w;
-    std::chrono::steady_clock::time_point t0;
-    ~Waited() {
-      const double d = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-      std::lock_guard<std::mutex> l(w->m_);
-      w->counts_.push_wait_ms += d;
-    }
-  } waited{this, t0};
+  // Only the waits on the writers count as push_wait (publication at the cap is publish_ms).
+  const auto waited = [this](auto&& wait) {  // called with m_ held
+    const auto t0 = std::chrono::steady_clock::now();
+    wait();
+    counts_.push_wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  };
   // Staged entries are bounded as well as queued ones (a stalled oldest entry would otherwise let
   // the other writers stage without limit): at the cap, the oldest is waited for and published or
   // dropped here, on the thread that asks good_.
@@ -276,12 +287,12 @@ void EntryWriter::push(std::int64_t frame, const ir::Hash& key, std::shared_ptr<
       std::unique_lock<std::mutex> l(m_);
       if (ended_ || stopped_ || closing_) return;
       if (slots_.size() < cap_) break;
-      settled_.wait(l, [&] { return stopped_ || slots_.empty() || slots_.front().state != State::Writing; });
+      waited([&] { settled_.wait(l, [&] { return stopped_ || slots_.empty() || slots_.front().state != State::Writing; }); });
     }
     publish_ready();
   }
   std::unique_lock<std::mutex> l(m_);
-  room_.wait(l, [&] { return ended_ || stopped_ || closing_ || queue_.size() < depth_; });
+  waited([&] { room_.wait(l, [&] { return ended_ || stopped_ || closing_ || queue_.size() < depth_; }); });
   if (ended_ || stopped_ || closing_) return;
   const std::uint64_t seq = next_++;
   slots_.push_back({frame, key, State::Writing, {}});

@@ -8,7 +8,7 @@ the usage status unless it is given the script it means, `run(scene, script=...)
 
     python3 scene.py [--build] [--lint] [--dump] [--sheet] [--render] [--encode] [--all]
                      [--preset NAME] [--size WxH] [--sink hardware|readback] [--out DIR]
-                     [--no-cache] [--blob-root DIR]
+                     [--no-cache] [--cache-write] [--blob-root DIR]
 
 `--build` is implied by every other flag and is the default. Python talks to the daemon and
 computes nothing of what the daemon builds (FD3): no hash, no solve, no layout. Everything
@@ -28,8 +28,10 @@ What a run leaves in `--out` (default `<script stem>.out/` beside the script):
     report.json        each job's result, diagnostics, timings, and the client's report lines
 
 The frame cache (FD6, FD14): every job that makes frames serves a frame whose render key has an
-entry under the cache root's frames/ and writes an entry for each frame it renders, so a second
-run of an unchanged scene renders nothing. `--no-cache` neither reads nor writes it. The cache
+entry under the cache root's frames/, and the sheet and render jobs write an entry for each frame
+they render, so a second run of an unchanged scene renders nothing; the encode job writes only
+with `--cache-write` (a cold write still costs too much beside an encode). `--no-cache` neither
+reads nor writes it. The cache
 root is $PALLADION_CACHE_DIR, else .palladion-cache/ at the project root.
     requests.json      the request manifest, when the scene has something a project scopes
 
@@ -147,6 +149,8 @@ def main_flags(argv: list[str] | None = None, *, strict: bool = True) -> argpars
     p.add_argument("--size", default=None, help="output size WxH, replacing the preset's")
     p.add_argument("--out", default=None, help="output directory (default <stem>.out beside the script)")
     p.add_argument("--no-cache", action="store_true", help="read and write no frame cache")
+    p.add_argument("--cache-write", action="store_true",
+                   help="--encode also writes the frame cache (it reads it whenever the cache is on)")
     p.add_argument("--sink", choices=("hardware", "readback"), default="hardware",
                    help="the video's path (--encode): the platform's hardware encoder, zero-copy (default), or "
                         "frames read back and encoded losslessly")
@@ -457,7 +461,7 @@ class Runner:
         return bool(oc and oc.Ok()) and r.BackendErrors() == 0
 
     def encode(self, package: Path, out: Path, preset: str, size: tuple[int, int], *, sink: str = "hardware",
-               cache: bool = True) -> bool:
+               cache: bool = True, cache_write: bool = False) -> bool:
         b = flatbuffers.Builder(256)
         sid, pkg, o = b.CreateString(_schema_id()), b.CreateString(str(package)), b.CreateString(str(out))
         ph, sk = b.CreateString(self.package_hash), b.CreateString(sink)
@@ -470,6 +474,7 @@ class Runner:
         J.EncodeRequestAddOut(b, o)
         J.EncodeRequestAddSink(b, sk)
         J.EncodeRequestAddCache(b, cache)
+        J.EncodeRequestAddCacheWrite(b, cache_write)
         b.Finish(J.EncodeRequestEnd(b))
         payload, dt = self._job("encode", bytes(b.Output()), (), "EncodeReply")
         r = J.EncodeReply.GetRootAs(payload, 0)
@@ -820,7 +825,8 @@ def run(scene, argv: list[str] | None = None, *, script: str | os.PathLike | Non
             if want_render and not runner.render(package, out, flags.preset, size, cache=cache):
                 status = EXIT_ERROR
             video = out / f"{stem}.{'mkv' if flags.sink == 'readback' else 'mp4'}"
-            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache):
+            if want_encode and not runner.encode(package, video, flags.preset, size, sink=flags.sink, cache=cache,
+                                                    cache_write=cache and flags.cache_write):
                 status = EXIT_ERROR
     except _Stop as e:
         status = e.status

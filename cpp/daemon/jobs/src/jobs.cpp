@@ -737,6 +737,7 @@ JobReply encode_job(const JobRequest& q) {
   std::string listing;
   dl::RenderStats stats;
   dl::RenderOptions opts = render_options(g, errors, epoch, cache);
+  opts.cache_write = r.cache_write();  // reads whenever the cache is on; writes only on request
   std::uint64_t readbacks = 0;
   try {
     stats = dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {

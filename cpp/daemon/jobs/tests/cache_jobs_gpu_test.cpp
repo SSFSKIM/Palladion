@@ -53,11 +53,11 @@ struct Scene {
                                           out.c_str(), frames, reuse, false, hash.c_str(), cache));
     return daemon.call<W::RenderReply>("render", b);
   }
-  const W::EncodeReply* encode(const fs::path& out, const char* sink, bool cache) {
+  const W::EncodeReply* encode(const fs::path& out, const char* sink, bool cache, bool cache_write = false) {
     flatbuffers::FlatBufferBuilder b;
     b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
                                           W::CreateRenderSettingsDirect(b, "preview", kW, kH), out.c_str(), sink,
-                                          nullptr, cache));
+                                          nullptr, cache, cache_write));
     return daemon.call<W::EncodeReply>("encode", b);
   }
   const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true) {
@@ -181,16 +181,26 @@ TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
     want.insert(want.end(), b.begin(), b.end());
   }
   int pass = 0;
-  for (bool cache : {false, true, true}) {  // no cache; cold, writing; warm, every frame uploaded
-    SCOPED_TRACE(cache ? "cache" : "no cache");
+  // No cache; the cache read but not written (an encode's default: nothing stored); cold,
+  // writing on request; warm, every frame uploaded.
+  const std::pair<bool, bool> passes[] = {{false, false}, {true, false}, {true, true}, {true, false}};
+  for (const auto& [cache, write] : passes) {
+    SCOPED_TRACE("pass " + std::to_string(pass + 1));
     ++pass;
+    const std::size_t before = s.entries();
     const fs::path out = s.daemon.dir / "scene.mkv";
-    const auto* e = s.encode(out, "readback", cache);
+    const auto* e = s.encode(out, "readback", cache, write);
     ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
     EXPECT_EQ(e->frames(), 8u);
     EXPECT_EQ(e->backend_errors(), 0u);
-    // Only the cold pass reads frames back for entries; the readback sink's own copy is not counted here.
-    if (pass == 2) {
+    if (pass <= 2) EXPECT_EQ(s.entries(), before) << "an encode without --cache-write wrote the cache";
+    if (pass == 3) {
+      EXPECT_EQ(s.entries(), before + 8);
+    }
+    if (pass == 4) EXPECT_EQ(e->rendered(), 0u);
+    // Only the cold, writing pass reads frames back for entries; the readback sink's own copy is
+    // not counted here.
+    if (pass == 3) {
       EXPECT_EQ(e->cache_readback_bytes(), std::uint64_t(e->rendered()) * e->width() * e->height() * 4);
       EXPECT_GT(e->cache_readback_bytes(), 0u);
     } else {
