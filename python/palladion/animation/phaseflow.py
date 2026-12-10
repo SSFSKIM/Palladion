@@ -81,7 +81,33 @@ def _traced_flow(function, what: str) -> tuple:
                         "argument (a branch as np.where) traces") from e
     if len(out) != 3:
         raise ValueError(f"{what}: the function gives a velocity of 3 coordinates, got {len(out)}")
+    _refuse_loop_over_the_point((out[0], out[1]), what)
     return (out[0], out[1]), keeps_z(out[2], what, "its velocity", velocity=True)
+
+
+def _refuse_loop_over_the_point(velocity, what: str) -> None:
+    """Refuses a field holding a loop of its own (`expr.loop`, `summation`) whose body reads
+    the point: the flow substitutes the state of its frame loop for the point
+    (`PhaseFlow._map`), and a loop's body binds only its own variables, so C1's
+    `substitute` refuses that state there (ValueError). Tried here, at the author's line,
+    in a loop of one step as `_map` builds it."""
+    failed = []
+
+    def body(k, x, y):
+        try:
+            X.substitute(velocity, {0: x, 1: y})
+        except ValueError as e:
+            failed.append(e)
+        return x, y  # the probe's own states: only the substitution is tried
+
+    X.loop(1, (_X, _Y), body)
+    if failed:
+        raise NotImplementedError(
+            f"{what}: its velocity field holds a loop (expr.loop or expr.summation) whose body reads the point, and "
+            "the flow takes its Euler steps in a loop of its own, whose state cannot be read inside another loop's "
+            "body. Write that loop over the point with Python's own loop (sum() of the terms, a for over a fixed "
+            "count), which unrolls into the field; or start the field's loop from the point (its initial value) and "
+            "read only its state in the body") from failed[0]
 
 
 class PhaseFlow(ManimAnimation):
