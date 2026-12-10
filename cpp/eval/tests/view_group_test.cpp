@@ -1013,6 +1013,126 @@ TEST(ViewGroup, AMorphThatHoldsTheGroupIsOnTheOutside) {
 // The remedy as the refusal and MORPH_ENDPOINT's fix word it, applied to a morph under the group
 // whose target is outside it: the morph and both endpoints all under the view group, or all
 // outside it, and the package validates.
+/// An avoidance choice under the view group reads what the layout stage reads for it: the transforms
+/// below the group and the group's and its holders' inherited Visible and Opacity, never what places
+/// the group or a node that holds it (the stage composes below the group). So a camera driven by a
+/// runtime input leaves the choice a build-time one, for a path or a curve, as avoider or obstacle;
+/// a slider below the group, on a curve's points, or on the group's presence is still refused, naming
+/// it; and an avoider not under the group still reads the camera's transform.
+TEST(ViewGroup, AnAvoidanceChoiceUnderTheGroupReadsNoCameraButItsPresence) {
+  struct Case {
+    const char* name;
+    bool curve_avoider, curve_obstacle;
+    std::function<void(Package&, std::uint32_t holder, std::uint32_t mark, std::uint32_t sub, std::uint32_t obstacle,
+                       E pan)>
+        drive;
+    const char* refusal;  // empty: validates
+  };
+  const auto zero = [](Package& s) { return s.b.constant(0.0); };
+  const std::vector<Case> cases = {
+      {"the camera's translation", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+       },
+       ""},
+      {"the camera's scale and angle", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         const E k = pan + 1.0;
+         s.base(mark, P::Scale, expr({k.id, k.id, s.b.constant(1.0).id}));
+         s.base(mark, P::Angle, expr({pan.id}));
+       },
+       ""},
+      {"a holder's translation", false, false,
+       [&](Package& s, std::uint32_t holder, std::uint32_t, std::uint32_t, std::uint32_t, E pan) {
+         s.base(holder, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+       },
+       ""},
+      {"the camera, with a curve obstacle", false, true,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+       },
+       ""},
+      {"the camera, with a curve avoider", true, false,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         s.base(mark, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+       },
+       ""},
+      {"a group below the camera, above both", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t sub, std::uint32_t, E pan) {
+         s.base(sub, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+       },
+       "the translation of Group (node 3), an ancestor of the node, which depends on runtime input 'pan'"},
+      {"the obstacle's own translation", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t obstacle, E pan) {
+         s.base(obstacle, P::Translation, expr({pan.id, zero(s).id, zero(s).id}));
+       },
+       "the translation of its obstacle"},
+      {"a curve obstacle's points", false, true,
+       [&](Package& s, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t obstacle, E pan) {
+         auto& c = *s.pkg->composition->nodes[obstacle]->kind.AsPath2D()->source.AsParametricCurve();
+         c.x = (s.b.param(0) + pan).id;
+       },
+       "the geometry of its obstacle"},
+      {"the camera's visible", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         s.base(mark, P::Visible, expr({pan.id}));
+       },
+       "the visible of Group (node 2)"},
+      {"the camera's opacity", false, false,
+       [&](Package& s, std::uint32_t, std::uint32_t mark, std::uint32_t, std::uint32_t, E pan) {
+         s.base(mark, P::Opacity, expr({pan.id}));
+       },
+       "the opacity of Group (node 2)"},
+      {"a holder's visible", false, false,
+       [&](Package& s, std::uint32_t holder, std::uint32_t, std::uint32_t, std::uint32_t, E pan) {
+         s.base(holder, P::Visible, expr({pan.id}));
+       },
+       "the visible of Group (node 1)"},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t holder = s.group();       // node 1
+    const std::uint32_t mark = s.group(holder);   // node 2
+    const std::uint32_t sub = s.group(mark);      // node 3
+    s.pkg->composition->view_group = mark;
+    const E t = s.b.param(0);
+    const auto shape = [&](bool curve) { return curve ? s.curve(sub, t, t * t, 0, 1) : s.path(sub, unit_square()); };
+    const std::uint32_t avoider = shape(c.curve_avoider);
+    const std::uint32_t obstacle = shape(c.curve_obstacle);
+    avoid(s, avoider, {obstacle});
+    c.drive(s, holder, mark, sub, obstacle, s.slider("pan"));
+    ir::Diagnostics d;
+    const bool ok = validate_expressions(s.pack(), d);
+    const std::string all = messages(d);
+    if (!*c.refusal) {
+      EXPECT_TRUE(ok) << all;
+      continue;
+    }
+    EXPECT_FALSE(ok);
+    EXPECT_NE(all.find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << all;
+    EXPECT_NE(all.find("Node.avoid chooses the node's place at build, but it reads "), std::string::npos) << all;
+    EXPECT_NE(all.find(c.refusal), std::string::npos) << all;
+  }
+  {  // an avoider outside the group, its obstacle the group: the camera's transform is read (and the
+     // side is refused besides)
+    Package s;
+    s.t().root = s.frames(2);
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    s.path(mark, unit_square());
+    const E pan = s.slider("pan");
+    s.base(mark, P::Translation, expr({pan.id, s.b.constant(0.0).id, s.b.constant(0.0).id}));
+    avoid(s, s.path(0, unit_square()), {mark});
+    ir::Diagnostics d;
+    EXPECT_FALSE(validate_expressions(s.pack(), d));
+    const std::string all = messages(d);
+    EXPECT_NE(all.find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << all;
+    EXPECT_NE(all.find("the translation of its obstacle Group (node 1)"), std::string::npos) << all;
+  }
+}
+
 TEST(ViewGroup, AMorphPutOnOneSideOfTheGroupValidates) {
   enum class Side { AsRefused, AllUnder, AllOutside };
   for (const Side side : {Side::AsRefused, Side::AllUnder, Side::AllOutside}) {
