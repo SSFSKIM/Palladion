@@ -6,9 +6,10 @@ ratio and equal lengths as the node's `dash` and its offset, in periods, as the 
 animatable `dash_offset`. So the dashes follow the path wherever the timeline moves it,
 and with equal lengths they are placed by exact arc length, where Manim estimates the
 length of each curve from ten chords: the two agree on a straight curve whose handles
-sit at thirds (Manim's lines and polygon sides), and elsewhere differ by what ten chords
-miss (about 1e-4 units on the arcs and curves of the goldens, more on a curve whose
-speed varies sharply, such as a straight cubic with its handles at one end).
+sit at thirds (Manim's lines and polygon sides: nothing), and elsewhere differ by what
+ten chords miss: about 1e-13 units on a circle, about 1e-4 on the arcs and curves of the
+goldens, and as much as about 0.035 units (about 5 px at 1080p) on a still cubic whose
+speed varies (V5's measured case).
 
 `manim_dash_pieces` is Manim's own placement, ported from `DashedVMobject.__init__` in
 `manim/mobject/types/vectorized_mobject.py` of Manim CE 0.20.1 (MIT; licences in this
