@@ -331,7 +331,11 @@ class Animation(Item):
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
         `handle` comes on in its paint slot (a morph node, which draws its source from then
-        on: Manim's `Transform` animates the source in place)."""
+        on: Manim's `Transform` animates the source in place). A source drawn inside an
+        owner (a part of an equation) leaves alone and the handle takes the outermost
+        owner's slot, directly above it. Named difference: Manim's clean-up `scene.add`
+        draws the target again on top of everything, while here a target drawn inside an
+        owner keeps its owner's place in the paint order."""
         return ()
 
     def places(self):

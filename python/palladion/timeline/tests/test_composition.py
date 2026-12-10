@@ -1230,16 +1230,55 @@ def test_a_replacement_right_after_a_succession_that_introduces_its_source_build
     assert p.returncode == 0, p.stderr
 
 
-def test_replacing_a_node_drawn_inside_an_owner_is_refused() -> None:
-    from palladion.core import Group as CoreGroup
+def drawn_keys(pld_ir, frame: int) -> list:
+    """The keys of the nodes the engine draws at `frame`, bottom first."""
+    import json
+    import subprocess
 
-    child, m = subject("child"), subject("m")
-    owner = M.Owner(CoreGroup(key="o"), child)
+    def run(*args):
+        return json.loads(subprocess.run([pld_ir.exe, *args], capture_output=True, text=True, check=True).stdout)
+
+    d = run("dump", str(pld_ir.tmp / "scene.pldn"))
+    keys = [d["composition"]["nodes"][e["node"]].get("key") for e in d["entities"]]
+    steps = run("snapshot", str(pld_ir.tmp / "scene.pldn"), "--frame", str(frame))["overlay"]["steps"]
+    return [keys[x["entity"]] for st in steps for x in st.get("draws", [])]
+
+
+def keyed(**colors) -> dict:
+    out = {}
+    for key, color in colors.items():
+        out[key] = painted(color)
+        out[key].node.key = key
+    return out
+
+
+@pytest.mark.parametrize("case", ["replace", "replacement transform"])
+def test_a_replacement_of_a_node_drawn_inside_an_owner_takes_the_owners_slot(pld_ir, case) -> None:
+    """The handle is painted directly above the owner the source is drawn in (Manim's
+    `Scene.replace` finds no top-level slot for a part; here the owner's stands for it), the
+    part leaves at the start, and the owner and its other members stay drawn."""
+    from palladion.core import Group as CoreGroup
+    from palladion.theme.colors import BLUE, GREEN, RED, YELLOW
+
+    h = keyed(below=BLUE, src=RED, sib=GREEN, above=YELLOW, m=RED, tgt=GREEN)
+    owner = M.Owner(CoreGroup(key="o"), h["src"], h["sib"])
     s = TL.Scene(fps=30)
-    s.add(owner)
-    s.timeline = TL.Sequential(Replace(m, child))
-    with pytest.raises(NotImplementedError, match="inside"):
-        s.to_wire()
+    s.add(h["below"], owner, h["above"])
+    if case == "replace":
+        s.timeline = TL.Sequential(TL.Wait(1), Replace(h["m"], h["src"]), TL.Wait(1))
+        last = "m"
+    else:  # the target keeps the morph's slot once the morph leaves
+        s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransformish(h["src"], h["tgt"], h["m"]), TL.Wait(1))
+        last = "tgt"
+    model = Model(s.to_wire())
+    assert model.clips(model.node("o"), P.Visible) == []  # the owner's presence is untouched
+    assert model.clips(model.node("sib"), P.Visible) == []
+    assert model.clips(model.node("src"), P.Visible) != []  # the part leaves through its own
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    want = {15: ["below", "src", "sib", "above"], 45: ["below", "sib", "m", "above"],
+            75: ["below", "sib", last, "above"]}
+    assert {f: drawn_keys(pld_ir, f) for f in want} == want
 
 
 def test_a_sequence_held_past_its_last_child_ends_later_than_the_child(pld_ir) -> None:
@@ -1265,16 +1304,40 @@ def test_a_replacement_after_a_succession_held_to_a_point_builds(pld_ir) -> None
     assert p.returncode == 0, p.stderr
 
 
-def test_replacing_a_collection_with_a_node_drawn_inside_an_owner_is_refused() -> None:
+@pytest.mark.parametrize("first", ["free", "child"])
+def test_a_replacement_of_a_collection_with_a_node_drawn_inside_an_owner_takes_its_first_nodes_slot(
+        pld_ir, first) -> None:
+    """A collection of a top-level node and a part of an owner: the handle takes the slot of
+    the collection's first node, an owner's for a part (`replaces` names one slot, as
+    `Scene.replace` does)."""
+    from palladion.core import Group as CoreGroup
+    from palladion.theme.colors import BLUE, GREEN, RED, YELLOW
+
+    h = keyed(free=RED, mid=BLUE, child=RED, sib=GREEN, above=YELLOW, z=BLUE)
+    owner = M.Owner(CoreGroup(key="o"), h["child"], h["sib"])
+    s = TL.Scene(fps=30)
+    s.add(h["free"], h["mid"], owner, h["above"])
+    parts = (h["free"], h["child"]) if first == "free" else (h["child"], h["free"])
+    s.timeline = TL.Sequential(TL.Wait(1), Replace(h["z"], M.Group(*parts)), TL.Wait(1))
+    model = Model(s.to_wire())
+    assert model.clips(model.node("o"), P.Visible) == [] and model.clips(model.node("sib"), P.Visible) == []
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    after = ["z", "mid", "sib", "above"] if first == "free" else ["mid", "sib", "z", "above"]
+    assert {f: drawn_keys(pld_ir, f) for f in (15, 45)} == {15: ["free", "mid", "child", "sib", "above"], 45: after}
+
+
+def test_a_replacement_of_a_node_drawn_inside_an_owner_off_screen_takes_the_owners_slot_as_a_top_level_one() -> None:
+    """Off screen, the source's slot is still its owner's, as a top-level source's is its
+    own: the handle paints where the owner last stood, not at the top."""
     from palladion.core import Group as CoreGroup
 
-    free, child, z = subject("free"), subject("child"), subject("z")
-    owner = M.Owner(CoreGroup(key="o"), child)
+    a, src, sib, b, m = (subject(k) for k in ("a", "src", "sib", "b", "m"))
+    owner = M.Owner(CoreGroup(key="o"), src, sib)
     s = TL.Scene(fps=30)
-    s.add(free, owner)
-    s.timeline = TL.Sequential(Replace(z, M.Group(free, child)))
-    with pytest.raises(NotImplementedError, match="inside"):
-        s.to_wire()
+    s.add(a, owner, b)
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(owner), Replace(m, src), TL.Wait(1))
+    assert root_order(s) == ["a", "o", "m", "b"]
 
 
 def half(p):

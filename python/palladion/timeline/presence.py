@@ -15,7 +15,12 @@ node's latest placement at or before the frame. A placement is what `scene.add` 
 screen (in its order), an introduction of a node off screen at that instant (never added,
 or removed before it), a bring to front or back (`Item.places`); a morph's target, and a
 replacement's handle (`replaces`, at the start), take their source's rank, whether or not
-the handle is on screen (Manim's `Scene.replace`). A replacement is a removal of the source
+the handle is on screen (Manim's `Scene.replace`); of a source that names several nodes, its
+first node's. A source drawn inside an owner (a part of an equation, `eq[0]`) leaves alone,
+the owner and its other members staying drawn, and its handle takes the outermost owner's
+slot, painted directly above it, as does what takes the handle's slot at the end. Named
+difference: Manim's clean-up `scene.add` draws the target again on top of everything, while
+here a target drawn inside an owner keeps its owner's place in the paint order. A replacement is a removal of the source
 and an introduction of the handle at the item's start, in authored order, so later
 introductions weigh them as any other; a Succession whose member replaces what an earlier
 member brings on only at the Succession's cleanup is refused, naming the Sequential. An introduction of a node on screen at that instant places nothing: it keeps
@@ -239,12 +244,26 @@ class PresenceMixin:
                     break
             place(n, how, item, iv, which, order)
 
+        def slot_of(source, item: Item) -> Node | None:
+            """The node whose slot a target of `source` takes: its first node's, and for
+            one drawn inside an owner the outermost owner's, so the target paints directly
+            above that owner. Named difference: Manim's clean-up `scene.add` draws the
+            target again on top of everything, while here a target drawn inside an owner
+            keeps its owner's place in the paint order."""
+            src = family_nodes([source], type(item).__name__) if source is not None else []
+            if not src:
+                return None
+            n = src[0]
+            while n.parent is not None and n.parent is not self.core.root:
+                n = n.parent
+            return n
+
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
+            slot = slot_of(source, item)
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
-                    src = family_nodes([source], type(item).__name__) if source is not None else []
-                    if src:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
-                        place(top, src[0], item, iv, which, order)
+                    if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
+                        place(top, slot, item, iv, which, order)
                     elif not on_screen(top, (id(self.item_of[id(iv)]), which, order)):
                         place(top, "top", item, iv, which, order)
                 skip: set[int] = set()
@@ -259,10 +278,8 @@ class PresenceMixin:
                         continue
                     add(n, _Event(1.0, iv, which, item, order, span=which == "start"))
                 slots.setdefault(id(top), (order, len(slots)))
-                if source is not None:
-                    src = family_nodes([source], type(item).__name__)
-                    if src:
-                        after[id(top)] = src[0]
+                if slot is not None:
+                    after[id(top)] = slot
                 a = top.parent
                 while a is not None and a is not self.core.root:  # an item's owner: a frame only
                     add(a, _Event(1.0, iv, which, item, order, span=which == "start"))
@@ -333,17 +350,8 @@ class PresenceMixin:
         deferred: dict[int, list] = {}  # node id -> (item, group) whose cleanup at the group's end puts it on
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
-                src = family_nodes([source], type(item).__name__)
-                ids = {id(n) for n in src}
-                inner = next((n for n in src if n.parent is not None and n.parent is not self.core.root
-                              and id(n.parent) not in ids), None)
-                if inner is not None:
-                    raise NotImplementedError(
-                        f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(inner)}, which is "
-                        f"drawn inside {_name(inner.parent)}: the handle would take a slot among the scene's own "
-                        "objects, not its place inside that one. Replace the object that draws it, or bring the "
-                        "handle on with an introduction")
-                for n in src:
+                # a source drawn inside an owner leaves alone; the handle takes the owner's slot
+                for n in family_nodes([source], type(item).__name__):
                     for earlier, group in deferred.get(id(n), ()):
                         if inside(item, group):  # it would come back at the group's end, after this took it off
                             raise NotImplementedError(
