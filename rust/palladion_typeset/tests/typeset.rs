@@ -2674,3 +2674,20 @@ fn an_indefinite_flex_basis_does_not_cap_a_fit_content_rows_item() {
         assert_eq!((b[1].left, b[1].width), (1.75, 2.5), "{basis}");
     }
 }
+
+#[test]
+fn a_fit_content_wrapping_rows_stretched_item_breaks_its_lines_at_the_rows_width() {
+    // a `min-width: 4em` wrapping row with a `width: stretch` item and a 1-em item: the row is
+    // 4 wide, the stretched item fills it, so the 1-em item takes a second line and the box
+    // after the row starts at 2
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: center; width: 6em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-wrap: wrap; min-width: 4em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: stretch; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 1em; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    assert_eq!((b[1].left, b[1].width, b[1].height), (1.0, 4.0, 2.0));
+    assert_eq!((b[2].width, b[3].left, b[3].top), (4.0, 1.0, 1.0));
+    assert_eq!((b[4].left, b[4].top), (2.5, 2.0));
+}

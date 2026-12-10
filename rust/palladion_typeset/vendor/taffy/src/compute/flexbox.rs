@@ -1348,12 +1348,14 @@ fn stated_column_line_space(constants: &AlgoConstants, available_space: Size<Ava
 }
 
 /// Whether laying a wrapping row out again at the width just determined for it would change
-/// anything: whether an item's style resolves a percentage or calc against that width, or
-/// whether its lines, collected against that width, would break otherwise than the lines it
-/// has (vendor/taffy/PATCHES.md).
+/// anything: whether an item's style resolves a percentage, calc or sizing keyword against that
+/// width, or whether its lines, collected against that width, would break otherwise than the
+/// lines it has (vendor/taffy/PATCHES.md).
 fn relayout_changes(tree: &impl LayoutFlexboxContainer, constants: &AlgoConstants, lines: &[FlexLine<'_>]) -> bool {
     fn varies(length: CompactLength) -> bool {
-        length.uses_percentage() || length.has_calc()
+        // a sizing keyword (`stretch`, `fit-content`, and the content keywords, which taffy
+        // resolves against the available space) depends on the width as a percentage does
+        length.uses_percentage() || length.has_calc() || length.is_sizing_keyword()
     }
     let resolves_against_width = lines.iter().flat_map(|line| line.items.iter()).any(|item| {
         let style = tree.get_flexbox_child_style(item.node);

@@ -169,13 +169,17 @@ Each change is marked `Palladion:` in the source.
      §9.9.1, factored out as `intrinsic_main_size`): each item's max-content contribution,
      then its flex base size plus its own flex fraction times its flex factor, without
      §9.9.1.1's shared line fraction (as Chromium does), all items on one line. In this path
-     an item's contribution is clamped by its flex base size alone, as §9.9.1 says and
-     Chromium does: one that cannot grow contributes at most its base and one that cannot
-     shrink at least its base, when the base is definite (`flex-basis: content`, or a
-     percentage of the row's indefinite width, does not clamp). taffy's intrinsic arm, which other paths keep, clamps a row's
-     item by the larger of its base and its preferred width, and its measured contribution by
-     its min and max widths only. A wrapping row's min-content width is its largest item's
-     contribution unclamped by its base, and its max-content width is at least that.
+     the contributions are clamped as Chromium clamps them, which is Chromium compatibility
+     rather than a reading of the specification (§9.9.3 defines a contribution by the item's
+     min and max sizes, and §9.9.1.3 applies the flex-base clamps to a wrapping container's
+     min-content size too). When an item's flex base size is definite and the item cannot
+     flex toward its contribution, Chromium substitutes its hypothetical main size: an item
+     that cannot grow contributes at most its base, one that cannot shrink at least its base
+     (`flex-basis: content`, or a percentage of the row's indefinite width, does not clamp).
+     And Chromium takes a wrapping row's min-content width as its largest item's contribution
+     unclamped by its base, and its max-content width is at least that. taffy's intrinsic
+     arm, which other paths keep, clamps a row's item by the larger of its base and its
+     preferred width, and its measured contribution by its min and max widths only.
   2. A wrapping row whose width was just determined (this way, or under a max-content or
      min-content constraint) collected its lines against the available width, with its items
      measured before it had a width. It is now laid out again at that width, as if its parent
@@ -183,8 +187,9 @@ Each change is marked `Palladion:` in the source.
      collected against its own inner width (css-flexbox-1 §9.3), its items' percentages
      resolve against it, and the height it reports is the one its parent's layout of it
      produces. The restart is skipped when it would change nothing: no item's style resolves
-     a percentage or calc against the row's width, and its lines collected at that width break
-     as the lines it has.
+     a percentage, a calc or a sizing keyword (`stretch`, `fit-content`, the content
+     keywords) against the row's width, and its lines collected at that width break as the
+     lines it has.
   3. A row exactly as wide as one of its lines keeps it on one line. Its width was computed
      as the line plus its content-box inset; laid out at that border-box width, taffy took the
      inner width as the width minus the inset, which rounding can leave short of the line (a
