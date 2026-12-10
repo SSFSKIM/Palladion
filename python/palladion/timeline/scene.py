@@ -251,7 +251,7 @@ class Scene:
         """Puts `new_mobject` where `old_mobject` is, as Manim's `Scene.replace` does
         (ported from Manim CE 0.20.1, `scene/scene.py`; licences and notice beside this
         file): each list visited (the scene's, then each member list it descends into)
-        first loses `new_mobject` if it holds it; then the list's own entries are
+        first loses `new_mobject`'s first occurrence if it holds it; then the list's own entries are
         searched, then each entry's members in full before the next entry's; the scene's
         list first, then the foreground list. The first slot found takes `new_mobject`.
         Nothing changes when it fails."""
@@ -265,8 +265,9 @@ class Scene:
             return list(edits[id(h)][1]) if id(h) in edits else list(h._submobjects)
 
         def search(entries: list, put) -> bool:
-            if any(e is new_mobject for e in entries):
-                entries = [e for e in entries if e is not new_mobject]
+            at = next((i for i, e in enumerate(entries) if e is new_mobject), None)
+            if at is not None:  # Manim's `list.remove`: its first occurrence
+                entries = entries[:at] + entries[at + 1:]
                 put(entries)
             for i, e in enumerate(entries):
                 if e is old_mobject:
