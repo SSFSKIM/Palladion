@@ -65,6 +65,15 @@ def _cell(case: str):
     if case == "text":
         a = Text("Hello")
         return a, ReplacementTransform(a, Text("World"))
+    if case == "part of an equation":  # drawn inside the equation on screen; the rest stays
+        a = MathTex("a^2", "+", "b^2")
+        return a, ReplacementTransform(a[0], MathTex("c").shift([0.0, 1.5, 0.0]))
+    if case == "copy of a part of an equation":
+        a = MathTex("a^2", "+", "b^2")
+        return a, TransformFromCopy(a[2], MathTex("x", "+", "y").shift([0.0, 1.5, 0.0]))
+    if case == "letter of a text":
+        a = Text("Hello")
+        return a, ReplacementTransform(a[0], Text("J").shift([0.0, 1.5, 0.0]))
     if case == "number":
         a = DecimalNumber(3.14)
         return a, ReplacementTransform(a, DecimalNumber(42.5))
@@ -117,7 +126,8 @@ def _red() -> tuple:
 
 
 @pytest.mark.parametrize("case", ["equation into fewer glyphs", "copy of an equation into more glyphs", "text",
-                                  "number", "reddened equation"])
+                                  "number", "reddened equation", "part of an equation",
+                                  "copy of a part of an equation", "letter of a text"])
 def test_a_typeset_morph_builds_through_the_daemon(case, release, tmp_path) -> None:
     """The package the run built morphs glyphs into glyphs, each end's paint baked; a
     reddened equation's glyphs start the morph red."""

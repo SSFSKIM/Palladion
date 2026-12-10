@@ -74,16 +74,19 @@ def _morphs(m: Model) -> list:
 def test_the_glyph_pairs_on_the_wire_are_manims(case, fake) -> None:
     """Each aligned pair, in Manim's order: which glyph of the source morphs into which
     of the target, and which end is a faded copy (Manim's repeated member, drawn at
-    opacity 0 at that end)."""
+    opacity 0 at that end). A part's source is a part of an equation on screen, drawn
+    inside it (V3's inner replacement), its glyphs counted among the part's own."""
     from palladion import MathTex, ReplacementTransform
 
-    a, b = MathTex(*case["source"]), MathTex(*case["target"])
-    for side, eq in (("s", a), ("t", b)):
-        for i, g in enumerate(eq.declare_glyphs()):
+    whole, b = MathTex(*case["source"]), MathTex(*case["target"])
+    a = whole if "part" not in case else whole[case["part"]]
+    whole.declare_glyphs()
+    for side, glyphs in (("s", a.family_members_with_points()), ("t", b.declare_glyphs())):
+        for i, g in enumerate(glyphs):
             g.node.key = f"{side}{i}"
-    assert [len(a.declare_glyphs()), len(b.declare_glyphs())] == case["glyphs"]
+    assert [len(a.family_members_with_points()), len(b.declare_glyphs())] == case["glyphs"]
     scene = Scene(fps=30)
-    scene.add(a)
+    scene.add(whole)
     scene.timeline = Sequential(ReplacementTransform(a, b, key="m"), Wait(1 / 30))
     got = _morphs(Model(scene.to_wire()))
     want = [(f"s{s}", f"t{t}", 0.0 if sf else 1.0, 0.0 if tf else 1.0) for s, sf, t, tf in case["pairs"]]

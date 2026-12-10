@@ -33,9 +33,18 @@ and which the evaluator interpolates by `morph_progress`.
   drawn by a group node keyed `<key>.morph` holding the pairs' nodes `<key>.morph.<i>`
   in Manim's order (also the form of one pair once `morph` has been read, or where an
   end is a point). The drawn node takes the paint slot and the `z_index` band of the
-  handle the animation replaces at its start (`replaces`, AD5); each pair's node takes
-  the `z_index` of its member on that side, which orders the pairs among themselves as
-  Manim's flat sort of the family does.
+  handle the animation replaces at its start (`replaces`, AD5), and the target takes the
+  same at the end; each pair's node takes the `z_index` of its member on that side, which
+  orders the pairs among themselves as Manim's flat sort of the family does. A replaced
+  handle drawn inside an owner (a part, `eq[0]`; a member of a group) takes its
+  outermost owner's slot and band, painted directly above the owner, which stays drawn
+  with its other members (the kernel's inner replacement, `timeline/presence.py`).
+  Named difference: Manim draws the part, and after its clean-up the target
+  (`Scene.replace`), in the part's place among the owner's members, so where the morph
+  or the target overlaps a later member of the owner, Manim draws that member above it
+  and here it is below. What the drawn node cannot carry from an owner is refused
+  (`inner.py`): a card or 3D embedding, and an owner's opacity other than 1 when the
+  morph starts.
 - **Opacity.** The bake interpolates fill and stroke paint, not a node's own `opacity`.
   Manim's drawn alpha is one interpolation of each end's alpha (paint times what a fade
   left; 0 at a faded copy). Where an end's node opacity is not the constant 1, the
@@ -150,7 +159,8 @@ class Morphing(ManimAnimation):
 
     def _replaced(self):
         """The handle the drawn node replaces at the start (off screen there; the drawn
-        node in its paint slot and `z_index` band)."""
+        node in its paint slot and `z_index` band, or, for a handle drawn inside an owner,
+        its outermost owner's, directly above it: the module's docstring)."""
         return self.mobject
 
     def _arriving(self):
@@ -187,6 +197,10 @@ class Morphing(ManimAnimation):
         declare(getattr(self, "mobject", None), getattr(self, "target_mobject", None))  # glyphs, both ends
         ends = self._families()
         pointed = any(e.point for pair in ends for e in pair)
+        from .inner import refuse_on_card  # what an owner gives an end that the morph cannot carry
+
+        refuse_on_card(self, getattr(self, "mobject", None), "source")
+        refuse_on_card(self, getattr(self, "target_mobject", None), "target")
         grouped = len(ends) > 1 or self._group is not None or pointed
         if grouped and self._group is None:
             self.morph  # noqa: B018 (made, read only)
@@ -501,6 +515,9 @@ class Morphing(ManimAnimation):
     def _check_as(self, compiler, item) -> None:
         """`_check` for the timeline's item `item`, which plays these pairs (this
         animation, or one that holds it)."""
+        from .inner import refuse_translucent_owner
+
+        refuse_translucent_owner(self, self._replaced(), compiler, item)
         self._check_adjacent(compiler, item)
         writers, before = compiler.writers, compiler.before
         what, site = type(item).__name__, item.site

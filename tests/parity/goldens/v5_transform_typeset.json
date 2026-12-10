@@ -105,6 +105,74 @@
     "+",
     "b^2"
    ]
+  },
+  {
+   "glyphs": [
+    2,
+    1
+   ],
+   "name": "the part a^2 of a^2 + b^2 into c",
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     0,
+     true
+    ]
+   ],
+   "part": 0,
+   "source": [
+    "a^2",
+    "+",
+    "b^2"
+   ],
+   "target": [
+    "c"
+   ]
+  },
+  {
+   "glyphs": [
+    2,
+    3
+   ],
+   "name": "the part b^2 of a^2 + b^2 into x + y",
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     0,
+     true,
+     1,
+     false
+    ],
+    [
+     1,
+     false,
+     2,
+     false
+    ]
+   ],
+   "part": 2,
+   "source": [
+    "a^2",
+    "+",
+    "b^2"
+   ],
+   "target": [
+    "x",
+    "+",
+    "y"
+   ]
   }
  ],
  "generator": "tests/parity/generators/v5_transform_typeset.py",
