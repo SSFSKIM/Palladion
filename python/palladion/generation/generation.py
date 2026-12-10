@@ -64,29 +64,44 @@ class RejectedAssetBlob(DiagnosticError, ValueError):
         super().__init__(assets[0].status.status, f"generated assets not honoured: {why}.", file, line)
 
 
-def _source(scene, ref, role: str) -> dict:
+def _source(scene, ref, role: str, drop: str, asset_id=None) -> dict:
     """A conditioning source: a frame of this scene (`render`), an image or video of this scene
-    (`asset`) or a blob id (`blob`)."""
+    (`asset`) or a blob id (`blob`). A refusal's remedy is `drop`, the input dropped, which
+    builds whatever the timeline; a further suggestion is offered only under its prerequisite."""
     if isinstance(ref, ConditioningFrame):
         if ref.scene is not scene:
-            raise ValueError(f"{role} {ref!r} is a frame of another scene: a conditioning frame is this scene's "
-                             "(scene.frame)")
+            raise ValueError(f"{role} {ref!r} is a frame of another scene, and a conditioning frame is this "
+                             f"scene's: {drop}")
         return {"kind": "render", "frame": ref.descriptor}
-    if role in ("first", "last") and isinstance(ref, GeneratedVideo):
-        raise TypeError(f"{role}= takes an image of the frame, not a video: for a frame of {ref.asset_id!r} give "
-                        f"scene.frame({ref.asset_id!r}, 'end', -1) (its last frame), or another edge and offset")
     if isinstance(ref, _Generated):
         if ref.scene is not scene:
-            raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene: a conditioning asset is "
-                             "declared in the same scene")
+            raise ValueError(f"{role} {ref.asset_id!r} is an asset of another scene, and a conditioning asset is "
+                             f"declared in the same scene: {drop}")
+        if role in ("first", "last") and isinstance(ref, GeneratedVideo):
+            file, line = call_site()
+            raise RequestRefused("CONDITIONING_UNSUPPORTED", f"{asset_id}: {role}_frame needs an image, and "
+                                 f"{ref.asset_id!r} is a video: {drop}; or, if {ref.asset_id} is placed on this "
+                                 f"scene's timeline, {role}=scene.frame({ref.asset_id!r}, 'end', -1) (its last frame)",
+                                 file, line)
         return {"kind": "asset", "id": ref.asset_id}
     if isinstance(ref, str):
         return {"kind": "blob", "blob": ref}  # C6's validator checks the form, sha256:<64 hex>
     if role in ("first", "last"):
-        raise TypeError(f"{role}= is True, a frame (scene.frame; for a video's last frame, scene.frame(video, "
-                        f"'end', -1)), a GeneratedImage or a blob id 'sha256:...', not {type(ref).__name__}")
+        raise TypeError(f"{role}= takes True, a frame (scene.frame), a GeneratedImage of this scene or a blob id "
+                        f"'sha256:...', not {type(ref).__name__}: {drop}")
     raise TypeError(f"a {role} is a frame (scene.frame), a GeneratedImage, a GeneratedVideo or a blob id "
-                    f"'sha256:...', not {type(ref).__name__}")
+                    f"'sha256:...', not {type(ref).__name__}: {drop}")
+
+
+def _drop(role: str, has_last: bool = False, what=None) -> str:
+    """The unconditional remedy for an input refused in `role` (first, last, reference,
+    reference_video): the input dropped, so the role is text-only; a last frame goes with its
+    first, since C6 refuses a last alone."""
+    if role == "first":
+        return "drop first= and last= (a last frame needs a first)" if has_last else "drop first="
+    if role == "reference":
+        return f"drop {'it' if what is None else what} from references="
+    return f"drop {role}="
 
 
 def _conditioning(scene, references, reference_video, first=None, last=None, asset_id=None) -> list[dict]:
@@ -94,21 +109,54 @@ def _conditioning(scene, references, reference_video, first=None, last=None, ass
     the frame just before the clip's span starts, `last=True` the one just after it ends."""
     out = []
     for role, edge, ref in (("first_frame", "start", first), ("last_frame", "end", last)):
+        name = role.removesuffix("_frame")
         if ref is False:
-            name = role.removesuffix("_frame")
-            raise TypeError(f"{name}=False: omit {name}= (None) for no {name} frame, or give True for the frame "
-                            f"{'before' if edge == 'start' else 'after'} the clip")
+            where = "precedes" if edge == "start" else "follows"
+            raise TypeError(f"{name}=False: omit {name}= (None) for no {name} frame; or, if something {where} the "
+                            f"clip on the timeline, give True for the frame {'before' if edge == 'start' else 'after'} it")
         if ref is None:
             continue
         src = (_render(asset_id, edge, -1 if edge == "start" else 0) if ref is True
-               else _source(scene, ref, role.removesuffix("_frame")))
+               else _source(scene, ref, name, _drop(name, last is not None), asset_id))
         out.append({"role": role, "source": src})
     if isinstance(references, (str, _Generated, ConditioningFrame)):
         references = (references,)
-    out += [{"role": "reference", "source": _source(scene, r, "reference")} for r in references]
+    for r in references:
+        what = repr(r) if not isinstance(r, (_Generated, ConditioningFrame, str)) else None
+        out.append({"role": "reference", "source": _source(scene, r, "reference", _drop("reference", what=what))})
     if reference_video is not None:
-        out.append({"role": "reference_video", "source": _source(scene, reference_video, "reference_video")})
+        out.append({"role": "reference_video",
+                    "source": _source(scene, reference_video, "reference_video", _drop("reference_video"))})
     return out
+
+
+def _frame_text(d: dict) -> str:
+    return f"scene.frame({d['anchor']!r}, {d['edge']!r}, {d['offset']})"
+
+
+def _input_text(item: dict) -> str:
+    """How the author wrote a request's input, for a remedy that drops it."""
+    role, src = item["role"], item["source"]
+    if role in ("first_frame", "last_frame"):
+        return role.removesuffix("_frame") + "="
+    if role == "reference_video":
+        return "reference_video="
+    what = (_frame_text(src["frame"]) if src["kind"] == "render" else
+            repr(src["id"]) if src["kind"] == "asset" else repr(src["blob"]))
+    return f"{what} from references="
+
+
+def _drop_items(g, drop: list[int]) -> str:
+    """The text dropping the inputs `drop` (indices into g's conditioning), with its last frame
+    too when its first goes."""
+    cond = g.request.get("conditioning", ())
+    drop = set(drop)
+    roles = {cond[i]["role"] for i in drop}
+    lasts = [i for i, item in enumerate(cond) if item["role"] == "last_frame" and i not in drop]
+    texts = [_input_text(cond[i]) for i in sorted(drop)]
+    if "first_frame" in roles and lasts:
+        texts.append("last= (a last frame needs a first)")
+    return "drop " + " and ".join(texts)
 
 
 def _render(anchor: str, edge: str, offset: int) -> dict:
@@ -176,6 +224,9 @@ def _validate(scene, request: dict) -> None:
         message = e.message
         if where == "request.id":  # the engine checks a clip's key by this grammar too, naming only its index
             message += f"; {ASSET_ID}"
+        if "last_frame requires a first_frame" in message:
+            message += (": drop last=; or, if something precedes the clip on the timeline, add first=True (the frame "
+                        "before it)")
         file, line = call_site()
         raise RequestRefused(e.code, f"{request['id']}: {where + ': ' if where else ''}{message}",
                              file, line) from None
@@ -456,19 +507,32 @@ class GeneratedVideo(_Generated, Animation):
 def _refuse_own_span(asset_id: str, frames: int, conditioning: list[dict]) -> None:
     """A frame of the requesting clip's own span shows the clip itself (its plate before it is
     bound): C6-D10's CONDITIONING_CYCLE, refused at the author's line, which the descriptor alone
-    proves."""
-    for item in conditioning:
+    proves. The remedy drops the input; a frame just outside the span is offered under its
+    prerequisite, in the same role."""
+    for k, item in enumerate(conditioning):
         d = item["source"].get("frame") if item["source"]["kind"] == "render" else None
         if d is None or d.get("anchor") != asset_id:
             continue
         rel = d["offset"] if d["edge"] == "start" else frames + d["offset"]
         if 0 <= rel < frames:
             file, line = call_site()
-            remedy = ("first=True, the frame before it (start, -1)" if item["role"] == "first_frame" else
-                      "last=True, the frame after it (end, 0)")
-            raise RequestRefused("CONDITIONING_CYCLE", f"{asset_id}: its {item['role']} ({d['edge']}, "
-                                 f"{d['offset']}) is frame {rel} of its own span [0, {frames}), which shows the clip "
-                                 f"itself: give {remedy}, or a frame of another clip", file, line)
+            role = item["role"]
+            alt = {"first_frame": f"; or, if something precedes {asset_id} on the timeline, first=True (the frame "
+                                  "before it)",
+                   "last_frame": f"; or, if something follows {asset_id} on the timeline, last=True (the frame after "
+                                 "it)",
+                   "reference": f"; or, if something follows {asset_id} on the timeline, "
+                                f"references=scene.frame({asset_id!r}, 'end', 0) (the frame after it)"}.get(role, "")
+            raise RequestRefused("CONDITIONING_CYCLE", f"{asset_id}: its {role} ({d['edge']}, {d['offset']}) is frame "
+                                 f"{rel} of its own span [0, {frames}), which shows the clip itself: "
+                                 f"{_drop_items(_Request(conditioning), [k])}{alt}", file, line)
+
+
+class _Request:
+    """A request's conditioning, for `_drop_items` before its asset exists."""
+
+    def __init__(self, conditioning):
+        self.request = {"conditioning": conditioning}
 
 
 def check_conditioning(compiler) -> None:
@@ -477,8 +541,10 @@ def check_conditioning(compiler) -> None:
     timeline, a frame before the scene's first frame or after its last (C1 refuses an index
     off the grid, never clamps it), and a ring (C6-D10's CONDITIONING_CYCLE) over frames proved
     within a clip and over `asset` sources. A frame is proved within a clip by its offset into
-    the anchor's span, or into a clip that meets the anchor in a Sequential with nothing
-    between; a ring the solve alone would show is C6's, at materialize."""
+    the anchor's span, or into a clip that starts with the anchor or meets it in a Sequential
+    with nothing between; a ring the solve alone would show is C6's, at materialize. Each
+    remedy drops inputs, so it builds whatever the timeline; anything more is offered under
+    its prerequisite."""
     generated = getattr(compiler.s, "generated", ())
     if not any(item["source"]["kind"] in ("render", "asset") for g in generated
                for item in g.request.get("conditioning", ())):
@@ -487,49 +553,95 @@ def check_conditioning(compiler) -> None:
     videos = {g.asset_id: g for g in generated if isinstance(g, GeneratedVideo)}
     # each asset's one placement (its declared video or a copy of it), as `_plan` kept it
     placed = {a: item for a, (item, _) in compiler.__dict__.get("generated_placed", {}).items()}
-    edges: dict[str, list[tuple[str, str]]] = {}  # request id -> (the id it waits on, why)
+    edges: dict[str, list[tuple[str, str, int]]] = {}  # request id -> (the id it waits on, why, its input)
     for g in generated:
         out = edges.setdefault(g.asset_id, [])
-        for item in g.request.get("conditioning", ()):
+        for k, item in enumerate(g.request.get("conditioning", ())):
             src, role = item["source"], item["role"]
             if src["kind"] == "asset":
-                out.append((src["id"], f"takes {src['id']}'s output as its {role}"))
+                out.append((src["id"], f"takes {src['id']}'s output as its {role}", k))
                 continue
             if src["kind"] != "render":
                 continue
             d = src["frame"]
             anchor = placed.get(d["anchor"])
+            drop = _drop_items(g, [k])
             if anchor is None:
-                where = ("not on this scene's timeline: place it" if d["anchor"] in videos
-                         else "no video of this scene: anchor on one")
+                where = (f"not on this scene's timeline: {drop}; or, if {d['anchor']} is placed on this scene's "
+                         "timeline, keep it" if d["anchor"] in videos else f"no video of this scene: {drop}")
                 raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} is anchored on {d['anchor']!r}, which is {where} "
                                  "(a frame is resolved from a placed clip's solved span)")
             rel = d["offset"] if d["edge"] == "start" else anchor.frames + d["offset"]
             if rel < 0 and shape.starts_scene(anchor):
                 raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} ({d['edge']}, {d['offset']} of "
                                  f"{d['anchor']}) is before the scene's first frame, since {d['anchor']} starts the "
-                                 "scene: place something before it, or condition on a frame inside the scene")
+                                 f"scene: {drop}; or, if something is placed before {d['anchor']}, keep it")
             if rel >= anchor.frames and shape.ends_scene(anchor):
                 raise ValueError(f"{_at(g)}: {g.asset_id}'s {role} ({d['edge']}, {d['offset']} of "
                                  f"{d['anchor']}) is after the scene's last frame, since {d['anchor']} ends the "
-                                 "scene: place something after it, or condition on a frame inside the scene")
+                                 f"scene: {drop}; or, if something is placed after {d['anchor']}, keep it")
             for shown in shape.within(anchor, rel, placed.values()):
-                out.append((shown, f"its {role} is a frame of {shown}"))
+                out.append((shown, f"its {role} is a frame of {shown}", k))
     ring = _ring(edges)
     if ring:
-        order = list(edges)
-        last = max(ring, key=order.index)
-        steps = "; ".join(f"{a} ({_at(_find(generated, a))}) {why}" for a, _, why in _ring_steps(ring, edges))
-        # The rewrite: the ring's first-declared request takes nothing from the next one in it;
-        # a last frame cannot stay alone (C6), so with its first frame gone it goes too.
-        first = min(ring, key=order.index)
-        after = ring[(ring.index(first) + 1) % len(ring)]
-        file, line = _find(generated, last).declared_at
-        raise RequestRefused("CONDITIONING_CYCLE", f"{' -> '.join(ring + [ring[0]])} is a ring, so each waits on "
-                             f"its own output: {steps}. Condition forward only: rewrite {first} to take nothing "
-                             f"from {after} (drop its inputs that are {after}'s frames or output, and its last= too "
-                             "if its first= goes, since a last frame needs a first; text-only if nothing is left); "
-                             f"{after} keeps what it takes from {first}", file, line)
+        raise _ring_refusal(ring, edges, generated, placed, shape)
+
+
+def _ring_refusal(ring, edges, generated, placed, shape) -> DiagnosticError:
+    """CONDITIONING_CYCLE for `ring`, at its last-declared request's line. The remedy is
+    forward conditioning over the ring set (every request on a ring through `ring`'s): in
+    timeline order where the timeline proves it, else declaration order, each request drops
+    every input that waits on a later one in the set, so nothing in it waits backward."""
+    order = list(edges)
+    members = _ring_set(ring[0], edges)
+    items = [placed.get(m) for m in members]
+    proved = all(x is not None for x in items) and all(
+        shape.before(x, y) or shape.before(y, x) for i, x in enumerate(items) for y in items[i + 1:])
+    if proved:
+        import functools
+
+        at = dict(zip(members, items))
+        seq = sorted(members, key=functools.cmp_to_key(lambda a, b: -1 if shape.before(at[a], at[b]) else 1))
+        note = f"in timeline order, {', '.join(seq)}"
+    else:
+        seq = sorted(members, key=order.index)
+        note = f"the timeline does not prove their order, so by declaration order, {', '.join(seq)}"
+    rewrites, kept = [], []
+    for pos, m in enumerate(seq):
+        later = set(seq[pos + 1:])
+        drop = sorted({k for c, _, k in edges[m] if c in later})
+        if not drop:
+            kept.append(m)
+            continue
+        froms = [c for c in seq if c in later and any(c == t for t, _, _ in edges[m])]
+        rewrites.append(f"rewrite {m} to take nothing from {' or '.join(froms)}: "
+                        f"{_drop_items(_find(generated, m), drop)} (text-only if nothing is left)")
+    steps = "; ".join(f"{a} ({_at(_find(generated, a))}) {why}" for a, _, why in _ring_steps(ring, edges))
+    last = max(ring, key=order.index)
+    file, line = _find(generated, last).declared_at
+    keep = (f"; {', '.join(kept)} {'keeps what it takes' if len(kept) == 1 else 'keep what they take'} from earlier "
+            "clips" if kept else "")
+    return RequestRefused("CONDITIONING_CYCLE", f"{' -> '.join(ring + [ring[0]])} is a ring, so each waits on its own "
+                          f"output: {steps}. Condition forward only ({note}): {'; '.join(rewrites)}{keep}.", file, line)
+
+
+def _ring_set(node: str, edges) -> list[str]:
+    """Every request on a ring through `node` (its strongly connected set), in declaration order."""
+    def reach(start, step):
+        seen, todo = {start}, [start]
+        while todo:
+            for b in step(todo.pop()):
+                if b in edges and b not in seen:
+                    seen.add(b)
+                    todo.append(b)
+        return seen
+
+    back: dict[str, list[str]] = {}
+    for a, out in edges.items():
+        for b, *_ in out:
+            back.setdefault(b, []).append(a)
+    both = reach(node, lambda a: [b for b, *_ in edges[a]]) & reach(node, lambda b: back.get(b, ()))
+    return [a for a in edges if a in both]
 
 
 def _find(generated, asset_id):
@@ -541,7 +653,7 @@ def _at(g) -> str:
     return f"{file}:{line}"
 
 
-def _ring(edges: dict[str, list[tuple[str, str]]]) -> list[str]:
+def _ring(edges: dict[str, list[tuple]]) -> list[str]:
     """A cycle of `edges` (ids in order), or [] when there is none; an id no request carries
     is not a node (C6-D10). A depth-first search on an explicit stack, so a chain of any length
     is walked."""
@@ -553,7 +665,7 @@ def _ring(edges: dict[str, list[tuple[str, str]]]) -> list[str]:
         nexts = [iter(edges[root])]
         state[root] = 1
         while path:
-            for b, _ in nexts[-1]:
+            for b, *_ in nexts[-1]:
                 if b not in edges:
                     continue
                 if state.get(b) == 1:
@@ -572,7 +684,7 @@ def _ring(edges: dict[str, list[tuple[str, str]]]) -> list[str]:
 def _ring_steps(ring: list[str], edges):
     for k, a in enumerate(ring):
         b = ring[(k + 1) % len(ring)]
-        yield a, b, next(why for c, why in edges[a] if c == b)
+        yield a, b, next(why for c, why, *_ in edges[a] if c == b)
 
 
 class _Shape:
@@ -623,19 +735,54 @@ class _Shape:
         before = self._climb(b)
         return before is not None and before is not False and self._ends_with(before, a)
 
+    def together(self, a, b) -> bool:
+        """Whether `a` and `b` start on the same frame: both after the same item, or both at the
+        scene's start."""
+        ca, cb = self._climb(a), self._climb(b)
+        return ca is not False and cb is not False and ca is cb
+
+    def _path(self, item) -> list:
+        """(node, its parent, its index there) from `item` up to the root."""
+        out, x = [], item
+        while True:
+            place = self.places[id(x)]
+            if place.parent is None:
+                return out
+            out.append((x, place.parent, place.index))
+            x = place.parent
+
+    def before(self, a, b) -> bool:
+        """Whether `a` provably starts before `b`: they sit in different items of one Sequential,
+        `a`'s first, and no item between them and it is placed with `.at` or `.until` (a clip
+        lasts at least a frame, so `a` starts before its item ends, where `b`'s starts)."""
+        pa, pb = self._path(a), self._path(b)
+        in_b = {id(parent): (i, k) for k, (_, parent, i) in enumerate(pb)}
+        for k, (_, parent, i) in enumerate(pa):
+            hit = in_b.get(id(parent))
+            if hit is None:
+                continue
+            j, kb = hit
+            if not isinstance(parent, self.Sequential) or i >= j:
+                return False
+            return all(n._at is None and n._until is None for n, _, _ in pa[:k + 1] + pb[:kb + 1])
+        return False
+
     def within(self, anchor, rel: int, clips) -> list[str]:
         """The asset ids of every clip proved to show frame `rel` of `anchor`'s span (counted
-        from its start): the anchor's own, or each clip that meets it there (siblings that start
-        or end together all do)."""
-        if 0 <= rel < anchor.frames:
-            return [anchor.asset_id]
+        from its start): the anchor's own and each clip that starts with it and is long enough,
+        or each clip that meets it there (siblings that start or end together all do)."""
         out = []
         for v in clips:
             if v is anchor:
-                continue
-            if rel < 0 and -rel <= v.frames and self.meets(v, anchor):
-                out.append(v.asset_id)
-            if rel >= anchor.frames and rel - anchor.frames < v.frames and self.meets(anchor, v):
+                if 0 <= rel < anchor.frames:
+                    out.append(v.asset_id)
+            elif 0 <= rel < anchor.frames:
+                if rel < v.frames and self.together(v, anchor):
+                    out.append(v.asset_id)
+            elif rel < 0:
+                if -rel <= v.frames and self.meets(v, anchor):
+                    out.append(v.asset_id)
+            elif rel - anchor.frames < v.frames and self.meets(anchor, v):
                 out.append(v.asset_id)
         return out
 
