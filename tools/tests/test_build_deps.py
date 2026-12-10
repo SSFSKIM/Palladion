@@ -59,8 +59,9 @@ def checkout(d: Path) -> Path:
     return d
 
 
-def build(d: Path) -> str:
-    env = {k: v for k, v in os.environ.items() if k != "PALLADION_NO_SCCACHE"}
+def build(d: Path, said: list | None = None) -> str:
+    env = {k: v for k, v in os.environ.items() if k not in ("PALLADION_NO_SCCACHE", "CI")}
+    env["PALLADION_RUST_STORE"] = str(d.parent / "rust-store")  # the test's own, not the machine's
     b = d / "build"
     if not b.exists():
         subprocess.run(["cmake", "-S", d, "-B", b, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -68,6 +69,8 @@ def build(d: Path) -> str:
                        env=env)
     r = subprocess.run(["cmake", "--build", b], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
+    if said is not None:
+        said.append(r.stdout + r.stderr)
     return subprocess.run([b / "t"], capture_output=True, text=True, check=True).stdout.strip()
 
 
@@ -75,7 +78,9 @@ def build(d: Path) -> str:
 def test_a_change_in_one_checkout_is_rebuilt_there(tmp_path):
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
     assert build(a) == "1 1"
-    assert build(b) == "1 1"  # the second checkout may be served from the cache
+    said = []
+    assert build(b, said) == "1 1"  # the second checkout is served from the store
+    assert "t_rs from the store" in said[0]
     (b / "h.hpp").write_text("constexpr int kValue = 2;\n")
     (b / "crate/src/value.rs").write_text("pub const V: i32 = 2;\n")
     assert build(b) == "2 2"

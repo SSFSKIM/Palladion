@@ -17,6 +17,8 @@ Automated AI-studio 2D/3D/math/generative-media animation engine: agents write d
 
 - The repository is public: no session approves a fork's workflow run (the fork controls its own copy of the workflow), and nothing posted or uploaded names the owner's machines beyond the aliases `mini`, `palladion-l4`, `l40s` and `palladion-cpu`.
 - Nothing derived from the owner's videos is committed or pushed: the owner's material stays private, so spike branches stay local because some hold such captures. Licences constrain no choice for now (owner's ruling, 2026-12-07): third-party code, fonts and data are chosen on engineering merit, a vendored or ported work keeps its licence text beside it, and a case that is unclear goes to the owner.
+- The MacBook (not the mini) drives the owner's display: a GPU program runs on it only through `tools/env`, under the load guard that file sets (start below a one-minute load of 30, stop above 60; `.doperpowers/repo-facts.md`), and anything that can hang the GPU runs on the mini. A reviewer's test run is GPU work like any other.
+- Every machine, the MacBook included, is shared by many sessions at once: stop a process only by its pid or task id, and delete only under a path that names your own checkout or directory. A pattern on a command name (`pkill -f "sleep 7200"`, `rm -rf /dev/shm/tmp*`) reaches every session's.
 - Code reaches `main` only through `tools/land`; every writer to `main`, documents included, holds `.git/palladion-land.lock` while it commits and pushes (`.doperpowers/repo-facts.md`).
 
 ## Core Invariants

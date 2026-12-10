@@ -85,3 +85,28 @@ started during it), ms per frame at 8 steps, two runs each:
 Every frame of the chain moves, so the static path saves nothing there; what it adds
 is classifying the steps and copying the first scene. At one step both paths take
 0.009 ms.
+
+## Rows: `V1`'s curve reuse (#142), a plot at rest
+
+A curve that varies only by what it reads takes its last sampling again while those values hold (`NodePrep::LastSampling`, `cpp/eval/src/scene_impl.h`). The row is `CurveReuseCost.DISABLED_PlotAtRest` in `cpp/eval/tests/curve_reuse_test.cpp`:
+- **The scene:** a plot `(2 t r, sin(k t r))` revealed by a tracker `r` that tweens from 0 to 1 over frames [5, 35) and then holds.
+- **What is timed:** 240 held frames from frame 50, each a `SceneEvaluator::snapshot` call (evaluation and the snapshot's bytes).
+- **Modes:** the slot off (`set_curve_reuse(false)`, sampled at every instant) and on, alternating within each of 7 repeats, each evaluator warmed in its own mode.
+- **The figure:** the median per-frame time over all 1,680 timed calls.
+- **Check:** every timed frame's bytes are checked, outside the timed region, against a fresh evaluator's with the slot off.
+
+Run, in a release build, from `build/release/cpp/eval`:
+
+    PALLADION_SELF_CHECK=0 PLD_REUSE_FRAMES=240 PLD_REUSE_STEPS=<s> PLD_REUSE_REPEATS=7 \
+        ./pld_eval_scene_test --gtest_also_run_disabled_tests --gtest_filter=CurveReuseCost.*
+
+On `palladion-l4`, 2026-12-09, in `V1`'s timed block. The tree is `53e4f0da`, and its binary `pld_eval_scene_test` was built at 20:17:57Z; both are proven as recorded in `perf/workloads/glyph_tiling/README.md` ("What was measured, and how it was proven"). The block ran under the line lock and the measurement lock, load 0.98.
+
+| Curve | Points | Steps | Slot off (ms per frame) | Slot on (ms per frame) |
+|---|---|---|---|---|
+| `sin(6t)` | 234 | 1 | 0.1913 | 0.0043 |
+| `sin(60t)` | 918 | 1 | 0.7663 | 0.0096 |
+| `sin(6t)` | 234 | 8 | 1.5182 | 0.0237 |
+| `sin(60t)` | 918 | 8 | 6.1372 | 0.0650 |
+
+Once the plot holds, a frame no longer resamples it. What remains is the snapshot's own work and the check of the read values against the slot. At 8 steps the slot-off figure is about eight times the 1-step one, so each step samples the plot again.

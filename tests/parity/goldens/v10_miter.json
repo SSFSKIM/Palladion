@@ -1,0 +1,26 @@
+{
+ "cases": [
+  {
+   "colour": "red",
+   "geometry": {
+    "f64le": "aklqLLCN+L8AAAAAAAAAAOxutFg7xAdAvUDDxEHD8D8=",
+    "shape": [
+     4
+    ]
+   },
+   "manim_reads_inside_tip_px": 1.1915756777027964,
+   "miter_past_bevel_px": 15.079830224787143,
+   "points": {
+    "f64le": "AAAAAAAACMAAAAAAAADgPwAAAAAAAAAAAAAAAAAACMAAAAAAAADgvwAAAAAAAAAAoOyV+rcJxb8AAAAAAAAAAAAAAAAAAAAA",
+    "shape": [
+     3,
+     3
+    ]
+   },
+   "scene": "SharpStrokedCorner",
+   "stroke_width": 0.04
+  }
+ ],
+ "generator": "tests/parity/generators/v10_miter.py",
+ "manim": "0.20.1"
+}
