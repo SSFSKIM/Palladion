@@ -18,7 +18,10 @@ target_include_directories(pld_daemon_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cp
 
 # A Morph through the build job (C3 V2): K1's bake stage bakes it after layout.
 pld_test(pld_daemon_morph_build_test SOURCES tests/morph_build_test.cpp DEPS pld_daemon_build pld_eval)
+# What the layout stage places, through each build (C3 V1): K1's build alone refuses it at its close.
+pld_test(pld_daemon_placement_build_test SOURCES tests/placement_build_test.cpp DEPS pld_daemon_build pld_eval)
 target_include_directories(pld_daemon_morph_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
+target_include_directories(pld_daemon_placement_build_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 set(_schema "${CMAKE_CURRENT_SOURCE_DIR}/schema/jobs.fbs")
 set(_gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
@@ -51,7 +54,7 @@ target_include_directories(pld_daemon_jobs_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp
 pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jobs_gpu_test.cpp
   DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
-  "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests")
+  "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
 if(APPLE)
   set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")

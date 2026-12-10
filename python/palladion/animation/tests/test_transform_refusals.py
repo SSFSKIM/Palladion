@@ -309,3 +309,24 @@ def test_marking_the_pairs_nodes_leaves_the_wire_of_a_scene_without_such_a_clip_
     marked = _unclipped(case)
     monkeypatch.setattr(Morphing, "_mark_read_only", lambda self: None)
     assert _unclipped(case) == marked
+
+
+def test_the_handle_one_pair_draws_through_is_read_only() -> None:
+    """A one-pair morph nobody read draws through its own handle (`replaces` hands it on):
+    a member added to it or a base edit of it is refused, naming the transform, as an edit
+    of `morph` is (V3's read of #215)."""
+    from palladion import RIGHT, Circle, Dot, ReplacementTransform, Square
+    from palladion.ir.diagnostics import DiagnosticError
+
+    a = Square()
+    rt = ReplacementTransform(a, Circle(), key="m")
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(rt)
+    scene.to_wire()
+    drawn = rt.replaces()[0][0]
+    with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: .*ReplacementTransform 'm'"):
+        drawn.add(Dot())
+    with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: .*ReplacementTransform 'm'"):
+        drawn.shift(RIGHT)
+    scene.to_wire()  # the scene as it was still builds
