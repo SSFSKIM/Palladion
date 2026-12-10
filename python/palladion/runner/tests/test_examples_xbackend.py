@@ -430,7 +430,7 @@ def test_each_rows_excepted_pixels_are_listed_and_survive_the_report_budget(monk
 
 def test_a_frame_with_more_excepted_pixels_than_the_first_clause_allows_gives_its_count_alone(monkeypatch, tmp_path):
     def report(cmd):
-        iso = [{"at": [x, 0], "code": 20} for x in range(W)]  # W pixels of W*H: far over 1e-4
+        iso = [{"at": [x % W, 0], "code": 20} for x in range(65)]  # past the floor of 64 and far over 1e-4
         return {"size": [W, H], "max_abs_code": 20, "pixels_over": {"0": W, "1": W, "3": W, "8": W},
                 "entity": {"pixels": W * H, "differing": 0, "fraction": 0.0}, "isolated_pixels": iso,
                 "clustered_pixels": [], "checks": [{"check": "fraction of pixels beyond 1 code <= 0.0001", "pass": False,
@@ -444,4 +444,4 @@ def test_a_frame_with_more_excepted_pixels_than_the_first_clause_allows_gives_it
     monkeypatch.setattr(sys, "argv", ["x", str(mac), "--out", str(tmp_path / "out"), "--workers", "2"])
     assert xb.main() == 1
     rows = json.loads((tmp_path / "out" / "examples-xbackend.json").read_text())["rows"]
-    assert all(r["excepted"] == W and r["isolated"] is None and r["isolated_over_bound"] and not r["pass"] for r in rows)
+    assert all(r["excepted"] == 65 and r["isolated"] is None and r["isolated_over_bound"] and not r["pass"] for r in rows)

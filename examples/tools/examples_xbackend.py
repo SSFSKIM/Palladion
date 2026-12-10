@@ -123,6 +123,7 @@ def figures(report: dict) -> dict:
             "entity_fraction": ent["fraction"] if ent else None}
 
 
+LISTED_FLOOR = 64  # a row lists up to this many excepted pixels even where the first clause allows fewer (a small frame)
 REPORT_BYTES = 16 * 2**20  # pld-compare reports kept beside the JSON, at most: a broad failure stays under the cap
 _kept = [0]
 _kept_lock = threading.Lock()
@@ -179,7 +180,7 @@ def compare(scene: str, f: dict, g: dict, mine: tuple[bytes, bytes | None], here
     iso = report.get("isolated_pixels", [])
     w, h = report["size"]
     row["excepted"] = len(iso)
-    if len(iso) <= 1e-4 * w * h:  # within the first clause's bound: every frame that can pass lists them all
+    if len(iso) <= max(LISTED_FLOOR, 1e-4 * w * h):  # the first clause's bound: every frame that can pass lists all
         row["isolated"] = [[q["at"][0], q["at"][1], q["code"]] for q in iso]
     else:  # a frame that fails the first clause anyway: its count only, so a broad failure keeps the summary small
         row["isolated"] = None
