@@ -234,8 +234,9 @@ table PickReply {
 // the GPU conversion's NV12 frames themselves, concatenated, the sources a decoded stream is
 // judged against (FD15's decode-and-compare). The stream's
 // rate is the package's frame rate. A frame served from the frame cache reaches the sink through
-// an upload; with `cache` set, each rendered frame is also read back for its entry, beside the
-// encoder's path, so the zero-copy path alone is `cache` clear. `<out>.json` lists each frame's
+// an upload; with `cache_write` set, each rendered frame is also read back for its entry, beside
+// the encoder's path, so every rendered frame takes the zero-copy path unless `cache_write` is
+// set (`cache` alone only reads). `<out>.json` lists each frame's
 // render key and source. Replay::No: an encoder's bytes are not fixed by the request.
 table EncodeRequest {
   jobs_schema: string;
