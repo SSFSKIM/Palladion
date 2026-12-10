@@ -8,10 +8,7 @@ The layer: the compiled wire's clips, evaluated per glyph and per frame with
 Manim's decisions: V5's golden `v5_typeset_reveals` (its test,
 `animation/tests/test_typeset_reveals.py`) and this one, `v6_glyph_reveal`, of the cases
 V5's leaves out, compared by V5's comparison. Frames rendered through the engine stay
-unproven here: `pld-ir` cannot evaluate a glyph-drawn equation until K9.b.
-
-The trim properties of the Python `Glyph` node are V1's; until they land, the tests that
-compile a reveal skip."""
+unproven here: `pld-ir` cannot evaluate a glyph-drawn equation until K9.b."""
 
 from __future__ import annotations
 
@@ -24,7 +21,6 @@ import palladion
 from palladion.animation.reveal import drawn_members
 from palladion.animation.tests import golden
 from palladion.animation.tests import test_typeset_reveals as v5
-from palladion.core import Glyph
 from palladion.core.properties import UNSET
 from palladion.glyphs.structure import Structure
 from palladion.ir import schema_fb as fb
@@ -43,8 +39,6 @@ MIXED = [c for c in ALL if "classes" in c]  # a number, a table, a brace label: 
 # Our drawn member's class -> Manim's
 MANIM_CLASS = {"TexGlyph": "VMobjectFromSVGPath", "TextGlyph": "VMobjectFromSVGPath", "Line": "Line",
                "Brace": "Brace"}
-COMPILES = pytest.mark.skipif(not hasattr(Glyph, "trim_start"),
-                              reason="the Python Glyph node has no trim properties until V1's land")
 
 
 class InklessSpaces(FakeStructures):
@@ -98,7 +92,6 @@ def test_an_end_given_as_none_is_never_written() -> None:
     assert [c.prop for c in g._reveal(lambda p: p, None)] == ["trim_start"]
 
 
-@COMPILES
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_the_glyphs_trim_and_paint_equal_manims(case, monkeypatch) -> None:
     """Per glyph and per frame: the trim range, the stroke and the fill, and Write's run
@@ -171,7 +164,6 @@ def _compare_mixed(case) -> None:
                                                err_msg=f"{at}: stroke colour")
 
 
-@COMPILES
 @pytest.mark.parametrize("case", MIXED, ids=[c["name"] for c in MIXED])
 def test_a_typeset_inside_a_shape_reveals_in_one_walk_with_its_paths(case) -> None:
     """A DecimalNumber, a Table and a BraceLabel build under Write and Create, and every
@@ -194,7 +186,6 @@ def _played(subject, anim, provider_glyphs):
     return pl, prop
 
 
-@COMPILES
 @pytest.mark.parametrize("make", ["Write", "Create", "DrawBorderThenFill"])
 @pytest.mark.parametrize("typeset", ["MathTex", "Text"])
 def test_a_finished_reveal_leaves_every_glyph_whole_and_painted_as_before(make, typeset) -> None:
@@ -219,7 +210,6 @@ def test_a_finished_reveal_leaves_every_glyph_whole_and_painted_as_before(make, 
                     assert prop(g, pid, frame) == pytest.approx(want, rel=0, abs=1e-12), (g, pid, frame)
 
 
-@COMPILES
 def test_a_glyph_with_no_ink_is_neither_counted_nor_revealed() -> None:
     """Manim's space has no points: Write counts and reveals the glyphs with ink only."""
     with using_measure_provider(InklessSpaces()):

@@ -659,10 +659,16 @@ class Equation(_Shape):
 class Glyph(_Shape):
     """A typeset item of its parent Text or Equation as a node (C3 AD9), declared by
     the item's key: its source byte range in the parent's source (None: unknown)
-    and its ordinal among items sharing that range."""
+    and its ordinal among items sharing that range.
+
+    `trim_start` and `trim_end` reveal the item's outline by proportion of its curves
+    (package.fbs TrimStart; no trim mode): at exactly [0, 1] it is drawn whole, by its
+    resource, as it is with no trim (C3 AD8)."""
 
     KIND = fb.NodeKind.Glyph
     UNKNOWN = 0xFFFFFFFF
+    trim_start = Prop(P.TrimStart, 1)
+    trim_end = Prop(P.TrimEnd, 1)
 
     def __init__(self, source_range: tuple[int, int] | None, ordinal: int = 0, *children: Node, **kw):
         super().__init__(*children, **kw)
