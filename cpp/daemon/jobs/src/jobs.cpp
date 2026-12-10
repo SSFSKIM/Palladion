@@ -662,6 +662,21 @@ fs::path temporary_beside(const fs::path& out) {
   return out.parent_path() / ("." + out.stem().string() + "." + b + ".tmp" + out.extension().string());
 }
 
+// The way out when an encode finds the device holding an open encoder it cannot end. The queue
+// is serial, so every later job on this device would be refused, and the daemon is crash-only:
+// it ends, and its client starts a fresh one. The job's temporary is removed first, since no
+// unwinding will run its guard, and nothing here touches the device, which may never answer.
+// _Exit, not abort: SIGABRT would have the system write a crash report or a core before the
+// socket closes, delaying the client's recovery (the server's own abrupt exit does the same).
+[[noreturn]] void end_daemon_on_open_encoder(const fs::path& tmp, const char* what, const char* detail) {
+  std::error_code e;
+  fs::remove(tmp, e);
+  if (detail) std::fprintf(stderr, "palladiond: %s (%s); exiting\n", what, detail);
+  else std::fprintf(stderr, "palladiond: %s; exiting\n", what);
+  std::fflush(stderr);
+  std::_Exit(EXIT_FAILURE);
+}
+
 JobReply encode_job(const JobRequest& q) {
   const auto job_start = std::chrono::steady_clock::now();
   const W::EncodeRequest& r = request<W::EncodeRequest>(q);
@@ -778,31 +793,24 @@ JobReply encode_job(const JobRequest& q) {
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
-      // Null only while another encoder is open on the device. The job queue is serial, so one
-      // was left open (a submit that threw before ending it, say), and every later job on this
-      // device would be refused: the daemon is crash-only, so it ends, and its client starts a
-      // fresh one.
-      if (!enc) {
-        std::fprintf(stderr, "palladiond: the device refused an encode's command encoder (one was left open); exiting\n");
-        std::abort();
-      }
+      // Null only while another encoder is open on the device: the job queue is serial, so one
+      // was left open (a submit that threw before ending it, say).
+      if (!enc)
+        end_daemon_on_open_encoder(tmp, "the device refused an encode's command encoder (one was left open)",
+                                   nullptr);
       bool ok = false;
       try {
         ok = sink->record(*enc, *target);
       } catch (...) {
         // A device records one encoder at a time and only submit ends one: the open encoder is
         // submitted (with whatever record left in it) before the sink and its tickets go, or the
-        // next job's beginCommands is refused. A submit that throws here leaves it open, and
-        // every later job on this device would fail: the daemon is crash-only, so it ends, and
-        // its client starts a fresh one.
+        // next job's beginCommands is refused. A submit that throws here leaves it open.
         try {
           g.device->submit(enc);
         } catch (const std::exception& e) {
-          std::fprintf(stderr, "palladiond: an encode's open encoder could not be submitted (%s); exiting\n", e.what());
-          std::abort();
+          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", e.what());
         } catch (...) {
-          std::fprintf(stderr, "palladiond: an encode's open encoder could not be submitted; exiting\n");
-          std::abort();
+          end_daemon_on_open_encoder(tmp, "an encode's open encoder could not be submitted", nullptr);
         }
         throw;
       }
