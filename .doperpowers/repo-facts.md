@@ -114,6 +114,10 @@ requirements and never relaxes a plan.
 
 - `tools/gate list` shows the jobs. `tools/gate run <job|group>... [--host h1,h2]` runs them.
   Logs and artifacts go to `~/.local/share/palladion-gate/runs/<id>/`, never into the repository.
+- A run started from a clean worktree tests that commit: every other machine gets the commit's
+  files (their `~/c1/<worktree>/.pld-sync-commit` names it), so edits made while it runs reach
+  none of them. Commit before a run you want recorded as one commit. A `--resume` at another
+  HEAD is refused.
 - `--host` narrows what runs, and the gate says what it dropped. A job named with no entry on
   the chosen hosts is refused, naming the hosts it has. Entries asked for that run on none of
   them are named at the start, in the final line, and in `summary.json`'s `left_out`. A pass
