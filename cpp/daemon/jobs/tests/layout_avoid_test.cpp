@@ -2375,4 +2375,34 @@ TEST(ViewGroupLayout, AnInheritedVisibleThatReadsTheCameraIsRefused) {
   }
 }
 
+// Outside the group, a read of a node that holds it counts even where the walk reached that node
+// first as an ancestor: an obstacle beside the group under its holder, with no stroke, whose fill
+// opacity reads the holder's Translation, is refused; dropping it from the obstacles builds.
+TEST(ViewGroupLayout, AReadOfAHolderAlreadyReachedAsAnAncestorIsRefused) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t h = p.group();
+  p.pkg->composition->nodes[h]->key = "holder";
+  const std::uint32_t g = p.group(h);
+  p.pkg->composition->nodes[g]->key = "view";
+  p.pkg->composition->view_group = g;
+  sdk_stroke(p, g);
+  const std::uint32_t o = square(p, 0.3, {0, 0}, h);
+  p.pkg->composition->nodes[o]->key = "o";
+  p.base(o, P::StrokeWidth, et::constant({0}));
+  p.base(o, P::FillOpacity, et::expr({read(p, h, S::ReadChannel::Property, 0, P::Translation).id}));
+  const std::uint32_t other = square(p, 0.3, {0, -3}, h);
+  p.pkg->composition->nodes[other]->key = "other";
+  const std::uint32_t label = square(p, 0.2, {0, 0}, h);
+  p.pkg->composition->nodes[label]->key = "label";
+  avoid(p, label, {{0, 0}, {0, 2}}, {o, other});
+  const std::string m = refusal(p);
+  EXPECT_EQ(m, "Path[label] (node 5, scene.py:15): its obstacle Path[o] (node 3, scene.py:13)'s footprint reads the "
+               "translation of Group[holder] (node 1, scene.py:11), which holds the camera's view group Group[view] "
+               "(node 2, scene.py:12), through Path[o] (node 3, scene.py:13) -> Group[holder] (node 1, scene.py:11), so "
+               "the choice could follow the camera. Drop Path[o] (node 3, scene.py:13) from its obstacles");
+  p.pkg->composition->nodes[label]->avoid->obstacles = {other};
+  builds(p);
+}
+
 }  // namespace
