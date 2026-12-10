@@ -550,12 +550,13 @@ def _covered(compiler, item, operands, owner, held: Held) -> bool:
 
 
 def _reintroduced(compiler, item, held: Held) -> bool:
-    """Whether a source `held`'s edges replaced may be back on the scene when `item` (a
-    fade of the owner and its targets) cleans up: then it takes that source off, where
-    Manim's fade of the owner leaves it. Any other item that names the source (its
-    subject or a target: a play adds its subjects that are not on the scene, and a
-    replacement's or `FadeTransform`'s clean-up puts its target on) counts, unless the tree
-    orders it wholly before that replacement or wholly after the fade's clean-up."""
+    """Whether a source `held`'s edges replaced, or an object of its family, may be back on
+    the scene when `item` (a fade of the owner and its targets) cleans up: then it takes
+    that off, where Manim's fade of the owner leaves it. Any other item that brings on a
+    handle whose family meets the source's (`_brings`: a play adds its subjects and an
+    animation group's own group at its start; a replacement's or `FadeTransform`'s
+    clean-up puts its target on at its play's end) counts, unless the tree orders that
+    bringing wholly before the replacement, or the item wholly after the fade's clean-up."""
     owners = compiler.owners
     order = owners.scene_list.applied
     ends: dict[int, int] = {}
@@ -572,29 +573,46 @@ def _reintroduced(compiler, item, held: Held) -> bool:
     cleanup = owners._mark(item, "cleanup")
     fade_end = cleanup[1] if cleanup is not None else own[1] if own is not None else None
     for e in held.edges:
+        fam = _family_ids(e.source)
         for other in compiler.items:
             if other is item or other is e.item:
                 continue
-            if not any(_reaches(h, lambda x, s=e.source: x is s) for h in _brings(other)):
+            when = [w for h, w in _brings(other) if _reaches(h, lambda x, f=fam: id(x) in f)]
+            if not when:
                 continue
             got = span(other)
-            if got is not None and order.anc[e.event] >> got[1] & 1:
-                continue  # it ends before the replacement takes the source off
+            if got is not None and all(order.anc[e.event] >> (got[0] if w == "start" else got[1]) & 1 for w in when):
+                continue  # it brings them on before the replacement takes the source off
             if got is not None and fade_end is not None and order.desc[fade_end] >> got[0] & 1:
                 continue  # it starts after the fade's clean-up
             return True
     return False
 
 
+def _family_ids(h) -> set:
+    out, stack = set(), [h]
+    while stack:
+        x = stack.pop()
+        if id(x) not in out:
+            out.add(id(x))
+            stack.extend(_members_now(x))
+    return out
+
+
 def _brings(item) -> list:
-    """The handles `item` may put on the scene: its subjects (a play adds those not on it)
-    and a transform's target (a replacement's clean-up writes it in, `FadeTransform`'s adds
-    it), not what it only reads (a fade's `target_position`, a placement's argument)."""
+    """`(handle, when)` for each handle `item` may put on the scene: its subjects and an
+    animation group's own group (a play adds those not on it, at its start: "start"), and
+    a transform's target (a replacement's clean-up writes it in, `FadeTransform`'s adds
+    it: "end"); not what it only reads (a fade's `target_position`, a placement's
+    argument)."""
     from palladion.mobject.handle import Mobject
 
-    out = [h for h, r in _named(item, type(None)) if r == "its subject"]
+    out = [(h, "start") for h, r in _named(item, type(None)) if r == "its subject"]
+    group = getattr(item, "group", None)
+    if isinstance(group, Mobject):
+        out.append((_real(group), "start"))
     target = getattr(item, "target_mobject", None)
-    return out + ([_real(target)] if isinstance(target, Mobject) else [])
+    return out + ([(_real(target), "end")] if isinstance(target, Mobject) else [])
 
 
 def _named(item, group_cls) -> list:
