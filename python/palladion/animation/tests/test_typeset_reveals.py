@@ -18,7 +18,6 @@ import pytest
 from palladion.core.nodes import Glyph, Prop
 from palladion.core.properties import UNSET
 from palladion.glyphs.parts import TypesetGlyph
-from palladion.glyphs.typeset import GlyphTypeset
 from palladion.ir import schema_fb as fb
 from palladion.mobject import using_measure_provider
 from palladion.mobject.style import STROKE_WIDTH_UNIT, _color
@@ -306,7 +305,6 @@ def test_a_lagged_create_of_an_equation_ends_each_glyph_whole(fake, monkeypatch)
 # glyphs start from, and a count of drawn members that declares nothing (`_drawn_count`,
 # V6) close the three cases that remain (the strict expected failures below).
 WAITS_FOR_SETTLE = not hasattr(Item, "_members_needed")
-WAITS_FOR_COUNT = not hasattr(GlyphTypeset, "_drawn_count")
 
 
 def _exported_twice(build, *, fps: int = 10):
@@ -407,9 +405,6 @@ def test_a_lagged_fade_in_before_write_is_the_same_in_both_exports(fake, monkeyp
     assert wires[0] == wires[1]
 
 
-@pytest.mark.xfail(WAITS_FOR_COUNT, strict=True, raises=AssertionError,
-                   reason="V6's parent-only paint kept apart from what undeclared glyphs start from, and Write's "
-                          "count of drawn members that declares nothing (`_drawn_count`, V6)")
 def test_writes_timing_read_before_a_parent_only_paint_changes_nothing(fake, monkeypatch) -> None:
     """Finding (b): reading `Write(eq).run_time` counts the glyphs, which declares them
     today, before `eq.set_fill(RED, family=False)`. Manim's parent-only paint leaves the
@@ -438,8 +433,6 @@ def test_writes_timing_read_before_a_parent_only_paint_changes_nothing(fake, mon
             assert model.base.get((g, P.FillColor)) == white, f"read first: {read}"
 
 
-@pytest.mark.xfail(WAITS_FOR_COUNT, strict=True, raises=AssertionError,
-                   reason="Write's count of drawn members that declares nothing (`_drawn_count`, V6)")
 def test_an_unscheduled_writes_timing_read_changes_nothing_drawn(fake) -> None:
     """Finding (c): `Write(eq).run_time` read and never played declares the glyphs of
     `MathTex(r"\\not=", fill_opacity=0.5)` today, and its overlapping glyphs are then
