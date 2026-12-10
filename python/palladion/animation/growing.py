@@ -10,6 +10,9 @@ the kernel's view of the subject and run backwards (`recorded.py`), so the point
 read when the animation starts. `SpinInFromNothing` travels Manim's spiral path, a
 scale by progress and a turn by `(progress - 1) · angle` about the centre, which the
 recorded chain cannot hold through a scale of 0: it is written directly (`_direct.py`).
+An `Arrow`'s own `scale` keeps its tips at their size: its start is the copy that `scale`
+makes, put at the point, and each part grows by its own map (`_arrow.py`); a double
+arrow's start, scaled by 0, is refused (Manim's differs between machines).
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import numpy as np
 from palladion.theme import constants as C
 from palladion.timeline.animation import Change
 
+from . import _arrow as A
 from . import _direct as D
 from .recorded import Recorded
 
@@ -42,17 +46,52 @@ class GrowFromPoint(Recorded):
 
     # Manim's start is the subject's own `scale(0)` (GrowArrow's is Mobject's, with the tips).
     _OWN_SCALE = "builds its start"
+    # An arrow's own `scale` (the tips kept at their size) is drawn part by part (`_arrow.py`).
+    _BY_PARTS = True
 
     def _record(self, target) -> None:
-        if self._OWN_SCALE:
-            D.own_scale(self.mobjects[0], type(self).__name__, self._OWN_SCALE, grows=True)
-        self._start(target)
+        by_parts = bool(self._OWN_SCALE) and D.own_scale(self.mobjects[0], type(self).__name__, self._OWN_SCALE,
+                                                         grows=True, by_parts=self._BY_PARTS)
+        self.__dict__["_by_parts"] = by_parts
+        if not by_parts:
+            self._start(target)
         if self.point_color is not None:
             target.set_color(self.point_color)
 
     def _set_up(self) -> dict:
         super()._set_up()
+        if self.__dict__["_by_parts"]:
+            arrow = self.mobjects[0]
+            A.refuse_double_at_zero(self, arrow)
+            start = arrow._scaled_copy(0)  # Manim's start: the arrow's own `scale(0)`, then put at the point
+            start.move_to(self._arrow_point(arrow))
+            return {"parts": A.parts(self, arrow, start)}
         return self._more()
+
+    def _arrow_point(self, arrow):
+        """Manim's point, which the start of an arrow scaled by its own `scale` is moved to
+        (`move_to`: the copy's box, its tips with it, centred there)."""
+        from palladion.mobject.handle import Mobject
+
+        if isinstance(self.point, Mobject):
+            raise NotImplementedError(
+                f"{type(self).__name__} of {arrow!r} from {self.point!r}: the start of an arrow scaled by its own "
+                "`scale` is built from the arrow and the point as the scene holds them, and a mobject's place can "
+                "change before the animation starts; give the point as numbers")
+        return self.point
+
+    def changes(self) -> list[Change]:
+        out = super().changes()
+        made = self._ready()
+        if made and "parts" in made:  # the copy is the start: its weight is 1 - progress
+            out += A.changes(self, made["parts"], lambda p, i, n: 1 - self.alpha(p, i, n))
+        return out
+
+    def _check(self, compiler) -> None:
+        super()._check(compiler)
+        made = self._ready()
+        if made and "parts" in made:
+            A.check(self, compiler, made["parts"])
 
     def _start(self, target) -> None:
         """Manim's `create_starting_mobject`, on the chain: the subject at nothing, at the point."""
@@ -68,8 +107,12 @@ class GrowFromCenter(GrowFromPoint):
     """Puts `mobject` on screen and grows it from its centre."""
 
     def __init__(self, mobject, point_color=None, **kwargs):
-        # Manim's point is the centre, where `scale(0)` leaves the start already.
+        # Manim's point is the centre, where `scale(0)` leaves the start already (an
+        # arrow's own `scale` too, but for its tips, which `move_to` then centres).
         super().__init__(mobject, None, point_color, **kwargs)
+
+    def _arrow_point(self, arrow):
+        return arrow.get_center()
 
 
 class GrowFromEdge(GrowFromPoint):
@@ -81,6 +124,9 @@ class GrowFromEdge(GrowFromPoint):
 
     def _start(self, target) -> None:
         target.scale(0, about_edge=self.edge)  # every point at the box's critical point, as Manim's move_to puts it
+
+    def _arrow_point(self, arrow):
+        return arrow.get_critical_point(self.edge)
 
 
 class GrowArrow(GrowFromPoint):
@@ -123,6 +169,8 @@ def _start_of(arrow) -> list:
 class SpinInFromNothing(GrowFromCenter):
     """Puts `mobject` on screen, growing it from its centre while it turns through
     `angle` (Manim's spiral path), from `point_color` when one is given."""
+
+    _BY_PARTS = False  # a spiral of an arrow's parts by their own maps: no form here
 
     def __init__(self, mobject, angle: float = C.PI / 2, point_color=None, **kwargs):
         super().__init__(mobject, point_color, **kwargs)

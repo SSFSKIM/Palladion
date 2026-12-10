@@ -49,6 +49,7 @@ from palladion.theme.default import current_theme
 from palladion.timeline.animation import Change, _handles_only
 from palladion.timeline.composition import AnimationGroup, Succession
 
+from . import _arrow as A
 from . import _direct as D
 from ._base import HandOver, ManimAnimation, ManimGroup
 from .creation import Create, ShowPartial
@@ -136,18 +137,45 @@ class FocusOn(ManimAnimation):
 # -- Indicate --------------------------------------------------------------------------------
 class Indicate(Recorded):
     """Scales `mobject` by `scale_factor` about its centre and turns it `color`, there
-    and back (Manim's `Transform` to that copy under `there_and_back`)."""
+    and back (Manim's `Transform` to that copy under `there_and_back`). An `Arrow`'s own
+    `scale` keeps its tips at their size: each part goes by its own map to the copy that
+    `scale` makes (`_arrow.py`)."""
 
     def __init__(self, mobject, scale_factor: float = 1.2, color=PURE_YELLOW, rate_func=there_and_back, **kwargs):
         super().__init__(mobject, rate_func=rate_func, **kwargs)
         self.scale_factor, self.color = scale_factor, color
 
     def _record(self, target) -> None:
+        by_parts = False
         # Manim's scale(1) moves nothing
         if not (isinstance(self.scale_factor, (int, float)) and self.scale_factor == 1):
-            D.own_scale(self.mobjects[0], "Indicate", "scales its target", grows=False)
-            target.scale(self.scale_factor)
+            by_parts = D.own_scale(self.mobjects[0], "Indicate", "scales its target", grows=False, by_parts=True)
+            if not by_parts:
+                target.scale(self.scale_factor)
+        self.__dict__["_by_parts"] = by_parts
         target.set_color(self.color)
+
+    def _set_up(self):
+        super()._set_up()
+        if not self.__dict__["_by_parts"]:
+            return None
+        # An arrow's own `scale` keeps its tips at their size: each part by its own map (`_arrow.py`).
+        arrow = self.mobjects[0]
+        if isinstance(self.scale_factor, (int, float)) and self.scale_factor == 0:
+            A.refuse_double_at_zero(self, arrow)
+        return {"parts": A.parts(self, arrow, arrow._scaled_copy(self.scale_factor))}
+
+    def changes(self) -> list[Change]:
+        out = super().changes()
+        made = self._ready()
+        if made:  # the copy is the target: its weight is the progress
+            out += A.changes(self, made["parts"], self.alpha)
+        return out
+
+    def _check(self, compiler) -> None:
+        super()._check(compiler)
+        if self._ready():
+            A.check(self, compiler, self._ready()["parts"])
 
 
 # -- the passing flashes ---------------------------------------------------------------------
