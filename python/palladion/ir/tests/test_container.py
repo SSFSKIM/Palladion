@@ -56,10 +56,17 @@ def test_the_span_keeps_nothing_per_resource() -> None:
     import tracemalloc
 
     wire = container.write_wire(IR, [b"x"] * 20_000)
-    tracemalloc.start()
+    tracing = tracemalloc.is_tracing()  # on already under PYTHONTRACEMALLOC: measured, and left on
+    if tracing:
+        before = tracemalloc.get_traced_memory()[0]
+        tracemalloc.reset_peak()
+    else:
+        tracemalloc.start()
+        before = 0
     try:
         container.ir_span(wire)
-        _, peak = tracemalloc.get_traced_memory()
+        peak = tracemalloc.get_traced_memory()[1] - before
     finally:
-        tracemalloc.stop()
+        if not tracing:
+            tracemalloc.stop()
     assert peak < 64 * 1024, peak
