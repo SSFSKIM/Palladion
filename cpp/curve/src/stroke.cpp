@@ -1,6 +1,7 @@
 #include "palladion/curve/stroke.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -405,7 +406,10 @@ class Outline {
   // Every contour winds one way: the left offset forward, then back along the right one, which is
   // the left offset of the reversed polyline.
   void subpath(const Poly& poly, Path& out) {
-    if (poly.p.size() == 1) return dot_(poly.p[0], out);
+    if (poly.p.size() == 1) {
+      if (poly.closed && cap_ != Cap::Round) return;  // Cairo: a closed point is a dot or nothing
+      return dot_(poly.p[0], out);
+    }
     Poly rev = reversed(poly);
     side(poly);
     if (poly.closed) flush(out);
@@ -614,6 +618,77 @@ class Outline {
 };
 
 }  // namespace
+
+bool manim_points_equal_2d(double x0, double y0, double x1, double y1) {
+  // Manim: `if abs(p0[0] - p1[0]) > atol + rtol * abs(p1[0]): return False`, then the same for y
+  // with <=. Kept as written, so a NaN in x passes x's test exactly as it does in Manim.
+  const double rtol = 1.0e-5, atol = 1e-6;
+  if (std::fabs(x0 - x1) > atol + rtol * std::fabs(x1)) return false;
+  return std::fabs(y0 - y1) <= atol + rtol * std::fabs(y1);
+}
+
+Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
+                 float tolerance) {
+  const std::vector<Verb>& verbs = local.verbs();
+  const std::vector<Point>& lp = local.points();
+  if (device.verbs() != verbs || device.points().size() != lp.size())
+    throw std::invalid_argument("stroke_draw: the device path's verbs or points differ from the local path's");
+  const std::vector<Point>& dp = device.points();
+  auto scene = [&](size_t i) {  // in double, so the test sees the float32 points exactly
+    const double x = lp[i].x, y = lp[i].y;
+    return std::array<double, 2>{double(to_scene.a) * x + double(to_scene.c) * y + double(to_scene.e),
+                                 double(to_scene.b) * x + double(to_scene.d) * y + double(to_scene.f)};
+  };
+  // A subpath to close: its last point (snapped onto its first) and the verb after which a Close
+  // goes in (none when it ends with its own Close).
+  struct Closing {
+    size_t first, last, after_verb;
+    bool add_close;
+  };
+  std::vector<Closing> closings;
+  size_t first = 0, last = 0, pt = 0;
+  bool drawn = false;
+  auto end_subpath = [&](size_t verb_index, bool has_close) {
+    if (!drawn) return;
+    drawn = false;
+    const auto f = scene(first), l = scene(last);
+    if (!manim_points_equal_2d(f[0], f[1], l[0], l[1])) return;
+    if (dp[last] == dp[first] && has_close) return;  // already as it would be made
+    closings.push_back({first, last, verb_index, !has_close});
+  };
+  for (size_t i = 0; i < verbs.size(); ++i) {
+    switch (verbs[i]) {
+      case Verb::Move:
+        if (i) end_subpath(i - 1, false);
+        first = pt++;
+        break;
+      case Verb::Close:
+        end_subpath(i, true);  // a drawing verb after it starts a new subpath at `first`
+        break;
+      default:
+        pt += size_t(verb_points(verbs[i]));
+        last = pt - 1;
+        drawn = true;
+        break;
+    }
+  }
+  if (!verbs.empty()) end_subpath(verbs.size() - 1, verbs.back() == Verb::Close);
+  if (closings.empty()) return stroke(device, style, tolerance);
+
+  std::vector<Point> points = dp;
+  std::vector<Verb> out;
+  out.reserve(verbs.size() + closings.size());
+  size_t next = 0;
+  for (size_t i = 0; i < verbs.size(); ++i) {
+    out.push_back(verbs[i]);
+    while (next < closings.size() && closings[next].after_verb == i) {
+      points[closings[next].last] = dp[closings[next].first];
+      if (closings[next].add_close) out.push_back(Verb::Close);
+      ++next;
+    }
+  }
+  return stroke(Path::from(out, points), style, tolerance);
+}
 
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance) {
   if (!std::isfinite(style.width) || style.width < 0) throw std::invalid_argument("stroke width must be finite and >= 0");

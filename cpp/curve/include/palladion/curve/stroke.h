@@ -30,10 +30,41 @@ struct StrokeStyle {
 
 // The outline of `path` stroked with `style`, in the path's own units, made of lines only and
 // within `tolerance` of the exact stroke. A subpath whose points all coincide draws a dot with
-// round caps and an axis-aligned square with square caps, nothing with butt caps. Throws
+// round caps; with square caps it draws an axis-aligned square when it is open (SVG's rule) and
+// nothing when it is closed, and with butt caps nothing. A closed one is what the pinned Manim's
+// Cairo camera strokes (it closes every such subpath, stroke_draw below), and Cairo draws a closed
+// degenerate subpath as a dot under round caps and not at all otherwise. Throws
 // std::invalid_argument for a negative or non-finite width or a tolerance that is not positive,
 // std::length_error for a curve that needs more than 2^22 segments, std::range_error for an
 // outline that leaves float's range; every vertex it returns is finite.
 Path stroke(const Path& path, const StrokeStyle& style, float tolerance);
+
+// Whether the pinned Manim takes two points for one: Manim CE 0.20.1's
+// VMobject.consider_points_equals_2d(p0, p1) with VMobject's default tolerance_for_point_equality.
+// Per coordinate, x then y, |p0 - p1| <= 1e-6 + 1e-5 |p1|: the relative term is taken against the
+// second point, so the test is not symmetric. The same expressions in double, in Manim's order.
+bool manim_points_equal_2d(double x0, double y0, double x1, double y1);
+
+// The stroke of a 2D draw, as the pinned Manim's camera strokes it: the one entry through which
+// every caller that strokes a draw goes (Tier 0's overlay lists, K9's PDL converter), so that all
+// of them join the same subpaths (C1 K5.c).
+//
+// Manim's camera (camera.py, set_cairo_context_path) closes every subpath whose first and last
+// points are one by manim_points_equal_2d(first, last), at every frame, whatever made the path, on
+// the points as they lie in the scene before the camera maps them to pixels. Here likewise: each
+// subpath of `local` that draws something (a verb other than a move) and whose first and last
+// points, placed in scene units by `to_scene` (evaluated in double), pass that test is stroked
+// closed. Its last point in `device` becomes its first exactly, so the close adds no segment, and
+// a Close follows it unless one already does; its corner is then joined, not capped. A subpath
+// begins at a move, or at a drawing verb after a close (at the closed subpath's start).
+//
+// `local` is the path in its own units as the package carries it; `to_scene` the draw's
+// transform to scene units (the overlay's frame units, origin at the frame's centre); `device`
+// the same path mapped by the caller into the units the outline is wanted in, with `local`'s
+// verbs and one point per point of `local`. When no subpath is closed by the test, the result is
+// stroke(device, style, tolerance) itself. Throws as stroke() does, and std::invalid_argument
+// when `device` does not have `local`'s verbs and point count.
+Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, const StrokeStyle& style,
+                 float tolerance);
 
 }  // namespace palladion::curve

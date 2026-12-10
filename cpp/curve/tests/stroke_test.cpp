@@ -474,3 +474,148 @@ TEST(Stroke, DegenerateCurvesGiveFiniteOutlines) {
     ASSERT_TRUE(f.min_winding >= 0 || f.max_winding <= 0) << "iteration " << iter;
   }
 }
+
+// --- K5.c: a stroked subpath whose ends coincide is joined, as the pinned Manim draws it ---
+
+namespace {
+
+bool same(const Path& a, const Path& b) { return a.verbs() == b.verbs() && a.points() == b.points(); }
+
+// The draw's stroke with its path in scene units already (`to_scene` the identity) and device
+// units equal to them.
+Path drawn(const Path& p, const StrokeStyle& st) { return stroke_draw(p, Affine{}, p, st, 1e-3f); }
+// The same path through stroke() alone.
+Path plain(const Path& p, const StrokeStyle& st) { return stroke(p, st, 1e-3f); }
+
+}  // namespace
+
+TEST(StrokeDraw, ThePredicateIsManimsPerCoordinateWithTheRelativeTermOnTheSecondPoint) {
+  // consider_points_equals_2d(p0, p1): |p0 - p1| <= 1e-6 + 1e-5 |p1| for x, then for y.
+  const double tiny = std::nextafter(1e-6, 1.0);
+  EXPECT_TRUE(manim_points_equal_2d(0, 0, 0, 0));
+  EXPECT_TRUE(manim_points_equal_2d(1e-6, 0, 0, 0));  // the absolute term alone, at 0
+  EXPECT_FALSE(manim_points_equal_2d(tiny, 0, 0, 0));
+  EXPECT_TRUE(manim_points_equal_2d(0, -1e-6, 0, 0));
+  EXPECT_FALSE(manim_points_equal_2d(0, -tiny, 0, 0));
+  // Each coordinate on its own: x within and y not, and the reverse.
+  EXPECT_FALSE(manim_points_equal_2d(1, 1 + 2e-5, 1, 1));
+  EXPECT_FALSE(manim_points_equal_2d(1 + 2e-5, 1, 1, 1));
+  EXPECT_TRUE(manim_points_equal_2d(1 + 1e-5, 1 + 1e-5, 1, 1));
+  // At large coordinates the relative term carries it: at 1e6 the bound is 10.000001, and the
+  // differences below are exact in double.
+  EXPECT_TRUE(manim_points_equal_2d(1e6 + 10, 0, 1e6, 0));
+  EXPECT_FALSE(manim_points_equal_2d(1e6 + 10.0000015, 0, 1e6, 0));
+  EXPECT_TRUE(manim_points_equal_2d(5, -1e6 - 10, 5, -1e6));
+  EXPECT_FALSE(manim_points_equal_2d(5, -1e6 - 10.0000015, 5, -1e6));
+  // In the other order the bound is the larger point's, 1e-6 + 1e-5 (1e6 + 10.0000015) =
+  // 10.000101: the same two points are one that way only.
+  EXPECT_TRUE(manim_points_equal_2d(1e6, 0, 1e6 + 10.0000015, 0));
+  EXPECT_TRUE(manim_points_equal_2d(5, -1e6, 5, -1e6 - 10.0000015));
+  EXPECT_FALSE(manim_points_equal_2d(1e6, 0, 1e6 + 10.0002, 0));
+}
+
+TEST(StrokeDraw, AnOpenSubpathWhoseEndsCoincideStrokesAsTheSameSubpathClosed) {
+  // A square drawn open, its last point a rounding step short of its first.
+  const float short_by = 1e-6f;  // within 1e-6 + 1e-5 * 10 of the start
+  const Path open = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, short_by}});
+  const Path closed = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}}, true);
+  for (Cap c : {Cap::Butt, Cap::Square, Cap::Round})
+    for (Join j : {Join::Miter, Join::Round, Join::Bevel}) {
+      const StrokeStyle st = style(2, c, j);
+      EXPECT_TRUE(same(drawn(open, st), plain(closed, st))) << int(c) << " " << int(j);
+      EXPECT_FALSE(same(plain(open, st), plain(closed, st)));  // stroke() alone caps it
+    }
+  // The corner at the seam is mitred like the other three: the closed square's area, not the
+  // open one's with two butt caps.
+  EXPECT_NEAR(area(drawn(open, style(2, Cap::Butt, Join::Miter)), -3, 13), 80, 1e-3);
+}
+
+TEST(StrokeDraw, EndsJustOutsideTheToleranceKeepTheirCaps) {
+  // The bound is taken at the last point: at y = 3e-6 it is 1e-6 + 3e-11, so a gap of 3e-6 from a
+  // start at y = 0 is outside it, and the subpath is stroked as it is, capped.
+  const Path open = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 3e-6f}});
+  for (Cap c : {Cap::Butt, Cap::Square, Cap::Round}) {
+    const StrokeStyle st = style(2, c, Join::Miter);
+    EXPECT_TRUE(same(drawn(open, st), plain(open, st))) << int(c);
+  }
+  // The same gap at y = 1 is within 1e-6 + 1e-5 and joins.
+  const Path near_one = line({{0, 1}, {10, 1}, {10, 11}, {0, 11}, {0, 1 + 3e-6f}});
+  const Path closed = line({{0, 1}, {10, 1}, {10, 11}, {0, 11}}, true);
+  EXPECT_TRUE(same(drawn(near_one, style(2, Cap::Butt, Join::Miter)), plain(closed, style(2, Cap::Butt, Join::Miter))));
+}
+
+TEST(StrokeDraw, TheTestIsInSceneUnitsAfterTheDrawsTransformNotInDeviceUnits) {
+  // V5's scale-before-the-reveal case: a square of side 1e-5 in local units whose last point is
+  // 8e-7 short of its first. Within Manim's tolerance where it lies, but the draw scales it by 1e5
+  // into the scene, where the gap is 0.08: Manim leaves it open.
+  const Path local = line({{0, 0}, {1e-5f, 0}, {1e-5f, 1e-5f}, {0, 1e-5f}, {0, 8e-7f}});
+  auto mapped = [&](float px) {  // the path in device units at `px` per local unit
+    std::vector<Point> d;
+    for (Point q : local.points()) d.push_back(Affine::scale(px).apply(q));
+    return Path::from(local.verbs(), d);
+  };
+  auto closed = [&](float px) {  // the same, its last point moved onto its first, and closed
+    std::vector<Point> d = mapped(px).points();
+    d.back() = d.front();
+    std::vector<Verb> v = local.verbs();
+    v.push_back(Verb::Close);
+    return Path::from(v, d);
+  };
+  const StrokeStyle st = style(4, Cap::Butt, Join::Miter);
+  EXPECT_TRUE(same(stroke_draw(local, Affine::scale(1e5f), mapped(2e7f), st, 1e-3f), plain(mapped(2e7f), st)));
+  // Placed in the scene at scale 1 it joins, at every device size: pixels do not enter the test.
+  for (float px : {1.f, 1e3f, 2e7f, 1e9f})
+    EXPECT_TRUE(same(stroke_draw(local, Affine{}, mapped(px), st, 1e-3f), plain(closed(px), st))) << px;
+}
+
+TEST(StrokeDraw, EverySubpathIsDecidedOnItsOwnEnds) {
+  // Three subpaths: one whose ends coincide, one open, and one drawn after a close (which starts
+  // at the closed subpath's start) whose ends coincide too.
+  Path p;
+  p.move_to({0, 0}).line_to({4, 0}).line_to({4, 4}).line_to({0, 1e-6f});
+  p.move_to({10, 0}).line_to({14, 0}).line_to({14, 4});
+  p.move_to({20, 0}).line_to({24, 0}).close().line_to({20, 4}).line_to({20 + 1e-5f, 0});
+  Path q;
+  q.move_to({0, 0}).line_to({4, 0}).line_to({4, 4}).line_to({0, 0}).close();
+  q.move_to({10, 0}).line_to({14, 0}).line_to({14, 4});
+  q.move_to({20, 0}).line_to({24, 0}).close().line_to({20, 4}).line_to({20, 0}).close();
+  const StrokeStyle st = style(1, Cap::Square, Join::Miter);
+  EXPECT_TRUE(same(drawn(p, st), plain(q, st)));
+}
+
+TEST(StrokeDraw, AClosedSubpathWhoseEndsAlmostMeetEndsExactlyAtItsStart) {
+  // Its own Close would add a closing segment 1e-6 long, in a direction rounding chose; Manim's
+  // camera sees one point there, so the last point is moved onto the first and the close adds
+  // nothing.
+  Path p = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {1e-6f, 1e-6f}}, true);
+  const Path closed = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}}, true);
+  for (Join j : {Join::Miter, Join::Round, Join::Bevel})
+    EXPECT_TRUE(same(drawn(p, style(2, Cap::Butt, j)), plain(closed, style(2, Cap::Butt, j)))) << int(j);
+}
+
+TEST(StrokeDraw, ASubpathAllOfOnePointIsADotWithRoundCapsAndNothingOtherwise) {
+  // Manim closes it (its ends are one) and Cairo strokes a closed point as a dot under round caps
+  // and not at all under butt or square caps, whatever the join (rendered with the pinned Manim).
+  Path dot;
+  dot.move_to({5, 5}).cubic_to({5, 5}, {5, 5}, {5, 5});
+  for (Join j : {Join::Miter, Join::Round, Join::Bevel}) {
+    EXPECT_NEAR(area(drawn(dot, style(2, Cap::Round, j)), 3, 7), kPi, 3e-3);
+    EXPECT_TRUE(drawn(dot, style(2, Cap::Square, j)).empty());
+    EXPECT_TRUE(drawn(dot, style(2, Cap::Butt, j)).empty());
+  }
+  // stroke() alone keeps SVG's square for an open point, and Cairo's rule for a closed one.
+  EXPECT_NEAR(area(stroke(dot, style(2, Cap::Square, Join::Miter), 1e-3f), 3, 7), 4, 1e-3);
+  Path closed_dot = dot;
+  closed_dot.close();
+  EXPECT_TRUE(stroke(closed_dot, style(2, Cap::Square, Join::Miter), 1e-3f).empty());
+  // A lone move draws nothing and is not closed into a dot.
+  Path lone;
+  lone.move_to({1, 1});
+  EXPECT_TRUE(drawn(lone, style(2, Cap::Round, Join::Round)).empty());
+}
+
+TEST(StrokeDraw, RefusesADevicePathThatIsNotTheLocalOne) {
+  const Path a = line({{0, 0}, {1, 0}});
+  const Path b = line({{0, 0}, {1, 0}, {2, 0}});
+  EXPECT_THROW(stroke_draw(a, Affine{}, b, style(1, Cap::Butt, Join::Miter), 1e-3f), std::invalid_argument);
+}
