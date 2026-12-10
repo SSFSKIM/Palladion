@@ -2123,7 +2123,11 @@ def post_statuses(cfg: Config, nodes: dict, hosts: list[str], here: list[str], h
             print(f"gate: not posting {ctx!r}: {where}, which counts as evidence, not a status (ci/hosts.toml: "
                   f"only a role's machine and its prefer post)", flush=True)
             continue
-        state, desc = context_state([n for n in nodes.values() if n.host in chosts], lost or {})
+        mine = [n for n in nodes.values() if n.host in chosts]
+        if not mine:  # a status says jobs ran: with none planned there is nothing to say
+            print(f"gate: not posting {ctx!r}: no job of {', '.join(chosts)} was planned", flush=True)
+            continue
+        state, desc = context_state(mine, lost or {})
         r = subprocess.run(["gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/statuses/{head}",
                             "-f", f"state={state}", "-f", f"context={ctx}", "-f", f"description={desc}",
                             "--silent"], cwd=ROOT, capture_output=True, text=True)

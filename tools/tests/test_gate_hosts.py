@@ -720,6 +720,7 @@ def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(
     # nothing for l4 or cross, and says where they ran; the whole run, not post_statuses alone
     checkout, machines, env = world
     write(checkout, "ci/hosts.toml", HOSTS
+          .replace('build_load = 16', 'build_load = 16\nhold_dir = "~/locks/holds"')  # as the L4: a hold to write
           .replace('status = "premerge (g)"', 'status = "premerge (g)"\nothers = ["cpu"]')
           .replace('status = "premerge (x)"', 'status = "premerge (x)"\nothers = ["cpu"]')
           .replace('machine = "cpu"\ngpu = false', 'machine = "cpu"\ngpu = false\nstatus = "premerge (lin)"'))
@@ -737,6 +738,9 @@ def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(
     gh_log = tmp_path / "gh.log"
     r = run_group([str(checkout / "tools/gate"), "run", "premerge", "--post", "--machine", "g=cpu"], cwd=checkout,
                   env={**env, "PATH": f"{bindir}:{env['PATH']}", "GH_LOG": str(gh_log)}, timeout=300)
+    assert r.returncode == 0, r.stdout + r.stderr
+    summary = json.loads(next((checkout.parent / "driver").rglob("summary.json")).read_text()) \
+        if (checkout.parent / "driver").exists() else None
     calls = gh_log.read_text().splitlines()
     posts = [c for c in calls if "/statuses/" in c]
     assert any("context=premerge (lin)" in c and "state=success" in c for c in posts), r.stdout + r.stderr + str(calls)
@@ -744,3 +748,20 @@ def test_a_posted_run_naming_an_others_machine_posts_the_rest_and_not_its_roles(
     for ctx in ("premerge (g)", "premerge (x)"):
         assert f"not posting '{ctx}': " in r.stdout and "ran on cpu, which counts as evidence, not a status" in r.stdout
     assert ssh_calls(machines, "main") == []
+    assert summary is not None
+    ran = {(n["job"], n["host"]): (n["status"], n["machine"]) for n in summary["nodes"]}
+    assert ran[("build", "g")] == ("pass", "cpu") and ran[("gpu-test", "g")] == ("pass", "cpu")
+    assert ran[("compare", "x")] == ("pass", "cpu") and ran[("build", "lin")] == ("pass", "cpu")
+
+
+def test_a_context_with_no_job_planned_is_not_posted(world, monkeypatch, capsys):
+    checkout, _, _ = world
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    cfg = gate_mod.load_config(checkout)
+    posted = []
+    monkeypatch.setattr(gate_mod.subprocess, "run", lambda cmd, **kw: posted.append(cmd) or
+                        subprocess.CompletedProcess(cmd, 0, "", ""))
+    gate_mod.post_statuses(cfg, {}, ["g", "x"], ["c"], "abc", {}, {})
+    assert posted == [] and "not posting 'premerge (g)': no job of g was planned" in capsys.readouterr().out
+
