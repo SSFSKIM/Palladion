@@ -29,12 +29,18 @@
 // path, or along an arc of `path_arc` radians when |path_arc| >= 0.01 (Manim's
 // path_along_arc about the z axis, ported in morph_bake.cpp), under the aligned verbs at every
 // p, the one-point subpaths at either end included, as Manim's renderer keeps them; and the
-// style as (1 - p) * source + p * target in sRGB-encoded values. That style is the value of
-// the node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth, each computed
-// in the property's own step after MorphProgress's (reads.h), so a read of one sees it; what
-// the node itself sets or animates on those five is not used. A progress that is not finite
-// draws nothing, and leaves the five the node's own values. Trim, dash and warps of the morph
-// node apply to the result.
+// style as (1 - p) * source + p * target in sRGB-encoded values. That style is the base value
+// of the node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (schema
+// version 21, C3 AD15), each computed in the property's own step after MorphProgress's
+// (reads.h), so a read of one sees it; what the node itself sets as their base is not used.
+// The node's own track of one applies over it as any track over its base: a clip in force or
+// held governs, a released one gives it back at its end, an additive one adds, and one that
+// starts from the current value with nothing before it starts from the style at the progress
+// in force then. So paint written on a held result after its morph shows, from the paint it
+// holds. Such a clip starts at or after the solved end of the morph's interval
+// (MORPH_PAINT_DURING): inside it the style is the morph's at every progress, as Manim's
+// Transform writes it on every frame. A progress that is not finite draws nothing, and leaves
+// the five the node's own values. Trim, dash and warps of the morph node apply to the result.
 //
 // Baked, so no runtime input may reach it (root I1): check_morphs refuses one in what the
 // endpoints' points, styles and transforms are computed from, and in what places the morph's
@@ -63,8 +69,12 @@ namespace palladion::eval {
 /// and a Baked.morphs that is not sorted by node, one bake per Morph node. MORPH_ENDPOINT, on
 /// a package that carries solved intervals: an endpoint that is a Morph not held at its end
 /// (its interval ends after the start of the morph that names it; plan_morphs decides it at
-/// build). EXPR_READ_CYCLE: morphs that name one another as source or target round a cycle,
-/// or one that names itself. RUNTIME_INPUT_IN_BAKED_SINK: a runtime input that
+/// build). MORPH_PAINT_DURING, on a package that carries solved intervals: a clip on a Morph
+/// node's fill or stroke (the five of morph_style) that starts before its interval's solved
+/// end (plan_morphs decides it at build). BAKE_INPUT_UNAVAILABLE: a Spring on a Morph's fill or
+/// stroke, which would start from the morph's style. EXPR_READ_CYCLE: morphs that name one another as
+/// source or target round a cycle, or one that names itself. RUNTIME_INPUT_IN_BAKED_SINK: a
+/// runtime input that
 /// reaches a value the bake holds: an endpoint's points (its geometry's expressions, trim,
 /// dash offset, warps), its fill and stroke, a held morph endpoint's progress, or a transform property of an endpoint, of the
 /// morph's parent or of a node above either; directly, or through what such a value reads
@@ -75,7 +85,8 @@ bool check_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnost
 
 /// Springs bake before morphs, each from its own track: BAKE_INPUT_UNAVAILABLE for each track
 /// that holds a Spring where an expression of the track (a clip's, or the property's base
-/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach).
+/// value) reads a morph, or a node that depends on one at any instant (reads.h NodeReach). (A
+/// Spring on a Morph's own fill or stroke is check_morphs', C3 AD15.)
 /// Needs no solved times: the build's validation stage runs it, before any bake. Says nothing
 /// of a package whose expressions or reads do not validate.
 bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagnostics& diagnostics);
@@ -86,12 +97,15 @@ bool check_springs_before_morphs(const schema::ScenePackage& package, ir::Diagno
 /// interval's start with the steps there applied, the target in the left limit of its end,
 /// the parent at both. What a node depends on at an instant and state follows its parent, the
 /// reads of its base values and geometry, and the reads of the clips that can give a value
-/// there (started, and not released and over), a captured read at the start of its clip
+/// there (started, and not released and over), a captured read at the start of its clip, and
+/// for a clip on a Morph's fill or stroke that starts from its style (C3 AD15) what the node
+/// depends on at that clip's start
 /// (morph_bake.cpp's SampleReach states the rules; they may count more than evaluation reads,
 /// never less). So a clip that starts after a sample, a released clip that ended before it,
 /// and what a captured node comes to depend on after the capture are no dependency. On a
 /// package not solved yet every read counts at every instant (reads.h NodeReach).
-/// MORPH_ENDPOINT, first, for each endpoint that is a Morph not held at its end (check_morphs).
+/// MORPH_ENDPOINT, first, for each endpoint that is a Morph not held at its end, and
+/// MORPH_PAINT_DURING for each paint clip of a Morph that starts before its end (check_morphs).
 /// EXPR_READ_CYCLE when morphs wait for one another, or one for itself: a morph whose source,
 /// target or parent depends on the morph is refused here, and so are held morphs that name
 /// each other, which the held rule allows only at zero length; none of them is baked. Empty levels for a package without
@@ -132,5 +146,7 @@ std::shared_ptr<const EvaluatedPath> morph_at(const MorphPrep& prep, double prog
 /// property, for a morph with no bake and for a progress that is not finite: the node's own
 /// value then stands.
 bool morph_style(const MorphPrep& prep, schema::PropertyId property, double progress, std::array<double, 4>& out);
+/// Whether `property` is one of those five: a Morph node's base value of it is its style.
+bool is_morph_style(schema::PropertyId property);
 
 }  // namespace palladion::eval
