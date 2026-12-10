@@ -383,6 +383,44 @@ def review(s):
     return out
 
 
+def _rt(m, t, label):
+    return {"a": "ReplacementTransform", "m": m, "t": t, "label": label}
+
+
+REMEDIED = {  # the recorded own0687 and gen0538 with their remedies (`test_owners`' foreground stop tests)
+    "own0687": {
+        "name": "own0687",
+        "leaves": {"x0": "Circle", "x1": "Triangle", "x2": "Square", "x3": "Triangle", "t2": "Triangle",
+                   "t3": "Triangle", "t4": "Triangle", "t5": "Circle", "t6": "Square"},
+        "groups": [["g0", ["x1", "x0", "x3"]], ["g1", ["x3"]], ["t1", ["t2", "t3", "t4"]]],
+        "steps": [["add", ["g1"]], ["add_foreground", ["x3"]], ["remove_foreground", ["x3"]], ["lists", None],
+                  ["play", [{"a": "TransformMatchingShapes", "m": "g0", "t": "t1", "label": "a1"}]],
+                  ["play", [{"a": "LaggedStart", "label": "a4", "anims": [{"a": "Indicate", "m": "x1", "label": "a2"},
+                                                                         _rt("x2", "t5", "a3")]}]],
+                  ["play", [{"a": "LaggedStart", "label": "a6", "anims": [_rt("x3", "t6", "a5")]}]],
+                  ["play", [{"a": "Succession", "label": "a9", "anims": [_rt("x2", "x1", "a7"),
+                                                                        {"a": "Indicate", "m": "g1", "label": "a8"}]}]],
+                  ["play", [{"a": "TransformMatchingShapes", "m": "g1", "t": "g0", "label": "a10"}]]]},
+    "gen0538": {
+        "name": "gen0538",
+        "leaves": {"x0": "Triangle", "x1": "Star", "t2": "Triangle", "t3": "Dot", "t5": "Triangle", "t6": "Square",
+                   "t7": "Triangle", "t9": "Dot"},
+        "groups": [["g0", ["x1", "x0"]], ["g1", ["x1"]], ["g2", ["x0", "x1"]], ["t1", ["t2", "t3"]],
+                   ["t4", ["t5", "t6"]], ["t8", ["t9"]]],
+        "steps": [["add", ["g0", "x1", "x0", "x1"]], ["add_foreground", ["g2"]], ["remove_foreground", ["g2"]],
+                  ["lists", None],
+                  ["play", [{"a": "Wait", "label": "a1"},
+                            {"a": "LaggedStart", "label": "a3", "anims": [{"a": "FadeIn", "m": "x0", "label": "a2"}]}]],
+                  ["play", [_rt("g2", "t1", "a4")]],
+                  ["play", [{"a": "LaggedStart", "label": "a6", "anims": [{"a": "Indicate", "m": "x0", "label": "a5"}]},
+                            {"a": "FadeTransformPieces", "m": "g0", "t": "t4", "label": "a7"}]],
+                  ["play", [{"a": "AnimationGroup", "label": "a10",
+                             "anims": [_rt("x0", "t7", "a8"),
+                                       {"a": "TransformMatchingShapes", "m": "g1", "t": "t8", "label": "a9"}]}]],
+                  ["play", [{"a": "FadeIn", "m": "g1", "label": "a11"}]]]},
+}
+
+
 def review3(s):
     """The third round's reproducing scenes (`test_owners`' `r3_*` cases)."""
     out = {}
@@ -501,6 +539,17 @@ def review3(s):
         for k in order:
             got = got or raises(lambda k=k: sc.play(M.ReplacementTransform(p, g) if k == "x" else M.FadeOut(d)))
         out[f"raise_every_{order}"] = got
+
+    # The foreground remedy of a stop, applied to the recorded scenes it was met in (with the
+    # order remedies they then meet), played in Manim: the lists before the timeline (`lists`),
+    # then after every play.
+    spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    for name, case in REMEDIED.items():
+        case = json.loads(json.dumps(case))
+        after = gen.play_case(case)
+        out[f"remedied_{name}"] = {"case": case, "lists": after[0], "after": after[1:]}
 
     sc = _fresh()  # the residual: a replace before the timeline where the SDK's search differs
     x, y, p = M.Square(), M.Circle(), M.Square()

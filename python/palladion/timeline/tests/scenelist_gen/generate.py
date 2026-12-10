@@ -162,6 +162,11 @@ def play_case(case: dict) -> list:
                     self.add_foreground_mobjects(*(objs[x] for x in arg))
                 elif step == "remove":
                     self.remove(*(objs[x] for x in arg))
+                elif step == "remove_foreground":
+                    self.remove_foreground_mobjects(*(objs[x] for x in arg))
+                elif step == "lists":  # the lists as the steps before leave them
+                    after.append({"mobjects": [name(m) for m in self.mobjects],
+                                  "foreground": [name(m) for m in self.foreground_mobjects]})
                 else:
                     anims = [build(a) for a in arg]
                     try:

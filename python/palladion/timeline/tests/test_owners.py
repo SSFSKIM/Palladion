@@ -873,6 +873,66 @@ def test_a_stop_through_a_foreground_entry_names_the_entry_not_the_member(pld_ir
     _package(pld_ir, ns["s"])
 
 
+@pytest.mark.parametrize("name, entry", [("own0687", "x3"), ("gen0538", "g2")])
+def test_a_foreground_remedy_draws_as_manim_does_in_any_order(name, entry, tmp_path):
+    """The remedied scene (the entry taken out of the foreground, and the order remedies it
+    then meets) in the pinned Manim (`remedied_*`): taking the entry out leaves it on
+    Manim's list and changes only the foreground list; the SDK's lists before the timeline
+    are Manim's; the model plays the remedied timeline as Manim does after every play; and
+    every order of its events the tree allows gives the same writes, raise and members."""
+    from palladion.timeline.tests.test_scenelist import Replay
+
+    rec = R3[f"remedied_{name}"]
+    assert entry in rec["lists"]["mobjects"] and rec["lists"]["foreground"] == []
+    script = Script(_recorded(name))
+    path = tmp_path / f"{name}.py"
+    ns, met, other = _remedied(script, path, name)
+    assert other is None and script.unforeground == [entry]
+    s = ns["s"]
+    named = {id(v): k for k, v in ns.items() if not k.startswith("_")}
+    assert [named.get(id(m)) for m in s._manim_list] == rec["lists"]["mobjects"]
+    assert [named.get(id(m)) for m in s._manim_foreground] == rec["lists"]["foreground"]
+    assert Replay({**rec["case"], "after": [rec["lists"], *rec["after"]]}).run() == len(rec["after"])
+    assert _orders_agree(s)
+
+
+def _orders_agree(s) -> bool:
+    """The oracle: every linear extension of the scene's events (the tree's order) gives the
+    same writes, raise and members as the order applied."""
+    from palladion.timeline import scenelist as SL
+
+    fps = float(s.frame_rate)
+    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame), fps)
+    m = s._manim
+
+    def answers(perm):
+        sl = SL.SceneList(list(m.mobjects), list(m.foreground),
+                          members=lambda h: tuple(m.of(h)) if id(h) in m.members else O._members_now(h))
+        plans, writes = {}, []
+        for ev in perm:
+            n = len(sl.writes)
+            try:
+                SL._apply(ev, sl, plans, fps)
+            except (SL.ManimRaises, SL.Unmodelled) as e:
+                return sorted(writes), (ev.index, type(e).__name__), None
+            writes.append((ev.index, tuple(w.key() for w in sl.writes[n:])))
+        return sorted(writes), None, sorted((k, tuple(map(id, v))) for k, v in sl.edited.items())
+
+    base, out, cur, n = answers(order.events), [True], [], len(order.events)
+
+    def rec(placed):
+        if len(cur) == n:
+            out[0] = out[0] and answers(cur) == base
+            return
+        for k in range(n):
+            if out[0] and not placed >> k & 1 and order.anc[k] & ~placed == 0:
+                cur.append(order.events[k])
+                rec(placed | 1 << k)
+                cur.pop()
+    rec(0)
+    return out[0]
+
+
 def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     """own0446: the start of the FadeTransform beside the TransformMatchingShapes adds a
     member of its source, taking its groups apart. The remedy is the order refusal's: a

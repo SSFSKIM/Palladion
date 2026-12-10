@@ -98,6 +98,11 @@ class Replay:
                 self.scene.add_foreground_mobjects(*(self.objs[x] for x in arg))
             elif step == "remove":
                 self.scene.remove(*(self.objs[x] for x in arg))
+            elif step == "remove_foreground":
+                self.scene.remove_foreground_mobjects(*(self.objs[x] for x in arg))
+            elif step == "lists":
+                got = self.state()
+                assert {k: got[k] for k in ("mobjects", "foreground")} == next(after), self.case["name"]
             else:
                 want = next(after)
                 plays += 1
