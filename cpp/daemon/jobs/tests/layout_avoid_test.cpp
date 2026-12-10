@@ -2480,4 +2480,54 @@ TEST(ViewGroupLayout, ARefusalsChainPrintsACycleOnce) {
       << said[0];
 }
 
+// With no view group, avoidance's order and trial checks are trunk's, word for word. Trunk's two
+// checks treat a framed read differently: the trial's (NodeReach::chains) follows a read's target to
+// all its ancestors, the order's (NodeReach::reached) only to below the read's frame.
+//
+// The trial: an avoiding group A holding X, and an obstacle whose translation is a World read of X
+// framed on A, is refused as trunk refuses it.
+TEST(ViewGroupLayout, WithoutAViewGroupTheTrialIsTrunks) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t a = p.group();
+  p.pkg->composition->nodes[a]->key = "a";
+  const std::uint32_t x = square(p, 0.2, {0.5, 0}, a);
+  p.pkg->composition->nodes[x]->key = "x";
+  const std::uint32_t o = square(p, 0.3, {0, 0}, 0);
+  p.pkg->composition->nodes[o]->key = "o";
+  filled(p, o);
+  const ev::E tx = framed(p, x, S::ReadChannel::World, 12, a);
+  p.base(o, P::Translation, et::expr({(tx + 3.0).id, p.b.constant(0.0).id, p.b.constant(0.0).id}));
+  avoid(p, a, {{0, 0}, {0, 2}}, {o});
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(p, d));
+  const auto said = messages_of(d, "BAKE_INPUT_UNAVAILABLE");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_EQ(said[0], "Group[a] (node 1, scene.py:11): its obstacle Path[o] (node 3, scene.py:13) reaches the node "
+                     "itself, whose place is what is being chosen: Path[o] (node 3, scene.py:13) -> Path[x] (node 2, "
+                     "scene.py:12) -> Group[a] (node 1, scene.py:11). Take it out of avoid=, or make it independent of "
+                     "this node");
+}
+
+// The order: an obstacle of the first avoider reads X framed on X's parent F, whose parent P avoids
+// later; the read does not reach P (trunk's reached), and the scene builds as on trunk.
+TEST(ViewGroupLayout, WithoutAViewGroupTheOrderIsTrunks) {
+  et::Package p;
+  p.t().root = p.frames(10);
+  const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
+  const std::uint32_t o = square(p, 0.3, {0, 0}, 0);
+  filled(p, o);
+  const std::uint32_t later = p.group();
+  const std::uint32_t f = p.group(later);
+  const std::uint32_t x = square(p, 0.2, {0.5, 0}, f);
+  const std::uint32_t q = square(p, 0.3, {5, 5}, 0);
+  filled(p, q);
+  const ev::E tx = framed(p, x, S::ReadChannel::World, 12, f);
+  p.base(o, P::Translation, et::expr({(tx + 3.0).id, p.b.constant(0.0).id, p.b.constant(0.0).id}));
+  avoid(p, label, {{0, 0}, {0, 2}}, {o});
+  avoid(p, later, {{-5, -5}, {-5, -7}}, {q});
+  ir::Diagnostics d;
+  EXPECT_TRUE(run(p, d)) << et::messages(d);
+}
+
 }  // namespace
