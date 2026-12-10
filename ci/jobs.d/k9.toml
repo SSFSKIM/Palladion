@@ -30,18 +30,16 @@ timeout = 40
 # (examples/tools/examples_xbackend.py). One package on both sides (root I3: the package crosses
 # hosts), so the verdict is about the backends and not the builders' maths libraries. Rendering
 # reads no blob, so the job carries none.
-# In `xbackend` only, not `premerge`: foundation_seams' frame 1695 fails all three xbackend-3d
-# checks, with the same figures whether each host renders its own package (run
-# 20261210-001035-c1-k9c-0b60e09-5384) or both render the mini's (run
-# 20261210-085246-c1-k9c-xb-744b83e-35718): 6.81e-4 of pixels beyond one code (limit 1e-4),
-# largest difference 143 codes (limit 8), 2.56e-4 of entity ids differing (limit 1e-5). The
-# difference is the backends', not the builders'. K6.g puts the job back in `premerge` when that
-# frame agrees (issue #2).
+# In `premerge` again since K6.g: foundation_seams' frame 1695 had failed all three xbackend-3d
+# checks (6.81e-4 of pixels beyond one code, largest difference 143 codes, 2.56e-4 of entity ids
+# differing) because a tilted card's layers took their depths from their own quads, which the two
+# backends round differently; every layer of a card now takes the card's plane's depth, the same
+# bits on both, and the card's order decides (cpp/render/tier1/include/palladion/render/tier1/tier1.h).
 name = "examples-xbackend"
 hosts = ["cross"]
 consumes = [{ job = "replay", hosts = ["mac"] }]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond pld-compare > /dev/null && python3 examples/tools/examples_xbackend.py "$PALLADION_GATE_INPUTS/replay/mac/replay" --out "$PALLADION_ARTIFACTS/examples-xbackend"'
-groups = ["xbackend"]
+groups = ["xbackend", "premerge"]
 
 [[job]]
 # FD15's decode-and-compare on scenes (G4), K9's entry of encode-check: every scene of
