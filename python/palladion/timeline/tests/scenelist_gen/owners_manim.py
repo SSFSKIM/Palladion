@@ -3,7 +3,8 @@
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/owners_manim.py
 
-writes `owners_manim.json` beside this file. Each scene is the unported form of a test's
+writes `owners_manim.json` beside this file (given case names, only their entries,
+keeping the rest: the generated cases' shape keys are this process's hashes). Each scene is the unported form of a test's
 case; its entry is, per named object, whether it is on the scene at the end (in the
 family of `Scene.mobjects`), or, for a placed dot, its centre at the end. The tests apply
 each refusal's remedy as worded and compare what the remedied scene draws with this
@@ -565,6 +566,59 @@ def review3(s):
     return out
 
 
+def _fade_midway(sc, mob, watched: dict) -> dict:
+    """`FadeOut(mob)` played as `Scene.play` plays it, each watched object's stroke
+    opacity read half way through (its run is 1 s, its rate function `smooth`)."""
+    anim = M.FadeOut(mob)
+    sc.add_mobjects_from_animations([anim])
+    anim._setup_scene(sc)
+    anim.begin()
+    anim.interpolate(0.5)
+    mid = {k: round(float(v.get_stroke_opacity()), 9) for k, v in watched.items()}
+    anim.finish()
+    anim.clean_up_from_scene(sc)
+    return mid
+
+
+def review4(s):
+    """The cut's shapes the reads broke (`test_owners`' `r4_*` cases), where the drawing is
+    compared: what Manim draws for the unported scene."""
+    out = {}
+    sc = _fresh()  # an ancestor that draws itself above the owner Manim wrote into
+    p, t = M.Square(), M.Triangle()
+    inner = M.VGroup(p)
+    outer = M.Square().add(inner)
+    sc.add(outer)
+    sc.play(M.ReplacementTransform(p, t))
+    names = {id(t): "t", id(p): "p"}
+    out["ancestor"] = {"inner": _names_of(inner.submobjects, names)}
+    out["ancestor"]["mid"] = _fade_midway(sc, outer, {"outer": outer, "t": t})
+    out["ancestor"]["on"] = _on(sc, {"outer": outer, "t": t, "p": p})
+
+    sc = _fresh()  # a target whose own members Manim's clean-up changed too
+    p, r, a, b, t = M.Square(), M.Circle(), M.Dot(), M.Star(), M.Triangle()
+    g, h = M.VGroup(p, r), M.VGroup(a, b)
+    sc.add(g)
+    sc.play(M.ReplacementTransform(p, h))
+    sc.play(M.ReplacementTransform(a, t))
+    names = {id(x): k for k, x in dict(p=p, r=r, a=a, b=b, t=t, h=h).items()}
+    out["nested_target"] = {"g": _names_of(g.submobjects, names), "h": _names_of(h.submobjects, names)}
+    sc.play(M.FadeOut(g))
+    out["nested_target"]["on"] = _on(sc, dict(p=p, r=r, a=a, b=b, t=t))
+
+    sc = _fresh()  # an owner named through a group that holds it, an earlier item naming the owner itself
+    p, r, t = M.Square(), M.Circle(), M.Triangle()
+    g = M.VGroup(p, r)
+    outer = M.Group(g)
+    sc.add(outer)
+    sc.play(M.Indicate(g))
+    sc.play(M.ReplacementTransform(p, t))
+    out["alias"] = {"g": _names_of(g.submobjects, {id(t): "t", id(r): "r", id(p): "p"})}
+    sc.play(M.FadeOut(outer))
+    out["alias"]["on"] = _on(sc, dict(p=p, r=r, t=t))
+    return out
+
+
 def moved_after(s):
     """Row 4b: the owner moved after the replacement."""
     p, r, t, g, d = _placed()
@@ -575,7 +629,7 @@ def moved_after(s):
 
 
 CASES = [plain, nested, chain, equation, taken_out, same_play, succession, row3, row9, row17, read_after,
-         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3]
+         moved_after, variadic, both, drawn, ordered_after, three_branches, shared, quiet, review, review3, review4]
 
 
 def _writable(case) -> bool:
@@ -612,6 +666,19 @@ def generated() -> tuple[list, dict]:
 
 
 def main() -> None:
+    import sys
+
+    only = sys.argv[1:]  # case names: those entries rewritten, the rest of the file kept as it is
+    if only:
+        out = json.loads(OUT.read_text())
+        for case in CASES:
+            if case.__name__ in only:
+                s = _Scene()
+                s.setup()
+                out[case.__name__] = case(s)
+        OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
+        print(f"{only} -> {OUT.name}")
+        return
     out = {"manim": M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/owners_manim.py"}
     for case in CASES:
         s = _Scene()
