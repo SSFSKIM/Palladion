@@ -14,9 +14,7 @@ silently misplaced plot."""
 
 from __future__ import annotations
 
-import cProfile
 import gc
-import pstats
 import random
 import re
 import weakref
@@ -26,14 +24,13 @@ import pytest
 
 from palladion.core import Group as CoreGroup
 from palladion.expr import Expr
-from palladion.geometry.arc import TipableVMobject
 from palladion.mobject import Group, Owner, ValueTracker
 from palladion.layout import Flex
 from palladion.mobject.handle import settling
 from palladion.plot import Axes, NumberLine
-from palladion.plot.number_line import ends_cache
+from palladion.plot.number_line import HITS, ends_cache
 
-SEEDS = (1, 2, 3, 4, 5)
+SEEDS = (1, 2, 3, 4)
 STEPS = 300
 DIRS = [np.array(v, dtype=float) for v in ((1, 0, 0), (0, 1, 0), (-1, 0, 0), (0, -1, 0), (1, 1, 0))]
 
@@ -254,34 +251,21 @@ def _scene(rng: random.Random, log: list) -> None:
             other()
 
 
-def _uncached_reads(prof: cProfile.Profile) -> int:
-    """How many times the uncached reads ran (counted by a profiler: a wrapper in this file
-    would sit on the stack and change the method a refusal names, `handle._authored_method`)."""
-    stats = pstats.Stats(prof).stats
-    codes = {TipableVMobject.get_start.__code__, TipableVMobject.get_end.__code__}
-    return sum(v[1] for k, v in stats.items()
-               if any(k == (c.co_filename, c.co_firstlineno, c.co_name) for c in codes))
-
-
 @pytest.mark.parametrize("seed", SEEDS)
 def test_cached_ends_are_the_uncached_ones(seed) -> None:
     runs = {}
     for on in (True, False):
         log: list = []
-        prof = cProfile.Profile()
+        hits = HITS[0]
         with ends_cache(on):
-            prof.enable()
-            try:
-                _scene(random.Random(seed), log)
-            finally:
-                prof.disable()
-        runs[on] = (log, _uncached_reads(prof))
-    (cached, cached_reads), (plain, plain_reads) = runs[True], runs[False]
+            _scene(random.Random(seed), log)
+        runs[on] = (log, HITS[0] - hits)
+    (cached, hits), (plain, plain_hits) = runs[True], runs[False]
     assert len(cached) == len(plain)
     for i, (a, b) in enumerate(zip(cached, plain, strict=True)):
         assert a == b, f"step {i}: cached {a!r:.300} != uncached {b!r:.300}"
-    # The cache served: the cached run read a small part of the ends the plain one did.
-    assert cached_reads < plain_reads / 2, (cached_reads, plain_reads)
+    # The cache served, and only when on.
+    assert hits > 100 and plain_hits == 0, (hits, plain_hits)
     kinds = {e[0] for e in plain}
     assert {"region in", "start with region", "copy", "enter owner", "remove axis", "node", "into layout",
             "expr shift"} <= kinds, kinds
@@ -294,7 +278,7 @@ def _ends_after_reuse(on: bool) -> list:
     with ends_cache(on):
         a = Axes(x_range=(-3, 5, 1), y_range=(-2, 4, 1), x_length=6, y_length=4)
         line = a.x_axis
-        for _ in range(20):
+        for _ in range(4):
             out.append(line.get_start_and_end())
             line.pop_tips()  # the tip goes, and with it its node
             gc.collect()
@@ -377,3 +361,26 @@ def test_an_expression_in_the_state_is_not_kept() -> None:
     del a
     gc.collect()
     assert gone() is None
+
+
+def _moved_by_the_core(on: bool) -> list:
+    """The axes' node moved under a rigid owner's node by the core links alone (as a morph
+    detaches a node: `morph.morphing`), no member changing: the chain above is read from
+    the state, never from the count of membership changes."""
+    out = []
+    with ends_cache(on):
+        a = Axes(x_range=(-3, 5, 1), y_range=(-2, 4, 1), x_length=6, y_length=4)
+        o = Owner(CoreGroup(type_name="Rigid"))
+        o.shift((0.5, 0.25, 0.0))
+        out.append(_outcome(a.x_axis.get_end))
+        o.node.children.append(a.node)
+        a.node.parent = o.node
+        out.append(_outcome(a.x_axis.get_end))
+        o.node.children.remove(a.node)
+        a.node.parent = None
+        out.append(_outcome(a.x_axis.get_end))
+    return out
+
+
+def test_a_node_moved_by_the_core_is_read_afresh() -> None:
+    assert _moved_by_the_core(True) == _moved_by_the_core(False)

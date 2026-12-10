@@ -74,6 +74,7 @@ def _math_tex():
 
 
 _ON = [True]
+HITS = [0]  # reads the cache served (the differential test asks that it served)
 _ENDS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # line -> [state, start, end]
 _T, _R, _A, _S = (getattr(Node, p).pid for p in ("translation", "rotation", "angle", "scale"))
 ref = weakref.ref
@@ -356,6 +357,7 @@ class NumberLine(Line):
         if kept is not None and not _same_state(kept[0], state):
             kept = None
         if kept is not None and kept[i] is not None:
+            HITS[0] += 1
             return kept[i].copy()
         value = read(self)
         if type(value) is np.ndarray and value.dtype == np.float64 and _holds_no_expr(state):
