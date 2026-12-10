@@ -30,8 +30,11 @@ transform of the node holds: the warp form, `ApplyMatrix`, is the way); under a 
 member with points and members of its own (its fade would carry them) and a family the
 view cannot stagger (a node that carries its members); for the pieces, a member that has
 points of its own and members too, and two families whose shapes do not zip (Manim
-raises `ValueError` there). Differences from Manim: the copy is made of the target as
-authored, where Manim copies it as it stands when the animation is built, so a target
+raises `ValueError` there); and, at the author's line, a source or target whose box Python
+cannot read (a surface's, which the build makes; a laid-out one's where the measure does
+not answer the layout), naming a fade of each by a shift given as numbers. Differences
+from Manim: the copy is made of the target as authored, where Manim copies it as it
+stands when the animation is built, so a target
 moved by an animation before this one is refused. The clean-up's `scene.add(target)`
 brings a target of the scene's own to the top (`places_at_end`), and one drawn inside an
 owner off screen until then comes on with its owner, as its frame, at the top. Open (V3's
@@ -117,6 +120,7 @@ class FadeTransform(ManimAnimation):
 
     def _set_up(self):
         ghosts = self._ghosts()
+        self._boxes_read(ghosts)
         count = self._count(ghosts)
         for g in ghosts:
             members = g.handle.family_members_with_points()
@@ -143,6 +147,31 @@ class FadeTransform(ManimAnimation):
                         "one: fade without a lag, or give it no points of its own")
             g.fading = [(m.node, g.index + i) for i, m in enumerate(members)]
         return ghosts, count
+
+    def _boxes_read(self, ghosts) -> None:
+        """Refuses at the author's line a ghost, or what it is ghosted onto, whose box Python
+        cannot read, which the fade fits one onto the other by: a surface's (its geometry
+        is the build's), or one a layout places where the measure does not answer the
+        layout. Names the form that builds: a fade of each by a shift given as numbers."""
+        seen = set()
+        for h in (h for g in ghosts for h in (g.handle, g.onto)):
+            if id(h) in seen:
+                continue
+            seen.add(id(h))
+            why = _box_unread(h)
+            if why is None:  # a box Python holds
+                continue
+            try:
+                h.get_center()  # the read `replace` makes, which a measure that answers the layout serves
+            except TypeError as e:
+                from palladion.animation._warp import NO_GEOMETRY
+                from palladion.ir.diagnostics import DiagnosticError
+
+                raise DiagnosticError(
+                    NO_GEOMETRY, f"{type(self).__name__}: {why}, so the fade cannot fit one box onto the other; fade "
+                    "out the source and in the target by a shift given as numbers instead: "
+                    "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the "
+                    "source's place to the target's.", *self.site) from e
 
     # -- presence (AD5) --------------------------------------------------------------
     def _copies(self) -> list:
@@ -337,12 +366,32 @@ class FadeTransformPieces(FadeTransform):
 
     def _set_up(self):
         ghosts = self._ghosts()
+        self._boxes_read(ghosts)
         for g in ghosts:
             g.chain = g.handle.animate()
             g.chain.site = self.site
             g.chain.replace(g.onto, dim_to_match=self.dim_to_match, stretch=self.stretch)
             g.fading = [(g.handle.node, g.index)]
         return ghosts, self._count(ghosts)
+
+
+def _box_unread(h) -> str | None:
+    """Why Python may not read `h`'s box, the build making it: a member of its family wraps
+    a node whose extent is the build's (a surface), or is laid out by a container (read
+    where the measure answers the layout); None for a box Python holds."""
+    from palladion.layout import measure
+    from palladion.mobject.handle import Mobject
+    from palladion.mobject.membership import owner_of
+
+    family = h.get_family()
+    built = next((m for m in family if type(m)._point_groups is Mobject._point_groups), None)
+    if built is not None:
+        return f"{built!r} is a {built.node.type_name} node, whose geometry and box the build makes"
+    laid = next((m for m in family if measure.is_container(m) or measure.is_container(owner_of(m))), None)
+    if laid is not None:
+        return (f"{laid!r} has its box where a layout puts it, which the build solves and this run's measure does "
+                "not answer")
+    return None
 
 
 def _draws(h) -> bool:

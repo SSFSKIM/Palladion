@@ -31,7 +31,7 @@ and which the evaluator interpolates by `morph_progress`.
   repeated member) is the leaf's node at opacity 0 at that end.
 - **Ends without control points.** A leaf drawn by a node with none (a layout container,
   whose items are the shapes; a surface, whose geometry the build makes) is refused at the
-  author's line as `MORPH_ENDPOINT`, naming the form that builds: the items morphed item
+  author's line as `SUBJECT_GEOMETRY_UNAVAILABLE`, naming the form that builds: the items morphed item
   by item, or a fade. (An owner that carries its members, an in-world card, is refused as
   not yet supported: `_end_node`.)
 - **What draws.** One pair is drawn by its morph node, keyed `<key>.morph`. Several are
@@ -295,9 +295,10 @@ class Morphing(ManimAnimation):
                 "next to each other")
 
     def _refuse_no_points(self, bare: list):
-        """MORPH_ENDPOINT at the author's line for the ends of a pair (`(side, handle)`)
+        """SUBJECT_GEOMETRY_UNAVAILABLE at the author's line for the ends of a pair (`(side, handle)`)
         drawn by a node with no control points, naming the form that builds: their items
         morphed item by item, or, where one has no items, a fade."""
+        from palladion.animation._warp import NO_GEOMETRY
         from palladion.ir.diagnostics import DiagnosticError
 
         what = type(self).__name__
@@ -320,7 +321,7 @@ class Morphing(ManimAnimation):
             message = (f"{names} {'is a' if one else 'are'} {kinds} node{'' if one else 's'} holding items, each a "
                        f"shape of its own, with no control points of {'its' if one else 'their'} own for the morph "
                        f"to interpolate; morph the items instead, item by item: give {forms}")
-        return DiagnosticError("MORPH_ENDPOINT", f"{what}: {message}.", *self.site)
+        return DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *self.site)
 
     def _end_node(self, end: End):
         """The node the bake reads for `end`: the leaf's own, or the point's."""

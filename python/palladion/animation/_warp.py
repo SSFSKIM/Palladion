@@ -26,6 +26,11 @@ the check that it keeps z, and each drawn member's handle settings.
   points (`Mobject.apply_function`), which equals carrying them only for an affine map.
   The engine carries handles by 0.01 and smooths by the clip's flag; another factor is
   refused.
+- **Geometry.** A warp maps a shape's points. A drawn member whose node has none (a layout
+  container, whose items are the shapes; an in-world card, whose node draws its members;
+  a surface, whose geometry the build samples from its function) is refused at the
+  author's line when the animation is handed over, naming the form that builds
+  (`warped`).
 """
 
 from __future__ import annotations
@@ -281,5 +286,36 @@ def receiver_smooths(receiver, what: str, *, affine: bool = False) -> bool:
     return member_smooths(receiver, what)
 
 
-__all__ = ["Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths", "neutral",
-           "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "turns_in_plane", "zero"]
+# The registry's code for a subject whose points are not there to use (`warped`).
+NO_GEOMETRY = "SUBJECT_GEOMETRY_UNAVAILABLE"
+
+
+def warped(animation, members: list) -> list:
+    """`members` (the drawn members a warp maps), refused at `animation`'s line where one's
+    node has no geometry to warp, naming the form that builds: its items or members warped
+    instead, or, for a surface, the map written into its function."""
+    bare = [m for m in members if not hasattr(m.node, "warp")]
+    if not bare:
+        return members
+    from palladion.ir.diagnostics import DiagnosticError
+
+    what, m = type(animation).__name__, bare[0]
+    kind = m.node.type_name
+    a = "an" if kind[:1] in "AEIOU" else "a"
+    if m.submobjects:
+        subject = m is animation.mobject
+        form = ("give VGroup(*subject.submobjects) as the subject" if subject else
+                f"give VGroup(*x.submobjects), x being {m!r}, in its place")
+        message = (f"{m!r} is {a} {kind} node holding its members, each a shape of its own, with no points of its own "
+                   f"to warp; warp the members instead: {form}")
+    else:
+        message = (f"{m!r} is {a} {kind} node, whose geometry the build samples from its function, with no points of "
+                   "its own to warp; write the map into that function instead, its progress a ValueTracker's value "
+                   "(ParametricSurface(lambda u, v: ... t.live.get_value() ...)), and animate the tracker "
+                   "(t.animate.set_value(1))")
+    raise DiagnosticError(NO_GEOMETRY, f"{what}: {message}.", *animation.site)
+
+
+__all__ = ["NO_GEOMETRY", "Z", "bind", "captured", "check_depth", "depth", "keeps_z", "live_reads", "member_smooths",
+           "neutral", "on_plane", "own_depth", "point_map", "reads", "receiver_smooths", "turns_in_plane", "warped",
+           "zero"]

@@ -12,10 +12,11 @@ import sys
 import pytest
 
 import palladion
-from palladion import UP, AnimationGroup, Circle, FadeIn, FadeOut, ParametricSurface, Square, VGroup
+from palladion import (RIGHT, UP, AnimationGroup, Circle, FadeIn, FadeOut, ParametricSurface, Square, ValueTracker,
+                       VGroup)
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.layout import Flex, Grid
-from palladion.mobject import Mobject
+from palladion.mobject import InWorld, Mobject
 from palladion.timeline import Scene, Sequential, Wait
 
 KINDS = ("flex", "grid", "surface")
@@ -85,11 +86,11 @@ def _refused(scene: Scene, code: str, line: int) -> str:
 def test_a_morph_between_subjects_with_no_control_points_is_refused_at_its_line_and_its_form_builds(
         name, kind, pld_ir, tmp_path) -> None:
     """A container's node, or a surface's, has no control points the bake can align, which
-    the build refuses late (PACKAGE_INVALID). Refused as MORPH_ENDPOINT at the author's line,
+    the build refuses late (PACKAGE_INVALID). Refused at the author's line,
     naming the form that builds: the items morphed item by item, or, for a surface, a fade."""
     cls = getattr(palladion, name)
     line = _here() + 1
-    message = _refused(_played(kind, lambda a, b: cls(a, b)), "MORPH_ENDPOINT", line)
+    message = _refused(_played(kind, lambda a, b: cls(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
     if kind == "surface":
         if name == "TransformFromCopy":
             assert "fade the target in instead: FadeIn(target)" in message
@@ -103,3 +104,69 @@ def test_a_morph_between_subjects_with_no_control_points_is_refused_at_its_line_
         form = lambda a, b: cls(VGroup(*a.submobjects), VGroup(*b.submobjects))  # noqa: E731
     _builds(_played(kind, form), pld_ir, tmp_path)
 
+
+# -- a warp's drawn members -------------------------------------------------------------------------
+_WARPS = {  # each class's arguments before its subject, as the grid writes them
+    "ApplyMatrix": ([[1, 1], [0, 1]],),
+    "ApplyWave": (),
+    "ComplexHomotopy": (lambda z, t: z + t,),
+    "Homotopy": (lambda x, y, z, t: (x + t, y, z),),
+}
+
+
+def _warp_subject(kind: str):
+    if kind == "world":
+        return InWorld(Square(), Circle().shift(2 * RIGHT)), _camera()
+    return _subject(kind)
+
+
+@pytest.mark.parametrize("kind", [*KINDS, "world"])
+@pytest.mark.parametrize("name", sorted(_WARPS))
+def test_a_warp_of_a_subject_with_no_points_of_its_own_is_refused_at_its_line_and_its_form_builds(
+        name, kind, pld_ir, tmp_path) -> None:
+    """A container's node, an in-world card's or a surface's has no geometry a warp maps,
+    which the compile met as a bare TypeError. Refused at the author's line, naming the
+    form that builds: the members warped instead, or, for a surface, the map written into
+    its function with a tracker for its progress."""
+    def played(make) -> Scene:
+        s, shown = _warp_subject(kind)
+        scene = Scene(fps=30)
+        scene.add(*shown, s)
+        scene.timeline = Sequential(make(s), Wait(0.5))
+        return scene
+
+    cls, first = getattr(palladion, name), _WARPS[name]
+    line = _here() + 1
+    message = _refused(played(lambda s: cls(*first, s)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
+    if kind == "surface":
+        assert ("write the map into that function instead, its progress a ValueTracker's value "
+                "(ParametricSurface(lambda u, v: ... t.live.get_value() ...)), and animate the tracker "
+                "(t.animate.set_value(1))") in message
+        t = ValueTracker(0.0)
+        shear = ParametricSurface(lambda u, v: (u + t.live.get_value() * v, v, 0.0), u_range=(-1, 1),
+                                  v_range=(-1, 1), resolution=(4, 4))
+        scene = Scene(fps=30)
+        scene.add(*_camera(), shear)
+        scene.timeline = Sequential(t.animate.set_value(1), Wait(0.5))
+    else:
+        assert "warp the members instead: give VGroup(*subject.submobjects) as the subject" in message
+        scene = played(lambda s: cls(*first, VGroup(*s.submobjects)))
+    _builds(scene, pld_ir, tmp_path)
+
+
+# -- a fade that fits one box onto the other -------------------------------------------------------
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("name", ["FadeTransform", "FadeTransformPieces"])
+def test_a_fade_transform_of_a_subject_whose_box_python_cannot_read_is_refused_at_its_line_and_its_form_builds(
+        name, kind, pld_ir, tmp_path) -> None:
+    """A surface's box is the build's, and a laid-out row's is the layout's, which no measure
+    of this run answers: Python raised a bare TypeError reading it. Refused at the author's
+    line, naming the form that builds: the two faded by a shift given as numbers."""
+    cls = getattr(palladion, name)
+    line = _here() + 1
+    message = _refused(_played(kind, lambda a, b: cls(a, b)), "SUBJECT_GEOMETRY_UNAVAILABLE", line)
+    assert ("fade out the source and in the target by a shift given as numbers instead: "
+            "AnimationGroup(FadeOut(source, shift=v), FadeIn(target, shift=v)), v the vector from the source's place "
+            "to the target's") in message
+    form = _played(kind, lambda a, b: AnimationGroup(FadeOut(a, shift=2 * UP), FadeIn(b, shift=2 * UP)))
+    _builds(form, pld_ir, tmp_path)

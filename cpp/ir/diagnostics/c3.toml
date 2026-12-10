@@ -1,6 +1,6 @@
 # Diagnostic codes of C3 (authoring surface, mathematics and charts): the engine
-# values of V1, the engine paths of V2 and the SDK kernel's of V3 share this file
-# (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
+# values of V1, the engine paths of V2, the SDK kernel's of V3 and V5's animations
+# share this file (merge, never replace). The registry is this directory (C1 FD5, contract Y2).
 
 # -- V3, the SDK kernel: root I1's guarded reads that C3 adds to K1's two (AD3), the
 # base edit the timeline would lose (AD2), and the Manim idioms (AD3, compat/).
@@ -94,3 +94,10 @@ fix = "Declare a re-choice pose where the way clears (.animate(...).avoid()), ad
 severity = "warning"
 summary = "An obstacle of a node placed by avoidance has an unbounded footprint (a plane with no ranges), so it is taken as background and obstructs nothing."
 fix = "Name the bounded things drawn on it as obstacles instead; the message names the obstacle and the node."
+
+# -- V5, the animations: a subject whose points an animation needs are not there to use.
+
+[SUBJECT_GEOMETRY_UNAVAILABLE]
+severity = "error"
+summary = "An animation that maps, morphs or fits its subject's own points was given a subject whose points are not there to use: a layout container (its items are the shapes, and the build places them and measures its box), a surface (the build samples its function), or an owner whose node draws its members (an in-world card)."
+fix = "Apply the animation to the shapes the subject holds (a VGroup of its items or members), or write the form the message names for a subject of its kind."
