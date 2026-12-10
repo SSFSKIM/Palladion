@@ -29,8 +29,8 @@ CODES = {MeasureStatus.CONVERT: "TYPESET_CONVERT", MeasureStatus.COMPILE: "TYPES
 
 
 class DaemonMeasure:
-    """`ink_box(request)`, and a math request's `structure(request)`, through `connect()`, a
-    callable returning a connected client. One measurement at a time: the client is not for use
+    """`ink_box(request)` and `structure(request)`, for a math request and a text request
+    alike, through `connect()`, a callable returning a connected client. One measurement at a time: the client is not for use
     from several threads at once (its replies would cross), and a scene may measure from any
     thread."""
 
@@ -42,10 +42,9 @@ class DaemonMeasure:
         return self._measure(request).ink
 
     def structure(self, request):
-        """A math request's Structure (C3 AD9), converted on V6's side of the seam."""
-        if request.kind != "math":
-            raise NotImplementedError(f"the daemon's structure of a {request.kind} request is not read yet: "
-                                      "palladion.tex.TypesetToolProvider answers it")
+        """A request's Structure (C3 AD9), an equation's or a text's, converted on V6's side
+        of the seam (`palladion.glyphs.structure.from_measure`). A text is set on one line,
+        as the build sets a text no layout width reaches."""
         return from_measure(self._measure(request, structure=True).structure)
 
     def _measure(self, request, structure: bool = False):
@@ -55,7 +54,8 @@ class DaemonMeasure:
                                       "foundation, so the build refuses it; use the default engine", *call_site())
             item = Math(request.source, structure=structure)
         elif request.kind == "text":
-            item = Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic)
+            item = Text(request.source, font=request.font_family, weight=request.weight, italic=request.italic,
+                        structure=structure)
         else:
             raise ValueError(f"a measure request is math or text, not {request.kind!r}")
         try:

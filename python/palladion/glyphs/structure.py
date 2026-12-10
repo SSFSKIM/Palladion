@@ -13,7 +13,7 @@ answering one more question, `structure(request) -> Structure` (V6's method on Z
 provider), for a math request and a text request alike. Structure is authoritative
 from whoever will typeset (AD9): for the in-process engine that is the typesetting
 library. The daemon's provider (`palladion.runner.measure.DaemonMeasure`) answers an
-equation's structure from `K9`'s `measure` (`from_measure` converts its reply);
+equation's and a text's structure from `K9`'s `measure` (`from_measure` converts its reply);
 `TypesetToolProvider` asks the library's own tool (`pld-typeset-corpus`) the same
 question of the same library, for equations and texts, so the glyphs a typeset declares
 are the items the build will typeset. `RecordedStructure` stands in for tests.
@@ -343,7 +343,7 @@ def ask_structure(request: TypesetRequest) -> Structure:
         whose = "parts" if request.kind == "math" else "letters"
         raise RuntimeError(f"the {whose} of {request.source!r} need its structure from a provider, and {what}: set "
                            "palladion.tex.TypesetToolProvider() with palladion.mobject.set_measure_provider (the "
-                           "daemon's measure, palladion.runner.measure.DaemonMeasure, for an equation; RecordedStructure in tests)")
+                           "daemon's measure, palladion.runner.measure.DaemonMeasure; RecordedStructure in tests)")
     return ask(request)
 
 

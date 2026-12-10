@@ -1,4 +1,4 @@
-"""An equation's structure from the daemon's `measure` (C1 K3.g; C3 AD9): what the run's
+"""An equation's and a text's structure from the daemon's `measure` (C1 K3.g; C3 AD9): what the run's
 provider (`palladion.runner.measure.DaemonMeasure`) answers, converted by
 `palladion.tex.structure.from_measure`, is the structure the typesetting library's own
 tool gives (`TypesetToolProvider`) for the registered equations of the parity goldens,
@@ -149,13 +149,81 @@ def test_the_runs_provider_answers_structure_for_mathtex(client):
     assert e.value.code.startswith("TYPESET_")
 
 
-def test_structure_is_asked_for_math_by_the_built_engine_only():
+def test_an_external_tex_equation_is_refused_before_the_daemon_is_asked():
     p = DaemonMeasure(lambda: pytest.fail("the daemon was asked"))
-    with pytest.raises(NotImplementedError):
-        p.structure(TypesetRequest("text", "x"))
     with pytest.raises(DiagnosticError) as e:
         p.structure(TypesetRequest("math", "x", engine="tex"))
     assert e.value.code == "TYPESET_INVALID"
+
+
+def _texts() -> list[TypesetRequest]:
+    """The texts the text parity test registers (`v6_text_members.json`), each in its weight
+    and slant, once each."""
+    out = []
+    for c in json.loads((GOLDENS / "v6_text_members.json").read_text())["cases"]:
+        out.append(TypesetRequest("text", c["text"], weight=700 if c["weight"] == "BOLD" else 400,
+                                  italic=c["slant"] == "ITALIC"))
+    return list(dict.fromkeys(out))
+
+
+TEXTS = _texts()
+
+
+@needs_daemon
+def test_the_daemons_structure_is_the_tools_on_the_registered_texts(client, tool):
+    """A text's structure (the shaped glyphs, a ligature one item over its characters,
+    whitespace none; no syntax tree) from the daemon is the tool's text line's, beyond the
+    ink boxes' rounding (the module docstring)."""
+    provider = DaemonMeasure(lambda: client)
+    found = {}
+    for request in TEXTS:
+        daemon = provider.structure(request)
+        assert daemon.syntax == () and all(it.node is None and len(it.shape) == 32 for it in daemon.items), request
+        if d := differences(daemon, tool.structure(request)):
+            found[(request.source, request.weight, request.italic)] = d
+    assert not found, found
+    assert len(TEXTS) > 10 and any(len(r.source.encode()) > len(provider.structure(r).items) for r in TEXTS)
+
+
+class _Asked:
+    """A provider that answers through `inner` and lists the requests whose structure it is asked."""
+
+    def __init__(self, inner):
+        self.inner, self.asked = inner, []
+
+    def ink_box(self, request):
+        return self.inner.ink_box(request)
+
+    def structure(self, request):
+        self.asked.append(request)
+        return self.inner.structure(request)
+
+
+def _declared(make, provider):
+    """What `make()`'s subject declares under `provider`: each glyph's key, and the
+    requests whose structure was asked."""
+    asked = _Asked(provider)
+    with using_measure_provider(asked):
+        subject = make()
+        subject._resolve_for_view()
+        keys = [(g.node.source_range, g.node.ordinal) for g in subject.family_members_with_points()]
+    return keys, asked.asked
+
+
+@needs_daemon
+@pytest.mark.parametrize("make", [lambda: __import__("palladion").MathTex("a", "+", "b^2")[2],
+                                  lambda: __import__("palladion").Text("office hours")[1],
+                                  lambda: __import__("palladion").DecimalNumber(3.14)],
+                         ids=["part of an equation", "letter of a text", "DecimalNumber"])
+def test_the_runs_provider_declares_what_the_tool_declares(make, client, tool):
+    """A part, a letter and a number, declared with the run's provider (the daemon), hold
+    the glyphs they hold with the tool's, from equal structures."""
+    keys, asked = _declared(make, DaemonMeasure(lambda: client))
+    assert asked and keys
+    assert (keys, asked) == _declared(make, tool)
+    live = DaemonMeasure(lambda: client)
+    for request in asked:
+        assert not differences(live.structure(request), tool.structure(request)), request
 
 
 @needs_daemon
