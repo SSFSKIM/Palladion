@@ -27,7 +27,7 @@ template <class State>
 void pose(et::Package& p, std::uint32_t node, std::uint32_t interval, std::uint32_t on, State state,
           std::vector<flatbuffers::voffset_t> fields) {
   auto x = std::make_unique<S::LayoutPoseT>();
-  x->container = node;
+  x->node = node;
   x->interval = interval;
   x->rate = lp::kLinear;
   auto s = std::make_unique<S::LayoutSetT>();

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .colors import BLACK, WHITE, Color
+from .colors import BLACK, WHITE, Color, color
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,12 @@ class Theme:
     line_join: str = "miter"
     miter_limit: float = 10.0
     line_cap: str = "butt"
+
+    def __post_init__(self) -> None:
+        # An author's paint, checked and coerced as a style keyword is (`color()`): a number
+        # tuple outside [0, 1] is refused here, not read back later as a computed colour.
+        for name in ("background", "color"):
+            object.__setattr__(self, name, color(getattr(self, name)))
 
     @property
     def frame_width(self) -> float:

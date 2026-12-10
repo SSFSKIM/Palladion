@@ -60,8 +60,9 @@ namespace {
 /// Sample i of n uniform steps from a to b (i = n is b only up to rounding: callers pass b itself).
 double lerp(double a, double b, std::uint32_t i, std::uint32_t n) { return a + (b - a) * (double(i) / double(n)); }
 
-constexpr std::uint32_t kCurveSegments = 64;  // uniform segments per continuous piece
-constexpr int kCurveDepth = 10;               // bisections of a segment at most
+constexpr std::uint32_t kCurveSegments = 64;      // uniform segments per continuous piece
+constexpr int kCurveDepth = 60;                   // bisections of a segment at most: deeper than a pole needs
+constexpr std::uint32_t kCurveBudget = 1u << 17;  // segment visits per piece at most
 
 /// How far g strays from 0 over an interval of length h where g is 0 at both ends
 /// and its slope lies in the finite interval `slope`: below the tent
@@ -84,11 +85,11 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 }  // namespace
 
 // How sample_curve certifies its chords (plot.h states its contract). Each piece
-// between the discontinuities plot_breaks finds is sampled uniformly and bisected, at
-// most kCurveDepth times, until each segment's chord is certified: shown to stay
-// within `tolerance` (local units) of the curve. A certificate reads
-// the interval evaluator's enclosure of the curve's derivative over the segment
-// (expr_ops.h, IntervalDual), where it marks the curve continuous and defined:
+// between the discontinuities plot_breaks finds is sampled uniformly and bisected
+// until each segment's chord is certified: shown to stay within `tolerance` (local
+// units) of the curve. A certificate reads the interval evaluator's enclosure of the
+// curve's derivative over the segment (expr_ops.h, IntervalDual), where it marks the
+// curve continuous and defined:
 //
 // - mean value: with g the curve's offset from the point moving uniformly along the
 //   chord (0 at both ends), each component of g' lies in the derivative's
@@ -105,9 +106,15 @@ Interval sum(const Interval& a, const Interval& b) { return Interval::of(a.lo + 
 //   tangent, sqrt or arcsin at an end, where the derivative's enclosure is
 //   unbounded and its sign unknown).
 //
-// A segment certified by neither is bisected; one still uncertified at the depth
-// limit (an oscillation finer than the bisections reach) leaves the path
-// incomplete, as does a break search that ran out of budget. A probe of the
+// A segment certified by neither is bisected while a double lies strictly between
+// its parameters, to a depth no pole reaches (beside a pole only the monotone box
+// holds, and only on a segment no wider than the tolerance), within a budget of
+// kCurveBudget segment visits per piece (what 64 segments bisected 10 deep can
+// visit). A segment still uncertified when one of these stops it (an oscillation
+// finer than the budget reaches) leaves the path incomplete, as does one met after
+// the budget is spent, which is not probed, and a break search that ran out of
+// budget. The visits are depth-first in a fixed order, so where the
+// sampling stops is a function of the curve and the tolerance alone. A probe of the
 // midpoint off the chord by more than the tolerance splits at once: no certificate
 // can hold there.
 EvaluatedPath sample_curve(const Program& program, double t0, double t1, double seconds,
@@ -196,13 +203,20 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     return false;
   };
   PolylineWriter w{out};
+  std::uint32_t visits = 0;  // segments visited in the current piece
   std::function<void(const Sample&, const Sample&, int)> segment = [&](const Sample& a, const Sample& b, int depth) {
+    if (visits == kCurveBudget) {  // the piece's budget is spent: nothing more is probed
+      out.complete = false;
+      w.point(b.xy[0], b.xy[1]);
+      return;
+    }
+    ++visits;
     const Sample m = probe(a.t + (b.t - a.t) * 0.5);
     if (!(off(a, b, m) > tolerance) && certified(a, b)) {
       w.point(b.xy[0], b.xy[1]);
       return;
     }
-    if (depth < kCurveDepth) {
+    if (depth < kCurveDepth && a.t != m.t && m.t != b.t) {
       segment(a, m, depth + 1);
       segment(m, b, depth + 1);
       return;
@@ -221,6 +235,7 @@ EvaluatedPath sample_curve(const Program& program, double t0, double t1, double 
     }
     w.lift();
     w.point(samples[0].xy[0], samples[0].xy[1]);
+    visits = 0;
     for (std::uint32_t i = 0; i < kCurveSegments; ++i) segment(samples[i], samples[i + 1], 0);
   }
   return out;

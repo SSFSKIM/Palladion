@@ -35,8 +35,10 @@ ACCEPT = Path.home() / ".local/share/palladion-l4-ondemand/bin/accept-baseline"
 
 
 def target() -> str:
-    hosts = tomllib.loads((ROOT / "ci/hosts.toml").read_text()).get("host", {})
-    return hosts["l4"]["ssh"]
+    """The L4's ssh alias: the machine the `l4` role falls back on (and timed nodes use)."""
+    table = tomllib.loads((ROOT / "ci/hosts.toml").read_text())
+    l4 = table.get("host", {})["l4"]
+    return table["machine"][l4["machine"]].get("ssh", l4["machine"]) if l4.get("machine") else l4["ssh"]
 
 
 def agent(*args: str, timeout: float | None = None) -> subprocess.CompletedProcess:

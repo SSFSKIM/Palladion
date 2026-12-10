@@ -1,0 +1,263 @@
+// The daemon's frame cache, encode and frame jobs in process, on this host's device (K9.c): what
+// a render-side job serves from <cache root>/frames/ and what it reports for it, the readback
+// stream against the raw frames bit for bit, the hardware stream on the zero-copy path, and the
+// frame job's render key on a hit and a miss.
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <fstream>
+#include <map>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include "jobs_fixture.h"
+#include "skeleton_package.h"
+#include "palladion/media/process.h"
+#include "palladion/rhi/rhi.h"
+
+namespace {
+
+using namespace palladion::daemon::jobs::test;
+namespace rhi = palladion::rhi;
+namespace media = palladion::media;
+
+bool have_device() {
+#ifdef __APPLE__
+  const rhi::Backend b = rhi::Backend::Metal;
+#else
+  const rhi::Backend b = rhi::Backend::Vulkan;
+#endif
+  if (rhi::createDevice(b, {})) return true;
+  const char* v = std::getenv("PALLADION_REQUIRE_GPU");
+  if (v && std::string(v) == "1") ADD_FAILURE() << "no " << rhi::backendName(b) << " device";
+  return false;
+}
+
+constexpr std::uint32_t kW = 64, kH = 36;
+
+// A square that slides for `frames` frames (each frame its own key), or another package.
+struct Scene {
+  Daemon daemon;
+  fs::path pkg;
+  std::string hash;
+  explicit Scene(std::int64_t frames = 8) : Scene(sliding_square(frames)) {}
+  explicit Scene(const std::vector<std::uint8_t>& package) {
+    daemon.roots.cache = daemon.dir / "cache";
+    pkg = daemon.dir / "scene.pldn";
+    hash = write_package(pkg, package);
+  }
+  const W::RenderReply* render(const fs::path& out, bool cache = true, bool reuse = true,
+                               const std::vector<std::int64_t>* frames = nullptr) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateRenderRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+                                          out.c_str(), frames, reuse, false, hash.c_str(), cache));
+    return daemon.call<W::RenderReply>("render", b);
+  }
+  const W::EncodeReply* encode(const fs::path& out, const char* sink, bool cache, bool cache_write = false) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateEncodeRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                          W::CreateRenderSettingsDirect(b, "preview", kW, kH), out.c_str(), sink,
+                                          nullptr, cache, cache_write));
+    return daemon.call<W::EncodeReply>("encode", b);
+  }
+  const W::FrameReply* frame(std::int64_t f, const fs::path& out, bool cache = true) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateFrameRequestDirect(b, schema_id(), pkg.c_str(), hash.c_str(),
+                                         W::CreateRenderSettingsDirect(b, "preview", kW, kH), f, out.c_str(), cache));
+    return daemon.call<W::FrameReply>("frame", b);
+  }
+  const W::KeysReply* keys(std::vector<std::int64_t> frames) {
+    flatbuffers::FlatBufferBuilder b;
+    b.Finish(W::CreateKeysRequestDirect(b, schema_id(), pkg.c_str(), W::CreateRenderSettingsDirect(b, "preview", kW, kH),
+                                        &frames, hash.c_str()));
+    return daemon.call<W::KeysReply>("keys", b);
+  }
+  std::size_t entries() const {
+    std::size_t n = 0;
+    if (fs::exists(daemon.roots.cache))
+      for (const auto& f : fs::recursive_directory_iterator(daemon.roots.cache))
+        if (f.is_regular_file()) ++n;
+    return n;
+  }
+};
+
+std::vector<std::uint8_t> bytes_of(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+std::string text_of(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+
+TEST(CacheJobsGpu, ASecondRenderServesEveryFrameFromTheCache) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto* plain = s.render(s.daemon.dir / "plain", false, false);
+  ASSERT_TRUE(plain->outcome()->ok()) << diagnostics(plain->outcome());
+  EXPECT_EQ(s.entries(), 0u) << "--no-cache wrote to the cache";
+  const auto* cold = s.render(s.daemon.dir / "cold");
+  ASSERT_TRUE(cold->outcome()->ok()) << diagnostics(cold->outcome());
+  EXPECT_EQ(cold->rendered(), 8u);
+  EXPECT_EQ(cold->cache_stored(), 8u);
+  EXPECT_EQ(s.entries(), 8u);
+  const auto* warm = s.render(s.daemon.dir / "warm");
+  ASSERT_TRUE(warm->outcome()->ok());
+  EXPECT_EQ(warm->rendered(), 0u);
+  EXPECT_EQ(warm->cached(), 8u);
+  EXPECT_EQ(warm->backend_errors(), 0u);
+  for (int f = 0; f < 8; ++f) {
+    char name[16];
+    std::snprintf(name, sizeof name, "%06d.rgba", f);
+    EXPECT_EQ(bytes_of(s.daemon.dir / "warm" / "frames" / name), bytes_of(s.daemon.dir / "plain" / "frames" / name))
+        << "frame " << f;
+  }
+  // The render job is replayable: its manifest is fixed by the request, whether its frames were
+  // rendered or served from the cache.
+  const std::string a = text_of(s.daemon.dir / "cold" / "frames.json");
+  EXPECT_EQ(a, text_of(s.daemon.dir / "warm" / "frames.json"));
+  EXPECT_EQ(a.find("cached"), std::string::npos);
+  // The manifests name the same render keys, which keys gives too.
+  const auto* k = s.keys({0, 7});
+  ASSERT_TRUE(k->outcome()->ok());
+  EXPECT_NE(a.find(k->render_keys()->Get(0)->str()), std::string::npos);
+  EXPECT_NE(a.find(k->render_keys()->Get(1)->str()), std::string::npos);
+}
+
+// The skeleton's hold (frames 6 to 12) asked for out of order: 8 repeats 7 with 1 between them.
+TEST(CacheJobsGpu, AFrameKeySeenEarlierInARenderIsALinkToItsFirstFile) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(palladion::render::delegate::test::skeleton_package());
+  const std::vector<std::int64_t> frames = {0, 7, 1, 8};
+  for (bool cache : {false, true}) {
+    const fs::path dir = s.daemon.dir / (cache ? "c" : "n");
+    const auto* r = s.render(dir, cache, true, &frames);
+    ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+    EXPECT_EQ(r->rendered(), 3u);
+    EXPECT_EQ(r->reused(), 1u);
+    const fs::path f = dir / "frames";
+    EXPECT_TRUE(fs::equivalent(f / "000007.rgba", f / "000008.rgba"));
+    EXPECT_FALSE(fs::equivalent(f / "000007.rgba", f / "000001.rgba"));
+    const std::string m = text_of(dir / "frames.json");
+    EXPECT_NE(m.find("\"same_as\": 7"), std::string::npos);
+  }
+  // With reuse off every frame renders.
+  const auto* every = s.render(s.daemon.dir / "e", false, false, &frames);
+  EXPECT_EQ(every->rendered(), 4u);
+}
+
+TEST(CacheJobsGpu, TheFrameJobReportsTheRequestsRenderKeyOnAHitAndAMiss) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto* k = s.keys({3});
+  ASSERT_TRUE(k->outcome()->ok());
+  const std::string key = k->render_keys()->Get(0)->str();
+  const auto* miss = s.frame(3, s.daemon.dir / "a.png");
+  ASSERT_TRUE(miss->outcome()->ok()) << diagnostics(miss->outcome());
+  EXPECT_EQ(miss->source()->str(), "rendered");
+  EXPECT_EQ(miss->render_key()->str(), key);
+  const auto* hit = s.frame(3, s.daemon.dir / "b.png");
+  ASSERT_TRUE(hit->outcome()->ok());
+  EXPECT_EQ(hit->source()->str(), "cached");
+  EXPECT_EQ(hit->render_key()->str(), key);
+  EXPECT_EQ(bytes_of(s.daemon.dir / "a.png"), bytes_of(s.daemon.dir / "b.png"));
+  const auto* none = s.frame(3, s.daemon.dir / "c.png", false);
+  EXPECT_EQ(none->source()->str(), "rendered");
+  EXPECT_EQ(bytes_of(s.daemon.dir / "a.png"), bytes_of(s.daemon.dir / "c.png"));
+  expect_refused([&] { s.frame(8, s.daemon.dir / "d.png"); }, "is not a frame of the package");
+}
+
+// The readback stream decodes to the raw frames bit for bit, from rendered and cached frames alike.
+TEST(CacheJobsGpu, TheReadbackStreamIsTheRawFramesBitForBit) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const auto* raw = s.render(s.daemon.dir / "raw", false, false);
+  ASSERT_TRUE(raw->outcome()->ok());
+  std::vector<std::uint8_t> want;
+  for (int f = 0; f < 8; ++f) {
+    char name[16];
+    std::snprintf(name, sizeof name, "%06d.rgba", f);
+    const auto b = bytes_of(s.daemon.dir / "raw" / "frames" / name);
+    want.insert(want.end(), b.begin(), b.end());
+  }
+  int pass = 0;
+  // No cache; the cache read but not written (an encode's default: nothing stored); cold,
+  // writing on request; warm, every frame uploaded.
+  const std::pair<bool, bool> passes[] = {{false, false}, {true, false}, {true, true}, {true, false}};
+  for (const auto& [cache, write] : passes) {
+    SCOPED_TRACE("pass " + std::to_string(pass + 1));
+    ++pass;
+    const std::size_t before = s.entries();
+    const fs::path out = s.daemon.dir / "scene.mkv";
+    const auto* e = s.encode(out, "readback", cache, write);
+    ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
+    EXPECT_EQ(e->frames(), 8u);
+    EXPECT_EQ(e->backend_errors(), 0u);
+    if (pass <= 2) EXPECT_EQ(s.entries(), before) << "an encode without --cache-write wrote the cache";
+    if (pass == 3) {
+      EXPECT_EQ(s.entries(), before + 8);
+    }
+    if (pass == 4) EXPECT_EQ(e->rendered(), 0u);
+    // Only the cold, writing pass reads frames back for entries; the readback sink's own copy is
+    // not counted here.
+    if (pass == 3) {
+      EXPECT_EQ(e->cache_readback_bytes(), std::uint64_t(e->rendered()) * e->width() * e->height() * 4);
+      EXPECT_GT(e->cache_readback_bytes(), 0u);
+      EXPECT_EQ(e->readbacks(), e->rendered());
+    } else {
+      EXPECT_EQ(e->cache_readback_bytes(), 0u);
+      EXPECT_EQ(e->readbacks(), 0u);
+    }
+    ASSERT_TRUE(fs::exists(out));
+    ASSERT_TRUE(fs::exists(out.string() + ".json"));
+    const fs::path dec = s.daemon.dir / "decoded.rgba";
+    const media::RunResult r = media::run(media::pinnedTool("ffmpeg"), {"-v", "error", "-y", "-i", out.string(),
+                                                                         "-fps_mode", "passthrough", "-f", "rawvideo",
+                                                                         "-pix_fmt", "rgba", dec.string()});
+    ASSERT_EQ(r.status, 0) << r.err;
+    EXPECT_TRUE(bytes_of(dec) == want) << "the lossless stream is not the raw frames";
+  }
+}
+
+// The hardware stream: on the zero-copy path (no cache) no frame byte is read on the CPU; with a
+// warm cache every frame reaches the encoder through an upload. Both have every frame.
+TEST(CacheJobsGpu, TheHardwareStreamOnTheZeroCopyPathAndFromTheCache) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s(24);
+  const fs::path out = s.daemon.dir / "scene.mp4";
+  const W::EncodeReply* e = nullptr;
+  try {
+    e = s.encode(out, "hardware", false);
+  } catch (const JobError& x) {
+    if (std::string(x.what()).find("no hardware sink") != std::string::npos && !std::getenv("PALLADION_REQUIRE_HARDWARE_ENCODER"))
+      GTEST_SKIP() << x.what();
+    throw;
+  }
+  ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
+  EXPECT_EQ(e->frames(), 24u);
+  EXPECT_EQ(e->rendered(), 24u);
+  EXPECT_EQ(e->frame_bytes_read_on_cpu(), 0u);
+  EXPECT_EQ(e->cache_readback_bytes(), 0u);
+  EXPECT_EQ(e->readbacks(), 0u);
+  EXPECT_EQ(e->host_barriers(), 0u);
+  EXPECT_GT(e->bitstream_bytes(), 0u);
+  EXPECT_EQ(s.entries(), 0u);
+  auto count = [&](const fs::path& f) {
+    const media::RunResult r = media::run(media::pinnedTool("ffprobe"), {"-v", "error", "-select_streams", "v:0",
+                                                                          "-count_frames", "-show_entries",
+                                                                          "stream=nb_read_frames", "-of", "csv=p=0",
+                                                                          f.string()});
+    EXPECT_EQ(r.status, 0) << r.err;
+    return std::atoi(r.out.c_str());
+  };
+  EXPECT_EQ(count(out), 24);
+  ASSERT_TRUE(s.render(s.daemon.dir / "r")->outcome()->ok());  // warms the cache
+  const auto* w = s.encode(out, "hardware", true);
+  ASSERT_TRUE(w->outcome()->ok()) << diagnostics(w->outcome());
+  EXPECT_EQ(w->rendered(), 0u);
+  EXPECT_EQ(w->cached(), 24u);
+  EXPECT_EQ(count(out), 24);
+  EXPECT_EQ(w->backend_errors(), 0u);
+}
+
+}  // namespace

@@ -17,9 +17,11 @@
 #include <random>
 #include <set>
 
+#include "../src/scene_impl.h"
 #include "palladion/eval/bake.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_program.h"
+#include "palladion/eval/properties.h"
 #include "palladion/ir/hash.h"
 #include "palladion/ir/snapshot.h"
 #include "scene_build.h"
@@ -1911,19 +1913,28 @@ TEST(SceneEvaluation, ATracedCurveBreaksAtDiscontinuitiesAndMeetsItsTolerance) {
   ASSERT_TRUE(b);
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
-  const auto path = e->evaluate(0).nodes[plot].geometry.path;  // held: the scene is a temporary
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto path = drawn_path(impl_of(*e), sc.nodes[plot], plot);  // held: a cut is its only owner
   const EvaluatedPath& p = *path;
-  // Three pieces, split at -pi/2 and pi/2.
-  std::vector<double> starts;
+  // Three pieces, split at -pi/2 and pi/2. The snapshot's clip (curve_clip.h) cuts each
+  // branch where it leaves the box 2^7 frame heights (1024 units) about the view's centre,
+  // so the middle piece starts on the box's lower edge, just right of the pole.
+  std::vector<std::size_t> starts;
   for (std::size_t k = 0; k < p.verbs.size(); ++k)
-    if (p.verbs[k] == std::uint8_t(V::MoveTo)) starts.push_back(p.points[2 * k]);
+    if (p.verbs[k] == std::uint8_t(V::MoveTo)) starts.push_back(k);
   ASSERT_EQ(starts.size(), 3u);
-  EXPECT_LT(starts[1], -std::numbers::pi / 2 + 1e-6);
-  EXPECT_GT(starts[1], -std::numbers::pi / 2);
-  EXPECT_GT(starts[2], std::numbers::pi / 2);
-  // Every point is on the curve, and the curve is within the tolerance of the
-  // polyline throughout (the frame's 8 units * 2^-16), steep runs by the poles too.
-  for (std::size_t k = 0; k < p.verbs.size(); ++k) EXPECT_EQ(p.points[2 * k + 1], std::tan(p.points[2 * k]));
+  // (The cut lies on a chord, so within the tolerance of where the curve meets the edge.)
+  EXPECT_LT(p.points[2 * starts[1]], -std::numbers::pi / 2 + std::atan(1.0 / 1024) + 8 * 0x1p-16);
+  EXPECT_GT(p.points[2 * starts[1]], -std::numbers::pi / 2);
+  EXPECT_NEAR(p.points[2 * starts[1] + 1], -1024, 1e-9);
+  EXPECT_GT(p.points[2 * starts[2]], std::numbers::pi / 2);
+  // Every point inside the box is on the curve (a cut point at its edge lies on a
+  // certified chord), and the curve is within the tolerance of the polyline
+  // throughout (the frame's 8 units * 2^-16), steep runs by the poles too.
+  for (std::size_t k = 0; k < p.verbs.size(); ++k) {
+    EXPECT_LE(std::abs(p.points[2 * k + 1]), 1024 * (1 + 1e-15));
+    if (std::abs(p.points[2 * k + 1]) < 1024 * (1 - 1e-12)) EXPECT_EQ(p.points[2 * k + 1], std::tan(p.points[2 * k]));
+  }
   const double tolerance = 8 * 0x1p-16;
   EXPECT_LE(stray(p, [](double u) { return std::array{u, std::tan(u)}; }, [](double x) { return x; }), tolerance);
   EXPECT_LT(p.verbs.size(), 20000u);
@@ -2231,6 +2242,120 @@ TEST(SceneEvaluation, ADescendingCurveIsDrawnInItsDirection) {
   EXPECT_EQ(down.verbs.size(), up.verbs.size());
 }
 
+/// The path a curve under a group scaled by `scale` evaluates to at time 0.
+template <class Make>
+std::shared_ptr<const EvaluatedPath> scaled_curve(Make make, double t0, double t1, double scale) {
+  Package s;
+  const E t = s.b.param(0);
+  const auto group = s.group();
+  if (scale != 1) s.base(group, P::Scale, constant({scale, scale, 1}));
+  const auto [x, y] = make(t);
+  const auto plot = s.curve(group, x, y, t0, t1);
+  auto b = build(s);
+  EXPECT_TRUE(b);
+  if (!b) return nullptr;
+  auto e = evaluator(*b);
+  EXPECT_TRUE(e);
+  if (!e) return nullptr;
+  return e->evaluate(0).nodes[plot].geometry.path;
+}
+
+/// The part of each chord of `p` that lies in the box |x| <= hx, |y| <= hy, each as a
+/// run of its own: a chord that crosses the box's edge is cut there, by the parameter
+/// along the chord, so its far end's coordinates take no part in the measure.
+EvaluatedPath chords_in_box(const EvaluatedPath& p, double hx, double hy) {
+  EvaluatedPath out;
+  for (std::size_t i = 1; i < p.verbs.size(); ++i) {
+    if (p.verbs[i] != std::uint8_t(V::LineTo)) continue;
+    const double x0 = p.points[2 * i - 2], y0 = p.points[2 * i - 1], x1 = p.points[2 * i], y1 = p.points[2 * i + 1];
+    double lo = 0, hi = 1;
+    bool kept = true;
+    const double ps[4] = {-(x1 - x0), x1 - x0, -(y1 - y0), y1 - y0}, qs[4] = {x0 + hx, hx - x0, y0 + hy, hy - y0};
+    for (int k = 0; k < 4 && kept; ++k) {
+      if (ps[k] == 0) {
+        kept = qs[k] >= 0;
+      } else if (const double r = qs[k] / ps[k]; ps[k] < 0) {
+        lo = std::max(lo, r);
+      } else {
+        hi = std::min(hi, r);
+      }
+    }
+    if (!kept || lo > hi) continue;
+    out.verbs.insert(out.verbs.end(), {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)});
+    out.points.insert(out.points.end(), {x0 + lo * (x1 - x0), y0 + lo * (y1 - y0), x0 + hi * (x1 - x0),
+                                         y0 + hi * (y1 - y0)});
+  }
+  return out;
+}
+
+TEST(SceneEvaluation, APoleUnderZoomResolvesWithinTheTolerance) {
+  // Beside a pole only the monotone box certifies, on a segment no wider than the
+  // tolerance; a zoom shrinks the tolerance in local units, so the bisection goes as
+  // deep as that needs. tan t, 1/t and t tan t, each at four zooms (a scale on a
+  // parent group): complete, every point inside the box the clip cuts to on the curve
+  // (a cut point at its edge lies on a certified chord), and the curve within the
+  // local tolerance of its polyline. The last is measured on what of each chord lies in the
+  // box of 2^7 frames each way about the view's centre (what the curve clip leaves
+  // drawn), a chord that crosses the box's edge by its part inside: beside a pole the
+  // polyline reaches |y| ~ 1e9, where neighbouring doubles are farther apart than the
+  // tolerance at a zoom of 1000 (1.2e-7 local units), so `stray`'s own probes cannot
+  // resolve the bound there.
+  struct Case {
+    const char* name;
+    double t0, t1;
+    E (*y)(E);
+    double (*f)(double);
+  };
+  const Case cases[] = {
+      {"tan", -3, 3, [](E t) { return tan(t); }, [](double u) { return std::tan(u); }},
+      {"1/t", -3, 3, [](E t) { return 1.0 / t; }, [](double u) { return 1.0 / u; }},
+      {"t tan t", -7, 7, [](E t) { return t * tan(t); }, [](double u) { return u * std::tan(u); }},
+  };
+  for (const Case& c : cases)
+    for (double scale : {1.0, 4.0, 16.0, 1000.0}) {
+      const auto path = scaled_curve([&](E t) { return std::pair{t, c.y(t)}; }, c.t0, c.t1, scale);
+      ASSERT_TRUE(path);
+      EXPECT_TRUE(path->complete) << c.name << " x" << scale;
+      const double hx = 128 * (8.0 * 16 / 9) / scale, hy = 128 * 8 / scale;
+      for (std::size_t k = 0; k < path->verbs.size(); ++k)
+        if (std::abs(path->points[2 * k]) < hx * (1 - 1e-12) && std::abs(path->points[2 * k + 1]) < hy * (1 - 1e-12))
+          EXPECT_EQ(path->points[2 * k + 1], c.f(path->points[2 * k])) << c.name << " x" << scale;
+      const double tolerance = 8 * 0x1p-16 / scale;
+      const EvaluatedPath drawn = chords_in_box(*path, hx, hy);
+      EXPECT_GT(drawn.verbs.size(), 100u) << c.name << " x" << scale;
+      EXPECT_LE(stray(drawn, [&](double u) { return std::array{u, c.f(u)}; }, [](double x) { return x; }), tolerance)
+          << c.name << " x" << scale;
+    }
+}
+
+TEST(SceneEvaluation, ACurveThatExhaustsTheBudgetIsRefusedTheSameEachTime) {
+  // sin(2^20 pi t) on [0, 1] needs some 10^8 segments; the budget of 2^17 visits a
+  // piece stops it, refused, after the same visits each time: two evaluators give
+  // the same bytes. The polyline holds the piece's first point and one per segment
+  // left at the end: its 64, and one more for each bisection, which is a visit, so at
+  // most the budget plus 65.
+  auto sampled = [] {
+    return scaled_curve([](E t) { return std::pair{t, sin(t * std::ldexp(std::numbers::pi, 20))}; }, 0, 1, 1);
+  };
+  const auto first = sampled(), second = sampled();
+  ASSERT_TRUE(first && second);
+  EXPECT_FALSE(first->complete);
+  EXPECT_EQ(first->verbs, second->verbs);
+  EXPECT_EQ(first->points, second->points);
+  EXPECT_LE(first->verbs.size(), (1u << 17) + 65u);
+}
+
+TEST(SceneEvaluation, AToleranceBelowTheParameterSpacingStillEnds) {
+  // A parabola under a scale of 2^100: the local tolerance (2^-113) is below what a
+  // chord between neighbouring doubles near 1 can be certified to, so the bisection
+  // meets a segment with no double between its ends and stops there. The sampling
+  // ends, refused, within the budget.
+  const auto path = scaled_curve([](E t) { return std::pair{t, t * t}; }, 1, 2, 0x1p100);
+  ASSERT_TRUE(path);
+  EXPECT_FALSE(path->complete);
+  EXPECT_LE(path->verbs.size(), (1u << 17) + 65u);
+}
+
 TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
   // A curve is sampled at evaluation (its tolerance comes from its world transform),
   // so the snapshot of a frame that draws it refuses it, whether or not it moves.
@@ -2249,8 +2374,8 @@ TEST(SceneEvaluation, ACurveBeyondTheSamplingLimitsIsNamedNotDrawnInPart) {
     EXPECT_FALSE(e->snapshot(0, 1, d));
     return messages(d);
   };
-  // An oscillation every probe down to the deepest bisection meets at a zero (2^19
-  // periods; the probes are the multiples of 2^-16).
+  // An oscillation too fine for the budget of segment visits (2^19 periods: the
+  // probes of the first ten bisections, the multiples of 2^-16, all meet a zero).
   const double f = std::ldexp(std::numbers::pi, 20);
   const std::string fast = refusal([f](Package&, E t) { return std::pair{t, sin(t * f)}; }, false);
   EXPECT_NE(fast.find("PLOT_UNRESOLVED"), std::string::npos) << fast;
@@ -2495,6 +2620,24 @@ TEST(SceneEvaluation, UnsupportedContentIsNamed) {
     ir::Diagnostics d;
     EXPECT_FALSE(e->snapshot(0, 0, d));
     EXPECT_TRUE(d.contains("SNAPSHOT_INVALID"));
+  }
+}
+
+TEST(Turn, IsTheSineAndCosineOfTwoSeparateCalls) {
+  // A node's turn (properties.h turn_of) is std::sin's and std::cos's of its Angle, each its
+  // own call, never a fused sincos, so that scene evaluation, the range evaluator and an
+  // expression's sin and cos agree bit for bit. Called through volatile pointers, the
+  // references below cannot be fused. 0.247 rad is where Apple's fused sine is one ulp above.
+  double (*volatile sine)(double) = [](double x) { return std::sin(x); };
+  double (*volatile cosine)(double) = [](double x) { return std::cos(x); };
+  std::vector<double> angles = {0.0, -0.0, 0.247, -0.247, std::numbers::pi / 3, 1e-300, 1e6, -12.5};
+  std::mt19937_64 rng(20261209);
+  std::uniform_real_distribution<double> u(-8 * std::numbers::pi, 8 * std::numbers::pi);
+  for (int k = 0; k < 200000; ++k) angles.push_back(u(rng));
+  for (const double a : angles) {
+    const Turn t = turn_of(a);
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(t.sin), std::bit_cast<std::uint64_t>(sine(a))) << "sin at " << a;
+    ASSERT_EQ(std::bit_cast<std::uint64_t>(t.cos), std::bit_cast<std::uint64_t>(cosine(a))) << "cos at " << a;
   }
 }
 

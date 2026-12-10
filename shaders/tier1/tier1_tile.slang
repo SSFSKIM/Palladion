@@ -25,8 +25,10 @@
 //    cpp/render/tier1/tests/tile_pixel_rate.py checks both: each export a per-sample fragment calls
 //    is a leaf in the emitted MSL, and, where the Metal toolchain is installed, the fragment's AIR
 //    calls no function of the module. A new callee on the fragment path is [ForceInline].
-//  * The tile stage's exports are [noinline] (tileSize aside, which the fragment stage calls): the
-//    kernel runs once per pixel, so nothing is lost.
+//  * The tile stage's exports are left to the Metal compiler to inline. They were [noinline], which
+//    slangc 2026.17 ignored and 2026.23 honours: a real call per composited fragment and per sample,
+//    passing the stack by thread pointer, cost the tile pass about 11 ms at 8 steps on W-3d (K6.d's E2,
+//    K6.f's reading of the two compilers' MSL).
 #include "tier1_geometry.slang"
 #include "tier1_list.slang"
 #include "tier1_card.slang"
@@ -55,42 +57,59 @@ float tileCentreDepth(float4 clip, float2 slope, int2 p) {
 float tileSampleDepth(float centre, float2 slope, uint s) { return sampleDepthAt(centre, slope, s); }
 
 // A translucent fragment as the build stores it: (key, colour rg, colour ba), the colour
-// premultiplied (display-linear, or pre-exposed radiance) as four halves.
-uint3 tileTranslucent(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) {
+// premultiplied (display-linear, or pre-exposed radiance) as four halves. One export per light count
+// (tier1_geometry.slang, kLightsSpecialised): tileTranslucent loops over the step's count,
+// tileTranslucentL<n> is compiled for n lights; tile_mtl.mm's fragment picks one by a function
+// constant, so each pipeline holds one.
+[ForceInline]
+uint3 translucent<let NL : int>(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) {
     VSOut i;
     i.pos = pos; i.clip = clip; i.world = world; i.nrm = nrm; i.draw = draw;
-    float4 c = shade(i, front);
+    float4 c = shade<NL>(i, front);
     return uint3(draw << 16, packHalf2(c.r, c.g), packHalf2(c.b, c.a));
 }
+#define T1_TILE_TRANSLUCENT(NAME, NL) \
+    uint3 NAME(float4 pos, float4 clip, float3 world, float3 nrm, uint draw, bool front) { \
+        return translucent<NL>(pos, clip, world, nrm, draw, front); \
+    }
+T1_TILE_TRANSLUCENT(tileTranslucent, kLightsDynamic)
+T1_TILE_TRANSLUCENT(tileTranslucentL0, 0)
+T1_TILE_TRANSLUCENT(tileTranslucentL1, 1)
+T1_TILE_TRANSLUCENT(tileTranslucentL2, 2)
 
 // A card fragment as the build stores it: (key, colour rg, colour ba), and 1 when it adds a layer
 // (tier1_card.slang's cardLayerKept); its colour tier1_card.slang's cardColour. d: ddx(local),
 // ddy(local), taken in the fragment function's own body.
 uint4 tileCard(uint gi, float2 local, float4 d, float3 world, bool front) {
-    float4 c = cardColour(gi, local, d, world, front);
+    float4 c = cardColour<kLightsDynamic>(gi, local, d, world, front);  // cards are few pixels: one form
     uint4 meta = gCard.glyphs[gi].meta;
     return uint4((meta.x << 16) | meta.y, packHalf2(c.r, c.g), packHalf2(c.b, c.a), cardLayerKept(c) ? 1u : 0u);
 }
 
 // An opaque fragment as the tile header keeps it: its colour as the opaque pass's target would hold
 // it (tier1_opaque.slang's fsOpaque) in three halves, and its draw + 1: (r | g << 16, b | (draw + 1) << 16).
-uint2 tileOpaque(float3 world, float3 nrm, uint draw, bool front) {
+// Per light count, as tileTranslucent.
+[ForceInline]
+uint2 opaqueHeader<let NL : int>(float3 world, float3 nrm, uint draw, bool front) {
     DrawRec d = gScene.draws[draw];
-    float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance(d, world, nrm, front);
+    float3 c = (d.meta.x & kFlagDisplay) != 0 ? d.base.rgb : sceneRadiance<NL>(d, world, nrm, front);
     return uint2(packHalf2(c.r, c.g), f2h(c.b) | ((draw + 1u) << 16));
 }
+#define T1_TILE_OPAQUE(NAME, NL) \
+    uint2 NAME(float3 world, float3 nrm, uint draw, bool front) { return opaqueHeader<NL>(world, nrm, draw, front); }
+T1_TILE_OPAQUE(tileOpaque, kLightsDynamic)
+T1_TILE_OPAQUE(tileOpaqueL0, 0)
+T1_TILE_OPAQUE(tileOpaqueL1, 1)
+T1_TILE_OPAQUE(tileOpaqueL2, 2)
 
 // ---- tile stage -------------------------------------------------------------------------------
 
 // The step's sizes (width, height, node capacity, store capacity) and its band (first row, lights,
-// end row). tileSize is called by the fragment stage too (an overflow's node capacity), so it is not
-// [noinline].
+// end row). tileSize is called by the fragment stage too (an overflow's node capacity).
 uint4 tileSize() { return gScene.step.size; }
-[noinline]
 uint4 tileBand() { return gScene.step.band; }
 
 // Composites one fragment under the sample's stack; the stack is (O, W) in `ow`, (S, T) in `st`.
-[noinline]
 void tileUnder(uint id, uint rg, uint ba, inout float4 ow, inout float4 st, inout uint front) {
     Acc a;
     a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
@@ -101,7 +120,6 @@ void tileUnder(uint id, uint rg, uint ba, inout float4 ow, inout float4 st, inou
 }
 
 // Ends the sample's stack with the header's opaque surface, or the background; the sample's words.
-[noinline]
 uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uint front) {
     Acc a;
     a.O = ow.xyz; a.W = ow.w; a.S = st.xyz; a.T = st.w; a.front = front;
@@ -114,10 +132,8 @@ uint4 tileEndStack(uint hx, uint hy, inout float4 ow, inout float4 st, inout uin
 }
 
 // The entity-table slot of a key (tier1_scene.slang).
-[noinline]
 uint tileEntitySlot(uint key) { return entitySlot(key); }
 
-[noinline]
 float4 tileCombine(uint4 w0, uint4 w1, uint4 w2, uint4 w3, out float3 s, out uint differ) {
     float4 ow;
     bool d;
@@ -132,8 +148,10 @@ float4 fsTileExports(VSOut i, bool front : SV_IsFrontFace, uint s : SV_SampleInd
     float nz = tileNdcZ(i.clip);
     float2 slope = float2(ddx(nz), ddy(nz));
     float zc = tileCentreDepth(i.clip, slope, int2(i.pos.xy));
-    uint3 t = tileTranslucent(i.pos, i.clip, i.world, i.nrm, i.draw, front);
-    uint2 o = tileOpaque(i.world, i.nrm, i.draw, front);
+    uint3 t = tileTranslucent(i.pos, i.clip, i.world, i.nrm, i.draw, front) + tileTranslucentL0(i.pos, i.clip, i.world, i.nrm, i.draw, front) +
+              tileTranslucentL1(i.pos, i.clip, i.world, i.nrm, i.draw, front) + tileTranslucentL2(i.pos, i.clip, i.world, i.nrm, i.draw, front);
+    uint2 o = tileOpaque(i.world, i.nrm, i.draw, front) + tileOpaqueL0(i.world, i.nrm, i.draw, front) +
+              tileOpaqueL1(i.world, i.nrm, i.draw, front) + tileOpaqueL2(i.world, i.nrm, i.draw, front);
     float z = tileSampleDepth(zc, slope, s);
     float4 ow = float4(0), st = float4(0, 0, 0, 1);
     uint fr = kNoDraw;

@@ -480,6 +480,30 @@ def test_a_copy_places_the_companions_it_copies_through_its_attributes(how, monk
             assert np.allclose(glyph._equation.get_center(), eq.get_center())  # one typeset copy, placed
 
 
+def test_a_companion_two_copied_handles_share_is_placed_once_before_its_owner(monkeypatch) -> None:
+    """One deep copy of a selected glyph, then its selection (both name the typeset),
+    then the typeset's owner: the typeset is baked where it is drawn on the first visit, the
+    second visit leaves that record while the owner is not copied yet, and the owner's
+    copy maps it back, so its translation applies once."""
+    import copy
+
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex import MathTex
+    from palladion.tex.parts import TexGlyph, TexSelection
+    from palladion.tex.tests.conftest import FakeStructures
+
+    for cls in (TexGlyph, TexSelection):
+        monkeypatch.setattr(cls, "_copy_companions", lambda self: [self._equation], raising=False)
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("abc")
+        parent = InWorld(eq).shift(2 * RIGHT)
+        sel = eq.select_tex("b")
+        g2, s2, parent2 = copy.deepcopy((sel[0], sel, parent))
+        assert np.allclose(g2.get_center(), sel[0].get_center())
+        assert np.allclose(s2.get_center(), sel.get_center())
+        assert g2._equation is s2._equation and np.allclose(g2._equation.get_center(), eq.get_center())
+
+
 def test_a_handle_copies_no_companions_by_default() -> None:
     assert tri()._copy_companions() == [] and InWorld(tri())._copy_companions() == []
 

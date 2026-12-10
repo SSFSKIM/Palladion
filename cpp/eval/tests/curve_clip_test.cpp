@@ -1,0 +1,2214 @@
+// The clip of a plotted curve to a box about the view (C3 V7, M2; curve_clip.h): the
+// function alone, and through the evaluator on built packages.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../src/scene_impl.h"
+#include "palladion/eval/curve_clip.h"
+#include "palladion/ir/self_check.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using V = S::PathVerb;
+
+constexpr Mat4 kIdentity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+
+std::shared_ptr<const EvaluatedPath> polyline(std::initializer_list<std::pair<V, std::array<double, 2>>> pts,
+                                              bool complete = true) {
+  auto p = std::make_shared<EvaluatedPath>();
+  for (const auto& [verb, xy] : pts) {
+    p->verbs.push_back(std::uint8_t(verb));
+    p->points.insert(p->points.end(), {xy[0], xy[1]});
+  }
+  p->complete = complete;
+  return p;
+}
+
+Bounds bounds_of(const EvaluatedPath& p) {
+  Bounds b;
+  for (std::size_t i = 0; i < p.points.size(); i += 2) {
+    b.min = {std::min(b.min[0], p.points[i]), std::min(b.min[1], p.points[i + 1]), 0};
+    b.max = {std::max(b.max[0], p.points[i]), std::max(b.max[1], p.points[i + 1]), 0};
+  }
+  return b;
+}
+
+std::vector<std::uint8_t> verbs(std::initializer_list<V> v) {
+  std::vector<std::uint8_t> out;
+  for (V x : v) out.push_back(std::uint8_t(x));
+  return out;
+}
+
+TEST(CurveClip, TheBoxIsTwoHundredFiftySixFramesAboutTheCentre) {
+  const auto half = curve_clip_half_extents({16, 9});
+  EXPECT_EQ(half[0], 128 * 16.0);
+  EXPECT_EQ(half[1], 128 * 9.0);
+  // No frame size: the 8-unit-high frame the curve tolerance falls back to.
+  const auto fallback = curve_clip_half_extents({0, 0});
+  EXPECT_EQ(fallback[1], 128 * 8.0);
+}
+
+TEST(CurveClip, APathWhollyInsideIsReturnedItself) {
+  const auto p = polyline({{V::MoveTo, {-5, -5}}, {V::LineTo, {5, 5}}, {V::LineTo, {9, -9}}});
+  EXPECT_EQ(clip_curve(p, bounds_of(*p), kIdentity, {10, 10}).get(), p.get());
+}
+
+TEST(CurveClip, AnIncompletePathPassesUntouched) {
+  // PLOT_UNRESOLVED stays so: the clip never makes such a path drawable.
+  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {0, 1e12}}}, false);
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  EXPECT_EQ(out.get(), p.get());
+  EXPECT_FALSE(out->complete);
+}
+
+TEST(CurveClip, ARunThatLeavesAndComesBackIsTwoRuns) {
+  const auto p = polyline({{V::MoveTo, {-5, 0}}, {V::LineTo, {0, 1e9}}, {V::LineTo, {5, 0}}, {V::LineTo, {6, 1}}});
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::LineTo}));
+  // Out through y = 10 and back in through it: nothing joins across the box.
+  EXPECT_EQ(out->points[0], -5);
+  EXPECT_EQ(out->points[3], 10);
+  EXPECT_EQ(out->points[5], 10);
+  EXPECT_EQ(out->points[6], 5);
+  EXPECT_EQ(out->points[9], 1);
+  EXPECT_TRUE(out->complete);
+}
+
+TEST(CurveClip, TheBoxIsTakenThroughTheWorldTransform) {
+  // Local units scaled by 4 and moved by (100, 0): the box |x'|, |y'| <= 10 is local
+  // x in [-27.5, -22.5] and |y| <= 2.5. The cut points are formed in local units.
+  Mat4 m = kIdentity;
+  m[0] = m[5] = 4;
+  m[12] = 100;
+  const auto p = polyline({{V::MoveTo, {-25, 0}}, {V::LineTo, {-25, 100}}, {V::MoveTo, {0, 0}}, {V::LineTo, {1, 1}}});
+  const auto out = clip_curve(p, bounds_of(*p), m, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points, (std::vector<double>{-25, 0, -25, 2.5}));
+}
+
+TEST(CurveClip, PointsOutsideAndNotFiniteAreDropped) {
+  const auto p = polyline({{V::MoveTo, {50, 50}}, {V::LineTo, {60, 50}}, {V::MoveTo, {1, 1}}});
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo}));  // the lone point inside stays
+  Mat4 bad = kIdentity;
+  bad[0] = std::numeric_limits<double>::quiet_NaN();
+  const auto q = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {20, 0}}});
+  EXPECT_TRUE(clip_curve(q, bounds_of(*q), bad, {10, 10})->verbs.empty());
+}
+
+TEST(CurveClip, AChordAcrossTheWholeBoxIsCutAtBothEdges) {
+  // Both crossings of a chord 2e17 long lie within 1e-14 of its middle's parameter, the
+  // ends 1e17 out (under the far ratio's 2^48 half extents, 2.9e17: curve_clip.h): each is
+  // solved from its nearer end, exactly.
+  for (double dir : {1.0, -1.0}) {
+    const auto p = polyline({{V::MoveTo, {-1e17 * dir, 0}}, {V::LineTo, {1e17 * dir, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, {2048, 1024});
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << dir;
+    const std::array<double, 4> want = {-2048 * dir, 0, 2048 * dir, 0};
+    for (std::size_t k = 0; k < 4; ++k) EXPECT_NEAR(out->points[k], want[k], 1e-9) << dir << " " << k;
+  }
+  // A diagonal: it enters and leaves through y = -1024 and y = 1024, not at x = -2048.
+  const auto d = polyline({{V::MoveTo, {-1e17, -1e17}}, {V::LineTo, {1e17, 1e17}}});
+  const auto out = clip_curve(d, bounds_of(*d), kIdentity, {2048, 1024});
+  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  for (std::size_t k = 0; k < 4; ++k)
+    EXPECT_NEAR(out->points[k], (std::array<double, 4>{-1024, -1024, 1024, 1024})[k], 1e-9) << k;
+  // Through a zoom of 1000 and a shift: the box is |x| <= 2.048, |y - 1| <= 1.024
+  // locally. The ends' world coordinates (1e12) are exact to 1e-4, so the cuts to 1e-7.
+  const auto far = polyline({{V::MoveTo, {-1e9, -1e9}}, {V::LineTo, {1e9, 1e9}}});
+  Mat4 m = kIdentity;
+  m[0] = m[5] = 1000;
+  m[13] = -1000;
+  const auto z = clip_curve(far, bounds_of(*far), m, {2048, 1024});
+  ASSERT_EQ(z->verbs, verbs({V::MoveTo, V::LineTo}));
+  for (std::size_t k = 0; k < 4; ++k)
+    EXPECT_NEAR(z->points[k], (std::array<double, 4>{-0.024, -0.024, 2.024, 2.024})[k], 1e-7) << k;
+}
+
+TEST(CurveClip, OnlyAnOpenPolylineIsCut) {
+  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1e9, 0}}});
+  auto curved = std::make_shared<EvaluatedPath>(*p);
+  curved->verbs.push_back(std::uint8_t(V::CubicTo));
+  curved->points.insert(curved->points.end(), {1, 1, 2, 2, 3, 3});
+  EXPECT_EQ(clip_curve(curved, bounds_of(*curved), kIdentity, {10, 10}).get(), curved.get());
+}
+
+TEST(CurveClip, APointThatIsNotFiniteBreaksTheRunAsTheSnapshotWould) {
+  // The snapshot drops the segments at a point that is not finite and starts again at
+  // the next point (frame_snapshot.cpp); the clip leaves the same runs.
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  const auto p = polyline({{V::MoveTo, {0, 0}},
+                           {V::LineTo, {1, 1}},
+                           {V::LineTo, {nan, 0}},
+                           {V::LineTo, {2, 2}},
+                           {V::LineTo, {3, 3}},
+                           {V::LineTo, {inf, 3}},
+                           {V::LineTo, {4, 4}},
+                           {V::LineTo, {1e9, 4}}});
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points, (std::vector<double>{0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 10, 4}));
+}
+
+/// The world x, y of local (x, y) through a matrix's 2D affine.
+std::array<double, 2> to_world(const Mat4& m, double x, double y) {
+  return {m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13]};
+}
+
+/// A double-double: hi + lo, about 106 bits. The sweep's reference arithmetic: exact
+/// images of local doubles (each product split by a fused multiply-add) and the exact
+/// crossing parameters of a chord with a box, far below the bound they check.
+struct DD {
+  double hi = 0, lo = 0;
+};
+DD two_sum(double a, double b) {
+  const double s = a + b, bb = s - a;
+  return {s, (a - (s - bb)) + (b - bb)};
+}
+DD norm(double hi, double lo) { return two_sum(hi, lo); }
+DD add(DD a, DD b) {
+  const DD s = two_sum(a.hi, b.hi);
+  return norm(s.hi, s.lo + a.lo + b.lo);
+}
+double value_of(DD a) { return a.hi + a.lo; }
+DD neg(DD a) { return {-a.hi, -a.lo}; }
+DD sub(DD a, DD b) { return add(a, neg(b)); }
+DD mul(DD a, double b) {
+  const double p = a.hi * b;
+  return norm(p, std::fma(a.hi, b, -p) + a.lo * b);
+}
+DD div(DD a, DD b) {
+  const double q1 = a.hi / b.hi;
+  const DD r = sub(a, add(mul(DD{b.hi, 0}, q1), mul(DD{b.lo, 0}, q1)));
+  return norm(q1, r.hi / b.hi);
+}
+bool less(DD a, DD b) { return value_of(sub(a, b)) < 0; }
+DD prod(double a, double b) {
+  const double p = a * b;
+  return {p, std::fma(a, b, -p)};
+}
+/// The exact image (to 2^-104) of local (x, y) on world axis k.
+DD image(const Mat4& m, int k, double x, double y) {
+  return add(add(prod(m[std::size_t(k)], x), prod(m[std::size_t(4 + k)], y)), DD{m[std::size_t(12 + k)], 0});
+}
+
+double spacing_at(double x) {
+  const double a = std::abs(x);
+  if (!std::isfinite(a)) return std::numeric_limits<double>::infinity();
+  return std::nextafter(a, std::numeric_limits<double>::infinity()) - a;
+}
+
+/// The clip's displacement unit on world axis k at local point (x, y): the spacing of the
+/// local doubles there through the matrix's row, plus the spacing of the world doubles
+/// the image is rounded to. The clip states its bounds in these (curve_clip.h).
+double unit(const Mat4& m, int k, double x, double y) {
+  const double a = m[std::size_t(k)], c = m[std::size_t(4 + k)], e = m[std::size_t(12 + k)];
+  return spacing_at(std::max(std::abs(x), std::abs(y))) * (std::abs(a) + std::abs(c)) +
+         spacing_at(std::abs(a * x) + std::abs(c * y) + std::abs(e));
+}
+constexpr double kBound = 1;    // a cut's image from the edge it is cut on
+constexpr double kOutside = 1;  // any written point's image outside the box
+constexpr double kOffChord = 2; // any written point's image off the exact chord's line
+constexpr double kFarRatio = 0x1p48;  // half extents out, past which an end is far (curve_clip.h)
+constexpr double kGrown = 1 + 0x1p-10;  // the grown box, in half extents (curve_clip.h)
+/// How many of the segment's term (below) the fine bounds allow beyond the unit at the
+/// point (curve_clip.h; measured with the grown box's comparison off: V7 M2's report).
+constexpr double kTermFactor = 1;
+
+/// The larger magnitude of a segment's local ends' coordinates.
+double ends_size(const std::array<double, 2>& a, const std::array<double, 2>& b) {
+  return std::max({std::abs(a[0]), std::abs(a[1]), std::abs(b[0]), std::abs(b[1])});
+}
+
+constexpr double kExtremeRatio = 0x1p1016;  // past which one end alone keeps a segment from being drawn
+
+/// Whether a binary64 world image is far, or extreme, as the clip decides it (curve_clip.h).
+bool beyond(const std::array<double, 2>& w, const std::array<double, 2>& half, double ratio) {
+  return !(std::abs(w[0]) <= ratio * half[0] && std::abs(w[1]) <= ratio * half[1]);
+}
+bool far(const std::array<double, 2>& w, const std::array<double, 2>& half) { return beyond(w, half, kFarRatio); }
+bool extreme(const std::array<double, 2>& w, const std::array<double, 2>& half) {
+  return beyond(w, half, kExtremeRatio);
+}
+
+double image_rounding(const Mat4& m, int k, const std::array<double, 2>& e);
+
+/// A segment's term on axis k (curve_clip.h's bounds): what the decision and the cut's
+/// arithmetic carry that the unit at a written point does not. The larger rounding of
+/// its ends' binary64 images (the decision is taken on them, and where an image's terms
+/// cancel it can put an end in the box that lies far out), and the combination's error:
+/// a cut's local coordinates are each the ends combined at a double-double parameter,
+/// to about 2^-104 of the ends' size, which the matrix's row multiplies.
+double term(const Mat4& m, int k, const std::array<double, 2>& a, const std::array<double, 2>& b) {
+  if (!(std::isfinite(a[0] + a[1]) && std::isfinite(b[0] + b[1]))) return 0;
+  return std::max(image_rounding(m, k, a), image_rounding(m, k, b)) +
+         0x1p-104 * ends_size(a, b) * (std::abs(m[std::size_t(k)]) + std::abs(m[std::size_t(4 + k)]));
+}
+
+/// The unit at a written point with the segment's term (curve_clip.h's bounds).
+double unit_on(const Mat4& m, int k, double x, double y, const std::array<double, 2>& a,
+               const std::array<double, 2>& b) {
+  return unit(m, k, x, y) + kTermFactor * term(m, k, a, b);
+}
+
+/// Whether a written point's binary64 image, taken as the clip takes it, lies in the grown box.
+bool in_grown(const Mat4& m, double x, double y, const std::array<double, 2>& half) {
+  const auto w = to_world(m, x, y);
+  return std::abs(w[0]) <= kGrown * half[0] && std::abs(w[1]) <= kGrown * half[1];
+}
+
+/// The clip's outcode of a binary64 world image (curve_clip.cpp `outcode`).
+int outcode_of(const std::array<double, 2>& w, const std::array<double, 2>& half) {
+  return (!(w[0] >= -half[0]) ? 1 : 0) | (!(w[0] <= half[0]) ? 2 : 0) | (!(w[1] >= -half[1]) ? 4 : 0) |
+         (!(w[1] <= half[1]) ? 8 : 0);
+}
+
+/// The spacing of doubles at the sum of the terms of an end's image on axis k: what the
+/// image, rounded to binary64, can be off by, and so where the decision, taken on the
+/// rounded images, can put the chord.
+double image_rounding(const Mat4& m, int k, const std::array<double, 2>& e) {
+  return spacing_at(std::abs(m[std::size_t(k)] * e[0]) + std::abs(m[std::size_t(4 + k)] * e[1]) +
+                    std::abs(m[std::size_t(12 + k)]));
+}
+
+/// The box less what curve_clip.h's coverage clause allows on every side: 5 units (at
+/// `reach`, the local size of the box's corners, where |local| is largest in the box,
+/// |local| being convex) and twice the larger rounding of the chord's ends' images.
+std::array<double, 2> shrunk_box(const Mat4& m, const std::array<double, 2>& half, const std::array<double, 2>& a,
+                                 const std::array<double, 2>& b, double reach) {
+  std::array<double, 2> h{};
+  for (int k = 0; k < 2; ++k)
+    h[std::size_t(k)] = half[std::size_t(k)] - 5 * unit_on(m, k, reach, reach, a, b) -
+                        2 * std::max(image_rounding(m, k, a), image_rounding(m, k, b));
+  return h;
+}
+
+
+/// The parameter of the chord a -> b's exact crossing interval with the box of half
+/// extents `h` (Liang–Barsky in double-double on the exact images), or nothing.
+/// The exact chord a -> b's crossing interval with the box of half extents `h`, as
+/// parameters (Liang–Barsky in double-double on the exact images), with the edge that
+/// sets each end: its axis and side (-1, +1), or axis -1 where the interval's end is
+/// the chord's own (0 or 1). Nothing where it misses the box.
+struct Crossing {
+  DD t[2];
+  int axis[2] = {-1, -1};
+  double side[2] = {0, 0};
+};
+std::optional<Crossing> crossing(const Mat4& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+                                 const std::array<double, 2>& h) {
+  if (!(h[0] > 0 && h[1] > 0)) return std::nullopt;  // a margin wider than the box: nothing to cover
+  Crossing c;
+  c.t[0] = {0, 0}, c.t[1] = {1, 0};
+  for (int k = 0; k < 2; ++k) {
+    const DD ia = image(m, k, a[0], a[1]), ib = image(m, k, b[0], b[1]);
+    const DD d = sub(ib, ia);
+    const DD lo{-h[std::size_t(k)], 0}, hi{h[std::size_t(k)], 0};
+    if (value_of(d) == 0) {
+      if (less(ia, lo) || less(hi, ia)) return std::nullopt;
+      continue;
+    }
+    DD t1 = div(sub(lo, ia), d), t2 = div(sub(hi, ia), d);
+    double s1 = -1, s2 = 1;
+    if (less(t2, t1)) std::swap(t1, t2), std::swap(s1, s2);
+    if (less(c.t[0], t1)) c.t[0] = t1, c.axis[0] = k, c.side[0] = s1;
+    if (less(t2, c.t[1])) c.t[1] = t2, c.axis[1] = k, c.side[1] = s2;
+  }
+  if (!less(c.t[0], c.t[1])) return std::nullopt;
+  return c;
+}
+std::optional<std::array<DD, 2>> visible(const Mat4& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+                                         const std::array<double, 2>& h) {
+  const auto c = crossing(m, a, b, h);
+  if (!c) return std::nullopt;
+  return std::array<DD, 2>{c->t[0], c->t[1]};
+}
+
+/// Shewchuk's expansion: an exact sum of doubles, held as nonoverlapping components.
+struct Expansion {
+  std::vector<double> e;
+  void add(double x) {
+    std::vector<double> out;
+    for (double c : e) {
+      const DD s = two_sum(x, c);
+      if (s.lo != 0) out.push_back(s.lo);
+      x = s.hi;
+    }
+    if (x != 0) out.push_back(x);
+    e = std::move(out);
+  }
+  void add_product(DD a, DD b) {  // (a.hi + a.lo)(b.hi + b.lo), exactly
+    for (double x : {a.hi, a.lo})
+      for (double y : {b.hi, b.lo}) {
+        const DD p = prod(x, y);
+        add(p.hi), add(p.lo);
+      }
+  }
+  double value() const {
+    double v = 0;
+    for (double c : e) v += c;  // smallest first
+    return v;
+  }
+};
+
+/// The world distance of local point p's exact image from the exact chord a -> b's line
+/// (perpendicular to it). Local p's offset from the chord, measured along the coordinate
+/// the chord moves least in at the parameter set by the other, is exact (an expansion);
+/// the matrix maps that offset, and its part across the chord's image is taken.
+/// Any finite local doubles: where they are large enough for a product to overflow, the
+/// three points are first scaled down by one power of two (exactly, no more than that
+/// needs, so a point near the box keeps its bits), and the offset scaled back.
+double off_chord(const Mat4& m, const std::array<double, 2>& a0, const std::array<double, 2>& b0,
+                 const std::array<double, 2>& p0) {
+  int e_max = -1074;
+  for (const auto* q : {&a0, &b0, &p0})
+    for (double v : *q)
+      if (v != 0) e_max = std::max(e_max, std::ilogb(v));
+  const int shift = std::min(0, 509 - e_max);  // every difference under 2^511, every product under 2^1022
+  auto scaled = [&](const std::array<double, 2>& q) {
+    return std::array<double, 2>{std::ldexp(q[0], shift), std::ldexp(q[1], shift)};
+  };
+  const auto a = scaled(a0), b = scaled(b0), p = scaled(p0);
+  const std::size_t j = std::abs(b[1] - a[1]) > std::abs(b[0] - a[0]) ? 1 : 0, o = 1 - j;
+  const DD pj = two_sum(p[j], -a[j]), po = two_sum(p[o], -a[o]), bj = two_sum(b[j], -a[j]),
+           bo = two_sum(b[o], -a[o]);
+  Expansion e;  // (p_o - a_o)(b_j - a_j) - (p_j - a_j)(b_o - a_o) = offset * (b_j - a_j)
+  e.add_product(po, bj);
+  e.add_product(pj, DD{-bo.hi, -bo.lo});
+  const double offset = std::ldexp(e.value() / value_of(bj), -shift);
+  // The matrix's 2x2 part scaled by a power of two to a largest entry near 1 (exactly, so the
+  // sweep's matrices give the same bits), and the distance scaled back: under a matrix near
+  // the double limit col x d would overflow before the division by |d|.
+  double big = 0;
+  for (int k : {0, 1, 4, 5}) big = std::max(big, std::abs(m[std::size_t(k)]));
+  const int ms = big > 0 && std::isfinite(big) ? -std::ilogb(big) : 0;
+  const double w0 = std::ldexp(m[0], ms), w1 = std::ldexp(m[1], ms), w4 = std::ldexp(m[4], ms),
+               w5 = std::ldexp(m[5], ms);
+  const double col[2] = {o == 0 ? w0 : w4, o == 0 ? w1 : w5};  // the image of a unit step in coordinate o
+  // The chord's world direction (its length does not matter, so the scaled one serves).
+  const double d[2] = {w0 * (b[0] - a[0]) + w4 * (b[1] - a[1]), w1 * (b[0] - a[0]) + w5 * (b[1] - a[1])};
+  return std::ldexp(std::abs(offset) * std::abs(col[0] * d[1] - col[1] * d[0]) / std::hypot(d[0], d[1]), -ms);
+}
+
+/// The parameter of local point p along a -> b, by the coordinate the chord moves most in.
+DD parameter(const std::array<double, 2>& a, const std::array<double, 2>& b, const std::array<double, 2>& p) {
+  const int j = std::abs(b[1] - a[1]) > std::abs(b[0] - a[0]) ? 1 : 0;
+  return div(two_sum(p[std::size_t(j)], -a[std::size_t(j)]), two_sum(b[std::size_t(j)], -a[std::size_t(j)]));
+}
+
+/// Every point of `p` is finite, float32 holds it, and its exact image lies within
+/// kOutside units of the closed box (curve_clip.h: the clip states containment to that
+/// bound, not exactly).
+void expect_in_box(const EvaluatedPath& p, const Mat4& m, const std::array<double, 2>& half, const char* what) {
+  for (std::size_t i = 0; i < p.points.size(); i += 2) {
+    const double x = p.points[i], y = p.points[i + 1];
+    ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << what << " point " << i / 2;
+    for (int k = 0; k < 2; ++k) {
+      const double w = std::abs(value_of(image(m, k, x, y))) - half[std::size_t(k)];
+      EXPECT_LE(std::max(0.0, w) / unit(m, k, x, y), kOutside) << what << " point " << i / 2;
+    }
+  }
+}
+
+TEST(CurveClip, AnEndIsACutWhereItLiesOutsideTheBox) {
+  // From y = -1e20 to 6000: the exit through y = 1024 lies 5e-17 short of the far end in
+  // the parameter, which rounds to it. Whether an end is kept or cut is decided by where
+  // it lies, so the run ends on the box, not at 6000. Both directions, both axes.
+  const std::array<double, 2> half = {2048, 1024};
+  for (int axis = 0; axis < 2; ++axis)
+    for (bool reversed : {false, true}) {
+      std::array<double, 2> a = {0, 0}, b = {0, 0};
+      a[std::size_t(axis)] = -1e20;
+      b[std::size_t(axis)] = 6000 * (axis == 0 ? 2 : 1);
+      if (reversed) std::swap(a, b);
+      const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+      const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+      ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << axis << reversed;
+      expect_in_box(*out, kIdentity, half, "steep");
+      const double lo = std::min(out->points[std::size_t(axis)], out->points[std::size_t(2 + axis)]);
+      const double hi = std::max(out->points[std::size_t(axis)], out->points[std::size_t(2 + axis)]);
+      EXPECT_NEAR(lo, -half[std::size_t(axis)], 1e-9) << axis << reversed;
+      EXPECT_NEAR(hi, half[std::size_t(axis)], 1e-9) << axis << reversed;
+    }
+}
+
+TEST(CurveClip, AChordWithEndsUpTo1e18OutCoversTheFrameExactly) {
+  // The domain the clip holds to (curve_clip.h): a chord whose world ends lie 1e15 and
+  // 1e18 units out, under a zoom of 1000 and a shift of 2000, through the frame's
+  // centre. Its ends are exact doubles on the line through P = (-2, 2) along d (so the
+  // chord is that line), but their difference is not exact. What the clip returns
+  // covers the chord's part in the frame to well under a pixel (8/1080), every point in
+  // the box. Both directions; shallow and steep.
+  Mat4 m = kIdentity;
+  m[0] = m[5] = 1000;
+  m[12] = 2000;
+  m[13] = -2000;  // P to the frame's centre
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const double T = 0x1p50 + 0x1p10 * 5, U = 0x1p40 + 0x1p-9 * 7;  // the far end 1.1e18 out, the near 1.1e15
+  for (bool steep : {false, true}) {
+    const std::array<double, 2> d = steep ? std::array<double, 2>{0.375, 1} : std::array<double, 2>{1, 0.375};
+    const std::array<double, 2> a = {-2 - T * d[0], 2 - T * d[1]}, b = {-2 + U * d[0], 2 + U * d[1]};
+    ASSERT_EQ(a[0] + 2, -T * d[0]);  // the ends are on the line exactly
+    ASSERT_EQ(b[1] - 2, U * d[1]);
+    for (bool reversed : {false, true}) {
+      const auto p = reversed ? polyline({{V::MoveTo, b}, {V::LineTo, a}}) : polyline({{V::MoveTo, a}, {V::LineTo, b}});
+      const auto out = clip_curve(p, bounds_of(*p), m, half);
+      ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << steep << reversed;
+      expect_in_box(*out, m, half, "chord");
+      for (std::size_t i = 0; i < 4; i += 2) {
+        // Off the line through P along d, in world units (local times 1000).
+        const double x = out->points[i] + 2, y = out->points[i + 1] - 2;
+        EXPECT_LT(std::abs(x * d[1] - y * d[0]) * 1000, 1e-4) << steep << reversed << " point " << i / 2;
+      }
+      // It reaches past the frame on both sides along the chord.
+      const auto w0 = to_world(m, out->points[0], out->points[1]), w1 = to_world(m, out->points[2], out->points[3]);
+      const int k = steep ? 1 : 0;
+      EXPECT_GT(std::max(w0[std::size_t(k)], w1[std::size_t(k)]), steep ? 4.0 : 8.0 * 8 / 9);
+      EXPECT_LT(std::min(w0[std::size_t(k)], w1[std::size_t(k)]), steep ? -4.0 : -8.0 * 8 / 9);
+    }
+  }
+}
+
+TEST(CurveClip, BeyondItsDomainWhatTheClipWritesStillLiesInTheBox) {
+  // Outside the domain (curve_clip.h): every point written is finite and within the
+  // bound of the box, and the clip returns. (a) misses the box; (b) has both ends far.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  {  // (a) the exact chord misses the box by 8192; its ends' doubles put it through.
+    const auto p = polyline({{V::MoveTo, {-1e20, -1e20}}, {V::LineTo, {1e20, std::nextafter(1e20, 2e20)}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+    EXPECT_TRUE(out->verbs.empty());  // the exact chord misses the box, and the crossings are solved on it
+  }
+  {  // (b) a vertical chord under a translation the ends' doubles lose: both ends far, so
+     // not drawn; from one end 1e17 out, cut exactly at y = -1024 and 1024 (local -3024, -976).
+    Mat4 m = kIdentity;
+    m[13] = 2000;
+    const auto p = polyline({{V::MoveTo, {0, -1e20}}, {V::LineTo, {0, 1e20}}});
+    EXPECT_TRUE(clip_curve(p, bounds_of(*p), m, half)->verbs.empty());
+    const auto q = polyline({{V::MoveTo, {0, -1e17}}, {V::LineTo, {0, 1e20}}});
+    const auto out = clip_curve(q, bounds_of(*q), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    EXPECT_EQ(out->points[1], -3024);
+    EXPECT_EQ(out->points[3], -976);
+  }
+  // Any well-formed input: chords between points of every magnitude to 1e292 half
+  // extents, and now and then 1e20, 1e300, the largest double, infinity or NaN, under
+  // zooms of 2^-20..2^20 and, every fourth, a scale down to 2^-1000 (a node whose local
+  // coordinates are enormous, its image near the box); each segment clipped alone so its
+  // ends are known; at four frame sizes. Every point the clip writes: float32 holds it,
+  // its exact image lies within kOutside units of the box, and, where both ends are
+  // finite, within kOffChord units of the exact chord's line; where the images are exact
+  // (a diagonal matrix of powers of two, no product subnormal), each end of what is
+  // written is what the reference designates (as in the sweep's (iv)). A path returned
+  // whole: every finite point of it is one float32 holds, its exact image within
+  // kOutside units of the box (curve_clip.h). Recorded: the worst by the farther end's
+  // ratio to the half extent, by frame size, and in float32.
+  std::uint64_t state = 0x9E3779B97F4A7C15ull;
+  auto next = [&] {
+    state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+    return state;
+  };
+  const double extremes[] = {1e20, 1e300, std::numeric_limits<double>::max(), std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN()};
+  const std::pair<const char*, std::array<double, 2>> sizes[] = {
+      {"half 1e-16", {1e-16 * 16 / 9, 1e-16}},
+      {"half 0.1", {0.1 * 16 / 9, 0.1}},
+      {"default", half},
+      {"half 3e18", {3e18 * 16 / 9, 3e18}},
+  };
+  std::string bands;
+  double cut_image_max = 0;  // in half extents
+  std::size_t not_f32 = 0, returned = 0, designated = 0;
+  for (const auto& [size, box] : sizes) {
+    const double s = box[1] / 1024;  // coordinates in the default box's terms
+    auto coordinate = [&] {
+      if (next() % 16 == 0) {
+        const double e = extremes[next() % 5];
+        return next() % 2 ? e : -e;
+      }
+      const double mantissa = double(next() >> 11) * 0x1p-53 * 2 - 1;
+      return std::ldexp(mantissa, int(next() % 1000) - 30) * s;
+    };
+    // By the farther end's ratio to the half extent: to the far ratio, to 1e100, to 1e300, beyond.
+    std::array<double, 4> worst_units{}, worst_world{};
+    std::array<std::size_t, 4> written{};
+    for (int k = 0; k < 100000; ++k) {
+      Mat4 m = kIdentity;
+      m[0] = m[5] = k % 4 == 3 ? std::ldexp(1.0, -int(next() % 1000)) : std::ldexp(1.0, int(next() % 40) - 20);
+      m[4] = (k % 3 == 0) ? 0.25 * m[0] : 0.0;  // a shear now and then
+      if (k % 5 == 4) {  // mixed axes: y' = 2^e (1.5 x - y), e up to 108
+        const int e = int(next() % 109);
+        m[1] = std::ldexp(1.5, e), m[5] = -std::ldexp(1.0, e);
+      }
+      m[12] = coordinate() * 1e-290, m[13] = double(int(next() % 4001) - 2000) * s;
+      if (!std::isfinite(m[12])) m[12] = 0;
+      const std::array<std::array<double, 2>, 3> pts = {{{coordinate(), coordinate()},
+                                                         {coordinate(), coordinate()},
+                                                         {coordinate() * 1e-300, coordinate() * 1e-300}}};
+      for (int seg = 0; seg < 2; ++seg) {
+        const auto& a = pts[std::size_t(seg)];
+        const auto& b = pts[std::size_t(seg + 1)];
+        const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+        const auto out = clip_curve(p, bounds_of(*p), m, box);
+        auto where = [&](const char* what) {
+          char w[320];
+          std::snprintf(w, sizeof w, "%s, %s: (%.17g, %.17g) -> (%.17g, %.17g)", size, what, a[0], a[1], b[0], b[1]);
+          return std::string(w);
+        };
+        if (out == p) {
+          // Returned whole (its bounds' corners in the box): the caller's own points; every
+          // finite one float32 holds and lies within the bound of the box.
+          ++returned;
+          for (std::size_t i = 0; i < p->points.size(); i += 2) {
+            const double x = p->points[i], y = p->points[i + 1];
+            if (!(std::isfinite(x) && std::isfinite(y))) continue;
+            ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << where("returned");
+            for (int c = 0; c < 2; ++c) {
+              const double w = std::max(0.0, std::abs(value_of(image(m, c, x, y))) - box[std::size_t(c)]);
+              ASSERT_LE(w / unit(m, c, x, y), kOutside) << where("returned");
+            }
+          }
+          continue;
+        }
+        double ratio = 0;
+        for (const auto& e : {a, b}) {
+          const auto w = to_world(m, e[0], e[1]);
+          ratio = std::max({ratio, std::abs(w[0]) / box[0], std::abs(w[1]) / box[1]});
+        }
+        const std::size_t band = !(ratio > kFarRatio) ? 0 : ratio <= 1e100 ? 1 : ratio <= 1e300 ? 2 : 3;
+        if (!out->points.empty()) ++written[band];
+        const bool ends_finite = std::isfinite(a[0]) && std::isfinite(a[1]) && std::isfinite(b[0]) &&
+                                 std::isfinite(b[1]) && (a[0] != b[0] || a[1] != b[1]);
+        for (std::size_t i = 0; i < out->points.size(); i += 2) {
+          const double x = out->points[i], y = out->points[i + 1];
+          if (!(std::isfinite(float(x)) && std::isfinite(float(y)))) ++not_f32;
+          ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << where("not float32");
+          ASSERT_TRUE(in_grown(m, x, y, box)) << where("beyond the grown box") << " point " << i / 2;
+          for (int c = 0; c < 2; ++c) {
+            const double w = std::max(0.0, std::abs(value_of(image(m, c, x, y))) - box[std::size_t(c)]);
+            const double u = w / unit_on(m, c, x, y, a, b);
+            worst_units[band] = std::max(worst_units[band], u), worst_world[band] = std::max(worst_world[band], w);
+            cut_image_max = std::max(cut_image_max, std::abs(value_of(image(m, c, x, y))) / box[std::size_t(c)]);
+            ASSERT_LE(u, kOutside) << where("outside") << " point " << i / 2;
+          }
+          if (ends_finite)
+            ASSERT_LE(off_chord(m, a, b, {x, y}) / (unit_on(m, 0, x, y, a, b) + unit_on(m, 1, x, y, a, b)),
+                      kOffChord)
+                << where("off the chord") << " point " << i / 2;
+        }
+        // The designation, where the reference's images are exact: a diagonal matrix of
+        // powers of two, every product normal (so its split has no low part) and finite.
+        if (!ends_finite || m[4] != 0 || m[1] != 0 || out->points.size() != 4) continue;
+        bool exact = true;
+        for (const auto& e : {a, b})
+          for (int c = 0; c < 2; ++c) {
+            const double v = e[std::size_t(c)], prod = m[std::size_t(5 * c)] * v;
+            exact = exact && ((v == 0) || (std::abs(prod) >= 0x1p-1022 && std::isfinite(prod)));
+          }
+        if (!exact) continue;
+        const auto ref = crossing(m, a, b, box);
+        if (!ref) continue;
+        ++designated;
+        const int c0 = outcode_of(to_world(m, a[0], a[1]), box), c1 = outcode_of(to_world(m, b[0], b[1]), box);
+        for (int e = 0; e < 2; ++e) {
+          const std::array<double, 2> pt = {out->points[std::size_t(2 * e)], out->points[std::size_t(2 * e + 1)]};
+          const int k = ref->axis[e];
+          if (k < 0) {
+            if ((e == 0 ? c0 : c1) == 0) ASSERT_EQ(pt, (e == 0 ? a : b)) << where("end");
+            continue;
+          }
+          const double d =
+              std::abs(value_of(sub(image(m, k, pt[0], pt[1]), DD{ref->side[e] * box[std::size_t(k)], 0})));
+          ASSERT_LE(d / unit_on(m, k, pt[0], pt[1], a, b), kBound) << where("from the designated edge") << " end " << e;
+        }
+      }
+    }
+    const char* names[] = {"to the far ratio", "to 1e100", "to 1e300", "beyond"};
+    bands += std::string(size) + ": ";
+    for (std::size_t i = 0; i < 4; ++i) {
+      char row[160];
+      std::snprintf(row, sizeof row, "%s %zu written, worst %.3g units, %.3g world; ", names[i], written[i],
+                    worst_units[i], worst_world[i]);
+      bands += row;
+    }
+  }
+  EXPECT_GT(returned, 0u);
+  EXPECT_GT(designated, 1000u);
+  RecordProperty("outside_by_farther_end", bands);
+  RecordProperty("largest_written_image_in_half_extents", std::to_string(cut_image_max));
+  RecordProperty("written_not_in_float32", std::to_string(not_f32));
+}
+
+TEST(CurveClip, ADecisionIsAComparisonOfWorldCoordinates) {
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  {  // Wholly below the box: its entry parameter rounds to 1. Nothing is drawn.
+    const auto p = polyline({{V::MoveTo, {0, -10000}}, {V::LineTo, {0, std::nextafter(-half[1], -2e3)}}});
+    EXPECT_TRUE(clip_curve(p, bounds_of(*p), kIdentity, half)->verbs.empty());
+  }
+  {  // World ends exactly 0 and 4000 through a local offset of 1e12: local doubles there are
+     // coarser than the edge; the part in the box is drawn, not dropped.
+    Mat4 m = kIdentity;
+    m[12] = -1e12;
+    const auto p = polyline({{V::MoveTo, {1e12, 0}}, {V::LineTo, {1e12 + 4000, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    expect_in_box(*out, m, half, "offset");
+    EXPECT_EQ(out->points[0], 1e12);
+    EXPECT_GT(m[0] * out->points[2] + m[12], half[0] - 1e-3);
+  }
+}
+
+// ---- the widened sweep (fix wave 4) ---------------------------------------------------
+
+TEST(CurveClip, AStepThatLeavesTheImageUnmovedStillReachesTheEdge) {
+  // W1: a shear (world x = x - y, y = x - 5y + 40000) under which the chord from local
+  // (10000, 10000) to (15000, 11000) images exactly (0, 0) -> (4000, 0). A step of both
+  // local coordinates by one double leaves x - y where it was; the cut, solved once on
+  // the ends' exact images, lies on the edge at x = half to the bound.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  Mat4 m = kIdentity;
+  m[0] = 1, m[4] = -1, m[1] = 1, m[5] = -5, m[13] = 40000;
+  const auto p = polyline({{V::MoveTo, {10000, 10000}}, {V::LineTo, {15000, 11000}}});
+  const auto out = clip_curve(p, bounds_of(*p), m, half);
+  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points[0], 10000);
+  EXPECT_EQ(out->points[1], 10000);
+  const double x = value_of(image(m, 0, out->points[2], out->points[3]));
+  EXPECT_LE(std::abs(half[0] - x), kBound * unit(m, 0, out->points[2], out->points[3]));
+  expect_in_box(*out, m, half, "W1");
+}
+
+TEST(CurveClip, EndsFartherApartThanADoubleHoldsAreNotDrawn) {
+  // W2: local (-1e308, 0) -> (1e308, 0) under x' = 1e-304 x images (-10000, 0) ->
+  // (10000, 0), but the ends' difference is not a double: nothing of it is written (the
+  // domain's clause, curve_clip.h), and nothing that is not a number is.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  Mat4 m = kIdentity;
+  m[0] = 1e-304;
+  const auto p = polyline({{V::MoveTo, {-1e308, 0}}, {V::LineTo, {1e308, 0}}, {V::LineTo, {1e308, 10}}});
+  const auto out = clip_curve(p, bounds_of(*p), m, half);
+  EXPECT_TRUE(out->verbs.empty());
+}
+
+TEST(CurveClip, LocalDoublesCoarserThanTheMarginCannotCoverTheFrame) {
+  // Local (2^65, 0) -> (2^65 + 8192, 0) under a translation of -2^65: world (0, 0) ->
+  // (8192, 0). The local doubles there are 8192 apart, so none lies between the centre
+  // and the box's edge at 1820: no clip that writes local points can cover the frame
+  // (curve_clip.h's domain). What holds: the end in the box is written as it is, and the
+  // cut, a local double, lies within the bound of the box in units.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  Mat4 m = kIdentity;
+  m[12] = -0x1p65;
+  const auto p = polyline({{V::MoveTo, {0x1p65, 0}}, {V::LineTo, {0x1p65 + 8192, 0}}});
+  const auto out = clip_curve(p, bounds_of(*p), m, half);
+  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points[0], 0x1p65);
+  EXPECT_EQ(out->points[2], 0x1p65);  // the nearest local double to the edge: the centre itself
+  expect_in_box(*out, m, half, "2^65");
+}
+
+TEST(CurveClip, AFarChordIsDrawnOnlyWhereFloat32HoldsIt) {
+  // The far case, on the float32 the snapshot writes (frame_snapshot.cpp narrows the
+  // local points; a segment with a point float32 cannot hold is left out).
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  auto f32_points = [](const EvaluatedPath& p) {
+    std::vector<float> out;
+    for (double v : p.points) out.push_back(float(v));
+    return out;
+  };
+  {  // Both ends far (1e20 out) across the frame: the bridge of a pole. Not drawn.
+    const auto p = polyline({{V::MoveTo, {-1e20, 5}}, {V::LineTo, {1e20, 5}}});
+    EXPECT_TRUE(clip_curve(p, bounds_of(*p), kIdentity, half)->verbs.empty());
+  }
+  {  // One end in the frame, the other at the largest double: cut at the edge, exactly.
+    const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {0, std::numeric_limits<double>::max()}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    EXPECT_EQ(f32_points(*out), (std::vector<float>{0, 0, 0, 1024}));
+  }
+  {  // A pole's sample 1e300 out from one in the frame: the cut, in float32, on the edge.
+    const auto p = polyline({{V::MoveTo, {0.5, 2}}, {V::LineTo, {1e-300, 1e300}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    const auto f = f32_points(*out);
+    EXPECT_EQ(f[0], 0.5f);
+    EXPECT_EQ(f[1], 2.0f);
+    EXPECT_EQ(f[3], 1024.0f);
+    EXPECT_TRUE(std::isfinite(f[2]) && f[2] >= 0 && f[2] <= 0.5f);
+  }
+  {  // Local coordinates float32 cannot hold, their images in the box (a scale of 1e-297):
+     // nothing written, as the snapshot would leave the segment out without the clip.
+    Mat4 m = kIdentity;
+    m[0] = m[5] = 1e-297;
+    const auto p = polyline({{V::MoveTo, {-1e300, 0}}, {V::LineTo, {1e300, 5e299}}, {V::LineTo, {1e303, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    EXPECT_TRUE(out->verbs.empty());
+  }
+}
+
+TEST(CurveClip, TheFarRuleIsARatioToTheBox) {
+  // An end is far beyond 2^48 half extents on an axis (curve_clip.h): a cut solved from an
+  // end r half extents out is held to about 2^-52 r units, whatever the box's size.
+  for (double h : {0.1, 1e-16}) {
+    const std::array<double, 2> half = {h, h};
+    {  // Both ends 5e17 and 8e17 out: far, at any box this size. Nothing is drawn.
+      const auto p = polyline({{V::MoveTo, {-5e17, 0}}, {V::LineTo, {8e17, 0}}});
+      EXPECT_TRUE(clip_curve(p, bounds_of(*p), kIdentity, half)->verbs.empty()) << h;
+    }
+    {  // One end just inside the far ratio: cut at both edges, within the bound.
+      const auto p = polyline({{V::MoveTo, {-h * 0x1p47, h / 3}}, {V::LineTo, {8e17, h / 3}}});
+      const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+      ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo})) << h;
+      expect_in_box(*out, kIdentity, half, "near the ratio");
+      EXPECT_LE(std::abs(out->points[0] + h), kBound * unit(kIdentity, 0, out->points[0], out->points[1])) << h;
+      EXPECT_LE(std::abs(out->points[2] - h), kBound * unit(kIdentity, 0, out->points[2], out->points[3])) << h;
+    }
+  }
+  {  // Extreme: from the centre of a box of half extent 1e-16 to an end 1e300 out (1e316
+     // half extents, past 2^1016): the exit's parameter, 1e-316, would be subnormal, and
+     // a cut solved at it lands 6.6e7 units short of the edge. Not drawn. At half extent
+     // 0.1 the same end is 1e301 half extents out, and the cut lies on the edge.
+    const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1.9557141330027111e+269, -1e300}}});
+    EXPECT_TRUE(clip_curve(p, bounds_of(*p), kIdentity, {1e-16, 1e-16})->verbs.empty());
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, {0.1, 0.1});
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    EXPECT_LE(std::abs(out->points[3] + 0.1), kBound * unit(kIdentity, 1, out->points[2], out->points[3]));
+    expect_in_box(*out, kIdentity, {0.1, 0.1}, "1e301 half extents");
+  }
+  {  // Extreme bounds the ends' scale, not every parameter: at half extent 1, from just
+     // inside the edge to 2^1015 (not extreme), the exit's parameter from the nearer end is
+     // about 2^-1068, subnormal. What is written lies in the grown box (curve_clip.h).
+    const std::array<double, 2> a = {std::nextafter(1.0, 0.0), 0};
+    const auto p = polyline({{V::MoveTo, a}, {V::LineTo, {0x1p1015, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, {1, 1});
+    for (std::size_t i = 0; i < out->points.size(); i += 2)
+      EXPECT_TRUE(in_grown(kIdentity, out->points[i], out->points[i + 1], {1, 1})) << i / 2;
+    if (!out->points.empty()) EXPECT_EQ((std::array<double, 2>{out->points[0], out->points[1]}), a);
+    RecordProperty("subnormal_exit_written", std::to_string(out->points.size() / 2));
+  }
+  {  // The rule concerns a segment that needs cutting: inside a box of half extent 3e18,
+     // ends at 2e18 are in it, and are written as they are whether the path is returned
+     // whole (its bounds in the box) or cut beside a run that lies out of it.
+    const std::array<double, 2> half = {3e18, 3e18};
+    const auto inside = polyline({{V::MoveTo, {-2e18, 0}}, {V::LineTo, {2e18, 1e18}}});
+    EXPECT_EQ(clip_curve(inside, bounds_of(*inside), kIdentity, half), inside);
+    const auto beside = polyline({{V::MoveTo, {-2e18, 0}}, {V::LineTo, {2e18, 1e18}}, {V::MoveTo, {1e40, 0}},
+                                  {V::LineTo, {2e40, 0}}});
+    const auto out = clip_curve(beside, bounds_of(*beside), kIdentity, half);
+    EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    EXPECT_EQ(out->points, (std::vector<double>{-2e18, 0, 2e18, 1e18}));
+  }
+  {  // Whether a chord is drawn is its own: a run elsewhere in the polyline, in the box or
+     // far out of it, changes nothing of what is written for it.
+    const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+    const std::array<double, 2> a = {-1e17, 3}, b = {1e19, 5};  // drawn: a is within the ratio
+    const std::array<double, 2> c = {-1e19, 3}, d = {1e19, 5};  // not drawn: both far
+    for (const auto& [from, to] : {std::pair{a, b}, std::pair{c, d}}) {
+      const auto alone = polyline({{V::MoveTo, from}, {V::LineTo, to}});
+      const auto with_far = polyline({{V::MoveTo, {1e40, 0}}, {V::LineTo, {2e40, 0}}, {V::MoveTo, from},
+                                      {V::LineTo, to}});
+      const auto with_near = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1, 1}}, {V::MoveTo, from}, {V::LineTo, to}});
+      const auto one = clip_curve(alone, bounds_of(*alone), kIdentity, half);
+      EXPECT_EQ(one->points.empty(), from == c);
+      const auto two = clip_curve(with_far, bounds_of(*with_far), kIdentity, half);
+      EXPECT_EQ(two->points, one->points);
+      const auto three = clip_curve(with_near, bounds_of(*with_near), kIdentity, half);
+      ASSERT_GE(three->points.size(), 4u);
+      EXPECT_EQ(std::vector<double>(three->points.begin() + 4, three->points.end()), one->points);
+    }
+  }
+}
+
+TEST(CurveClip, ImagesRoundedPastTheMarginPromiseNoCoverage) {
+  // Coverage holds where 5 units and twice the rounding of the ends' images fit between
+  // the frame and the box (curve_clip.h); the size of an image does not bound the rounding
+  // of the terms that made it. x' = k x - y + 2048 (k = 1 + 2^-52), y' = y / 1024, ends
+  // at local x = 1.5 * 2^64 (one ulp either way) and y = k x rounded: both binary64 x
+  // images are 2048, beyond the right edge, so the chord is dropped; exactly, x' = 2^-40
+  // at both ends, and the chord crosses the frame's centre. The condition fails: the x
+  // images are rounded to 8192 (their terms are 5.5e19), wider than the margin of 1,813.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const double k = 1 + 0x1p-52;
+  Mat4 m = kIdentity;
+  m[0] = k, m[4] = -1, m[12] = 2048, m[5] = 0x1p-10;
+  const double x0 = 0x1.8000000000001p+64, x1 = -0x1.7ffffffffffffp+64;
+  const std::array<double, 2> a = {x0, k * x0}, b = {x1, k * x1};
+  ASSERT_EQ(to_world(m, a[0], a[1])[0], 2048);
+  ASSERT_EQ(to_world(m, b[0], b[1])[0], 2048);
+  ASSERT_EQ(value_of(image(m, 0, a[0], a[1])), 0x1p-40);  // exactly, by the reference
+  ASSERT_EQ(value_of(image(m, 0, b[0], b[1])), 0x1p-40);
+  EXPECT_FALSE(far(to_world(m, a[0], a[1]), half) && far(to_world(m, b[0], b[1]), half));
+  const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+  EXPECT_TRUE(clip_curve(p, bounds_of(*p), m, half)->verbs.empty());
+  // The condition, as the sweep computes it, fails on x: the shrunk box is narrower than the frame.
+  double reach = 0;
+  for (double sx : {-1.0, 1.0})
+    for (double sy : {-1.0, 1.0}) {
+      const double y = sy * half[1] * 1024, x = (sx * half[0] - 2048 + y) / k;
+      reach = std::max({reach, std::abs(x), std::abs(y)});
+    }
+  EXPECT_LT(shrunk_box(m, half, a, b, reach)[0], half[0] / 256);
+}
+
+TEST(CurveClip, WhatFloat32HoldsOfALocalCoordinateLimitsCoverage) {
+  // The snapshot narrows a path's local points and its transform to float32: a cut covers
+  // the frame as displayed where float32's rounding of the cut's terms through the matrix
+  // is under the box's margin over the frame (about 3e10 world units of terms at the
+  // default frame; curve_clip.h). The world image of a narrowed point through the
+  // narrowed matrix, in float32 as the renderer takes it.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const float frame = float(8.0 * 16 / 9 / 2);
+  auto shown = [](const Mat4& m, double x) { return float(m[0]) * float(x) + float(m[12]); };
+  {  // A local origin 1e6 off: within the domain. The cut, narrowed, still lies past the frame.
+    Mat4 m = kIdentity;
+    m[12] = -1e6;
+    const auto p = polyline({{V::MoveTo, {1e6, 0}}, {V::LineTo, {1e6 + 0x1p20, 0}}});
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    EXPECT_EQ(shown(m, out->points[0]), 0.0f);
+    EXPECT_GT(shown(m, out->points[2]), frame);
+  }
+  {  // The named limit: a local origin 2^40 off. Unclipped, the narrowed line reaches
+     // 2^20 = 1048576; clipped, its cut at 2^40 + 1820 narrows back to 2^40 (float32's
+     // spacing there is 2^17), and both ends are drawn at the origin: what was in view is lost.
+    Mat4 m = kIdentity;
+    m[12] = -0x1p40;
+    const auto p = polyline({{V::MoveTo, {0x1p40, 0}}, {V::LineTo, {0x1p40 + 0x1p20, 0}}});
+    EXPECT_EQ(shown(m, p->points[2]), 1048576.0f);
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    EXPECT_GT(m[0] * out->points[2] + m[12], frame);  // in doubles, past the frame
+    EXPECT_EQ(shown(m, out->points[0]), 0.0f);
+    EXPECT_EQ(shown(m, out->points[2]), 0.0f);  // narrowed, at the origin
+  }
+  {  // Reach, not position: a cut is a new vertex, which float32 rounds to the node's local
+     // spacing like every other vertex (2^-4 at a local origin 2^19 off). The chord from
+     // (B - 10240, B - 2048) to (B + 10240, B + 2048) under a translation of (-B, -B),
+     // B = 2^19, is y = x / 5 exactly in float32; clipped and narrowed, its ends show at
+     // (-1820.4375, -364.09375) and (1820.4375, 364.0625), and the stroke crosses x = 0 at
+     // y = -1/64 (about 2 pixels at 1080p): it still runs across the frame.
+    const double B = 0x1p19;
+    Mat4 m = kIdentity;
+    m[12] = m[13] = -B;
+    const auto p = polyline({{V::MoveTo, {B - 10240, B - 2048}}, {V::LineTo, {B + 10240, B + 2048}}});
+    const auto out = clip_curve(p, bounds_of(*p), m, half);
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+    auto shown_at = [&](std::size_t i) {
+      return std::array<float, 2>{float(out->points[i]) + float(m[12]), float(out->points[i + 1]) + float(m[13])};
+    };
+    const auto s0 = shown_at(0), s1 = shown_at(2);
+    EXPECT_EQ(s0, (std::array<float, 2>{-1820.4375f, -364.09375f}));
+    EXPECT_EQ(s1, (std::array<float, 2>{1820.4375f, 364.0625f}));
+    EXPECT_LT(s0[0], -frame);
+    EXPECT_GT(s1[0], frame);
+    const double at_zero = s0[1] + (0.0 - s0[0]) * (double(s1[1]) - s0[1]) / (double(s1[0]) - s0[0]);
+    EXPECT_EQ(at_zero, -0.015625);
+  }
+}
+
+TEST(CurveClip, ACutTheArithmeticPutsBeyondTheGrownBoxIsDropped) {
+  // x' = x / 2 + 2048, y' = 2^108 (1.5 x - y), half extents (2048, 1024): the chord from
+  // local (-4096, -6144) to (139264, 208896) images exactly (0, 0) -> (71680, 0). At the
+  // exit, parameter 1/35, the two local coordinates are combined each to the rounding of
+  // the ends' size, (0, -2^-95) for (0, 0), and the 2^108 row makes that 8192 world units
+  // of y: 2^50 units at the point, but 2^-100 of the ends' size through the row is 2^27
+  // (curve_clip.h's combination term). Its binary64 image lies beyond the box grown by
+  // 2^-10, so the segment is dropped, and the run ends there: the runs before and after it
+  // stay apart, nothing joins across the gap, and every written point is in the grown box.
+  const std::array<double, 2> half = {2048, 1024};
+  Mat4 m = kIdentity;
+  m[0] = 0.5, m[12] = 2048, m[1] = 1.5 * 0x1p108, m[5] = -0x1p108;
+  const std::array<double, 2> a = {-4096, -6144}, b = {139264, 208896};
+  ASSERT_EQ(to_world(m, a[0], a[1]), (std::array<double, 2>{0, 0}));
+  ASSERT_EQ(to_world(m, b[0], b[1]), (std::array<double, 2>{71680, 0}));
+  {
+    const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+    std::size_t drops = 0;
+    const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+    EXPECT_TRUE(out->verbs.empty());
+    EXPECT_EQ(drops, 1u);
+  }
+  {  // Inside a longer polyline: a run on y' = 0 before it, the dropped segment, a run after.
+    const std::array<double, 2> before = {-4096 + 2048, -6144 + 3072};  // images (1024, 0)
+    const std::array<double, 2> after = {-4096 + 1024, -6144 + 1536};   // images (512, 0)
+    ASSERT_EQ(to_world(m, before[0], before[1]), (std::array<double, 2>{1024, 0}));
+    ASSERT_EQ(to_world(m, after[0], after[1]), (std::array<double, 2>{512, 0}));
+    const auto p = polyline({{V::MoveTo, before}, {V::LineTo, a}, {V::LineTo, b}, {V::LineTo, a}, {V::LineTo, after}});
+    std::size_t drops = 0;
+    const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+    EXPECT_EQ(drops, 2u);  // b -> a cut the same way, entering
+    EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    ASSERT_EQ(out->points.size(), 8u);
+    EXPECT_EQ((std::array<double, 2>{out->points[0], out->points[1]}), before);
+    EXPECT_EQ((std::array<double, 2>{out->points[2], out->points[3]}), a);
+    EXPECT_EQ((std::array<double, 2>{out->points[4], out->points[5]}), a);
+    EXPECT_EQ((std::array<double, 2>{out->points[6], out->points[7]}), after);
+    for (std::size_t i = 0; i < out->points.size(); i += 2)
+      EXPECT_TRUE(in_grown(m, out->points[i], out->points[i + 1], half)) << i / 2;
+  }
+}
+
+TEST(CurveClip, TheGrownBoxDropsNothingInAnAuthorsRange) {
+  // The range curve_clip.h names: a frame with half extents from 1 to 1e4, zooms of
+  // 2^-20..2^20 (uniform scales), turned and sheared; local coordinates within 1e6 of the
+  // node's origin; ends' images within 1e15 of the box. Chords from a point of the box (or
+  // near it) to anywhere in that range: the comparison drops none, and every point written
+  // lies in the grown box.
+  std::uint64_t state = 0xD1B54A32D192ED03ull;
+  auto next = [&] {
+    state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+    return state;
+  };
+  auto unif = [&] { return double(next() >> 11) * 0x1p-53; };
+  std::size_t segments = 0, cut = 0, drops = 0;
+  double largest = 0;  // a written point's binary64 image, in half extents
+  std::string at;
+  for (int k = 0; k < 400000; ++k) {
+    // A quarter at the range's hardest corner: the smallest frame, the largest zoom, the
+    // node's origin 1e6 off in local units (so its world origin 1e12 off).
+    const bool corner = k % 4 == 0;
+    const double hy = corner ? 1 : std::pow(10.0, 4 * unif()), zoom = corner ? 0x1p20 : std::exp2(40 * unif() - 20);
+    const std::array<double, 2> half = {hy * 16 / 9, hy};
+    const double turn = 2 * std::numbers::pi * unif(), shear = k % 2 ? 4 * unif() - 2 : 0;
+    Mat4 m = kIdentity;  // zoom times a turn times a shear (x + shear y)
+    m[0] = zoom * std::cos(turn), m[1] = zoom * std::sin(turn);
+    m[4] = zoom * (shear * std::cos(turn) - std::sin(turn)), m[5] = zoom * (shear * std::sin(turn) + std::cos(turn));
+    m[12] = (corner ? (unif() < 0.5 ? -1 : 1) : 2 * unif() - 1) * zoom * 1e6,
+    m[13] = (corner ? (unif() < 0.5 ? -1 : 1) : 2 * unif() - 1) * zoom * 1e6;
+    const double det = m[0] * m[5] - m[4] * m[1];
+    auto local = [&](double x, double y) -> std::array<double, 2> {
+      const double u = x - m[12], v = y - m[13];
+      return {(m[5] * u - m[4] * v) / det, (-m[1] * u + m[0] * v) / det};
+    };
+    auto any = [&] {
+      const double r = std::exp2(-20 + unif() * (20 + std::log2(1e6)));
+      return (2 * unif() - 1) * r;
+    };
+    const auto a = local((2 * unif() - 1) * half[0] * 1.5, (2 * unif() - 1) * half[1] * 1.5);
+    const std::array<double, 2> b = {any(), any()};
+    if (std::max({std::abs(a[0]), std::abs(a[1])}) > 1e6) continue;
+    const auto wa = to_world(m, a[0], a[1]), wb = to_world(m, b[0], b[1]);
+    if (std::max({std::abs(wa[0]) - half[0], std::abs(wa[1]) - half[1], std::abs(wb[0]) - half[0],
+                  std::abs(wb[1]) - half[1]}) > 1e15)
+      continue;
+    ++segments;
+    const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+    std::size_t d = 0;
+    const auto out = clip_curve(p, bounds_of(*p), m, half, &d);
+    if (out != p && !out->points.empty() &&
+        (outcode_of(wa, half) != 0 || outcode_of(wb, half) != 0))
+      ++cut;
+    if (d) {
+      drops += d;
+      char w[300];
+      std::snprintf(w, sizeof w, "half %.17g zoom %.17g turn %.17g shear %.17g: (%.17g, %.17g) -> (%.17g, %.17g)", hy,
+                    zoom, turn, shear, a[0], a[1], b[0], b[1]);
+      at = w;
+    }
+    if (out != p)
+      for (std::size_t i = 0; i < out->points.size(); i += 2) {
+        ASSERT_TRUE(in_grown(m, out->points[i], out->points[i + 1], half)) << i / 2;
+        const auto w = to_world(m, out->points[i], out->points[i + 1]);
+        largest = std::max({largest, std::abs(w[0]) / half[0], std::abs(w[1]) / half[1]});
+      }
+  }
+  EXPECT_EQ(drops, 0u) << "as at " << at;
+  EXPECT_GT(segments, 150000u);
+  EXPECT_GT(cut, 50000u);
+  RecordProperty("segments", std::to_string(segments));
+  RecordProperty("cut", std::to_string(cut));
+  char l[64];
+  std::snprintf(l, sizeof l, "%.17g", largest);
+  RecordProperty("largest_image_in_half_extents", l);
+}
+
+TEST(CurveClip, AReturnedPathIsTheCallersOwnANaNIncluded) {
+  // A path whose bounds lie in the box is returned itself, unread: the bounds skip a point
+  // that is not finite, so a NaN between in-box points comes back as it was given
+  // (curve_clip.h). The other half of the claim is the snapshot's writer, which leaves out
+  // a segment touching a point float32 does not hold (frame_snapshot.cpp narrowed_path;
+  // TheSnapshotLeavesOutASegmentFloat32CannotHold). A sampling and a SampledCurve bring
+  // no NaN to the clip (ASampledPlotReachesTheClipWithFinitePointsOnly); a warp can, as
+  // a map such as sqrt(x - 1/2) gives, and the writer leaves it out
+  // (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {nan, 0}}, {V::LineTo, {1, 1}}});
+  EXPECT_EQ(clip_curve(p, bounds_of(*p), kIdentity, half), p);
+}
+
+TEST(CurveClip, ANaNTheClipReturnsIsLeftOutByTheNarrowing) {
+  // The two halves of AReturnedPathIsTheCallersOwnANaNIncluded's claim, end to end: a NaN
+  // between in-box points comes back from clip_curve as it was given, and the snapshot's
+  // narrowing (frame_snapshot.cpp narrowed_path) leaves out the segments touching it, so
+  // every float it writes is finite. A polyline, and a cubic path (passed whole by the
+  // clip) with a control point that is not finite.
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  auto finite_floats = [](const S::InlinePathT& g) {
+    for (const auto& q : g.points)
+      if (!std::isfinite(q.x()) || !std::isfinite(q.y())) return false;
+    return true;
+  };
+  {
+    const auto p = polyline({{V::MoveTo, {0, 0}}, {V::LineTo, {1, 1}}, {V::LineTo, {nan, 0}}, {V::LineTo, {2, 0}},
+                             {V::LineTo, {3, 1}}});
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half);
+    ASSERT_EQ(out, p);
+    const S::InlinePathT g = narrowed_path(*out);
+    EXPECT_TRUE(finite_floats(g));
+    // (0,0) -> (1,1), then the run starts again at (2,0) -> (3,1).
+    EXPECT_EQ(g.verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+    ASSERT_EQ(g.points.size(), 4u);
+    EXPECT_EQ(g.points[2].x(), 2.0f);
+  }
+  {
+    auto p = std::make_shared<EvaluatedPath>();
+    p->verbs = verbs({V::MoveTo, V::CubicTo, V::CubicTo});
+    p->points = {0, 0, 1, 1, inf, 2, 3, 3, 4, 4, 5, 5, 6, 6};
+    p->complete = true;
+    const std::shared_ptr<const EvaluatedPath> cp = p;
+    const auto out = clip_curve(cp, bounds_of(*cp), kIdentity, half);
+    ASSERT_EQ(out, cp);  // a cubic: passed whole
+    const S::InlinePathT g = narrowed_path(*out);
+    EXPECT_TRUE(finite_floats(g));
+    // The first cubic left out; the second starts where the pen is, at the left-out
+    // cubic's end (3, 3), which float32 holds.
+    EXPECT_EQ(g.verbs, verbs({V::MoveTo, V::MoveTo, V::CubicTo}));
+    ASSERT_EQ(g.points.size(), 5u);
+    EXPECT_EQ(g.points[1].x(), 3.0f);
+  }
+}
+
+TEST(CurveClip, TheSnapshotLeavesOutASegmentFloat32CannotHold) {
+  // The writer's half: a curve that can show a fill is not clipped, so its point at 1e39
+  // (finite in binary64, not in float32) reaches the snapshot's writer, which narrows the
+  // points and leaves out the two segments touching it. Every float the snapshot holds is
+  // finite.
+  Package s;
+  const auto plot = s.sampled(0, 0, 1, 2, {0, 0, 1, 1, 1e39, 2, 2, 2, 3, 3});
+  s.base(plot, P::FillOpacity, constant({0.5}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->evaluate(0).nodes[plot].geometry.path->points[4], 1e39);
+  const auto bytes = snapshot_of(*e, 0);
+  const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_GE(draws.size(), 1u);
+  for (std::uint32_t i = 0; i < draws.size(); ++i) {
+    const auto* g = draws.Get(i)->geometry_as_InlinePath();
+    ASSERT_NE(g, nullptr);
+    EXPECT_EQ(g->points()->size(), 4u);  // (0, 0) -> (1, 1), then (2, 2) -> (3, 3)
+    for (const auto* pt : *g->points()) EXPECT_TRUE(std::isfinite(pt->x()) && std::isfinite(pt->y()));
+  }
+}
+
+TEST(CurveClip, ASampledPlotReachesTheClipWithFinitePointsOnly) {
+  // What can bring a point that is not finite to the clip, by source (curve_clip.h): a
+  // ParametricCurve's sampling and a SampledCurve's resource are both written through
+  // PolylineWriter (scene.cpp), which drops such a point and starts a new run; a morph is
+  // never clipped (scene.cpp clips_curve's sources). A warp can
+  // (AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot).
+  Package s;
+  const E t = s.b.param(0);
+  const auto traced = s.curve(0, t, sqrt(t), -1, 1);  // NaN for t < 0
+  const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+  const auto sampled = s.sampled(0, 0, 1, 2, {0, 0, nan, 1, 1, 1, 2, inf, 3, 0.5});
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  for (std::uint32_t node : {traced, sampled}) {
+    const auto& path = *sc.nodes[node].geometry.path;
+    ASSERT_FALSE(path.points.empty()) << node;
+    for (double v : path.points) EXPECT_TRUE(std::isfinite(v)) << node;
+  }
+  EXPECT_EQ(sc.nodes[sampled].geometry.path->points, (std::vector<double>{0, 0, 1, 1, 3, 0.5}));
+}
+
+TEST(CurveClip, AWarpedPlotsPointThatIsNotFiniteIsLeftOutByTheSnapshot) {
+  // A warp (path_ops.cpp apply_warp) writes what its map gives, a point that is not finite
+  // included: a warped plot is the one producer that can bring such a point to the clip.
+  // The map x' = sqrt(x - 1/2) sends local x = 0 to NaN. Two plots: one whose polyline is
+  // a lone point and a segment (warped: a lone MoveTo and a cubic, which the clip passes
+  // whole, as a path with a verb other than MoveTo and LineTo), and one of lone points
+  // only (warped: MoveTos alone, whose finite points lie in the box, so the clip returns
+  // it whole, its NaN included). The snapshot's writer leaves out what float32 does not
+  // hold: every float the snapshot holds is finite.
+  Package s;
+  const auto clip = s.frames(10);
+  s.t().root = s.seq({clip});
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto with_segment = s.sampled(0, 0, 1, 2, {0, 0, nan, 1, 1, 1, 2, 2});  // M(0,0), M(1,1) L(2,2)
+  const auto lone_only = s.sampled(0, 0, 1, 2, {0, 0, nan, 1, 1, 1});           // M(0,0), M(1,1)
+  for (std::uint32_t node : {with_segment, lone_only}) {
+    S::WarpClipT w;
+    w.map = std::make_unique<S::ExprRefT>();
+    w.map->outputs = {sqrt(s.b.param(1) - 0.5).id, s.b.param(2).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(w));
+    s.clip(node, P::Geometry, clip, std::move(u));
+  }
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t frame = 5;
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+  for (std::uint32_t node : {with_segment, lone_only}) {
+    const auto& g = *sc.nodes[node].geometry.path;
+    EXPECT_TRUE(std::any_of(g.points.begin(), g.points.end(), [](double v) { return std::isnan(v); })) << node;
+  }
+  const auto& lone = *sc.nodes[lone_only].geometry.path;
+  EXPECT_EQ(lone.verbs, verbs({V::MoveTo, V::MoveTo}));
+  const auto bytes = snapshot_of(*e, frame);
+  const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+  ASSERT_GE(draws.size(), 1u);
+  for (std::uint32_t i = 0; i < draws.size(); ++i)
+    if (const auto* g = draws.Get(i)->geometry_as_InlinePath())
+      for (const auto* pt : *g->points()) EXPECT_TRUE(std::isfinite(pt->x()) && std::isfinite(pt->y())) << i;
+}
+
+/// A property's failures over the sweep: how many, and the worst with its input.
+struct Tally {
+  explicit Tally(const char* w) : what(w) {}
+  const char* what;
+  std::size_t n = 0;
+  double worst = 0;
+  std::string at;
+  void note(double amount, const std::string& where) {
+    ++n;
+    if (amount > worst) worst = amount, at = where;
+  }
+};
+
+/// The adversarial sweep, at four frame sizes (half extents 1e-16, 0.1, the default
+/// composition's and 3e18 high, each 16:9): every chord, equal ends included, between
+/// local points whose images are (near) a set of world coordinates in half extents (the
+/// edges and their neighbours, 2, 3, 5e5 and 5e11 half extents, just under the far ratio
+/// and twice it, and 1), through twenty matrices: diagonal ones, rotations (45 degrees,
+/// and 0.3 rad), the shear above, a reflection, a rotation with unequal scales; each new
+/// one also scaled by 1000 and under a far translation undone by a local offset. Local
+/// points through the full affine inverse. Against a double-double and exact-expansion
+/// reference, on every input (curve_clip.h's bounds): (i) what is written is finite in
+/// float32, and its exact image lies outside the box by at most kOutside units; (ii) on
+/// the original segment, its image off the exact chord's line by at most kOffChord units
+/// at the point; (iii) nothing where both ends lie beyond one edge or both are far, and,
+/// with neither end far, nothing for a chord wholly outside the box widened by the
+/// bound; an original end the outcodes put in the box is written as it is; (iv) each end
+/// of what is written is what the reference designates: where the exact interval ends at
+/// a crossing, the written point lies within kBound units of that edge, along its axis;
+/// order: the written piece runs in the segment's direction; (v) nothing in view
+/// dropped, where the unit at the box is under its margin over the frame: the exact
+/// chord's part in the box, less 5 units and twice the rounding of its ends' images on
+/// every side, lies within what is written.
+struct Sweep {
+  std::size_t segments = 0, both_far = 0;
+  std::size_t grown_drops = 0;     // segments the clip's grown-box comparison dropped
+  std::string drops_by_matrix;     // where they were
+  std::size_t ordinary = 0, ordinary_drops = 0;  // in the ordinary range, and dropped there
+  std::string ordinary_drop_at;
+  double largest_image = 0;        // a written point's binary64 image, in half extents
+  double largest_ordinary_image = 0;  // the same, over the ordinary range
+  double worst_factor = 0;         // the combination term's factor the points need (2^-104 units)
+  std::string worst_factor_at;
+  double worst_outside = 0;       // in units, over every point written
+  double worst_displacement = 0;  // in units, over every cut written
+  double worst_off_chord = 0;     // in units, over every point written
+  double worst_outside_world = 0;  // in world units
+  std::string worst_outside_world_at;
+  Tally outside{"(i) outside the box, units"}, off{"(ii) off the chord, units"},
+      displaced{"(iv) from the designated crossing's edge, world units"},
+      ends{"(iv) a designated end of the chord not written as it is"},
+      backwards{"order: written backwards, world units"}, dropped{"(v) a piece in view dropped whole"},
+      short_{"(v) in view not covered, world units along the chord"},
+      grown{"a written point's binary64 image beyond the grown box, half extents"};
+  void run(const std::array<double, 2>& half, const std::string& size);
+};
+
+void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
+  // In half extents, per axis.
+  const double near_far = kFarRatio * (1 - 0x1p-20), beyond_far = 2 * kFarRatio;
+  std::vector<double> xs, ys;
+  for (int k = 0; k < 2; ++k) {
+    const double h = half[std::size_t(k)];
+    auto& v = k == 0 ? xs : ys;
+    v = {0, 1, h, std::nextafter(h, 0.0), std::nextafter(h, 1e300), 2 * h, 3 * h, 5e5 * h, 5e11 * h, near_far * h,
+         beyond_far * h};
+    const std::size_t n = v.size();
+    for (std::size_t i = 1; i < n; ++i) v.push_back(-v[i]);
+  }
+  struct Case {
+    std::string name;
+    Mat4 m;
+  };
+  std::vector<Case> cases;
+  {
+    Mat4 m = kIdentity;
+    cases.push_back({"identity", m});
+    m[12] = 2000;
+    cases.push_back({"translation", m});
+    m = kIdentity;
+    m[0] = m[5] = 1000;
+    cases.push_back({"scale", m});
+    m[12] = 2000, m[13] = -2000;
+    cases.push_back({"scale and shift", m});
+    m = kIdentity;
+    m[12] = -1e12, m[13] = -1e12;
+    cases.push_back({"local offset", m});
+  }
+  auto linear = [](double a, double b, double c, double d) {  // x' = a x + c y, y' = b x + d y
+    Mat4 m = kIdentity;
+    m[0] = a, m[1] = b, m[4] = c, m[5] = d;
+    return m;
+  };
+  const double r = std::sqrt(0.5), t = 0.3, f = 1.4, q = 0.4;
+  const std::vector<std::pair<std::string, Mat4>> linears = {
+      {"rotation 45", linear(r, r, -r, r)},
+      {"rotation 0.3", linear(std::cos(t), std::sin(t), -std::sin(t), std::cos(t))},
+      {"shear", linear(1, 1, -1, -5)},
+      {"reflection", linear(std::cos(f), std::sin(f), std::sin(f), -std::cos(f))},
+      {"rotation, unequal scales", linear(3 * std::cos(q), 3 * std::sin(q), -0.2 * std::sin(q), 0.2 * std::cos(q))}};
+  for (const auto& [name, l] : linears) {
+    cases.push_back({name, l});
+    Mat4 s = l;
+    for (int k : {0, 1, 4, 5}) s[std::size_t(k)] *= 1000;
+    cases.push_back({name + " x1000", s});
+    Mat4 o = l;  // a far translation undone by a local offset of (1e12, -7e11)
+    o[12] = -(l[0] * 1e12 + l[4] * -7e11), o[13] = -(l[1] * 1e12 + l[5] * -7e11);
+    cases.push_back({name + ", local offset", o});
+  }
+  // Mixed axes with large coefficients: x' = x / 2, y' = 2^108 (1.5 x - y), and a shear
+  // with a 2^60 and a 2^108 coefficient on one axis. A cut's local error, relative to its
+  // ends, is multiplied by 2^108 (curve_clip.h's combination term).
+  cases.push_back({"mixed 2^108", linear(0.5, 1.5 * 0x1p108, 0, -0x1p108)});
+  cases.push_back({"mixed 2^60 and 2^108", linear(0.5, 0x1p60, 0, -0x1p108)});
+  EXPECT_EQ(cases.size(), 22u);
+  // The ordinary range, where the grown box's comparison drops nothing (curve_clip.h): a
+  // frame with half extents between 1 and 1e4, matrix coefficients to 1e6, local
+  // coordinates within 1e6 of the node's origin, ends' images within 1e15 of the box.
+  const bool ordinary_frame = half[1] >= 1 && half[0] <= 1e4;
+  const std::array<double, 2> frame = {half[0] / 256, half[1] / 256};
+  for (const Case& c : cases) {
+    const std::size_t drops_before = grown_drops;
+    const Mat4& m = c.m;
+    auto code = [&](const std::array<double, 2>& w) { return outcode_of(w, half); };
+    bool ordinary_matrix = ordinary_frame;
+    for (int k : {0, 1, 4, 5, 12, 13}) ordinary_matrix = ordinary_matrix && std::abs(m[std::size_t(k)]) <= 1e6;
+    const double det = m[0] * m[5] - m[4] * m[1];
+    auto local = [&](double x, double y) -> std::array<double, 2> {
+      const double u = x - m[12], v = y - m[13];
+      return {(m[5] * u - m[4] * v) / det, (-m[1] * u + m[0] * v) / det};
+    };
+    // The local size of the box's corners: where every cut lies, so the unit of (v)'s shrink.
+    double reach = 0;
+    for (double sx : {-1.0, 1.0})
+      for (double sy : {-1.0, 1.0}) {
+        const auto p = local(sx * half[0], sy * half[1]);
+        reach = std::max({reach, std::abs(p[0]), std::abs(p[1])});
+      }
+    std::vector<std::array<double, 2>> pts;
+    for (double x : xs)
+      for (double y : ys) pts.push_back(local(x, y));
+    for (const auto& a : pts)
+      for (const auto& b : pts) {
+        ++segments;
+        const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+        std::size_t drops = 0;
+        const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+        grown_drops += drops;
+        const auto world_a = to_world(m, a[0], a[1]), world_b = to_world(m, b[0], b[1]);
+        const int c0 = code(world_a), c1 = code(world_b);
+        const double size_ab = ends_size(a, b);
+        auto where = [&] {
+          char s[320];
+          std::snprintf(s, sizeof s, "%s, %s (%.17g, %.17g) -> (%.17g, %.17g)", size.c_str(), c.name.c_str(), a[0],
+                        a[1], b[0], b[1]);
+          return std::string(s);
+        };
+        const double dx = b[0] - a[0], dy = b[1] - a[1];
+        const double len = std::hypot(dx, dy);
+        const bool in_ordinary = ordinary_matrix && size_ab <= 1e6 &&
+                                 std::max({std::abs(world_a[0]) - half[0], std::abs(world_a[1]) - half[1],
+                                           std::abs(world_b[0]) - half[0], std::abs(world_b[1]) - half[1]}) <= 1e15;
+        if (in_ordinary) {
+          ++ordinary;
+          if (drops) ++ordinary_drops, ordinary_drop_at = where();
+        }
+        // The factor of the segment's term that the fine bounds need beyond the unit at the
+        // point (measured; kTermFactor states it).
+        auto need = [&](double excess, double row) {
+          const double f = excess / row;
+          if (f > worst_factor) worst_factor = f, worst_factor_at = where();
+        };
+        const std::size_t n = out->points.size();
+        for (std::size_t i = 0; i < n; i += 2) {
+          const double x = out->points[i], y = out->points[i + 1];
+          const std::array<double, 2> pt = {x, y};
+          // The hard bound: the binary64 image within the grown box.
+          {
+            const auto w = to_world(m, x, y);
+            const double r = std::max(std::abs(w[0]) / half[0], std::abs(w[1]) / half[1]);
+            largest_image = std::max(largest_image, r);
+            if (in_ordinary) largest_ordinary_image = std::max(largest_ordinary_image, r);
+            if (!in_grown(m, x, y, half)) grown.note(r, where());
+          }
+          // (i) finite in float32, its exact image within kOutside units of the box.
+          ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << where();
+          for (int k = 0; k < 2; ++k) {
+            const double w = std::abs(value_of(image(m, k, x, y))) - half[std::size_t(k)];
+            need(w - kOutside * unit(m, k, x, y), term(m, k, a, b));
+            const double o = std::max(0.0, w) / unit_on(m, k, x, y, a, b);
+            worst_outside = std::max(worst_outside, o);
+            if (w > worst_outside_world) worst_outside_world = w, worst_outside_world_at = where();
+            if (o > kOutside) outside.note(o, where());
+          }
+          // (ii) on the original segment: its parameter in [0, 1], its image off the exact
+          // chord's line by no more than kOffChord units at the point itself.
+          if (len > 0) {
+            const DD t = parameter(a, b, pt);
+            ASSERT_FALSE(less(t, DD{-1e-15, 0}) || less(DD{1 + 1e-15, 0}, t)) << where();
+            const double oc = off_chord(m, a, b, pt);
+            need(oc - kOffChord * (unit(m, 0, x, y) + unit(m, 1, x, y)), term(m, 0, a, b) + term(m, 1, a, b));
+            const double r = oc / (unit_on(m, 0, x, y, a, b) + unit_on(m, 1, x, y, a, b));
+            worst_off_chord = std::max(worst_off_chord, r);
+            if (r > kOffChord) off.note(r, where());
+          } else {
+            ASSERT_TRUE(x == a[0] && y == a[1]) << where();
+          }
+        }
+        // (iii) no false stroke: both beyond one edge, or both far (curve_clip.h's far
+        // rule, on the same binary64 images), writes nothing; nothing more is asked of it.
+        if (c0 & c1) {
+          ASSERT_TRUE(out->verbs.empty()) << where();
+          continue;
+        }
+        const bool far_a = far(world_a, half), far_b = far(world_b, half);
+        if ((far_a && far_b) || extreme(world_a, half) || extreme(world_b, half)) {
+          ++both_far;
+          ASSERT_TRUE(out->verbs.empty()) << where();
+          continue;
+        }
+        // A segment the grown box dropped writes nothing; nothing more is asked of it (its cut's
+        // binary64 image lay beyond the grown box: curve_clip.h; coverage is promised only
+        // where that cannot happen, (v)'s condition).
+        if (drops) {
+          ASSERT_TRUE(out->verbs.empty()) << where();
+          continue;
+        }
+        // An original end in the box (its outcode 0) is written as it is.
+        if (c0 == 0) {
+          ASSERT_FALSE(out->verbs.empty()) << where();
+          ASSERT_TRUE(out->points[0] == a[0] && out->points[1] == a[1]) << where();
+        }
+        if (c1 == 0) {
+          ASSERT_FALSE(out->verbs.empty()) << where();
+          ASSERT_TRUE(out->points[n - 2] == b[0] && out->points[n - 1] == b[1]) << where();
+        }
+        if (len == 0) continue;
+        // A chord wholly outside the box widened by the bound writes nothing, where neither
+        // end is far: an end r half extents out is held in double-double to about 2^-54 r
+        // units, so beyond the far ratio a grazing chord's decision may be a few units off.
+        if (c0 && c1 && !far_a && !far_b &&
+            !visible(m, a, b, {half[0] + kOutside * unit_on(m, 0, reach, reach, a, b),
+                               half[1] + kOutside * unit_on(m, 1, reach, reach, a, b)}))
+          ASSERT_TRUE(out->verbs.empty()) << where();
+        // (iv) each end of the written piece against the reference's designation of the
+        // exact interval's end on that side: the chord's own end (written as it is where its
+        // outcode is 0, asserted above; an end only its image's rounding put outside is cut,
+        // and (i) bounds that cut), or a crossing of an edge (axis, side), which the written
+        // point lies on to kBound units, whether or not it is an original end.
+        const auto ref = crossing(m, a, b, half);
+        if (ref && n == 4)
+          for (int e = 0; e < 2; ++e) {
+            const std::array<double, 2> pt = {out->points[std::size_t(2 * e)], out->points[std::size_t(2 * e + 1)]};
+            const int k = ref->axis[e];
+            if (k < 0) {
+              if ((e == 0 ? c0 : c1) == 0 && pt != (e == 0 ? a : b)) ends.note(1, where());
+              continue;
+            }
+            const double d =
+                std::abs(value_of(sub(image(m, k, pt[0], pt[1]), DD{ref->side[e] * half[std::size_t(k)], 0})));
+            need(d - kBound * unit(m, k, pt[0], pt[1]), term(m, k, a, b));
+            const double units = d / unit_on(m, k, pt[0], pt[1], a, b);
+            worst_displacement = std::max(worst_displacement, units);
+            if (units > kBound) displaced.note(d, where());  // in world units
+          }
+        // Order: the written piece runs in the segment's own direction (a trim starts where
+        // the curve does).
+        if (n == 4) {
+          const DD t0 = parameter(a, b, {out->points[0], out->points[1]}),
+                   t1 = parameter(a, b, {out->points[2], out->points[3]});
+          if (less(t1, t0)) {
+            // Reversed: allowed only within the bound, where both cuts round onto about one
+            // point (a piece shorter than a unit; curve_clip.h).
+            const auto w0 = to_world(m, out->points[0], out->points[1]), w1 = to_world(m, out->points[2], out->points[3]);
+            const double length = std::hypot(w1[0] - w0[0], w1[1] - w0[1]);
+            const double u = unit_on(m, 0, out->points[2], out->points[3], a, b) +
+                             unit_on(m, 1, out->points[2], out->points[3], a, b);
+            if (length > kBound * u) backwards.note(length, where());  // in world units
+          }
+        }
+        // (v) the exact chord's part in the shrunk box lies within what is written, where
+        // the local doubles can say so: the unit at the box under its margin over the frame
+        // (curve_clip.h's domain; beyond it, LocalDoublesCoarserThanTheMarginCannotCoverTheFrame).
+        // And where a cut on the edge to the bound lies in the grown box, so the comparison
+        // keeps it (curve_clip.h's coverage clause).
+        bool coverable = true;
+        for (int k = 0; k < 2; ++k) {
+          const double u = unit_on(m, k, reach, reach, a, b), h = half[std::size_t(k)];
+          coverable = coverable && u < h - frame[std::size_t(k)] && 2 * u < (kGrown - 1) * h;
+        }
+        if (!coverable) continue;
+        const auto shrunk = shrunk_box(m, half, a, b, reach);
+        const auto in = visible(m, a, b, shrunk);
+        if (!in) continue;
+        if (out->verbs.size() != 2u) {
+          dropped.note(1, where());
+          continue;
+        }
+        const DD t0 = parameter(a, b, {out->points[0], out->points[1]}),
+                 t1 = parameter(a, b, {out->points[2], out->points[3]});
+        const double world_length = std::hypot(world_b[0] - world_a[0], world_b[1] - world_a[1]);
+        if (less((*in)[0], t0)) short_.note(value_of(sub(t0, (*in)[0])) * world_length, where() + " starts late");
+        if (less(t1, (*in)[1])) short_.note(value_of(sub((*in)[1], t1)) * world_length, where() + " ends early");
+      }
+    if (grown_drops > drops_before)
+      drops_by_matrix += c.name + " " + std::to_string(grown_drops - drops_before) + ", ";
+  }
+}
+
+TEST(CurveClip, TheSweepHoldsEveryProperty) {
+  const std::pair<const char*, std::array<double, 2>> sizes[] = {
+      {"half 1e-16", {1e-16 * 16 / 9, 1e-16}},
+      {"half 0.1", {0.1 * 16 / 9, 0.1}},
+      {"half 8", {8.0 * 16 / 9, 8}},
+      {"default", curve_clip_half_extents({8.0 * 16 / 9, 8})},
+      {"half 3e18", {3e18 * 16 / 9, 3e18}},
+  };
+  std::string record;
+  std::size_t ordinary = 0;
+  for (const auto& [name, half] : sizes) {
+    Sweep w;
+    w.run(half, name);
+    if (HasFatalFailure()) return;
+    char row[1600];
+    std::snprintf(row, sizeof row,
+                  "%s: %zu segments (%zu both far, %zu dropped by the grown box: %s%zu ordinary), worst outside %.3g, "
+                  "from the edge %.3g, off the chord %.3g units; largest image %.9g half extents (%.17g in the "
+                  "ordinary range); term factor %.3g at %s; worst outside %.3g world at %s. ",
+                  name, w.segments, w.both_far, w.grown_drops, w.drops_by_matrix.c_str(), w.ordinary, w.worst_outside,
+                  w.worst_displacement,
+                  w.worst_off_chord, w.largest_image, w.largest_ordinary_image, w.worst_factor, w.worst_factor_at.c_str(),
+                  w.worst_outside_world,
+                  w.worst_outside_world_at.c_str());
+    record += row;
+    ordinary += w.ordinary;
+    EXPECT_GT(w.segments, 4200000u);
+    EXPECT_GT(w.both_far, 0u);
+    EXPECT_EQ(w.ordinary_drops, 0u) << name << ": the grown box dropped " << w.ordinary_drops
+                                    << " segments in the ordinary range, as at " << w.ordinary_drop_at;
+    for (const Tally* t : {&w.outside, &w.off, &w.displaced, &w.ends, &w.backwards, &w.dropped, &w.short_, &w.grown})
+      EXPECT_EQ(t->n, 0u) << name << ": " << t->what << ": " << t->n << " inputs, the worst " << t->worst << " at "
+                          << t->at;
+  }
+  EXPECT_GT(ordinary, 1000000u);
+  RecordProperty("by_frame_size", record);
+}
+
+// ------------------------------------------------------------------ through the evaluator
+
+/// Node `node`'s path as the snapshot draws it, before narrowing (drawn_path): the scene
+/// itself holds the whole curve.
+std::shared_ptr<const EvaluatedPath> drawn(const SceneEvaluator& e, const EvaluatedScene& sc, std::uint32_t node) {
+  return drawn_path(impl_of(e), sc.nodes[node], node);
+}
+
+/// The largest |x| and |y| of a path's points through a world matrix's 2D affine.
+std::array<double, 2> world_reach(const EvaluatedPath& p, const Mat4& m) {
+  std::array<double, 2> r{0, 0};
+  for (std::size_t i = 0; i < p.points.size(); i += 2) {
+    const double x = p.points[i], y = p.points[i + 1];
+    r[0] = std::max(r[0], std::abs(m[0] * x + m[4] * y + m[12]));
+    r[1] = std::max(r[1], std::abs(m[1] * x + m[5] * y + m[13]));
+  }
+  return r;
+}
+
+TEST(CurveClip, APoleIsDrawnOnlyToTheBox) {
+  // 1/x on the default axes' scale (x 12/14 and y 0.75 units a unit): unclipped, its
+  // polyline reaches 1e8 units. Drawn, nothing lies beyond 2^7 frame heights; the plot
+  // is complete and draws, and the scene's bounds are the whole curve's.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto held = drawn(*e, sc, plot);  // a cut is its only owner
+  const auto& path = *held;
+  EXPECT_TRUE(path.complete);
+  const auto reach = world_reach(path, sc.nodes[plot].world);
+  EXPECT_EQ(reach[1], 128 * 8.0);
+  EXPECT_LE(reach[0], 128 * 8.0 * 16 / 9);
+  EXPECT_EQ(std::count(path.verbs.begin(), path.verbs.end(), std::uint8_t(V::MoveTo)), 2);
+  const auto whole = world_reach(*sc.nodes[plot].geometry.path, sc.nodes[plot].world);
+  EXPECT_GT(whole[1], 1e7);
+  EXPECT_EQ(sc.nodes[plot].bounds.max[1], whole[1]);
+  ir::Diagnostics d;
+  EXPECT_TRUE(e->snapshot(0, 1, d)) << messages(d);
+}
+
+TEST(CurveClip, APlotInsideTheBoxKeepsItsHeldSampling) {
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, sin(t), -7, 7);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto first = sc.nodes[plot].geometry.path;
+  EXPECT_EQ(e->evaluate(e->grid().frame_start(3)).nodes[plot].geometry.path.get(), first.get());
+  EXPECT_EQ(drawn(*e, sc, plot).get(), first.get());  // the fast return: the sampling itself
+}
+
+TEST(CurveClip, AnUnresolvedPlotStaysUnresolved) {
+  // An oscillation the budget cannot resolve, a million units tall: refused whole, not
+  // drawn in part, the clip notwithstanding.
+  Package s;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, sin(t * std::ldexp(std::numbers::pi, 20)) * 1e6, 0, 1);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_FALSE(e->evaluate(0).nodes[plot].geometry.path->complete);
+  ir::Diagnostics d;
+  EXPECT_FALSE(e->snapshot(0, 1, d));
+  EXPECT_NE(messages(d).find("PLOT_UNRESOLVED"), std::string::npos) << messages(d);
+}
+
+TEST(CurveClip, TheCutFollowsAParentTheTimelineMoves) {
+  // A static traced curve and a SampledCurve under a group whose translation is tweened
+  // by 500 units: each is drawn cut differently at two times, while the scene holds the
+  // same whole curve at both (the traced one sampled once, at rest: its held sampling).
+  Package s;
+  const auto iv = s.frames(10, "move");
+  s.t().root = s.seq({iv});
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 500, 0}));
+  const E t = s.b.param(0);
+  const auto traced = s.curve(group, t, t * t * t, -20, 20);
+  std::vector<double> xy;
+  for (int k = 0; k <= 40; ++k) xy.insert(xy.end(), {k - 20.0, (k - 20.0) * (k - 20.0) * (k - 20.0)});
+  const auto sampled = s.sampled(group, 0, 1, 2, xy);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at0 = e->evaluate(0), at10 = e->evaluate(e->grid().frame_start(10));
+  for (std::uint32_t node : {traced, sampled}) {
+    EXPECT_EQ(at0.nodes[node].geometry.path.get(), at10.nodes[node].geometry.path.get()) << node;
+    const auto c0 = drawn(*e, at0, node), c1 = drawn(*e, at10, node);  // a cut is its only owner
+    const auto& p0 = *c0;
+    const auto& p1 = *c1;
+    EXPECT_NE(p0.points, p1.points) << node;
+    EXPECT_EQ(world_reach(p0, at0.nodes[node].world)[1], 1024) << node;
+    EXPECT_EQ(world_reach(p1, at10.nodes[node].world)[1], 1024) << node;
+  }
+}
+
+TEST(CurveClip, ADashedPoleKeepsItsDashesAsTheViewMoves) {
+  // A dash is laid along the whole curve (curve_clip.h): a dashed 1/x is not clipped, so
+  // its dashes, in local coordinates, are the same bytes wherever the view is. Under a
+  // parent tweened by 3000 units (several boxes' worth of frames), at two times.
+  Package s;
+  const auto iv = s.frames(10, "move");
+  s.t().root = s.seq({iv});
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3000, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(group, t, 1.0 / t, -3, 3);
+  S::DashT dash;
+  dash.count = 40;
+  dash.ratio = 0.5;
+  s.pkg->composition->nodes[plot]->kind.AsPath2D()->dash = std::make_unique<S::DashT>(std::move(dash));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene at0 = e->evaluate(0), at10 = e->evaluate(e->grid().frame_start(10));
+  const auto c0 = drawn(*e, at0, plot), c1 = drawn(*e, at10, plot);
+  const auto& p0 = *c0;
+  const auto& p1 = *c1;
+  EXPECT_EQ(std::count(p0.verbs.begin(), p0.verbs.end(), std::uint8_t(V::MoveTo)), 40);
+  EXPECT_EQ(p0.verbs, p1.verbs);
+  EXPECT_EQ(p0.points, p1.points);
+  // Not clipped: its points reach far beyond the box (1/x near its pole).
+  EXPECT_GT(world_reach(p0, at0.nodes[plot].world)[1], 1e6);
+}
+
+TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {
+  // The same curve under a parent moved by whole box widths' worth of frames: the cut
+  // stays a function of the matrix and the polyline, so two evaluators agree.
+  auto cut = [] {
+    Package s;
+    const auto group = s.group();
+    s.base(group, P::Translation, constant({0, -3000, 0}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(group, t, t * t * t, -20, 20);
+    auto b = build(s);
+    auto e = evaluator(*b);
+    return *drawn(*e, e->evaluate(0), plot);
+  };
+  const EvaluatedPath a = cut(), b = cut();
+  EXPECT_EQ(a.verbs, b.verbs);
+  EXPECT_EQ(a.points, b.points);
+  ASSERT_FALSE(a.points.empty());
+}
+
+TEST(CurveClip, ASteepLineIsAStrokeThroughTheFrame) {
+  // y = 1e17 x sampled at its ends: one chord, whose part in view is a vertical stroke.
+  // (At 1e20 both ends are far, and the chord is not drawn: curve_clip.h's domain,
+  // AFarChordIsDrawnOnlyWhereFloat32HoldsIt.)
+  Package s;
+  const auto line = s.sampled(0, 0, 1, 2, {-1, -1e17, 1, 1e17});
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(0);
+  const auto held = drawn(*e, sc, line);  // a cut is its only owner
+  const auto& path = *held;
+  ASSERT_EQ(path.verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_NEAR(path.points[1], -1024, 1e-9);
+  EXPECT_NEAR(path.points[3], 1024, 1e-9);
+  // x where the line meets y = -1024 and y = 1024: 1024 / 1e17.
+  EXPECT_NEAR(path.points[0], -1.024e-14, 1e-27);
+  EXPECT_NEAR(path.points[2], 1.024e-14, 1e-27);
+}
+
+/// A square of half side 1e5 about the view, as a SampledCurve (4 sides, closed by its
+/// last point), and what the snapshot draws of it at `frame`.
+struct FarSquare {
+  Package s;
+  std::uint32_t node = 0;
+  FarSquare() {
+    node = s.sampled(0, 0, 1, 2, {-1e5, -1e5, 1e5, -1e5, 1e5, 1e5, -1e5, 1e5, -1e5, -1e5});
+  }
+  std::size_t verbs_at(std::int64_t frame) {
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    if (!b) return 0;
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    if (!e) return 0;
+    return drawn(*e, e->evaluate(e->grid().frame_start(frame)), node)->verbs.size();
+  }
+};
+
+TEST(CurveClip, ACurveThatCanShowAFillKeepsItsWholePolyline) {
+  {  // No fill: every side lies outside the box, so nothing is left to draw.
+    FarSquare f;
+    EXPECT_EQ(f.verbs_at(0), 0u);
+  }
+  {  // A constant fill: the outline is closed to fill it, so it is drawn whole.
+    FarSquare f;
+    f.s.base(f.node, P::FillOpacity, constant({0.5}));
+    EXPECT_EQ(f.verbs_at(0), 5u);
+  }
+  {  // A base that is an expression, even one that is 0.
+    FarSquare f;
+    f.s.base(f.node, P::FillOpacity, expr({(f.s.b.time() * 0.0).id}));
+    EXPECT_EQ(f.verbs_at(0), 5u);
+  }
+  // A writer of any kind on FillOpacity, later in the scene, the base 0: every clip
+  // kind lives in the property's track.
+  for (int kind = 0; kind < 6; ++kind) {
+    FarSquare f;
+    const auto first = f.s.frames(10), second = f.s.frames(10), step = f.s.frames(0);
+    f.s.t().root = f.s.seq({first, second, step});
+    switch (kind) {
+      case 0:  // a tween to a fill
+        f.s.tween(f.node, P::FillOpacity, second, constant({0}), constant({0.5}));
+        break;
+      case 1:  // a tween that ends at 0, from a fill
+        f.s.tween(f.node, P::FillOpacity, second, constant({0.5}), constant({0}));
+        break;
+      case 2:  // a step: a tween over no time
+        f.s.tween(f.node, P::FillOpacity, step, constant({0}), constant({0.5}));
+        break;
+      case 3:  // an expression clip
+        f.s.expr_clip(f.node, P::FillOpacity, second, {(f.s.b.param(0) * 0.1).id});
+        break;
+      case 4:  // an additive tween
+        f.s.tween(f.node, P::FillOpacity, second, constant({0}), constant({0.5}), S::ClipMode::Additive);
+        break;
+      case 5:  // a spring
+        f.s.spring(f.node, P::FillOpacity, second, constant({0.5}), 120, 22);
+        break;
+    }
+    EXPECT_EQ(f.verbs_at(0), 5u) << kind;
+  }
+}
+
+TEST(CurveClip, ACurveTheRuleClipsNeverDrawsAFill) {
+  // The rule (scene.cpp clips_curve) and the snapshot's fill test (frame_snapshot.cpp)
+  // agree: over a sweep where the curve moves and its stroke changes, no draw of it
+  // fills.
+  Package s;
+  const auto iv = s.frames(12);
+  s.t().root = iv;
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(group, t, 1.0 / t, -3, 3);
+  s.base(plot, P::FillOpacity, constant({0}));
+  s.tween(plot, P::StrokeOpacity, iv, constant({1}), constant({0.5}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t frame = 0; frame < 12; ++frame) {
+    const auto bytes = snapshot_of(*e, frame);
+    const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(draws.size(), 1u) << frame;
+    EXPECT_NE(draws.Get(0)->stroke(), nullptr) << frame;
+  }
+}
+
+// ------------------------------------------------------------------ what reads a clipped plot
+
+/// A Read of `node` (C3 AD6), taken live or, `captured`, once at its clip's start; `property`
+/// for the Property channel.
+E read(Package& s, std::uint32_t node, S::ReadChannel channel, std::uint32_t component, bool captured = false,
+       P property = P::Translation) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = node;
+  r->channel = channel;
+  r->property = property;
+  r->component = component;
+  r->captured = captured;
+  s.pkg->composition->reads.push_back(std::move(r));
+  return s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1));
+}
+
+std::uint32_t tracker(Package& s) {
+  S::NodeKindUnion k;
+  k.Set(S::TrackerT{});
+  return s.add(std::move(k), 0, "Tracker");
+}
+
+TEST(CurveClip, AMorphBetweenTwoFarPlotsIsBakedFromTheirWholeCurves) {
+  // Nothing that reads a clipped plot's geometry sees the cut (curve_clip.h). Two unfilled
+  // stroked segments, y from -1 to 1 at x = -10000 and x = 10000, beyond the box of 2^7
+  // frames: drawn, each is cut to nothing; a morph from one to the other is baked from
+  // their whole curves (morph_bake.cpp, through evaluate_in), so halfway it draws the
+  // segment through the origin.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv});
+  const auto from = s.sampled(0, 0, 1, 2, {-1e4, -1, -1e4, 1});
+  const auto to = s.sampled(0, 0, 1, 2, {1e4, -1, 1e4, 1});
+  for (std::uint32_t n : {from, to}) {
+    s.base(n, P::StrokeWidth, constant({0.04}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+  }
+  S::MorphT m;
+  m.source = from;
+  m.target = to;
+  m.interval = iv;
+  S::Path2DT path;
+  path.source.Set(std::move(m));
+  S::NodeKindUnion k;
+  k.Set(std::move(path));
+  const auto morph = s.add(std::move(k), 0, "Morph");
+  s.tween(morph, P::MorphProgress, iv, constant({0}), constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t frame = 5;  // progress 0.5
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+  ASSERT_EQ(sc.nodes[morph][P::MorphProgress][0], 0.5);
+  for (std::uint32_t n : {from, to}) EXPECT_TRUE(drawn(*e, sc, n)->verbs.empty()) << n;
+  const auto held = drawn(*e, sc, morph);
+  const auto& middle = *held;
+  ASSERT_FALSE(middle.points.empty());
+  double lo = INFINITY, hi = -INFINITY;
+  for (std::size_t i = 0; i < middle.points.size(); i += 2) {
+    EXPECT_EQ(middle.points[i], 0.0) << i;
+    lo = std::min(lo, middle.points[i + 1]);
+    hi = std::max(hi, middle.points[i + 1]);
+  }
+  EXPECT_EQ(lo, -1.0);
+  EXPECT_EQ(hi, 1.0);
+  const auto bytes = snapshot_of(*e, frame);
+  EXPECT_EQ(root(bytes).overlay()->steps()->Get(0)->draws()->size(), 1u);  // the morph's stroke alone
+}
+
+TEST(CurveClip, AReadOfAClippedPlotSeesTheWholeCurve) {
+  // A plot reaching 50000 units above and below the view, unfilled, so drawn cut to the box:
+  // its box read live (PointsBox, AnchorBox) and captured at a clip's start, a node placed
+  // against it, and its bounds are the whole curve's, as they would be with no clip.
+  Package s;
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({iv});
+  const auto plot = s.sampled(0, 0, 1, 2, {-1, -5e4, 0, 0, 1, 5e4});
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
+  const auto live = tracker(s);
+  s.base(live, P::Value,
+         expr({read(s, plot, S::ReadChannel::PointsBox, 4).id, read(s, plot, S::ReadChannel::AnchorBox, 1).id}));
+  const auto once = tracker(s);
+  {  // a ProgressClip, where a captured read is valid (taken at its start)
+    S::ProgressClipT pc;
+    pc.value = std::make_unique<S::ExprRefT>();
+    pc.value->outputs = {read(s, plot, S::ReadChannel::PointsBox, 4, true).id,
+                         read(s, plot, S::ReadChannel::PointsBox, 1, true).id};
+    S::ClipContentUnion u;
+    u.Set(std::move(pc));
+    s.clip(once, P::Value, iv, std::move(u));
+  }
+  const auto follower = s.group();  // next_to the plot's top
+  s.base(follower, P::Translation, expr({s.b.constant(0).id, (read(s, plot, S::ReadChannel::PointsBox, 4) + 1.0).id,
+                                         s.b.constant(0).id}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(5));
+  EXPECT_LE(world_reach(*drawn(*e, sc, plot), sc.nodes[plot].world)[1], 1024);  // drawn cut
+  EXPECT_EQ(sc.nodes[live][P::Value][0], 5e4);
+  EXPECT_EQ(sc.nodes[live][P::Value][1], -5e4);
+  EXPECT_EQ(sc.nodes[once][P::Value][0], 5e4);
+  EXPECT_EQ(sc.nodes[once][P::Value][1], -5e4);
+  EXPECT_EQ(sc.nodes[follower].world[13], 5e4 + 1);
+  EXPECT_EQ(sc.nodes[plot].bounds.min[1], -5e4);
+  EXPECT_EQ(sc.nodes[plot].bounds.max[1], 5e4);
+}
+
+TEST(CurveClip, AReusedSamplingIsCutAfreshUnderEachView) {
+  // Curve reuse's slot (scene_impl.h LastSampling) holds the raw sampling; the cut is the
+  // snapshot's alone. 1/x scaled by a still tracker's value (so the curve takes the slot)
+  // under a parent that moves by 3000 units, snapshotted at frames 1 and 8 on one
+  // evaluator: the drawn points differ and both lie in the box, and afterwards the slot
+  // still holds the one sampling it took first (sampled once), whole.
+  Package s;
+  const auto iv = s.frames(10, "move");
+  s.t().root = s.seq({iv});
+  const auto r = tracker(s);
+  s.base(r, P::Value, constant({1, 0}));
+  const auto group = s.group();
+  s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3000, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(group, t, (1.0 / t) * read(s, r, S::ReadChannel::Property, 0, false, P::Value), -3, 3);
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const NodePrep& prep = impl_of(*e).nodes[plot];
+  ASSERT_TRUE(prep.last) << "the curve takes curve reuse's slot";
+  // The drawn points of a frame's one stroke, through the draw's transform into the frame.
+  auto drawn_at = [&](std::int64_t frame) {
+    const auto bytes = snapshot_of(*e, frame);
+    const auto& draws = *root(bytes).overlay()->steps()->Get(0)->draws();
+    EXPECT_EQ(draws.size(), 1u) << frame;
+    std::vector<std::array<double, 2>> out;
+    if (draws.size() != 1) return out;
+    const auto* g = draws.Get(0)->geometry_as_InlinePath();
+    EXPECT_TRUE(g) << frame;
+    if (!g) return out;
+    const auto& m = *draws.Get(0)->transform()->m();
+    for (const auto* q : *g->points())
+      out.push_back({double(m[0]) * q->x() + double(m[2]) * q->y() + m[4],
+                     double(m[1]) * q->x() + double(m[3]) * q->y() + m[5]});
+    return out;
+  };
+  const auto at1 = drawn_at(1);
+  const EvaluatedPath* first = prep.last->sampling.path.get();
+  ASSERT_NE(first, nullptr);
+  const auto at8 = drawn_at(8);
+  ASSERT_FALSE(at1.empty());
+  ASSERT_FALSE(at8.empty());
+  EXPECT_NE(at1, at8);
+  for (const auto& pts : {at1, at8})
+    for (const auto& q : pts) {
+      EXPECT_LE(std::abs(q[0]), 128 * (8.0 * 16 / 9) * (1 + 0x1p-10));
+      EXPECT_LE(std::abs(q[1]), 1024 * (1 + 0x1p-10));
+    }
+  EXPECT_EQ(prep.last->sampling.path.get(), first);  // sampled once, kept
+  const EvaluatedScene sc = e->evaluate(e->grid().frame_start(8));
+  EXPECT_EQ(sc.nodes[plot].geometry.path.get(), first);
+  EXPECT_GT(world_reach(*first, sc.nodes[plot].world)[1], 1e6);  // whole, never cut
+}
+
+TEST(CurveClip, AStaticPlotIsCutOnceAFrame) {
+  // Within a frame, a clipped plot whose path and world are unchanged between shutter steps
+  // is cut once (curve_clip.h): counted by the clip's entries from the snapshot's writer, at
+  // 8 steps, the self-check's second realization of a frame (ir/self_check.h) off. Beside a
+  // node that moves, so the steps do not collapse to one scene: once, as when nothing else
+  // moves; under a parent that moves, 8 times. The bytes are the same with the reuse off.
+  const bool checked = ir::self_check();
+  ir::set_self_check(false);
+  struct Case {
+    const char* name;
+    bool mover, moving_parent;
+    std::uint64_t entries;
+  };
+  for (const Case& c : {Case{"alone", false, false, 1}, Case{"beside a mover", true, false, 1},
+                        Case{"its parent moving", false, true, 8}}) {
+    Package s;
+    const auto iv = s.frames(10, "move");
+    s.t().root = s.seq({iv});
+    const auto group = s.group();
+    if (c.moving_parent) s.tween(group, P::Translation, iv, constant({0, 0, 0}), constant({0, 3, 0}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(group, t, 1.0 / t, -3, 3);
+    s.base(plot, P::StrokeWidth, constant({0.04}));
+    s.base(plot, P::StrokeOpacity, constant({1}));
+    if (c.mover) {
+      const auto square = s.path(0, unit_square());
+      s.base(square, P::StrokeWidth, constant({0.04}));
+      s.tween(square, P::Translation, iv, constant({0, 0, 0}), constant({3, 0, 0}));
+    }
+    auto b = build(s);
+    ASSERT_TRUE(b) << c.name;
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e) << c.name;
+    const std::int64_t frame = 5;
+    const std::uint64_t before = clip_entries();
+    const auto bytes = snapshot_of(*e, frame, 8);
+    EXPECT_EQ(clip_entries() - before, c.entries) << c.name;
+    EXPECT_EQ(root(bytes).overlay()->steps()->size(), c.mover || c.moving_parent ? 8u : 1u) << c.name;
+    set_clip_reuse(false);
+    const std::uint64_t off = clip_entries();
+    EXPECT_EQ(snapshot_of(*e, frame, 8), bytes) << c.name;
+    EXPECT_EQ(clip_entries() - off, c.mover || c.moving_parent ? 8u : 1u) << c.name;
+    set_clip_reuse(true);
+  }
+  ir::set_self_check(checked);
+}
+
+TEST(CurveClip, AStrokeThatReachesTheFrameFromBeyondTheBoxIsDrawn) {
+  // The box grows to the frame plus the stroke's reach (curve_clip.h). At the default frame
+  // (8 high), an unfilled horizontal segment at local y = 3/256, x = +-1/1024, under a
+  // parent of XY scale 2^17 and StrokeScale 2^17, StrokeWidth 1/32: its centerline lies at
+  // world y 1536, beyond the 2^7-frame box (1024), and its stroke, 4096 frame units wide
+  // (a width is written in frame units), covers the frame. It draws what the same segment
+  // draws unclipped (FillOpacity tracked, so clips_curve leaves it whole). So does it with
+  // a miter limit of 1e306, whose reach the writer caps where it caps the limit (float32's
+  // largest), so the box grows rather than overflowing back to 2^7 frames.
+  const std::array<double, 2> frame{8.0 * 16 / 9, 8};
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  EXPECT_EQ(curve_clip_half_extents(frame, 0.02), curve_clip_half_extents(frame));  // an ordinary stroke
+  EXPECT_EQ(curve_clip_half_extents(frame, 8192), (std::array<double, 2>{frame[0] / 2 + 8192, 4 + 8192}));
+  const auto largest = curve_clip_half_extents(frame, kFloatMax / 2 * kFloatMax);
+  EXPECT_EQ(curve_clip_half_extents(frame, std::numeric_limits<double>::infinity()), largest);
+  EXPECT_EQ(curve_clip_half_extents(frame, 1e300), largest);
+  EXPECT_LE(largest[0], 0x1p256);
+  EXPECT_EQ(curve_clip_half_extents(frame, std::numeric_limits<double>::quiet_NaN()), curve_clip_half_extents(frame));
+  EXPECT_EQ(curve_clip_half_extents({1e300, 1e300}), curve_clip_half_extents(frame));  // float32 holds no such frame
+  auto stroke_of = [](bool clipped, bool scale_moves, double miter_limit = 4) {
+    Package s;
+    const auto iv = s.frames(10, "move");
+    s.t().root = s.seq({iv});
+    const auto group = s.group();
+    s.base(group, P::Scale, constant({0x1p17, 0x1p17, 1}));
+    if (scale_moves)
+      s.tween(group, P::StrokeScale, iv, constant({0x1p17}), constant({0x1p18}));
+    else
+      s.base(group, P::StrokeScale, constant({0x1p17}));
+    const auto line = s.sampled(group, 0, 1, 2, {-1.0 / 1024, 3.0 / 256, 1.0 / 1024, 3.0 / 256});
+    s.pkg->composition->nodes[line]->kind.AsPath2D()->miter_limit = miter_limit;
+    s.base(line, P::StrokeWidth, constant({1.0 / 32}));
+    s.base(line, P::StrokeOpacity, constant({1}));
+    if (!clipped) s.tween(line, P::FillOpacity, iv, constant({0}), constant({0}));
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    EXPECT_EQ(impl_of(*e).nodes[line].clipped_curve, clipped);
+    const std::uint64_t before = clip_entries();
+    auto bytes = snapshot_of(*e, 5, 8);
+    return std::pair{std::move(bytes), clip_entries() - before};
+  };
+  const bool checked = ir::self_check();  // its second realization of a frame would count
+  ir::set_self_check(false);
+  for (const auto& [scale_moves, miter_limit] :
+       {std::pair{false, 4.0}, std::pair{true, 4.0}, std::pair{false, 1e306}}) {
+    SCOPED_TRACE(miter_limit);
+    const auto [cut, entries] = stroke_of(true, scale_moves, miter_limit);
+    const auto [whole, none] = stroke_of(false, scale_moves, miter_limit);
+    EXPECT_EQ(none, 0u) << scale_moves;
+    const auto& steps = *root(cut).overlay()->steps();
+    ASSERT_EQ(steps.size(), root(whole).overlay()->steps()->size()) << scale_moves;
+    for (std::uint32_t k = 0; k < steps.size(); ++k) {
+      const auto& a = *steps.Get(k)->draws();
+      const auto& b = *root(whole).overlay()->steps()->Get(k)->draws();
+      ASSERT_EQ(a.size(), 1u) << scale_moves << " step " << k;
+      ASSERT_EQ(b.size(), 1u) << scale_moves << " step " << k;
+      const auto *g = a.Get(0)->geometry_as_InlinePath(), *h = b.Get(0)->geometry_as_InlinePath();
+      ASSERT_TRUE(g && h) << scale_moves << " step " << k;
+      EXPECT_EQ(std::vector<std::uint8_t>(g->verbs()->begin(), g->verbs()->end()),
+                std::vector<std::uint8_t>(h->verbs()->begin(), h->verbs()->end()));
+      ASSERT_EQ(g->points()->size(), 2u);
+      ASSERT_EQ(h->points()->size(), 2u);
+      for (std::uint32_t q = 0; q < 2; ++q) {
+        EXPECT_EQ(g->points()->Get(q)->x(), h->points()->Get(q)->x());
+        EXPECT_EQ(g->points()->Get(q)->y(), h->points()->Get(q)->y());
+      }
+      EXPECT_EQ(a.Get(0)->stroke()->width(), b.Get(0)->stroke()->width());
+    }
+    // The box is in the cut's key: a stroke scale that moves within the frame, the path and
+    // the world held, grows the box at each step, so each is cut anew.
+    EXPECT_EQ(entries, scale_moves ? 8u : 1u);
+  }
+  ir::set_self_check(checked);
+}
+
+TEST(CurveClip, AtTheLargestBoxAStrokeCanGrowTheBoundHolds) {
+  // The largest box the writer can ask for: the default frame grown by a stroke of
+  // float32's largest width and miter limit (half extents about 2^255). Under matrices near
+  // the double limit (the reviewer's X scale of 2^1023 (1 + 2^-11), a rotation and a shear
+  // at 2^1018..2^1022, a scale of 2^1000 translated by 2^1022), every chord between local
+  // points whose images are the sweep's multiples of the half extents and (1 + 2^-11) of
+  // them, out to the largest double: what is written is finite in float32, its binary64 image in the grown box, its
+  // exact image outside the box by at most kOutside units and off the exact chord by at
+  // most kOffChord (curve_clip.h's bounds, which a box near 2^1023 breaks).
+  constexpr double kFloatMax = std::numeric_limits<float>::max();
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8}, kFloatMax / 2 * kFloatMax);
+  ASSERT_LE(std::max(half[0], half[1]), 0x1p256);
+  struct Case {
+    const char* name;
+    double k, q[4], e[2];  // x' = k (q0 x + q2 y) + e0, y' = k (q1 x + q3 y) + e1
+  };
+  const double r = std::sqrt(0.5);
+  const Case cases[] = {
+      {"X and Y scale 2^1023 (1 + 2^-11)", 0x1p1023 * (1 + 0x1p-11), {1, 0, 0, 1}, {0, 0}},
+      {"rotation 45 at 2^1022", 0x1p1022, {r, r, -r, r}, {0, 0}},
+      {"shear at 2^1018", 0x1p1018, {1, 1, -1, -5}, {0, 0}},
+      {"scale 2^1000, translation 2^1022", 0x1p1000, {1, 0, 0, 1}, {0x1p1022, -0x1p1022}},
+  };
+  std::size_t written = 0, cut = 0;
+  for (const Case& c : cases) {
+    Mat4 m = kIdentity;
+    m[0] = c.k * c.q[0], m[1] = c.k * c.q[1], m[4] = c.k * c.q[2], m[5] = c.k * c.q[3];
+    m[12] = c.e[0], m[13] = c.e[1];
+    const double det = c.q[0] * c.q[3] - c.q[2] * c.q[1];
+    auto local = [&](double x, double y) -> std::array<double, 2> {
+      const double u = (x - c.e[0]) / c.k, v = (y - c.e[1]) / c.k;
+      return {(c.q[3] * u - c.q[2] * v) / det, (-c.q[1] * u + c.q[0] * v) / det};
+    };
+    std::vector<double> xs, ys;
+    for (int k = 0; k < 2; ++k) {
+      const double h = half[std::size_t(k)];
+      auto& v = k == 0 ? xs : ys;
+      v = {0, 1, h, std::nextafter(h, 0.0), std::nextafter(h, 1e300), (1 + 0x1p-11) * h, 2 * h, 3 * h, 5e5 * h,
+           kFarRatio * (1 - 0x1p-20) * h, 2 * kFarRatio * h, 0x1p1020, 0x1.fffp1023};
+      const std::size_t n = v.size();
+      for (std::size_t i = 1; i < n; ++i) v.push_back(-v[i]);
+    }
+    std::vector<std::array<double, 2>> pts;
+    for (double x : xs)
+      for (double y : ys)
+        if (const auto p = local(x, y); std::isfinite(p[0]) && std::isfinite(p[1])) pts.push_back(p);
+    for (const auto& a : pts)
+      for (const auto& b : pts) {
+        const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
+        const auto out = clip_curve(p, bounds_of(*p), m, half);
+        if (out == p) continue;  // returned whole: its points as given, in the box
+        for (std::size_t i = 0; i < out->points.size(); i += 2) {
+          const double x = out->points[i], y = out->points[i + 1];
+          ++written;
+          if (!(x == a[0] && y == a[1]) && !(x == b[0] && y == b[1])) ++cut;
+          ASSERT_TRUE(std::isfinite(float(x)) && std::isfinite(float(y))) << c.name;
+          EXPECT_TRUE(in_grown(m, x, y, half)) << c.name << " (" << a[0] << ", " << a[1] << ") -> (" << b[0] << ", "
+                                               << b[1] << ")";
+          for (int k = 0; k < 2; ++k) {
+            const double w = std::abs(value_of(image(m, k, x, y))) - half[std::size_t(k)];
+            EXPECT_LE(std::max(0.0, w) / unit_on(m, k, x, y, a, b), kOutside) << c.name;
+          }
+          if (a != b) {
+            const double oc = off_chord(m, a, b, {x, y}), u = unit_on(m, 0, x, y, a, b) + unit_on(m, 1, x, y, a, b);
+            EXPECT_LE(oc / u, kOffChord) << c.name << ": off " << oc << ", units " << u << " at (" << x << ", " << y
+                                         << "), (" << a[0] << ", " << a[1] << ") -> (" << b[0] << ", " << b[1] << ")";
+          }
+        }
+      }
+  }
+  EXPECT_GT(cut, 1000u);  // the chords reach the cut, not only the fast return
+  EXPECT_GT(written, cut);
+}
+
+TEST(CurveClip, DISABLED_TheClipsTimePerCall) {
+  // Not a test, and on a shared machine not a timing: the clip's own time per call on the
+  // displayed polyline of each plot bench_plot.py times per frame (its "beside a mover"
+  // rows), best of 50 calls, with the segments in and out. Run with
+  // --gtest_also_run_disabled_tests --gtest_filter=CurveClip.DISABLED_TheClipsTimePerCall.
+  // The writer enters the clip once a frame for these plots (AStaticPlotIsCutOnceAFrame),
+  // so this is their clip time per frame. clip_curve is the same function under the move,
+  // on the same input (the sampling, its local bounds, the world matrix), entered there
+  // once a frame by run_geometry (the static path copies the first step's cut).
+  struct Row {
+    const char* name;
+    E (*x)(E);
+    E (*y)(E);
+    double t0, t1, zoom;
+  };
+  const Row rows[] = {
+      {"1/x [-3, 3]", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1},
+      {"tan [-50, 50]", [](E t) { return t; }, [](E t) { return tan(t); }, -50, 50, 1},
+      {"1/x [-3, 3] zoom 1000", [](E t) { return t; }, [](E t) { return 1.0 / t; }, -3, 3, 1000},
+  };
+  const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
+  auto line_tos = [](const EvaluatedPath& p) {
+    return std::size_t(std::count(p.verbs.begin(), p.verbs.end(), std::uint8_t(V::LineTo)));
+  };
+  for (const Row& r : rows) {
+    Package s;
+    const auto group = s.group();
+    s.base(group, P::Scale, constant({r.zoom, r.zoom, 1}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(group, r.x(t), r.y(t), r.t0, r.t1);
+    s.base(plot, P::StrokeWidth, constant({0.04}));
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const EvaluatedScene sc = e->evaluate(0);
+    const EvaluatedNode& n = sc.nodes[plot];
+    ASSERT_TRUE(n.geometry.path && n.geometry.path->complete) << r.name;
+    std::shared_ptr<const EvaluatedPath> cut;
+    double best = INFINITY;
+    for (int k = 0; k < 50; ++k) {
+      const auto start = std::chrono::steady_clock::now();
+      cut = clip_curve(n.geometry.path, n.local_bounds, n.world, half);
+      const std::chrono::duration<double, std::micro> took = std::chrono::steady_clock::now() - start;
+      best = std::min(best, took.count());
+    }
+    std::printf("CLIP %-26s %7zu segments in, %6zu out, best %9.1f us a call (of 50); not a timing\n", r.name,
+                line_tos(*n.geometry.path), line_tos(*cut), best);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

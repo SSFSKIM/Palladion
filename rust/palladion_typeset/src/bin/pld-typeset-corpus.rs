@@ -20,8 +20,8 @@
 //!       Reads JSON lines {"id", "tex"} on stdin and writes, per line, the equation's ink as
 //!       the layout comparisons read it (layout/score_manim.py, layout/score_lualatex.py):
 //!       the content box; `items`, the items that have ink, in drawing order, each with
-//!       its ink box, origin (x, y), advance, source range, syntax node (index and kind)
-//!       and font; `all_items`, every item in the typesetter's order, the same fields
+//!       its ink box (the library's own, `Item::ink`), origin (x, y), advance, source
+//!       range, syntax node (index and kind) and font; `all_items`, every item in the typesetter's order, the same fields
 //!       with a null ink box for an item that draws nothing; and the syntax tree.
 //!       A line {"id", "text", "family", "weight", "italic"} is a text instead (V6's
 //!       `Text` members): `family` "" is the bundled default, `weight` 0 or 100..900
@@ -465,9 +465,10 @@ fn items() -> i32 {
                     .map(|it| {
                         let o = &b.outlines[it.outline as usize];
                         let t = it.transform.map(f64::from);
-                        // exact ink: the extrema of the placed outline (S2 3.3a), as the
-                        // reference side bounds its SVG paths
-                        let ink = o.path.bounds_through(t);
+                        // the library's own ink box for the item (`Item::ink`): the exact
+                        // extrema of its outline under the unrounded placement (S2 3.3a), as
+                        // the reference side bounds its SVG paths; null when it draws nothing
+                        let ink = (!it.ink[0].is_nan()).then(|| it.ink.map(f64::from));
                         let node = c.syntax.get(it.node as usize);
                         let known = it.source.0 != palladion_typeset::NONE;
                         json!({

@@ -1,11 +1,15 @@
 # cpp/render/delegate/ — owner K9 (C1 FD2, FD6): the render delegate. PackageFrames evaluates a
 # built package into FrameSnapshots; RenderDelegate renders a snapshot through K6's frame entry
-# point reading only the snapshot, the resolved preset, resources by hash and the device.
+# point reading only the snapshot, the resolved preset, resources by hash and the device. The frame
+# cache by render key (frame_cache.h) is zstd, linked statically (deps.d/k9.lock).
+find_package(zstd CONFIG REQUIRED)
 pld_library(pld_render_delegate
-  SOURCES src/delegate.cpp
-  PUBLIC_DEPS pld_render_frame pld_eval pld_ir pld_rhi_preset pld_rhi)
+  SOURCES src/delegate.cpp src/frame_cache.cpp
+  PUBLIC_DEPS pld_render_frame pld_eval pld_ir pld_rhi_preset pld_rhi
+  DEPS zstd::libzstd_static)
 
-pld_test(pld_render_delegate_test SOURCES tests/delegate_test.cpp DEPS pld_render_delegate pld_ir_build)
+pld_test(pld_render_delegate_test SOURCES tests/delegate_test.cpp tests/frame_cache_test.cpp
+  DEPS pld_render_delegate pld_ir_build)
 target_include_directories(pld_render_delegate_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 
 # The delegate on every backend this host has, under its validation: a package built from a
@@ -14,7 +18,7 @@ target_include_directories(pld_render_delegate_test PRIVATE "${CMAKE_SOURCE_DIR}
 # Its Tier-1 half (tier1_gpu_test): K9.b's Tier-1 elements built by the daemon's build
 # (pld_daemon_build, for their text), each expression evaluator by preset, both transparency
 # variants, entity ids under a scrambled node order.
-pld_test(pld_render_delegate_gpu_test SOURCES tests/delegate_gpu_test.cpp tests/tier1_gpu_test.cpp
+pld_test(pld_render_delegate_gpu_test SOURCES tests/delegate_gpu_test.cpp tests/tier1_gpu_test.cpp tests/cache_gpu_test.cpp
   DEPS pld_render_delegate pld_ir_build pld_daemon_build pld_typeset LABELS gpu)
 target_include_directories(pld_render_delegate_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests")
 if(APPLE)

@@ -145,7 +145,7 @@ class Package:
                 ids = s.FieldsAsNumpy().tolist() if not s.FieldsIsNone() else []
                 by_id = {N.field_id(cls_name, m): m for m in N.LAYOUT_TABLES[cls_name]}
                 sets[self.keys[s.Node()]] = members(_as(cls, s.State()), cls_name, [by_id[f] for f in ids])
-            out.append(Pose(self.keys[p.Container()], p.Interval(), p.Rate(), sets, p.Provenance().Line()))
+            out.append(Pose(self.keys[p.Node()], p.Interval(), p.Rate(), sets, p.Provenance().Line()))
         return out
 
     def flow(self, key: str, poses: int | None = None, *, applied=None) -> list[str]:

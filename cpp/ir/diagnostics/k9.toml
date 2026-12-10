@@ -56,3 +56,8 @@ fix = "Send the request again with the hash of the package the file now holds, o
 severity = "error"
 summary = "Two narrations play at once: their solved spans overlap, and mixing two narrations is not defined yet."
 fix = "Sequence the narrations (one after the other), or shorten what holds one of them over the other; the message names both and the frames they share."
+
+[FRAME_CACHE_WRITE_FAILED]
+severity = "warning"
+summary = "Frames were rendered and delivered, but their entries in the frame cache could not be written (a full or read-only cache root); each such frame is rendered again next time."
+fix = "Free space under the cache root ($PALLADION_CACHE_DIR, else .palladion-cache/ at the project root), or make it writable."

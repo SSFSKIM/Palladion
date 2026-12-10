@@ -9,8 +9,9 @@ does. Unlike speech, an unbound image or video does not stop the build: it carri
 placeholder plate, and everything layout or timing reads (the declared output size, the
 video's length) comes from the declaration, so nothing moves when an asset binds or a
 final replaces a bound draft. `STALE_CONDITIONING` and `DRAFT_ASSET_BOUND` are warnings at
-the author's line; an entry whose blob is missing or not the one its approval names, or an
-entry that does not parse, is refused at the hand-over (`scene.to_wire()`).
+the author's line; an entry of another kind at the id, an entry whose blob is missing or not
+the one its approval names, or an entry that does not parse, is refused at the hand-over
+(`scene.to_wire()`).
 """
 
 from __future__ import annotations
@@ -46,9 +47,10 @@ class RequestRefused(DiagnosticError, ValueError):
 
 
 class RejectedAssetBlob(DiagnosticError, ValueError):
-    """Generated assets whose lock entry names a blob the store does not hold at its size
-    (`LOCK_BLOB_MISSING`) or one its approval does not name (`LOCK_BLOB_MISMATCH`): raised
-    at the hand-over, as a narration's are, naming every such asset (the code is the first's)."""
+    """Generated assets whose lock entry C6's binding status rejects: an entry of another kind
+    at the id (`LOCK_KIND_MISMATCH`), or one naming a blob the store does not hold at its size
+    (`LOCK_BLOB_MISSING`) or one its approval does not name (`LOCK_BLOB_MISMATCH`). Raised at
+    the hand-over, as a narration's are, naming every such asset (the code is the first's)."""
 
     def __init__(self, assets):
         self.ids = tuple(a.asset_id for a in assets)
@@ -92,16 +94,13 @@ def _validate(scene, request: dict) -> None:
     """C6's validator over the scene's generated requests so far and this one (an `asset`
     source names another of them), raised at the author's line."""
     from palladion_materializer.codes import MaterializerError
-    from palladion_materializer.formats import validate_manifest
-    from palladion_materializer.formats.manifest import FORMAT
+    from palladion_materializer.formats import validate_requests
 
     requests = [g.request for g in scene.generated] + [request]  # the whole list so far, never one request
-    try:  # `formats.validate_requests(requests)` replaces this line once it is on main
-        validate_manifest({"format": FORMAT, "project": "scene", "scene": "scene", "requests": requests})
+    try:
+        validate_requests(requests)
     except MaterializerError as e:
-        where = e.where or ""
-        for here in (f"$.requests[{len(requests) - 1}]", f"$[{len(requests) - 1}]"):
-            where = where.replace(here, "request")
+        where = (e.where or "").replace(f"$.requests[{len(requests) - 1}]", "request")
         file, line = call_site()
         raise RequestRefused(e.code, f"{request['id']}: {where + ': ' if where else ''}{e.message}",
                              file, line) from None
@@ -165,20 +164,15 @@ class _Generated:
         self._read_binding(file, line)
 
     def _read_binding(self, file: str, line: int) -> None:
-        from palladion_materializer.formats import binding_status
-        from palladion_materializer.formats import capabilities as caps
-        from palladion_materializer.plates import plate
+        from palladion_materializer.plates import declared_size, plate
 
-        spec = self.request["spec"]
-        model = caps.DEFAULT[(spec["provider"], spec["model"])]
         # The final rendition's declared output size, whatever the tier: a draft is the same
         # request rendered smaller, scaled to it, so nothing moves when an asset binds, when a
         # final replaces a bound draft, or when the author switches tier. Never the delivered
         # media's size.
-        # `plates.declared_size(request)` once on main (C6's c6/tex-entry) computes the same.
-        self.size = caps.output_size(model, spec, caps.effective_rendition(model, self.request, "final"))
-        # The kind check is C6's `binding_status` (LOCK_KIND_MISMATCH) once c6/tex-entry is on main.
-        entry, self.malformed = read_lock_entry(self.scene, self.asset_id, self.request["kind"])
+        self.size = declared_size(self.request)
+        # An entry of another kind at the id is C6's binding status's (LOCK_KIND_MISMATCH).
+        entry, self.malformed = read_lock_entry(self.scene, self.asset_id)
         if self.malformed is not None:
             self.status, self.entry = Malformed(self.malformed), None
         else:
@@ -212,8 +206,11 @@ class _Generated:
 
     @property
     def rejected(self) -> bool:
-        """Whether the entry names a blob the build may not use (refused at the hand-over)."""
-        return self.status.status in ("LOCK_BLOB_MISSING", "LOCK_BLOB_MISMATCH")
+        """Whether C6's binding status rejects the entry: of another kind, or naming a blob the
+        build may not use (refused at the hand-over)."""
+        from palladion_materializer.formats.status import REJECTED
+
+        return self.status.status in REJECTED
 
 
 class GeneratedImage(_Generated):

@@ -69,6 +69,8 @@ def copy_ran(handle) -> bool:
 
 # What a glyph takes from its typeset when declared: the paint and the z-index.
 _PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity, P.StrokeWidth, P.ZIndex)
+# The same properties by name, as a node's stated properties give them.
+_PAINT_NAMES = ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width", "z_index")
 
 
 class TypesetGlyph(VectorFamily, Mobject):
@@ -84,9 +86,10 @@ class TypesetGlyph(VectorFamily, Mobject):
         self.index = index
         self.item = item
         node = equation.node
-        for pid in _PAINT:
-            if pid in node._props:
-                self.node._props[pid] = node._props[pid]
+        stated = node.stated_properties()
+        own = self.node.stated_properties()
+        own.update({name: stated[name] for name in _PAINT_NAMES if name in stated})
+        self.node.replace_stated_properties(own)
         self._z_index = equation._z_index
         self.sheen_direction = np.array(equation.sheen_direction)
         self._background = equation._glyph_background()
@@ -111,6 +114,10 @@ class TypesetGlyph(VectorFamily, Mobject):
     def _copied(self) -> None:
         super()._copied()
         self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
+
+    def _copy_companions(self) -> list:
+        """Its typeset, which a copy of it copies with it: placed where it is drawn."""
+        return [self._equation]
 
     def _em(self) -> float:
         return self._equation.node.style.font_size
@@ -249,6 +256,10 @@ class GlyphSelection(VGroup):
     def _copied(self) -> None:
         super()._copied()
         self.__dict__["_copy_ran"] = Ref(self)  # its typeset's copy hook tells who the copy began with
+
+    def _copy_companions(self) -> list:
+        """Its typeset, which a copy of it copies with it: placed where it is drawn."""
+        return [self._equation]
 
     def _taken_with(self) -> list:
         """Resolved, its members. Unresolved, its query is evaluated here only when the
