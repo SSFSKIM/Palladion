@@ -2,8 +2,9 @@
 # K6.g's timed block: base against fix, three interleaved rounds per transparency variant, at 1080p:
 # W-3d's frame GPU time at 1 and 8 steps, and with every pass timed at 8 steps; --flat cards:8 (the
 # card-heavy case: two layers of one card at every pixel of the squares) and --flat layers:8 (the
-# no-card arm: eight translucent mesh quads) at 8 steps with every pass timed. Run under the measurement lock as a whole (tools/measure perf/tools/cardtie/timed.sh ...):
-# the benchmarks inside run directly. Each line of OUT/rows.jsonl is pld-w3d's own JSON, prefixed by
+# no-card arm: eight translucent mesh quads) at 8 steps with every pass timed. Run under the
+# measurement lock as a whole (tools/measure perf/tools/cardtie/timed.sh ...): the benchmarks inside
+# run directly. Each line of OUT/rows.jsonl is pld-w3d's own JSON, prefixed by
 # the round, the side and the load average.
 #   perf/tools/cardtie/timed.sh OUT BASE_CHECKOUT "VARIANTS" [rounds]   (from the fix's checkout, in tools/env)
 set -euo pipefail
