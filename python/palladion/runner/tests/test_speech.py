@@ -178,6 +178,7 @@ def test_two_builds(tmp_path, runtime):  # noqa: F811
     assert (first["project"], first["scene"]) == ("k9-test", "scene")
     r = report(out)
     assert r["unbound"] == ["narr/seams"] and not r["jobs"] and not (out / "scene.pldn").exists()
+    assert r["requests"]["complete"] is True, "run writes the whole set of the scene it was handed"
 
     # The materializer's work, stood in for: the entry locked under this id, its audio stored.
     entry = standin(store)
@@ -287,6 +288,8 @@ def test_a_lock_directory_other_than_the_scripts_own_is_refused(tmp_path, record
     assert runner.run(s, ["--out", str(out)], script=script) == runner.EXIT_USAGE
     error = report(out)["requests_error"]
     assert "PROJECT_MISMATCH" in error and str(foreign) in error, error
+    own = script.with_name(script.stem + ".lock")
+    assert f"Set scene.lock_dir to {own}" in error, "the message names the directory to set"
     assert not recorder and not (out / "requests.json").exists()
 
 

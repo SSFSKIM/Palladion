@@ -30,8 +30,8 @@ NONE = 0xFFFFFFFF
 @dataclass
 class Clip:
     interval: int
-    kind: str  # "tween" | "progress" | "spring" | "expr"
-    outputs: tuple = ()  # progress, expr: the value's outputs
+    kind: str  # "tween" | "progress" | "spring" | "warp" | "expr"
+    outputs: tuple = ()  # progress, warp, expr: the value's outputs (a warp's of (p, x, y))
     start: tuple | None = None  # tween: outputs or constants, None for FromCurrent
     end: tuple | None = None
     rate: int = NONE
@@ -96,6 +96,11 @@ class Model:
             pc.Init(content.Bytes, content.Pos)
             v = pc.Value()
             return Clip(c.Interval(), "progress", outputs=tuple(int(v.Outputs(k)) for k in range(v.OutputsLength())))
+        if ct == fb.ClipContent.WarpClip:  # its map's outputs, of (p, x, y)
+            wc = fb.WarpClip()
+            wc.Init(content.Bytes, content.Pos)
+            m = wc.Map()
+            return Clip(c.Interval(), "warp", outputs=tuple(int(m.Outputs(k)) for k in range(m.OutputsLength())))
         if ct == fb.ClipContent.Spring:
             return Clip(c.Interval(), "spring")
         return Clip(c.Interval(), "expr")

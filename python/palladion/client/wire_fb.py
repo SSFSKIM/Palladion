@@ -97,8 +97,15 @@ class MeasureItem(object):
             return self._tab.Get(flatbuffers.number_types.Float32Flags, o + self._tab.Pos)
         return 0.0
 
+    # MeasureItem
+    def Structure(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def MeasureItemStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def MeasureItemAddKind(builder, kind):
     builder.PrependUint8Slot(0, kind, 1)
@@ -117,6 +124,9 @@ def MeasureItemAddItalic(builder, italic):
 
 def MeasureItemAddWrapWidth(builder, wrapWidth):
     builder.PrependFloat32Slot(5, wrapWidth, 0.0)
+
+def MeasureItemAddStructure(builder, structure):
+    builder.PrependBoolSlot(6, structure, 0)
 
 def MeasureItemEnd(builder):
     return builder.EndObject()
@@ -212,6 +222,221 @@ def CreateInk(builder, x0, y0, x1, y1):
     return builder.Offset()
 
 
+class SyntaxNode(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 16
+
+    # SyntaxNode
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # SyntaxNode
+    def Parent(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # SyntaxNode
+    def SourceStart(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # SyntaxNode
+    def SourceEnd(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # SyntaxNode
+    def Kind(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+
+def CreateSyntaxNode(builder, parent, sourceStart, sourceEnd, kind):
+    builder.Prep(4, 16)
+    builder.PrependUint32(kind)
+    builder.PrependUint32(sourceEnd)
+    builder.PrependUint32(sourceStart)
+    builder.PrependUint32(parent)
+    return builder.Offset()
+
+
+class MeasuredItem(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 72
+
+    # MeasuredItem
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MeasuredItem
+    def Node(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # MeasuredItem
+    def SourceStart(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+    # MeasuredItem
+    def SourceEnd(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(8))
+    # MeasuredItem
+    def X(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(12))
+    # MeasuredItem
+    def Y(self): return self._tab.Get(flatbuffers.number_types.Float32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(16))
+    # MeasuredItem
+    def Rule(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(20))
+    # MeasuredItem
+    def Inked(self): return self._tab.Get(flatbuffers.number_types.BoolFlags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(21))
+    # MeasuredItem
+    def Ink(self, obj):
+        obj.Init(self._tab.Bytes, self._tab.Pos + 24)
+        return obj
+
+    # MeasuredItem
+    def Signature(self, j = None):
+        if j is None:
+            return [self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(40 + i * 1)) for i in range(self.SignatureLength())]
+        elif j >= 0 and j < self.SignatureLength():
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(40 + j * 1))
+        else:
+            return None
+
+    # MeasuredItem
+    def SignatureAsNumpy(self):
+        return self._tab.GetArrayAsNumpy(flatbuffers.number_types.Uint8Flags, self._tab.Pos + 40, self.SignatureLength())
+
+    # MeasuredItem
+    def SignatureLength(self):
+        return 32
+
+    # MeasuredItem
+    def SignatureIsNone(self):
+        return False
+
+
+def CreateMeasuredItem(builder, node, sourceStart, sourceEnd, x, y, rule, inked, ink_x0, ink_y0, ink_x1, ink_y1, signature):
+    builder.Prep(4, 72)
+    for _idx0 in range(32 , 0, -1):
+        builder.PrependUint8(signature[_idx0-1])
+    builder.Prep(4, 16)
+    builder.PrependFloat32(ink_y1)
+    builder.PrependFloat32(ink_x1)
+    builder.PrependFloat32(ink_y0)
+    builder.PrependFloat32(ink_x0)
+    builder.Pad(2)
+    builder.PrependBool(inked)
+    builder.PrependBool(rule)
+    builder.PrependFloat32(y)
+    builder.PrependFloat32(x)
+    builder.PrependUint32(sourceEnd)
+    builder.PrependUint32(sourceStart)
+    builder.PrependUint32(node)
+    return builder.Offset()
+
+
+class MeasureStructure(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = MeasureStructure()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsMeasureStructure(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def MeasureStructureBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x44\x44", size_prefixed=size_prefixed)
+
+    # MeasureStructure
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # MeasureStructure
+    def Kinds(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            a = self._tab.Vector(o)
+            return self._tab.String(a + flatbuffers.number_types.UOffsetTFlags.py_type(j * 4))
+        return ""
+
+    # MeasureStructure
+    def KindsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeasureStructure
+    def KindsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        return o == 0
+
+    # MeasureStructure
+    def Nodes(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 16
+            obj = SyntaxNode()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MeasureStructure
+    def NodesLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeasureStructure
+    def NodesIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        return o == 0
+
+    # MeasureStructure
+    def Items(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 72
+            obj = MeasuredItem()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # MeasureStructure
+    def ItemsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # MeasureStructure
+    def ItemsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        return o == 0
+
+def MeasureStructureStart(builder):
+    builder.StartObject(3)
+
+def MeasureStructureAddKinds(builder, kinds):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(kinds), 0)
+
+def MeasureStructureStartKindsVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def MeasureStructureAddNodes(builder, nodes):
+    builder.PrependUOffsetTRelativeSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
+
+def MeasureStructureStartNodesVector(builder, numElems):
+    return builder.StartVector(16, numElems, 4)
+
+def MeasureStructureAddItems(builder, items):
+    builder.PrependUOffsetTRelativeSlot(2, flatbuffers.number_types.UOffsetTFlags.py_type(items), 0)
+
+def MeasureStructureStartItemsVector(builder, numElems):
+    return builder.StartVector(72, numElems, 4)
+
+def MeasureStructureEnd(builder):
+    return builder.EndObject()
+
+
+
 class MeasureResult(object):
     __slots__ = ['_tab']
 
@@ -279,8 +504,18 @@ class MeasureResult(object):
             return obj
         return None
 
+    # MeasureResult
+    def Structure(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
+        if o != 0:
+            x = self._tab.Indirect(o + self._tab.Pos)
+            obj = MeasureStructure()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
 def MeasureResultStart(builder):
-    builder.StartObject(6)
+    builder.StartObject(7)
 
 def MeasureResultAddStatus(builder, status):
     builder.PrependInt32Slot(0, status, 0)
@@ -299,6 +534,9 @@ def MeasureResultAddDepth(builder, depth):
 
 def MeasureResultAddInk(builder, ink):
     builder.PrependStructSlot(5, flatbuffers.number_types.UOffsetTFlags.py_type(ink), 0)
+
+def MeasureResultAddStructure(builder, structure):
+    builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(structure), 0)
 
 def MeasureResultEnd(builder):
     return builder.EndObject()

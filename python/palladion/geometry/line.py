@@ -30,6 +30,7 @@ from palladion import expr as X
 from palladion.expr import Expr
 from palladion.mobject import Mobject, VGroup, VMobject
 from palladion.mobject import manim_math as mm
+from palladion.mobject.handle import is_view
 from palladion.mobject.values import as_point
 from palladion.theme.colors import WHITE
 from palladion.theme.constants import (DEFAULT_DASH_LENGTH, DEFAULT_MOBJECT_TO_MOBJECT_BUFFER, DEGREES, LARGE_BUFF,
@@ -144,6 +145,8 @@ class Line(TipableVMobject):
         self.init_points()
 
     def put_start_and_end_on(self, start, end):
+        if is_view(self):  # under `.animate` (a subclass delegating here): the view's own form
+            return self._kernel_put_start_and_end_on(start, end)
         curr_start, curr_end = self.get_start_and_end()
         own = self._points
         # Whether the ends can meet is the chord's, in the path's own frame (a translation
@@ -191,6 +194,8 @@ class Line(TipableVMobject):
         return float(np.tan(self.get_angle()))
 
     def set_angle(self, angle: float, about_point=None):
+        if is_view(self):  # under `.animate` (a subclass delegating here): the view's own form
+            return self._kernel_set_angle(angle, about_point)
         if about_point is None:
             about_point = self.get_start()
         self.rotate(angle - self.get_angle(), about_point=about_point)
