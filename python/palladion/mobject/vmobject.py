@@ -24,17 +24,19 @@ expression), reads reduce to expressions, and a read that needs a number raises 
 I1's guard. Its points take live reads only: a captured read is a clip's.
 
 The node's verbs and 2D points are written from the control points on every edit: a
-move to each subpath's start, a cubic per curve, and a close where a subpath ends
-where it began, as Cairo is told. The structure is a resource fixed at build, so it is
-decided without evaluating an expression, and without moving a point, by each reader
+move to each subpath's start and a cubic per curve, as Cairo is told. No close is
+written: whether a stroked subpath closes is the engine's, by Manim's
+`consider_points_equals_2d` on its points in scene units (C3 AD4; C1's K5.c). The
+structure is a resource fixed at build, so it is decided without evaluating an
+expression, and without moving a point, by each reader
 with its own rule from the points as they are: two components are the same where they
 are two numbers equal by that rule (Manim's), one expression object (equal expressions
 are one object), or two values the path knows as one (`_alias`). An affine map sends
 equal points to equal points, so where it maps a pair of points that are the same (in
 3D, or in the plane by a map that keeps z out of it) to components no rule can decide
 (two expression objects, or an expression and a number), it records each such pair of
-values as one: a circle built from numbers and scaled by an expression still closes,
-though its seam now differs by 1e-16 times an expression. An alias names values, not
+values as one: a circle built from numbers and scaled by an expression still reads as
+closed (`is_closed`), though its seam now differs by 1e-16 times an expression. An alias names values, not
 indices, so it follows the anchors that keep those values (a reversal, a repeat, a
 subcurve, an inserted curve, an appended path) and is dropped when the points are set
 anew, so a path's structure never depends on what it held before; numbers are always
@@ -483,8 +485,9 @@ class VMobject(VectorFamily, Mobject):
 
     def _learned(self, new: np.ndarray, mixes_z: bool) -> tuple[set, set]:
         """For `new`, an affine image of the path's own points index for index: each pair of
-        points the structure compares (a curve's end and the next one's start, a subpath's
-        ends; a new path's lone start is none) that is the same now (in 3D, or in the plane
+        points the path compares (a curve's end and the next one's start, a subpath's ends,
+        the first curve's start and the last curve's end, which `is_closed` compares; a new
+        path's lone start is none) that is the same now (in 3D, or in the plane
         when the map keeps z out of x and y) maps to components that are the same; those no
         rule could decide (not two numbers, not one object) are the aliases it gives, under
         the structure's rule and, for a subpath's ends, under the smoother's."""
@@ -496,6 +499,7 @@ class VMobject(VectorFamily, Mobject):
         spans = self._subpath_spans()
         pairs = {(i - 1, i) for i in range(4, n, 4)}
         pairs |= {(i1, i1 + 4 * ((i2 - i1) // 4) - 1) for i1, i2 in spans}
+        pairs.add((0, n - 1))
 
         def undecided(a: int, b: int, dims: int) -> set:
             out = set()
