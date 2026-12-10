@@ -791,41 +791,167 @@ std::unique_ptr<Ranged> ranged(const Camera& camera) {
   return out->r ? std::move(out) : nullptr;
 }
 
-// V8's sites, range.cpp world() (about 2007-2020) with instant_world (about 1587), box() (about
-// 2102-2125), curve_chords (about 2245-2299) and the footprint's world (about 2370-2387): every
-// enclosure composes to the root, camera included, so an answer for content under the group moves
-// and scales with the camera. Expected failure: the answers under a camera equal the identity's
-// (in the group's coordinates) once the range evaluator answers below the view group.
-TEST(ViewGroup, ExpectedFailureRangeAnswersComposeTheCamera) {
-  auto base = ranged({});
-  auto moved = ranged(constant_camera({2, 2, 1}, {1.5, -0.5, 0}));
-  ASSERT_TRUE(base && moved);
+/// The group's StrokeScale as the SDK's camera writes it: abs() of a live read of its own Scale's
+/// x, so the drawn stroke widens with the zoom as Manim's does and the range evaluator's reach in
+/// the group's units is camera-free (range.h).
+void stroke_follows_zoom(Package& s, std::uint32_t mark) {
+  auto r = std::make_unique<S::ReadT>();
+  r->node = mark;
+  r->channel = S::ReadChannel::Property;
+  r->property = P::Scale;
+  r->component = 0;
+  s.pkg->composition->reads.push_back(std::move(r));
+  const E zoom = abs(s.b.read(std::uint32_t(s.pkg->composition->reads.size() - 1)));
+  s.base(mark, P::StrokeScale, expr({zoom.id}));
+}
+
+/// Every camera of the property (variants(), but for the uneven scale, which is no similarity)
+/// and one a runtime input drives, each with the SDK's StrokeScale.
+std::vector<Variant> range_cameras() {
+  std::vector<Variant> out;
+  for (const Variant& v : variants())
+    if (std::string(v.name) != "an uneven scale") out.push_back(v);
+  out.push_back({"a zoom, pan and turn a runtime input drives", [](Package& s, std::uint32_t mark, const ViewContent&) {
+                   const E z = s.slider("zoom"), pan = s.slider("pan"), zero = s.b.constant(0.0), one = s.b.constant(1.0);
+                   s.base(mark, P::Scale, expr({z.id, z.id, one.id}));
+                   s.base(mark, P::Translation, expr({pan.id, zero.id, zero.id}));
+                   s.base(mark, P::Angle, expr({(pan * 0.3).id}));
+                 }});
+  for (Variant& v : out)
+    v.camera = [inner = v.camera](Package& s, std::uint32_t mark, const ViewContent& c) {
+      inner(s, mark, c);
+      stroke_follows_zoom(s, mark);
+    };
+  return out;
+}
+
+/// The range evaluator over view_content under a camera.
+struct Ranged {
+  ViewContent c;
+  std::unique_ptr<Built> b;
+  std::optional<RangeEvaluator> r;
+};
+std::unique_ptr<Ranged> ranged(const Camera& camera) {
+  auto out = std::make_unique<Ranged>();
+  out->b = camera_scene(camera, &out->c);
+  if (!out->b) return nullptr;
   ir::Diagnostics d;
-  const std::int64_t frame = kFlicksPerSecond / 60;
-  const auto ba = base->r->box(base->c.path, 0, 4 * frame, d), bb = moved->r->box(moved->c.path, 0, 4 * frame, d);
-  ASSERT_TRUE(ba && bb) << messages(d);
-  EXPECT_NE(ba->min(), bb->min()) << "range.cpp box() answers below the view group now: V8 turns this into the property";
-  for (std::uint32_t n : {base->c.curve, base->c.path}) {
-    const auto fa = base->r->footprint(n, 0, 4 * frame, d), fb = moved->r->footprint(n, 0, 4 * frame, d);
-    ASSERT_TRUE(fa && fb) << messages(d);
-    ASSERT_FALSE(fa->empty());
-    EXPECT_NE(fa->front().min, fb->front().min)
-        << "range.cpp footprint (chords and world) answers below the view group now: V8 turns this into the property";
+  out->r = RangeEvaluator::create(*out->b->container, d);
+  EXPECT_TRUE(out->r) << messages(d);
+  return out->r ? std::move(out) : nullptr;
+}
+
+/// An answer of the range evaluator as bytes (every bound's bits and every mark), or its refusal's
+/// messages: what the property compares.
+std::string bits(double v) {
+  char t[24];
+  std::snprintf(t, sizeof t, "%016llx", static_cast<unsigned long long>(std::bit_cast<std::uint64_t>(v)));
+  return t;
+}
+std::string answer(const std::optional<SweptBox>& b, const ir::Diagnostics& d) {
+  if (!b) return "refused: " + messages(d);
+  std::string s = b->empty ? "empty" : "box";
+  s += b->may_jump ? "J" : "-";
+  for (const Interval& x : b->components)
+    s += " " + bits(x.lo) + ":" + bits(x.hi) + (x.may_jump ? "j" : "") + (x.may_be_nan ? "n" : "");
+  return s;
+}
+std::string answer(const std::optional<std::vector<FootprintBox>>& f, const ir::Diagnostics& d) {
+  if (!f) return "refused: " + messages(d);
+  std::string s = "footprint";
+  for (const FootprintBox& x : *f)
+    s += " [" + std::to_string(x.node) + " " + bits(x.min[0]) + " " + bits(x.min[1]) + " " + bits(x.max[0]) + " " +
+         bits(x.max[1]) + (x.may_jump ? " j" : "") + "]";
+  return s;
+}
+
+/// Every answer of the property: boxes and footprints of the content's nodes that the range
+/// evaluator encloses (the moving path, the trimmed and dashed path, the curve, the dot that a box
+/// read framed on the group places), over ranges inside and across the two intervals.
+std::vector<std::string> answers(const Ranged& x) {
+  const std::int64_t f = kFlicksPerSecond / 60;
+  const std::int64_t ranges[][2] = {{0, 4 * f}, {5 * f, 25 * f}, {18 * f, 22 * f}, {30 * f, 41 * f}, {0, 40 * f}, {39 * f, 39 * f + 1}};
+  std::vector<std::string> out;
+  for (const auto& r : ranges)
+    for (std::uint32_t n : {x.c.path, x.c.dashed, x.c.curve, x.c.follower}) {
+      ir::Diagnostics db, df;
+      out.push_back(answer(x.r->box(n, r[0], r[1], db), db));
+      out.push_back(answer(x.r->footprint(n, r[0], r[1], df), df));
+    }
+  return out;
+}
+
+// The range evaluator answers content under the view group in the group's coordinates (range.h):
+// a box (range.cpp box() and world(), with instant_world for what a clip takes once), a footprint
+// (its points, its stroke's reach, a curve's chords) and what a box read framed on the group gives
+// are the same bytes under every camera, constant, animated or driven by a runtime input, as under
+// the identity; and none is refused for the camera's sake.
+TEST(ViewGroup, RangeAnswersUnderTheGroupAreCameraFree) {
+  auto base = ranged([](Package& s, std::uint32_t mark, const ViewContent&) { stroke_follows_zoom(s, mark); });
+  ASSERT_TRUE(base);
+  const std::vector<std::string> want = answers(*base);
+  // What the identity answers: the moving path's box and footprint, the curve's footprint and the
+  // dot placed by a framed read are enclosed; only the dashed path's box over its moving trim is not.
+  const std::int64_t f = kFlicksPerSecond / 60;
+  ir::Diagnostics d;
+  ASSERT_TRUE(base->r->box(base->c.path, 0, 4 * f, d)) << messages(d);
+  ASSERT_TRUE(base->r->box(base->c.follower, 0, 4 * f, d)) << messages(d);
+  ASSERT_TRUE(base->r->footprint(base->c.curve, 0, 4 * f, d)) << messages(d);
+  ASSERT_TRUE(base->r->footprint(base->c.path, 0, 40 * f, d)) << messages(d);
+  std::size_t refused = 0;
+  for (const std::string& a : want) refused += a.rfind("refused", 0) == 0;
+  EXPECT_LE(refused, 6u);
+  for (const Variant& v : range_cameras()) {
+    SCOPED_TRACE(v.name);
+    auto moved = ranged(v.camera);
+    ASSERT_TRUE(moved);
+    const std::vector<std::string> got = answers(*moved);
+    ASSERT_EQ(got.size(), want.size());
+    for (std::size_t k = 0; k < want.size(); ++k) EXPECT_EQ(got[k], want[k]) << "answer " << k;
   }
 }
 
-// V8's site, range.cpp's refusal of a framed read (about 476-497, and 1331, 1357, 1438, 1469,
-// 1882): camera content is read framed (Read.frame = the view group), and the range evaluator
-// refuses every framed World or box read as LAYOUT_UNSUPPORTED, so avoidance that reaches camera
-// content's reads is refused. Expected failure: the box of the follower (placed by a framed box
-// read) is answered once V8 encloses a read in a frame.
-TEST(ViewGroup, ExpectedFailureRangeRefusesAFramedRead) {
-  auto x = ranged({});
+// A box read framed on the view group (Read.frame, as the SDK frames camera content's reads) is
+// enclosed as the product below the group: the dot that follows the moving path's framed box has a
+// box, and it is the path's box in the group's coordinates moved by 0.2.
+TEST(ViewGroup, RangeEnclosesAReadFramedOnTheGroup) {
+  auto x = ranged(constant_camera({2, 2, 1}, {1.5, -0.5, 0}));
   ASSERT_TRUE(x);
   ir::Diagnostics d;
-  const auto box = x->r->box(x->c.follower, 0, kFlicksPerSecond / 15, d);
-  EXPECT_FALSE(box) << "range.cpp encloses a framed read now: V8 turns this into the property";
-  EXPECT_NE(messages(d).find("LAYOUT_UNSUPPORTED"), std::string::npos) << messages(d);
+  const std::int64_t t1 = kFlicksPerSecond / 15;
+  const auto dot = x->r->box(x->c.follower, 0, t1, d);
+  ASSERT_TRUE(dot) << messages(d);
+  const auto path = x->r->box(x->c.path, 0, t1, d);
+  ASSERT_TRUE(path) << messages(d);
+  // The dot (the unit square, of half-size 1, scaled by 0.1) is centred at (max x + 0.2, min y)
+  // of the path's box in the group's coordinates, wherever that lies over the range.
+  EXPECT_NEAR(dot->components[0].lo, path->components[3].lo + 0.1, 1e-9);
+  EXPECT_NEAR(dot->components[3].hi, path->components[3].hi + 0.3, 1e-9);
+  EXPECT_NEAR(dot->components[1].lo, path->components[1].lo - 0.1, 1e-9);
+}
+
+// The camera is not a cause of refusal, but a stroke's reach in the group's units rests on the
+// group's StrokeScale being its magnification by structure: under a camera that is no similarity
+// (an uneven scale), or one whose StrokeScale is left at 1, a stroked footprint below the group is
+// refused by name (LAYOUT_UNSUPPORTED naming the group); a box, which no stroke reaches, is not.
+TEST(ViewGroup, RangeRefusesAStrokeWhoseScaleIsNotTheCamerasByName) {
+  const std::int64_t f = kFlicksPerSecond / 60;
+  for (const auto& [why, camera] : std::vector<std::pair<const char*, Camera>>{
+           {"uneven", [](Package& s, std::uint32_t mark, const ViewContent& c) {
+              constant_camera({2, 0.5, 1}, {0, 0, 0})(s, mark, c);
+              stroke_follows_zoom(s, mark);
+            }},
+           {"held at 1", constant_camera({2, 2, 1}, {1.5, -0.5, 0})}}) {
+    SCOPED_TRACE(why);
+    auto x = ranged(camera);
+    ASSERT_TRUE(x);
+    ir::Diagnostics d;
+    EXPECT_FALSE(x->r->footprint(x->c.path, 0, 4 * f, d));
+    EXPECT_NE(messages(d).find("LAYOUT_UNSUPPORTED"), std::string::npos) << messages(d);
+    EXPECT_NE(messages(d).find("[view] (node"), std::string::npos) << messages(d);
+    ir::Diagnostics b;
+    EXPECT_TRUE(x->r->box(x->c.path, 0, 4 * f, b)) << messages(b);
+  }
 }
 
 }  // namespace

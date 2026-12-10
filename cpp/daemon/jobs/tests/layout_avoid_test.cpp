@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -1252,6 +1253,174 @@ TEST(LayoutAvoid, DISABLED_Figures) {
   std::printf("FIGURE 200 obstacles' presence and footprint over the scene: cold %.3f ms, warm %.3f ms; one place() "
               "%.3f ms, then cold again %.3f ms\n",
               cold, warm, place, after);
+}
+
+// ------------------------------------------------------------------ under the camera's view group
+
+// The 2D camera's content hangs from its view group (package.fbs Composition.view_group), whose
+// transform is the camera's. Avoidance measures below it (layout_avoid.h, The frame): the choice
+// and every baked row are the same bytes under any value of the camera, constant, animated or
+// driven by a runtime input, as with no view group at all.
+
+// The group's StrokeScale as the SDK's camera writes it: abs() of a live read of its own Scale's x.
+void sdk_stroke(et::Package& p, std::uint32_t g) {
+  p.base(g, P::StrokeScale, et::expr({ev::abs(read(p, g, S::ReadChannel::Property, 0, P::Scale)).id}));
+}
+
+struct ViewCamera {
+  const char* name;
+  bool view = true;  // the group is the composition's view group
+  std::function<void(et::Package&, std::uint32_t g, std::uint32_t move, std::uint32_t slide)> set;
+};
+
+std::vector<ViewCamera> view_cameras() {
+  using F = std::function<void(et::Package&, std::uint32_t, std::uint32_t, std::uint32_t)>;
+  const F none = [](et::Package&, std::uint32_t, std::uint32_t, std::uint32_t) {};
+  return {
+      {"no view group (a plain group)", false, none},
+      {"the identity", true, none},
+      {"a constant zoom of 2.5, its stroke scale the constant 2.5", true,
+       [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
+         p.base(g, P::Scale, et::constant({2.5, 2.5, 1}));
+         p.base(g, P::StrokeScale, et::constant({2.5}));
+       }},
+      {"a constant pan, a zoom of 1e-3 and a turn", true,
+       [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
+         p.base(g, P::Scale, et::constant({1e-3, 1e-3, 1}));
+         p.base(g, P::Angle, et::constant({0.7}));
+         p.base(g, P::Translation, et::constant({3, -2, 0}));
+         sdk_stroke(p, g);
+       }},
+      {"a mirrored zoom of 1e3 and a turn about z", true,
+       [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
+         p.base(g, P::Scale, et::constant({-1e3, -1e3, 1}));
+         p.base(g, P::Rotation, et::constant({0, 0, 0.6, 0.8}));
+         p.base(g, P::Translation, et::constant({-0.25, 17, 0}));
+         sdk_stroke(p, g);
+       }},
+      {"an animated zoom, turn and pan", true,
+       [](et::Package& p, std::uint32_t g, std::uint32_t move, std::uint32_t slide) {
+         p.tween(g, P::Scale, move, et::constant({1, 1, 1}), et::constant({40, 40, 1}));
+         p.tween(g, P::Angle, move, et::constant({0}), et::constant({2.2}));
+         p.tween(g, P::Translation, slide, et::constant({0, 0, 0}), et::constant({-5, 3, 0}));
+         sdk_stroke(p, g);
+       }},
+      {"a zoom and pan a runtime input drives", true,
+       [](et::Package& p, std::uint32_t g, std::uint32_t, std::uint32_t) {
+         const ev::E z = p.slider("zoom"), pan = p.slider("pan");
+         const ev::E k = z * 3.0 + 0.25, zero = p.b.constant(0.0), one = p.b.constant(1.0);
+         p.base(g, P::Scale, et::expr({k.id, k.id, one.id}));
+         p.base(g, P::Translation, et::expr({pan.id, zero.id, zero.id}));
+         sdk_stroke(p, g);
+       }},
+  };
+}
+
+// The scene, in the group's units: a filled square `block` of half-size 0.5 slides from the origin
+// to (2, 0) over `move` (frames [0, 30)); a stroked function curve y = t^2 / 2 - 1.5 over t in
+// [-1, 1] lies below it; the label (half-size 0.2, clearance 0.1) tries (0, 0), which the block
+// holds, then (0, -1.2), which the curve's stroke comes within 0.1 of, then (0, 1.2), and chooses
+// again at the end of `slide` (frames [30, 40)), travelling to (0, 0) once the block has gone.
+// At a zoom of 1e-3 every gap is under the clearance in frame units, at 1e3 every one far over it.
+struct ViewLayout {
+  et::Package p;
+  std::uint32_t group = 0, block = 0, curve = 0, label = 0;
+  explicit ViewLayout(const ViewCamera& camera) {
+    group = p.group();
+    p.pkg->composition->nodes[group]->key = "view";
+    if (camera.view) p.pkg->composition->view_group = group;
+    const std::uint32_t move = p.frames(30), slide = p.frames(10), hold = p.frames(10);
+    p.t().root = p.seq({move, slide, hold});
+    camera.set(p, group, move, slide);
+    block = square(p, 0.5, {0, 0}, group);
+    filled(p, block);
+    p.tween(block, P::Translation, move, et::constant({0, 0, 0}), et::constant({2, 0, 0}));
+    const ev::E t = p.b.param(0);
+    curve = p.curve(group, t, 0.5 * (t * t) + -1.5, -1, 1);
+    label = square(p, 0.2, {0, 0}, group);
+    avoid(p, label, {{0, 0}, {0, -1.2}, {0, 1.2}}, {block, curve});
+    rechoice(p, label, slide);
+  }
+};
+
+// Every baked layout row and travel row, field by field, as bytes.
+std::string rows_of(Staged& x) {
+  std::string out;
+  const auto put = [&](const auto& v) { out.append(reinterpret_cast<const char*>(&v), sizeof v); };
+  if (const auto* boxes = x.baked().layout())
+    for (const S::LayoutBox* b : *boxes) {
+      put(b->node()), put(b->frame()), put(b->baseline());
+      for (const S::Vec2* v : {b->min(), b->max(), b->origin()}) put(v->x()), put(v->y());
+    }
+  out += '|';
+  if (const auto* travels = x.baked().layout_travel())
+    for (const S::LayoutTravel* t : *travels) {
+      put(t->node()), put(t->start()), put(t->end()), put(t->until()), put(t->rate());
+      for (const S::Vec2* v : {t->from(), t->to()}) put(v->x()), put(v->y());
+    }
+  return out;
+}
+
+TEST(ViewGroupLayout, AvoidanceBakesTheSameRowsUnderEveryCamera) {
+  std::optional<std::string> want;
+  for (const ViewCamera& c : view_cameras()) {
+    SCOPED_TRACE(c.name);
+    ViewLayout s(c);
+    ir::Diagnostics d;
+    auto x = run(s.p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    EXPECT_TRUE(d.items().empty()) << et::messages(d);
+    // The third candidate at frame 0 (the block holds the first, the curve's stroke comes within
+    // the clearance of the second), the first from the end of the slide, travelling over it.
+    expect_origins(*x, s.label, {{0, {0, 1.2}}, {40, {0, 0}}});
+    expect_travels(*x, s.label, {{30, 40, 40, {0, 1.2}, {0, 0}}});
+    const std::string got = rows_of(*x);
+    if (!want) want = got;
+    EXPECT_EQ(got, *want) << "the baked rows differ from the first camera's";
+  }
+}
+
+// The curve decides the second candidate: without it the label takes (0, -1.2) at frame 0 under
+// every camera, so its footprint, measured below the group, is what refused that candidate.
+TEST(ViewGroupLayout, TheCurveObstacleDecidesUnderEveryCamera) {
+  for (const ViewCamera& c : view_cameras()) {
+    SCOPED_TRACE(c.name);
+    ViewLayout s(c);
+    s.p.pkg->composition->nodes[s.label]->avoid->obstacles = {s.block};
+    ir::Diagnostics d;
+    auto x = run(s.p, d);
+    ASSERT_TRUE(x) << et::messages(d);
+    const auto rows = x->boxes(s.label);
+    ASSERT_FALSE(rows.empty());
+    EXPECT_EQ(rows[0]->origin()->y(), -1.2);
+  }
+}
+
+// A node and an obstacle measured in two frames are refused by name: an obstacle outside the view
+// group for a node under it, and one that holds the group.
+TEST(ViewGroupLayout, AnObstacleOnTheOtherSideOfTheGroupIsRefused) {
+  ViewLayout s(view_cameras()[1]);
+  const std::uint32_t outside = square(s.p, 0.3, {3, 3}, 0);
+  s.p.pkg->composition->nodes[s.label]->avoid->obstacles.push_back(outside);
+  ir::Diagnostics d;
+  EXPECT_FALSE(run(s.p, d));
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_TRUE(has(said[0], "lies outside the camera's view group")) << said[0];
+  EXPECT_TRUE(has(said[0], "put both under the group, or both outside it")) << said[0];
+
+  et::Package p;
+  const std::uint32_t g = p.group();
+  p.pkg->composition->view_group = g;
+  p.t().root = p.frames(10);
+  square(p, 0.3, {0, 0}, g);
+  const std::uint32_t label = square(p, 0.2, {0, 0}, 0);
+  avoid(p, label, {{3, 0}}, {g});
+  ir::Diagnostics e;
+  EXPECT_FALSE(run(p, e));
+  const auto held = messages_of(e, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(held.size(), 1u) << et::messages(e);
+  EXPECT_TRUE(has(held[0], "holds the camera's view group")) << held[0];
 }
 
 }  // namespace
