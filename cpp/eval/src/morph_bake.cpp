@@ -84,6 +84,156 @@ std::array<std::int64_t, 3> bake_roots(const S::Composition& comp, std::uint32_t
 }
 constexpr const char* kRootNames[3] = {"source", "target", "parent"};
 
+/// C3 AD15: a morph's endpoint may be an earlier morph held at its end, which the bake reads as
+/// it draws there (its shape and paint at its last progress, as Manim's transformed object
+/// holds them): one whose solved interval ends at or before the start of the morph that names
+/// it, as source or as target. False, with MORPH_ENDPOINT, where endpoint `k` of the morph
+/// `node`, itself a Morph, has not ended by then: still playing, or not yet started, where its
+/// shape is not one Manim's object holds. True where it has, and where the package holds no
+/// solved intervals to tell by (the wire form: the build decides it after the solve, in
+/// plan_morphs), and where the endpoint is the morph itself (a cycle, no_endpoint_cycle's). An
+/// interval that does not exist is reported by check_morphs.
+bool held_endpoint(const S::ScenePackage& pkg, std::uint32_t node, std::size_t k, ir::Diagnostics& d) {
+  const S::Composition& comp = *pkg.composition();
+  const S::Morph& m = *morph_of(*comp.nodes()->Get(node));
+  const std::uint32_t end = k == 0 ? m.source() : m.target();
+  // The morph itself is a cycle, which check_morphs' walk over endpoints reports alone.
+  const S::Morph* e = end < comp.nodes()->size() && end != node ? morph_of(*comp.nodes()->Get(end)) : nullptr;
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+  if (e == nullptr || solved == nullptr || m.interval() >= solved->size() || e->interval() >= solved->size())
+    return true;
+  const S::SolvedInterval& own = *solved->Get(m.interval());
+  const S::SolvedInterval& its = *solved->Get(e->interval());
+  if (its.end() <= own.start()) return true;
+  return report(d, ir::code("MORPH_ENDPOINT"), comp, node,
+                name_of(comp, node) + ": its morph's " + kRootNames[k] + " " + name_of(comp, end) +
+                    " is a Morph that has not ended by this morph's start: it runs over frames " +
+                    std::to_string(its.start()) + " to " + std::to_string(its.end()) +
+                    ", and this morph starts at frame " + std::to_string(own.start()) +
+                    ". A morph's endpoint may be an earlier morph held at its end: order the two so that "
+                    "it ends by this one's start, or name a shape of its own.");
+}
+
+/// C3 AD15: a Morph node's own fill and stroke clips apply over its style once it has ended
+/// (morph_bake.h), so each starts at or after the solved end of its interval: inside it the
+/// style is the morph's at every progress, as Manim's Transform writes it on every frame, and a
+/// clip held from before would stand over it. False, with MORPH_PAINT_DURING for each clip
+/// that starts before; true where the package holds no solved intervals to tell by (the
+/// build decides it after the solve, in plan_morphs). The interval's end, not the end of the
+/// progress's own clips, which a lagged member's may come before.
+bool paint_after_end(const S::ScenePackage& pkg, ir::Diagnostics& d) {
+  const S::Composition& comp = *pkg.composition();
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+  if (solved == nullptr || comp.tracks() == nullptr || comp.nodes() == nullptr) return true;
+  bool ok = true;
+  for (const S::Track* tr : *comp.tracks()) {
+    if (!is_morph_style(tr->property()) || !tr->clips() || tr->node() >= comp.nodes()->size()) continue;
+    const S::Morph* m = morph_of(*comp.nodes()->Get(tr->node()));
+    if (m == nullptr || m->interval() >= solved->size()) continue;
+    const std::int64_t end = solved->Get(m->interval())->end();
+    for (std::uint32_t c = 0; c < tr->clips()->size(); ++c) {
+      const S::Clip& clip = *tr->clips()->Get(c);
+      if (clip.interval() >= solved->size() || solved->Get(clip.interval())->start() >= end) continue;
+      const PropertyInfo* info = property_info(tr->property());
+      ir::Diagnostic& diag = d.add(
+          ir::code("MORPH_PAINT_DURING"),
+          name_of(comp, tr->node()) + ": its " + std::string(info ? info->name : "paint") + " clip " +
+              std::to_string(c) + " starts at frame " + std::to_string(solved->Get(clip.interval())->start()) +
+              ", before its morph ends at frame " + std::to_string(end) +
+              ". Until then its fill and stroke are the morph's at its progress; start the clip at or after "
+              "the morph's end, or paint the morph's endpoints.");
+      diag.node_id = comp.nodes()->Get(tr->node())->id();
+      if (const auto* p = clip.provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+/// BAKE_INPUT_UNAVAILABLE for each track of a Morph's fill or stroke that holds a Spring (C3
+/// AD15): springs bake before morphs, and the spring would start from the morph's style, the
+/// bake's. One check for the build and for a built package (check_morphs runs in both).
+bool no_spring_on_morph_paint(const S::Composition& comp, ir::Diagnostics& d) {
+  if (comp.tracks() == nullptr) return true;
+  bool ok = true;
+  for (std::uint32_t t = 0; t < comp.tracks()->size(); ++t) {
+    const S::Track& tr = *comp.tracks()->Get(t);
+    if (!is_morph_style(tr.property()) || !tr.clips() || tr.node() >= comp.nodes()->size() ||
+        !morph_of(*comp.nodes()->Get(tr.node())))
+      continue;
+    for (std::uint32_t c = 0; c < tr.clips()->size(); ++c) {
+      const S::Clip& clip = *tr.clips()->Get(c);
+      if (clip.content_type() != S::ClipContent::Spring) continue;
+      const PropertyInfo* info = property_info(tr.property());
+      ir::Diagnostic& diag =
+          d.add(ir::code("BAKE_INPUT_UNAVAILABLE"),
+                "track " + std::to_string(t) + ", clip " + std::to_string(c) + ": the Spring on " +
+                    name_of(comp, tr.node()) + "'s " + std::string(info ? info->name : "property") +
+                    " starts from that Morph's style, the bake's; springs are baked before morphs, so it cannot "
+                    "start from it");
+      diag.node_id = comp.nodes()->Get(tr.node())->id();
+      if (const auto* p = clip.provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+      ok = false;
+      break;  // one per track, as the spring check before morphs reports
+    }
+  }
+  return ok;
+}
+
+/// EXPR_READ_CYCLE, naming them, for morphs that name one another as source or target round a
+/// cycle (or one that names itself): none of them has a shape before another is baked. The held
+/// rule leaves such a cycle only among morphs of zero length at one instant, which plan_morphs
+/// refuses at build; this refuses it on a package that carries their bakes. A walk over the
+/// endpoint edges, iterative (a chain may be long); one diagnostic, for the first cycle met.
+bool no_endpoint_cycle(const S::Composition& comp, std::span<const std::uint32_t> morphs, ir::Diagnostics& d) {
+  const auto* nodes = comp.nodes();
+  const std::uint32_t count = nodes->size();
+  std::vector<std::uint8_t> state(count, 0);  // 0 not met, 1 on the walk, 2 done
+  for (std::uint32_t start : morphs) {
+    if (state[start]) continue;
+    std::vector<std::pair<std::uint32_t, int>> walk{{start, 0}};  // a morph, and its next endpoint
+    state[start] = 1;
+    while (!walk.empty()) {
+      const std::uint32_t x = walk.back().first;
+      const int k = walk.back().second++;
+      if (k == 2) {
+        state[x] = 2;
+        walk.pop_back();
+        continue;
+      }
+      const S::Morph& m = *morph_of(*nodes->Get(x));
+      const std::uint32_t y = k == 0 ? m.source() : m.target();
+      if (y >= count || !morph_of(*nodes->Get(y)) || state[y] == 2) continue;
+      if (state[y] == 0) {
+        state[y] = 1;
+        walk.push_back({y, 0});
+        continue;
+      }
+      std::vector<std::uint32_t> cycle;  // y is on the walk: from it to x
+      for (auto it = walk.rbegin(); it != walk.rend(); ++it) {
+        cycle.push_back(it->first);
+        if (it->first == y) break;
+      }
+      std::sort(cycle.begin(), cycle.end());
+      std::string names;
+      for (std::uint32_t n : cycle) names += (names.empty() ? "" : ", ") + name_of(comp, n);
+      return report(d, ir::code("EXPR_READ_CYCLE"), comp, cycle.front(),
+                    cycle.size() == 1
+                        ? names + ": its morph's source or target is the morph itself, which has no shape before "
+                                  "it is baked"
+                        : "these morphs name one another as source or target in a cycle, so none of them has a "
+                          "shape to start from: " + names);
+    }
+  }
+  return true;
+}
+
 /// Calls `visit(expression)` for every ExprGraph node a clip's content names (kNone where a
 /// tween has no rate).
 template <class F>
@@ -112,7 +262,9 @@ void each_clip_root(const S::Clip& clip, F&& visit) {
 
 /// The parts of a node's evaluated state a morph's bake holds: an endpoint's points and style,
 /// and the transform that places it or the morph's parent.
-enum : std::uint8_t { kPartTransform = 1, kPartPoints = 2, kPartStyle = 4 };
+/// A held morph read as an endpoint (C3 AD15) draws its points and style at its progress: that
+/// is a part of what the bake holds too.
+enum : std::uint8_t { kPartTransform = 1, kPartPoints = 2, kPartStyle = 4, kPartProgress = 8 };
 /// The part a property's value goes into; 0 for a property no bake holds (opacity, visibility,
 /// paint order, a tracker's value, an inherited stroke scale, the 3D material).
 std::uint8_t part_of(S::PropertyId p) {
@@ -131,6 +283,7 @@ std::uint8_t part_of(S::PropertyId p) {
     case S::PropertyId::StrokeColor:
     case S::PropertyId::StrokeOpacity:
     case S::PropertyId::StrokeWidth: return kPartStyle;
+    case S::PropertyId::MorphProgress: return kPartProgress;  // a morph's points and style, held
     default: return 0;
   }
 }
@@ -313,17 +466,32 @@ class SampleReach {
       // A captured read is valid in a clip only (validation refuses one here): as a live one.
       targets(node.always, node.always);
     }
+    // C3 AD15: a clip on a Morph's fill or stroke that starts from the current value with the
+    // base before it starts from the morph's style at the progress in force at its start.
+    std::set<std::pair<std::uint32_t, std::uint32_t>> from_clip;  // (track, clip) after another clip
+    if (const auto* resolved = pkg.baked()->resolved_from())
+      for (const S::ResolvedFrom* r : *resolved)
+        if (r->predecessor() >= 0) from_clip.insert({r->track(), r->clip()});
     if (const auto* tracks = comp->tracks())
-      for (const S::Track* tr : *tracks) {
+      for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+        const S::Track* tr = tracks->Get(t);
         if (tr->node() >= count || !tr->clips()) continue;
-        for (const S::Clip* clip : *tr->clips()) {
+        const bool paint = is_morph_style(tr->property()) && morph_of(*nodes->Get(tr->node()));
+        for (std::uint32_t k = 0; k < tr->clips()->size(); ++k) {
+          const S::Clip* clip = tr->clips()->Get(k);
           Clip c;
           each_clip_root(*clip, [&](std::uint32_t o) { stack.push_back(o); });
           targets(c.live, c.captured);
           c.warp = clip->content_type() == S::ClipContent::WarpClip;
+          const S::Tween* tween = clip->content_as_Tween();
+          c.from_style = paint && !from_clip.count({t, k}) &&
+                         (clip->content_type() == S::ClipContent::ProgressClip ||
+                          (tween && tween->from_type() == S::Value::FromCurrent));
           c.place = places(tr->property());
           const Node& n = out.nodes_[tr->node()];
-          if (c.live.empty() && c.captured.empty() && !c.warp && n.always.empty() && n.place.empty()) continue;
+          if (c.live.empty() && c.captured.empty() && !c.warp && !c.from_style && n.always.empty() &&
+              n.place.empty())
+            continue;
           if (clip->interval() < solved->size()) {
             c.start = solved->Get(clip->interval())->start();
             c.end = solved->Get(clip->interval())->end();
@@ -379,6 +547,10 @@ class SampleReach {
         if (placed)
           for (const ReadTarget& x : n.place) visit(x, c.start, true);
         if (c.warp) visit({m, n.warp_frame}, c.start, true);  // its placement in its embedding
+        // The morph's style at its progress at the clip's start: what its progress depends on
+        // there, with the steps applied (as what a capture reads; C3 AD15). The node in the
+        // frame this state stops at, so the edge adds nothing a read in a frame cuts.
+        if (c.from_style) visit({m, stop}, c.start, true);
       }
     }
     std::sort(out.begin(), out.end());
@@ -393,6 +565,7 @@ class SampleReach {
     std::int64_t start = std::numeric_limits<std::int64_t>::min();
     std::int64_t end = std::numeric_limits<std::int64_t>::max();
     bool released = false, warp = false;
+    bool from_style = false;  // starts from a Morph's style at the progress then (C3 AD15)
     bool place = false;  // on a property that places the node (reads.h places)
     std::vector<ReadTarget> live, captured;  // what its reads target: sorted, unique
   };
@@ -412,9 +585,10 @@ class SampleReach {
 };
 
 /// RUNTIME_INPUT_IN_BAKED_SINK for each morph whose bake holds a value a runtime input reaches
-/// (root I1): the points or the style of its source or target, or a transform that places
-/// one of them or the morph's parent (the node's own and its ancestors'). A runtime input
-/// elsewhere on those nodes is not baked.
+/// (root I1): the points or the style of its source or target (a held morph's progress among
+/// them, C3 AD15), or a transform that places one of them or the morph's parent (the node's
+/// own and its ancestors'). A runtime input elsewhere on those nodes is not baked, nor in a
+/// morph's own progress where no other morph names it.
 bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
                          std::span<const std::uint32_t> morphs, ir::Diagnostics& d) {
   if (!pkg.runtime_inputs() || pkg.runtime_inputs()->size() == 0 || morphs.empty()) return true;
@@ -429,12 +603,19 @@ bool check_binding_times(const S::ScenePackage& pkg, const S::Composition& comp,
     for (std::size_t k = 0; k < roots.size() && !found; ++k) {
       // An endpoint's points, style and transform; of every node above it, and of the
       // morph's parent, the transform.
+      // A morph endpoint, held at its end (C3 AD15), is its points and style at its progress;
+      // any other node's progress (a plain path may carry one) is not read.
+      const bool held_morph = k < 2 && roots[k] >= 0 && morph_of(*comp.nodes()->Get(std::uint32_t(roots[k])));
       std::uint8_t held = k < 2 ? kPartPoints | kPartStyle | kPartTransform : kPartTransform;
+      if (held_morph) held |= kPartProgress;
       for (std::int64_t x = roots[k]; x >= 0 && !found; x = comp.nodes()->Get(std::uint32_t(x))->parent()) {
         const std::uint8_t hit = (*parts)[std::size_t(x)] & held;
         held = kPartTransform;
         if (!hit) continue;
-        const char* what = hit & kPartPoints ? "points" : hit & kPartStyle ? "style" : "transform";
+        const char* what = hit & kPartPoints     ? "points"
+                           : hit & kPartStyle    ? "style"
+                           : hit & kPartProgress ? "progress (a held morph's points and style)"
+                                                 : "transform";
         const std::string where =
             x == roots[k] ? std::string("'s ") + what + " depend"
                           : ", under " + name_of(comp, std::uint32_t(x)) + " whose transform depends,";
@@ -496,13 +677,9 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       const S::Node& e = *nodes->Get(ends[k]);
       const S::NodeKind kind = e.kind_type();
       auto what = [&] { return std::string(kRootNames[k]) + " " + name_of(*comp, ends[k]) + " is "; };
-      if (morph_of(e))
-        ok = report(d, ir::code("MORPH_ENDPOINT"), *comp, i,
-                    name_of(*comp, i) + ": its morph's " + what() +
-                        "itself a Morph. A morph runs between two shapes that have points of their own: name the "
-                        "shape that morph ends at (its target), or the one it starts from.") &&
-             ok;
-      else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
+      if (morph_of(e)) {  // a morph held at its end (C3 AD15), where the package is solved
+        ok = held_endpoint(pkg, i, k, d) && ok;
+      } else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
                kind != S::NodeKind::Glyph)
         ok = bad(what() + "a " + std::string(S::EnumNameNodeKind(kind)) + ", which has no control points to morph") &&
              ok;
@@ -512,6 +689,7 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
              ok;
     }
   }
+  ok = no_endpoint_cycle(*comp, morphs, d) && ok;
   // Baked.morphs (absent in the wire form): one bake per Morph node, sorted by node, which is
   // how prepare_morph finds a node's.
   if (bakes)
@@ -527,6 +705,10 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
         ok = invalid(d, *comp, b.node(), at + " names no resource") && ok;
       }
     }
+  if (!morphs.empty()) {
+    ok = paint_after_end(pkg, d) && ok;
+    ok = no_spring_on_morph_paint(*comp, d) && ok;
+  }
   if (!ok) return false;
   return check_binding_times(pkg, *comp, morphs, d);
 }
@@ -538,12 +720,13 @@ bool check_springs_before_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d)
   const auto* nodes = comp ? comp->nodes() : nullptr;
   const auto* tracks = comp ? comp->tracks() : nullptr;
   const auto* reads = comp ? comp->reads() : nullptr;
-  if (nodes == nullptr || tracks == nullptr || reads == nullptr || reads->size() == 0) return true;
+  if (nodes == nullptr || tracks == nullptr) return true;
   const std::uint32_t count = nodes->size();
   std::vector<char> is_morph(count, 0);
   bool any = false;
   for (std::uint32_t i = 0; i < count; ++i) any = (is_morph[i] = morph_of(*nodes->Get(i)) != nullptr) || any;
   if (!any) return true;
+  const bool any_reads = reads != nullptr && reads->size() != 0;
 
   // What reaches what at any instant, made for the first spring track that has an
   // expression. A package whose expressions or reads do not validate is
@@ -560,6 +743,15 @@ bool check_springs_before_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d)
     for (std::uint32_t c = 0; c < tr.clips()->size() && spring < 0; ++c)
       if (tr.clips()->Get(c)->content_type() == S::ClipContent::Spring) spring = c;
     if (spring < 0) continue;
+    auto locate = [&](ir::Diagnostic& diag) {
+      diag.node_id = nodes->Get(tr.node())->id();
+      if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+    };
+    if (!any_reads || (is_morph[tr.node()] && is_morph_style(tr.property())))  // that: check_morphs'
+      continue;
     roots.clear();
     for (const S::Clip* clip : *tr.clips()) each_clip_root(*clip, [&](std::uint32_t o) { roots.push_back(o); });
     if (const auto* props = nodes->Get(tr.node())->properties())
@@ -600,11 +792,7 @@ bool check_springs_before_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d)
             name_of(*comp, std::uint32_t(read)) +
             (read == morph ? ", a Morph" : ", which depends on " + name_of(*comp, std::uint32_t(morph)) + ", a Morph") +
             "; springs are baked before morphs, so the spring cannot read it");
-    diag.node_id = nodes->Get(tr.node())->id();
-    if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
-      if (p->file()) diag.file = p->file()->str();
-      diag.line = p->line();
-    }
+    locate(diag);
     ok = false;
   }
   return ok;
@@ -623,6 +811,14 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   std::vector<std::int32_t> slot(count, -1);  // a Morph node's index in `morphs`
   for (std::size_t k = 0; k < morphs.size(); ++k) slot[morphs[k]] = std::int32_t(k);
 
+  // An endpoint that is a morph is one held at its end (C3 AD15): decided here, where the
+  // intervals are solved, as check_morphs decides it on a package that carries them.
+  bool held = true;
+  for (std::uint32_t m : morphs)
+    for (std::size_t k = 0; k < 2; ++k) held = held_endpoint(pkg, m, k, d) && held;
+  held = paint_after_end(pkg, d) && held;  // C3 AD15, as check_morphs decides it
+  if (!held) return std::nullopt;
+
   std::optional<SampleReach> reach = SampleReach::of(pkg, d);
   if (!reach) return std::nullopt;
   const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
@@ -631,6 +827,7 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   // depend on where the bake samples them: the source at the interval's start with the steps
   // applied, the target in the left limit of its end, the parent at both.
   std::vector<std::vector<std::uint32_t>> waits(morphs.size()), users(morphs.size());
+  std::vector<std::int64_t> self_via(morphs.size(), -1);  // the first root through which a morph waits for itself
   for (std::size_t k = 0; k < morphs.size(); ++k) {
     const auto roots = bake_roots(*comp, morphs[k]);
     const std::uint32_t interval = morph_of(*nodes->Get(morphs[k]))->interval();
@@ -647,6 +844,9 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
       if (slot[std::size_t(root)] >= 0) waits[k].push_back(std::uint32_t(slot[std::size_t(root)]));
       for (std::uint32_t x : *reached)
         if (slot[x] >= 0) waits[k].push_back(std::uint32_t(slot[x]));
+      if (self_via[k] < 0 && (std::uint32_t(root) == morphs[k] ||
+                              std::binary_search(reached->begin(), reached->end(), morphs[k])))
+        self_via[k] = root;
     }
     std::sort(waits[k].begin(), waits[k].end());
     waits[k].erase(std::unique(waits[k].begin(), waits[k].end()), waits[k].end());
@@ -692,10 +892,17 @@ std::optional<std::vector<std::vector<std::uint32_t>>> plan_morphs(const S::Scen
   std::sort(cycle.begin(), cycle.end());
   std::string names;
   for (std::uint32_t n : cycle) names += (names.empty() ? "" : ", ") + name_of(*comp, n);
+  std::string via;  // a morph that waits for itself: the root it reaches itself through
+  if (cycle.size() == 1)
+    if (const std::int64_t r = self_via[std::size_t(slot[cycle.front()])]; r >= 0) {
+      const auto roots = bake_roots(*comp, cycle.front());
+      const std::size_t which = std::size_t(std::find(roots.begin(), roots.end(), r) - roots.begin());
+      via = std::string(kRootNames[std::min<std::size_t>(which, 2)]) + " " + name_of(*comp, std::uint32_t(r));
+    }
   report(d, ir::code("EXPR_READ_CYCLE"), *comp, cycle.front(),
          cycle.size() == 1
-             ? names + ": its morph's source, target or parent reaches the morph itself, whose geometry is baked "
-                       "from them"
+             ? names + ": its morph's " + (via.empty() ? std::string("source, target or parent") : via) +
+                   " reaches the morph itself, whose geometry is baked from it"
              : "these morphs wait for one another in a cycle, each one's source, target or parent reaching "
                "another's geometry: " + names);
   return std::nullopt;
@@ -881,9 +1088,20 @@ bool take_endpoint(const SceneEvaluator& e, const S::Composition& comp, const Ev
                      what + " has no finite place in the morph's parent space at the morph's instant: a point or "
                             "a transform it is drawn through is not finite");
   out.point = empty_choice;
-  out.points = empty_choice ? std::vector<double>{path.points[0], path.points[1], path.points[0], path.points[1],
-                                                  path.points[0], path.points[1], path.points[0], path.points[1]}
-                            : curve::manim_points(path);
+  if (empty_choice) {
+    out.points = {path.points[0], path.points[1], path.points[0], path.points[1],
+                  path.points[0], path.points[1], path.points[0], path.points[1]};
+  } else if (morph_of(*comp.nodes()->Get(x))) {
+    // A morph held at its end (C3 AD15): its points as Manim's transformed object holds them,
+    // a curve per aligned cubic, padding included and no closing curve added.
+    try {
+      out.points = curve::aligned_manim_points(path);
+    } catch (const std::invalid_argument& error) {
+      return invalid(d, comp, node, what + " is a morph whose drawn path does not read (" + error.what() + ")");
+    }
+  } else {
+    out.points = curve::manim_points(path);
+  }
   const std::array<double, 4>& fill = n[S::PropertyId::FillColor];
   const std::array<double, 4>& stroke = n[S::PropertyId::StrokeColor];
   out.style = {fill[0], fill[1], fill[2], n[S::PropertyId::FillOpacity][0], stroke[0], stroke[1], stroke[2],
@@ -1157,6 +1375,17 @@ bool prepare_morph(const ir::Container& package, std::uint32_t node, const S::Mo
   }
   out.data = std::move(prep);
   return true;
+}
+
+bool is_morph_style(S::PropertyId property) {
+  switch (property) {
+    case S::PropertyId::FillColor:
+    case S::PropertyId::FillOpacity:
+    case S::PropertyId::StrokeColor:
+    case S::PropertyId::StrokeOpacity:
+    case S::PropertyId::StrokeWidth: return true;
+    default: return false;
+  }
 }
 
 bool morph_style(const MorphPrep& prep, S::PropertyId property, double p, std::array<double, 4>& out) {

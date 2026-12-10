@@ -1212,6 +1212,9 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
   const std::uint32_t dims = tr.components;
   std::vector<char> state(tr.clips.size(), 0);  // 0 not done, 1 in progress, 2 done
   const ValueSource& base = e_.nodes[node].base[std::size_t(property)];
+  // A Morph's fill and stroke start from its bake's at the progress in force then (C3 AD15,
+  // Impl::base_value): a value of the scene's state there, as a base that reads is.
+  const bool base_reads = base.reads || (e_.nodes[node].morph && is_morph_style(property));
   std::function<bool(std::uint32_t)> end = [&](std::uint32_t c) -> bool {
     if (state[c] == 2) return true;
     if (state[c] == 1) return invalid("a from_current() chain loops", std::int32_t(node));
@@ -1240,7 +1243,7 @@ bool Preparer::clip_ends(TrackEval& tr, const std::map<std::uint32_t, std::int32
                          std::int32_t(node));
         if (!end(std::uint32_t(ce.pred))) return false;
         if (tr.clips[std::uint32_t(ce.pred)].memo) ce.memo = std::make_shared<ClipMemo>();
-      } else if (base.reads) {
+      } else if (base_reads) {
         ce.memo = std::make_shared<ClipMemo>();
       }
     }
@@ -1312,11 +1315,11 @@ void clip_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ClipEv
   }
 }
 
-/// A tracked property's value at `t` over its base value, the clips `activation`
-/// leaves out left out; it takes the reads of the values in force (only those: in a
-/// computation's scene, the steps other reads wait for may not have run).
-void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const ValueSource& base, std::int64_t t,
-                 EvaluatedScene& scene, const Activation& activation, Vec4& out) {
+/// A tracked property's value at `t` over its base value (Impl::base_value), the clips
+/// `activation` leaves out left out; it takes the reads of the values in force (only those:
+/// in a computation's scene, the steps other reads wait for may not have run).
+void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, std::int64_t t, EvaluatedScene& scene,
+                 const Activation& activation, Vec4& out) {
   const std::span<double> reads = scene.reads;
   const std::uint32_t dims = tr.components;
   const ClipIndex::Selection sel =
@@ -1329,7 +1332,7 @@ void track_value(const SceneEvaluator::Impl& e, const TrackEval& tr, const Value
     out = e.end_of(tr, tr.clips[std::size_t(held)]);
   } else {
     e.take_in_force(tr, nullptr, scene, activation);
-    read(base, t, e.inputs, reads, dims, out);
+    e.base_value(tr.node, tr.property, t, scene, out);
   }
   for (std::uint32_t k : tr.index.additive) {
     const ClipEval& c = tr.clips[k];
@@ -1497,6 +1500,15 @@ EvaluatedScene SceneEvaluator::Impl::evaluate(std::int64_t t, const Activation& 
   return scene;
 }
 
+void SceneEvaluator::Impl::base_value(std::uint32_t node, S::PropertyId property, std::int64_t t,
+                                      EvaluatedScene& scene, Vec4& out) const {
+  const NodePrep& p = nodes[node];
+  // C3 AD15: a morph's fill and stroke are its bake's at its progress, whose step this one
+  // waits for (reads.h); none where its bake is not made yet (a build stage before it).
+  if (p.morph && morph_style(p.morph_prep, property, scene.nodes[node][S::PropertyId::MorphProgress][0], out)) return;
+  read(p.base[std::size_t(property)], t, inputs, scene.reads, property_info(property)->components, out);
+}
+
 void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::int64_t t,
                                     const Activation& activation) const {
   const EvalStep& step = order[s];
@@ -1511,14 +1523,10 @@ void SceneEvaluator::Impl::run_step(EvaluatedScene& scene, std::size_t s, std::i
     case EvalStep::Kind::Property: {
       const std::size_t k = std::size_t(step.property);
       if (step.property == S::PropertyId::Geometry) break;  // no value: run_geometry applies its warps
-      // C3 V2: a morph's fill and stroke are its endpoints' at its progress, whose step this
-      // one waits for (reads.h), in place of what the node sets or animates.
-      if (p.morph && morph_style(p.morph_prep, step.property, n[S::PropertyId::MorphProgress][0], n.properties[k]))
-        break;
       if (p.track[k] >= 0)
-        track_value(*this, tracks[std::size_t(p.track[k])], p.base[k], t, scene, activation, n.properties[k]);
+        track_value(*this, tracks[std::size_t(p.track[k])], t, scene, activation, n.properties[k]);
       else
-        read(p.base[k], t, inputs, scene.reads, property_info(step.property)->components, n.properties[k]);
+        base_value(std::uint32_t(i), step.property, t, scene, n.properties[k]);
       // A rotation is a unit quaternion whatever its source (an expression, a
       // spring, an additive clip, an authored value off unit length).
       if (step.property == S::PropertyId::Rotation) n.properties[k] = unit_quaternion(n.properties[k]);
