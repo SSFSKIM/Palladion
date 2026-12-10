@@ -10,7 +10,6 @@ margin past the deadline it tests.
 
 from __future__ import annotations
 
-import faulthandler
 import fcntl
 import json
 import os
@@ -41,37 +40,7 @@ from palladion.client.client import encode_measure
 DAEMON = Path(os.environ["PALLADION_DAEMON"]).resolve()
 # Generous: the shared Mac runs at high load, and the sanitize build is several times slower.
 WAIT = 120.0
-# What a whole test may take, its fixtures' teardown included: past it the test fails, naming
-# where every thread waited, and the suite goes on (`bounded`). The slowest test seen took 49 s
-# (the sanitize build, a host at a load of 31); a bound past WAIT lets a test's own bounded
-# waits report first.
-TEST_BOUND = 300.0
-
-
-@pytest.fixture(autouse=True)
-def bounded(request):
-    """Fails a test still running TEST_BOUND seconds after it began, at whatever it waits on
-    (a subprocess, a socket, a lock, a client call without a deadline), with every thread's
-    stack in the failure; the line naming it goes out at once, so it survives a suite that
-    ctest ends later. SIGALRM: the main thread's waits are interrupted by it."""
-    reporter = request.config.pluginmanager.get_plugin("terminalreporter")
-
-    def overran(signum, frame):
-        with tempfile.TemporaryFile("w+") as f:
-            faulthandler.dump_traceback(f, all_threads=True)
-            f.seek(0)
-            stacks = f.read()
-        if reporter is not None:
-            reporter.write_line(f"\n{request.node.nodeid}: still running after {TEST_BOUND:.0f} s", red=True)
-        pytest.fail(f"still running after {TEST_BOUND:.0f} s; every thread's stack then:\n{stacks}")
-
-    previous = signal.signal(signal.SIGALRM, overran)
-    signal.setitimer(signal.ITIMER_REAL, TEST_BOUND)
-    try:
-        yield
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+# Each test is bounded as a whole too (conftest.py, daemon_test_bound.py).
 
 
 def wait_for(predicate, what: str, timeout: float = WAIT, step: float = 0.005):
@@ -198,17 +167,23 @@ def test_ending_a_process_that_has_gone_since_it_was_seen_raises_nothing(monkeyp
     end(GONE)
 
 
-BLOCKED_TEST = r"""
-import socket, sys
+BLOCKED_CONFTEST = r"""
+import sys
 sys.path.insert(0, {core!r})
-import test_daemon as k3
-from test_daemon import bounded  # noqa: F401
-k3.TEST_BOUND = 1.0
+import daemon_test_bound
+daemon_test_bound.TEST_BOUND = 3.0
+from daemon_test_bound import pytest_runtest_call, pytest_runtest_setup, pytest_runtest_teardown
+"""
+BLOCKED_TEST = r"""
+import socket, threading
 LEFT, MAIN = socket.socketpair(), socket.socketpair()  # held: a closed peer would end the reads
 
 
+def test_leaves_a_thread_blocked():
+    threading.Thread(target=LEFT[0].recv, args=(1,), daemon=True, name="left-blocked").start()
+
+
 def test_waits_for_ever():
-    k3.in_thread(LEFT[0].recv, 1)  # left blocked when the test fails: the run must still end
     MAIN[0].recv(1)
 
 
@@ -218,12 +193,18 @@ def test_after_it():
 
 
 def test_a_test_that_waits_for_ever_fails_by_name_and_the_suite_still_ends(tmp_path):
-    (tmp_path / "test_blocked.py").write_text(BLOCKED_TEST.format(core=str(Path(__file__).resolve().parent)))
+    # The bound at 3 s, in a pytest of its own; neither the blocked test nor the thread another
+    # test left blocked keeps the run from ending.
+    (tmp_path / "conftest.py").write_text(BLOCKED_CONFTEST.format(core=str(Path(__file__).resolve().parent)))
+    (tmp_path / "test_blocked.py").write_text(BLOCKED_TEST)
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}  # the run asserted on is this one
     run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
-                         capture_output=True, text=True, timeout=WAIT, cwd=tmp_path)
-    assert run.returncode == 1 and "1 failed, 1 passed" in run.stdout, run.stdout + run.stderr
-    assert "test_blocked.py::test_waits_for_ever: still running after 1 s" in run.stdout, run.stdout
+                         capture_output=True, text=True, timeout=WAIT, cwd=tmp_path, env=env)
+    assert run.returncode == 1 and "1 failed, 2 passed" in run.stdout, run.stdout + run.stderr
+    assert "test_blocked.py::test_waits_for_ever: still running after 3 s" in run.stdout, run.stdout
     assert "MAIN[0].recv(1)" in run.stdout, run.stdout  # the stack shows where it waited
+    assert "test_blocked.py::test_leaves_a_thread_blocked: left 1 thread(s) running: left-blocked" in run.stdout, \
+        run.stdout
 
 
 def typeset_entries(roots: Roots) -> dict[str, bytes]:
@@ -860,7 +841,16 @@ class Fake:
         self.path = rt.dir / f"{mode}.sock"
         self.proc = subprocess.Popen([sys.executable, "-c", FAKE, str(self.path), build_id_of(DAEMON), mode, *args],
                                      stdout=subprocess.PIPE, text=True)
-        assert read_line(self.proc).strip() == "ready"
+        self.ready()
+
+    def ready(self) -> None:
+        """Waits for the fake's "ready"; a fake that never says it is ended here, as no
+        __exit__ will."""
+        try:
+            assert read_line(self.proc).strip() == "ready"
+        except BaseException:
+            self.__exit__()
+            raise
 
     def __enter__(self):
         return self

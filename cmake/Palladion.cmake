@@ -63,7 +63,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|INSTALL|COMPILER)$")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT)$")
       unset(${v} CACHE)
     endif()
   endforeach()
@@ -117,6 +117,10 @@ enable_testing()
 # --timeout does not lengthen a TIMEOUT; this cache variable does, for a build directory.
 set(PALLADION_TEST_TIMEOUT "" CACHE STRING
     "Seconds a test without a TIMEOUT of its own may run (empty: 600, or 1800 in the sanitize build)")
+if(NOT PALLADION_TEST_TIMEOUT STREQUAL "" AND NOT PALLADION_TEST_TIMEOUT MATCHES "^[1-9][0-9]*$")
+  # ctest takes a TIMEOUT of 0 as none at all.
+  message(FATAL_ERROR "PALLADION_TEST_TIMEOUT is '${PALLADION_TEST_TIMEOUT}': a whole number of seconds above 0, or empty")
+endif()
 function(_pld_default_test_timeouts dir)
   set(bound "${PALLADION_TEST_TIMEOUT}")
   if(bound STREQUAL "")

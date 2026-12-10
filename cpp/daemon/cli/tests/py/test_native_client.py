@@ -26,7 +26,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "core" / "tests" / "py"))
 import test_daemon as k3  # noqa: E402  K3's runtime, fake daemons and helpers
 from test_daemon import rt  # noqa: E402,F401  the fixture: a private directory, daemons killed after
-from test_daemon import bounded  # noqa: E402,F401  autouse: a test still running after k3.TEST_BOUND fails
 
 from palladion.client import build_id_of, protocol  # noqa: E402
 from palladion.client import wire_fb as w  # noqa: E402
@@ -236,7 +235,7 @@ class StopFake(k3.Fake):
         self.path = rt.dir / f"stop-{mode}.sock"
         self.proc = subprocess.Popen([sys.executable, "-c", STOP_FAKE, str(self.path), BUILD, mode, *args],
                                      stdout=subprocess.PIPE, text=True)
-        assert k3.read_line(self.proc).strip() == "ready"
+        self.ready()
 
 
 # ------------------------------------------------------------- runtime directory, start lock

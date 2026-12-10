@@ -78,7 +78,7 @@ requirements and never relaxes a plan.
     test past it and names it (`***Timeout`). ctest's `--timeout` does not lengthen a bound;
     `-DPALLADION_TEST_TIMEOUT=<s>` at configure changes the default for that build directory.
   - In `pld_daemon_python` and `pld_daemon_cli_python`, a test still running after 300 s fails
-    by name, with every thread's stack (`TEST_BOUND`, `cpp/daemon/core/tests/py/test_daemon.py`).
+    by name, with every thread's stack (`cpp/daemon/core/tests/py/daemon_test_bound.py`).
   GPU tests carry the label `gpu`. They skip without a device unless `PALLADION_REQUIRE_GPU=1`.
   `PALLADION_REQUIRE_METAL_TOOLCHAIN=1` makes `pld_render_tier1_tile_pixel_rate` (labelled `gpu`, macOS
   only) fail when its AIR step cannot run for want of `xcrun metal`, instead of skipping that step;

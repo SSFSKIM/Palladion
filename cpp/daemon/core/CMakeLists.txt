@@ -44,7 +44,7 @@ pld_test(pld_daemon_item_outline_test SOURCES tests/item_outline_test.cpp DEPS p
 # runs them under AddressSanitizer and UndefinedBehaviorSanitizer.
 # Its bound: the slowest whole run seen, 114 s release (the hosted runner) and 311 s sanitize
 # (palladion-cpu at a load of 31), about five times over, which also leaves room for one test to
-# run to its own bound (TEST_BOUND in tests/py/test_daemon.py, 300 s) while the rest finish.
+# run to its own bound (TEST_BOUND in tests/py/daemon_test_bound.py, 300 s) while the rest finish.
 # PYTHONUNBUFFERED: what pytest wrote survives a run that ctest ends.
 if(PALLADION_SANITIZE)
   set(_pld_daemon_python_bound 1500)

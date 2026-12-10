@@ -28,7 +28,7 @@ target_include_directories(pld-client-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 add_dependencies(pld-client-probe palladiond)
 # Its bound: the slowest whole run seen, 73 s release and 181 s sanitize (both the hosted runner),
 # about five times over in the sanitize build, which also leaves room for one test to run to its
-# own bound (TEST_BOUND in K3's tests/py/test_daemon.py, 300 s) while the rest finish.
+# own bound (TEST_BOUND in K3's tests/py/daemon_test_bound.py, 300 s) while the rest finish.
 # PYTHONUNBUFFERED: what pytest wrote survives a run that ctest ends.
 if(PALLADION_SANITIZE)
   set(_pld_daemon_cli_python_bound 900)
