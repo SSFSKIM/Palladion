@@ -648,101 +648,136 @@ def test_a_colour_of_the_typeset_alone_given_as_a_generator_is_its_own(composed)
 REMEDY = {name: f"Set its {name} in this chain first, as `.{call}<a number>, family=False)` before the call that "
                 "reads it" for name, call in (("fill_opacity", "set_fill(opacity="),
                                               ("stroke_width", "set_stroke(width="))}
+REMEDY["opacities"] = ("Set its fill_opacity and stroke_opacity in this chain first, as `.set_opacity(<a number>, "
+                       "family=False)` before the call that reads them")
 SET_AS_NUMBER = "Set it as `.set_fill(opacity=<a number>, family=False)` instead"
+PASS_THE_VALUE = ("Pass the chain the value itself instead of reading it from <MathTex> (for `match_color(x)`, "
+                  "`set_color(<a colour>)`; for `match_style(x)`, the style's values)")
 
 
 def _refusal_scene(case):
-    """`(eq, timeline)` for each refused case; the chains are written in this order."""
+    """`(handles, timeline)` for each refused case; the chains are written in this order."""
     from palladion import expr as X
+    from palladion.core import FROM_CURRENT
 
     eq = _typeset("MathTex")
-    if case in ("captured value", "live value", "parameter"):
-        chain = (eq.animate.set_fill(opacity=M.at_start(eq).get_fill_opacities(), family=False)
-                 if case == "captured value" else
-                 eq.animate.fade(eq.live.get_fill_opacity() if case == "live value" else X.param(0), family=False))
-        return eq, TL.Sequential(chain)
+    if case in ("captured value", "live value", "parameter", "FROM_CURRENT"):
+        if case == "captured value":
+            chain = eq.animate.set_fill(opacity=M.at_start(eq).get_fill_opacities(), family=False)
+        elif case == "FROM_CURRENT":
+            chain = eq.animate.set_fill(opacity=FROM_CURRENT, family=False)
+        else:
+            chain = eq.animate.fade(eq.live.get_fill_opacity() if case == "live value" else X.param(0), family=False)
+        return [eq], TL.Sequential(chain)
     if case == "varying read":
         k = M.ValueTracker(0.5)
         eq.set_fill(opacity=k.get_value())
-        return eq, TL.Sequential(eq.animate.fade(0.5, family=False))
+        return [eq], TL.Sequential(eq.animate.fade(0.5, family=False))
     if case == "cleared own read":
         eq.set_fill(opacity=0.4, family=False)
         whole = eq.animate.set_fill(opacity=1.0)
-        return eq, TL.Sequential(whole, eq.animate.fade(0.5, family=False))
+        return [eq], TL.Sequential(whole, eq.animate.fade(0.5, family=False))
     if case == "whole before own":
-        return eq, TL.Sequential(eq.animate.set_fill(opacity=0.4), eq.animate.fade(0.5, family=False))
+        return [eq], TL.Sequential(eq.animate.set_fill(opacity=0.4), eq.animate.fade(0.5, family=False))
+    if case == "opacities whole before own":
+        return [eq], TL.Sequential(eq.animate.set_opacity(0.4), eq.animate.fade(0.5, family=False))
+    if case == "argument read":
+        shape = M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+        eq.set_fill(RED, opacity=1, family=False)
+        matched = shape.animate.match_color(eq)
+        return [eq, shape], TL.Sequential(eq.animate.set_fill(BLUE), matched)
     eq.set_stroke(width=1, family=False)
     if case in ("record read, whole first", "record read, whole beside"):
         scaled, widened = eq.animate.scale(2, scale_stroke=True), eq.animate.set_stroke(width=4)
-        return eq, (TL.Sequential(widened, scaled) if case.endswith("first") else TL.Parallel(widened, scaled))
+        return [eq], (TL.Sequential(widened, scaled) if case.endswith("first") else TL.Parallel(widened, scaled))
+    if case == "cleared read, two wholes after":
+        a, b = eq.animate.set_stroke(width=4), eq.animate.set_stroke(width=3)
+        return [eq], TL.Sequential(eq.animate.scale(2, scale_stroke=True), b, a)
     widened, scaled = eq.animate.set_stroke(width=4), eq.animate.scale(2, scale_stroke=True)
-    return eq, (TL.Sequential(scaled, widened) if case.endswith("after") else TL.Parallel(scaled, widened))
+    return [eq], (TL.Sequential(scaled, widened) if case.endswith("after") else TL.Parallel(scaled, widened))
 
 
 REFUSED = {  # case -> (refused when, the remedy's words, its scenes)
     "captured value": ("called", SET_AS_NUMBER, ["set as a number"]),
     "live value": ("called", SET_AS_NUMBER, ["set as a number"]),
     "parameter": ("called", SET_AS_NUMBER, ["set as a number"]),
-    "varying read": ("called", REMEDY["fill_opacity"], ["opacity set in the chain"]),
-    "cleared own read": ("called", REMEDY["fill_opacity"], ["opacity set in the chain"]),
+    "FROM_CURRENT": ("called", SET_AS_NUMBER, ["set as a number"]),
+    "varying read": ("called", REMEDY["opacities"], ["opacities set in the chain"]),
+    "cleared own read": ("called", REMEDY["opacities"], ["opacities set in the chain"]),
     "whole before own": ("compiled", REMEDY["fill_opacity"], ["opacity set in the chain"]),
+    "opacities whole before own": ("compiled", REMEDY["opacities"], ["opacities set in the chain"]),
+    "argument read": ("compiled", PASS_THE_VALUE, ["the value passed"]),
     "record read, whole first": ("compiled", REMEDY["stroke_width"], ["width set in the chain"]),
     "record read, whole beside": ("compiled", "Play this chain before the `.animate` chain at ", ["played first"]),
-    "cleared read, whole after": ("compiled", "Write this chain before the `.animate` chain at ",
-                                  ["written first", "width set in the chain"]),
+    "cleared read, whole after": ("compiled", REMEDY["stroke_width"], ["width set in the chain"]),
+    "cleared read, two wholes after": ("compiled", REMEDY["stroke_width"], ["width set in the chain"]),
     "cleared read, whole beside": ("compiled", "Play the `.animate` chain at ", ["whole played first"]),
 }
 
 
 def _remedy_scene(case, remedy):
-    """The scene of `case` with `remedy` applied as the message words it."""
+    """`(handles, timeline, own)`: the scene of `case` with `remedy` applied as the message
+    words it, and the equation's own paint once it is written (`own`, name -> value)."""
     eq = _typeset("MathTex")
     if remedy == "set as a number":
-        return eq, TL.Sequential(eq.animate.set_fill(opacity=0.5, family=False))
-    if remedy == "opacity set in the chain":
-        own = eq.animate.set_fill(opacity=0.5, family=False).fade(0.5, family=False)
+        return [eq], TL.Sequential(eq.animate.set_fill(opacity=0.5, family=False)), {"fill_opacity": 0.5}
+    if remedy == "the value passed":
+        shape = M.VMobject().set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+        eq.set_fill(RED, opacity=1, family=False)
+        matched = shape.animate.set_color(RED)
+        return [eq, shape], TL.Sequential(eq.animate.set_fill(BLUE), matched), {}
+    if remedy.startswith("opacit"):
+        def own():  # the remedy as written: set before the fade that reads
+            if remedy == "opacities set in the chain":
+                return eq.animate.set_opacity(0.5, family=False).fade(0.5, family=False)
+            return eq.animate.set_fill(opacity=0.5, family=False).fade(0.5, family=False)
+
         if case == "varying read":
             k = M.ValueTracker(0.5)
-            eq.set_fill(opacity=k.get_value())
-            return eq, TL.Sequential(own)
+            eq.set_fill(opacity=k.get_value())  # installed first, as the refused scene has it
+            return [eq], TL.Sequential(own()), {"fill_opacity": 0.25}
         if case == "cleared own read":
             eq.set_fill(opacity=0.4, family=False)
             whole = eq.animate.set_fill(opacity=1.0)
-            return eq, TL.Sequential(whole, eq.animate.set_fill(opacity=0.5, family=False).fade(0.5, family=False))
-        whole = eq.animate.set_fill(opacity=0.4)
-        return eq, TL.Sequential(whole, eq.animate.set_fill(opacity=0.4, family=False).fade(0.5, family=False))
+            return [eq], TL.Sequential(whole, own()), {"fill_opacity": 0.25}
+        whole = eq.animate.set_opacity(0.4) if case.startswith("opacities") else eq.animate.set_fill(opacity=0.4)
+        return [eq], TL.Sequential(whole, own()), {"fill_opacity": 0.25}
     eq.set_stroke(width=1, family=False)
     if case.startswith("record read"):
         if remedy == "played first":  # the same chains, written as before, this one played first
             scaled, widened = eq.animate.scale(2, scale_stroke=True), eq.animate.set_stroke(width=4)
-            return eq, TL.Sequential(scaled, widened)
+            return [eq], TL.Sequential(scaled, widened), {}
         scaled = eq.animate.set_stroke(width=4, family=False).scale(2, scale_stroke=True)
-        return eq, TL.Sequential(eq.animate.set_stroke(width=4), scaled)
-    if remedy == "written first":
-        scaled, widened = eq.animate.scale(2, scale_stroke=True), eq.animate.set_stroke(width=4)
-        return eq, TL.Sequential(scaled, widened)
+        return [eq], TL.Sequential(eq.animate.set_stroke(width=4), scaled), {}
     if remedy == "whole played first":
         widened, scaled = eq.animate.set_stroke(width=4), eq.animate.scale(2, scale_stroke=True)
-        return eq, TL.Sequential(widened, scaled)
+        return [eq], TL.Sequential(widened, scaled), {}
+    if case == "cleared read, two wholes after":
+        a, b = eq.animate.set_stroke(width=4), eq.animate.set_stroke(width=3)
+        scaled = eq.animate.set_stroke(width=1, family=False).scale(2, scale_stroke=True)
+        return [eq], TL.Sequential(scaled, b, a), {}
     widened = eq.animate.set_stroke(width=4)
-    scaled = eq.animate.set_stroke(width=4, family=False).scale(2, scale_stroke=True)
-    return eq, TL.Sequential(scaled, widened)
+    scaled = eq.animate.set_stroke(width=1, family=False).scale(2, scale_stroke=True)
+    return [eq], TL.Sequential(scaled, widened), {}
 
 
-def _wire(eq, timeline):
+def _scene(handles, timeline):
     s = TL.Scene(fps=30)
-    s.add(eq)
+    s.add(*handles)
     s.timeline = timeline
-    return s.to_wire()
+    return s
 
 
 @pytest.mark.parametrize("case", list(REFUSED))
 def test_an_own_paint_refusal_names_its_remedy(case, composed) -> None:
     when, words, _ = REFUSED[case]
-    with pytest.raises(NotImplementedError) as refused:
-        eq, timeline = _refusal_scene(case)
-        assert when == "compiled", "refused when the scene was written"
-        _wire(eq, timeline)
+    if when == "called":
+        with pytest.raises(NotImplementedError) as refused:
+            _refusal_scene(case)
+    else:
+        handles, timeline = _refusal_scene(case)
+        with pytest.raises(NotImplementedError) as refused:
+            _scene(handles, timeline).to_wire()
     message = str(refused.value)
     assert (message.endswith(words) if words.startswith("Set") else words in message), message
     if words.startswith("Set"):
@@ -753,9 +788,12 @@ def test_an_own_paint_refusal_names_its_remedy(case, composed) -> None:
 
 @pytest.mark.parametrize("case,remedy", [(c, r) for c, (_, _, rs) in REFUSED.items() for r in rs])
 def test_an_own_paint_refusal_remedy_as_written_builds(case, remedy, composed) -> None:
-    eq, timeline = _remedy_scene(case, remedy)
-    assert _wire(eq, timeline)
+    handles, timeline, own = _remedy_scene(case, remedy)
+    assert _scene(handles, timeline).to_wire()
+    eq = handles[0]
     assert not eq.glyphs_declared and not composed.asked
+    for name, want in own.items():  # the parent keeps what the remedy set
+        assert _same(OWN_READ[name](eq), want), name
 
 
 def test_the_package_of_a_paint_of_the_typeset_alone_builds(tmp_path, built) -> None:
@@ -786,9 +824,7 @@ def test_the_own_paint_refusal_remedies_build_through_the_daemon(tmp_path, built
     _, tool = built
     for i, (case, remedy) in enumerate((c, r) for c, (_, _, rs) in REFUSED.items() for r in rs):
         with using_measure_provider(TypesetToolProvider(tool)):
-            eq, timeline = _remedy_scene(case, remedy)
-            s = TL.Scene(fps=30)
-            s.add(eq)
-            s.timeline = timeline
-            got = runner.run(s, ["--build", "--out", str(tmp_path / f"out{i}")], script=tmp_path / f"remedy{i}.py")
+            handles, timeline, _ = _remedy_scene(case, remedy)
+            got = runner.run(_scene(handles, timeline), ["--build", "--out", str(tmp_path / f"out{i}")],
+                             script=tmp_path / f"remedy{i}.py")
         assert got == runner.EXIT_OK, (case, remedy)
