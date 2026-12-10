@@ -89,13 +89,13 @@ class ShowPartial(_Prepared):
     it partial, or one beside this changes it), the reveal is refused once the clips are
     written (`_check`)."""
 
-    def _bounds(self, a) -> tuple:
-        """`(start, end)` proportions at member progress `a`; None for an end that stays."""
-        raise NotImplementedError
-
     def _members_needed(self) -> list:
         """The subject, drawn by its members: an equation's or a text's glyphs."""
         return [self.mobjects[0]]
+
+    def _bounds(self, a) -> tuple:
+        """`(start, end)` proportions at member progress `a`; None for an end that stays."""
+        raise NotImplementedError
 
     def _set_up(self) -> list:
         members = drawn_members(self.mobjects[0])
