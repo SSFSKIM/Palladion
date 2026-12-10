@@ -90,14 +90,17 @@ struct AvoidWork {
 /// Refused (LAYOUT_UNSUPPORTED, naming the sink and what it reaches): a sink strictly under the
 /// group whose closure reaches a node not strictly under it (the group, a node that holds it, or one
 /// beside it); a sink outside the group whose closure holds a read whose target is the group or a
-/// node that holds it. The inherited Visible and Opacity of the group and its ancestors are not in
-/// the closure: the stage asks them separately, up to the root.
+/// node that holds it. A sink under the group also inherits the Visible and Opacity of the group and
+/// of every node above it: the targets of their reads are held to the same rule (inherited), as
+/// the starts of a closure under the group.
 ///
-/// Soundness, a claim to break: for a sink under the group, every value it is computed from then
-/// belongs to nodes strictly under the group, none of whose expressions reads anything at or above
-/// it; so no value of the camera reaches the sink, whatever the camera. Over-refused by name, as the
-/// cut accepts: a box read of the root (the SDK's read of the frame rewritten to a read of the
-/// group), and a World read of the root.
+/// Soundness, a claim to break: for a sink under the group, every value it is computed from,
+/// the Visible and Opacity it inherits from the group and the nodes above it included, then belongs
+/// to nodes strictly under the group or is an expression of the group's chain whose reads all reach
+/// only nodes strictly under the group, none of whose expressions reads anything at or above it; so
+/// no value of the camera reaches the sink, whatever the camera. Over-refused by name, as the cut
+/// accepts: a box read of the root (the SDK's read of the frame rewritten to a read of the group),
+/// and a World read of the root.
 class SinkReach {
  public:
   explicit SinkReach(const schema::ScenePackage& pkg);
@@ -148,6 +151,10 @@ class SinkReach {
     bool stroke_scale = false;
   };
   std::optional<CameraRead> camera_read(const Closure& c) const;
+  /// For a sink under the group, the first read of the Visible or Opacity it inherits from the group
+  /// and the nodes above it that leaves the group, as camera_read's clause ("the visible or opacity it
+  /// inherits from Group[view] (node 1), which reads ..."); nothing otherwise.
+  std::optional<CameraRead> inherited_read() const;
 
  private:
   void targets(std::uint32_t read, std::vector<std::uint32_t>& out, bool& unresolved) const;

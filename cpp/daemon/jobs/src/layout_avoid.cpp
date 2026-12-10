@@ -861,6 +861,27 @@ SinkReach::Closure SinkReach::dependencies(std::span<const std::uint32_t> nodes)
   return out;
 }
 
+std::optional<SinkReach::CameraRead> SinkReach::inherited_read() const {
+  if (!has_camera()) return std::nullopt;
+  std::vector<std::uint32_t> t;
+  for (std::int32_t a = std::int32_t(view_); a >= 0; a = parent_[std::size_t(a)]) {
+    bool lost = false;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> starts;  // each target with its read
+    for (const std::uint32_t r : inherit_[std::size_t(a)]) {
+      t.clear();
+      targets(r, t, lost);
+      for (const std::uint32_t x : t) starts.emplace_back(x, r);
+    }
+    Closure c = walk(starts, false, kNone, true);
+    if (lost && c.unresolved == kNone) c.unresolved = std::uint32_t(a);
+    if (auto out = camera_read(c)) {
+      out->clause = "the visible or opacity it inherits from " + named(std::uint32_t(a)) + ", which reads " + out->clause;
+      return out;
+    }
+  }
+  return std::nullopt;
+}
+
 std::vector<std::uint32_t> SinkReach::Closure::chain(std::uint32_t x) const {
   std::vector<std::uint32_t> out;
   for (auto it = nodes.find(x); it != nodes.end() && out.size() <= nodes.size(); it = nodes.find(it->second.by)) {
@@ -1126,7 +1147,9 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
     };
     for (const Avoider& a : avoiders) {
       if (!sinks.has_camera()) break;
-      if (const auto c = sinks.camera_read(sinks.closure(sinks.subtree(a.node)))) {
+      std::optional<SinkReach::CameraRead> c = sinks.camera_read(sinks.closure(sinks.subtree(a.node)));
+      if (!c && sinks.under(a.node)) c = sinks.inherited_read();  // its obstacles share the group's chain
+      if (c) {
         at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), a.node,
            named(pkg, a.node) + ": its box reads " + c->clause + ", so its choice could follow the camera." +
                stroke_fact(*c, a.node) + " Drop its avoid and the re-choice poses on it");
