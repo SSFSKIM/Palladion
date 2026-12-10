@@ -615,11 +615,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"flex layout" = {refused = "MORPH_ENDPOINT"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"grid layout" = {refused = "MORPH_ENDPOINT"}
 
 group = "builds"
 
@@ -633,7 +633,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+surface = {refused = "MORPH_ENDPOINT"}
 
 table = "builds"
 
@@ -691,11 +691,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"flex layout" = {refused = "MORPH_ENDPOINT"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"grid layout" = {refused = "MORPH_ENDPOINT"}
 
 group = "builds"
 
@@ -709,7 +709,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+surface = {refused = "MORPH_ENDPOINT"}
 
 table = "builds"
 
@@ -1527,11 +1527,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"flex layout" = {refused = "MORPH_ENDPOINT"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"grid layout" = {refused = "MORPH_ENDPOINT"}
 
 group = "builds"
 
@@ -1545,7 +1545,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+surface = {refused = "MORPH_ENDPOINT"}
 
 table = "builds"
 
@@ -2135,11 +2135,11 @@ dashed = "builds"
 
 equation = "builds"
 
-"flex layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"flex layout" = {refused = "MORPH_ENDPOINT"}
 
 graph = "builds"
 
-"grid layout" = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+"grid layout" = {refused = "MORPH_ENDPOINT"}
 
 group = "builds"
 
@@ -2153,7 +2153,7 @@ part = "builds"
 
 shape = "builds"
 
-surface = {gap = "V5", why = "a morph whose source has no control points of its own", saw = "build PACKAGE_INVALID"}
+surface = {refused = "MORPH_ENDPOINT"}
 
 table = "builds"
 
