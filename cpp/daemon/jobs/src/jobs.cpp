@@ -700,6 +700,16 @@ JobReply encode_job(const JobRequest& q) {
   std::error_code ec;
   fs::create_directories(out.parent_path(), ec);
   const fs::path tmp = temporary_beside(out);
+  // The temporary goes on every exit but the publishing rename (which disarms this), however the
+  // job leaves: declared before the sink and the NV12 stream, it is removed after both are gone.
+  struct RemoveTemporary {
+    const fs::path& path;
+    bool armed = true;
+    ~RemoveTemporary() {
+      std::error_code e;
+      if (armed) fs::remove(path, e);
+    }
+  } remove_tmp{tmp};
   std::string error;
   std::unique_ptr<media::FrameSink> sink;
   std::unique_ptr<std::ofstream> nv12;
@@ -768,7 +778,19 @@ JobReply encode_job(const JobRequest& q) {
         target = upload;
       }
       rhi::CommandEncoder* enc = g.device->beginCommands();
-      const bool ok = sink->record(*enc, *target);
+      bool ok = false;
+      try {
+        ok = sink->record(*enc, *target);
+      } catch (...) {
+        // A device records one encoder at a time and only submit ends one: the open encoder is
+        // submitted (with whatever record left in it) before the sink and its tickets go, or the
+        // next job's beginCommands is refused.
+        try {
+          g.device->submit(enc);
+        } catch (...) {
+        }
+        throw;
+      }
       const rhi::SubmitSerial serial = g.device->submit(enc);
       if (!ok) throw JobError("encode: frame " + std::to_string(f.frame) + ": " + sink->error());
       sink->submitted(serial);
@@ -780,13 +802,11 @@ JobReply encode_job(const JobRequest& q) {
   } catch (const render::frame::Refused& e) {
     sink.reset();
     release();
-    fs::remove(tmp, ec);
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(std::string("the renderer refused a frame: ") + e.what());
   } catch (const std::runtime_error& e) {
     sink.reset();
     release();
-    fs::remove(tmp, ec);
     drop_renderers_on_backend_errors(g, errors);
     throw JobError(e.what());
   }
@@ -800,7 +820,6 @@ JobReply encode_job(const JobRequest& q) {
     if (!*nv12) finished = false, sink_error = "writing " + tmp.string() + " failed";
   }
   if (!finished) {
-    fs::remove(tmp, ec);
     // A final drain that failed on the GPU leaves the renderers as any backend error does.
     if (drop_renderers_on_backend_errors(g, errors))
       throw JobError("encode: the " + sink_kind + " sink failed (" + sink_error + ") and the GPU backend reported " +
@@ -808,7 +827,6 @@ JobReply encode_job(const JobRequest& q) {
                      " error(s) during this job (see palladiond's log); nothing was published");
     throw JobError("encode: the " + sink_kind + " sink failed: " + sink_error);
   }
-  if (backend_errors(g) != errors) fs::remove(tmp, ec);
   refuse_on_backend_errors(g, errors, "encode");
   report_store_errors(stats, d);
   // The old sidecar describes the old stream: it goes first, the stream takes its name, and the
@@ -816,16 +834,11 @@ JobReply encode_job(const JobRequest& q) {
   const fs::path sidecar(out.string() + ".json");
   fs::remove(sidecar, ec);
   if (ec) {
-    const std::string why = ec.message();
-    fs::remove(tmp, ec);
-    throw JobError("encode: removing the old " + sidecar.string() + ": " + why);
+    throw JobError("encode: removing the old " + sidecar.string() + ": " + ec.message());
   }
   fs::rename(tmp, out, ec);
-  if (ec) {
-    const std::string why = ec.message();
-    fs::remove(tmp, ec);
-    throw JobError("encode: renaming the stream to " + out.string() + ": " + why);
-  }
+  if (ec) throw JobError("encode: renaming the stream to " + out.string() + ": " + ec.message());
+  remove_tmp.armed = false;
   write(sidecar,
         "{\n  \"format\": \"palladion.encode/0\",\n  \"sink\": \"" + sink_kind + "\",\n  \"width\": " +
             std::to_string(format.width) + ",\n  \"height\": " + std::to_string(format.height) + ",\n  \"rate\": \"" +
