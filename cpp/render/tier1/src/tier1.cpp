@@ -694,13 +694,11 @@ struct Tier1Pass::Impl {
       return;
     }
     if (card_build) return;
-    if (!card_module) {
-      const ShaderSource& src = shaders::tier1_card_build();
-      if (!(card_module = createShaderModule(dev, src)))
-        throw std::runtime_error(std::string("Tier1Pass: the device refused the shader module ") + src.name);
-      for (uint32_t g = 0; g < 3; ++g)
-        if (!(card_layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
-    }
+    const ShaderSource& src = shaders::tier1_card_build();  // each part made if missing, so a refusal can be retried
+    if (!card_module && !(card_module = createShaderModule(dev, src)))
+      throw std::runtime_error(std::string("Tier1Pass: the device refused the shader module ") + src.name);
+    for (uint32_t g = 0; g < 3; ++g)
+      if (!card_layouts[g] && !(card_layouts[g] = createBindGroupLayout(dev, src, g))) throw std::runtime_error("Tier1Pass: bind-group layout");
     RenderPipelineDesc c;  // no vertex buffer (vsCard reads its glyph records), both faces, as the mesh build
     c.vertex = {card_module, "vsCard"};
     c.fragment = {card_module, metal ? "fsCardBuildGated" : "fsCardBuild"};

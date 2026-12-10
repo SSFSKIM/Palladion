@@ -2378,8 +2378,10 @@ TEST_P(FrameGpuTest, APassMakesItsCardPipelinesAtItsFirstCardAndOnlyThen) {
   uint32_t seen = dev_->errorCount();
   t1::Tier1Pass pass(*dev_, W, H, 1, {}, GetParam().variant);
   EXPECT_EQ(pass.card_pipelines_made(), 0u) << "the constructor made a card pipeline";
-  auto frame = [&](const cf::Built& b) {
+  auto frame = [&](const cf::Built& b, uint32_t made, uint32_t steps) {
     t1::PreparedPtr p = pass.prepare(*flatbuffers::GetRoot<S::FrameSnapshot>(b.snapshot.data()), 4, input(b).resources);
+    EXPECT_EQ(pass.card_pipelines_made(), made) << "after prepare";  // made by prepare, before any slot is used
+    EXPECT_EQ(t1::Tier1Pass::steps_3d(*p), steps);
     pass.begin(0, *p);
     rhi::CommandEncoder* e = dev_->beginCommands();
     for (uint32_t k = 0; k < t1::Tier1Pass::steps_3d(*p); ++k) pass.record(*e, 0, *p, k);
@@ -2387,13 +2389,13 @@ TEST_P(FrameGpuTest, APassMakesItsCardPipelinesAtItsFirstCardAndOnlyThen) {
     const t1::Usage u = pass.check(0);
     EXPECT_FALSE(u.overflow);
   };
-  for (int f = 0; f < 3; ++f) frame(plain);
+  for (int f = 0; f < 3; ++f) frame(plain, 0, 1);
   EXPECT_EQ(pass.card_pipelines_made(), 0u) << "cardless frames made a card pipeline";
   for (int f = 0; f < 3; ++f) {
-    frame(card);
+    frame(card, 1, 4);
     EXPECT_EQ(pass.card_pipelines_made(), 1u) << "after card frame " << f;
   }
-  frame(plain);
+  frame(plain, 1, 1);
   pass.make_card_pipelines();
   EXPECT_EQ(pass.card_pipelines_made(), 1u) << "make_card_pipelines is not idempotent";
   expect_no_new_errors(*dev_, seen, "render");
