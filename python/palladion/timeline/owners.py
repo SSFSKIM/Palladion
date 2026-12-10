@@ -12,7 +12,8 @@ Manim holds them, written out (`VGroup(t, g[1])`).
 **The table** (`table`, once per compile, and only where an item can write into a list,
 `scenelist.may_replace`). The timeline as authored is played through the port of Manim's
 scene lists (`scenelist.py`) from Manim's list as the scene's `add` and `remove` left it
-(`Scene._manim_list`: Manim dissolves an owner the SDK keeps whole). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
+(`Scene._manim`: Manim's own lists, and the members its replace edited before the
+timeline; Manim dissolves an owner the SDK keeps whole). `Owners` keeps, per timeline item (the compile's: a wrapper's stand-in), an
 entry per member that Manim's replace has changed by the moment Manim begins the item:
 in owner `g`, the member authored at slot `i`, source → target (`Owners.entries`; `at`
 gathers them per owner, as `Held`). A later `Sequential` leaf, or a `Succession`'s later
@@ -289,7 +290,13 @@ def table(compiler) -> Owners:
     plays = SL.from_timeline(root, compiler.core.frame)
     if plays is None:
         return Owners()
-    sl = SL.SceneList(list(scene._manim_list), list(scene._manim_foreground), members=_members_now)
+    manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
+
+    def members(h) -> tuple:
+        got = manim.members.get(id(h))
+        return got[1] if got is not None else _members_now(h)
+
+    sl = SL.SceneList(list(manim.mobjects), list(manim.foreground), members=members)
     marks: dict = {}
     stopped = None
     names: list = []
