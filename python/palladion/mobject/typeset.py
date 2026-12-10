@@ -438,6 +438,13 @@ class Typeset(VectorFamily, Mobject):
                 raise NotImplementedError(f"{name}: its glyph {g!r} is placed by an expression, so where it stands "
                                           "when the function maps it is not one point; on the timeline, "
                                           "ApplyPointwiseFunction maps it where it stands then")
+            M = np.asarray(f.M, dtype=float)
+            if abs(float(f.t[2])) > 1e-9 or np.any(np.abs(M[2, :2]) > 1e-12 * float(np.max(np.abs(M)))):
+                # the function reads the equation's one depth, which this glyph's points do not share
+                raise NotImplementedError(f"{name}: its glyph {g!r} is moved off the equation's plane (a depth or a "
+                                          "tilt of its own), and the function reads one depth for every glyph, the "
+                                          "equation's: bend before moving a glyph out of the plane, or move the "
+                                          "whole equation")
         fx, fy = traced_point_map(function, name, z)  # refused where it would move z at that depth
         inv = np.linalg.inv(C2)
         x, y = X.param(0), X.param(1)
