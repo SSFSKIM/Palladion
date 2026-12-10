@@ -27,6 +27,10 @@ TOOL_ENV = "PALLADION_TYPESET_TOOL"
 Face = tuple[int | None, str | None]
 
 
+class ToolError(RuntimeError):
+    """pld-measure failed: what the daemon's `measure` would fail the job with."""
+
+
 class Measured(NamedTuple):
     """One item's answer: its measurement, as the daemon's `measure` gives it; the faces of its
     structure's items, in order (None when it has no structure); and, when asked, each item's
@@ -46,10 +50,17 @@ def default_tool() -> Path:
 
 def measure(items: Sequence[Math | Text], exe: str | os.PathLike | None = None, *,
             outlines: bool = False) -> list[Measured]:
-    """Each item's answer (`Measured`). Raises ProtocolError when the tool's output is not a
-    reply to `items`, and subprocess.CalledProcessError when it fails."""
+    """Each item's answer (`Measured`). Raises ToolError when the tool fails (the job's own
+    refusals: the library refusing the batch, a structure it refuses, a structured reply past
+    what one daemon message can carry), naming what it said; ProtocolError when its output is
+    not a reply to `items`."""
     argv = [os.fspath(exe or default_tool())] + (["--outlines"] if outlines else [])
-    out = subprocess.run(argv, input=encode_measure(items), capture_output=True, check=True).stdout
+    run = subprocess.run(argv, input=encode_measure(items), capture_output=True)
+    if run.returncode != 0:
+        said = run.stderr.decode(errors="replace").strip()[:4000]
+        raise ToolError(f"{argv[0]} exited with status {run.returncode}: {said or 'nothing on stderr'} (the tool "
+                        f"is pld-measure; ${TOOL_ENV} names it)")
+    out = run.stdout
     if len(out) < 4:
         raise ProtocolError("pld-measure wrote no reply")
     (size,) = struct.unpack_from("<I", out)
@@ -75,4 +86,4 @@ def measure(items: Sequence[Math | Text], exe: str | os.PathLike | None = None, 
     return answer
 
 
-__all__ = ["TOOL_ENV", "Face", "Measured", "default_tool", "measure"]
+__all__ = ["TOOL_ENV", "Face", "Measured", "ToolError", "default_tool", "measure"]

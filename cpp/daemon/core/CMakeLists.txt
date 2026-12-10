@@ -39,10 +39,11 @@ pld_test(pld_daemon_item_outline_test SOURCES tests/item_outline_test.cpp DEPS p
 
 # K3.c's tests: the daemon through the Python client, as separate processes
 # (tests/py/test_daemon.py); and K3.i's, the tool's provider against the daemon
-# (tests/py/test_tool_provider.py). They run in this build's daemon, so the sanitize build
+# (tests/py/test_tool_provider.py), whose short-lived pld-measure ends under LeakSanitizer in
+# the sanitize build (tests/lsan.supp says what it suppresses and why). They run in this build's daemon, so the sanitize build
 # runs them under AddressSanitizer and UndefinedBehaviorSanitizer.
 add_test(NAME pld_daemon_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
 set_tests_properties(pld_daemon_python PROPERTIES
-  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PALLADION_TYPESET_TOOL=$<TARGET_FILE:pld-measure>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python"
+  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PALLADION_TYPESET_TOOL=$<TARGET_FILE:pld-measure>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp"
   TIMEOUT 600)

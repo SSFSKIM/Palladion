@@ -52,7 +52,7 @@ struct MeasureValue {
 // every parent an earlier node (the root, node 0, has none); every kind, item node and
 // source range inside its table or source, or unknown in the header's form (0xFFFFFFFF;
 // in both ends, for a range); an uninked item's ink zero, an inked one's finite and
-// ordered (x0 <= x1, y0 <= y1). A cached entry that fails it
+// ordered (x0 <= x1, y0 <= y1); a rectangle inked. A cached entry that fails it
 // is a miss; a library result that fails it fails the job.
 std::string check_value(const MeasureInput& in, const MeasureValue& v);
 
@@ -122,10 +122,11 @@ MeasureInput measure_input(const wire::MeasureItem& item);
 // never reaches the library; nullopt for the kinds it takes.
 std::optional<MeasureValue> refused_kind(const MeasureInput& in);
 
-// A wire::MeasureReply of `values`, in order, each result built as the job builds it. The
-// job builds its reply incrementally, to refuse one too large for a frame at the item
-// where it passes; this has no budget (pld-measure, the job without the daemon).
-std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values);
+// A wire::MeasureReply of `values`, in order, each result built as the job builds it; when
+// `structured` (some item of the request asked for its structure), refused with the job's
+// JobError at the item where it passes what one message can carry, as the job refuses it
+// (the job builds its reply as it measures; pld-measure, the job without the daemon, after).
+std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values, bool structured);
 
 void register_measure_job(JobRegistry& registry);
 

@@ -591,6 +591,11 @@ TEST(MeasureStructure, ACachedStructureIsCheckedBeforeUse) {
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 2, 1, true, {}); }), "");    // reversed range
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, false, wire::Ink(0, 0, 1, 1)); }), "");
   EXPECT_NE(broken([&](auto& st) { st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(1, 0, 0, 1)); }), "");
+  EXPECT_NE(broken([&](auto& st) {  // a rectangle with no ink
+    const wire::MeasuredItem& it = st.items[0];
+    st.items[0] = wire::MeasuredItem(it.node(), it.source_start(), it.source_end(), it.x(), it.y(), it.rule(), true,
+                                     false, wire::Ink(), flatbuffers::span<const std::uint8_t, 32>(it.signature()->data(), 32));
+  }), "");
   EXPECT_NE(broken([&](auto& st) {
     st.items[0] = item(st.items[0], 1, 0, 1, true, wire::Ink(0, 0, std::numeric_limits<float>::infinity(), 1));
   }), "");
@@ -667,4 +672,14 @@ TEST(MeasureStructure, AReplyPastTheFrameLimitIsRefusedNamingTheItem) {
   const std::size_t before = count_files(dir.path() / "typeset", false);
   EXPECT_THROW(run_measure_bytes(r, roots, measure_payload(then)), pd::JobError);
   EXPECT_EQ(count_files(dir.path() / "typeset", false), before);
+  // The reply encoder without the daemon (pld-measure's) refuses at the same item, and a
+  // reply it is not told is structured is not held to the budget.
+  const std::vector<pd::MeasureValue> values(20, one);
+  try {
+    pd::encode_reply(values, true);
+    ADD_FAILURE() << "no refusal";
+  } catch (const pd::JobError& e) {
+    EXPECT_NE(std::string(e.what()).find("at request item 15 "), std::string::npos) << e.what();
+  }
+  EXPECT_GT(pd::encode_reply(std::vector<pd::MeasureValue>(2, one), true).size(), 0u);
 }

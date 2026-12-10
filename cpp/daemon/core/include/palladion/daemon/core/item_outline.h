@@ -27,7 +27,12 @@ std::vector<std::uint8_t> item_outline(const PldTsResults& arena, const PldTsIte
 /// horizontal or vertical, of positive width and height. Decided from the bytes with exact
 /// comparisons: MOVE and three LINEs closed by CLOSE (which draws the fourth side), or MOVE and
 /// four LINEs, the last back to the MOVE's point exactly, closed by CLOSE (a zero-length closing
-/// segment still counts as four segments); at any corner, in either winding. False for bytes that are not a PathData.
+/// segment still counts as four segments); at any corner, in either winding. False for bytes
+/// that are not a PathData. A rectangle written with more vertices than that (collinear extra
+/// points, as on the block elements of Palladion Math's eighth-em grid) reads false: it is not
+/// four segments. Should the library ever write a rule that way, the corpus half of
+/// cpp/daemon/core/tests/py/test_tool_provider.py fails, since it holds every outline whose
+/// region is a rectangle to be one this takes.
 ///
 /// Such an outline is filled, and its fill is its box: every outline the library returns is a
 /// fill under the non-zero rule, its strokes already expanded to the outlines of the areas they

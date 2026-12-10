@@ -17,8 +17,10 @@
 //     writes it (the bytes its signature hashes and its rectangle flag reads), its transform
 //     a b c d e f], for evidence over a corpus.
 //
-// Exits 2, writing nothing to stdout, when the input is not a MeasureRequest; 1 when the
-// library refuses the batch or returns a structure the job would refuse.
+// Exits 2, writing nothing to stdout, when the input is not a MeasureRequest; 1, naming why
+// on stderr, when the job would fail: the library refuses the batch or returns a structure
+// the job refuses, or a structured reply passes what one daemon message can carry (refused
+// at the same item as the job refuses it, so the two never answer differently).
 #include <unistd.h>
 
 #include <charconv>
@@ -175,8 +177,10 @@ int main(int argc, char** argv) {
     std::vector<std::optional<std::vector<ItemFace>>> faces(n);
     std::vector<MeasureInput> batch;
     std::vector<std::size_t> at;
+    bool structured = false;
     for (std::size_t i = 0; i < n; ++i) {
       const MeasureInput in = measure_input(*root->items()->Get(i));
+      structured = structured || in.structure;
       if (std::optional<MeasureValue> refused = refused_kind(in)) {
         values[i] = std::move(*refused);
       } else {
@@ -190,7 +194,7 @@ int main(int argc, char** argv) {
       if (measured[k].structure) faces[at[k]] = std::move(measured_faces[k]);
       values[at[k]] = std::move(measured[k]);
     }
-    const std::vector<std::uint8_t> reply = encode_reply(values);
+    const std::vector<std::uint8_t> reply = encode_reply(values, structured);
     const std::uint32_t size = static_cast<std::uint32_t>(reply.size());
     const std::uint8_t prefix[4] = {static_cast<std::uint8_t>(size), static_cast<std::uint8_t>(size >> 8),
                                     static_cast<std::uint8_t>(size >> 16), static_cast<std::uint8_t>(size >> 24)};

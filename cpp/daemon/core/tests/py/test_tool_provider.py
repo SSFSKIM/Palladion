@@ -168,6 +168,23 @@ def test_the_rectangle_flag_on_the_librarys_shapes():
     assert not got.measurement.ok and "unknown command" in got.measurement.message
 
 
+def test_the_rectangle_flag_on_glyphs_of_the_faces():
+    """A glyph whose outline is four sides reads true: the text face's hyphen and em dash,
+    and Palladion Math's block elements drawn as one rectangle (▁ ▄ █ ▏ ▔ ▕). Ten other block elements of
+    Palladion Math are rectangles as regions, written with collinear extra vertices on the
+    face's eighth-em grid (6, 8 or 10 points): not four segments, so they read false (the
+    bound wording; `region_box` below is the test that finds such outlines)."""
+    exe = _tool()
+    four = [Text("-", structure=True), Text("\u2014", structure=True)]
+    four += [Text(c, font="Palladion Math", structure=True) for c in "\u2581\u2584\u2588\u258f\u2594\u2595"]
+    more = [Text(c, font="Palladion Math", structure=True) for c in "\u2582\u2583\u2585\u2586\u2587\u2589\u258a\u258b\u258d\u258e"]
+    for item, got in zip(four + more, by_tool(exe, four + more, outlines=True)):
+        [it] = got.measurement.structure.items
+        [(outline, _)] = got.outlines
+        assert region_box(outline) is not None, item
+        assert it.rectangle == (item in four) == (form(outline) is not None), item
+
+
 # ----------------------------------------------------------------------- outlines' regions
 
 

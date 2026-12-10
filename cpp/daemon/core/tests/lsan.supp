@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions for the daemon's process tests (pld_daemon_python), which run
+# pld-measure, a short-lived process, under the sanitize build.
+#
+# A Rust lazily initialised static (std::sync::LazyLock) is built once per process and lives
+# until exit; LeakSanitizer reports the one typst's accent table allocates (24 bytes, on a
+# rayon worker, the first time an equation holds an accent such as \hat) as a direct leak at
+# exit. It cannot grow: a LazyLock initialises at most once.
+leak:std::sync::lazy_lock::LazyLock

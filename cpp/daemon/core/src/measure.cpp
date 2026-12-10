@@ -48,6 +48,17 @@ void put_bytes(blake3_hasher& h, std::string_view s) {
 // "larger than a frame" error.
 constexpr std::size_t kReplyBudget = ipc::kMaxMessageBytes - 1024;
 
+// What is built so far of a reply of `n` results, and the vector of their offsets still to
+// come, against the budget; refused naming request item `i`, whose result `v` was built last.
+void check_reply_budget(const flatbuffers::FlatBufferBuilder& fbb, std::size_t n, std::size_t i, const MeasureValue& v) {
+  if (fbb.GetSize() + 4 * (n + 1) <= kReplyBudget) return;
+  throw JobError("measure: the reply passes what one message can carry (" + std::to_string(ipc::kMaxMessageBytes) +
+                 " bytes) at request item " + std::to_string(i) +
+                 (v.structure ? " (its structure holds " + std::to_string(v.structure->items.size()) +
+                                    " items); ask for fewer items, or for the structure of fewer"
+                              : "; ask for fewer items, or for the structure of fewer"));
+}
+
 flatbuffers::Offset<wire::MeasureResult> build_result(flatbuffers::FlatBufferBuilder& fbb, const MeasureValue& v) {
   const wire::Ink ink(v.ink[0], v.ink[1], v.ink[2], v.ink[3]);
   flatbuffers::Offset<wire::MeasureStructure> structure;
@@ -211,6 +222,7 @@ std::string check_value(const MeasureInput& in, const MeasureValue& v) {
     if (!range_ok(it.source_start(), it.source_end(), in.source.size())) return at + " has a range outside its source";
     const wire::Ink& k = it.ink();
     if (!it.inked() && (k.x0() != 0 || k.y0() != 0 || k.x1() != 0 || k.y1() != 0)) return at + " is uninked with an ink box";
+    if (it.rectangle() && !it.inked()) return at + " is a rectangle with no ink";
     if (it.inked() && !(std::isfinite(k.x0()) && std::isfinite(k.y0()) && std::isfinite(k.x1()) &&
                         std::isfinite(k.y1()) && k.x0() <= k.x1() && k.y0() <= k.y1())) {
       return at + " has an ink box that is not finite or not ordered";
@@ -392,11 +404,14 @@ std::optional<MeasureValue> refused_kind(const MeasureInput& in) {
   return MeasureValue{PLD_TS_ERR_INVALID, "measure takes Math and Text items", 0, 0, 0, {}, {}};
 }
 
-std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values) {
+std::vector<std::uint8_t> encode_reply(std::span<const MeasureValue> values, bool structured) {
   flatbuffers::FlatBufferBuilder fbb;
   std::vector<flatbuffers::Offset<wire::MeasureResult>> results;
   results.reserve(values.size());
-  for (const MeasureValue& v : values) results.push_back(build_result(fbb, v));
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    results.push_back(build_result(fbb, values[i]));
+    if (structured) check_reply_budget(fbb, values.size(), i, values[i]);
+  }
   fbb.Finish(wire::CreateMeasureReplyDirect(fbb, &results));
   return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
 }
@@ -447,16 +462,8 @@ void register_measure_job(JobRegistry& registry) {
       for (std::size_t j = 0; j < values.size(); ++j) {
         const std::size_t i = first + j;
         results.push_back(build_result(fbb, *values[j]));
-        // What is built so far, and the vector of n offsets still to come. A request
-        // that asks for no structure is held to nothing it was not held to before.
-        if (structured && fbb.GetSize() + 4 * (n + 1) > kReplyBudget) {
-          throw JobError("measure: the reply passes what one message can carry (" +
-                         std::to_string(ipc::kMaxMessageBytes) + " bytes) at request item " + std::to_string(i) +
-                         (values[j]->structure ? " (its structure holds " +
-                                                     std::to_string(values[j]->structure->items.size()) +
-                                                     " items); ask for fewer items, or for the structure of fewer"
-                                               : "; ask for fewer items, or for the structure of fewer"));
-        }
+        // A request that asks for no structure is held to nothing it was not held to before.
+        if (structured) check_reply_budget(fbb, n, i, *values[j]);
       }
       first += values.size();
       inputs.clear();
