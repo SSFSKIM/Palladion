@@ -735,7 +735,7 @@ ROWS = (
         'classification-classes.txt:270'),
     Row('TransformMatchingShapes', 'animations', 'transforms', 'same', 'TransformMatchingShapes', 'construct',
         'top', 'call', 'V5',
-        "pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are",
+        "pairs by Manim's key (points centred, scaled to unit height, rounded to three decimals) of each part as authored; a clip that turned, unevenly scaled or warped a part before the transform does not change its key here, where Manim hashes the points as they then are; a glyph's key rounds its drawn linear map at unit height to a thousandth, whose boundaries are not Manim's grid of the outline's points (C3's ruling, 2026-12-10)",
         'classification-classes.txt:271'),
     Row('TransformMatchingTex', 'animations', 'transforms', 'better', 'TransformMatchingTex', 'construct',
         'top', 'call', 'V6',

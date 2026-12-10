@@ -458,12 +458,23 @@ def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, tmp_path) 
 
 
 # -- the third read's findings ----------------------------------------------------------
+def _accounted(play, m: Model, glyphs: tuple[int, int]) -> None:
+    """Every glyph of both objects is accounted for: each source glyph morphs or fades
+    out, each target glyph is a morph's target or fades in (its copy)."""
+    _, inner = play._ready()
+    pairs = _pairs(m)
+    morphed_s, morphed_t = {p[0] for p in pairs}, {p[2] for p in pairs}
+    brought = {int(g.node.key[1:]) for x in inner if getattr(x, "_target_copy", False) for g in x._originals}
+    assert morphed_s | set(_faded_out(m, glyphs[0])) == set(range(glyphs[0])), (pairs, _faded_out(m, glyphs[0]))
+    assert morphed_t | brought == set(range(glyphs[1])), (pairs, brought)
+
+
 @pytest.mark.parametrize("ends", [(0.0, 0.0008), (0.0008, 0.0)])
-def test_a_chain_of_near_keys_is_one_group_and_every_glyph_is_accounted_for(ends) -> None:
-    """Three x's turned by 0, 0.0004 and 0.0008 rad: the middle one's key is one with each
-    end's, the ends' are two. The source's x (the middle) and the target's two x's are one
-    group, whichever order the target holds them in: the source x goes into both, the
-    minus fades in, and no glyph is left out."""
+def test_near_turns_pair_by_their_keys_and_every_glyph_is_accounted_for(ends) -> None:
+    """Three x's turned by 0, 0.0004 and 0.0008 rad, the middle one in the source, the
+    ends in the target in either order: each target x pairs with the source x exactly
+    where their keys are one (a value: the rounded map), and every glyph morphs or
+    fades."""
     from palladion import TransformMatchingShapes
     from palladion.morph.matching import shape_key
 
@@ -473,16 +484,15 @@ def test_a_chain_of_near_keys_is_one_group_and_every_glyph_is_accounted_for(ends
         gb = b.declare_glyphs()
         gb[0].rotate(ends[0])
         gb[2].rotate(ends[1])
-        ka, k0, k2 = shape_key(a.declare_glyphs()[0]), shape_key(gb[0]), shape_key(gb[2])
-        assert ka == k0 and ka == k2 and k0 != k2
+        ka = shape_key(a.declare_glyphs()[0])
+        same = [i for i in (0, 2) if shape_key(gb[i]) == ka]
         scene = Scene(fps=30)
         scene.add(a)
         t = TransformMatchingShapes(a, b, key="m")
         scene.timeline = Sequential(t, Wait(1 / 30))
         m = Model(scene.to_wire())
-    _, inner = t._ready()
-    brought = sorted(int(g.node.key[1:]) for x in inner if getattr(x, "_target_copy", False) for g in x._originals)
-    assert _pairs(m) == [[0, False, 0, False], [0, True, 2, False]] and brought == [1]
+    assert {p[2] for p in _pairs(m)} == set(same)
+    _accounted(t, m, (1, 3))
 
 
 def test_long_bars_of_two_widths_are_two_keys_and_fade() -> None:
@@ -493,17 +503,43 @@ def test_long_bars_of_two_widths_are_two_keys_and_fade() -> None:
     assert not _pairs(m) and _faded_out(m, 1) == [0]
 
 
-def test_rules_of_one_box_on_one_side_under_a_lag_are_refused_and_replacement_transform_builds() -> None:
-    """`[bar, x, proportional smaller bar]` into `y` under a lag: whether the two bars are
-    one key decides which slot of the lag each fades in, so the grouping changes the play:
-    refused, and `ReplacementTransform` builds. The control: the same with no lag (they
-    fade alike) builds."""
+def _sequence(source: str, *glyphs):
+    """A structure for `source` of `glyphs` in that order, each a rule `(width, height,
+    signature)` or a letter (a one-character string, its own signature)."""
+    from palladion.tex.structure import Item, Structure, SyntaxNode
+
+    n = len(source.encode())
+    items, x = [], 0.0
+    for g in glyphs:
+        if isinstance(g, str):
+            items.append(Item(source=(0, n), node=1, ink=(x, 0.0, x + 0.4, 0.6), shape=g.encode()))
+            x += 0.5
+        else:
+            w, h, shape = g
+            items.append(Item(source=(0, n), node=1, ink=(x, -h / 2, x + w, h / 2), rule=True, shape=shape))
+            x += w + 0.2
+    return Structure(tuple(items), (SyntaxNode(None, 0, n, "ScopeRoot"), SyntaxNode(0, 0, n, "ItemCmd")))
+
+
+@pytest.mark.parametrize("order, refused", [("bar, bar, x", False), ("bar, x, bar", True)])
+def test_a_lag_refuses_rules_of_one_box_only_where_the_fade_order_changes(order, refused) -> None:
+    """Two proportional bars under two signatures, on the source's side alone, faded under
+    `lag_ratio=0.5`: whether Manim keys them as one decides their slots of the lag only
+    where something stands between them. Adjacent, the order is the same either way and
+    the play builds, each fading at its own slot; `[bar, x, bar]` is refused, and the
+    remedy as worded, `ReplacementTransform` with the lag kept, builds."""
     big, small = BARS
-    structures = {"A": _rules("A", big, small, letters="x"), "y": _rules("y", letters="y")}
-    with pytest.raises(NotImplementedError, match=SPLIT):
-        _rule_play(structures, "A", "y", lag_ratio=0.5)
-    assert _morph_nodes(_rule_play(structures, "A", "y", "ReplacementTransform"))
-    assert _faded_out(_rule_play(structures, "A", "y"), 3) == [0, 1, 2]
+    glyphs = (big, small, "x") if order == "bar, bar, x" else (big, "x", small)
+    structures = {"A": _sequence("A", *glyphs), "y": _sequence("y", "y")}
+    if refused:
+        with pytest.raises(NotImplementedError, match=SPLIT):
+            _rule_play(structures, "A", "y", lag_ratio=0.5)
+        assert _morph_nodes(_rule_play(structures, "A", "y", "ReplacementTransform", lag_ratio=0.5))
+        return
+    m = _rule_play(structures, "A", "y", lag_ratio=0.5)
+    clips = [m.clips(m.node(f"s{i}"), fb.PropertyId.Opacity)[-1] for i in range(3)]
+    at = [round(m.clip_value(c, 0.3, (1.0,))[0], 9) for c in clips]
+    assert at[0] < at[1] < at[2], at  # one slot each, in order: the first furthest faded
 
 
 def _scaled_glyph(scale, cls_name: str):
@@ -552,3 +588,132 @@ def test_a_plane_scale_varying_in_time_is_refused_and_replacement_transform_buil
                                                       r"ReplacementTransform$"):
             _scaled_glyph(lambda scene: X.time() + 1, "TransformMatchingShapes").to_wire()
         assert len(_run(_scaled_glyph(lambda scene: X.time() + 1, "ReplacementTransform"), tmp_path)) == 4
+
+
+# -- the key is a value (AD8; C3's ruling of wave 4) ---------------------------------------
+def _many(n: int, shape: bytes = b"X"):
+    from palladion.tex.structure import Item, Structure, SyntaxNode
+
+    src = "x" * n
+    items = tuple(Item(source=(i, i + 1), node=1 + i, ink=(0.5 * i, 0.0, 0.5 * i + 0.4, 0.6), shape=shape)
+                  for i in range(n))
+    return Structure(items, (SyntaxNode(None, 0, n, "ScopeRoot"),
+                             *(SyntaxNode(0, i, i + 1, "Char") for i in range(n))))
+
+
+def test_identical_glyphs_are_keyed_once_each(monkeypatch) -> None:
+    """500 identical glyphs into one other: each member is keyed exactly once (a key is a
+    value grouped by a dict, so there are no pairwise comparisons and no second
+    keying)."""
+    import palladion.morph.matching as matching
+    from palladion import MathTex, TransformMatchingShapes
+    from palladion.tex.structure import RecordedStructure
+
+    calls: dict[int, int] = {}
+    real = matching.shape_key
+
+    def counted(m):
+        calls[id(m)] = calls.get(id(m), 0) + 1
+        return real(m)
+
+    monkeypatch.setattr(matching, "shape_key", counted)
+    with using_measure_provider(RecordedStructure({"x" * 500: _many(500), "y": _many(1, b"Y")})):
+        a, b = MathTex("x" * 500), MathTex("y")
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(TransformMatchingShapes(a, b), Wait(1 / 30))
+        scene.to_wire()
+        glyphs = a.declare_glyphs()
+    assert sum(calls[id(g)] for g in glyphs) == 500 and len(calls) == 501
+
+
+def test_a_move_gives_a_bit_equal_key() -> None:
+    """The bar of a fraction alone and of the same fraction further along an equation (the
+    daemon's structures: their measured bounds differ in the last bits) get bit-equal
+    keys: no positioned bound enters a key."""
+    import pickle
+
+    from palladion.morph.matching import shape_key
+
+    with using_measure_provider(signed.signed()):
+        alone = signed.make("math", r"\frac{a}{b}").declare_glyphs()
+        along = signed.make("math", r"x \quad\quad\quad\quad\quad \frac{a}{b}").declare_glyphs()
+        [bar] = [g for g in alone if g.item.rule]
+        [bar2] = [g for g in along if g.item.rule]
+        assert bar.item.ink[2] - bar.item.ink[0] != bar2.item.ink[2] - bar2.item.ink[0]
+        assert pickle.dumps(shape_key(bar)) == pickle.dumps(shape_key(bar2))
+
+
+@pytest.mark.parametrize("turn", [0.0, 0.3])
+def test_an_even_scale_gives_one_key(turn) -> None:
+    """One glyph at four font sizes and eleven even scales (thirds and sevenths among
+    them), upright and turned: one key, bit-equal."""
+    import pickle
+
+    from palladion import MathTex
+    from palladion.morph.matching import shape_key
+
+    keys = set()
+    with using_measure_provider(signed.signed()):
+        for size in (12, 36, 48, 100):
+            for f in (1, 2, 3, 1 / 3, 2 / 3, 7, 1 / 7, 3 / 7, 5 / 7, 0.1, 13 / 3):
+                eq = MathTex("x", font_size=size).scale(f).rotate(turn)
+                keys.add(pickle.dumps(shape_key(eq.declare_glyphs()[0])))
+    assert len(keys) == 1
+
+
+def test_stretches_fall_in_cells_of_a_thousandth() -> None:
+    """51 x's stretched by 1 + 0.0004 k: their keys group in cells of the grid, none
+    spanning more than 1e-3 of stretch, and the narrowest and the widest are two keys.
+    Played from the narrowest x into the 51, only the x's of its cell pair."""
+    from palladion import MathTex, TransformMatchingShapes
+    from palladion.morph.matching import shape_key
+    from palladion.tex.structure import RecordedStructure
+
+    factors = [1 + 0.0004 * k for k in range(51)]
+    with using_measure_provider(RecordedStructure({"x" * 51: _many(51), "x": _many(1)})):
+        a, b = _keyed("math", "x", "s"), _keyed("math", "x" * 51, "t")
+        for g, f in zip(b.declare_glyphs(), factors, strict=True):
+            g.stretch(f, 0)
+        keys = [shape_key(g) for g in b.declare_glyphs()]
+        cells: dict = {}
+        for f, k in zip(factors, keys, strict=True):
+            cells.setdefault(k, []).append(f)
+        assert all(max(fs) - min(fs) < 1e-3 for fs in cells.values()) and keys[0] != keys[-1]
+        scene = Scene(fps=30)
+        scene.add(a)
+        t = TransformMatchingShapes(a, b, key="m")
+        scene.timeline = Sequential(t, Wait(1 / 30))
+        m = Model(scene.to_wire())
+    want = [i for i, k in enumerate(keys) if k == shape_key(a.declare_glyphs()[0])]
+    assert {p[2] for p in _pairs(m)} == set(want) and 0 in want and 50 not in want
+
+
+def test_a_key_map_resolves_each_key_on_its_own_side_and_refuses_one_it_cannot() -> None:
+    """A source key against the source, a target key against the target: `{x_handle:
+    minus_handle}` pairs the x's into the minus. An entry whose key is none of its side's
+    (the target's x named as a source key) is refused by name, and the remedy as worded,
+    the entry dropped, builds."""
+    from palladion import TransformMatchingShapes
+    from palladion.morph.matching import shape_key
+
+    with using_measure_provider(signed.signed()):
+        for entry in ("own sides", "the other side"):
+            a, b = _keyed("math", "x^x + a", "s"), _keyed("math", "x - x", "t")
+            ga, gb = a.declare_glyphs(), b.declare_glyphs()
+            km = {ga[2]: gb[1]} if entry == "own sides" else {shape_key(gb[1]): gb[0]}
+            scene = Scene(fps=30)
+            scene.add(a)
+            t = TransformMatchingShapes(a, b, key_map=km, key="t")
+            scene.timeline = Sequential(t, Wait(1 / 30))
+            if entry == "own sides":
+                scene.to_wire()
+                _, inner = t._ready()
+                [pieces] = [x for x in inner if type(x).__name__ == "FadeTransformPieces"]
+                assert [m for g in pieces.mobject.submobjects for m in g.submobjects] == [ga[2]]
+                continue
+            with pytest.raises(NotImplementedError, match=r"key_map pairs .* with .*, and the source has no "
+                                                          r"member of that key.*drop the entry"):
+                scene.to_wire()
+            scene.timeline = Sequential(TransformMatchingShapes(a, b, key="t2"), Wait(1 / 30))
+            assert _pairs(Model(scene.to_wire()))

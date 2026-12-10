@@ -248,27 +248,31 @@ def test_a_key_map_by_handle_of_a_keyed_member_names_its_key() -> None:
     assert wire(True) == wire(False)
 
 
-def test_a_key_map_naming_equations_by_handle_still_matches_their_glyphs_by_shape() -> None:
-    """Manim's `key_map` holds shape keys: an equation, a group of glyphs, has none of its
-    own, so `{a: b}` pairs nothing there and Manim matches the glyphs by shape (their
-    signatures here): the same wire as without the key_map. The control: a handle of a
-    shape names its shape key, so `{a[0]: b[0]}` pairs both squares with both circles
-    (Manim's members of those keys)."""
+def test_a_key_map_naming_equations_by_handle_is_refused_and_dropped_builds() -> None:
+    """An equation, a group of glyphs, has no key of its own, so `{a: b}` names no key of
+    either side: Manim skips such an entry; here an entry that names no key of its side
+    is refused (C3's ruling, wave 4), and the remedy as worded, the entry dropped, builds
+    (the glyphs matched by shape). The control: a handle of a shape names its shape key,
+    so `{a[0]: b[0]}` pairs both squares with both circles (Manim's members of those
+    keys)."""
     from palladion import Circle, MathTex, Square, TransformMatchingShapes, VGroup
     from palladion.mobject import using_measure_provider
 
     from .signed import signed
 
-    def wire(km: bool) -> bytes:
-        with using_measure_provider(signed()):
+    with using_measure_provider(signed()):
+        for km in ("equations", None):
             a, b = MathTex("x^2 + y"), MathTex("y + x^2")
             scene = Scene(fps=30)
             scene.add(a)
             scene.timeline = Sequential(TransformMatchingShapes(a, b, key_map={a: b} if km else None, key="t"),
                                         Wait(1 / 30))
-            return scene.to_wire()
-
-    assert wire(True) == wire(False)
+            if km:
+                with pytest.raises(NotImplementedError, match=r"key_map pairs <MathTex> with <MathTex>, and the "
+                                                              r"source has no member of that key .*drop the entry"):
+                    scene.to_wire()
+            else:
+                assert scene.to_wire()
 
     a = VGroup(Square(), Square().shift([2.0, 0.0, 0.0]))
     b = VGroup(Circle(), Circle().shift([0.0, 2.0, 0.0]))
