@@ -1,6 +1,7 @@
 #include "palladion/eval/validate.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <charconv>
 #include <limits>
@@ -761,6 +762,51 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                            " content; the view group is Screen content outside any in-world card");
       break;
     }
+  // The camera turns its content in the frame's plane, by Angle: the group and every node that
+  // holds it have no Rotation but the constant identity. A draw goes through the 2D rows of its
+  // world transform (scene.cpp affine2), which compose across the group only while the group's and
+  // its holders' transforms keep z apart from x and y; a tilt would couple the content's z into the
+  // frame, while nothing computed below the group (its scene map, framed reads, warp captures)
+  // sees it. The constant identity: no Rotation, or a Constant (no track, no expression) whose
+  // matrix the evaluator computes as exactly the identity: x, y and z +0 and w 1 or -1
+  // (properties.cpp unit_quaternion divides by a length of exactly 1; scene.cpp local_transform's
+  // products of zeros are +0). An unnormalized, NaN or zero quaternion is refused, though the
+  // evaluator would make some of them the identity.
+  {
+    std::vector<char> tracked(count, 0);
+    if (const auto* tracks = comp->tracks())
+      for (const schema::Track* t : *tracks)
+        if (t->property() == schema::PropertyId::Rotation && t->node() < count) tracked[t->node()] = 1;
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) {
+      const std::uint32_t h = std::uint32_t(a);
+      std::string why;
+      if (tracked[h]) {
+        why = "a track of clips on it";
+      } else if (const auto* props = nodes->Get(h)->properties()) {
+        for (const schema::Property* p : *props) {
+          if (p->id() != schema::PropertyId::Rotation) continue;
+          const schema::Constant* c = p->value_as_Constant();
+          if (!c) {
+            why = p->value_type() == schema::Value::ExprRef ? "an expression" : "a value taken from the current one";
+            continue;
+          }
+          const auto* v = c->values();
+          auto plus_zero = [&](std::uint32_t k) { return std::bit_cast<std::uint64_t>(v->Get(k)) == 0; };
+          if (v && v->size() == 4 && plus_zero(0) && plus_zero(1) && plus_zero(2) &&
+              (v->Get(3) == 1.0 || v->Get(3) == -1.0))
+            continue;
+          why = "a constant (";
+          for (std::uint32_t k = 0; v && k < v->size(); ++k) why += (k ? ", " : "") + std::to_string(v->Get(k));
+          why += ")";
+        }
+      }
+      if (why.empty()) continue;
+      fail(h, (h == g ? group : name(h) + ", which holds the view group " + group + ",") +
+                  " has a Rotation other than the constant identity (" + why +
+                  "): the camera would be tilted out of the frame's plane. Turn the camera with Angle, and leave "
+                  "Rotation unset");
+    }
+  }
   // An item of a container in its flow, stated or not (a child of a flex or grid container is its
   // item, and an absent LayoutItem is in flow): its layout origin would be in the camera's transform.
   const std::int64_t up = parent(g);
