@@ -38,27 +38,31 @@ refused unpaired.
 **A glyph** of a typeset object (an equation's, a text's) has no points in Python. Its key
 (`Signature`) is its outline signature, which the daemon's `measure` reports as
 `Item.shape` (a hash of the outline as the build writes it: a glyph's in its own em, a
-rule's and a glyph assembly's at their size in em of the request), with Manim's key of
-its ink box as its frame and its owners' draw it, so a stretch, a turn or a flip of the
-glyph or of its equation is another key and a move or an even scale is not, as Manim's
-key (centred, at unit height, its aspect kept) has it. A rule drawn as a rectangle (the
-rule of `\\frac`, `\\sqrt`, `\\overline`, `\\underline`, by the command its item's source
-range names) is keyed by its box alone (`RuleShape`), Manim's key of a rectangle, so two
-bars of one shape at two sizes are one key though their signatures differ. Over one
-face, the key is one where Manim's is: one glyph of the face at two sizes or in two
-places is one key; two letters, two; a math letter in a script position takes the
-face's script-style alternate, another outline, as Manim's script font gives another
-shape.
+rule's and a glyph assembly's at their size in em of the request, all free of where
+they stand), with the linear map its frame and its owners' draw it with, up to a
+positive even scale, so a stretch, a turn or a flip of the glyph or of its equation is
+another key and a move or an even scale is not, as Manim's key (centred, at unit height,
+its aspect kept) has it. Two maps are one within a tolerance (`_TOL`), not by rounding,
+so no boundary splits one outline. Over one face, the key is one where Manim's is: one
+glyph of the face at two sizes or in two places is one key; two letters, two; a math
+letter in a script position takes the face's script-style alternate, another outline,
+as Manim's script font gives another shape; a rule is keyed by its outline whatever
+spells it (`\\frac`, `\\dfrac`, `{a\\over b}`, a macro: one bar, one signature) and
+wherever it stands.
 
 A provider that reports no signature (the library's tool, `TypesetToolProvider`; a
 stand-in) leaves a glyph with no key: refused, naming the cause; a glyph keeps the
 structure its object was measured with, so the remedy is the objects made again with no
 provider set (`palladion.run` then measures them through the daemon) or
-`ReplacementTransform`. Refused because the keys may differ: rules of a shape not known
-(a frame, a background, a stroke: `\\boxed`, `\\colorbox`, `\\cancel`, `\\not`) whose boxes
-are one up to a move and an even scale under two signatures, anywhere in the two objects
-(`_refuse_split_rules`; one shape at two sizes is one key in Manim's, and its signature
-keeps the size).
+`ReplacementTransform`. A frame or owner transform that varies in time, on the plane, is
+refused with its own message (a scale in depth is not read: the outline has none).
+Refused because the keys may differ: rules of one box as drawn (up to its size) under
+two signatures, which is one rule at two sizes (one key in Manim's: a rule's signature
+keeps its size) or two shapes of one box (two keys in both), where the grouping changes
+the play (`_refuse_split_rules`): the outlines would tell, and Python has none, so the
+remedy is `ReplacementTransform`. The library knows which rules are rectangles; a flag
+of it in `measure`'s reply (C1's) would let a rectangle be keyed by its box alone, as
+Manim's key of a rectangle is, and lift this refusal for bars.
 
 Named differences of the glyph key, which Python cannot see without the outlines: the
 font. Manim's MathTex sets text in a script position (`\\text{k}^{\\text{k}}`) in
@@ -72,7 +76,10 @@ signature). A stretched delimiter, radical or arrow drawn as one glyph assembly 
 keyed by its whole outline at its size, where Manim's font draws it from pieces or a
 size variant, each keyed on its own. Manim's own rounding can key two copies of one
 glyph apart when a normalized coordinate sits on a three-decimal boundary (the
-signature keys them one; the box key rounds as Manim's does). A glyph and a path of the
+signature keys them one), and keys two maps apart that differ by more than its rounding
+where the tolerance here may join them, or the other way, near `_TOL`. The typesetter
+places a glyph by a move and an even scale (no stretch): its map here is its frame's and
+its owners'. A glyph and a path of the
 scene's own never share a key. The glyphs are the typesetter's (V6's decomposition).
 
 Named differences: Manim takes the keys in the iteration order of a set of hashes, which
@@ -115,16 +122,12 @@ def shape_key(mobject):
     them). None where Python does not hold its points as numbers. A glyph of a typeset
     object (its outline is the build's, never Python's) is keyed by its outline signature
     as the measure provider reported it and how its frame and its owners' draw it
-    (`Signature`), None where the provider reported none; a rule known to be a rectangle
-    by its box alone (`RuleShape`)."""
+    (`Signature`), None where the provider reported none."""
     if _is_glyph(mobject):
         item = _glyph_item(mobject)
-        if item is None or item.ink is None:
+        if item is None or item.ink is None or item.shape is None:
             return None
-        box = _box_key(mobject)
-        if item.rule and _rectangle(mobject):
-            return RuleShape(box)
-        return None if item.shape is None else Signature(item.shape + b"/" + box)
+        return Signature(item.shape, _normal(_plane_linear(mobject)))
     try:
         own = np.asarray(mobject.points, dtype=float).reshape(-1, 3)
         family = mobject.family_members_with_points()
@@ -144,72 +147,81 @@ def shape_key(mobject):
     return (np.round(own, 3) + 0.0).tobytes()
 
 
-class _GlyphKey(bytes):
-    """A shape key of a glyph, equal only to a key of its own class (never to a path's,
-    the bytes of rounded points)."""
+# Two glyph keys of one outline are one where their maps differ by less than this in each
+# entry (normalized): Manim's key rounds unit-height points to three decimals, so maps
+# this close draw points it would mostly round alike; a tolerance, not a rounding, so one
+# outline is never split by a rounding boundary (a fraction placed further along an
+# equation reads its box a float's width apart).
+_TOL = 5e-4
+
+
+class Signature:
+    """A glyph's shape key: its outline signature (the daemon's `measure`, `Item.shape`: a
+    hash of the outline in the glyph's own em, a rule's in em of the request) and the
+    linear map its frame and its owners' draw it with, up to a positive even scale
+    (`plane`): a stretch, a turn or a flip is another key, a move or an even scale not, as
+    Manim's key (centred, at unit height, its aspect kept) has it. One with another key of
+    one signature whose map is within `_TOL`."""
+
+    __slots__ = ("shape", "plane")
+
+    def __init__(self, shape: bytes, plane):
+        self.shape, self.plane = bytes(shape), np.asarray(plane, dtype=float)
 
     def __eq__(self, other) -> bool:
-        return type(other) is type(self) and bytes.__eq__(self, other)
+        return (isinstance(other, Signature) and self.shape == other.shape
+                and bool(np.all(np.abs(self.plane - other.plane) <= _TOL)))
 
     def __ne__(self, other) -> bool:
         return not self == other
 
     def __hash__(self) -> int:
-        return hash((type(self), bytes(self)))
+        return hash((Signature, self.shape))
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}({bytes(self).hex()[:12]}...)"
+        return f"Signature({self.shape.hex()[:12]}..., {np.round(self.plane, 4).tolist()})"
 
 
-class Signature(_GlyphKey):
-    """A glyph's shape key: its outline signature (the daemon's `measure`, `Item.shape`: a
-    hash of the outline in the glyph's own em, or a rule's in em of the request) with
-    Manim's key of its ink box as its frame and its owners' draw it (`_box_key`), so a
-    stretch, a turn or a flip of the glyph is another key and a move or an even scale is
-    not, as in Manim's key of the outline."""
+def _normal(m) -> np.ndarray:
+    """`m` up to a positive scale: divided by its norm (a map that draws nothing stays)."""
+    m = np.asarray(m, dtype=float)
+    n = float(np.linalg.norm(m))
+    return m / n if n > 0 else m
 
 
-class RuleShape(_GlyphKey):
-    """A rule known to be a rectangle (a fraction's bar, a radical's vinculum, an over-
-    or underline): Manim's key of its rectangle, its box as drawn, whatever its size."""
-
-
-def _box_key(glyph) -> bytes:
-    """Manim's key (centred, at unit height, rounded to three decimals) of the glyph's ink
-    box's corners under the linear part of its frame and its owners' (a box's corners
-    give the map back, a move and an even scale aside: the key is one exactly where the
-    maps are one up to those)."""
-    from palladion.mobject.frame import frame_of
+def _plane_linear(glyph) -> np.ndarray:
+    """The map (3 x 2) of the glyph's plane into the scene: the linear part of its frame
+    and its owners', read only where it acts on the plane, the glyph's points having no
+    depth (a scale in depth that varies in time is not read). A part of it that varies in
+    time is refused: Manim keys the points as they stand."""
+    from palladion.mobject.frame import quaternion_matrix
     from palladion.mobject.membership import scene_linear
 
+    node = glyph.node
+
+    def read(what, f):
+        try:
+            return f()
+        except (TypeError, ValueError, DiagnosticError) as e:
+            raise NotImplementedError(
+                f"TransformMatchingShapes: the key of {glyph!r} is Manim's key of its outline as it is drawn, and "
+                f"{what} is not a number Python holds ({e}): give it a number before the play, or morph the two "
+                "objects with ReplacementTransform") from e
+
+    R = read("its node's rotation", lambda: quaternion_matrix(node.base("rotation")))
+    a = read("its node's angle", lambda: float(node.base("angle")))
+    sx, sy = read("its node's scale", lambda: [float(k) for k in list(node.base("scale"))[:2]])
+    c, s = np.cos(a), np.sin(a)
+    M = (np.asarray(R, dtype=float) @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]))[:, :2] * [sx, sy]
+    A = read("the transform of an owner that draws it", lambda: scene_linear(glyph))
+    return M if A is None else np.asarray(A, dtype=float) @ M
+
+
+def _rule_box(glyph) -> np.ndarray:
+    """The rule's ink box (its outline's extent) as it is drawn, up to a positive even
+    scale: Manim's key of a rectangle is this, and of any rule it is a part."""
     x0, y0, x1, y1 = glyph.item.ink
-    corners = np.array([[x0, y0, 0.0], [x1, y0, 0.0], [x1, y1, 0.0], [x0, y1, 0.0]])
-    M = np.asarray(frame_of(glyph).M, dtype=float)
-    A = scene_linear(glyph)
-    L = M if A is None else np.asarray(A, dtype=float) @ M
-    drawn = corners @ L.T
-    drawn = drawn - (drawn.min(axis=0) + drawn.max(axis=0)) / 2
-    height = drawn[:, 1].max() - drawn[:, 1].min()
-    if height != 0:
-        drawn = drawn / height
-    return (np.round(drawn, 3) + 0.0).tobytes()
-
-
-# The commands whose rule is a rectangle (TeX's \hrule): Manim's key of it is its box's.
-_RECTANGLES = frozenset({"frac", "dfrac", "tfrac", "cfrac", "sqrt", "overline", "underline"})
-
-
-def _rectangle(glyph) -> bool:
-    """Whether the rule `glyph` draws is a rectangle: the command its item comes from (the
-    source its range names) is one of `_RECTANGLES`. A frame, a background or a stroke
-    (\\boxed, \\colorbox, \\cancel, \\not) is not."""
-    import re
-
-    r, source = glyph.item.source, getattr(glyph, "_typeset_from", None)
-    if r is None or source is None:
-        return False
-    m = re.match(rb"\\([A-Za-z]+)", source.encode()[r[0]:r[1]])
-    return m is not None and m[1].decode() in _RECTANGLES
+    return _normal(_plane_linear(glyph) @ np.diag([x1 - x0, y1 - y0]))
 
 
 def _is_glyph(mobject) -> bool:
@@ -300,30 +312,33 @@ class TransformMatchingShapes(ManimAnimation):
         return out
 
     def _refuse_split_rules(self, source: dict, target: dict) -> None:
-        """Refuses rules of a shape not known (a frame, a background, a stroke) that Manim's
-        key may put under one key where their signatures do not: two whose boxes as
-        drawn are one up to a move and an even scale (one shape at two sizes in the
-        request, or two shapes of one box), under two signatures, anywhere in the two
-        objects (a split on one side changes the pairs as well, under
-        `transform_mismatches` or a `key_map`). A rectangle is keyed by its box alone
-        (`RuleShape`), as Manim's key of it is."""
-        seen: dict[bytes, tuple] = {}
-        for shapes in (source, target):
-            for k, parts in shapes.items():
-                if not isinstance(k, Signature):
+        """Refuses rules that Manim's key may put under one key where their signatures do
+        not: two of one box as drawn (up to a move and an even scale) under two signatures,
+        which is one rule at two sizes (a rule's signature keeps its size; Manim's key is
+        one) or two shapes of one box (two keys in both); the outlines, which Python does
+        not hold, would tell. Only where the grouping changes the play: one on each side,
+        or both on one side under `transform_mismatches`, `fade_transform_mismatches` or a
+        `key_map` that names one (each groups a key's members); fading, a key's members
+        fade alike."""
+        rules = [(side, k, part) for side, shapes in ((0, source), (1, target)) for k, parts in shapes.items()
+                 if isinstance(k, Signature) for part in parts if _glyph_item(part).rule]
+        if not rules:
+            return
+        named = [self._map_key(k, shapes) for pair in self.key_map.items() for k, shapes in zip(pair, (source, target))]
+        grouped = self.transform_mismatches or self.fade_transform_mismatches
+        boxes = [_rule_box(part) for _, _, part in rules]
+        for i, (side, k, part) in enumerate(rules):
+            for j in range(i):
+                side2, k2, part2 = rules[j]
+                if k2.shape == k.shape or not np.all(np.abs(boxes[i] - boxes[j]) <= _TOL):
                     continue
-                for part in parts:
-                    if not _glyph_item(part).rule:
-                        continue
-                    box = _box_key(part)
-                    first = seen.setdefault(box, (k, part))
-                    if first[0] != k:
-                        raise NotImplementedError(
-                            f"{type(self).__name__}: {first[1]!r} and {part!r} are rules of one box up to its size: "
-                            "Manim's key (centred, at unit height) may be one for both, and the build's outline "
-                            "signatures, which keep a rule's size, differ, so they may not be matched as Manim "
-                            "matches them. Set the rules at one size, or morph the two objects with "
-                            "ReplacementTransform")
+                if side != side2 or grouped or any(x == k or x == k2 for x in named):
+                    raise NotImplementedError(
+                        f"{type(self).__name__}: {part2!r} and {part!r} are rules of one box as drawn (up to its size) "
+                        "under two outline signatures: Manim's key, of the outline centred and at unit height, is one "
+                        "for both if one is the other at another size and two otherwise, which the outlines (the "
+                        "build's, not Python's) would tell, and the grouping changes the play here. Morph the two "
+                        "objects with ReplacementTransform")
 
     def _map_key(self, k, shapes: dict):
         """A `key_map` key as the shape maps hold it: a shape key, or a member named by its
@@ -540,4 +555,4 @@ class _Unkeyed:
 # idiom (compat/); a `key_map` here is written with `shape_key`.
 idioms.install(TransformMatchingShapes, "class:TransformMatchingShapes")
 
-__all__ = ["RuleShape", "Signature", "TransformMatchingShapes", "shape_key"]
+__all__ = ["Signature", "TransformMatchingShapes", "shape_key"]

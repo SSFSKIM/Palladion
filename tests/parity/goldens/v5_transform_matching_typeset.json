@@ -206,6 +206,140 @@
   },
   {
    "glyphs": [
+    3,
+    3
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "frac into over",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     1,
+     false
+    ],
+    [
+     2,
+     false,
+     2,
+     false
+    ]
+   ],
+   "source": "\\frac{a}{b}",
+   "target": "{a\\over b}",
+   "target_do": []
+  },
+  {
+   "glyphs": [
+    3,
+    3
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "frac into dfrac",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     1,
+     false
+    ],
+    [
+     2,
+     false,
+     2,
+     false
+    ]
+   ],
+   "source": "\\frac{a}{b}",
+   "target": "\\dfrac{a}{b}",
+   "target_do": []
+  },
+  {
+   "glyphs": [
+    3,
+    3
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "frac into a macro",
+   "out": [],
+   "pairs": [
+    [
+     0,
+     false,
+     0,
+     false
+    ],
+    [
+     1,
+     false,
+     1,
+     false
+    ],
+    [
+     2,
+     false,
+     2,
+     false
+    ]
+   ],
+   "source": "\\frac{a}{b}",
+   "target": "\\newcommand{\\fr}[2]{\\frac{#1}{#2}} \\fr{a}{b}",
+   "target_do": []
+  },
+  {
+   "glyphs": [
+    4,
+    3
+   ],
+   "in": [],
+   "kind": "math",
+   "name": "a fraction after quads into the fraction",
+   "out": [
+    0
+   ],
+   "pairs": [
+    [
+     1,
+     false,
+     0,
+     false
+    ],
+    [
+     2,
+     false,
+     1,
+     false
+    ],
+    [
+     3,
+     false,
+     2,
+     false
+    ]
+   ],
+   "source": "x \\quad\\quad\\quad\\quad\\quad \\frac{a}{b}",
+   "target": "\\frac{a}{b}",
+   "target_do": []
+  },
+  {
+   "glyphs": [
     2,
     1
    ],

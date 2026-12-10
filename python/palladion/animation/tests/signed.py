@@ -1,5 +1,6 @@
 """Structures the daemon's `measure` answered, shape signatures included, for the
-subjects of `v5_transform_matching_typeset` (and a fraction in a script), recorded so
+subjects of `v5_transform_matching_typeset` (and a fraction in a script, and strikes),
+recorded so
 `TransformMatchingShapes` of glyphs is tested on the wire without a daemon.
 `test_transform_matching_typeset.py` checks the file against the daemon of the
 checkout; to record it again, `record(client)` and write it to RECORDED as JSON
@@ -15,7 +16,10 @@ from palladion.mobject.typeset import MeasureProvider
 RECORDED = Path(__file__).with_name("signed_structures.json")
 SUBJECTS = [("math", "x^2 + y"), ("math", "y + x^2"), ("text", "hello"), ("text", "hole"), ("math", "x^x + a"),
             ("math", "x - x"), ("math", r"\frac{a}{b}"), ("math", r"\frac{b}{a}"), ("math", r"x^{\frac{a}{b}}"),
-            ("math", "x"), ("math", r"\text{k}^{\text{k}}"), ("math", r"\text{k}")]
+            ("math", "x"), ("math", r"\text{k}^{\text{k}}"), ("math", r"\text{k}"), ("math", r"{a\over b}"),
+            ("math", r"\dfrac{a}{b}"), ("math", r"\newcommand{\fr}[2]{\frac{#1}{#2}} \fr{a}{b}"),
+            ("math", r"x \quad\quad\quad\quad\quad \frac{a}{b}"), ("math", r"\cancel{x}+\bcancel{x}"),
+            ("math", r"\cancel{x}"), ("math", r"\bcancel{x}"), ("math", "y")]
 
 
 def make(kind: str, source: str):

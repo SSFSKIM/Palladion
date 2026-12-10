@@ -48,6 +48,14 @@ CASES = [
     # the wide x in; an even scale is not (the control)
     dict(name="x into x stretched", kind="math", source="x", target="x", target_do=[["stretch", [2, 0]]]),
     dict(name="x into x scaled", kind="math", source="x", target="x", target_do=[["scale", [2]]]),
+    # one bar whatever spells it: \frac, \dfrac, \over, a macro of the user's
+    dict(name="frac into over", kind="math", source=r"\frac{a}{b}", target=r"{a\over b}"),
+    dict(name="frac into dfrac", kind="math", source=r"\frac{a}{b}", target=r"\dfrac{a}{b}"),
+    dict(name="frac into a macro", kind="math", source=r"\frac{a}{b}",
+         target=r"\newcommand{\fr}[2]{\frac{#1}{#2}} \fr{a}{b}"),
+    # a fraction further along an equation: its bar is one key with the fraction's alone
+    dict(name="a fraction after quads into the fraction", kind="math",
+         source=r"x \quad\quad\quad\quad\quad \frac{a}{b}", target=r"\frac{a}{b}"),
     # text in a script: Manim's template sets it in another optical design (another
     # shape), so the baseline k goes into the k and the raised one fades out; here the
     # face's one k is one signature (a named difference: the test asserts this side's)

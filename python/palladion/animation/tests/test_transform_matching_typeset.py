@@ -200,61 +200,96 @@ def _rule_play(structures: dict, source: str, target: str, cls_name: str = "Tran
         return Model(scene.to_wire())
 
 
-SPLIT = (r"are rules of one box up to its size: Manim's key \(centred, at unit height\) may be one for both, .*"
-         r"Set the rules at one size, or morph the two objects with ReplacementTransform")
+SPLIT = (r"are rules of one box as drawn \(up to its size\) under two outline signatures: Manim's key, .* is one "
+         r"for both if one is the other at another size and two otherwise, .* Morph the two objects with "
+         r"ReplacementTransform$")
+BARS = (1.0, 0.05, b"B1"), (0.5, 0.025, b"B2")  # one box shape, two signatures (one rule at two sizes, say)
 
 
-@pytest.mark.parametrize("sides", ["both", "one"])
-def test_rules_of_one_box_at_two_sizes_are_refused_and_set_at_one_size_they_pair(sides) -> None:
-    """Rules of a shape not known (a frame: `\\boxed`), the second the first at 0.7 of its
-    size: Manim's key may be one, the signatures (a rule's outline keeps its size) are
-    two. Refused on both sides, and on one side alone under `transform_mismatches`, where
-    Manim's one group of the two changes the pairs. The remedy as worded, the refused rule
-    set at the other's size (its signature then the other's): `TransformMatchingShapes`
-    builds, frame into frame; `ReplacementTransform` builds too. The control: a frame of
-    another box is another key in both and builds."""
-    big, small, same = (1.8, 1.9, b"F1"), (1.26, 1.33, b"F2"), (1.8, 1.9, b"F1")
-    other = (1.0, 1.9, b"F3")
-    if sides == "both":
-        refused = {r"\boxed{a}": _rules(r"\boxed{a}", big), r"\boxed{b}": _rules(r"\boxed{b}", small)}
-        fixed = {r"\boxed{a}": _rules(r"\boxed{a}", big), r"\boxed{b}": _rules(r"\boxed{b}", same)}
-        control = {r"\boxed{a}": _rules(r"\boxed{a}", big), r"\boxed{b}": _rules(r"\boxed{b}", other)}
-        play, kw, want = (r"\boxed{a}", r"\boxed{b}"), {}, [[0, False, 0, False]]
+@pytest.mark.parametrize("how", ["one on each side", "one side, transform_mismatches",
+                                 "one side, fade_transform_mismatches", "one side, key_map"])
+def test_rules_of_one_box_under_two_signatures_are_refused_where_grouping_shows(how) -> None:
+    """Two rules of one box as drawn under two signatures: one rule at two sizes (Manim's
+    key one) or two shapes of one box (two): refused where the grouping changes the play,
+    with the one remedy that holds either way, `ReplacementTransform`, which builds."""
+    big, small = BARS
+    if how == "one on each side":
+        structures, play, kw = {"A": _rules("A", big), "B": _rules("B", small)}, ("A", "B"), {}
     else:
-        refused = {r"\boxed{a}": _rules(r"\boxed{a}", big, small), "xy": _rules("xy", letters="xy")}
-        fixed = {r"\boxed{a}": _rules(r"\boxed{a}", big, same), "xy": _rules("xy", letters="xy")}
-        control = {r"\boxed{a}": _rules(r"\boxed{a}", big, other), "xy": _rules("xy", letters="xy")}
-        play, kw = (r"\boxed{a}", "xy"), {"transform_mismatches": True}
-        want = None  # Manim's group of the two equal rules into the two letters (the test below counts it)
+        structures, play = {"A": _rules("A", big, small), "xy": _rules("xy", letters="xy")}, ("A", "xy")
+        kw = {"transform_mismatches": True} if "transform_mismatches" in how and "fade" not in how else \
+            {"fade_transform_mismatches": True} if "fade" in how else {}
+    if how.endswith("key_map"):
+        from palladion.morph.matching import shape_key
+        from palladion.tex.structure import RecordedStructure
+
+        with using_measure_provider(RecordedStructure(structures)):
+            g, t = signed.make("math", "A").declare_glyphs(), signed.make("math", "xy").declare_glyphs()
+            kw = {"key_map": {shape_key(g[0]): shape_key(t[0])}}
     with pytest.raises(NotImplementedError, match=SPLIT):
-        _rule_play(refused, *play, **kw)
-    m = _rule_play(fixed, *play, **kw)
-    if want is not None:
-        assert _pairs(m) == want
-    else:
-        assert len(_morph_nodes(m)) == 4
-    assert _morph_nodes(_rule_play(refused, *play, "ReplacementTransform"))
-    assert _rule_play(control, *play, **kw)
+        _rule_play(structures, *play, **kw)
+    assert _morph_nodes(_rule_play(structures, *play, "ReplacementTransform"))
 
 
-def test_rectangle_rules_are_keyed_by_their_box_whatever_their_size() -> None:
-    """Fraction bars are rectangles: Manim's key of one is its box's, so two bars of one
-    shape at two sizes are one key (`RuleShape`) though their signatures differ. Two such
-    bars on the source's side alone, into two letters under `transform_mismatches`, are
-    one group: four pairs, as Manim's group of two proportional rectangles into a circle
-    and a triangle gives (pinned Manim, `TransformMatchingShapes(VGroup(Rectangle(2,
-    0.1), Rectangle(1, 0.05)), VGroup(Circle(), Triangle()), transform_mismatches=True)`)."""
-    from palladion.morph.matching import RuleShape, shape_key
+def test_rules_of_one_box_on_one_side_that_only_fade_build() -> None:
+    """Both rules on one side and nothing of their box on the other: they fade out however
+    they are grouped, so the play builds (`\\cancel{x}+\\bcancel{x}` into `y`, the
+    daemon's structures); and two rules of another box each are no collision."""
+    with using_measure_provider(signed.signed()):
+        scene, _ = _played({"kind": "math", "source": r"\cancel{x}+\bcancel{x}", "target": "y", "glyphs": [5, 1]})
+        m = Model(scene.to_wire())
+    assert _faded_out(m, 5) == [0, 1, 2, 3, 4] and not _pairs(m)
+    big, _ = BARS
+    other = (0.5, 0.05, b"B3")
+    assert _rule_play({"A": _rules("A", big), "B": _rules("B", other)}, "A", "B")
 
-    src = r"\frac{a}{b}"
-    structures = {src: _rules(src, (1.0, 0.05, b"B1"), (0.5, 0.025, b"B2")), "xy": _rules("xy", letters="xy")}
-    m = _rule_play(structures, src, "xy", transform_mismatches=True)
-    assert len(_morph_nodes(m)) == 4
-    from palladion.tex.structure import RecordedStructure
 
-    with using_measure_provider(RecordedStructure(structures)):
-        g = signed.make("math", src).declare_glyphs()
-        assert isinstance(shape_key(g[0]), RuleShape) and shape_key(g[0]) == shape_key(g[1])
+def test_a_cancel_into_a_bcancel_is_refused_and_replacement_transform_builds() -> None:
+    """`\\cancel{x}` into `\\bcancel{x}`: the strokes' boxes are one, their signatures two
+    (mirrored strokes, two keys in Manim's too, which Python cannot tell from one stroke at
+    two sizes): refused naming only `ReplacementTransform` (they are at one size already,
+    so a resize would change nothing), which builds."""
+    import palladion
+
+    with using_measure_provider(signed.signed()):
+        for cls in ("TransformMatchingShapes", "ReplacementTransform"):
+            a, b = signed.make("math", r"\cancel{x}"), signed.make("math", r"\bcancel{x}")
+            scene = Scene(fps=30)
+            scene.add(a)
+            scene.timeline = Sequential(getattr(palladion, cls)(a, b), Wait(1 / 30))
+            if cls == "TransformMatchingShapes":
+                with pytest.raises(NotImplementedError, match=SPLIT):
+                    scene.to_wire()
+            else:
+                assert len(_morph_nodes(Model(scene.to_wire()))) == 2
+
+
+def test_a_glyph_whose_depth_scale_varies_keys_and_one_whose_plane_scale_varies_is_refused() -> None:
+    """The key reads only what acts on the glyph's plane: a scale in depth that varies in
+    time is not read (the outline has no depth), and the play builds; a scale in the
+    plane that varies is refused with its own message, whose remedy, `ReplacementTransform`,
+    builds."""
+    import palladion
+    from palladion import expr as X
+
+    for plane, cls in ((False, "TransformMatchingShapes"), (True, "TransformMatchingShapes"),
+                       (True, "ReplacementTransform")):
+        with using_measure_provider(signed.signed()):
+            a, b = signed.make("math", "x^2 + y"), signed.make("math", "y + x^2")
+            g = a.declare_glyphs()[0]
+            g.node.scale = (X.time() + 1, 1.0, 1.0) if plane else (1.0, 1.0, X.time() + 1)
+            scene = Scene(fps=30)
+            scene.add(a)
+            scene.timeline = Sequential(getattr(palladion, cls)(a, b), Wait(1 / 30))
+            if plane and cls == "TransformMatchingShapes":
+                with pytest.raises(NotImplementedError, match=r"the key of <TexGlyph 0 'x' of MathTex> is Manim's key "
+                                                              r"of its outline as it is drawn, and its node's scale is "
+                                                              r"not a number Python holds .*: give it a number before "
+                                                              r"the play, or morph the two objects with "
+                                                              r"ReplacementTransform"):
+                    scene.to_wire()
+            else:
+                assert len(_morph_nodes(Model(scene.to_wire()))) == 4
 
 
 @pytest.mark.parametrize("do, paired", [([["stretch", [2, 0]]], False), ([["scale", [2]]], True),
@@ -392,10 +427,9 @@ def test_the_no_signature_remedy_as_worded_builds_through_the_daemon(daemon, tmp
     assert len(morphs) == len(case["pairs"])
 
 
-def test_frames_at_one_size_pair_frame_into_frame_through_the_daemon(measuring, tmp_path) -> None:
-    """The rule refusal's remedy, rules at one size in the request, built: a boxed x into
-    a boxed x scaled evenly as a whole (one signature, one box up to the scale): the frame
-    goes into the frame and x into x."""
+def test_frames_of_one_outline_pair_frame_into_frame_through_the_daemon(measuring, tmp_path) -> None:
+    """A boxed x into a boxed x scaled evenly as a whole (the frame one signature, one box
+    up to the scale), built: the frame goes into the frame and x into x."""
     import palladion
     from palladion import MathTex
 
@@ -404,5 +438,20 @@ def test_frames_at_one_size_pair_frame_into_frame_through_the_daemon(measuring, 
         scene = Scene(fps=30)
         scene.add(a)
         scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b), Wait(1 / 30))
+        morphs = _run(scene, tmp_path)
+    assert len(morphs) == 2
+
+
+def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, tmp_path) -> None:
+    """`\\cancel{x}` into `\\bcancel{x}`, refused by `TransformMatchingShapes` (the test
+    above), built through the daemon with the remedy as worded, `ReplacementTransform`:
+    stroke into stroke, x into x."""
+    import palladion
+
+    with using_measure_provider(None):
+        a, b = signed.make("math", r"\cancel{x}"), signed.make("math", r"\bcancel{x}")
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(palladion.ReplacementTransform(a, b), Wait(1 / 30))
         morphs = _run(scene, tmp_path)
     assert len(morphs) == 2
