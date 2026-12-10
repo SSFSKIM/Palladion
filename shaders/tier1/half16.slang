@@ -28,6 +28,7 @@ uint f2h(float f) {
 }
 
 float h2f(uint h) {
+    return f16tof32(h & 0xFFFFu);  // K6.d HW1 (measurement only): the hardware conversion, exact
     uint sign = (h & 0x8000u) << 16;
     uint e = (h >> 10) & 0x1Fu, m = h & 0x3FFu;
     if (e == 0u) { float v = float(m) * 5.9604644775390625e-8; return sign != 0u ? -v : v; }
