@@ -718,8 +718,9 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
     if (n.key()) s += "[" + n.key()->str() + "]";
     return s + " (node " + std::to_string(i) + ")";
   };
-  auto fail = [&](std::int64_t node, const std::string& why) {
-    ir::Diagnostic& x = d.add(ir::code("PACKAGE_INVALID"), "Composition.view_group: " + why);
+  auto fail = [&](std::int64_t node, const std::string& why,
+                  const ir::DiagnosticCode& code = ir::code("PACKAGE_INVALID")) {
+    ir::Diagnostic& x = d.add(code, "Composition.view_group: " + why);
     if (node >= 0 && node < std::int64_t(count)) {
       const schema::Node& n = *nodes->Get(std::uint32_t(node));
       x.node_id = n.id();
@@ -760,26 +761,140 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
                            " content; the view group is Screen content outside any in-world card");
       break;
     }
-  if (n.layout_item())
+  // An item of a container in its flow, stated or not (a child of a flex or grid container is its
+  // item, and an absent LayoutItem is in flow): its layout origin would be in the camera's transform.
+  const std::int64_t up = parent(g);
+  const schema::NodeKind holder = up >= 0 ? nodes->Get(std::uint32_t(up))->kind_type() : schema::NodeKind::NONE;
+  const bool contained = holder == schema::NodeKind::FlexContainer || holder == schema::NodeKind::GridContainer;
+  if (const auto* item = n.layout_item(); (item && item->in_flow()) || (contained && !item))
     fail(g, group + " is an item of a layout container; the view group's transform is the camera's alone");
+  if (const auto* poses = comp->layout_poses())  // out of the flow, until a pose sets its item
+    for (std::uint32_t k = 0; k < poses->size(); ++k) {
+      const auto* sets = poses->Get(k)->sets();
+      if (sets && std::any_of(sets->begin(), sets->end(), [&](const schema::LayoutSet* x) { return x->node() == g; })) {
+        fail(g, group + ": a layout pose sets its item's members (Composition.layout_poses[" + std::to_string(k) +
+                    "]); the view group's transform is the camera's alone");
+        break;
+      }
+    }
   if (n.avoid()) fail(g, group + " is placed by avoidance; the view group's transform is the camera's alone");
+  // A node that holds the group is under the same clause: the layout stage measures a Group item as
+  // one box over its subtree under each node's constant base transform (layout_items.cpp), so the
+  // camera's would enter the item's extent and its siblings' boxes. An item of a container in its
+  // flow (stated, or by default with no LayoutItem), or one a pose sets in (a LayoutSet of its
+  // LayoutItem). (A holder placed by avoidance is refused below; a layout row on one, after.)
+  std::vector<char> holds_group(count, 0);
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) holds_group[std::size_t(a)] = 1;
+  const std::string remedy =
+      ": the item's box would be measured through the camera. Take the view group out of the item, or take the item "
+      "out of the flow (LayoutItem.in_flow false, set by no layout pose)";
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) {
+    const std::uint32_t h = std::uint32_t(a);
+    const std::int64_t c = parent(h);
+    if (c < 0) continue;
+    const schema::NodeKind ck = nodes->Get(std::uint32_t(c))->kind_type();
+    if (ck != schema::NodeKind::FlexContainer && ck != schema::NodeKind::GridContainer) continue;
+    const std::string who = name(h) + ", which holds the view group " + group + ", ";
+    const auto* item = nodes->Get(h)->layout_item();
+    if (!item || item->in_flow()) {
+      fail(h, who + "is an in-flow item of " + name(std::uint32_t(c)) + remedy);
+      continue;
+    }
+    if (const auto* poses = comp->layout_poses())
+      for (std::uint32_t k = 0; k < poses->size(); ++k) {
+        const auto* sets = poses->Get(k)->sets();
+        if (sets && std::any_of(sets->begin(), sets->end(), [&](const schema::LayoutSet* x) {
+              return x->node() == h && x->state_type() == schema::LayoutState::LayoutItem;
+            })) {
+          fail(h, who + "is set by a layout pose (Composition.layout_poses[" + std::to_string(k) + "]) as an item of " +
+                      name(std::uint32_t(c)) + remedy);
+          break;
+        }
+      }
+  }
+  // A layout row names neither the group nor a node that holds it: the build writes one only for a
+  // container's in-flow item or an avoider, neither of which holds the group, so a row there is
+  // hand-written. (Under the group, items and avoiders get theirs.)
   if (const schema::Baked* baked = pkg.baked()) {
+    std::vector<char> named(count, 0);  // 1: a box, 2: a travel, each reported once per node
+    auto row = [&](std::uint32_t node, char bit, const char* what) {
+      if (node >= count || (node != g && !holds_group[node]) || (named[node] & bit)) return;
+      named[node] |= bit;
+      fail(node, node == g ? group + " has a layout " + what + "; the view group's transform is the camera's alone"
+                           : name(node) + ", which holds the view group " + group + ", has a layout " + what +
+                                 ": its box would be measured through the camera, and no item or avoider in flow "
+                                 "holds the view group");
+    };
     if (const auto* boxes = baked->layout())
-      for (const schema::LayoutBox* b : *boxes)
-        if (b->node() == g) {
-          fail(g, group + " has a layout box; the view group's transform is the camera's alone");
-          break;
-        }
+      for (const schema::LayoutBox* b : *boxes) row(b->node(), 1, "box");
     if (const auto* travels = baked->layout_travel())
-      for (const schema::LayoutTravel* t : *travels)
-        if (t->node() == g) {
-          fail(g, group + " has a layout travel; the view group's transform is the camera's alone");
-          break;
+      for (const schema::LayoutTravel* t : *travels) row(t->node(), 2, "travel");
+  }
+  // Avoidance (Node.avoid) measures no clearance across the camera: an avoider and every obstacle
+  // it names are on one side of the group, all under it or none under it nor holding it (the group
+  // or an ancestor of it, whose footprint takes in camera content), so no avoider holds it.
+  {
+    std::vector<char> holds(count, 0);
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const schema::Avoid* avoid = nodes->Get(i)->avoid();
+      if (!avoid || i == g) continue;
+      if (holds[i])
+        fail(i, name(i) + " is placed by avoidance and holds the view group " + group +
+                    ": its footprint takes in camera content, so its clearance would be measured through the camera");
+      if (const auto* obstacles = avoid->obstacles())
+        for (const std::uint32_t o : *obstacles) {
+          if (o >= count || (bool(below[o]) == bool(below[i]) && !holds[o])) continue;
+          const std::string side = o == g       ? "is the view group " + group
+                                   : holds[o]   ? "holds the view group " + group
+                                   : below[o]   ? "lies under the view group " + group
+                                                : "lies outside the view group " + group;
+          fail(i, name(i) + " is placed by avoidance with the obstacle " + name(o) + ", which " + side +
+                      ", while it lies " + (below[i] ? "under" : "outside") +
+                      " it: an avoider and its obstacles are on one side of the view group, all under it or none "
+                      "under it nor holding it");
         }
+    }
+  }
+  // A Morph, its source and its target are all under the group or none of them is (main's ruling,
+  // closed by default): an endpoint reaches the morph's parent space through the transforms between
+  // them, which hold the camera when the two are on either side of it, and an endpoint that holds
+  // the group takes in camera content. Each morph against its own endpoints, so a chain link by link.
+  {
+    std::vector<char> holds(count, 0);
+    for (std::int64_t a = g; a >= 0; a = parent(std::uint32_t(a))) holds[std::size_t(a)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const schema::Path2D* path = nodes->Get(i)->kind_as_Path2D();
+      const schema::Morph* m = path ? path->source_as_Morph() : nullptr;
+      if (!m) continue;
+      const std::uint32_t ends[2] = {m->source(), m->target()};
+      if (ends[0] >= count || ends[1] >= count) continue;  // check_morphs'
+      auto wrong = [&](std::uint32_t e) { return holds[e] || bool(below[e]) != bool(below[i]); };
+      if (!wrong(ends[0]) && !wrong(ends[1])) continue;
+      // Where each of the three is: under the group, outside it, or holding it (a Morph that holds it
+      // is on the outside: none of the three under it).
+      auto lies = [&](std::uint32_t x) {
+        return std::string(holds[x] ? "holds" : below[x] ? "lies under" : "lies outside");
+      };
+      // An endpoint on the other side, or only one that holds the group: the bake reads an
+      // endpoint's own path, so the second is the rule, not a camera in its points.
+      const bool across = (!holds[ends[0]] && bool(below[ends[0]]) != bool(below[i])) ||
+                          (!holds[ends[1]] && bool(below[ends[1]]) != bool(below[i]));
+      fail(i,
+           name(i) + " " + lies(i) + " the view group " + group + ", its source " + name(ends[0]) + " " +
+               lies(ends[0]) + " it, and its target " + name(ends[1]) + " " + lies(ends[1]) + " it" +
+               (across ? ": a morph reaches its endpoints through the transforms between them, which would hold the "
+                         "camera on one side and not the other."
+                       : ": a morph's endpoint does not hold the view group.") +
+               " Put the morph and both endpoints on one side of the view group: all three under it, or none of "
+               "them under it and neither endpoint holding it",
+           ir::code("MORPH_ENDPOINT"));
+    }
   }
   // Below it, Screen 2D content only, by an allow-list closed by default (C3's ruling): groups,
-  // 2D draws and trackers (V3's compile hangs a scene's read trackers at its root). A 2D camera
-  // moves nothing through the world.
+  // 2D draws, trackers (V3's compile hangs a scene's read trackers at its root) and layout
+  // containers, whose stage works in the container's own coordinates and reads no ancestor of it
+  // (V8). A 2D camera moves nothing through the world.
   for (std::uint32_t i = 0; i < count; ++i) {
     if (!below[i]) continue;
     const schema::NodeKind kind = nodes->Get(i)->kind_type();
@@ -790,16 +905,57 @@ bool check_view_group(const schema::ScenePackage& pkg, ir::Diagnostics& d) {
       case schema::NodeKind::Equation:
       case schema::NodeKind::Glyph:
       case schema::NodeKind::Tracker:
+      case schema::NodeKind::FlexContainer:
+      case schema::NodeKind::GridContainer:
         break;
       default:
         fail(i, name(i) + " is a " + schema::EnumNameNodeKind(kind) + " under the view group " + group +
-                    ", which holds groups, trackers and Screen 2D draws only");
+                    ", which holds groups, trackers, layout containers and Screen 2D draws only");
         continue;
     }
     if (embedding[i] != schema::Embedding::Screen)
       fail(i, name(i) + " is " + schema::EnumNameEmbedding(embedding[i]) + " content under the view group " + group +
-                  ", which holds groups, trackers and Screen 2D draws only");
+                  ", which holds groups, trackers, layout containers and Screen 2D draws only");
   }
+  // A World or box read of the group or of anything under it answers at the group or below it:
+  // unframed, or framed at an ancestor of the group (Read.frame is the node read or an ancestor of
+  // it), its value holds the camera's transform, and so would whatever it places, directly or
+  // through a node outside the group that a node under it reads. A Property read is left alone.
+  // A writer outside the view group that reads camera content in world coordinates (a label fixed
+  // to the screen) is refused; it is opened by whoever adds content fixed to the frame (`C5`), with
+  // the flow analysis it needs.
+  // A box (AnchorBox or PointsBox) of a node that holds the group, an ancestor of it, takes in the
+  // camera's content whatever its frame: refused. A World read of it is its own transform alone.
+  std::vector<char> above(count, 0);
+  for (std::int64_t a = parent(g); a >= 0; a = parent(std::uint32_t(a))) above[std::size_t(a)] = 1;
+  if (const auto* reads = comp->reads())
+    for (std::uint32_t r = 0; r < reads->size(); ++r) {
+      const schema::Read& e = *reads->Get(r);
+      // The three channels by name: any other (Property, or a value no channel has, which
+      // read_graph refuses as unknown) is not this rule's.
+      const bool box = e.channel() == schema::ReadChannel::AnchorBox || e.channel() == schema::ReadChannel::PointsBox;
+      if ((!box && e.channel() != schema::ReadChannel::World) || e.node() >= count) continue;
+      if (above[e.node()] && box) {
+        const std::string channel = schema::EnumNameReadChannel(e.channel());
+        fail(e.node(), "Composition.reads[" + std::to_string(r) + "]: " + (channel[0] == 'A' ? "an " : "a ") +
+                           channel + " read of " + name(e.node()) + ", which holds the view group " + group +
+                           ": the box takes in the camera's content, whatever its frame");
+        continue;
+      }
+      if (e.node() != g && !below[e.node()]) continue;
+      const std::uint32_t f = e.frame();
+      if (f != kWorldFrame && f < count && (f == g || below[f])) continue;
+      const std::string what = "Composition.reads[" + std::to_string(r) + "]: a " +
+                               schema::EnumNameReadChannel(e.channel()) + " read of " + name(e.node());
+      const std::string remedy =
+          ": its value holds the camera's transform. A read of the view group or of anything under it is framed "
+          "(Read.frame) at the group or below it";
+      if (f == kWorldFrame)
+        fail(e.node(), what + " is unframed, in world coordinates, under the view group " + group + remedy);
+      else
+        fail(e.node(), what + " is framed at " + (f < count ? name(f) : "node " + std::to_string(f)) +
+                           ", which is not the view group " + group + " or under it" + remedy);
+    }
   return ok;
 }
 

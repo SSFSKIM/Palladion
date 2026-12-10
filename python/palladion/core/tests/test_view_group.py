@@ -9,7 +9,8 @@ from pathlib import Path as File
 import flatbuffers
 import pytest
 
-from palladion.core import Group, Path, Scene
+from palladion import expr as E
+from palladion.core import ExprPath, Group, Morph, Path, Scene
 from palladion.ir import container
 from palladion.ir import schema_fb as fb
 
@@ -107,3 +108,39 @@ def test_the_engine_checks_what_the_view_group_names(tmp_path) -> None:
     s.view_group = view.children[0]
     p = build(s)
     assert p.returncode != 0 and "PACKAGE_INVALID" in p.stderr and "the view group is a Group" in p.stderr, p.stderr
+
+
+@pytest.fixture(scope="module")
+def pld_ir() -> str:
+    exe = _pld_ir()
+    if exe is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir: build it or set PALLADION_PLD_IR")
+        pytest.skip("no pld-ir built")
+    return exe
+
+
+def test_a_morph_and_an_expression_path_under_a_moving_view_group_build(pld_ir, tmp_path) -> None:
+    # For V3's camera content: a ReplacementTransform's morph (a Path2D with a Morph source) and an
+    # expression path (a Path2D with an ExprPath source) under a view group that is not the
+    # identity, zoomed and panned while the morph runs, build through pld-ir with no refusal.
+    V = fb.PathVerb
+    s = Scene(fps=30)
+    view = Group(key="view")
+    square = Path([V.MoveTo, V.LineTo, V.LineTo, V.LineTo, V.Close], [[0, 0], [1, 0], [1, 1], [0, 1]], key="square")
+    triangle = Path([V.MoveTo, V.LineTo, V.LineTo, V.Close], [[2, 0], [3, 0], [2.5, 1]], key="triangle")
+    triangle.visible = 0.0
+    morphing = s.beat(1)
+    morph = Morph(square, triangle, during=morphing, key="morph")
+    wave = ExprPath([V.MoveTo, V.LineTo, V.LineTo], [(0, -1), (1, -1 + 0.5 * E.time()), (2, -1)], key="wave")
+    view.add(square, triangle, morph, wave)
+    s.add(view)
+    s.timeline = morphing
+    view.scale = (2.5, 2.5, 1.0)
+    view.tween("translation", to=(1.5, -0.5, 0.0), during=morphing)
+    s.view_group = view
+    wire = tmp_path / "s.wire"
+    s.write_wire(wire)
+    p = subprocess.run([pld_ir, "build", str(wire), "-o", str(tmp_path / "s.pldn")], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert composition(wire.read_bytes())[0].ViewGroup() != NONE

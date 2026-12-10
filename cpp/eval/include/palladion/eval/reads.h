@@ -131,11 +131,17 @@ struct ReadGraph {
   /// transform (not a curve, not warped), so that read reaches nothing at or above its
   /// frame. Empty when no node is.
   std::vector<char> unplaced;
-  /// Per node, for an unplaced warped node, what its warp's start capture waits for
-  /// besides its geometry step's waits, as positions in `order`: its placement in its
-  /// embedding (captures.cpp embedding_frame), the transform step on the screen, the
-  /// transform properties below its card's root on a card. Empty when no node needs it.
+  /// Per node, for an unplaced warped node and for one under the view group
+  /// (capture_in_view), what its warp's start capture waits for besides its geometry
+  /// step's waits, as positions in `order`: its placement in its embedding (captures.cpp
+  /// embedding_frame), the transform step on the screen, the transform properties below
+  /// its card's root on a card or below the view group under it. Empty when no node needs it.
   std::vector<std::vector<std::uint32_t>> warp_waits;
+  /// Per node, whether it is a warped node under the view group (Composition.view_group),
+  /// not a curve: its warp's start capture takes its placement in the group's coordinates,
+  /// so it waits for its geometry step's waits but its transform step (whose world holds the
+  /// camera), and for warp_waits. Empty when no node is.
+  std::vector<char> capture_in_view;
 };
 
 /// A node a read reaches, and the frame its ancestors stop at: those strictly below

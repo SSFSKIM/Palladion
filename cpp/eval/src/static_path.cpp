@@ -133,13 +133,12 @@ bool varies(const SceneEvaluator::Impl& e, const EvalStep& step, Span span, std:
     case Kind::Geometry:
       // Path operations read TrimStart, TrimEnd and DashOffset (path_ops.h apply_path_ops,
       // draws_as_source), all in kGeometryProps. Of the world transform, only a curve's
-      // sampling reads it (its stretch, scene.cpp run_geometry), and a warp's points are
-      // taken through its placement (conservatively here; captures.cpp embedding_frame):
-      // any other node's points hold while it moves, and its world bounds follow its
-      // transform step (run_step), so a moving parent (a 2D camera's view group) reruns
-      // no plain path's geometry.
-      return out || (v.transform && (p.curve || p.track[std::size_t(S::PropertyId::Geometry)] >= 0)) ||
-             v.any(kGeometryProps);
+      // sampling reads it (its stretch, scene.cpp run_geometry): a warp's points are taken
+      // through the placement it captured at its clip's start (captures.cpp embedding_frame),
+      // and any other node's points hold while it moves, its world bounds following its
+      // transform step (run_step). So a moving parent (a 2D camera's view group) reruns no
+      // geometry but a curve's.
+      return out || (v.transform && p.curve) || v.any(kGeometryProps);
   }
   return true;
 }

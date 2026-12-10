@@ -1561,7 +1561,10 @@ def ExprPathEnd(builder):
 # interval `interval`, taken before activation (C3 AD7), to node `target`'s
 # evaluated at its end, both expressed in this node's parent space. The build aligns them by `rule` into
 # Baked.morphs; MorphProgress interpolates points (straight, or along an arc of
-# `path_arc` radians) and style (in encoded sRGB).
+# `path_arc` radians) and style (in encoded sRGB). That style is the base value of
+# this node's FillColor, FillOpacity, StrokeColor, StrokeOpacity and StrokeWidth (C3
+# AD15): its own clips of those five apply over it, and each starts at or after the
+# interval's end.
 class Morph(object):
     __slots__ = ['_tab']
 
@@ -5338,9 +5341,18 @@ class Composition(object):
     # it, composed as Read.frame's are, and the frame through the group's own transform
     # and what is above it (snapshot.fbs Draw2D.scene_map). 0xFFFFFFFF (the default) is
     # none: the world is the scene. Refused at validation (PACKAGE_INVALID) when it is not
-    # a Group, when it or an ancestor is not Screen content, when it is a layout item, is
-    # placed by avoidance or has a layout box or travel, and when anything under it is not
-    # Screen 2D content (an in-world card, Curve3D content, a Surface, a Camera or a Light).
+    # a Group, when it or an ancestor is not Screen content, when it, or a node that holds
+    # it, is an in-flow layout item, is set by a layout pose, is placed by avoidance or has
+    # a layout box or travel, and when anything under it is not Screen content, or is of a
+    # kind other than Group, Tracker, Path2D, Text, Equation, Glyph, FlexContainer or
+    # GridContainer; and when a node placed by avoidance holds it, or is not on the same
+    # side of it as an obstacle it names (both under it, or neither under it nor holding
+    # it); and when a Morph is on the other side of it from its source or its target (the
+    # three all under it, or none of them), or its source or its target holds it. So is a
+    # World, AnchorBox or PointsBox read of it or of anything under it whose frame
+    # (Read.frame) is none or an ancestor of the view group: such a read would carry the
+    # camera. So is an AnchorBox or PointsBox read of a node that holds it, whatever its
+    # frame: the box takes in the camera's content.
     # Composition
     def ViewGroup(self):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))

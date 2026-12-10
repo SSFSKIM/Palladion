@@ -101,6 +101,9 @@ ClipGraph::ClipGraph(const S::ScenePackage& pkg, const Graph& graph, ReadGraph s
           append(roots, p->value_type(), p->value());
           split(roots, &tr.base_live, nullptr);
         }
+    if (is_morph_style(tr.property) && comp.nodes()->Get(tr.node)->kind_as_Path2D() &&
+        comp.nodes()->Get(tr.node)->kind_as_Path2D()->source_type() == S::PathSource::Morph)
+      tr.base_step = steps_.position[step_index(tr.node, EvalStep::Kind::Property, S::PropertyId::MorphProgress)];
     for (std::uint32_t c = 0; str.clips() && c < str.clips()->size(); ++c) {
       const S::Clip& sc = *str.clips()->Get(c);
       Clip clip;
@@ -167,17 +170,17 @@ void ClipGraph::in_force(std::uint32_t t, const Leave& leave, const Memo* reader
 }
 
 std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of,
-                                                       const Leave& leave, const Memo& reader) const {
+                                                       const Leave& leave, const Memo& reader, std::int64_t step) const {
   std::sort(reads.begin(), reads.end());
   reads.erase(std::unique(reads.begin(), reads.end()), reads.end());
-  if (reads.empty() && geometry_of < 0) return nullptr;
+  if (reads.empty() && geometry_of < 0 && step < 0) return nullptr;
   // Keyed by the reads (a box read's steps are its whole subtree), the node, the
   // state and, where it changes the state, the reader.
   const Clip& rc = clip(reader.track, reader.clip);
   const bool by_reader = leave.self && !(rc.end > rc.start && rc.start == leave.at);
   std::vector<std::int64_t> key(reads.begin(), reads.end());
-  key.insert(key.end(), {-1, geometry_of, leave.at, leave.steps ? 1 : 0, by_reader ? std::int64_t(reader.track) : -1,
-                         by_reader ? std::int64_t(reader.clip) : -1});
+  key.insert(key.end(), {-1, geometry_of, step, leave.at, leave.steps ? 1 : 0,
+                         by_reader ? std::int64_t(reader.track) : -1, by_reader ? std::int64_t(reader.clip) : -1});
   {
     std::lock_guard lock(walks_->mutex);
     if (auto it = walks_->by_key.find(key); it != walks_->by_key.end()) return it->second;
@@ -187,12 +190,19 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
   for (std::uint32_t r : reads) seeds.insert(seeds.end(), steps_.read_steps[r].begin(), steps_.read_steps[r].end());
   if (geometry_of >= 0) {  // what the node's geometry step waits for, and its placement
     const std::uint32_t g = steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Geometry)];
-    seeds.insert(seeds.end(), steps_.waits[g].begin(), steps_.waits[g].end());
+    // Under the view group, its placement is its warp_waits' (ReadGraph::capture_in_view): not
+    // its transform step, whose world holds the camera.
+    const bool in_view = !steps_.capture_in_view.empty() && steps_.capture_in_view[std::size_t(geometry_of)];
+    const std::uint32_t own =
+        in_view ? steps_.position[step_index(std::uint32_t(geometry_of), EvalStep::Kind::Transform)] : ~0u;
+    for (std::uint32_t w : steps_.waits[g])
+      if (w != own) seeds.push_back(w);
     if (!steps_.warp_waits.empty()) {
       const auto& w = steps_.warp_waits[std::size_t(geometry_of)];
       seeds.insert(seeds.end(), w.begin(), w.end());
     }
   }
+  if (step >= 0) seeds.push_back(std::uint32_t(step));
   // A step waits only for earlier positions: taken latest first, each position
   // comes out once, after every step that waits for it.
   auto traverse = [&](auto&& waits_of) {
@@ -213,7 +223,7 @@ std::shared_ptr<const ClipGraph::Walk> ClipGraph::walk(std::vector<std::uint32_t
     return step.kind == EvalStep::Kind::Property ? track_of(step.node, step.property) : -1;
   };
   // Every clip in force, once per set of reads.
-  const std::vector<std::int64_t> closure_key(key.begin(), key.begin() + std::ptrdiff_t(reads.size() + 2));
+  const std::vector<std::int64_t> closure_key(key.begin(), key.begin() + std::ptrdiff_t(reads.size() + 3));
   std::shared_ptr<const Closure> closure;
   {
     std::lock_guard lock(walks_->mutex);
@@ -277,7 +287,7 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
         out.needs.push_back({Memo::Kind::End, m.track, std::uint32_t(c.pred)});
         return out;
       }
-      out.walk = walk(tr.base_live, -1, out.leave, m);
+      out.walk = walk(tr.base_live, -1, out.leave, m, tr.base_step);
       return out;
     case Memo::Kind::End:  // state 1 at its end; a step's, state 2
       out.leave = c.end > c.start ? Leave{c.end, true, false} : Leave{c.end, false, true};
@@ -849,10 +859,11 @@ void SceneEvaluator::Impl::make_start(const TrackEval& tr, const ClipEval& c) co
     c.memo->start = end_of(tr, tr.clips[std::size_t(c.pred)]);
     return;
   }
-  // The base value at the clip's start, its live reads taken in state 2.
+  // The base value at the clip's start, its live reads taken in state 2 (a Morph's fill and
+  // stroke at its progress there, whose step the walk runs: ClipGraph::Track::base_step).
   in_state(tr, c, Memo::Kind::Start, true, [&](EvaluatedScene& sc, const Activation& activation) {
     take_in_force(tr, nullptr, sc, activation);
-    read(nodes[tr.node].base[std::size_t(tr.property)], c.start, inputs, sc.reads, tr.components, c.memo->start);
+    base_value(tr.node, tr.property, c.start, sc, c.memo->start);
   });
 }
 

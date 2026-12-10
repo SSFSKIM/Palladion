@@ -154,3 +154,158 @@ def test_matching_shapes_fixed_and_unknown_keywords_are_refused_and_its_members_
     a = VGroup(Square())
     t = TransformMatchingShapes(a, VGroup(Circle()), run_time=0.5, lag_ratio=0.2, path_arc=0.0)
     built(t, adds=[a])
+
+
+# -- a family that holds one drawable twice ------------------------------------------------
+
+def _twice(cls: str, side: str, remedy: bool):
+    """A `cls` morph whose `side` ("source" or "target") holds a square at the top and in
+    a member (`VGroup(x, VGroup(x, c))`), or with `remedy`, a copy of it in the second
+    place; the other side three shapes. The morph and the source, which the scene adds."""
+    import palladion.morph as A
+    from palladion import Circle, RegularPolygon, Square, Star, Triangle, VGroup
+
+    x = Square()
+    held = VGroup(x, VGroup(x.copy() if remedy else x, Circle()))
+    other = VGroup(Triangle(), Star(), RegularPolygon(5))
+    source, target = (held, other) if side == "source" else (other, held)
+    return getattr(A, cls)(source, target, key="m"), source
+
+
+@pytest.mark.parametrize("side", ["source", "target"])
+@pytest.mark.parametrize("cls", ["ReplacementTransform", "TransformFromCopy"])
+def test_a_family_holding_one_drawable_twice_is_refused_and_a_copy_in_the_second_place_builds(
+        cls, side, built) -> None:
+    """Manim's family counts `x` once, so the pinned release's zip of the aligned families
+    raises at `begin` (`zip() argument 3 is longer than arguments 1-2`); expanded twice, `x`
+    would morph twice, drawn by two pairs. The message names the copy as the form to write."""
+    m, source = _twice(cls, side, remedy=False)
+    with pytest.raises(ValueError, match=rf"{cls}: .* is in the family of .* twice \(as its member \[0\] and as "
+                                         r"\[1\]\[0\]\).*put a copy of it in the second place \(`\.copy\(\)`\)"):
+        _wire(m, adds=[source])
+    m, source = _twice(cls, side, remedy=True)
+    ev = built(m, adds=[source])
+    assert "m.morph.0" in ev.ids
+
+
+def test_one_drawable_in_two_members_on_both_sides_is_refused_and_a_copy_in_each_second_place_builds(built) -> None:
+    """`VGroup(VGroup(x), VGroup(x))` into `VGroup(VGroup(y), VGroup(y))`: the pinned release
+    gives one pair (its family counts each drawable once on both sides, so the zip does not
+    raise), and here it is refused as any twice-held drawable is. The remedy as the message
+    words it, a copy in the second place, applied to each drawable it names in turn, builds."""
+    from palladion import Circle, ReplacementTransform, Square, VGroup
+
+    def scene(copy_x: bool, copy_y: bool):
+        x, y = Square(), Circle()
+        a = VGroup(VGroup(x), VGroup(x.copy() if copy_x else x))
+        b = VGroup(VGroup(y), VGroup(y.copy() if copy_y else y))
+        return ReplacementTransform(a, b, key="m"), a
+
+    m, a = scene(False, False)
+    with pytest.raises(ValueError, match=r"ReplacementTransform: <Square> is in the family of .* twice \(as its member "
+                                         r"\[0\]\[0\] and as \[1\]\[0\]\).*put a copy of it in the second place"):
+        _wire(m, adds=[a])
+    m, a = scene(True, False)
+    with pytest.raises(ValueError, match=r"ReplacementTransform: <Circle> is in the family of .* twice \(as its member "
+                                         r"\[0\]\[0\] and as \[1\]\[0\]\).*put a copy of it in the second place"):
+        _wire(m, adds=[a])
+    m, a = scene(True, True)
+    ev = built(m, adds=[a])
+    assert "m.morph.0" in ev.ids
+
+
+def test_a_group_given_one_drawable_twice_holds_it_once_and_builds(built) -> None:
+    """`VGroup(x, x)` holds `x` once, as Manim's does (`add` skips a member it has), so its
+    family is one drawable and morphs as one."""
+    from palladion import ReplacementTransform, Square, Triangle, VGroup
+
+    x = Square()
+    g = VGroup(x, x)
+    assert len(g) == 1
+    ev = built(ReplacementTransform(g, Triangle(), key="m"), adds=[g])
+    assert "m.morph" in ev.ids
+
+
+# -- a pair's node, reached by the node itself ---------------------------------------------
+
+def _pairs(kind: str):
+    """A morph of several pairs, its source (which the scene adds), its target, and the
+    handle that draws its pairs: a ReplacementTransform's `morph`, or the morph a
+    TransformMatchingShapes plays inside itself."""
+    from palladion import LEFT, RIGHT, Circle, ReplacementTransform, Square, Star, Triangle, TransformMatchingShapes
+    from palladion import VGroup
+
+    a = VGroup(Square(), Circle())
+    if kind == "ReplacementTransform":
+        b = VGroup(Triangle(), Star())
+        m = ReplacementTransform(a, b, key="m")
+        return m, a, b, lambda: m.morph
+    b = VGroup(Square().shift(2 * RIGHT), Circle().shift(LEFT))  # each shape keyed to its partner
+    m = TransformMatchingShapes(a, b, key="m")
+    return m, a, b, lambda: m._morph.morph
+
+
+def _nudge(handle):
+    """A clip written on `handle`'s node itself, not through `.animate`."""
+    from palladion.timeline.animation import Animation, Change
+
+    class Nudge(Animation):
+        def changes(self):
+            return [Change(self.mobjects[0].node, "translation", lambda p, cur: (cur[0], cur[1] + p, cur[2]))]
+
+    return Nudge(handle)
+
+
+@pytest.mark.parametrize("clip", ["animate", "change"])
+@pytest.mark.parametrize("kind", ["ReplacementTransform", "TransformMatchingShapes"])
+def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_after_or_the_source_before_builds(
+        kind, clip, built) -> None:
+    """Each pair's node is the morph's to write, as the drawn group's is (`morph`): a clip
+    that reaches one by the node itself, not through the group, is refused, naming the
+    item that writes it and what to animate instead."""
+    from palladion import RED, UP
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject import Mobject
+
+    m, a, b, drawn = _pairs(kind)
+    scene = Scene(fps=30)
+    scene.add(a)
+    scene.timeline = Sequential(m)
+    scene.to_wire()  # the pairs' nodes are made at the hand-over, and kept
+    leaf = Mobject(drawn().node.children[1])
+    scene.timeline = Sequential(m, leaf.animate.set_fill(RED) if clip == "animate" else _nudge(leaf))
+    with pytest.raises(DiagnosticError, match=rf"READ_ONLY_HANDLE: .* writes .*, which {kind} 'm' at .* owns and "
+                                              r"others only read: it draws a morph, which the animation that owns it "
+                                              r"writes: animate the target after the play, or the source before it"):
+        scene.to_wire()
+    m, a, b, _ = _pairs(kind)
+    built(m, b.animate.shift(UP), adds=[a])
+    m, a, b, _ = _pairs(kind)
+    built(a.animate.shift(UP), m, adds=[a])
+
+
+def _unclipped(case: str) -> bytes:
+    """The wire of a morph no other item writes on: one pair, several, several inside an
+    AnimationGroup, and a TransformMatchingShapes."""
+    from palladion import AnimationGroup, Circle, FadeIn, ReplacementTransform, Square, Triangle, VGroup
+
+    if case == "one pair":
+        a = Square()
+        return _wire(ReplacementTransform(a, Circle(), key="m"), adds=[a])
+    if case == "an AnimationGroup":
+        a, d = VGroup(Square(), Circle()), Triangle()
+        return _wire(AnimationGroup(ReplacementTransform(a, VGroup(Triangle(), Square(0.5)), key="m"), FadeIn(d),
+                                    lag_ratio=0.3), adds=[a])
+    m, a, _, _ = _pairs("TransformMatchingShapes" if case == "TransformMatchingShapes" else "ReplacementTransform")
+    return _wire(m, adds=[a])
+
+
+@pytest.mark.parametrize("case", ["one pair", "several pairs", "an AnimationGroup", "TransformMatchingShapes"])
+def test_marking_the_pairs_nodes_leaves_the_wire_of_a_scene_without_such_a_clip_as_it_was(case, monkeypatch) -> None:
+    """The marks are Python's: a scene that writes no pair's node builds the bytes it built
+    before them (the commit before them, d80b5ff9, and this one without them agree)."""
+    from palladion.morph.morphing import Morphing
+
+    marked = _unclipped(case)
+    monkeypatch.setattr(Morphing, "_mark_read_only", lambda self: None)
+    assert _unclipped(case) == marked
