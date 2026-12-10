@@ -7,7 +7,9 @@
 //  * the flagged fallbacks: no non-finite value in any output, a pole's normal, a cone
 //    point, a region outside the function's domain whose triangles draw nothing;
 //  * a kernel-preset recording waits for its kernel and never runs the interpreter; a
-//    constant-only edit compiles nothing; a KernelGeometry with two shutter steps.
+//    constant-only edit compiles nothing; a KernelGeometry with two shutter steps;
+//  * the seam (K8.s): a range that closes holds equal position bits on both sides at every step,
+//    a crease keeps both normals, and open ranges, collapsed ranges and abi.h's limits are left as they are.
 //
 //   pld_render_expr_gpu_test --backend metal|vulkan [--out DIR] [gtest flags]
 //
@@ -857,6 +859,299 @@ TEST_P(Streams, ReversedDomainsKeepTheWinding) {
 
 /// What record refuses with a reason: leaves of the wrong shape, a surface of another
 /// pre-pass.
+// ------------------------------------------------------------------ the seam (abi.h, "A range that closes on itself")
+
+namespace seam {
+
+constexpr double kTau = 2 * kPi;
+
+struct Fixture {
+  std::string name;
+  pe::Graph graph;
+  std::array<std::uint32_t, 3> out{};
+  Grid grid;
+  std::uint32_t leaf_count = 1;
+  std::vector<float> leaves;  // leaf_count x steps
+};
+
+using Fn = std::function<std::array<pe::E, 3>(pe::E u, pe::E v, pe::E t, pe::E input)>;
+
+/// A surface of (u, v), time and, with `input`, a runtime input (the second leaf; else `input` is time again).
+Fixture fixture(const std::string& name, Grid g, std::vector<float> leaves, const Fn& fn, bool input = false) {
+  pe::Builder b;
+  const auto u = b.param(0), v = b.param(1), t = b.time();
+  const auto o = fn(u, v, t, input ? b.runtime_input(0) : t);
+  Fixture f{name, {}, {o[0].id, o[1].id, o[2].id}, g, input ? 2u : 1u, std::move(leaves)};
+  f.graph = std::move(b.graph);
+  return f;
+}
+
+std::array<pe::E, 3> torus(pe::E u0, pe::E v0, pe::E t, double R = 2.0) {
+  const auto u = u0 * kTau, w = v0 * kTau;
+  const auto ring = R + 0.3 * pe::sin(t) + 0.5 * pe::cos(w);
+  return {ring * pe::cos(u), ring * pe::sin(u), 0.5 * pe::sin(w)};
+}
+
+/// One recording's words, read back, with the layout to read them by.
+struct Recorded {
+  Outputs o;
+  std::vector<std::uint32_t> w;
+  const std::uint32_t* p(std::uint32_t step, std::uint32_t i) const { return w.data() + o.draw_offset(step) / 4 + 6 * i; }
+  std::uint32_t flags(std::uint32_t step, std::uint32_t i) const { return w[o.flags_offset(step) / 4 + i]; }
+  const std::uint32_t* cell(std::uint32_t step, std::uint32_t c) const { return w.data() + o.index_offset(step) / 4 + 6 * c; }
+};
+
+Recorded record(rhi::Device& dev, Prepass& pp, const Fixture& f) {
+  std::string err;
+  auto s = pp.prepare(f.graph, f.out, 2, err);
+  EXPECT_TRUE(s) << f.name << ": " << err;
+  if (!s) return {};
+  rhi::CommandEncoder* enc = dev.beginCommands();
+  Recorded r;
+  r.o = pp.record(*enc, *s, f.grid, f.leaves);
+  EXPECT_TRUE(r.o.buffer) << f.name << ": " << r.o.error;
+  if (!r.o.buffer) return r;
+  r.w = read_back(dev, enc, r.o);
+  return r;
+}
+
+/// The pairs of end samples along u (alongU) or v at `step`: how many there are, how many are both unflagged, and
+/// how many of those hold the same position bits.
+struct Pairs {
+  int pairs = 0, unflagged = 0, equal = 0;
+  bool welded() const { return unflagged > 0 && equal == unflagged; }
+};
+Pairs pairs(const Recorded& r, const Grid& g, std::uint32_t step, bool alongU) {
+  Pairs p;
+  const std::uint32_t m = alongU ? g.v : g.u;
+  for (std::uint32_t k = 0; k < m; ++k) {
+    const std::uint32_t j0 = alongU ? k * g.u : k, jl = alongU ? j0 + g.u - 1 : j0 + (g.v - 1) * g.u;
+    ++p.pairs;
+    if ((r.flags(step, j0) | r.flags(step, jl)) & kabi::kFlagPosition) continue;
+    ++p.unflagged;
+    p.equal += std::memcmp(r.p(step, j0), r.p(step, jl), 12) == 0;
+  }
+  return p;
+}
+
+/// The index stream is the regular pattern of abi.h (the seam never touches it).
+void expect_regular_indices(const Recorded& r, const Grid& g, const std::string& what) {
+  const bool flip = (g.u1 < g.u0) != (g.v1 < g.v0);
+  for (std::uint32_t st = 0; st < r.o.steps; ++st)
+    for (std::uint32_t c = 0; c < r.o.cells; ++c) {
+      const std::uint32_t x = c % (g.u - 1), y = c / (g.u - 1), i00 = y * g.u + x, i10 = i00 + 1, i01 = i00 + g.u,
+                          i11 = i01 + 1;
+      const std::uint32_t tri[2][3] = {{i00, flip ? i11 : i10, flip ? i10 : i11}, {i00, flip ? i01 : i11, flip ? i11 : i01}};
+      for (int t = 0; t < 2; ++t) {
+        const bool drop = (r.flags(st, tri[t][0]) | r.flags(st, tri[t][1]) | r.flags(st, tri[t][2])) & kabi::kFlagPosition;
+        for (int k = 0; k < 3; ++k)
+          ASSERT_EQ(r.cell(st, c)[3 * t + k], drop ? i00 : tri[t][k]) << what << " step " << st << " cell " << c;
+      }
+    }
+}
+
+}  // namespace seam
+
+/// The gate's proof (K8.s): where a range closes, the two sides of its seam hold the same position bits, at every
+/// step, so the cells along it share their end vertices' positions and the rasteriser cannot open a crack between
+/// them; the index stream stays the regular one. Closed in u, in v, in both, at a pole, with a reversed range, closing
+/// only for part of the scene, and driven by a runtime input.
+TEST_P(Streams, ClosedRangesAreWatertight) {
+  using namespace seam;
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  const std::vector<float> steps = {0.0f, 0.4f, 1.3f, 2.9f};
+  struct Case {
+    Fixture f;
+    bool u, v;  // the ranges that close at every step
+  };
+  std::vector<Case> cases;
+  cases.push_back({fixture("cylinder, u", {48, 6, 0, float(kTau), -1, 1}, steps,
+                           [](auto u, auto z, auto t, auto) { return std::array{(1.0 + 0.2 * pe::sin(t)) * pe::cos(u), pe::sin(u), z}; }),
+                   true, false});
+  cases.push_back({fixture("cylinder, u reversed", {48, 6, float(kTau), 0, -1, 1}, steps,
+                           [](auto u, auto z, auto t, auto) { return std::array{(1.0 + 0.2 * pe::sin(t)) * pe::cos(u), pe::sin(u), z}; }),
+                   true, false});
+  // expr_surface's ripple: v is the angle, u = 0 is a pole where every v sample is the centre.
+  cases.push_back({fixture("ripple disk, v and a pole", {32, 48, 0, 1, 0, 1}, steps,
+                           [](auto s0, auto a0, auto t, auto) {
+                             const auto s = 2.4 * s0, a = kTau * a0;
+                             const auto x = s * pe::cos(a), y = s * pe::sin(a), r2 = x * x + y * y;
+                             return std::array{x, y, 0.75 * pe::exp(-r2 / 4.0) * pe::cos(3.0 * pe::sqrt(r2 + 0.25) - 2.4 * t)};
+                           }),
+                   false, true});
+  cases.push_back({fixture("torus, u and v", {48, 24, 0, 1, 0, 1}, steps,
+                           [](auto u, auto v, auto t, auto) { return torus(u, v, t); }),
+                   true, true});
+  cases.push_back({fixture("sphere, u with both poles", {33, 17, 0, float(kTau), 0, float(kPi)}, steps,
+                           [](auto u, auto v, auto t, auto) {
+                             const auto r = 1.0 + 0.1 * pe::sin(t);
+                             return std::array{r * pe::sin(v) * pe::cos(u), r * pe::sin(v) * pe::sin(u), r * pe::cos(v)};
+                           }),
+                   true, false});
+  // The input moves the torus's major radius: two leaves (time, input) per step.
+  cases.push_back({fixture("torus driven by a runtime input", {40, 20, 0, 1, 0, 1}, {0.0f, 0.0f, 0.5f, 0.7f, 1.0f, -0.4f, 2.0f, 3.5f},
+                           [](auto u, auto v, auto t, auto in) {
+                             const auto uu = u * kTau, w = v * kTau, ring = 2.0 + in + 0.1 * t + 0.5 * pe::cos(w);
+                             return std::array{ring * pe::cos(uu), ring * pe::sin(uu), 0.5 * pe::sin(w)};
+                           },
+                           true),
+                   true, true});
+  for (const Case& c : cases) {
+    const Recorded r = record(dev(), *pp, c.f);
+    ASSERT_TRUE(r.o.buffer) << c.f.name;
+    ASSERT_EQ(r.o.steps, 4u) << c.f.name;
+    for (std::uint32_t st = 0; st < r.o.steps; ++st)
+      for (bool alongU : {true, false}) {
+        if (!(alongU ? c.u : c.v)) continue;
+        const Pairs p = pairs(r, c.f.grid, st, alongU);
+        EXPECT_GT(p.unflagged, 0) << c.f.name;
+        EXPECT_EQ(p.equal, p.unflagged) << c.f.name << " step " << st << (alongU ? ": u" : ": v")
+                                        << " pairs whose position bits differ across the seam";
+      }
+    expect_regular_indices(r, c.f.grid, c.f.name);
+  }
+
+  // A range that closes only for part of the scene: the angle's span is 2 pi - 0.5 max(1 - t, 0), so the ring is open
+  // (by 0.5 rad, over three cells) before t = 1 and closed from it.
+  const Fixture opening = fixture("closes from t = 1", {48, 6, 0, 1, -1, 1}, {0.0f, 0.6f, 1.0f, 1.7f},
+                                  [](auto u, auto z, auto t, auto) {
+                                    const auto a = u * (kTau - 0.5 * pe::max(1.0 - t, 0.0 * t));
+                                    return std::array{pe::cos(a), pe::sin(a), z};
+                                  });
+  const Recorded r = record(dev(), *pp, opening);
+  ASSERT_TRUE(r.o.buffer);
+  for (std::uint32_t st = 0; st < 4; ++st) {
+    const Pairs p = pairs(r, opening.grid, st, true);
+    if (st < 2) EXPECT_EQ(p.equal, 0) << "step " << st << ": open, so nothing is welded";
+    else EXPECT_TRUE(p.welded()) << "step " << st << ": closed, so welded";
+  }
+  expect_regular_indices(r, opening.grid, opening.name);
+}
+
+/// A crease where a range closes (an airfoil-like section, x = cos v + 0.6 sin(v/2), y = sin v, whose ends meet at a
+/// trailing edge, extruded along u): the two sides share position bits and keep their own normals, 33.4 degrees apart,
+/// each the derivative normal of its own side.
+TEST_P(Streams, ACreaseAtTheSeamKeepsBothNormals) {
+  using namespace seam;
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  const Fixture fx = fixture("crease", {8, 64, -1, 1, 0, float(kTau)}, {0.0f, 1.0f},
+                            [](auto u, auto v, auto t, auto) { return std::array{pe::cos(v) + 0.6 * pe::sin(0.5 * v) + 0.0 * t, pe::sin(v), u}; });
+  const Recorded r = record(dev(), *pp, fx);
+  ASSERT_TRUE(r.o.buffer);
+  const Grid& g = fx.grid;
+  for (std::uint32_t st = 0; st < r.o.steps; ++st) {
+    EXPECT_TRUE(pairs(r, g, st, false).welded()) << "step " << st;
+    EXPECT_FALSE(pairs(r, g, st, true).welded()) << "step " << st << ": u is open";
+    for (std::uint32_t x = 0; x < g.u; ++x) {
+      const std::uint32_t* n0 = r.p(st, x) + 3;
+      const std::uint32_t* n1 = r.p(st, (g.v - 1) * g.u + x) + 3;
+      // dP/du = (0, 0, 1) and dP/dv = (dx, dy, 0): N = (-dy, dx, 0) / |.|; at v = 0, (-1, 0.3); at v = 2 pi, (-1, -0.3).
+      const double k = 1.0 / std::sqrt(1.09);
+      EXPECT_NEAR(f(n0[0]), -k, 1e-5) << x;
+      EXPECT_NEAR(f(n0[1]), 0.3 * k, 1e-5) << x;
+      EXPECT_NEAR(f(n1[0]), -k, 1e-5) << x;
+      EXPECT_NEAR(f(n1[1]), -0.3 * k, 1e-5) << x;
+    }
+  }
+  expect_regular_indices(r, g, fx.name);
+}
+
+/// What the seam leaves exactly as it was: open ranges (a patch, a half cylinder, a hemisphere over half the azimuth
+/// whose two ends meet only at its pole, a torus opened by 1/16 of a cell), a range collapsed to a point (every surface
+/// scaled to zero) and the limits abi.h names (a flip, a shift along the other parameter, a range closed along part of
+/// its edge). Nothing of theirs is welded, so the pass writes none of their positions.
+TEST_P(Streams, OpenRangesAndTheLimitsAreLeftAsTheyAre) {
+  using namespace seam;
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  const std::vector<float> steps = {0.0f, 0.4f, 1.3f, 2.9f};
+  auto sphere = [](auto u, auto v, auto t, auto) {
+    const auto r = 1.0 + 0.1 * pe::sin(t);
+    return std::array{r * pe::sin(v) * pe::cos(u), r * pe::sin(v) * pe::sin(u), r * pe::cos(v)};
+  };
+  std::vector<Fixture> open = {
+      fixture("patch", {21, 21, -1, 1, -1, 1}, steps,
+              [](auto x, auto y, auto t, auto) { return std::array{x, y, pe::sin(3.0 * pe::sqrt(x * x + y * y) - 2.0 * t)}; }),
+      fixture("half cylinder", {32, 6, 0, float(kPi), -1, 1}, steps,
+              [](auto u, auto z, auto t, auto) { return std::array{pe::cos(u) + 0.0 * t, pe::sin(u), z}; }),
+      fixture("hemisphere over half the azimuth", {32, 16, 0, float(kPi), 0, float(kPi / 2)}, steps, sphere),
+      fixture("torus opened by 1/16 of a cell", {48, 24, 0, float(1 - 1.0 / (16 * 47)), 0, 1}, steps,
+              [](auto u, auto v, auto t, auto) { return torus(u, v, t); }),
+      fixture("Moebius band (a flip)", {48, 6, 0, float(kTau), -1, 1}, steps,
+              [](auto u, auto w, auto t, auto) {
+                const auto r = 1.0 + 0.5 * w * pe::cos(0.5 * u) + 0.0 * t;
+                return std::array{r * pe::cos(u), r * pe::sin(u), 0.5 * w * pe::sin(0.5 * u)};
+              }),
+      fixture("a shift along v", {48, 24, 0, 1, 0, 1}, steps,
+              [](auto u, auto v, auto t, auto) { return torus(u, v + u / 23.0, t); }),  // u's end meets v's next row
+      fixture("closed along part of its edge", {48, 24, 0, 1, 0, 1}, steps,
+              [](auto u0, auto v0, auto t, auto) {
+                const auto u = u0 * kTau, w = v0 * kTau;
+                const auto r = 0.5 + 0.2 * pe::max(pe::sin(w), 0.0 * t) * u0;  // rows with sin w > 0 open, the rest closed
+                return std::array{(2.0 + r * pe::cos(w)) * pe::cos(u), (2.0 + r * pe::cos(w)) * pe::sin(u), r * pe::sin(w)};
+              }),
+  };
+  for (const Fixture& f : open) {
+    const Recorded r = record(dev(), *pp, f);
+    ASSERT_TRUE(r.o.buffer) << f.name;
+    for (std::uint32_t st = 0; st < r.o.steps; ++st) {
+      // u is open in every one; a pair of a welded range would hold equal bits, so at least one pair differs.
+      const Pairs p = pairs(r, f.grid, st, true);
+      EXPECT_LT(p.equal, p.unflagged) << f.name << " step " << st << ": u welded";
+    }
+    expect_regular_indices(r, f.grid, f.name);
+  }
+
+  // Collapsed to a point at t = 0 (a grow-from-centre's first frame), then growing. A range with no extent does not
+  // close, so at t = 0 each side keeps the bits it was evaluated to: the open patch's last column x is 1 * t, +0 at
+  // t = 0 (a weld would have given it the first column's -1 * 0 = -0), and its first step after is open too; the closed
+  // torus closes from the step after zero.
+  const std::vector<float> growing = {0.0f, 1e-4f, 0.5f, 1.0f};
+  const Fixture patch0 = fixture("patch scaled by t", {21, 21, -1, 1, -1, 1}, growing, [](auto x, auto y, auto t, auto) {
+    return std::array{t * x, t * y, t * (0.3 * pe::sin(3.0 * x) * pe::cos(2.0 * y))};
+  });
+  const Recorded rp = record(dev(), *pp, patch0);
+  ASSERT_TRUE(rp.o.buffer);
+  for (std::uint32_t y = 0; y < patch0.grid.v; ++y)
+    EXPECT_EQ(rp.p(0, y * patch0.grid.u + patch0.grid.u - 1)[0], 0u) << "row " << y << ": the last column's x is not its own +0";
+  for (std::uint32_t st = 1; st < 4; ++st) {
+    const Pairs p = pairs(rp, patch0.grid, st, true);
+    EXPECT_LT(p.equal, p.unflagged) << "step " << st;
+  }
+  expect_regular_indices(rp, patch0.grid, patch0.name);
+  const Fixture torus0 = fixture("torus scaled by t", {48, 24, 0, 1, 0, 1}, growing, [](auto u, auto v, auto t, auto) {
+    auto q = torus(u, v, 0.0 * t);
+    return std::array{t * q[0], t * q[1], t * q[2]};
+  });
+  const Recorded rt = record(dev(), *pp, torus0);
+  ASSERT_TRUE(rt.o.buffer);
+  const Pairs z = pairs(rt, torus0.grid, 0, true);
+  log_line("seam.txt", std::string(name(GetParam())) + " torus at zero scale: u pairs with equal bits " +
+                           std::to_string(z.equal) + " of " + std::to_string(z.unflagged));
+  for (std::uint32_t st = 1; st < 4; ++st) {
+    EXPECT_TRUE(pairs(rt, torus0.grid, st, true).welded()) << "step " << st;
+    EXPECT_TRUE(pairs(rt, torus0.grid, st, false).welded()) << "step " << st;
+  }
+}
+
+/// Root I3 on the seam: the same job recorded twice gives the same words.
+TEST_P(Streams, SeamIsTheSameRunToRun) {
+  using namespace seam;
+  std::string err;
+  auto pp = Prepass::create(dev(), options(GetParam()), err);
+  ASSERT_TRUE(pp) << err;
+  const Fixture f = fixture("torus", {96, 48, 0, 1, 0, 1}, {0.0f, 0.4f, 1.3f, 2.9f},
+                            [](auto u, auto v, auto t, auto) { return torus(u, v, t); });
+  const Recorded a = record(dev(), *pp, f), b = record(dev(), *pp, f);
+  ASSERT_TRUE(a.o.buffer && b.o.buffer);
+  EXPECT_EQ(a.w, b.w);
+}
+
 TEST_F(Gpu, RecordRefusesWhatItCannotRun) {
   std::string err;
   auto pp = Prepass::create(dev(), options(Evaluator::Tape), err);
