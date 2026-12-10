@@ -280,3 +280,28 @@ def test_cost_on_a_few_hundred_plays():
     elapsed = time.perf_counter() - t0
     print(f"\n{plays} plays in {elapsed * 1000:.1f} ms ({elapsed / plays * 1e6:.0f} us a play)")
     assert elapsed < 5.0
+
+
+def test_the_scenes_replace_searches_each_entry_in_full_before_the_next() -> None:
+    """Manim's `Scene.replace` (pinned 0.20.1): with `A = VGroup(B)`, `B = VGroup(p)`,
+    `C = VGroup(p)` and `add(A, C)`, `replace(p, t)` writes into `B`, the first entry
+    searched to its depth, not into `C`, the nearer layer. It also takes an existing
+    `t` out of each list it visits."""
+    from palladion.geometry import Circle, Square, Triangle
+    from palladion.mobject import VGroup
+    from palladion.timeline import Scene
+
+    p, t = Square(), Triangle()
+    b = VGroup(p)
+    a, c = VGroup(b), VGroup(p)
+    s = Scene(fps=30)
+    s.add(a, c)
+    s.replace(p, t)
+    assert b._submobjects == [t] and c._submobjects == [p]
+
+    q, u = Circle(), Triangle()
+    g = VGroup(q, u)
+    s2 = Scene(fps=30)
+    s2.add(g, u)
+    s2.replace(q, u)  # `u` leaves the scene's list and g's members, then takes q's slot
+    assert g._submobjects == [u] and list(s2._handles) == [g]

@@ -248,30 +248,43 @@ class Scene:
         return self._edit(handles, "Scene.remove", new_members, foreground=_restructured(self._foreground, gone))
 
     def replace(self, old_mobject, new_mobject) -> None:
-        """Puts `new_mobject` where `old_mobject` is: in the scene's order, or inside
-        the first handle (breadth first) whose members hold it, which changes that
-        handle's members as in Manim (ported from Manim CE 0.20.1, `scene/scene.py`;
-        licences and notice beside this file). Nothing changes when it fails."""
+        """Puts `new_mobject` where `old_mobject` is, as Manim's `Scene.replace` does
+        (ported from Manim CE 0.20.1, `scene/scene.py`; licences and notice beside this
+        file): each list visited (the scene's, then each member list it descends into)
+        first loses `new_mobject` if it holds it; then the list's own entries are
+        searched, then each entry's members in full before the next entry's; the scene's
+        list first, then the foreground list. The first slot found takes `new_mobject`.
+        Nothing changes when it fails."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
         if old_mobject is new_mobject:
             return
-        handles = [h for h in self._handles if h is not new_mobject]
-        for i, h in enumerate(handles):
-            if h is old_mobject:
-                handles[i] = new_mobject
-                self._edit(handles, "Scene.replace")
-                return
-        layer = handles
-        while layer:
-            for h in layer:
-                members = h._submobjects
-                for i, m in enumerate(members):
-                    if m is old_mobject:
-                        self._edit(handles, "Scene.replace", [(h, members[:i] + [new_mobject] + members[i + 1:])])
-                        return
-            layer = [m for h in layer for m in h._submobjects]
-        raise ValueError(f"Could not find {old_mobject} in scene")
+        edits: dict[int, tuple] = {}  # id(handle) -> (handle, its members as edited)
+
+        def members(h) -> list:
+            return list(edits[id(h)][1]) if id(h) in edits else list(h._submobjects)
+
+        def search(entries: list, put) -> bool:
+            if any(e is new_mobject for e in entries):
+                entries = [e for e in entries if e is not new_mobject]
+                put(entries)
+            for i, e in enumerate(entries):
+                if e is old_mobject:
+                    put(entries[:i] + [new_mobject] + entries[i + 1:])
+                    return True
+            for e in entries:
+                if search(members(e), lambda new, e=e: edits.__setitem__(id(e), (e, new))):
+                    return True
+            return False
+
+        lists = {"handles": list(self._handles), "foreground": list(self._foreground)}
+
+        def keep(name):
+            return lambda new: lists.__setitem__(name, new)
+
+        if not (search(lists["handles"], keep("handles")) or search(lists["foreground"], keep("foreground"))):
+            raise ValueError(f"Could not find {old_mobject} in scene")
+        self._edit(lists["handles"], "Scene.replace", list(edits.values()), foreground=lists["foreground"])
 
     def clear(self) -> Scene:
         """Takes everything off the scene, the foreground mobjects too."""
