@@ -125,30 +125,37 @@ def _check_whole(anim, compiler) -> None:
     Manim's `pointwise_become_partial` and the engine's trim both give the whole path
     there, as a lagged reveal whose rate function overshoots leaves it)."""
     what = type(anim).__name__
+    start, end = (lambda v: v <= _ROUNDOFF), (lambda v: v >= 1.0 - _ROUNDOFF)
+    trim = (("trim_start", 0, "trim_start", start), ("trim_end", 0, "trim_end", end))
+    # A plot's reveal (V7) moves a tracker of its own whose two components are its range's ends; that
+    # tracker is the Change's node, and its `visible_range` is the curve node it reveals.
+    ranged = (("value", 0, "range's start", start), ("value", 1, "range's end", end))
     seen = set()
     for _, made in anim._ready():
         for c in made:
             node = c.node
-            if id(node) in seen or c.prop not in ("trim_start", "trim_end"):
+            ends = trim if c.prop in ("trim_start", "trim_end") else ranged if (
+                c.prop == "value" and getattr(node, "visible_range", False)) else None
+            if id(node) in seen or ends is None:
                 continue
             seen.add(id(node))
-            for prop, covers in (("trim_start", lambda v: v <= _ROUNDOFF),
-                                 ("trim_end", lambda v: v >= 1.0 - _ROUNDOFF)):
+            for prop, k, name, covers in ends:
                 writers = [w for w in compiler.writers(node, prop) if w is not anim]
                 beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
                 if beside:
-                    why = f"{type(beside[0]).__name__} changes its {prop} beside it"
+                    why = f"{type(beside[0]).__name__} changes its {name} beside it"
                 elif any(compiler.before(w, anim) for w in writers):
                     held = compiler.held(node, prop, at=anim)
-                    if held is not None and covers(held[0]):
+                    if held is not None and covers(held[k]):
                         continue
-                    why = (f"its {prop} when it starts is "
-                           f"{'not known at compile' if held is None else f'{held[0]:g}'}, left by an animation "
+                    why = (f"its {name} when it starts is "
+                           f"{'not known at compile' if held is None else f'{held[k]:g}'}, left by an animation "
                            "before it")
                 else:
                     continue  # the author's value
+                shown = node if ends is trim else node.visible_range  # a plot's: the curve it reveals
                 raise NotImplementedError(
-                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
+                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {shown.type_name} {shown.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
                     "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")

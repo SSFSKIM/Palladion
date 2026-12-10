@@ -22,6 +22,13 @@ so the box follows the camera and no pan or pull-back can show the cut. A plot w
 points must reach farther than 128 frame heights from the view's centre is drawn only
 to there: give it a parameter range that stays inside, or move the view to it.
 
+**A reveal is Manim's.** `Create`, `Write` and their kin show the part of a plot that
+Manim's `pointwise_become_partial` shows, by proportion of Manim's curves (one per sample
+step, counted across the pieces): a traced plot by its own parameter range, the source
+traced over the unit parameter mapped onto a range whose ends follow the reveal; a sampled
+one by its trim, mapped to the share of its samples. A plot whose range already reads a
+value is refused there: the value is its reveal.
+
 **Reads are Manim's points.** Placement, `points` and the areas built on a graph read the
 control points Manim's construction gives (the function at Manim's sample parameters,
 joined as corners and smoothed), computed in Python when first read and carried through
@@ -32,6 +39,8 @@ point that follows the tracker.
 
 from __future__ import annotations
 
+import math
+from fractions import Fraction
 from typing import Callable
 
 import numpy as np
@@ -111,6 +120,94 @@ class _Deferred:
             fresh = ValueError(*self.args)
         fresh.add_note("raised when the plot's placement points were computed, at construction:\n" + self.where)
         raise fresh
+
+
+def _clamped(a):
+    """A proportion held to [0, 1], as Manim's `pointwise_become_partial` clips one."""
+    return X.minimum(X.maximum(a, 0.0), 1.0) if isinstance(a, Expr) else min(max(float(a), 0.0), 1.0)
+
+
+def _piecewise(knots: list, a):
+    """The value at `a` of the function linear between `knots` (`(a, v)` pairs, `a`
+    rising; two at one `a` a step there, its right value taken from that `a` on): an
+    expression of `a`, each end exact (`v0 (1 - w) + v1 w`)."""
+    segs = [(a0, v0, a1, v1) for (a0, v0), (a1, v1) in zip(knots, knots[1:]) if a1 > a0]
+
+    def on(seg):
+        a0, v0, a1, v1 = seg
+        w = (a - a0) / (a1 - a0)
+        return v0 * (1.0 - w) + v1 * w
+
+    out = on(segs[-1])
+    for seg in reversed(segs[:-1]):
+        out = X.where(a < seg[2], on(seg), out) if isinstance(a, Expr) else (on(seg) if a < seg[2] else out)
+    return out
+
+
+def _holds(node, prop: str, whole: float) -> bool:
+    """Whether the node's `prop` is the number `whole` as authored (no value of its own)."""
+    v = node.base(prop)
+    v = constant(v[0] if isinstance(v, tuple) else v)  # a constant expression is its number
+    return v is not None and float(v) == whole
+
+
+def _with_param(components, t) -> tuple:
+    """The traced `components` with their curve parameter (`param(0)`) replaced by `t`."""
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    done: dict[int, Expr] = {}
+    roots = [X.lift(c) for c in components]
+    stack = [(r, False) for r in reversed(roots)]
+    while stack:
+        e, ready = stack.pop()
+        if id(e) in done:
+            continue
+        if e.op == Op.Param and e.index == 0:
+            done[id(e)] = X.lift(t)
+        elif not e.has_param:
+            done[id(e)] = e
+        elif not ready:
+            stack.append((e, True))
+            stack.extend((a, False) for a in e.args if id(a) not in done)
+        else:
+            args = tuple(done[id(a)] for a in e.args)
+            same = all(x is y for x, y in zip(args, e.args, strict=True))
+            done[id(e)] = e if same else Expr(e.op, e.type, args, e.value, e.index, e.owner)
+    return tuple(done[id(r)] for r in roots)
+
+_ARANGE_MADE = 1 << 16  # at most this many samples are made to read np.arange's last one
+
+
+def _arange_count(t1, t2, step) -> tuple[int, float]:
+    """The length of `np.arange(t1, t2, step)` and its last value (`t1` when empty), as
+    NumPy gives them, without making the samples where there are many. The ends and step
+    stay in their own arithmetic (a float32 range counts in float32, as NumPy's does):
+    NumPy's length is `ceil((t2 - t1) / step)` in it (one where that quotient is a
+    positive zero of a nonzero span), and its i-th value `t1 + i * d` with
+    `d = (t1 + step) - t1` in its result type, which NumPy's fill may fuse into one
+    rounding: the last of a short range is read from NumPy itself, and of a long one
+    computed in exact arithmetic and rounded once (the fused form)."""
+    q = (t2 - t1) / step
+    if q == 0 and t2 != t1:
+        n = 0 if math.copysign(1.0, float(q)) < 0 else 1
+    else:
+        n = max(0, math.ceil(q)) if math.isfinite(q) else 0
+    if n == 0:
+        return 0, float(t1)
+    if n <= _ARANGE_MADE:
+        return n, float(np.arange(t1, t2, step)[-1])
+    kind = np.result_type(t1, t2, step).type
+    d = (kind(t1) + kind(step)) - kind(t1)
+    return n, float(kind(float(Fraction(n - 1) * Fraction(float(d)) + Fraction(float(t1)))))
+
+def _sample_share(pieces: list, t: float) -> float:
+    """The proportion of a sampled plot's segments (n - 1 a piece, each piece uniform in
+    its range) that ends at parameter `t`."""
+    for j, (t1, t2) in enumerate(pieces):
+        if min(t1, t2) <= t <= max(t1, t2):
+            w = 0.0 if t2 == t1 else (t - t1) / (t2 - t1)
+            return (j + w) / len(pieces)
+    raise ValueError(f"{t} lies in no piece of the plot")
 
 
 class ParametricFunction(Mobject):
@@ -222,6 +319,117 @@ class ParametricFunction(Mobject):
                 rows.append((float(x), float(y)))
         return SampledCurve(lambda i: rows[int(i)], (0, len(rows) - 1), len(rows), key=key, type_name=name,
                             **stroke)
+
+    # -- the reveal (C3 AD8; the kernel's `_reveal`, V5's reveals) -------------------------
+    def _has_own_points(self) -> bool:
+        """A plot draws its curve whatever its points read (a value that varies leaves no
+        numbers in Python, but the curve is drawn)."""
+        return True
+
+    def _copied(self) -> None:
+        """A copy makes its own reveal's tracker (the original's names the original's curve)."""
+        self.__dict__.pop("_reveal_share", None)
+        super()._copied()
+
+    def _manim_curve_knots(self) -> list[tuple[float, float]]:
+        """Where the parameter lies against the proportion of Manim's curves, which is what
+        `Create` reveals (`pointwise_become_partial`, counted across the pieces): `(a, t)`
+        pairs, `a` rising from 0 to 1, between which `t` is linear in `a`. Manim samples each
+        piece at `np.arange(t1, t2, step)` and its end, one curve between two samples, so
+        within a piece the curves are equal steps but the last, which ends at the piece's
+        end; two pairs at one `a` are a break (the parameter leaps across `2 dt`)."""
+        times = self._boundary_times()
+        pieces = []
+        for t1, t2 in zip(times[0::2], times[1::2], strict=True):
+            step = abs(self.t_step) if t2 >= t1 else -abs(self.t_step)
+            n, last = _arange_count(t1, t2, step)  # one curve from each sample, in the range's own arithmetic
+            pieces.append((float(t1), float(t2), last, n))
+        total = sum(n for *_, n in pieces)
+        if total == 0:  # a range of no length: no curve to count
+            return [(0.0, float(times[0])), (1.0, float(times[-1]))]
+        knots, c = [], 0
+        for t1, t2, last, n in pieces:
+            if n == 0:
+                continue
+            knots.append((c / total, t1))
+            if n > 1:
+                knots.append(((c + n - 1) / total, last))
+            c += n
+            knots.append((c / total, t2))
+        return knots
+
+    def _reveal(self, start, end) -> list:
+        """The part of the plot between two proportions (`Mobject._reveal`), by proportion of
+        Manim's curves as Manim's `Create` shows it.
+
+        A traced plot answers with its own parameter range: a tracker of the reveal's holds
+        the two proportions (components 0 and 1, base (0, 1)), and the changes move it. The
+        curve reads it in its range form, the curve traced at construction with its parameter
+        replaced by a range whose ends follow Manim's curves (no call of the plotting
+        function again: that would read the axes, or what a callback captured, as they are
+        now). The node takes that form when the changes are first evaluated, inside the
+        compile's transaction, so the compile's rollback puts the node back whatever it ends
+        in. A traced plot with a trim of its own is refused: its trim would cut the revealed
+        range, not the curve.
+
+        A sampled plot answers with its trim (in Proportion mode, as a path's reveal), which
+        counts its samples: each proportion is mapped to the share of samples where Manim's
+        curves end. Asked again, the same."""
+        from palladion.ir import schema_fb as fb
+        from palladion.timeline.animation import Change
+
+        if self._ranged():
+            raise NotImplementedError(
+                f"a reveal of {self!r}: its range reads a value that varies, which already shows the part of the "
+                "plot it reaches; animate the value instead (`tracker.animate.set_value(...)`), or create a plot "
+                "over a range of numbers")
+        node = self.node
+        knots = self._manim_curve_knots()
+        if isinstance(node, SampledCurve):
+            if node.trim_mode != fb.TrimMode.Proportion:  # the reveal writes shares of segments into the trim
+                raise NotImplementedError(
+                    f"a reveal of {self!r}, whose trim is measured in ArcLength mode: Manim reveals a plot by its "
+                    "proportion of curves, which that trim does not measure; reveal it with the node's trim in "
+                    "Proportion mode, or animate trim_start and trim_end")
+            times = self._boundary_times()
+            pieces = list(zip(times[0::2], times[1::2], strict=True))
+            shares = [(a, _sample_share(pieces, t)) for a, t in knots]
+            ends = (("trim_start", start), ("trim_end", end))
+            return [Change(node, prop, lambda p, cur, f=f: (_piecewise(shares, _clamped(f(p))),))
+                    for prop, f in ends if f is not None]
+        own = [prop for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)) if not _holds(node, prop, whole)]
+        if own:
+            raise NotImplementedError(
+                f"a reveal of {self!r}, which has a {' and a '.join(own)} of its own: a plot is revealed by its "
+                "parameter range, and its own trim would cut the revealed part, not the curve; reveal it without "
+                "its own trim (set the plot's x_range to the part to show), or animate trim_start and trim_end")
+        held = self.__dict__.get("_reveal_share")  # (the node, its tracker): a copy has a node of its own
+        share = held[1] if held is not None and held[0] is node else None
+        if share is None:
+            from palladion.core import Tracker
+
+            share = Tracker(label=f"the reveal of {type(self).__name__}" + (f" {node.key!r}" if node.key else ""))
+            share.value = (0.0, 1.0)
+            share.site = node.site
+            share.visible_range = node  # `ShowPartial._check`: its two components are this curve's range's ends
+            self._reveal_share = (node, share)
+
+        def ranged() -> None:
+            """The node in its range form, once per compile (the transaction restores it)."""
+            if node.__dict__.get("_range_form_of") is share:
+                return
+            lo = _piecewise(knots, _clamped(share.read("value", 0)))
+            hi = _piecewise(knots, _clamped(share.read("value", 1)))
+            u = X.param(0)
+            node.components = _with_param(node.components, lo + u * (hi - lo))
+            node.t_range = (0.0, 1.0)
+            node._range_form_of = share
+
+        def value(p, cur, start=start, end=end):
+            ranged()
+            return (cur[0] if start is None else start(p), cur[1] if end is None else end(p))
+
+        return [Change(share, "value", value)]
 
     # -- Manim's names ---------------------------------------------------------------------
     def get_function(self):
