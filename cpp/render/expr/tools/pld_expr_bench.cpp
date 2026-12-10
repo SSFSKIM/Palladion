@@ -8,7 +8,9 @@
 //    in every kernel) to its first dispatch completed and read back on the CPU, warm (the
 //    device open and the toolchain used once), median over --edits edits per expression.
 //
-//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit] [--no-seam]
+//   pld-expr-bench --backend metal|vulkan --out FILE.jsonl [--reps 30] [--edits 5] [--only frame|edit|scene] [--no-seam]
+//
+// --only scene: only examples/expr_surface's surface (64 x 96, one step), which `frame` runs after E01-E20 too.
 //
 // --no-seam records with PrepassOptions::bench.no_seam (abi.h kJobNoSeam): closed ranges left as evaluated, the
 // attribution arm of K8.s's timed block.
@@ -22,10 +24,12 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
 
+#include "palladion/eval/expr_graph.h"
 #include "palladion/eval/testing/reference_exprs.h"
 #include "palladion/render/expr/prepass.h"
 
@@ -85,19 +89,18 @@ struct Bench {
   std::ofstream& out;
   int reps, edits;
 
-  /// Median GPU ms of (evaluation + fix-up, evaluation, fix-up) over `reps` dispatches.
-  std::array<double, 3> frame(Prepass& pp, const pe::testing::ReferenceExpr& e, bool derivatives) {
+  /// Median GPU ms of (all three passes, evaluation, fix-up and flags, flags alone) over `reps` dispatches.
+  std::array<double, 4> frame(Prepass& pp, const pe::Graph& graph, std::span<const std::uint32_t> outputs, std::uint32_t params,
+                              const Grid& g, const std::vector<float>& leaves, bool derivatives, const std::string& id) {
     std::string err;
     SurfaceOptions so;
     so.derivative_stream = derivatives;
-    auto s = pp.prepare(e.graph, e.outputs, e.params, err, so);
+    auto s = pp.prepare(graph, outputs, params, err, so);
     if (!s) {
-      std::fprintf(stderr, "%s: %s\n", e.id.c_str(), err.c_str());
+      std::fprintf(stderr, "%s: %s\n", id.c_str(), err.c_str());
       std::exit(1);
     }
-    const Grid g = grid_of(e, 1024);
-    const auto leaves = leaves_of(e);
-    std::vector<double> total, eval, fix;
+    std::vector<double> total, eval, fix, flags;
     for (int r = -2; r < reps; ++r) {  // two warm-up dispatches
       rhi::CommandEncoder* enc = dev.beginCommands();
       const Outputs o = pp.record(*enc, *s, g, leaves);
@@ -110,8 +113,12 @@ struct Bench {
       total.push_back((t[3] - t[0]) * 1e-6);
       eval.push_back((t[1] - t[0]) * 1e-6);
       fix.push_back((t[3] - t[1]) * 1e-6);  // fix-up and flags
+      flags.push_back((t[3] - t[2]) * 1e-6);
     }
-    return {median(total), median(eval), median(fix)};
+    return {median(total), median(eval), median(fix), median(flags)};
+  }
+  std::array<double, 4> frame(Prepass& pp, const pe::testing::ReferenceExpr& e, bool derivatives) {
+    return frame(pp, e.graph, e.outputs, e.params, grid_of(e, 1024), leaves_of(e), derivatives, e.id);
   }
 
   /// Wall ms from the graph to its first dispatch read back, a kernel never seen:
@@ -160,7 +167,7 @@ int main(int argc, char** argv) {
     else if (a == "--only") only = next();
     else if (a == "--no-seam") no_seam = true;
     else {
-      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit] [--no-seam]\n");
+      std::fprintf(stderr, "usage: pld-expr-bench --backend metal|vulkan --out FILE [--reps N] [--edits N] [--only frame|edit|scene] [--no-seam]\n");
       return 2;
     }
   }
@@ -201,7 +208,7 @@ int main(int argc, char** argv) {
           line << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"" << e.id
                << "\",\"samples\":1048576,\"surface\":" << (e.params == 2 ? "true" : "false")
                << ",\"derivative_stream\":" << (derivatives ? "true" : "false") << ",\"total_ms\":" << f[0]
-               << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2] << "}";
+               << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2] << ",\"flags_ms\":" << f[3] << "}";
           out << line.str() << "\n";
           if (e.id[0] == 'E') {
             const std::string k = std::string(name(ev)) + (derivatives ? " with derivatives" : "");
@@ -211,6 +218,33 @@ int main(int argc, char** argv) {
           std::printf("%s\n", line.str().c_str());
           std::fflush(stdout);
         }
+    }
+  }
+  if (only.empty() || only == "frame" || only == "scene") {
+    // examples/expr_surface's surface (K8.s's timed block): its formula rebuilt here, at its resolution (64 x 96) and
+    // its preview shutter (one step), at t = 3 s (the amplitude grown, the rings travelling).
+    pe::Builder sb;
+    const auto s0 = sb.param(0), a0 = sb.param(1), t = sb.time();
+    const auto sr = 2.4 * s0, a = 6.283185307179586 * a0;
+    const auto x = sr * pe::cos(a), y = sr * pe::sin(a), r2 = x * x + y * y;
+    const auto z = 0.75 * pe::min(t / 2.0, 0.0 * t + 1.0) * pe::exp(-r2 / 4.0) * pe::cos(3.0 * pe::sqrt(r2 + 0.25) - 2.4 * t);
+    const std::uint32_t outs[3] = {x.id, y.id, z.id};
+    const Grid g{64, 96, 0, 1, 0, 1};
+    const std::vector<float> leaves = {3.0f};
+    for (Evaluator ev : {Evaluator::Tape, Evaluator::Kernel}) {
+      PrepassOptions po = options(ev);
+      po.bench.timestamps = true;
+      po.bench.no_seam = no_seam;
+      std::string err;
+      auto pp = Prepass::create(*dev, po, err);
+      const auto f = b.frame(*pp, sb.graph, outs, 2, g, leaves, false, "expr_surface");
+      std::ostringstream line;
+      line << "{\"event\":\"frame\",\"evaluator\":\"" << name(ev) << "\",\"expr\":\"expr_surface\",\"samples\":6144,\"surface\":true"
+           << ",\"derivative_stream\":false,\"total_ms\":" << f[0] << ",\"eval_ms\":" << f[1] << ",\"fixup_ms\":" << f[2]
+           << ",\"flags_ms\":" << f[3] << "}";
+      out << line.str() << "\n";
+      std::printf("%s\n", line.str().c_str());
+      std::fflush(stdout);
     }
   }
   if (only.empty() || only == "edit") {

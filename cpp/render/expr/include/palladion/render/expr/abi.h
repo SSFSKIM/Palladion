@@ -72,7 +72,7 @@
 // ulp of f32(2 pi) is 2^-25 of the closing curve's length), the second for f32 rounding
 // of a coordinate of that magnitude (a coordinate's own: a large one excuses no gap in
 // another); measured at K8.s, closed seams sit between
-// 2^-11 and 2^-9 of the bound at unit scale and at 1/4 of it for a range that starts at
+// 2^-11 and 2^-9.4 of the bound at unit scale and at 1/4 of it for a range that starts at
 // 1000 rad. Left as without the weld: a range that closes with a flip (a Moebius band) or
 // with a shift along the other parameter; a range closed along only part of its edge;
 // and a range whose end parameter is so large that its rounding passes the bound: half an
