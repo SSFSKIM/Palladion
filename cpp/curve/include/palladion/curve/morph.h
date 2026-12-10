@@ -56,6 +56,16 @@ Aligned align(std::span<const double> source, std::span<const double> target, Mo
 // verbs they are the path at t.
 std::vector<double> morph_points(const Aligned& aligned, double t);
 
+// Manim's layout of a path drawn under aligned verbs (a morph's at some progress, C3 AD15): a
+// curve per Cubic, from the pen, a Move setting the pen and a Close dropped. It is the inverse of
+// the result's layout above, so a morph's points at a progress come back as Manim's transformed
+// object holds them, padding included: Manim's object holds no closing curve, where
+// manim_points (shape_key.h), reading an SVG path, adds one to a contour whose ends differ. A
+// Line or a Quad (a trim of the drawn path can expose a closing edge as a line) is raised to a
+// cubic as manim_points raises it. A segment before any Move, an unknown verb, or points that do
+// not match the verbs throws std::invalid_argument.
+std::vector<double> aligned_manim_points(const PathD& path);
+
 // The turn a -> b -> c of three points (x, y each): +1 counter-clockwise, -1 clockwise, 0 when
 // they lie on one line. The sign is that of the determinant in real arithmetic: a floating-point
 // filter decides where it can, and otherwise the points are scaled by a power of two to unit
