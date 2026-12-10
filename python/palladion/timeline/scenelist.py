@@ -1555,8 +1555,9 @@ def _chain_text(chain: tuple, members: dict, name) -> str:
     return ", ".join(parts)
 
 
-def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tuple, members: dict,
-                   name) -> OrderRefused:
+def _branches(order: _Order, x_node, y_node) -> tuple:
+    """`(common, bx, by)`: the nearest node holding both `x_node` and `y_node` (None where
+    none does), and its two children holding each (the nodes themselves where none does)."""
     def chain(node):
         out = []
         while node is not None:
@@ -1564,12 +1565,70 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
             node = order.parents.get(id(node))
         return out
 
-    cx, cy = chain(x.node), chain(y.node)
+    cx, cy = chain(x_node), chain(y_node)
     ids_y = {id(n) for n in cy}
     k = next((k for k, n in enumerate(cx) if id(n) in ids_y), None)
     common = cx[k] if k is not None else None
-    bx = cx[k - 1] if k else x.node
-    by = cy[[id(n) for n in cy].index(id(common)) - 1] if common is not None else y.node
+    bx = cx[k - 1] if k else x_node
+    by = cy[[id(n) for n in cy].index(id(common)) - 1] if common is not None else y_node
+    return common, bx, by
+
+
+def _sequential(order: _Order, bx, by) -> tuple:
+    """The order refusal's remedy for branches `bx` and `by` (description nodes, or SDK
+    items): `(Sequential(bx, by) as text, the clause naming each anchor to take off, those
+    items)`. A Sequential places each branch after the one before, so every anchor an item
+    in either holds, and every anchor elsewhere into either, is taken off."""
+    def label(b):
+        return _label(b) if not hasattr(b, "_at") else f"{type(b).__name__} at {b.site[0]}:{b.site[1]}"
+
+    inside = _items_under(bx) + _items_under(by)
+    ids = {id(it) for it in inside}
+    pinned = [it for it in inside if _pin_of(it)]
+    root = _root_item(order)
+    for it in _items_under(root) if root is not None else ():
+        if id(it) not in ids and any(getattr(getattr(it, "_" + k, None), "item", None) is not None
+                                     and id(getattr(it, "_" + k).item) in ids for k in ("at", "until")):
+            pinned.append(it)
+    unpin = "".join(
+        f", taking off the {' and '.join(f'`.{k}`' for k in _pin_of(it))} of the {type(it).__name__} at "
+        f"{it.site[0]}:{it.site[1]}" for it in pinned)
+    if unpin:
+        unpin += (" (a Sequential places each branch after the one before, so neither keeps a time of its own, "
+                  "nor anything anchored into them)")
+    return f"Sequential({label(bx)}, {label(by)})", unpin, pinned
+
+
+def _pin_of(it) -> list:
+    return [k for k in ("at", "until") if getattr(it, "_" + k, None) is not None]
+
+
+def _items_under(node) -> list:
+    """The SDK items under `node` (a description node, or an SDK item), itself included,
+    in authored order."""
+    if hasattr(node, "_at"):
+        roots = [node]
+    else:
+        roots = [node.item] if getattr(node, "item", None) is not None else [
+            a.item for a in getattr(node, "animations", ()) if a.item is not None]
+    out, stack = [], list(reversed(roots))
+    while stack:
+        it = stack.pop()
+        out.append(it)
+        stack.extend(reversed(list(getattr(it, "items", ()))))
+    return out
+
+
+def _root_item(order: _Order):
+    node = order.events[0].node if order.events else None
+    while node is not None and order.parents.get(id(node)) is not None:
+        node = order.parents[id(node)]
+    return getattr(node, "item", None) if node is not None else None
+
+
+def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tuple, members: dict,
+                   name) -> OrderRefused:
+    common, bx, by = _branches(order, x.node, y.node)
     by_what = _label(write.animation) if write.animation is not None and write.animation.item is not None \
         else "a replacement"
     where = f"the {_label(common)}" if common is not None and common.item is not None else "a Parallel"
@@ -1579,13 +1638,7 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
             continue
         reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
     how = f" ({'; '.join(reached)})" if reached else ""
-    remedy = f"Sequential({_label(bx)}, {_label(by)})"
-    pinned = _anchored(by)
-    unpin = "".join(
-        f", taking off the {' and '.join(f'`.{k}`' for k in ('at', 'until') if getattr(it, '_' + k) is not None)} "
-        f"of the {type(it).__name__} at {it.site[0]}:{it.site[1]}" for it in pinned)
-    if unpin:
-        unpin += " (in a Sequential the second branch follows the first, so it cannot keep a time of its own)"
+    remedy, unpin, pinned = _sequential(order, bx, by)
     msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
            f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
            f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
@@ -1593,20 +1646,6 @@ def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tu
            f"those two branches of the Parallel{unpin} (or the other way round, as Manim should play them)")
     items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
     return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy, unpinned=pinned)
-
-
-def _anchored(node) -> list:
-    """The SDK items under the description `node` (a branch) that carry an anchor, in
-    authored order."""
-    roots = [node.item] if node.item is not None else [a.item for a in getattr(node, "animations", ())
-                                                         if a.item is not None]
-    out, stack = [], list(reversed(roots))
-    while stack:
-        it = stack.pop()
-        if getattr(it, "_at", None) is not None or getattr(it, "_until", None) is not None:
-            out.append(it)
-        stack.extend(reversed(getattr(it, "items", ())))
-    return out
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------
