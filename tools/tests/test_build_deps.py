@@ -107,10 +107,55 @@ def test_the_checker_names_what_lies_in_another_checkout(tmp_path):
     (root / ".claude/worktrees/k1/.git").write_text("gitdir: elsewhere\n")  # a checkout nested inside
     (root / ".claude/worktrees/k1/src/n.rs").write_text("")
     build = depfile(root, str(root / "crate/src/a b.rs"), "src/a b.rs", str(root / "crate/src/link.rs"),
-                    str(root / ".claude/worktrees/k1/src/n.rs"), "../../other/src/v.rs", "/usr/include/stdio.h")
+                    str(root / ".claude/worktrees/k1/src/n.rs"), "../../other/src/v.rs", platform_stdio())
     bad = sorted(p for _, p in check_build_deps.foreign(root, build))
     real_other = os.path.realpath(other / "src/v.rs")
     assert bad == sorted([real_other, real_other, os.path.realpath(root / ".claude/worktrees/k1/src/n.rs")]), bad
+
+
+def platform_stdio() -> str:
+    """The C library's stdio.h, as the platform SDK has it."""
+    if sys.platform == "darwin":
+        sdk = subprocess.run(["xcrun", "--show-sdk-path"], capture_output=True, text=True).stdout.strip()
+        return f"{sdk}/usr/include/stdio.h"
+    return "/usr/include/stdio.h"
+
+
+SHADOW_PROJECT = """
+cmake_minimum_required(VERSION 3.28)
+project(t CXX)
+add_executable(t main.cpp)
+target_include_directories(t SYSTEM PRIVATE "{shadow}")
+"""
+
+
+@needs_install
+def test_a_header_read_from_outside_the_four_places_is_named_with_its_object(tmp_path, monkeypatch):
+    # A header planted in a directory that is none of the checkout, the install, the
+    # toolchain and the SDK, as Homebrew's zstd.h in /usr/local/include was.
+    src, build, shadow = tmp_path / "src", tmp_path / "build", tmp_path / "shadow"
+    src.mkdir()
+    shadow.mkdir()
+    (shadow / "pld_shadow.h").write_text("constexpr int kShadow = 3;\n")
+    (src / "CMakeLists.txt").write_text(SHADOW_PROJECT.format(shadow=shadow))
+    (src / "main.cpp").write_text('#include <cstdio>\n#include <string>\n#include <pld_shadow.h>\n'
+                                  'int main() { std::printf("%d\\n", kShadow); }\n')
+    for cmd in (["cmake", "-S", src, "-B", build, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                 f"-DCMAKE_TOOLCHAIN_FILE={REPO}/cmake/toolchain.cmake"], ["cmake", "--build", build]):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        assert r.returncode == 0, r.stdout + r.stderr
+    header = os.path.realpath(shadow / "pld_shadow.h")
+    assert check_build_deps.foreign(src, build) == [("CMakeFiles/t.dir/main.cpp.o", header)]  # the rest is the platform's
+    r = subprocess.run([sys.executable, str(REPO / "tools/lib/check_build_deps.py"), str(build)],
+                       capture_output=True, text=True, cwd=src)
+    assert r.returncode == 1 and f"CMakeFiles/t.dir/main.cpp.o: {header}" in r.stderr, r.stderr
+    monkeypatch.setattr(check_build_deps, "OUTSIDE", {header: "a test's"})  # listed by path: accepted
+    assert check_build_deps.foreign(src, build) == []
+    if sys.platform == "darwin":  # the SDK is named outright, so Apple clang adds no -I/usr/local/include
+        cache = (build / "CMakeCache.txt").read_text()
+        assert "CMAKE_OSX_SYSROOT:PATH=/" in cache, cache
+        r = subprocess.run(["ninja", "-C", str(build), "-t", "commands"], capture_output=True, text=True)
+        assert "-isysroot " in r.stdout, r.stdout
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="a case-insensitive volume")
