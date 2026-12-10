@@ -125,6 +125,12 @@ class Report:
         return {"outcomes": [o.as_json() for o in self.outcomes], "walked": [o.as_json() for o in self.walked]}
 
 
+# The remedy for a ring, as the registry's CONDITIONING_CYCLE fix line words it (C1's c6.toml).
+RING_FIX = ("Break the ring: each request on it drops every first=, last=, references= or reference_video= input "
+            "that is a frame or output of a request on the ring, itself included; a video that drops first= drops "
+            "its last= too. Conditioning forward inside the ring is then yours to re-add.")
+
+
 def depends_on(manifest: Mapping[str, Any], shows: Mapping[str, Iterable[str]] = {}) -> dict[str, list[str]]:
     """Each request's dependencies: its ``asset`` sources, and the clips its conditioning frames
     show (``shows``, from the frame rows' ``within``; an id no request carries is no edge)."""
@@ -696,8 +702,7 @@ class Materializer:
             raise MaterializerError(
                 CONDITIONING_CYCLE,
                 f"{' -> '.join(ring)}: a conditioning frame shows the clip it conditions, directly or through the "
-                "others, so its input would be its own output; move the frame outside the clip's span, or break "
-                "the ring", ids=tuple(sorted(set(ring))))
+                f"others, so its input would be its own output. {RING_FIX}", ids=tuple(sorted(set(ring))))
 
     def _unbound_shown(self, shows: Iterable[tuple[str, str]], lock: LockDirectory,
                        bound_before: Mapping[str, str]) -> str | None:
