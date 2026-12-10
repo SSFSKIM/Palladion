@@ -362,3 +362,86 @@ def test_a_background_stroke_of_the_whole_after_one_of_the_typeset_alone_reaches
     for g in eq.family_members_with_points():
         assert _rgb(g.get_stroke_color(background=True)) == _rgb(BLUE)
         assert g.get_stroke_opacity(background=True) == 1.0
+
+
+# -- a match at the declared match's levels, without declaring (Manim CE 0.20.1, measured) --------
+
+MATCH_SOURCES = {
+    "a part's own paint apart from its glyphs'": lambda: palladion.MathTex("x", color=RED).set_color(
+        WHITE, family=False),
+    "an equation": lambda: palladion.MathTex("x"),
+    "an equation coloured as made": lambda: palladion.MathTex("x", color=RED),
+    "an equation's own paint": lambda: palladion.MathTex("x").set_color(RED, family=False),
+    "a part painted alone": lambda: (lambda m: (m[1].set_color(RED, family=False), m)[1])(palladion.MathTex("x", "y")),
+    "a text's own paint": lambda: palladion.Text("ab").set_color(RED, family=False),
+    "an equation with an empty part": lambda: palladion.MathTex("a", "{}", "b", color=RED),
+}
+MATCH_DESTS = {"Text": lambda: palladion.Text("ab"), "MathTex": lambda: palladion.MathTex("ab"),
+               "MathTex of two parts": lambda: palladion.MathTex("a", "b")}
+
+
+def _members_paint(t) -> list:
+    return [(_rgb(m.get_fill_color()), float(m.get_fill_opacity()), _rgb(m.get_stroke_color()),
+             float(m.get_stroke_width())) for m in t.get_family()]
+
+
+@pytest.mark.parametrize("dest", list(MATCH_DESTS))
+@pytest.mark.parametrize("source", list(MATCH_SOURCES))
+def test_a_match_of_an_undeclared_source_is_the_declared_match_and_declares_no_source(source, dest, provider) -> None:
+    lazy_source, lazy = MATCH_SOURCES[source](), MATCH_DESTS[dest]()
+    lazy.match_style(lazy_source)
+    assert not lazy_source.glyphs_declared
+    declared_source, declared = MATCH_SOURCES[source](), MATCH_DESTS[dest]()
+    declared_source.declare_glyphs()
+    declared.declare_glyphs()
+    declared.match_style(declared_source)
+    lazy.declare_glyphs()
+    assert _members_paint(lazy) == _members_paint(declared)
+
+
+def test_a_text_matched_to_an_equation_takes_its_parts_paint(provider) -> None:
+    """Manim: `Text("ab").match_style(MathTex("x", color=RED).set_color(WHITE, family=False))`
+    gives each glyph the part's paint, white at fill opacity 0; a MathTex destination's
+    glyphs take the source's red glyphs' paint."""
+    def source():
+        return palladion.MathTex("x", color=RED).set_color(WHITE, family=False)
+
+    t = palladion.Text("ab").match_style(source())
+    assert {(p[0], p[1]) for p in _glyph_paint(t)} == {(_rgb(WHITE), 0.0)}
+    m = palladion.MathTex("ab").match_style(source())
+    assert {(p[0], p[1]) for p in _glyph_paint(m)} == {(_rgb(RED), 1.0)}
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+def test_a_typeset_matched_to_itself_keeps_its_own_paint_and_its_glyphs(make, provider) -> None:
+    """Manim: `t = Text("ab").set_color(RED, family=False); t.match_style(t)` leaves the
+    parent red and the glyphs white."""
+    t = palladion.MathTex("ab") if make == "MathTex" else palladion.Text("ab")
+    t.set_color(RED, family=False)
+    t.match_style(t)
+    assert _rgb(t.get_fill_color()) == _rgb(RED) and _rgb(t.get_stroke_color()) == _rgb(RED)
+    assert {p[0] for p in _glyph_paint(t)} == {_rgb(WHITE)}
+
+
+def test_a_stroke_width_of_the_typeset_alone_is_refused_at_the_call_in_engine_units(provider) -> None:
+    from palladion import expr as X
+
+    t = palladion.Text("ab")
+    with pytest.raises(TypeError):
+        t.set_stroke(width=X.time() > 0, family=False)
+    t._resolve_for_view()  # nothing was kept to fail here
+
+
+def test_a_failed_part_assignment_leaves_no_structure_on_the_equation(provider) -> None:
+    from palladion.animation.creation import _drawn_count
+
+    e = palladion.MathTex("a", "b")
+
+    def fails(structure):
+        raise RuntimeError("assignment failed")
+
+    e.__dict__["_assign_parts"] = fails
+    with pytest.raises(RuntimeError, match="assignment failed"):
+        _drawn_count(e[0])
+    assert e._structure is None and not e.glyphs_declared
+    assert all("_part_items" not in p.__dict__ for p in e._parts)

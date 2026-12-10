@@ -77,10 +77,12 @@ from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import _guard_edit, guard_family, is_taken, is_view, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
-from palladion.mobject.style import _one_value, _paint_color, apply_style
+from palladion.mobject import manim_math as mm
+from palladion.mobject.style import STROKE_WIDTH_UNIT, _one_value, _paint_color, apply_style
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import as_point, fold, is_expr
+from palladion.theme.colors import Color
 from palladion.ir.schema_fb import ExprOp
 
 from .parts import GlyphSelection, TypesetGlyph
@@ -237,6 +239,70 @@ def _restore(snap) -> None:
     node.__dict__.clear()
     node.__dict__.update(node_state)
     node._props = props
+
+
+def _style_value(v):
+    """A style's value as plain numbers, for comparing two styles; None when a value is
+    an expression (two such styles are not known to be the same)."""
+    out = []
+    for x in np.asarray(v if isinstance(v, (list, tuple, np.ndarray)) and not isinstance(v, Color) else [v],
+                        dtype=object).ravel():
+        if x is None:
+            out.append(None)
+        elif isinstance(x, Color):
+            out.append(tuple(float(c) for c in x))
+        elif isinstance(x, (int, float, np.integer, np.floating)) and not isinstance(x, bool):
+            out.append(float(x))
+        else:
+            return None
+    return tuple(out)
+
+
+def _same_style(a: dict, b: dict) -> bool:
+    if a is b:
+        return True
+    if a.keys() != b.keys():
+        return False
+    for k in a:
+        va, vb = _style_value(a[k]), _style_value(b[k])
+        if va is None or vb is None or va != vb:
+            return False
+    return True
+
+
+class _Styled:
+    """A member of an undeclared typeset as a declared match (`match_style`) reads it,
+    without declaring: its own style, taken when made, and its members (the typeset's
+    parts or glyphs, a part's glyphs), whose number is asked of the structure only when
+    read. `each`: (the one member style, its count) for members that all draw alike."""
+
+    def __init__(self, style: dict, members: list | None = None, each=None):
+        self.style, self._members, self._each = style, members, each
+
+    def get_style(self, simple: bool = False) -> dict:
+        return dict(self.style)
+
+    @property
+    def _submobjects(self) -> list:
+        if self._members is None:
+            member, count = self._each
+            self._members = [member] * count()
+        return self._members
+
+    submobjects = _submobjects
+
+    def _resolve_for_view(self) -> None:
+        pass
+
+    def matched_member_style(self):
+        """The one style a member matched to this one gives each of its glyphs (this one's
+        members' style, or its own when it has none); None when they differ."""
+        if self._members is None and self._each is not None:
+            member = self._each[0]
+            if _same_style(member.style, self.style):
+                return self.style  # its members' number decides nothing: nothing is asked
+        styles = [m.style for m in self._submobjects] or [self.style]
+        return styles[0] if all(_same_style(styles[0], t) for t in styles[1:]) else None
 
 
 class _Selections:
@@ -455,7 +521,9 @@ class GlyphTypeset(Typeset):
                 value = _paint_color(value)
             else:
                 value = _one_value(value, name)
-                coerce(value, 1, f"{type(self.node).__name__}.{name}")  # refused here, as the node's setter would
+                # refused here, as the node's setter refuses it (`apply_style`: a width in engine units)
+                coerce(value * STROKE_WIDTH_UNIT if name == "stroke_width" else value, 1,
+                       f"{type(self.node).__name__}.{name}")
             self.__dict__["_own_paint"] = {**self.__dict__.get("_own_paint", {}), name: value}
             return
         super()._set_paint(name, value)
@@ -569,10 +637,12 @@ class GlyphTypeset(Typeset):
             return super().set_z_index(*args, **kwargs)
 
     def match_style(self, vmobject, family: bool = True):
-        """Manim's: the source's style, then member by member. A source with one paint (an
-        equation with no glyph declared and nothing added, or a mobject with no members)
-        paints this equation as a whole, which declares nothing; a source whose members
-        may differ is matched member by member, which declares this equation's glyphs."""
+        """Manim's: the source's style, then member by member. A typeset with no glyph
+        declared and nothing added is matched at the levels the declared match walks (its
+        parts or glyphs, a part's glyphs) without declaring it, and this equation declares
+        only when its glyphs come out painted differently; a mobject with no members paints
+        this equation as a whole, which declares nothing; any other source is matched
+        member by member, which declares this equation's glyphs and the source's."""
         _guard_edit(self)  # refused before the source is read: a refusal declares and asks nothing
         if not family:
             uniform = True  # Manim's non-recursive match reads only the source's own style
@@ -580,23 +650,56 @@ class GlyphTypeset(Typeset):
             uniform = vmobject._glyphs is None and not vmobject._submobjects
         else:
             uniform = not vmobject.submobjects
+        if family and uniform and isinstance(vmobject, GlyphTypeset) and not is_view(vmobject):
+            # Matched at the levels the declared match walks (the source, its parts or
+            # glyphs, a part's glyphs), the source declaring nothing; each style is taken
+            # before anything is written, so a match of itself reads what it was.
+            source = vmobject._styled()
+            if not self._match_lazily(source):
+                guard_family(self)
+                self._resolve_for_view()
+                super().match_style(source, family)
+            return self
         if uniform:
             with self._whole():
-                own = isinstance(vmobject, GlyphTypeset) and not is_view(vmobject) and vmobject._has_own_paint()
-                if family and own:
-                    # Manim's match: the source's own style on this one, its glyphs' on the
-                    # members (this one's glyphs, and what was added to it).
-                    with vmobject._as_glyphs():
-                        drawn = vmobject.get_style()
-                    self.set_style(**drawn, family=True)
-                    self.set_style(**vmobject.get_style(), family=False)
-                else:
-                    self.set_style(**vmobject.get_style(), family=family)
+                self.set_style(**vmobject.get_style(), family=family)
             return self
         guard_family(self)
         self._resolve_for_view()
         vmobject._resolve_for_view()  # matched member by member: the source's glyphs are its members too
         return super().match_style(vmobject, family)
+
+    def _styled(self) -> _Styled:
+        """It undeclared, with nothing added, as a declared match reads it (`_Styled`)."""
+        memo: dict = {}
+        with self._as_glyphs():
+            glyph = _Styled(self.get_style(), [])
+        if not self._PARTS:
+            return _Styled(self.get_style(), each=(glyph, lambda: len(self._counted_structure(memo).items)))
+        parts = [_Styled(p.get_style(), each=(glyph, lambda p=p: len(self._found(p._find, memo))))
+                 for p in self._parts]
+        return _Styled(self.get_style(), parts)
+
+    def _match_lazily(self, source: _Styled) -> bool:
+        """`match_style(source)` with no glyph declared, when every glyph of this one takes
+        the same style (else False, and nothing is written): its own style, its parts'
+        own styles, and the one style its node gives its glyphs."""
+        if self._glyphs is not None or self._submobjects:
+            return False
+        if self._PARTS:
+            pairs = list(zip(*mm.make_even(self._parts, source._submobjects or [source]), strict=True))
+            glyph = [s.matched_member_style() for _, s in pairs]
+        else:
+            glyph = [source.matched_member_style()]
+        if not glyph or any(g is None for g in glyph) or not all(_same_style(glyph[0], g) for g in glyph[1:]):
+            return False
+        _guard_edit(self)
+        self.set_style(**source.style, family=False)
+        with self._painting(True), self._whole(), self._as_glyphs():
+            self.set_style(**glyph[0], family=False)
+        for part, s in pairs if self._PARTS else ():
+            part.set_style(**s.style, family=False)
+        return True
 
     # Operations on the members' order see the logical members (the kernel's own
     # walks read the declared members only, so each declares first). Each is an author's
@@ -975,12 +1078,12 @@ class GlyphTypeset(Typeset):
         self._check_source()
         memo = {} if memo is None else memo
         structure = self._counted_structure(memo)
-        self._structure = structure
         parts = self._parts if self._PARTS else []
         key = ("parts", id(self))
-        if parts and key not in memo:
-            memo[key] = self._assign_parts(structure)
+        self._structure = structure
         try:
+            if parts and key not in memo:
+                memo[key] = self._assign_parts(structure)
             for part, idx in zip(parts, memo[key] if parts else [], strict=True):
                 part.__dict__["_part_items"] = idx
             return list(find(self))
