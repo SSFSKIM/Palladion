@@ -41,7 +41,8 @@ refused unpaired.
 rule's and a glyph assembly's at their size in em of the request, all free of where
 they stand), with the linear map its frame and its owners' draw it with, brought to unit
 height and rounded to a thousandth (`_grid`), so a stretch, a turn or a flip of the glyph
-or of its equation is another key and a move or an even scale is not, as Manim's key
+or of its equation is another key and a move or an even scale is not (but at a tie of
+the grid: the named differences below), as Manim's key
 (centred, at unit height, its aspect kept) has it. A key is a value of one glyph:
 members are grouped by it in a dict, and no two are compared otherwise. Over one face, the key is one where Manim's is: one
 glyph of the face at two sizes or in two places is one key; two letters, two; a math
@@ -58,14 +59,17 @@ provider set (`palladion.run` then measures them through the daemon) or
 refused with its own message (a scale in depth is not read: the outline has none); one
 that follows a runtime input names making it independent of the input, or a fade.
 A `key_map` entry resolves each key on its own side, and one that names no key of its
-side is refused by name (Manim skips it; C3's ruling).
+side is refused by name (a named difference, below).
 Refused because the keys may differ: rules of one box as drawn (up to its size) under
 two signatures, which is one rule at two sizes (one key in Manim's: a rule's signature
 keeps its size) or two shapes of one box (two keys in both), where the grouping changes
-the play, a lag where it changes the order of the fades included (`_refuse_split_rules`): the outlines would tell, and Python has none, so the
-remedy is `ReplacementTransform`. The library knows which rules are rectangles; a flag
-of it in `measure`'s reply (C1's) would let a rectangle be keyed by its box alone, as
-Manim's key of a rectangle is, and lift this refusal for bars.
+the play, any lag included (a key's members take one slot of it, so whether Manim keys
+them as one shows in the lag wherever they stand; this over-refuses two adjacent rules
+Manim keys as two) (`_refuse_split_rules`): the outlines would tell, and Python has
+none, so the remedy is `ReplacementTransform`, which keeps the lag. The library knows
+which rules are rectangles; a flag of it in `measure`'s reply (C1's) would let a
+rectangle be keyed by its box alone, as Manim's key of a rectangle is, and lift this
+refusal for bars.
 
 Named differences of the glyph key, which Python cannot see without the outlines: the
 font. Manim's MathTex sets text in a script position (`\\text{k}^{\\text{k}}`) in
@@ -80,9 +84,17 @@ keyed by its whole outline at its size, where Manim's font draws it from pieces 
 size variant, each keyed on its own. Manim's own rounding can key two copies of one
 glyph apart when a normalized coordinate sits on a three-decimal boundary (the
 signature keys them one). The grid here is of the glyph's map, not of its outline's
-points: two maps a stretch apart split at its boundaries, which are not Manim's (C3's
-ruling), so near a boundary two glyphs Manim keys as one are two here, or the other way;
-and two rules' boxes are compared on that grid from their measured bounds. The typesetter
+points, and the map is brought to the height its em square's image spans, which stands
+in for Manim's unit height of the glyph's own outline (Python does not hold the
+outline): two maps a stretch apart split at its boundaries, which are not Manim's (C3's
+ruling, 2026-12-10), so near a boundary two glyphs Manim keys as one are two here, or
+the other way. A move or an even scale leaves a key unchanged except where a rounded
+entry lies on a tie of the grid after float arithmetic: there the cell can change, as
+Manim's own rounding of points can. The refusal of rules of one box under two
+signatures reads the box from positioned bounds, whose noise (about 4e-6) against a
+cell of 1e-3 puts roughly one rule in a few hundred where a move can flip that
+refusal; the refusal is loud. A `key_map` entry that names no key of its side is
+refused here, where Manim skips it silently (C3's ruling). The typesetter
 places a glyph by a move and an even scale (no stretch): its map here is its frame's and
 its owners'. A glyph and a path of the
 scene's own never share a key. The glyphs are the typesetter's (V6's decomposition).
@@ -169,8 +181,10 @@ def _grid(L: np.ndarray) -> tuple:
     """`L` (the 3 x 2 map of a glyph's plane into the scene) divided by the height its
     image of the unit em square spans, `|L[1,0]| + |L[1,1]|` (Manim's `set(height=1)`, which
     a positive even scale leaves unchanged; a map of no height is kept as it is, as
-    `set(height=1)` leaves a flat shape), each entry rounded to a thousandth (Manim's
-    grid), a negative zero taken as zero."""
+    `set(height=1)` leaves a flat shape), each entry rounded to a thousandth with numpy's
+    round, half to even (Manim's grid), a negative zero taken as zero. A move or an even
+    scale leaves it unchanged except where an entry lies on a tie of the grid after float
+    arithmetic, where the cell can change, as Manim's own rounding of points can."""
     height = abs(float(L[1, 0])) + abs(float(L[1, 1]))
     unit = L / height if height > 0 else L
     return tuple(float(v) + 0.0 for v in np.round(unit, 3).ravel())
@@ -209,20 +223,12 @@ def _plane_linear(glyph) -> np.ndarray:
 
 def _cell(glyph) -> tuple:
     """A rule's box as drawn, on the key's grid (`_grid` of its edges): two rules of one
-    box up to its size share a cell."""
+    box up to its size share a cell. Used only to refuse rules of one cell under two
+    signatures (`_refuse_split_rules`), never to key: a rule is keyed as any glyph is.
+    The box is read from positioned bounds, so a move can flip a rule near a cell's
+    boundary (the module's named difference)."""
     x0, y0, x1, y1 = glyph.item.ink
     return _grid(_plane_linear(glyph) @ np.diag([x1 - x0, y1 - y0]))
-
-
-def _reorders(shapes: dict, other: dict, by_key: dict) -> bool:
-    """Whether `by_key`'s keys, taken as one (Manim's key, if one), would change the order
-    `shapes`' unmatched members (its keys `other` lacks) fade in under a lag."""
-    first = next(iter(by_key))
-    left = [k for k in shapes if k not in other]
-    joined: dict = {}
-    for k in left:
-        joined.setdefault(first if k in by_key else k, []).extend(shapes[k])
-    return [id(p) for k in left for p in shapes[k]] != [id(p) for ps in joined.values() for p in ps]
 
 
 def _is_glyph(mobject) -> bool:
@@ -320,7 +326,7 @@ class TransformMatchingShapes(ManimAnimation):
         hold, would tell. Only where the grouping changes the play: such rules on both
         sides; or on one side under `transform_mismatches`, `fade_transform_mismatches` or
         a `key_map` naming one of their keys (each groups a key's members), or under a lag
-        where their one key would change the order the side's unmatched members fade in."""
+        (a key's members take one slot of it; wherever they stand)."""
         cells: dict = {}
         for side, shapes in enumerate((source, target)):
             for k, parts in shapes.items():
@@ -332,14 +338,14 @@ class TransformMatchingShapes(ManimAnimation):
         lag = self._member.get("lag_ratio", 0)
         lagged = not (isinstance(lag, (int, float)) and lag == 0)
         for by_key in cells.values():
-            if len(by_key) < 2:
+            if len({k.shape for k in by_key}) < 2:  # one signature: no split of a box
                 continue
             sides = set().union(*by_key.values())
-            one = source if sides == {0} else target
-            if len(sides) == 2 or self.transform_mismatches or self.fade_transform_mismatches \
-                    or named & set(by_key) or lagged and _reorders(one, source if one is target else target, by_key):
+            if len(sides) == 2 or self.transform_mismatches or self.fade_transform_mismatches or lagged \
+                    or named & set(by_key):
+                k1 = next(iter(by_key))
                 part, part2 = (next(p for p in source.get(k, target.get(k, ())) if _glyph_item(p).rule)
-                               for k in list(by_key)[:2])
+                               for k in (k1, next(k for k in by_key if k.shape != k1.shape)))
                 raise NotImplementedError(
                     f"{type(self).__name__}: {part!r} and {part2!r} are rules of one box as drawn (up to its size) "
                     "under two outline signatures: Manim's key, of the outline centred and at unit height, is one "

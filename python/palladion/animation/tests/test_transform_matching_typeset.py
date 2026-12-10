@@ -457,6 +457,30 @@ def test_the_strike_refusals_remedy_builds_through_the_daemon(daemon, tmp_path) 
     assert len(morphs) == 2
 
 
+def test_the_lag_refusals_remedy_keeps_the_lag_and_builds_through_the_daemon(daemon, tmp_path) -> None:
+    """`\\cancel{x}+\\bcancel{x}` into `y` under `lag_ratio=0.5` (the strokes one box
+    under two signatures, on one side): refused by `TransformMatchingShapes` (the
+    daemon's structures as recorded), and the remedy as worded, `ReplacementTransform`
+    with the lag kept, built through the daemon."""
+    import palladion
+
+    source = r"\cancel{x}+\bcancel{x}"
+    with using_measure_provider(signed.signed()):
+        a, b = signed.make("math", source), signed.make("math", "y")
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(palladion.TransformMatchingShapes(a, b, lag_ratio=0.5), Wait(1 / 30))
+        with pytest.raises(NotImplementedError, match=SPLIT):
+            scene.to_wire()
+    with using_measure_provider(None):
+        a, b = signed.make("math", source), signed.make("math", "y")
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(palladion.ReplacementTransform(a, b, lag_ratio=0.5), Wait(1 / 30))
+        morphs = _run(scene, tmp_path)
+    assert morphs
+
+
 # -- the third read's findings ----------------------------------------------------------
 def _accounted(play, m: Model, glyphs: tuple[int, int]) -> None:
     """Every glyph of both objects is accounted for: each source glyph morphs or fades
@@ -521,25 +545,64 @@ def _sequence(source: str, *glyphs):
     return Structure(tuple(items), (SyntaxNode(None, 0, n, "ScopeRoot"), SyntaxNode(0, 0, n, "ItemCmd")))
 
 
-@pytest.mark.parametrize("order, refused", [("bar, bar, x", False), ("bar, x, bar", True)])
-def test_a_lag_refuses_rules_of_one_box_only_where_the_fade_order_changes(order, refused) -> None:
-    """Two proportional bars under two signatures, on the source's side alone, faded under
-    `lag_ratio=0.5`: whether Manim keys them as one decides their slots of the lag only
-    where something stands between them. Adjacent, the order is the same either way and
-    the play builds, each fading at its own slot; `[bar, x, bar]` is refused, and the
-    remedy as worded, `ReplacementTransform` with the lag kept, builds."""
+LAGGED = {  # the source's glyphs, L the large bar and S the small (`BARS`), in order
+    # adjacent: a known over-refusal where Manim keys the two bars two (two shapes of one
+    # box), whose fade order is then this side's; refused with the rest (the blanket rule)
+    "L, S, x": "LSx",
+    "L, x, S": "LxS",
+    "L, S, L": "LSL",
+    # the key_map takes the target's x for the w, so the source's x fades between the bars
+    "L, x, S, w; key_map w into x": "LxSw",
+}
+
+
+def _lagged_play(case: str, cls_name: str):
+    """`LAGGED[case]` played into `y` (into `x` for the key_map case, with the key_map; the
+    remedy as worded, `ReplacementTransform`, takes none) under `lag_ratio=0.5`."""
+    import palladion
+    from palladion.tex.structure import RecordedStructure
+
     big, small = BARS
-    glyphs = (big, small, "x") if order == "bar, bar, x" else (big, "x", small)
-    structures = {"A": _sequence("A", *glyphs), "y": _sequence("y", "y")}
-    if refused:
-        with pytest.raises(NotImplementedError, match=SPLIT):
-            _rule_play(structures, "A", "y", lag_ratio=0.5)
-        assert _morph_nodes(_rule_play(structures, "A", "y", "ReplacementTransform", lag_ratio=0.5))
-        return
-    m = _rule_play(structures, "A", "y", lag_ratio=0.5)
-    clips = [m.clips(m.node(f"s{i}"), fb.PropertyId.Opacity)[-1] for i in range(3)]
-    at = [round(m.clip_value(c, 0.3, (1.0,))[0], 9) for c in clips]
-    assert at[0] < at[1] < at[2], at  # one slot each, in order: the first furthest faded
+    glyphs = [big if g == "L" else small if g == "S" else g for g in LAGGED[case]]
+    target = "x" if "key_map" in case else "y"
+    with using_measure_provider(RecordedStructure({"A": _sequence("A", *glyphs), target: _sequence(target, target)})):
+        a, b = _keyed("math", "A", "s"), _keyed("math", target, "t")
+        kw = {"key_map": {a.declare_glyphs()[3]: b.declare_glyphs()[0]}} \
+            if "key_map" in case and cls_name != "ReplacementTransform" else {}
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(getattr(palladion, cls_name)(a, b, key="m", lag_ratio=0.5, **kw), Wait(1 / 30))
+        return Model(scene.to_wire())
+
+
+@pytest.mark.parametrize("case", list(LAGGED))
+def test_a_lag_refuses_rules_of_one_box_on_one_side_whatever_the_order(case) -> None:
+    """Rules of one box under two signatures, on the source's side alone, faded under
+    `lag_ratio=0.5`: whether Manim keys them as one decides their slots of the lag (a key's
+    members take one slot), whatever stands between them, so the play is refused, and the
+    remedy as worded, `ReplacementTransform` with the lag kept, builds."""
+    with pytest.raises(NotImplementedError, match=SPLIT):
+        _lagged_play(case, "TransformMatchingShapes")
+    assert _morph_nodes(_lagged_play(case, "ReplacementTransform"))
+
+
+def test_copies_of_one_rule_on_a_cell_boundary_are_no_collision() -> None:
+    """Two copies of one 20:1 rule (one signature), one on each side, stretched by 1.00049
+    and 1.00051: their keys are two (the stretch rounds to 1.000 and 1.001) and their boxes
+    one cell, but one signature is no split of a box: the play builds and both fade."""
+    from palladion import TransformMatchingShapes
+    from palladion.tex.structure import RecordedStructure
+
+    rule = (20.0, 1.0, b"R")
+    with using_measure_provider(RecordedStructure({"A": _rules("A", rule), "B": _rules("B", rule)})):
+        a, b = _keyed("math", "A", "s"), _keyed("math", "B", "t")
+        a.declare_glyphs()[0].stretch(1.00049, 0)
+        b.declare_glyphs()[0].stretch(1.00051, 0)
+        scene = Scene(fps=30)
+        scene.add(a)
+        scene.timeline = Sequential(TransformMatchingShapes(a, b, key="m"), Wait(1 / 30))
+        m = Model(scene.to_wire())
+    assert not _pairs(m) and _faded_out(m, 1) == [0]
 
 
 def _scaled_glyph(scale, cls_name: str):
