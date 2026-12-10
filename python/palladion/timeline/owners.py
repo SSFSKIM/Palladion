@@ -215,6 +215,20 @@ class Owners:
         got = self._version(id(owner), mark[0]) if mark is not None else None
         return got[0] if got is not None else None
 
+    def shown_until(self, item, owner) -> Held | None:
+        """What `owner` holds on the last frame before zero-length `item` starts: as at its
+        start, but for the clean-up of the play that ends just as it starts (in a
+        Sequential, the event right before its begin), whose frames come before it."""
+        mark = self._mark(item, "start")
+        if mark is None:
+            return None
+        n, ev = mark
+        events = self.scene_list.write_events
+        while n > 0 and events[n - 1] == ev - 1:
+            n -= 1
+        got = self._version(id(owner), n)
+        return got[0] if got is not None else None
+
     def entries(self, item, kind: str = "start") -> dict:
         """The table's entries for `item`: every member of an owner that Manim's replace
         has changed by the moment Manim begins `item` (`kind` "start"), or by a clean-up of
@@ -358,8 +372,9 @@ def refuse(compiler) -> None:
     for handle, site, what, role, holder in holds.scene_reads():  # a node's base: read for the whole scene
         until = holds.removed_by(holder)  # ... until what holds it is taken off
         if until is not None:
-            kind = "cleanup" if owners._mark(until, "cleanup") is not None else "start"
-            _judge_at(compiler, owners, edited, until, handle, site, what, role, holder, kind)
+            at_once = getattr(until, "length", None) == ("fixed", 0.0)  # its last frame is the one before
+            kind = "start" if at_once or owners._mark(until, "cleanup") is None else "cleanup"
+            _judge_at(compiler, owners, edited, until, handle, site, what, role, holder, kind, at_once)
             continue
         hit = _reach([(handle, role)], lambda h: id(h) in ever)
         if hit is not None:
@@ -367,16 +382,17 @@ def refuse(compiler) -> None:
 
 
 def _judge_at(compiler, owners: Owners, edited: set, item, handle, site, what, role, holder,
-              kind: str = "start") -> None:
+              kind: str = "start", at_once: bool = False) -> None:
     """Refuses a read through an owner whose members Manim had changed by `item`'s start
-    (or its clean-up), or changes in a branch the tree does not order against it."""
+    (or its clean-up; or, `at_once`, by the last frame before it starts), or changes in
+    a branch the tree does not order against it."""
     if owners._mark(item, kind) is None:
         return
 
     def changed(h):
         if id(h) not in edited:
             return False
-        held = owners.held(item, h, kind)
+        held = owners.shown_until(item, h) if at_once else owners.held(item, h, kind)
         return (held is not None and held.changed) or owners.unordered(item, h, kind) is not None
 
     hit = _reach([(handle, role)], changed)
@@ -384,7 +400,8 @@ def _judge_at(compiler, owners: Owners, edited: set, item, handle, site, what, r
         return
     owner = hit[3]
     loose = owners.unordered(item, owner, kind)
-    held = owners.held(item, owner, kind) if loose is None else owners.after(loose, owner)
+    held = (owners.shown_until(item, owner) if at_once else owners.held(item, owner, kind)) if loose is None \
+        else owners.after(loose, owner)
     raise _live(_Names(compiler), handle, site, what, hit, held, item=item, loose=loose,
                 holder=holder, owners=owners)
 
@@ -750,9 +767,9 @@ def _live(names: _Names, handle, site, what, hit, held: Held | None, item=None, 
                f"there, and no one read follows both.")
         if swap is not None:
             setup, change = swap
-            msg += (f" Keep this read until {at} starts, and read Manim's members from then on with a copy that takes "
-                    f"its place: write `{setup}` before the timeline, and play `{change}` just before {at}, in a "
-                    f"Sequential with it" + (f" (`Sequential({change}, {edge_text})`)" if edge_text else ""))
+            msg += (f" Keep this read until {at} ends, and read Manim's members from then on with a copy that takes "
+                    f"its place: write `{setup}` before the timeline, and play `{change}` right after {at}, in a "
+                    f"Sequential with it" + (f" (`Sequential({edge_text}, {change})`)" if edge_text else ""))
             return OwnerRefused(msg, item=item, site=site, owner=owner, members=after.members, named=named_text,
                                 replacement=replacement, rewritten=setup, swap=change)
         rewritten = names.live_rewritten(site, what, replacement) if node is not None else None

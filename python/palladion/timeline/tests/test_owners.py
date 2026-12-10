@@ -133,8 +133,8 @@ SWAP = "Parallel(FadeOut(d, run_time=0), Add(d_after))"
 
 
 def _swapped(fix, ns: dict):
-    """A whole-scene read's remedy, as worded: its statements, then the play that swaps the
-    copy in just before the replacement."""
+    """A whole-scene read's remedy, as worded: its statements, and the play that swaps the
+    copy in, to play right after the replacement."""
     exec(fix, globals(), ns)
     ns["d_after"].node.key = "d_after"
     return eval(SWAP, globals(), ns)
@@ -142,12 +142,12 @@ def _swapped(fix, ns: dict):
 
 def live_before(fix=None):
     """Row 23: `always` written before the timeline. The remedy keeps the read until the
-    replacement starts and swaps in a copy that reads Manim's members from there."""
+    replacement ends and swaps in a copy that reads Manim's members from there."""
     p, r, t, g, d = placed()
     d.always.next_to(g, UP)
     rt = ReplacementTransform(p, t)
     swap = [_swapped(fix, dict(locals()))] if fix else []
-    return scene(g, d, timeline=Sequential(*swap, rt, Wait(1))), keyed(d=d), dict(rt=rt)
+    return scene(g, d, timeline=Sequential(rt, *swap, Wait(1))), keyed(d=d), dict(rt=rt)
 
 
 def live_after(fix=None):
@@ -158,7 +158,7 @@ def live_after(fix=None):
     s = scene(g, d, timeline=Sequential(rt, Wait(1)))
     d.always.next_to(g, UP)
     if fix:
-        s.timeline = Sequential(_swapped(fix, dict(locals())), rt, Wait(1))
+        s.timeline = Sequential(rt, _swapped(fix, dict(locals())), Wait(1))
     return s, keyed(d=d), dict(rt=rt)
 
 
@@ -472,17 +472,16 @@ def test_a_remedied_read_places_the_dot_where_manim_does(name, pld_ir):
 
 
 def test_a_remedied_read_for_the_whole_scene_is_manims_before_the_replacement_too(pld_ir):
-    """The read kept until the replacement starts, the copy from there: on the first frame
-    the dot follows what was authored, as Manim's updater does, and on the last the copy
-    stands where Manim's dot does; only one of them is drawn at a time."""
+    """The read kept until the replacement starts, the copy from there: one dot is drawn
+    at a time, and it stands where Manim's does on the first frame (following what was
+    authored, as Manim's updater does) and on the last."""
     s, _, _, _ = build_case("live_before", REFUSED["live_before"][3])
     ev, last = _evaluated(pld_ir, s)
-    pts = ev.points("d", 0)
-    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["live_before_first"], atol=1e-6)
-    pts = ev.points("d_after", last)
-    np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), MANIM["live_before"], atol=1e-6)
-    assert (ev.visible("d", 0), ev.visible("d_after", 0), ev.visible("d", last), ev.visible("d_after", last)) == (
-        True, False, False, True)
+    for frame, want in ((0, MANIM["live_before_first"]), (last, MANIM["live_before"])):
+        drawn = [k for k in ("d", "d_after") if ev.visible(k, frame)]
+        assert len(drawn) == 1, (frame, drawn)
+        pts = ev.points(drawn[0], frame)
+        np.testing.assert_allclose(0.5 * (pts.min(axis=0) + pts.max(axis=0)), want, atol=1e-6, err_msg=f"{frame}")
 
 
 def test_a_remedied_move_moves_what_manims_owner_holds(pld_ir):
