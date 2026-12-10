@@ -19,9 +19,9 @@ for side in base fix; do
     (cd "$d" && env ${gpu_env[@]+"${gpu_env[@]}"} build/release/cpp/render/frame/pld_render_frame_gpu_test --gtest_filter='*Card*:*Slug*') > "$out/frame_gpu_$side.txt" 2>&1 \
       || { echo "frame_gpu_test (cards) failed on the fix"; exit 1; }
   else  # the base fails the tilted-card test and nothing else
-    (cd "$d" && env ${gpu_env[@]+"${gpu_env[@]}"} build/release/cpp/render/frame/pld_render_frame_gpu_test --gtest_filter='*Card*:*Slug*:-*TheLayersOfATiltedCard*') \
+    (cd "$d" && env ${gpu_env[@]+"${gpu_env[@]}"} build/release/cpp/render/frame/pld_render_frame_gpu_test --gtest_filter="*Card*:*Slug*${BASE_IS_FIXED:+:}${BASE_IS_FIXED:--*TheLayersOfATiltedCard*}") \
       > "$out/frame_gpu_$side.txt" 2>&1 || { echo "frame_gpu_test (cards) failed on the base"; exit 1; }
-    ! (cd "$d" && env ${gpu_env[@]+"${gpu_env[@]}"} build/release/cpp/render/frame/pld_render_frame_gpu_test --gtest_filter='*TheLayersOfATiltedCard*') \
+    [ -n "${BASE_IS_FIXED:-}" ] || ! (cd "$d" && env ${gpu_env[@]+"${gpu_env[@]}"} build/release/cpp/render/frame/pld_render_frame_gpu_test --gtest_filter='*TheLayersOfATiltedCard*') \
       > "$out/frame_gpu_${side}_tilted.txt" 2>&1 || { echo "the base passed the tilted-card test"; exit 1; }
   fi
   python3 perf/tools/cardtie/renders.py "$d" "$out/$side" \
