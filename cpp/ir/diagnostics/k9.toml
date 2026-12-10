@@ -61,3 +61,8 @@ fix = "Sequence the narrations (one after the other), or shorten what holds one 
 severity = "warning"
 summary = "Frames were rendered and delivered, but their entries in the frame cache could not be written (a full or read-only cache root); each such frame is rendered again next time."
 fix = "Free space under the cache root ($PALLADION_CACHE_DIR, else .palladion-cache/ at the project root), or make it writable."
+
+[FRAME_UNRESOLVED]
+severity = "error"
+summary = "A frame descriptor names no frame of the scene: its anchor is no generated clip's key, or the index it reaches (an index as given, or a clip's solved start or end plus the offset) is outside the scene's frames. It is never clamped."
+fix = "Name a generated clip the package declares, or move the offset or index inside the scene's frames; the message names the anchor, the index reached and the frame count."
