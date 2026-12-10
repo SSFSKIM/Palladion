@@ -282,12 +282,13 @@ class Scene:
             saved = self._save(also)
             self._saved = saved
 
-            def join(parent, child):
+            def joining(parent, child):
                 if id(parent) in saved[4] and id(child) not in saved[4]:
                     self._walk([child], saved)
                     saved[3].append(child)
 
-            N._JOINS.append(join)
+            N._JOINS.append(joining)
+            join = joining  # registered
             try:
                 yield self
             except BaseException as failure:
@@ -299,12 +300,12 @@ class Scene:
                 raise
         finally:
             self._compiling = False
-            if join is not None:
-                N._JOINS.remove(join)
             self._saved = None  # nothing of the transaction outlives the block, even a
             if saved is not None:  # reference a retained traceback of an enroll() still holds
                 for part in saved[1:]:
                     part.clear()
+            if join is not None:
+                N._JOINS.remove(join)
 
     def enroll(self, *nodes: N.Node) -> None:
         """Takes `nodes` and their subtrees into the transaction in progress
@@ -381,6 +382,7 @@ class Scene:
         leaves the two agreeing."""
         nodes, held = saved[1], saved[4]
         staged: dict[int, tuple] = {}
+        omitted: dict[int, set] = {}  # by the new node's id: held children saved elsewhere
         records = []
         stack = [(n, None) for n in roots]
         while stack:
@@ -390,8 +392,7 @@ class Scene:
             if id(n) in held or id(n) in staged:
                 state = held[id(n)] if id(n) in held else staged[id(n)][1]
                 if via is not None and state.get("parent") is not via:
-                    kept = staged[id(via)][1]
-                    kept["children"] = [c for c in kept["children"] if c is not n]
+                    omitted.setdefault(id(via), set()).add(id(n))
                 continue
             state = dict(vars(n))
             for k, v in state.items():
@@ -399,6 +400,9 @@ class Scene:
             staged[id(n)] = (n, state)
             records.extend(n._clips)
             stack.extend((c, n) for c in n.children)
+        for key, gone in omitted.items():  # one pass per new node, however many it omits
+            kept = staged[key][1]
+            kept["children"] = [c for c in kept["children"] if id(c) not in gone]
         fields = self._record(records, saved)
         for key, pair in staged.items():
             held[key] = pair[1]
@@ -438,6 +442,9 @@ class Scene:
             if id(n) not in before and n.parent is not None and id(n.parent) in before:
                 n.parent = None
         for n, state in nodes:
+            now = n.parent  # a parent the restore does not reach lets go of a node it puts elsewhere
+            if now is not None and now is not state.get("parent") and id(now) not in before:
+                now.children[:] = [c for c in now.children if c is not n]
             d = vars(n)
             d.clear()
             d.update(state)

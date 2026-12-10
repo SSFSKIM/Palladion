@@ -297,7 +297,7 @@ class Node:
                     raise ValueError(f"adding {c.type_name} under {self.type_name} would make a cycle")
                 a = a.parent
             if _JOINS:  # one check outside a transaction
-                for join in _JOINS:
+                for join in tuple(_JOINS):  # another thread's transaction may end meanwhile
                     join(self, c)
             c.parent = self
             self.children.append(c)

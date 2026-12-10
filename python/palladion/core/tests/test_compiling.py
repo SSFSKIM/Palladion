@@ -469,3 +469,38 @@ def test_an_add_outside_a_transaction_joins_nothing() -> None:
         pass
     assert not N._JOINS  # each transaction's join leaves with it
     Group().add(Group())
+
+
+def test_a_restore_unlinks_a_node_from_a_parent_it_does_not_reach() -> None:
+    """Two scenes' transactions overlapping: a node restored to its earlier place is taken off
+    the children of a parent outside the restore, so the two links agree."""
+    outer, inner = scene(), scene()
+    child = Group(key="child")
+    with pytest.raises(Boom):
+        with outer.compiling():
+            outer.root.add(child)  # joins outer: saved detached
+            with pytest.raises(Boom):
+                with inner.compiling(also=[outer.root]):
+                    raise Boom()
+            child.parent = None  # let go by a link the core did not see
+            outer.root.children.remove(child)
+            inner.root.add(child)  # inner's transaction is over: a plain link
+            raise Boom()
+    assert child.parent is None and child not in inner.root.children
+
+
+def test_enrolling_a_parent_after_many_enrolled_children_is_linear() -> None:
+    import time
+
+    def cost(k: int) -> float:
+        s = scene()
+        kids = [Group() for _ in range(k)]
+        with s.compiling():
+            s.enroll(*kids)
+            parent = Group(*kids)
+            t = time.perf_counter()
+            s.enroll(parent)
+            return time.perf_counter() - t
+
+    small, large = cost(2000), cost(16000)
+    assert large < small * 8 * 3, (small, large)  # 8x the children, well under 64x the time
