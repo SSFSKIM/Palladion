@@ -147,12 +147,13 @@ def test_the_mark_lives_while_any_taken_handle_on_the_node_does() -> None:
         w = Mobject(square.node)
         t = Scene(fps=10)
         t.timeline = Sequential(w.animate.shift(UP))
-        return weakref.ref(w)
+        return t, weakref.ref(w)
 
-    gone = temporary()
+    t, gone = temporary()
     s = Scene(fps=10)
     s.add(square)
-    s.timeline = Sequential(square.animate.shift(UP))
+    s.timeline = Sequential(square.animate.shift(UP))  # while the wrapper's scene, which took the node first, lives
+    del t
     gc.collect()
     assert gone() is None
     with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
