@@ -89,7 +89,7 @@ class TypesetGlyph(VectorFamily, Mobject):
                 self.node._props[pid] = node._props[pid]
         self._z_index = equation._z_index
         self.sheen_direction = np.array(equation.sheen_direction)
-        self._background = dict(equation._background)
+        self._background = equation._glyph_background()
         # The source it was typeset from (a number's set_value replaces it): one string,
         # shared by every glyph of the declaration, cut only when the glyph is named.
         self._typeset_from = node.source
@@ -264,6 +264,22 @@ class GlyphSelection(VGroup):
         """A view of a selection copies its members: they are resolved first, on the
         real selection, so the view never resolves against the real equation."""
         self._submobjects
+
+    def _drawn_count(self) -> int:
+        """How many members with points a walk of it has once resolved (its glyphs with
+        ink, then what it holds besides), declaring nothing: an unresolved selection of an
+        undeclared typeset counts the items its query takes in the provider's structure."""
+        eq = self._equation
+        lazy = self.__dict__.get("_lazy") or self.__dict__.get("_revision", eq._revision) != eq._revision
+        if not lazy or eq._glyphs is not None:
+            return len(self.family_members_with_points())
+        find = self._find
+        if self.__dict__.get("_revision", eq._revision) != eq._revision:
+            if self._requery is None:
+                self._submobjects  # refused, naming the change of value
+            find = self._requery(eq)
+        structure = eq._ask_structure()
+        return sum(1 for i in eq._found(find) if structure.items[i].ink is not None)
 
     @property
     def submobjects(self) -> list:

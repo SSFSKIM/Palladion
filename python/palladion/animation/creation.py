@@ -339,7 +339,7 @@ class Write(DrawBorderThenFill):
         the first read and held."""
         held = self.__dict__.get("_defaults")
         if held is None:
-            length = len(drawn_members(self.mobjects[0]))
+            length = _drawn_count(self.mobjects[0])
             held = self.__dict__["_defaults"] = ((1 if length < 15 else 2), min(4.0 / max(1.0, length), 0.2))
         return held
 
@@ -367,6 +367,26 @@ class Write(DrawBorderThenFill):
 
     def _members(self) -> list:
         return drawn_members(self.mobjects[0], inverted=self.reverse)
+
+
+def _drawn_count(subject) -> int:
+    """`len(drawn_members(subject))` as it will be once the typesets in it are declared,
+    declaring nothing (a read decides no declaration): the members with points of a
+    family walk, each once, with a typeset or a part of one counting its own glyphs
+    (`_drawn_count`, V6) instead of being walked."""
+    seen, n, stack = set(), 0, [subject]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        count = getattr(m, "_drawn_count", None)
+        if callable(count):
+            n += count()
+            continue
+        n += 1 if m._has_own_points() else 0
+        stack.extend(reversed(m._submobjects))
+    return n
 
 
 class Unwrite(Write):

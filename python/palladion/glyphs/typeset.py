@@ -16,6 +16,12 @@ source: declaring refuses a typeset whose source changed.
 **Paint** set on the whole typeset is written on its own node while it declares no
 glyphs and reaches each glyph once it does (`_paint_nodes`, which the timeline asks at
 the hand-over); each selection keeps a record of its own paint, as a Manim part does.
+Paint set on the typeset alone (`family=False`: Manim's parent, which has no points)
+changes no glyph: while the glyphs are undeclared it is kept apart from the node's paint
+(which the glyphs start from when declared), where the typeset's own reads find it, and
+it is written on the node when they are declared, where it draws nothing. Declaring is
+decided by what the timeline asks, never by a paint or a read: `_drawn_count` counts the
+glyphs a typeset would draw without declaring them.
 
 **A glyph turned off a quarter turn**: a glyph, a selection or a declared typeset refuses
 an extent read whose answer would reduce a glyph's ink box turned to the scene off a
@@ -68,6 +74,7 @@ from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import add, affine_vector
 from palladion.mobject.handle import _guard_edit, guard_family, is_taken, settling, take_with
 from palladion.mobject.membership import _PROBE, last_held, owner_of, register_owner
+from palladion.mobject.style import _one_value, _paint_color, apply_style
 from palladion.mobject.owner import LayoutOwner, Owner
 from palladion.mobject.typeset import Typeset
 from palladion.mobject.values import as_point, fold, is_expr
@@ -75,6 +82,24 @@ from palladion.ir.schema_fb import ExprOp
 
 from .parts import GlyphSelection, TypesetGlyph
 from .structure import Structure, ask_structure
+
+
+def _members_drawn(members) -> int:
+    """How many members with points a family walk of `members` has, each once, without
+    declaring: a typeset or a selection counts its own (`_drawn_count`)."""
+    seen, n, stack = set(), 0, list(reversed(members))
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        count = getattr(m, "_drawn_count", None)
+        if callable(count):
+            n += count()
+            continue
+        n += 1 if m._has_own_points() else 0
+        stack.extend(reversed(m._submobjects))
+    return n
 
 
 def _owners_up(owner) -> list:
@@ -355,24 +380,82 @@ class GlyphTypeset(Typeset):
 
     def set_fill(self, color=None, opacity=None, family: bool = True):
         reached = self._reached(family)
-        with self._whole():
+        with self._painting(family), self._whole():
             super().set_fill(color, opacity, family)
         self._paint_selections(reached, "set_fill", color, opacity)
         return self
 
     def set_stroke(self, color=None, width=None, opacity=None, background: bool = False, family: bool = True):
         reached = self._reached(family)
-        with self._whole():
+        with self._painting(family), self._whole():
+            # The background stroke is the handle's record, which the glyphs copy when
+            # declared: one set on the typeset alone leaves what they copy as it was.
+            start = self.__dict__.get("_glyphs_background")
+            if background and self._own_only() and start is None:
+                start = self.__dict__["_glyphs_background"] = dict(self._background)
             super().set_stroke(color, width, opacity, background, family)
+            if background and start is not None and not self._own_only() and self._glyphs is None:
+                for key, value in (("color", color), ("width", width), ("opacity", opacity)):
+                    if value is not None:
+                        start[key] = self._background[key]
         self._paint_selections(reached, "set_stroke", color, width, opacity, background)
         return self
 
     def fade(self, darkness: float = 0.5, family: bool = True):
         reached = self._reached(family)
-        with self._whole():
+        with self._painting(family), self._whole():
             super().fade(darkness, family)
         self._paint_selections(reached, "fade", darkness)
         return self
+
+    # -- paint of the typeset alone (`family=False`) ------------------------------------------
+    @contextlib.contextmanager
+    def _painting(self, family: bool):
+        """The outermost paint call decides whether what it writes is the typeset's own
+        (`family=False`) or the paint its glyphs are drawn with: a call made inside it
+        (Manim's `fade` sets each member alone, `set_color` sets fill then stroke) keeps
+        the outer call's decision."""
+        outer = self.__dict__.get("_paint_scope")
+        if outer is None:
+            self.__dict__["_paint_scope"] = "family" if family else "own"
+        try:
+            yield
+        finally:
+            if outer is None:
+                del self.__dict__["_paint_scope"]
+
+    def _own_only(self) -> bool:
+        """Whether a paint now is the typeset's own while its node draws its glyphs."""
+        return self._glyphs is None and self.__dict__.get("_paint_scope") == "own"
+
+    def _set_paint(self, name: str, value) -> None:
+        if self._own_only():
+            _guard_edit(self)
+            own = self.__dict__.setdefault("_own_paint", {})
+            own[name] = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+            return
+        super()._set_paint(name, value)
+        own = self.__dict__.get("_own_paint")
+        if own:
+            own.pop(name, None)  # a paint of the whole is the typeset's own too, as Manim's is
+
+    def _get_paint(self, name: str):
+        own = self.__dict__.get("_own_paint")
+        if own and name in own:
+            return own[name]
+        return super()._get_paint(name)
+
+    def _glyph_background(self) -> dict:
+        """The background stroke a glyph declared now starts from."""
+        return dict(self.__dict__.get("_glyphs_background") or self._background)
+
+    def _settle_own_paint(self) -> None:
+        """Once the glyphs are declared (each with the node's paint), the typeset's own
+        paint goes on its node, which draws nothing then."""
+        own = self.__dict__.pop("_own_paint", None)
+        self.__dict__.pop("_glyphs_background", None)
+        if own:
+            apply_style(self.node, **own)
 
     def _reached(self, family: bool):
         """The handles a paint walk of the whole equation reaches as members (None when
@@ -395,9 +478,11 @@ class GlyphTypeset(Typeset):
             if s is not None and id(s) not in reached:
                 getattr(s, method)(*args, family=False)
 
-    def fade_to(self, *args, **kwargs):
-        with self._whole():
-            return super().fade_to(*args, **kwargs)
+    def fade_to(self, color, alpha: float, family: bool = True):
+        if not family and self._glyphs is None:
+            return self  # Manim's parent has no points: a fade of it alone changes nothing
+        with self._painting(family), self._whole():
+            return super().fade_to(color, alpha, family)
 
     def set_z_index(self, *args, **kwargs):
         with self._whole():
@@ -715,6 +800,7 @@ class GlyphTypeset(Typeset):
             raise
         finally:
             del self.__dict__["_resolving"]
+        self._settle_own_paint()
         # A part or a selection the timeline took on its own while the equation was lazy
         # had no glyph to pass its mark to: it does now, so a glyph reached another way is
         # the taken selection's glyph too. When the equation itself is taken every glyph
@@ -757,6 +843,35 @@ class GlyphTypeset(Typeset):
         what a per-glyph animation (`Write`, V5) asks of an equation at the hand-over."""
         self._resolve_for_view()
         return self._in_order()
+
+    def _drawn_count(self) -> int:
+        """How many members with points a walk of it has once its glyphs are declared
+        (`family_members_with_points`): its glyphs with ink (Manim's glyphs with points),
+        and what its added members draw. Undeclared, the provider is asked for the
+        structure and no node is made: a read (`Write`'s run time) declares nothing."""
+        if self._glyphs is not None:
+            return len(self.family_members_with_points())
+        inked = sum(1 for it in self._ask_structure().items if it.ink is not None)
+        return inked + _members_drawn([m for m in self._submobjects if not self._is_own(m)])
+
+    def _found(self, find) -> list:
+        """`find(self)`, the item indices a selection takes, as they would be once the
+        glyphs are declared, without declaring them: the structure and the parts' items
+        stand in for the call only."""
+        if self._glyphs is not None:
+            return list(find(self))
+        self._check_source()
+        structure = self._ask_structure()
+        self._structure = structure
+        parts = self._parts if self._PARTS else []
+        try:
+            for part, idx in zip(parts, self._assign_parts(structure) if parts else [], strict=True):
+                part.__dict__["_part_items"] = idx
+            return list(find(self))
+        finally:
+            self._structure = None
+            for part in parts:
+                part.__dict__.pop("_part_items", None)
 
     def set_submobject_colors_by_gradient(self, *colors):
         if len(colors) > 1:
