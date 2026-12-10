@@ -107,6 +107,12 @@ class ShowPartial(_Prepared):
         _check_whole(self, compiler)
 
 
+# How far short of its side a range end may fall and still cover the path: the roundoff of
+# Manim's member progress, which at its end is `p · full - index · lag` (0.9999999999999999
+# for the last of three members at lag 0.2), kept as Manim computes it.
+_ROUNDOFF = 1e-12
+
+
 def _check_whole(anim, compiler) -> None:
     """Refuses a reveal of a path whose visible range an earlier animation left short of
     all of it, or that another animation changes beside it: Manim reveals the part of
@@ -115,9 +121,9 @@ def _check_whole(anim, compiler) -> None:
     What the author set is not refused: a forward reveal moves the end of the range and
     leaves a start the author set where it is. So an end is checked only where something
     before the reveal wrote it, and it covers the path where its value is known to reach
-    past its side (`trim_start <= 0`, `trim_end >= 1`: Manim's `pointwise_become_partial`
-    and the engine's trim both give the whole path there, as a lagged reveal whose rate
-    function overshoots leaves it)."""
+    past its side (`trim_start <= 0`, `trim_end >= 1`, each to within `_ROUNDOFF`:
+    Manim's `pointwise_become_partial` and the engine's trim both give the whole path
+    there, as a lagged reveal whose rate function overshoots leaves it)."""
     what = type(anim).__name__
     seen = set()
     for _, made in anim._ready():
@@ -126,7 +132,8 @@ def _check_whole(anim, compiler) -> None:
             if id(node) in seen or c.prop not in ("trim_start", "trim_end"):
                 continue
             seen.add(id(node))
-            for prop, covers in (("trim_start", lambda v: v <= 0.0), ("trim_end", lambda v: v >= 1.0)):
+            for prop, covers in (("trim_start", lambda v: v <= _ROUNDOFF),
+                                 ("trim_end", lambda v: v >= 1.0 - _ROUNDOFF)):
                 writers = [w for w in compiler.writers(node, prop) if w is not anim]
                 beside = [w for w in writers if not compiler.before(w, anim) and not compiler.before(anim, w)]
                 if beside:

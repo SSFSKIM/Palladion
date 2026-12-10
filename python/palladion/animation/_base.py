@@ -63,16 +63,6 @@ from palladion.timeline.animation import Animation
 from palladion.timeline.composition import Succession
 
 
-def _from_end_on(raw, p, end):
-    """`raw`, at least 1 where `p` has reached `end` (a number, or an expression of it)."""
-    from palladion import expr as X
-    from palladion.expr import Expr
-
-    if isinstance(p, Expr) or isinstance(raw, Expr):
-        return X.where(p >= end, X.maximum(raw, 1.0), raw)
-    return max(raw, 1.0) if p >= end else raw
-
-
 class HandOver:
     """Set-up at the hand-over (the module's docstring), for a leaf and a group alike."""
 
@@ -114,20 +104,11 @@ class ManimAnimation(HandOver, Animation):
         self.suspend_mobject_updating = suspend_mobject_updating
 
     def alpha(self, p, index: int = 0, count: int = 1):
-        """Manim's `get_sub_alpha`: the rate function of member `index`'s progress
-        `p · full - index · lag` (`full = (count - 1) · lag + 1`), or of 1 minus it under
-        `reverse_rate_function`. From the member's end on (`p ≥ (index · lag + 1) / full`)
-        the progress is at least 1, exactly 1 at the end: in floating point the last
-        member's `full - index · lag` can fall short of 1 (0.9999999999999999 for three
-        members at lag 0.2), which would leave a reveal's range short of the whole path.
-        Past the end it is Manim's, unclipped (a rate function sees the overshoot)."""
+        if not self.reverse_rate_function:
+            return super().alpha(p, index, count)
         lag = self.lag_ratio
-        if count <= 1 or lag == 0:
-            raw = p
-        else:
-            full = (count - 1) * lag + 1
-            raw = _from_end_on(p * full - index * lag, p, (index * lag + 1) / full)
-        return self.rate_func(1 - raw if self.reverse_rate_function else raw)
+        full = (count - 1) * lag + 1
+        return self.rate_func(1 - (p * full - index * lag))
 
     def _check(self, compiler) -> None:
         """After emission: a member this animation moves through an owner's coordinates
