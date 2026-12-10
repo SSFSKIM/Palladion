@@ -109,8 +109,11 @@ class AnimationBuilder(Animation):
         node's geometry (a warp) is not proved to come after this chain, since the points
         it moved are not where the read looks. A member's edit is taken into its owners'
         frame as it stands at the start: refused where a clip the tree proves before it
-        left a node it is drawn inside at a scale of 0 (`_collapsed_owners`)."""
+        left a node it is drawn inside at a scale of 0 (`_collapsed_owners`). A typeset's own
+        paint read from its record is refused where a paint of its whole may come before
+        it (`_own_paint_read_before`)."""
         self._collapsed_owners(compiler)
+        self._own_paint_read_before(compiler)
         for node in dict.fromkeys(self._ends_nodes):
             for w in compiler.writers(node, "geometry"):
                 if w is not self and not compiler.before(self, w):
@@ -161,6 +164,34 @@ class AnimationBuilder(Animation):
                     f"`.animate` edits {v._real!r} inside {inside}, collapsed to a scale of 0{by} before it: "
                     "through that map the edit has no measure in the member's coordinates. Edit the member before "
                     "the collapse, or edit the owner")
+
+    def _own_paint_read_before(self, compiler) -> None:
+        """Refuses a read of an undeclared typeset's own paint that the chain took from the
+        typeset's record (set on it alone before the chain was written, `_View._get_paint`)
+        where a writer of the paint that draws its glyphs is not proved to come after the
+        chain: Manim's paint of the whole sets the parent too, so the parent then holds what
+        that writer left, not the record. A chain of the whole written before this one
+        clears the record (`_View._set_paint`): only an order of writing other than the
+        order of playing, or a writer of another kind, is refused here."""
+        for v in self._views.views.values():
+            names = v.__dict__.get("_own_read")
+            if not names:
+                continue
+            real = v._real
+            nodes = {id(n): n for n in (real.node, *real._paint_nodes())}
+            for name in sorted(names):
+                for n in nodes.values():
+                    for w in compiler.writers(n, name):
+                        if w is self or compiler.before(self, w):
+                            continue
+                        by = type(w).__name__ + (f" {w.key!r}" if w.key is not None else "") \
+                            + (f" (at {w.site[0]}:{w.site[1]})" if w.site[1] > 0 else "")
+                        raise NotImplementedError(
+                            f"`.animate` on {real!r} reads its own {name} as it was set on it alone (`family=False`) "
+                            f"when the chain was written, and {by} writes the {name} of its whole before the chain "
+                            "or beside it: Manim's paint of the whole sets the parent too, so the value read is not "
+                            "the one it holds when the chain starts. Write the chains in the order they play, or set "
+                            f"its {name} in this chain before reading it")
 
     def _collapsed_beside(self, compiler, v, n) -> None:
         """Refuses an edit of a member beside a clip on the scale of `n` (a node it is drawn
@@ -546,7 +577,8 @@ class _Views:
             if k in d:
                 d[k] = dict(d[k])
         v.__dict__.update(d)
-        v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False, _drawn_whole=set())
+        v.__dict__.update(_vs=self, _real=real, _ops=[], _paint={}, _values={}, _turned=False, _drawn_whole=set(),
+                          _own_written=set(), _own_read=set())  # a typeset's own paint (`_View._get_paint`)
         if self.builder is None:  # read-only (`.live`, `at_start`): whatever path would record an edit refuses
             v.__dict__.update(_ops=_Refusing(v), _paint=_RefusingDict(v), _values=_RefusingDict(v))
         self.views[id(real)] = v
@@ -1175,7 +1207,11 @@ class _View:
 
     def _get_paint(self, name: str):
         own = self.__dict__.get("_own_paint")
-        if own and name in own:  # a typeset's own paint (`_set_paint`): what it was set to, as its own reads
+        if own and name in own and self._vs.builder is not None:  # `.live`, `at_start`: the engine's state
+            # A typeset's own paint (`_set_paint`): this chain's, or its record's as it stood when the chain
+            # was written, which a paint of its whole before the chain makes stale (`_own_paint_read_before`).
+            if name not in self.__dict__["_own_written"]:
+                self.__dict__["_own_read"].add(name)
             return own[name]
         if name in self._paint:
             v = self._paint[name]
@@ -1246,14 +1282,24 @@ class _View:
             # A typeset's own paint while its glyphs are undeclared: its own record, the real
             # one's as the direct call writes it (V6's seam), declaring nothing and drawing
             # nothing (Manim's parent has no points); the view's copy is what the chain reads.
+            # A value read from the start (a captured read) is the chain's alone: the record is
+            # a base once the glyphs are declared (`_settle_own_paint`), which cannot hold it.
             from .handle import settling
 
-            with settling(), real._painting(False):  # the timeline's edit, never the author's base edit
-                real._set_paint(name, value)
-            self.__dict__["_own_paint"] = {**(own or {}), name: real.__dict__["_own_paint"][name]}
+            if _reads_the_start(value):
+                value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
+                _drop_own(real, name)
+                self.__dict__["_own_paint"] = {**(own or {}), name: value}
+            else:
+                with settling(), real._painting(False):  # the timeline's edit, never the author's base edit
+                    real._set_paint(name, value)
+                self.__dict__["_own_paint"] = {**(own or {}), name: real.__dict__["_own_paint"][name]}
+            self.__dict__["_own_written"].add(name)
             return
         if own and name in own:  # a paint drawn is the typeset's own too, as Manim's is
             self.__dict__["_own_paint"] = {k: v for k, v in own.items() if k != name}
+        if getattr(type(real), "_own_only", None) is not None and real._glyphs is None:
+            _drop_own(real, name)  # and the real one's: a later chain reads what this one draws
         value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
@@ -1334,6 +1380,25 @@ class _View:
         """The paint this view recorded, written on `node` (one that draws the handle's
         paint, `Mobject._paint_nodes`), each from that node's own value at the start."""
         return _toward_changes(builder, index, count, node, self._paint_targets())
+
+
+def _reads_the_start(value) -> bool:
+    """Whether a paint value reads a state captured at a clip's start."""
+    from palladion.ir import schema_fb as fb
+
+    for c in (value if isinstance(value, (tuple, list)) else (value,)):
+        c = fold(c)
+        if is_expr(c) and any(leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False)
+                              for leaf in X.leaves(c)):
+            return True
+    return False
+
+
+def _drop_own(real, name: str) -> None:
+    """Drops `name` from a typeset's own record (replaced, not changed: a view shares it)."""
+    own = real.__dict__.get("_own_paint")
+    if own and name in own:
+        real.__dict__["_own_paint"] = {k: v for k, v in own.items() if k != name}
 
 
 def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, targets) -> list[Change]:

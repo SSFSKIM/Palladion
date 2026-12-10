@@ -13,6 +13,7 @@ from palladion import mobject as M
 from palladion import timeline as TL
 from palladion.animation.fading import FadeIn
 from palladion.ir import schema_fb as fb
+from palladion.mobject.style import STROKE_WIDTH_UNIT
 from palladion.mobject.typeset import using_measure_provider
 from palladion.rate import smooth
 from palladion.tex import MathTex, TexGlyph
@@ -467,3 +468,74 @@ def test_an_animate_paint_of_a_declared_equation_alone_is_recorded_on_its_node()
     np.testing.assert_allclose(pl.prop(eq, P.FillColor, 30), tuple(RED), atol=1e-6)
     for g in eq.declare_glyphs():
         assert not pl.model.clips(pl.index(g), P.FillColor)
+
+
+def _holds_a_captured_read(value) -> bool:
+    from palladion import expr as X
+    from palladion.mobject.values import fold, is_expr
+
+    for v in (value if isinstance(value, (tuple, list)) else (value,)):
+        v = fold(v)
+        if is_expr(v) and any(leaf.op == fb.ExprOp.Read and getattr(leaf.owner, "captured", False)
+                              for leaf in X.leaves(v)):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("edit", ["fade", "fade and a number"])
+def test_the_typesets_own_record_holds_only_what_a_base_can_hold(edit, composed) -> None:
+    """A paint of the typeset alone computed from the paint it has when the chain starts
+    (a captured read) is the chain's: the record a declaration settles on its node as base
+    holds no captured read, and the package is valid with the glyphs declared after it."""
+    eq = _typeset("MathTex")
+    chain = eq.animate.fade(0.5, family=False)
+    if edit == "fade and a number":
+        chain.set_stroke(width=2, family=False)  # a number beside the read: the record keeps it
+    pl = play(eq, chain, FadeIn(eq[0]))
+    assert eq.glyphs_declared
+    for name in DRAWN:
+        assert not _holds_a_captured_read(eq.node.base(name)), name
+    if edit == "fade and a number":
+        assert _same(eq.get_stroke_width(), 2.0)
+    for g in eq.declare_glyphs():
+        assert not pl.model.clips(pl.index(g), P.FillOpacity)
+
+
+def test_a_paint_of_the_whole_after_the_typesets_own_paint_is_what_a_later_chain_reads(composed) -> None:
+    """Manim: a paint of the whole sets the parent too, so the parent's own width set
+    alone before it is gone: `scale(2, scale_stroke=True)` after `set_stroke(width=4)`
+    doubles 4, not the 1 set on the typeset alone."""
+    eq = _typeset("MathTex")
+    eq.set_stroke(width=1, family=False)
+    pl = play(eq, eq.animate.set_stroke(width=4), eq.animate.scale(2, scale_stroke=True))
+    assert not eq.glyphs_declared
+    pl.by_node = {pl.index(eq): eq}  # the scale reads the width the node has when it starts
+    assert pl.prop(eq, P.StrokeWidth, 60)[0] == pytest.approx(8 * STROKE_WIDTH_UNIT)
+
+
+def test_the_typesets_own_paint_is_what_a_chain_reads_with_no_paint_of_the_whole_before_it(composed) -> None:
+    """Manim: `scale(2, scale_stroke=True)` sets the family's width from the parent's own."""
+    eq = _typeset("MathTex")
+    eq.set_stroke(width=1, family=False)
+    pl = play(eq, eq.animate.scale(2, scale_stroke=True))
+    assert pl.prop(eq, P.StrokeWidth, 30)[0] == pytest.approx(2 * STROKE_WIDTH_UNIT)
+
+
+def test_a_chain_that_read_the_typesets_own_paint_before_a_paint_of_the_whole_it_follows_is_refused(
+        composed) -> None:
+    """Written in the other order, the chain read the record before the paint of the whole
+    that plays first: the value it read is not the one Manim's parent holds then."""
+    eq = _typeset("MathTex")
+    eq.set_stroke(width=1, family=False)
+    scaled = eq.animate.scale(2, scale_stroke=True)
+    widened = eq.animate.set_stroke(width=4)
+    with pytest.raises(NotImplementedError, match="stroke_width"):
+        play(eq, widened, scaled)
+
+
+def test_a_live_read_of_a_typeset_is_the_engines_not_its_own_record(composed) -> None:
+    eq = _typeset("MathTex")
+    eq.set_fill(opacity=0.3, family=False)
+    from palladion.mobject.values import is_expr
+
+    assert is_expr(eq.live.get_fill_opacity())
