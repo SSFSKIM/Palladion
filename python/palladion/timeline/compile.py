@@ -253,6 +253,7 @@ class Compiler(PresenceMixin):
         self.frame_stretchers: dict[int, list] = {}  # node id -> (node, animation, chain) that stretch it unevenly
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
+            self._emit_base_warps()
             self.trackers()
             return
         self.present = self._present_now()
@@ -271,6 +272,7 @@ class Compiler(PresenceMixin):
         if root._at is not None:
             iv = self.at(root, self.core.seq(self.hold(root), iv, label="hold", site=root.site))
         self.core.timeline = iv
+        self._emit_base_warps()
         for wid, stand in self.stood.items():  # a pin to a wrapper is one to its stand-in
             if id(stand) in self.intervals:
                 self.intervals[wid] = self.intervals[id(stand)]
@@ -1319,6 +1321,31 @@ class Compiler(PresenceMixin):
             return False  # one holds the other
         common = pa[k][0]
         return isinstance(common, (Sequential, Succession)) and pa[k + 1][1] < pb[k + 1][1]
+
+    def _emit_base_warps(self) -> None:
+        """A typeset node's control-point edits before the timeline (`apply_function`,
+        `make_smooth`; `Typeset._base_warp_entry`), as one warp clip of length 0 at the
+        scene's first instant: the outline drawn from the first frame is the edited one,
+        and a clip that starts there (a `Homotopy`) starts from it. An equation drawn by
+        its glyph nodes has the warp on each glyph, Manim's members."""
+        from palladion.core import Glyph
+        from palladion.mobject.membership import reachable
+
+        work = []
+        for h in reachable(list(self.s._handles) + self.s._timeline_handles()):
+            got = getattr(h, "_base_warp_scene", None)
+            got = got() if got is not None else None
+            if got is not None:
+                glyphs = [c for c in h.node.children if isinstance(c, Glyph)]
+                work.append((glyphs or [h.node], *got, getattr(h.node, "site", None)))
+        if not work:
+            return
+        start = self.core.beat(0, label="the edits of outlines before the timeline")
+        root = self.core.timeline
+        self.core.timeline = start if root is None else self.core.par(start, root, label="the scene")
+        for nodes, fn, smooth, site in work:
+            for node in nodes:
+                self._exprs(node.warp(fn, during=start, smooth_handles=smooth, site=site))
 
     def _exprs(self, clip):
         from palladion.expr import Expr
