@@ -39,7 +39,7 @@ REPO = Path(__file__).resolve().parents[5]
 MALFORMED = REPO / "rust" / "palladion_typeset" / "corpus" / "malformed.jsonl"
 RECORDED = REPO / "python" / "palladion" / "tex" / "tests" / "measured_structures.json"
 CORPUS = os.environ.get("PALLADION_TYPESET_CORPUS")
-CHUNK = 64  # items per daemon call: a structured reply stays far below a frame
+CHUNK = 64  # items per call, to the daemon and the tool alike: a structured reply stays far below a frame
 
 MOVE, LINE, QUAD, CUBIC, CLOSE = 0, 1, 2, 3, 4
 
@@ -113,9 +113,11 @@ def by_daemon(client: Client, items) -> list:
 
 
 def by_tool(exe: str, items, outlines: bool = False) -> list[tool.Measured]:
+    """In the daemon's batches (`by_daemon`): a reply budget refuses a batch as a whole, so
+    the two sides are compared on equal batches."""
     out = []
-    for i in range(0, len(items), 1024):
-        out += tool.measure(items[i:i + 1024], exe, outlines=outlines)
+    for i in range(0, len(items), CHUNK):
+        out += tool.measure(items[i:i + CHUNK], exe, outlines=outlines)
     return out
 
 
