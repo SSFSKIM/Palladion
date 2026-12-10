@@ -39,16 +39,7 @@ void pose(et::Package& p, std::uint32_t node, std::uint32_t interval, std::uint3
   p.pkg->composition->layout_poses.push_back(std::move(x));
 }
 
-// The validator's refusals of the two members it does not read yet (Composition.layout_poses,
-// Baked.layout_travel), which a package with declared poses meets until the evaluator reads them.
-bool pose_refusal(const ir::Diagnostic& x) {
-  return x.code->code == "SCHEMA_MEMBER_UNIMPLEMENTED" &&
-         (x.message.find("Composition.layout_poses is not laid out yet") != std::string::npos ||
-          x.message.find("Baked.layout_travel is not laid out yet") != std::string::npos);
-}
-
-// The package validated (those two refusals aside, and nothing else) with its timing solved, or
-// none.
+// The package validated with its timing solved, or none.
 struct Solved {
   std::vector<std::uint8_t> wire;
   std::optional<ir::PackageBuild> build;
@@ -64,7 +55,6 @@ std::unique_ptr<Solved> solved(et::Package& p) {
   ir::validate_stage(*x->build, v);
   bool valid = true;
   for (const ir::Diagnostic& y : v.items()) {
-    if (pose_refusal(y)) continue;
     ADD_FAILURE() << y.code->code << ": " << y.message;
     valid = false;
   }

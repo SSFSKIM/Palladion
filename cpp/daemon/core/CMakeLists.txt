@@ -22,7 +22,14 @@ if(APPLE)
 endif()
 set_target_properties(palladiond PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
-pld_test(pld_daemon_core_test SOURCES tests/core_test.cpp DEPS pld_daemon_core pld_typeset BLAKE3::blake3)
+# The `measure` job without the daemon (K3.i): what the typesetting tool's provider asks
+# (palladion.glyphs.structure.TypesetToolProvider), so it reports what the job reports.
+add_executable(pld-measure src/pld_measure.cpp)
+target_compile_options(pld-measure PRIVATE -Wall -Wextra)
+target_link_libraries(pld-measure PRIVATE pld_daemon_core pld_typeset)
+set_target_properties(pld-measure PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+pld_test(pld_daemon_core_test SOURCES tests/core_test.cpp DEPS pld_daemon_core pld_daemon_item_outline pld_typeset BLAKE3::blake3)
 
 # A typeset item's outline as resource bytes (item_outline.h): written by K9's typeset stage,
 # hashed by the measure job (C3 AD9). Its own library, so the build stage links it without
@@ -31,10 +38,12 @@ pld_library(pld_daemon_item_outline SOURCES src/item_outline.cpp DEPS pld_ir PUB
 pld_test(pld_daemon_item_outline_test SOURCES tests/item_outline_test.cpp DEPS pld_daemon_item_outline pld_ir)
 
 # K3.c's tests: the daemon through the Python client, as separate processes
-# (tests/py/test_daemon.py). They run in this build's daemon, so the sanitize build
+# (tests/py/test_daemon.py); and K3.i's, the tool's provider against the daemon
+# (tests/py/test_tool_provider.py), whose short-lived pld-measure ends under LeakSanitizer in
+# the sanitize build (tests/lsan.supp says what it suppresses and why). They run in this build's daemon, so the sanitize build
 # runs them under AddressSanitizer and UndefinedBehaviorSanitizer.
 add_test(NAME pld_daemon_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
 set_tests_properties(pld_daemon_python PROPERTIES
-  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python"
+  ENVIRONMENT "PALLADION_DAEMON=$<TARGET_FILE:palladiond>;PALLADION_TYPESET_TOOL=$<TARGET_FILE:pld-measure>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python;LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan.supp"
   TIMEOUT 600)
