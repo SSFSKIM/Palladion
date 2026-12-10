@@ -104,9 +104,12 @@ class Item:
 
     def _prepare(self) -> None:
         """Asked of every item at the hand-over, after the scene's tree is settled and
-        before any clip is written: what an item needs of its subjects' members (an
-        equation's glyphs, which declaring asks a provider for) it asks here, since no
-        handle's members may change once the clips are being written (`handle.emitting`).
+        before any clip is written: what an item reads of its subjects' members it reads
+        here, since no handle's members may change once the clips are being written
+        (`handle.emitting`). Members an item needs declared (an equation's glyphs, which
+        declaring asks a provider for) it names in `_members_needed`, which the hand-over
+        declares before any item prepares; a declaration made here would come after an
+        earlier item had prepared.
         Every item of the tree is asked, groups' and successions' members included, in
         authored order, under `settling()`, after every handle any item names in
         `_members_needed` is declared; it is asked again at each hand-over (a scene

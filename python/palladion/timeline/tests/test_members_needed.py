@@ -25,10 +25,10 @@ class Sees(Animation):
 
 
 class Needs(Animation):
-    """Needs `what` drawn by its members."""
+    """Needs `what` drawn by its members (its subject `on`, else `what`)."""
 
-    def __init__(self, what, **kw):
-        super().__init__(what, **kw)
+    def __init__(self, what, on=None, **kw):
+        super().__init__(what if on is None else on, **kw)
         self.what = what
 
     def _members_needed(self) -> list:
@@ -67,3 +67,19 @@ def test_an_item_that_names_nothing_declares_nothing() -> None:
         s.timeline = TL.Sequential(early)
         s.to_wire()
         assert early.saw == [False] and p.asked == []
+
+
+def test_a_saved_view_of_a_collection_declares_what_its_handle_holds_now() -> None:
+    """The walk reads each handle's members after declaring it: a view saved before an
+    equation joined its collection reaches the equation."""
+    with using_measure_provider(FakeStructures()):
+        eq = MathTex("a+b")
+        g = VGroup()
+        view = g.live
+        g.add(eq)
+        early = Sees(eq)
+        s = TL.Scene(fps=30)
+        s.add(g)
+        s.timeline = TL.Sequential(early, Needs(view, on=g))
+        s.to_wire()
+        assert early.saw == [True]

@@ -489,11 +489,19 @@ class Scene:
                     adopt(on_scene)
                     if fresh and item._adopted is not None and adopted is not None:
                         adopted.append(item)
-            needed = [h for item in self._timeline_items() for h in item._members_needed()]
-            for m in reachable(needed):  # decided once, from the whole timeline, before any item prepares
+            # decided once, from the whole timeline, before any item prepares: each handle is
+            # declared before its members are read, so a view's members are its handle's now
+            stack = [h for item in self._timeline_items() for h in item._members_needed()][::-1]
+            seen: set[int] = set()
+            while stack:
+                m = stack.pop()
+                if id(m) in seen:
+                    continue
+                seen.add(id(m))
                 declare = getattr(m, "_resolve_for_view", None)
                 if declare is not None:
                     declare()
+                stack.extend(m._placed_members()[::-1])
             self._sync_root()
             handles = reachable(list(self._handles) + self._timeline_handles())
             for m in handles:
