@@ -1741,7 +1741,6 @@ TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
     sdk_stroke(p, g);
     square(p, 0.5, {0, 0}, g);
     if (remedy == Remedy::GroupOut) p.pkg->composition->nodes[g]->parent = 0;
-    return g;
     if (remedy == Remedy::OutOfFlow || by_pose) {
       auto item = std::make_unique<S::LayoutItemT>();
       item->in_flow = false;
@@ -1761,6 +1760,7 @@ TEST(ViewGroupLayout, AnItemThatHoldsTheViewGroupIsRefusedWithoutValidation) {
       x->sets.push_back(std::move(set));
       p.pkg->composition->layout_poses.push_back(std::move(x));
     }
+    return g;
   };
   for (const auto& [by_pose, deep] : {std::pair{false, false}, std::pair{true, false}, std::pair{false, true}}) {
     SCOPED_TRACE(std::string(by_pose ? "a pose sets it in the flow" : "in the flow from the start") +
