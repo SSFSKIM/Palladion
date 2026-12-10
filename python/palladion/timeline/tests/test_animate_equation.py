@@ -242,7 +242,8 @@ def test_a_paint_of_the_equation_alone_draws_on_none_of_its_glyphs(read) -> None
     if read:
         eq[0].get_center()
     pl = play(eq, eq.animate.set_fill(RED).set_fill(BLUE, family=False))
-    for g in eq.declare_glyphs():
+    assert eq.glyphs_declared == read  # the paint of the equation alone declares nothing
+    for g in (eq.declare_glyphs() if read else [eq]):  # lazy: its node draws the glyphs
         np.testing.assert_allclose(pl.prop(g, P.FillColor, 30), tuple(RED), atol=1e-6)
 
 
@@ -354,3 +355,115 @@ def test_a_views_member_list_follows_the_members_it_declares() -> None:
     assert Mobject.submobjects.fget(v) is members
     assert [type(m._real) for m in members] == [TexGlyph, TexGlyph]
 
+
+
+# -- paint of an undeclared typeset alone (`family=False`) under `.animate` ---------------------
+# Manim CE 0.20.1: the parent of a typeset has no points, so `eq.animate.set_fill(RED,
+# family=False)` draws nothing and leaves every glyph as it was; the parent's own paint
+# becomes red. As the direct call (V6's `_own_paint`), the edit declares nothing: the end
+# value goes to the typeset's own record, and the view reads that record.
+
+OWN = {
+    "set_fill": (lambda a: a.set_fill(RED, family=False), {"fill_color": RED}),
+    "set_fill opacity": (lambda a: a.set_fill(opacity=0.3, family=False), {"fill_opacity": 0.3}),
+    "set_stroke": (lambda a: a.set_stroke(BLUE, 3, family=False), {"stroke_color": BLUE, "stroke_width": 3.0}),
+    "set_color": (lambda a: a.set_color(RED, family=False), {"fill_color": RED, "stroke_color": RED}),
+    "set_opacity": (lambda a: a.set_opacity(0.25, family=False), {"fill_opacity": 0.25, "stroke_opacity": 0.25,
+                                                                  "background_opacity": 0.25}),
+}
+OWN_READ = {"fill_color": lambda m: m.get_fill_color(), "fill_opacity": lambda m: m.get_fill_opacity(),
+            "stroke_color": lambda m: m.get_stroke_color(), "stroke_width": lambda m: m.get_stroke_width(),
+            "stroke_opacity": lambda m: m.get_stroke_opacity(),
+            "background_opacity": lambda m: m.get_stroke_opacity(background=True)}
+DRAWN = ("fill_color", "fill_opacity", "stroke_color", "stroke_width", "stroke_opacity")
+PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeWidth, P.StrokeOpacity)
+
+
+@pytest.fixture
+def composed():
+    """A provider answering an equation and a text alike, recording every structure asked."""
+    from palladion.glyphs.tests.test_reveal import Composed
+
+    with using_measure_provider(Composed()) as p:
+        yield p
+
+
+def _typeset(make):
+    from palladion.text import Text
+
+    return MathTex("x", "y") if make == "MathTex" else Text("ab")
+
+
+def _same(a, b) -> bool:
+    if isinstance(a, (str, tuple)) or isinstance(b, (str, tuple)) or hasattr(b, "__iter__"):
+        return tuple(float(x) for x in _rgb(a)) == tuple(float(x) for x in _rgb(b))
+    return float(a) == pytest.approx(float(b))
+
+
+def _rgb(c) -> tuple:
+    from palladion.theme.colors import color
+
+    return tuple(float(v) for v in color(c))
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+@pytest.mark.parametrize("edit", list(OWN))
+def test_an_animate_paint_of_an_undeclared_typeset_alone_declares_nothing_and_draws_nothing(make, edit,
+                                                                                         composed) -> None:
+    t = _typeset(make)
+    base = {n: t.node.base(n) for n in DRAWN}
+    pl = play(t, OWN[edit][0](t.animate))
+    assert t._glyphs is None and not composed.asked, "the edit decided the declaration"
+    for prop in PAINT:
+        assert not pl.model.clips(pl.index(t), prop), f"a clip on the node that draws the glyphs: {prop}"
+    assert {n: t.node.base(n) for n in DRAWN} == base, "the glyphs' paint changed"
+    for name, want in OWN[edit][1].items():  # the typeset's own reads, as after the direct call
+        assert _same(OWN_READ[name](t), want), name
+
+
+@pytest.mark.parametrize("edit", list(OWN))
+def test_an_animate_paint_of_a_typeset_alone_draws_on_no_glyph_another_item_declares(edit, composed) -> None:
+    eq = _typeset("MathTex")
+    pl = play(eq, OWN[edit][0](eq.animate), FadeIn(eq[0]))
+    glyphs = eq.declare_glyphs()
+    for h in (eq, *glyphs):
+        for prop in PAINT:
+            assert not pl.model.clips(pl.index(h), prop), (h, prop)
+    for g in glyphs:
+        assert _same(g.get_fill_color(), WHITE) and _same(g.get_fill_opacity(), 1.0)
+    for name, want in OWN[edit][1].items():  # settled on the equation's node, which draws nothing
+        assert _same(OWN_READ[name](eq), want), name
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+def test_the_view_reads_the_paint_of_the_typeset_alone(make, composed) -> None:
+    t = _typeset(make)
+    t.set_fill(RED, opacity=0.4, family=False).set_stroke(BLUE, 3, family=False)
+    chain = t.animate
+    v = chain._views.view(t)
+    assert _same(v.get_fill_color(), RED) and _same(v.get_fill_opacity(), 0.4)
+    assert _same(v.get_stroke_color(), BLUE) and _same(v.get_stroke_width(), 3.0)
+    chain.fade(0.5, family=False)  # Manim's fade of the parent alone, from the parent's own opacity
+    assert _same(v.get_fill_opacity(), 0.2) and _same(t.get_fill_opacity(), 0.2)
+    assert t._glyphs is None and not composed.asked
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+def test_the_view_reads_its_chains_last_paint_of_the_typeset_alone(make, composed) -> None:
+    t = _typeset(make)
+    chain = t.animate.set_fill(BLUE).set_fill(RED, family=False)
+    assert _same(chain._views.view(t).get_fill_color(), RED)
+    t = _typeset(make)
+    t.set_fill(RED, family=False)
+    chain = t.animate.set_fill(BLUE)  # the whole: the parent's own fill too, as Manim's walk sets it
+    assert _same(chain._views.view(t).get_fill_color(), BLUE)
+    assert t._glyphs is None and not composed.asked
+
+
+def test_an_animate_paint_of_a_declared_equation_alone_is_recorded_on_its_node() -> None:
+    eq = MathTex("x", "y")
+    eq.declare_glyphs()
+    pl = play(eq, eq.animate.set_fill(RED, family=False))
+    np.testing.assert_allclose(pl.prop(eq, P.FillColor, 30), tuple(RED), atol=1e-6)
+    for g in eq.declare_glyphs():
+        assert not pl.model.clips(pl.index(g), P.FillColor)

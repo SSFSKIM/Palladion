@@ -70,11 +70,12 @@ FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "s
                   "add_background_rectangle")
 ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
-# has its handles rebound to the chain's views, `_Views._make`).
+# has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
+# is copied once: the chain's own record, whose later edits the real one's does not follow.
 VIEW_BOOKKEEPING = frozenset(("_submobjects", "_parents", "_taken_by", "_read_only", "_style", "_background", "_pts",
                               "_points", "_z_index", "_visible", "node", "_vs", "_real", "_ops", "_paint", "_values",
                               "_turned", "_members_seen", "_made_from", "_on_demand", "_drawn_whole",
-                              "_members_view"))
+                              "_members_view", "_own_paint"))
 # Manim's methods that place or transform the handle as a whole: on a container, its own node,
 # which carries its members (every other call of a chain is taken to edit the family).
 NODE_ONLY = frozenset((
@@ -1136,22 +1137,46 @@ class _View:
                           else ".live")
 
     # A paint of the handle alone (`family=False`) on one whose members are declared on
-    # demand: Manim's has no points of its own, so it declares first and the paint stays
-    # its own, drawn by none of its members.
+    # demand: Manim's has no points of its own, so the paint stays its own, drawn by none
+    # of its members. An undeclared typeset keeps it in its own record (`_own_alone`) and
+    # declares nothing, as the direct call does; any other declares first.
     def set_fill(self, *args, **kwargs):
-        if self.__dict__["_on_demand"] and not kwargs.get("family", args[2] if len(args) > 2 else True):
+        if self.__dict__["_on_demand"] and not kwargs.get("family", args[2] if len(args) > 2 else True) \
+                and not self._own_alone():
             self._resolve_for_view()
         return super().set_fill(*args, **kwargs)
 
     def set_stroke(self, *args, **kwargs):
-        if self.__dict__["_on_demand"] and not kwargs.get("family", args[4] if len(args) > 4 else True):
+        family = kwargs.get("family", args[4] if len(args) > 4 else True)
+        if self.__dict__["_on_demand"] and not family and not self._own_alone():
             self._resolve_for_view()
-        return super().set_stroke(*args, **kwargs)
+        out = super().set_stroke(*args, **kwargs)
+        if not family and kwargs.get("background", args[3] if len(args) > 3 else False) and self._own_alone():
+            # its background stroke is the handle's record, not `_set_paint`'s: the real one takes it as the
+            # direct call does (the view's copy is what the chain reads)
+            from .handle import settling
+
+            real = self._real
+            with settling():
+                type(real).set_stroke(real, *args, **kwargs)
+        return out
+
+    def _own_alone(self) -> bool:
+        """Whether a paint now is of the handle alone and the real one keeps it in its own
+        record, drawn by nothing (V6's `_own_paint`): a typeset whose glyphs are not
+        declared, painted under no paint of its whole (the outermost call decides,
+        `GlyphTypeset._painting`)."""
+        real = self._real
+        return getattr(type(real), "_own_only", None) is not None and real._glyphs is None \
+            and self.__dict__.get("_paint_scope", "own") == "own"
 
     def _lower_to_node(self) -> None:
         self._view()
 
     def _get_paint(self, name: str):
+        own = self.__dict__.get("_own_paint")
+        if own and name in own:  # a typeset's own paint (`_set_paint`): what it was set to, as its own reads
+            return own[name]
         if name in self._paint:
             v = self._paint[name]
             return v * (1 / STROKE_WIDTH_UNIT) if name == "stroke_width" else v  # recorded in engine units
@@ -1215,8 +1240,21 @@ class _View:
         """A paint target, as the handle's own setter (`StyleMixin._set_paint`) would
         write it: on the node's paint, or a surface's fill on its material
         (`MATERIAL_PAINT`); what the handle's setter refuses is refused here too."""
-        value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
         real = self._real
+        own = self.__dict__.get("_own_paint")
+        if self._own_alone():
+            # A typeset's own paint while its glyphs are undeclared: its own record, the real
+            # one's as the direct call writes it (V6's seam), declaring nothing and drawing
+            # nothing (Manim's parent has no points); the view's copy is what the chain reads.
+            from .handle import settling
+
+            with settling(), real._painting(False):  # the timeline's edit, never the author's base edit
+                real._set_paint(name, value)
+            self.__dict__["_own_paint"] = {**(own or {}), name: real.__dict__["_own_paint"][name]}
+            return
+        if own and name in own:  # a paint drawn is the typeset's own too, as Manim's is
+            self.__dict__["_own_paint"] = {k: v for k, v in own.items() if k != name}
+        value = _paint_color(value) if name.endswith("color") else _one_value(value, name)
         if self._paints() or (self._material() and name in MATERIAL_PAINT):
             self._paint[name] = value * STROKE_WIDTH_UNIT if name == "stroke_width" else value
             own = real.node
