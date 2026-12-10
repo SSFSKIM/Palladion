@@ -1,15 +1,18 @@
 // The daemon's frame cache, encode and frame jobs in process, on this host's device (K9.c): what
 // a render-side job serves from <cache root>/frames/ and what it reports for it, the readback
 // stream against the raw frames bit for bit, the hardware stream on the zero-copy path, and the
-// frame job's render key on a hit and a miss.
+// frame job's render key on a hit and a miss; and through the encode job's test seam
+// (encode_seam.h), a sink that fails mid-stream or cannot be made.
 #include <gtest/gtest.h>
 
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <stdexcept>
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "encode_seam.h"
 #include "jobs_fixture.h"
 #include "skeleton_package.h"
 #include "palladion/media/process.h"
@@ -258,6 +261,82 @@ TEST(CacheJobsGpu, TheHardwareStreamOnTheZeroCopyPathAndFromTheCache) {
   EXPECT_EQ(w->cached(), 24u);
   EXPECT_EQ(count(out), 24);
   EXPECT_EQ(w->backend_errors(), 0u);
+}
+
+// A sink that passes its first `pass` frames to the real one, then throws from record(), as the
+// readback sink does when an allocation fails: the device's encoder is open at the throw.
+class RecordThrows final : public media::FrameSink {
+ public:
+  RecordThrows(std::unique_ptr<media::FrameSink> inner, int pass) : inner_(std::move(inner)), pass_(pass) {}
+  const media::VideoFormat& format() const override { return inner_->format(); }
+  bool record(rhi::CommandEncoder& enc, rhi::Texture& target) override {
+    if (pass_-- <= 0) throw std::runtime_error("test: record threw");
+    return inner_->record(enc, target);
+  }
+  void submitted(rhi::SubmitSerial s) override { inner_->submitted(s); }
+  bool finish() override { return inner_->finish(); }
+  media::SinkStats stats() const override { return inner_->stats(); }
+  std::string error() const override { return inner_->error(); }
+
+ private:
+  std::unique_ptr<media::FrameSink> inner_;
+  int pass_;
+};
+
+// Sets the encode job's seam for one scope, cleared however the scope ends.
+struct SinkSeam {
+  explicit SinkSeam(palladion::daemon::jobs::detail::EncodeSinkWrapper w) {
+    palladion::daemon::jobs::detail::encode_sink_wrapper() = std::move(w);
+  }
+  ~SinkSeam() { palladion::daemon::jobs::detail::encode_sink_wrapper() = nullptr; }
+};
+
+// Files in `dir` (not below it) whose name marks a stream's temporary.
+std::size_t temporaries(const fs::path& dir) {
+  std::size_t n = 0;
+  for (const auto& f : fs::directory_iterator(dir))
+    if (f.path().filename().string().find(".tmp") != std::string::npos) ++n;
+  return n;
+}
+
+// A record() that throws leaves the device's encoder open unless the job submits it; both
+// backends refuse the next beginCommands while one is open, so the next job on the device fails.
+TEST(CacheJobsGpu, ASinkWhoseRecordThrowsLeavesTheDeviceToTheNextJob) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  const fs::path out = s.daemon.dir / "scene.mkv";
+  {
+    SinkSeam seam([](std::unique_ptr<media::FrameSink> inner) -> std::unique_ptr<media::FrameSink> {
+      return std::make_unique<RecordThrows>(std::move(inner), 2);
+    });
+    expect_refused([&] { s.encode(out, "readback", false); }, "test: record threw");
+  }
+  EXPECT_FALSE(fs::exists(out));
+  EXPECT_EQ(temporaries(s.daemon.dir), 0u);
+  // The same device serves the next jobs: an encode, then a render.
+  const auto* e = s.encode(out, "readback", false);
+  ASSERT_TRUE(e->outcome()->ok()) << diagnostics(e->outcome());
+  EXPECT_EQ(e->frames(), 8u);
+  EXPECT_EQ(e->backend_errors(), 0u);
+  const auto* r = s.render(s.daemon.dir / "after", false);
+  ASSERT_TRUE(r->outcome()->ok()) << diagnostics(r->outcome());
+  EXPECT_EQ(r->backend_errors(), 0u);
+}
+
+// A sink that cannot be made leaves no temporary behind (the NV12 file is created before it).
+TEST(CacheJobsGpu, NoSinkLeavesNoTemporary) {
+  if (!have_device()) GTEST_SKIP();
+  Scene s;
+  for (const char* sink : {"nv12", "readback"}) {
+    SCOPED_TRACE(sink);
+    const fs::path out = s.daemon.dir / (std::string("scene.") + (sink == std::string("nv12") ? "nv12" : "mkv"));
+    {
+      SinkSeam seam([](std::unique_ptr<media::FrameSink>) { return std::unique_ptr<media::FrameSink>(); });
+      expect_refused([&] { s.encode(out, sink, false); }, std::string("no ") + sink + " sink");
+    }
+    EXPECT_FALSE(fs::exists(out));
+    EXPECT_EQ(temporaries(s.daemon.dir), 0u);
+  }
 }
 
 }  // namespace

@@ -86,9 +86,15 @@ requirements and never relaxes a plan.
   first build on a host is therefore cold.
   - An incremental build trusts the dependencies each compile recorded.
   - The `build` and `build-sanitize` jobs end with `tools/lib/py tools/lib/check_build_deps.py
-    build/<preset>`, which fails if any recorded dependency lies in another checkout, or if
+    build/<preset>`, which fails if any recorded dependency lies outside this checkout, the
+    install the build was configured against, the toolchain and the platform SDK (another
+    checkout's file, or a header from `/usr/local` or Homebrew), naming the object; or if
     `CMakeCache.txt` names a program the install provides (`python3`, `flatc`, ...) from
-    elsewhere. Remove such a build directory.
+    elsewhere. Remove a build directory that read another checkout. A file a build must read
+    from elsewhere is listed in that file's `OUTSIDE`, by path, with its objects and why.
+  - On macOS the toolchain names the SDK outright (`CMAKE_OSX_SYSROOT`): without it Apple
+    clang searches `/usr/local/include` ahead of the install's headers. `tools/env` clears
+    `CPATH` and the other include path variables.
   - Run that check on a build directory you suspect.
   - The toolchain resolves a program the install provides from the install, whatever `PATH`
     the configure runs under, and names the install's Python to `find_package(Python3)`.
