@@ -48,6 +48,7 @@ class GenerationWarning(UserWarning):
         if registry()[code].severity != "warning":  # a KeyError for a code no registry file defines
             raise ValueError(f"{code} is not a warning code")
         self.code, self.asset_id, self.text = code, asset_id, message
+        self.reissued = False  # True for a declaration's warning given again with the requests
         super().__init__(f"{code}: {asset_id}: {message}")
 
 
@@ -641,7 +642,9 @@ def check_requests(scene) -> None:
     placed = {it.asset_id for it in scene._timeline_items() if isinstance(it, GeneratedVideo)}
     for g in scene.generated:
         for code, message, file, line in g.__dict__.get("_warned", ()):
-            warnings.warn_explicit(GenerationWarning(code, g.asset_id, message), GenerationWarning, file, line)
+            again = GenerationWarning(code, g.asset_id, message)
+            again.reissued = True  # shown at its declaration: the runner records it without showing it again
+            warnings.warn_explicit(again, GenerationWarning, file, line)
         if isinstance(g, GeneratedVideo) and g.asset_id not in placed:
             file, line = g.declared_at
             warnings.warn_explicit(GenerationWarning(

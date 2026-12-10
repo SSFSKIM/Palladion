@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
+import sys
 import warnings
 from pathlib import Path
 
@@ -131,3 +133,47 @@ def test_a_failed_build_reports_no_generated(tmp_path, monkeypatch) -> None:
     s.timeline = s.video("gen/a", "push in", duration_s=2)
     status, report, _ = _run(s, tmp_path)
     assert status == runner.EXIT_ERROR and "generated" not in report
+
+
+def test_a_declarations_warning_shows_once_and_is_recorded_once(tmp_path, monkeypatch, capsys) -> None:
+    """Shown on stderr where the video is declared; given again with the requests, it is
+    recorded in the report without a second line."""
+    from palladion.generation.tests.test_generation import _bind, _entries, _request
+
+    monkeypatch.setattr(runner.Runner, "build", lambda self, wire, package: True)
+    monkeypatch.setattr(warnings, "showwarning",  # as Python shows a warning outside pytest
+                        lambda m, c, f, n, file=None, line=None: sys.stderr.write(warnings.formatwarning(m, c, f, n)))
+    s = _project(tmp_path, "p", "scene")
+    req = _request("video", "gen/clip", "final", prompt="push in", duration_s=5)
+    draft = {**_entries().video_entry()["media"], "width": 854, "height": 480}
+    _bind(s, s.blob_store, req, tier="draft", rendition={"resolution": "480p"}, media=draft)
+    s.timeline = s.video("gen/clip", "push in", duration_s=5, tier="final")
+    status, report, _ = _run(s, tmp_path, stem="scene")
+    assert status == runner.EXIT_OK
+    assert capsys.readouterr().err.count("DRAFT_ASSET_BOUND") == 1
+    assert [d["code"] for d in report["builder_diagnostics"]] == ["DRAFT_ASSET_BOUND"]
+
+
+def test_an_unregistered_code_is_recorded_as_an_error_and_the_runs_status_stands(tmp_path, monkeypatch) -> None:
+    from palladion.generation import GenerationWarning
+
+    stray = GenerationWarning.__new__(GenerationWarning)  # past the constructor's own refusal
+    stray.code, stray.asset_id, stray.text, stray.reissued = "NOT_REGISTERED", "gen/a", "something", False
+    s = _project(tmp_path)
+    s.narrate("narr/intro", SPEECH["spec"]["text"], **{k: v for k, v in SPEECH["spec"].items() if k != "text"})
+    s.timeline = Wait(1)
+    monkeypatch.setattr(type(s), "_check_requests", lambda self: warnings.warn(stray))
+    status, report, _ = _run(s, tmp_path)
+    assert status == runner.EXIT_UNBOUND  # the run's own status, unbound speech
+    [d] = report["builder_diagnostics"]
+    assert (d["code"], d["severity"]) == ("NOT_REGISTERED", "error") and "no diagnostics registry file" in d["message"]
+
+
+def test_every_code_the_sdk_warns_under_is_a_registered_warning() -> None:
+    from palladion.generation import generation
+    from palladion.ir.diagnostics import registry
+
+    source = Path(generation.__file__).read_text()
+    codes = set(re.findall(r'(?:_warn\(|GenerationWarning\(\s*)"([A-Z][A-Z0-9_]+)"', source))
+    assert codes >= {"STALE_CONDITIONING", "DRAFT_ASSET_BOUND", "GENERATED_VIDEO_UNPLACED"}, codes
+    assert all(registry()[c].severity == "warning" for c in codes)

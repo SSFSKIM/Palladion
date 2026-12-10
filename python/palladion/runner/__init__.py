@@ -620,8 +620,11 @@ def _other_store(flags: argparse.Namespace, scene) -> str | None:
 def _builder_diagnostics(runner: Runner):
     """The SDK's `GenerationWarning`s raised inside (each under a registered code), as the
     report's `builder_diagnostics`: the daemon's diagnostic shape (`code`, `severity`,
-    `message`, `file`, `line`, `fix`), printed as the daemon's are. Every other warning passes
-    through, shown as Python shows it."""
+    `message`, `file`, `line`, `fix`), printed as the daemon's are, except one the SDK gives
+    again (`reissued`), already shown at its declaration. A code no registry file defines is
+    recorded as an error naming the missing registration; nothing here raises, so the run's own
+    status stands. Every other warning is held until the block ends, then shown through
+    warnings.showwarning."""
     import warnings
 
     from palladion.generation.generation import GenerationWarning
@@ -636,13 +639,20 @@ def _builder_diagnostics(runner: Runner):
             if not isinstance(w.message, GenerationWarning):
                 warnings.showwarning(w.message, w.category, w.filename, w.lineno, w.file, w.line)
                 continue
-            m, entry = w.message, registry()[w.message.code]
-            d = {"code": m.code, "severity": entry.severity, "message": f"{m.asset_id}: {m.text}",
-                 "file": w.filename, "line": w.lineno}
-            if entry.fix:
+            m = w.message
+            try:
+                entry = registry().get(m.code)
+            except Exception:  # a registry that does not load: recorded as unregistered, never raised here
+                entry = None
+            said = f"{getattr(m, 'asset_id', '?')}: {getattr(m, 'text', str(m))}"
+            d = {"code": m.code, "severity": entry.severity if entry else "error",
+                 "message": said if entry else f"{said} (the SDK issued it under {m.code!r}, which no diagnostics "
+                 "registry file defines: register it in cpp/ir/diagnostics/)", "file": w.filename, "line": w.lineno}
+            if entry and entry.fix:
                 d["fix"] = entry.fix
             runner.report.setdefault("builder_diagnostics", []).append(d)
-            print(_diagnostic_line(d), file=sys.stderr)
+            if not getattr(m, "reissued", False):
+                print(_diagnostic_line(d), file=sys.stderr)
 
 
 def _generated_keys(wire: bytes) -> list[str]:
