@@ -808,16 +808,21 @@ def test_a_scale_written_by_hand_is_not_kept_by_set_frame(scale) -> None:
 def test_a_clip_on_the_group_reading_a_tracker_that_reads_another_is_refused() -> None:
     import palladion as P
 
-    s, _ = follower_scene()
-    t, u = P.ValueTracker(0.5), P.ValueTracker(0.25)
-    t.node.follow("value", lambda p: (u.get_value(), 0.0), during=s.core.beat(1))
-    V.view_group(s).follow("translation", lambda p: (t.get_value(), 0.0, 0.0), during=s.core.beat(1))
+    def scene(remedied: bool):
+        s, _ = follower_scene()
+        t, u = P.ValueTracker(0.5), P.ValueTracker(0.25)
+        t.node.follow("value", lambda p: (u.get_value(), 0.0), during=s.core.beat(1))
+        if remedied:  # the remedy as worded; the trackers added, as any value reading a chain of them needs
+            s.add(t, u)  # (a tracker reached only through another's clip is not found: not the camera's)
+            V.set_frame(s, center=(-t.get_value() / 2, 0.0))
+        else:
+            V.view_group(s).follow("translation", lambda p: (t.get_value(), 0.0, 0.0), during=s.core.beat(1))
+        return s
+
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
-        s.to_wire()
+        scene(False).to_wire()
     assert CAMERA_ONLY in str(e.value)
-    s, _ = follower_scene()  # the remedy as worded
-    V.set_frame(s, center=(-t.get_value() / 2, 0.0))
-    s.to_wire()
+    scene(True).to_wire()
 
 
 class _Sets(TL.Wait):
