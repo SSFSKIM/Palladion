@@ -496,24 +496,32 @@ class Scene:
                 m._hand_over()
             for item in self._timeline_items():
                 item._prepare()
-            handles = self._emitted()  # with what a prepare declared
+            first = {id(m) for m in handles}
+            handles = self._emitted()  # with what a prepare declared or introduced
+            for m in handles:
+                if id(m) not in first:
+                    m._hand_over()
         for m in handles:
             refuse_off_plane(m)
 
     def _emitted(self) -> list:
         """What the hand-over settles (`_emitted`): the scene's handles and the timeline's,
         the owners above them, and the other members of each owner the compile emits (one
-        above a handle the scene holds, an item shows (`presence.shown`), or an animation
-        group is given)."""
+        above a handle the scene holds, an item shows (`presence.shown`), a tracker the
+        timeline animates (the compile puts its tree on the scene), or an animation group
+        is given)."""
+        from palladion.core import Tracker
         from palladion.mobject.handle import Mobject
 
         from .composition import AnimationGroup
         from .presence import shown
 
         items = self._timeline_items()
+        named = self._timeline_handles()
         groups = [g for it in items if isinstance(it, AnimationGroup) and isinstance(g := it.group, Mobject)]
-        emitted = list(self._handles) + shown(items) + groups
-        return _emitted(list(self._handles) + self._timeline_handles(), emitted)
+        trackers = [h for h in named if isinstance(getattr(h, "node", None), Tracker)]
+        emitted = list(self._handles) + shown(items) + trackers + groups
+        return _emitted(list(self._handles) + named, emitted)
 
     def _timeline_items(self) -> list:
         """The timeline's items in authored order (preorder, left to right): the order the

@@ -855,5 +855,10 @@ def shown(items) -> list:
         for name in PRESENCE:
             got = getattr(item, name, None)
             for x in got() if got is not None else ():
-                out.extend(y for y in (x if isinstance(x, tuple) else (x,)) if isinstance(y, Mobject))
-    return out
+                if name in ("introduces", "removes"):
+                    out.append(x)
+                elif name == "replaces":  # the handle on in the slot, its source off from it
+                    out.extend(x)
+                else:  # (handle, a rank's source or a side): only the handle is attached
+                    out.append(x[0])
+    return [h for h in out if isinstance(h, Mobject)]
