@@ -18,6 +18,7 @@ from palladion.tex.matching import _distribute
 from palladion.timeline import Scene, Sequential, Wait
 
 from . import golden, morph_golden
+from .test_transform_refusals import moved_first
 
 CASES = golden.load("v5_transform_matching")
 
@@ -175,7 +176,7 @@ def test_a_mapped_target_piece_moved_before_is_refused_and_one_moved_back_builds
         sc.timeline = Sequential(*moves, TransformMatchingShapes(a, b, key_map={t: b[1]}, key="t"), Wait(1 / 30))
         return sc
 
-    with pytest.raises(NotImplementedError, match=r"TransformMatchingShapes at .*changes translation of the target"):
+    with pytest.raises(NotImplementedError, match=moved_first("TransformMatchingShapes")):
         scene(back=False).to_wire()
     ev = golden.Evaluated(pld_ir, scene(back=True), tmp_path)
     assert ev.visible("t.part.0.target.0", 10)
@@ -386,6 +387,6 @@ def _moved_unmatched(back: bool):
 def test_an_unmatched_target_moved_before_is_refused_and_one_moved_back_builds(pld_ir, tmp_path) -> None:
     """What is left of the target fades in as a copy made as authored, as the pieces'
     copies are: a part moved by an earlier play is refused; moved back, it builds."""
-    with pytest.raises(NotImplementedError, match=r"TransformMatchingShapes at .*changes translation of the target"):
+    with pytest.raises(NotImplementedError, match=moved_first("TransformMatchingShapes")):
         _moved_unmatched(back=False).to_wire()
     assert golden.Evaluated(pld_ir, _moved_unmatched(back=True), tmp_path).visible("t.part.0.target.0", 10)

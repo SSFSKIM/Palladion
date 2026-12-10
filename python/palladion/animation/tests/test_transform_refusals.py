@@ -132,10 +132,15 @@ def test_a_lag_over_a_node_that_carries_its_members_is_refused_and_over_a_group_
 # The refusal of an animation that changes the target (or a node it is drawn inside) and
 # is not proved to start after the fade, up to its one remedy: every such animation
 # played after the fade.
-MOVED_FIRST = (r"^FadeTransform at .*:\d+: an animation not proved to start after it changes the target or a node the "
-               r"target is drawn inside, and the play fades in a copy of the target as authored \(Manim copies it as "
-               r"it stands\): play every animation that changes the target or a node it is drawn inside after the "
-               r"FadeTransform, in a Sequential; the copy then fades in where the target was authored$")
+def moved_first(what: str) -> str:
+    """The refusal's text for the play `what` (a regex)."""
+    return (rf"^{what} at .*:\d+: an animation not proved to start after it changes the target or a node the target "
+            r"is drawn inside, and the play fades in a copy of the target as authored \(Manim copies it as it "
+            r"stands\): play every animation that changes the target or a node it is drawn inside after the "
+            rf"{what}, in a Sequential; the copy then fades in where the target was authored$")
+
+
+MOVED_FIRST = moved_first("FadeTransform")
 
 
 def test_a_target_moved_before_the_fade_is_refused_and_the_move_played_after_it_as_worded_builds(pld_ir,
