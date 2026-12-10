@@ -2059,71 +2059,115 @@ TEST(RangeRefusals, AValueTakenOnceIsRefusedWhereARangeIs) {
       << messages(d);
 }
 
+constexpr std::string_view kFramed = "a read in a frame (Read.frame) is not enclosed yet";
+
 TEST(RangeRefusals, AReadInAFrameIsRefusedWhereItIsUsedAndItsWorldFormEncloses) {
-  // A parent at x = 10 holds a child at x = 2. The child's World x read in the parent's frame
-  // (Read.frame) is 2, its world read 12: this file encloses only world reads, so the framed one
-  // is refused by name where a value uses it, live over a range or taken once at a clip's
-  // start, and never enclosed as [12, 12]. A node that does not reach it keeps its enclosure.
-  // Written as the refusal says (the world reads, the frame's inverse composed in the
-  // expression), the same value is enclosed.
-  constexpr std::string_view kSays = "a read in a frame (Read.frame) is not enclosed yet";
-  auto scene = [](Package& s, bool framed_form, std::uint32_t& live, std::uint32_t& once, std::uint32_t& other) {
+  // A parent at x = 10 holds a child square at x = 2. The child's World x read in the parent's
+  // frame (Read.frame) is 2, its world read 12; its points box's right edge in that frame is 3.
+  // This file encloses only world reads, so each framed read is refused by name where a value
+  // uses it, live over a range or taken once at a clip's start, and never enclosed as its world
+  // read; a World read's refusal says to compose the frame's inverse, a box read's that the
+  // world box does not give the box in a turned frame. A node that does not reach them keeps
+  // its enclosure. Written as the refusals say (the parent only translates), the same values
+  // are enclosed.
+  struct Nodes {
+    std::uint32_t live = 0, once = 0, boxed = 0, other = 0;
+  };
+  auto scene = [](Package& s, bool framed_form, Nodes& n) {
     const auto parent = s.group();
     s.base(parent, P::Translation, constant({10, 0, 0}));
-    const auto child = s.group(parent);
+    const auto child = s.path(parent, unit_square());
     s.base(child, P::Translation, constant({2, 0, 0}));
-    auto x_in_parent = [&](bool capture) {
-      if (!framed_form) return read(s, child, C::World, 12, P::Translation, capture) -
+    auto in_parent = [&](C channel, std::uint32_t component, bool capture) {
+      if (!framed_form) return read(s, child, channel, component, P::Translation, capture) -
                                read(s, parent, C::World, 12, P::Translation, capture);
-      const E leaf = read(s, child, C::World, 12, P::Translation, capture);
+      const E leaf = read(s, child, channel, component, P::Translation, capture);
       s.pkg->composition->reads.back()->frame = parent;
       return leaf;
     };
-    live = s.path(0, unit_square());
-    s.base(live, P::Translation, expr({x_in_parent(false).id, s.b.constant(0).id, s.b.constant(0).id}));
-    once = s.path(0, unit_square());
+    n.live = s.path(0, unit_square());
+    s.base(n.live, P::Translation, expr({in_parent(C::World, 12, false).id, s.b.constant(0).id, s.b.constant(0).id}));
+    n.once = s.path(0, unit_square());
     const auto iv = s.frames(10);
     s.t().root = s.seq({s.frames(2), iv, s.frames(2)});
-    progress(s, once, P::Translation, iv, {x_in_parent(true) + s.b.param(0), s.b.param(2), s.b.param(3)});
-    other = s.path(0, unit_square());
-    s.base(other, P::Translation, constant({3, 0, 0}));
+    progress(s, n.once, P::Translation, iv, {in_parent(C::World, 12, true) + s.b.param(0), s.b.param(2), s.b.param(3)});
+    n.boxed = s.path(0, unit_square());
+    s.base(n.boxed, P::Translation,
+           expr({in_parent(C::PointsBox, 3, false).id, s.b.constant(0).id, s.b.constant(0).id}));
+    n.other = s.path(0, unit_square());
+    s.base(n.other, P::Translation, constant({3, 0, 0}));
   };
-  std::uint32_t live = 0, once = 0, other = 0;
+  const std::string_view world_remedy = "compose the frame's inverse";
+  const std::string_view box_remedy = "the world box does not give the box in a turned frame";
+  Nodes n;
   {
     Package s;
-    scene(s, true, live, once, other);
+    scene(s, true, n);
     Subject x(s);
     ASSERT_TRUE(x.ok());
     const std::int64_t f = s.frame;
     ir::Diagnostics d;
-    const auto got = x.r->property(live, P::Translation, 0, 0, 4 * f, d);
+    const auto got = x.r->property(n.live, P::Translation, 0, 0, 4 * f, d);
     EXPECT_FALSE(got) << (got ? std::to_string(got->lo) + " " + std::to_string(got->hi) : "");
-    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Group (node 2)", kSays, "world coordinates"})) << messages(d);
-    d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(once, P::Translation, 0, 4 * f, 6 * f, d)); });
-    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Group (node 2)", kSays, "world coordinates"})) << messages(d);
+    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 2)", kFramed, world_remedy})) << messages(d);
+    d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(n.once, P::Translation, 0, 4 * f, 6 * f, d)); });
+    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 2)", kFramed, world_remedy})) << messages(d);
+    d = refusal([&](ir::Diagnostics& d) { return bool(x.r->property(n.boxed, P::Translation, 0, 0, 4 * f, d)); });
+    EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {"Path (node 2)", kFramed, box_remedy, "layout's avoidance"}))
+        << messages(d);
+    EXPECT_FALSE(says(d, "LAYOUT_UNSUPPORTED", {world_remedy})) << messages(d);
     ir::Diagnostics none;
-    const auto kept = x.r->property(other, P::Translation, 0, 0, 4 * f, none);
+    const auto kept = x.r->property(n.other, P::Translation, 0, 0, 4 * f, none);
     ASSERT_TRUE(kept) << messages(none);
     EXPECT_EQ(kept->lo, 3);
     EXPECT_EQ(kept->hi, 3);
     EXPECT_TRUE(none.items().empty()) << messages(none);
   }
   Package s;
-  scene(s, false, live, once, other);
+  scene(s, false, n);
   Subject x(s);
   ASSERT_TRUE(x.ok());
   const std::int64_t f = s.frame;
   ir::Diagnostics d;
-  const auto got = x.r->property(live, P::Translation, 0, 0, 4 * f, d);
+  const auto got = x.r->property(n.live, P::Translation, 0, 0, 4 * f, d);
   ASSERT_TRUE(got) << messages(d);
-  EXPECT_LE(got->lo, 2);
-  EXPECT_GE(got->hi, 2);
+  EXPECT_TRUE(got->contains(2)) << got->lo << " " << got->hi;
   EXPECT_LT(got->hi, 12);
-  const auto caught = x.r->property(once, P::Translation, 0, 4 * f, 6 * f, d);
+  // Taken at the clip's start (frame 2) plus its progress, (t - 2) / 10 frames: over [4, 6)
+  // from 2.2 at frame 4 to its last Flick's value, within [2, 3].
+  const auto caught = x.r->property(n.once, P::Translation, 0, 4 * f, 6 * f, d);
   ASSERT_TRUE(caught) << messages(d);
-  EXPECT_GE(caught->lo, 2);  // 2 plus the clip's progress, never 12
+  EXPECT_TRUE(caught->contains(2.0 + 0.2)) << caught->lo << " " << caught->hi;
+  EXPECT_TRUE(caught->contains(2.0 + double(4 * f - 1) / double(10 * f))) << caught->lo << " " << caught->hi;
+  EXPECT_GE(caught->lo, 2);
   EXPECT_LE(caught->hi, 3);
+  const auto boxed = x.r->property(n.boxed, P::Translation, 0, 0, 4 * f, d);
+  ASSERT_TRUE(boxed) << messages(d);
+  EXPECT_TRUE(boxed->contains(3)) << boxed->lo << " " << boxed->hi;
   EXPECT_TRUE(d.items().empty()) << messages(d);
+}
+
+TEST(RangeRefusals, AFramedCaptureUnderATrialOriginMeetsTheFramedRefusal) {
+  // p is tried at an origin; m, in p's subtree, captures its sibling k's World x in p's frame
+  // when its clip starts. The capture is a read in a frame, refused as such (with its remedy)
+  // before the trial is: the trial's refusal would name a cause that rewriting the read as the
+  // framed refusal says does not remove.
+  Package s;
+  const TrialScene t = trial_scene(s);
+  const auto m = s.path(t.p, unit_square());
+  const auto iv = s.frames(10);
+  s.t().root = s.seq({s.frames(5), iv, s.frames(5)});
+  const E x_of_k = captured(s, t.k, C::World, 12);
+  s.pkg->composition->reads.back()->frame = t.p;
+  progress(s, m, P::Translation, iv, {x_of_k + s.b.param(0), s.b.param(2), s.b.param(3)});
+  Subject x(s);
+  ASSERT_TRUE(x.ok());
+  const std::int64_t f = s.frame;
+  const std::array<Interval, 2> trial = {Interval::point(4), Interval::point(0)};
+  const auto d = refusal([&](ir::Diagnostics& d) { return bool(x.r->box(t.p, 6 * f, 7 * f, d, &trial)); });
+  EXPECT_TRUE(says(d, "LAYOUT_UNSUPPORTED", {kFramed, "compose the frame's inverse", "the captures of"}))
+      << messages(d);
+  EXPECT_FALSE(says(d, "LAYOUT_UNSUPPORTED", {"on trial"})) << messages(d);
 }
 
 // ------------------------------------------------------------------ runtime inputs
