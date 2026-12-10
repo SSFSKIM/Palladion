@@ -58,7 +58,7 @@ from palladion.mobject.membership import owner_of
 from palladion.mobject.owner import Owner
 from palladion.mobject.placement import Placement
 from palladion.mobject.vmobject import VMobject
-from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, OUT, RIGHT, UP
+from palladion.theme.constants import DEFAULT_ARROW_TIP_LENGTH, DOWN, LEFT, MED_SMALL_BUFF, ORIGIN, OUT, RIGHT, UP
 from palladion.theme.default import current_theme
 
 from ._values import (contains_expr, difference, dot, expr_batch, has_expr, interpolate, merge_dicts_recursively,
@@ -295,11 +295,12 @@ class NumberLine(Line):
         made = []
         elongated_tick_size = self.tick_size * self.longer_tick_multiple
         elongated_tick_offsets = np.array(self.numbers_with_elongated_ticks) - self.x_min
+        angle = self.get_angle()  # the line does not turn while its ticks are made
         for x in self.get_tick_range():
             size = self.tick_size
             if np.any(np.isclose(x - self.x_min, elongated_tick_offsets)):
                 size = elongated_tick_size
-            made.append(self._tick(x, size, self._part_key("tick")))
+            made.append(self._tick(x, size, self._part_key("tick"), angle))
         ticks = VGroup(*made)  # one membership change, not one per tick
         self.add(ticks)
         self.ticks = ticks
@@ -308,12 +309,23 @@ class NumberLine(Line):
         """A tick at `x`, of half-length `size` (the line's `tick_size` by default)."""
         return self._tick(x, size, None)
 
-    def _tick(self, x, size, key) -> Line:
+    def _tick(self, x, size, key, angle=None) -> Line:
         if size is None:
             size = self.tick_size
         result = Line(size * DOWN, size * UP, key=key)
-        result.rotate(self.get_angle())
-        result.move_to(self.number_to_point(x))
+        if angle is None:
+            angle = self.get_angle()
+        point = self.number_to_point(x)
+        if (isinstance(size, (int, float, np.integer, np.floating)) and size > 0 and type(point) is np.ndarray
+                and point.dtype == np.float64):
+            # Made about the origin, the tick's centre is +0 before and after the turn (its
+            # ends are opposite), so Manim's turn about that centre and `move_to` are this
+            # turn about the origin and shift by the point, bit for bit, without the two
+            # reads of the centre.
+            result.rotate(angle, about_point=ORIGIN).shift(point)
+        else:
+            result.rotate(angle)
+            result.move_to(point)
         result.match_style(self)
         return result
 
