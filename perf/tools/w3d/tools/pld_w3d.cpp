@@ -13,6 +13,9 @@
 //   pld-w3d --flat layers:N [...]                 N full-frame translucent scene-referred quads at distinct
 //                                               depths: every covered sample's list is N long (the sorts'
 //                                               shallow and deep cases)
+//   pld-w3d --flat overlay:N [...]                a 2D-only frame: N overlay rectangles at fractional positions
+//                                               at every shutter step, half of them translucent, no Tier-1
+//                                               content (Tier 0's resolve and the 2D composite alone)
 //
 // --hash FILE: for each frame of --png-frames, one JSON line of BLAKE3 hashes of everything the frame
 // stores, taken in the untimed first pass: the 8-bit target and the entity buffer, Y5 (the overlay's
@@ -143,7 +146,8 @@ Args parse(int argc, char** argv) {
     else usage("unknown argument " + k);
   }
   if (a.sync != "derived" && a.sync != "oracle") usage("--sync is derived or oracle");
-  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0) usage("--flat is scene, display or layers:N");
+  if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0 && a.flat.rfind("overlay:", 0) != 0)
+    usage("--flat is scene, display, layers:N or overlay:N");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
   return a;
 }
@@ -307,6 +311,18 @@ int argc, char** argv) try {
       for (uint32_t k = 0; k < n; ++k)
         sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0 + 0.5 * k), 1 + k, S::RadiometricDomain::SceneReferred, true,
                 {0.2 + 0.05 * (k % 8), 0.3, 0.5 - 0.03 * (k % 8)}, 0.25, {0.1, 0.1, 0.1});
+    } else if (a.flat.rfind("overlay:", 0) == 0) {
+      const uint32_t n = uint32_t(std::stoul(a.flat.substr(8)));
+      if (n == 0 || n > 100000) usage("--flat overlay:N takes N from 1 to 100000");
+      uint64_t x = 20261210;  // a fixed LCG: the same rectangles every run
+      auto u = [&] { x = x * 6364136223846793005ull + 1442695040888963407ull; return double(x >> 11) * 0x1.0p-53; };
+      for (uint32_t k = 0; k < n; ++k) {
+        const double x0 = u() * a.width, y0 = u() * a.height, w = 4 + u() * a.width / 6, h = 4 + u() * a.height / 6;
+        const cf::Rgb c{u(), u(), u()};
+        const double alpha = k % 2 ? 1.0 : 0.25 + 0.5 * u();
+        for (uint32_t st = 0; st < a.steps; ++st)
+          sc.overlay_rect(st, {x0 + 0.3 + 0.1 * st, y0 + 0.7, std::min<double>(a.width, x0 + w), std::min<double>(a.height, y0 + h)}, c, alpha, 1 + k);
+      }
     } else {
       sc.draw(sc.quad_mesh({0, 0, double(a.width), double(a.height)}, 10.0), 1,
               scene ? S::RadiometricDomain::SceneReferred : S::RadiometricDomain::DisplayReferred, false, {0.5, 0.4, 0.3}, 1,
