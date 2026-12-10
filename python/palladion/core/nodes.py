@@ -24,6 +24,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from palladion.core.properties import UNSET
+
+# The join of each `Scene.compiling()` running now, called with (parent, child) before
+# `Node.add` links them: a transaction saves a child that enters a tree it holds.
+_JOINS: list[Callable] = []
 from palladion.core.timing import site_of
 from palladion.expr import Expr, call_site, lift, read, trace
 from palladion.ir import schema_fb as fb
@@ -279,7 +283,9 @@ class Node:
         return out
 
     def add(self, *children: Node) -> Node:
-        """Appends children (in paint order); returns self."""
+        """Appends children (in paint order); returns self. While a scene's `compiling()`
+        runs, a child about to enter a tree its transaction holds joins the transaction first
+        (`_JOINS`), as it is before the link."""
         for c in children:
             if not isinstance(c, Node):
                 raise TypeError(f"{type(c).__name__} is not a Node")
@@ -290,6 +296,9 @@ class Node:
                 if a is c:
                     raise ValueError(f"adding {c.type_name} under {self.type_name} would make a cycle")
                 a = a.parent
+            if _JOINS:  # one check outside a transaction
+                for join in _JOINS:
+                    join(self, c)
             c.parent = self
             self.children.append(c)
         return self

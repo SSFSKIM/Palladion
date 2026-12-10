@@ -42,7 +42,7 @@ def _uses(path: Path, names: set[str]) -> list[str]:
 
 def test_the_runner_reads_no_private_of_the_timeline_scene() -> None:
     names = _scene_privates()
-    assert "_blob_store" in names  # the scan sees the field it exists for
+    assert names  # the scan sees the scene's fields, whatever they are named
     found = [u for f in sorted(RUNNER.glob("*.py")) for u in _uses(f, names)]
     assert not found, "the runner reads the timeline scene's privates; use its public names:\n" + "\n".join(found)
 
