@@ -1,4 +1,4 @@
-"""K6.g's motion and cross-backend counts over captured frames (capture.py's files).
+"""K6.g's motion and cross-backend counts over captured frames (renders.py's files).
 
     python3 perf/tools/cardtie/motion.py MAC.npz L4.npz [--card 38,39] [--json OUT]
 

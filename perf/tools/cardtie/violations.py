@@ -1,6 +1,6 @@
 """K6.g: where a card's later layer is in front at sample 0 when the earlier layer adds nothing, and
 not when it does: a draw-order violation of the card's layers (the entity buffer is FD5's front
-layer at sample 0). Two captures of the same frames (renders.py or capture.py), one of the scene
+layer at sample 0). Two captures of the same frames (renders.py), one of the scene
 and one with the card's backing at opacity 0.
 
     python3 perf/tools/cardtie/violations.py WITH.npz WITHOUT.npz [--glyph ID] [--json OUT]
