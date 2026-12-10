@@ -1403,6 +1403,66 @@ TEST(Morph, ARuntimeInputInAnythingBakedIsRefused) {
 // runtime input in that progress (its base value, a clip, or a node it reads) would be baked into
 // the morph that names it: refused. The same morph with no morph naming it is accepted, as a
 // morph's own progress may follow a slider.
+// C3 AD4: a morph and its endpoints outside the camera's view group are baked through their world
+// transforms, as in a package without a view group: the same bytes, whatever the camera does.
+TEST(Morph, AMorphOutsideTheViewGroupBakesAsWithoutOne) {
+  auto build_one = [](bool camera, std::uint32_t* m) {
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t outside = s.group();
+    s.base(outside, P::Translation, constant({0.75, -0.5, 0}));
+    s.base(outside, P::Scale, constant({1.25, 0.8, 1}));
+    s.base(outside, P::Angle, constant({0.3}));
+    const auto a = s.path(outside, data_of(kSquare)), z = s.path(0, data_of(kRing));
+    s.base(z, P::Translation, constant({-0.4, 0.2, 0}));
+    *m = morph(s, outside, a, z, iv);
+    if (camera) {
+      // The group the camera moves, with content of its own; the morph is not under it.
+      const std::uint32_t view = s.group();
+      s.pkg->composition->view_group = view;
+      s.base(view, P::Scale, constant({1e-3, 1e-3, 1}));
+      s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
+      s.path(view, data_of(kTriangle));
+    }
+    return build(s);
+  };
+  std::uint32_t m0 = 0, m1 = 0;
+  const auto without = build_one(false, &m0), with = build_one(true, &m1);
+  ASSERT_TRUE(without && with);
+  ASSERT_EQ(m0, m1);  // the camera's nodes come after the morph
+  const auto b0 = bake_of(*without, m0), b1 = bake_of(*with, m1);
+  ASSERT_TRUE(b0 && b1);
+  EXPECT_EQ(b0->verbs, b1->verbs);
+  EXPECT_EQ(b0->source, b1->source);
+  EXPECT_EQ(b0->target, b1->target);
+  EXPECT_EQ(b0->source_style, b1->source_style);
+  EXPECT_EQ(b0->target_style, b1->target_style);
+}
+
+// C3 AD4: under the view group the bake does not read the camera's transform, so a camera on a
+// runtime input refuses no morph there; but a curve's points are sampled at its drawn stretch,
+// the camera's included (the view group's named exception), so a curve endpoint under such a
+// camera holds the runtime input and is refused.
+TEST(Morph, UnderACameraOnARuntimeInputOnlyACurveEndpointIsRefused) {
+  for (const bool curve : {false, true}) {
+    SCOPED_TRACE(curve ? "a curve endpoint" : "a path endpoint");
+    Package s;
+    const auto iv = s.frames(10);
+    s.t().root = s.seq({iv, s.frames(2)});
+    const std::uint32_t view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Translation, expr({s.slider("pan").id, s.b.constant(0).id, s.b.constant(0).id}));
+    const E t = s.b.param(0);
+    const auto a = curve ? s.curve(view, t, t * t, -1, 1) : s.path(view, data_of(kSquare));
+    const auto z = s.path(view, data_of(kTriangle));
+    morph(s, view, a, z, iv);
+    ir::Diagnostics d;
+    EXPECT_EQ(ir::build_package(s.wire(), d).has_value(), !curve) << messages(d);
+    EXPECT_EQ(d.contains("RUNTIME_INPUT_IN_BAKED_SINK"), curve) << messages(d);
+  }
+}
+
 TEST(Morph, ARuntimeInputInAHeldMorphsProgressIsRefused) {
   for (const char* how : {"base", "clip", "read"})
     for (const bool named : {true, false}) {
