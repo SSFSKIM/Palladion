@@ -617,7 +617,8 @@ def _ring_refusal(ring, edges, generated) -> DiagnosticError:
     """CONDITIONING_CYCLE for `ring`, at its last-declared request's line. The remedy is over
     the ring set (every request on a ring through `ring`'s): each member drops every input it
     takes from a member, itself included (with its last frame when its first goes), so no ring
-    is left among them; the conditioning given up between them is the author's to re-add."""
+    is left among them; conditioning forward inside the ring is the author's to re-add (the
+    registry's fix line words the same remedy)."""
     order = list(edges)
     members = _ring_set(ring[0], edges)
     inside = set(members)
@@ -631,8 +632,8 @@ def _ring_refusal(ring, edges, generated) -> DiagnosticError:
     file, line = _find(generated, last).declared_at
     return RequestRefused("CONDITIONING_CYCLE", f"{' -> '.join(ring + [ring[0]])} is a ring, so each waits on its own "
                           f"output: {steps}. Drop the conditioning inside the ring ({', '.join(members)}): "
-                          f"{'; '.join(rewrites)}. Forward conditioning between these clips is given up; re-adding "
-                          "it is the author's.", file, line)
+                          f"{'; '.join(rewrites)}. Conditioning forward inside the ring is then yours to re-add.",
+                          file, line)
 
 
 def _ring_set(node: str, edges) -> list[str]:
