@@ -39,6 +39,7 @@ def test_the_release_refuses_the_cells_recorded_as_its_refusals_and_only_those()
         grid.cell_name(n, k) for n in cells.CLASSES for k in cells.KINDS}, \
         "the golden's cells are not the grid's: rerun tests/parity/generators/v10_authoring.py"
     assert {k: r["manim"] for k, r in grid.recorded().items() if r["outcome"] == "manim"} == grid.manim_refuses()
+    assert {k for k, r in grid.recorded().items() if r["outcome"] == "no-op"} <= grid.manim_still()
 
 
 def test_no_cell_does_worse_or_better_than_its_line(observed):
@@ -67,6 +68,15 @@ def test_a_cell_the_release_refuses_is_never_observed():
     worse, better, moved = grid.compare({"A x shape": {"outcome": "manim", "manim": "TypeError"}},
                                         {"A x shape": {"outcome": "builds", "detail": "changes 2"}})
     assert len(worse) == 1 and "golden" in worse[0] and not better and not moved
+
+
+def test_a_no_op_that_starts_failing_falls_below_its_line_and_one_that_acts_is_reported():
+    rec = {"A x shape": {"outcome": "no-op"}, "B x shape": {"outcome": "no-op"}}
+    got = {"A x shape": {"outcome": "gap", "saw": "TypeError", "detail": "d"},
+           "B x shape": {"outcome": "builds", "detail": "changes 2"}}
+    worse, better, moved = grid.compare(rec, got)
+    assert len(worse) == 1 and worse[0].startswith("A x shape") and not better
+    assert len(moved) == 1 and moved[0].startswith("B x shape")
 
 
 def test_putting_a_node_on_screen_is_not_an_effect_but_for_add():

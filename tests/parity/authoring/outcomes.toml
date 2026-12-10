@@ -2,13 +2,14 @@
 # A head that changes a cell's outcome edits that cell's line and nothing else in this directory, and lists it among other owners' files in its facts.
 # A new cell, a new kind or class, or a change to what an outcome means is V10's alone.
 #
-# Each cell is "builds", {refused = "<diagnostic code>"} (the SDK refuses at the author's line,
-# naming its fix), or {gap = "<owning head or lane>", why = "...", saw = "<what the probe
-# met>"}. Ranked builds > refused > gap: a cell that ranks lower than its line fails the test;
-# one that ranks higher fails it too, until its line is flipped in the same head.
-# {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself refuses (the golden
-# goldens/v10_authoring.json, from generators/v10_authoring.py): outside the ranking, owned by
-# no one, and not observed; only V10 records it, from that golden.
+# Each cell is "builds"; "no-op" (it builds and changes nothing, as the pinned release's own
+# run of the cell changes nothing drawn; owned by no one); {refused = "<diagnostic code>"} (the
+# SDK refuses at the author's line, naming its fix); or {gap = "<owning head or lane>", why =
+# "...", saw = "<what the probe met>"}. In order, builds and no-op > refused > gap: a cell that
+# falls below its line fails the test; one that rises above it fails it too, until its line is
+# flipped in the same head. {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself
+# refuses (the golden goldens/v10_authoring.json, from generators/v10_authoring.py): set apart
+# from that order, owned by no one, and not observed; only V10 records it, from that golden.
 # Cells are one to a line with a blank line between, so two heads that flip neighbouring
 # cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
 # runner's default provider does is the two lines below, and no cell depends on them. Until
@@ -23,37 +24,37 @@
 
 
 [Add]
-arrow = {manim = "ValueError"}
+arrow = "builds"
 
-axes = {manim = "ValueError"}
+axes = "builds"
 
-brace = {manim = "ValueError"}
+brace = "builds"
 
-dashed = {manim = "ValueError"}
+dashed = "builds"
 
-equation = {manim = "ValueError"}
+equation = "builds"
 
-graph = {manim = "ValueError"}
+graph = "builds"
 
-group = {manim = "ValueError"}
+group = "builds"
 
-"group with text" = {manim = "ValueError"}
+"group with text" = "builds"
 
-layout = {manim = "ValueError"}
+layout = "builds"
 
-letter = {manim = "ValueError"}
+letter = "builds"
 
-number = {manim = "ValueError"}
+number = "builds"
 
-part = {manim = "ValueError"}
+part = "builds"
 
-shape = {manim = "ValueError"}
+shape = "builds"
 
-surface = {manim = "ValueError"}
+surface = "builds"
 
-table = {manim = "ValueError"}
+table = "builds"
 
-text = {manim = "ValueError"}
+text = "builds"
 
 
 [AddTextLetterByLetter]
@@ -1525,11 +1526,11 @@ axes = "builds"
 
 brace = "builds"
 
-dashed = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+dashed = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
 
 equation = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <MathTex> one by one, and in Manim those are its letters or glyphs: letters a", saw = "NotImplementedError"}
 
-graph = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+graph = "no-op"
 
 group = "builds"
 
@@ -1537,15 +1538,15 @@ group = "builds"
 
 layout = "builds"
 
-letter = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+letter = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
 
 number = {gap = "V5", why = "ShowIncreasingSubsets shows the members of <DecimalNumber> one by one, and in Manim those are its letters or glyphs: let", saw = "NotImplementedError"}
 
 part = {gap = "V5", why = "ShowIncreasingSubsets shows the members of TexSelection(part 0 'a^2' of MathTex) one by one, and in Manim those are its ", saw = "NotImplementedError"}
 
-shape = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+shape = "no-op"
 
-surface = {gap = "V5", why = "a subject with no members to show one by one (Manim's run of it changes nothing either)", saw = "no effect"}
+surface = {gap = "V5", why = "builds with no effect where Manim's run of the cell changes what is drawn", saw = "no effect"}
 
 table = "builds"
 

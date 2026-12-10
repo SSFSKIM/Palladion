@@ -29,7 +29,7 @@ CAUSES = [  # (text of the detail, owner, why)
     ("replaces Glyph", "V5", "a morph whose source is a glyph of a typeset node"),
     ("module 'palladion' has no attribute", None, "the class is not on trunk"),
     ("control: ", None, "the subject kind's control scene does not build"),
-    ("changes 0, control 0", None, "a subject with no members to show one by one (Manim's run of it changes nothing either)"),
+    (", control ", None, "builds with no effect where Manim's run of the cell changes what is drawn"),
 ]
 
 HEADER = """\
@@ -37,13 +37,14 @@ HEADER = """\
 # A head that changes a cell's outcome edits that cell's line and nothing else in this directory, and lists it among other owners' files in its facts.
 # A new cell, a new kind or class, or a change to what an outcome means is V10's alone.
 #
-# Each cell is "builds", {refused = "<diagnostic code>"} (the SDK refuses at the author's line,
-# naming its fix), or {gap = "<owning head or lane>", why = "...", saw = "<what the probe
-# met>"}. Ranked builds > refused > gap: a cell that ranks lower than its line fails the test;
-# one that ranks higher fails it too, until its line is flipped in the same head.
-# {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself refuses (the golden
-# goldens/v10_authoring.json, from generators/v10_authoring.py): outside the ranking, owned by
-# no one, and not observed; only V10 records it, from that golden.
+# Each cell is "builds"; "no-op" (it builds and changes nothing, as the pinned release's own
+# run of the cell changes nothing drawn; owned by no one); {refused = "<diagnostic code>"} (the
+# SDK refuses at the author's line, naming its fix); or {gap = "<owning head or lane>", why =
+# "...", saw = "<what the probe met>"}. In order, builds and no-op > refused > gap: a cell that
+# falls below its line fails the test; one that rises above it fails it too, until its line is
+# flipped in the same head. {manim = "<exception type>"} is a cell the pinned Manim 0.20.1 itself
+# refuses (the golden goldens/v10_authoring.json, from generators/v10_authoring.py): set apart
+# from that order, owned by no one, and not observed; only V10 records it, from that golden.
 # Cells are one to a line with a blank line between, so two heads that flip neighbouring
 # cells merge cleanly. Every cell is measured by a provider that answers structure; whether the
 # runner's default provider does is the two lines below, and no cell depends on them. Until
@@ -61,8 +62,8 @@ def line(kind: str, rec: dict) -> str:
     key = kind if kind.replace("_", "").isalnum() or kind.startswith('"') else toml_str(kind)
     if rec["outcome"] == "manim":
         return f"{key} = {{manim = {toml_str(rec['manim'])}}}"
-    if rec["outcome"] == "builds":
-        return f'{key} = "builds"'
+    if rec["outcome"] in ("builds", "no-op"):
+        return f'{key} = "{rec["outcome"]}"'
     if rec["outcome"] == "refused":
         return f"{key} = {{refused = {toml_str(rec['code'])}}}"
     return f"{key} = {{gap = {toml_str(rec['owner'])}, why = {toml_str(rec['why'])}, saw = {toml_str(rec['saw'])}}}"

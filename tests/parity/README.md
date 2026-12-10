@@ -40,5 +40,7 @@ take no subject (they hold other animations, are an abstract base, or hold nothi
 acts on: each node kind a drawn handle wraps, each collection, each selection, and each
 composite whose members an animation reaches otherwise than a plain collection's
 (`authoring_cells.KINDS`). A cell the pinned release itself refuses is its own outcome, set
-apart from the others and owned by no one, from the golden `goldens/v10_authoring.json`. A head edits the
+apart from the others and owned by no one, and so is a cell that builds and changes nothing
+where the release's own run of it changes nothing drawn; both come from the golden
+`goldens/v10_authoring.json`. A head edits the
 line of a cell whose outcome it changes; everything else in `authoring/` is V10's.

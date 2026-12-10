@@ -1,8 +1,9 @@
 """Observing the authoring grid and reading its record (`outcomes.toml`).
 
-An outcome is one of three, ranked: `builds` (the daemon builds the scene, and it changes more
+An outcome is one of three, ordered: `builds` (the daemon builds the scene, and it changes more
 properties of its nodes than its control does; a change of visibility alone counts only for
-Manim's `Add`) above `refused` (the SDK raises a diagnostic at the author's line, naming its
+Manim's `Add`; or it changes none, as the pinned release's own run of the cell changes nothing
+drawn, recorded `no-op`, owned by no one) above `refused` (the SDK raises a diagnostic at the author's line, naming its
 fix) above `gap` (anything else: an exception that names no fix, a build the daemon refuses or
 does not finish, a build with no effect, a kind whose control does not build). A gap names the
 head or lane that owns it and what the probe saw (`saw`: the exception's class, or `build
@@ -31,7 +32,7 @@ import authoring_cells as cells
 
 HERE = Path(__file__).resolve().parent
 OUTCOMES = HERE / "outcomes.toml"
-RANK = {"builds": 2, "refused": 1, "gap": 0}
+RANK = {"builds": 2, "no-op": 2, "refused": 1, "gap": 0}
 GOLDEN = HERE.parent / "goldens" / "v10_authoring.json"
 VISIBLE = 5  # PropertyId.Visible: putting a node on screen or taking it off, which is not an effect
 DEADLINE = 60.0  # seconds a cell's build job may run before its daemon is replaced
@@ -50,14 +51,20 @@ def manim_refuses() -> dict[str, str]:
             if c["manim"] != "ok"}
 
 
+def manim_still() -> set[str]:
+    """The cells the pinned release plays with nothing drawn changing."""
+    return {cell_name(c["class"], c["kind"]) for c in json.loads(GOLDEN.read_text())["cases"]
+            if c["manim"] == "ok" and not c["changes"]}
+
+
 def recorded() -> dict[str, dict]:
     """Each cell's record: {"outcome": ..., and for a refusal "code", for a gap "owner", "why",
     "saw", for a cell the release refuses "manim"}."""
     out = {}
     for name, row in tomllib.loads(OUTCOMES.read_text()).items():
         for kind, v in row.items():
-            if v == "builds":
-                out[cell_name(name, kind)] = {"outcome": "builds"}
+            if v in ("builds", "no-op"):
+                out[cell_name(name, kind)] = {"outcome": v}
             elif "manim" in v:
                 out[cell_name(name, kind)] = {"outcome": "manim", "manim": v["manim"]}
             elif "refused" in v:
@@ -196,7 +203,7 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
     from palladion.ir.diagnostics import DiagnosticError
 
     found = {}
-    skip = manim_refuses()
+    skip, still = manim_refuses(), manim_still()
     with daemon() as (runner, out, runtime):
         for what in SELECTS:
             if only is None or cell_name(PROVIDER, what) in only:
@@ -232,6 +239,8 @@ def observe(pld_ir: str, only=None) -> dict[str, dict]:
                 base, why = controls[kind, presence]
                 if base is None:
                     found[key] = {"outcome": "gap", "saw": "no control", "detail": f"the {kind} control: {why}"[:300]}
+                elif effects <= base and key in still:
+                    found[key] = {"outcome": "no-op", "detail": f"changes {effects}, control {base}, as Manim's run"}
                 elif effects <= base:
                     found[key] = {"outcome": "gap", "saw": "no effect", "detail": f"changes {effects}, control {base}"}
                 else:
@@ -260,6 +269,7 @@ def compare(rec: dict, got: dict) -> tuple[list[str], list[str], list[str]]:
         elif RANK[g["outcome"]] > RANK[r["outcome"]]:
             better.append(f"{key} now {now} (outcomes.toml records {was}): flip its line in "
                           f"tests/parity/authoring/outcomes.toml in this head")
-        elif (g.get("code"), g.get("saw")) != (r.get("code"), r.get("saw")) and g["outcome"] != "builds":
+        elif g["outcome"] != r["outcome"] or (
+                (g.get("code"), g.get("saw")) != (r.get("code"), r.get("saw")) and g["outcome"] not in ("builds", "no-op")):
             moved.append(f"{key}: {now} where outcomes.toml records {was}. {g['detail']}")
     return worse, better, moved
