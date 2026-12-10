@@ -2266,7 +2266,7 @@ TEST(ViewGroupLayout, AContainerWhoseGapReadsTheCameraIsRefused) {
   EXPECT_EQ(m, "Flex[row] (node 2, scene.py:12): its layout lengths read the scale of Group[view] (node 1, "
                "scene.py:11), the camera's view group, so the boxes it lays out could follow the camera: make the "
                "container's gaps, padding, width and height, its item's basis, width and height, and its layout "
-               "poses' rate and sets independent of the camera's view group");
+               "poses' rate and sets independent of the camera's view group and of the nodes that hold it");
   c.p.pkg->composition->nodes[row]->kind.AsFlexContainer()->gap = et::constant({0.5});
   ir::Diagnostics ok;
   EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
@@ -2303,6 +2303,31 @@ TEST(ViewGroupLayout, WithoutAViewGroupAGapThatReadsANodeOrAnInputIsRefusedByVal
   EXPECT_TRUE(has(input[0], "FlexContainer.gap is baked at build, but its value (composition.nodes[2].kind<FlexContainer>"
                             ".gap<ExprRef>) depends on runtime input 'spread'"))
       << input[0];
+}
+
+// A plain item's own layout lengths are in its closure: a path in a row under the group whose
+// LayoutItem width reads the group's scale is refused as the item, with the item's remedy, which
+// applied as worded builds. Stage-only, as validation refuses any read in a layout length today.
+TEST(ViewGroupLayout, AnItemWhoseOwnWidthReadsTheCameraIsRefused) {
+  Camera c;
+  const std::uint32_t row = c.keyed(jt::flex(c.p, c.g, et::constant({0.5})), "row");
+  const std::uint32_t item = c.keyed(square(c.p, 0.3, {0, 0}, row), "item");
+  c.keyed(square(c.p, 0.3, {0, 0}, row), "plain");
+  auto li = std::make_unique<S::LayoutItemT>();
+  li->width = et::expr({(read(c.p, c.g, S::ReadChannel::Property, 0, P::Scale) * 0.5).id});
+  c.p.pkg->composition->nodes[item]->layout_item = std::move(li);
+  ir::Diagnostics d;
+  EXPECT_FALSE(layout_only(c.p, d));
+  const auto said = messages_of(d, "LAYOUT_UNSUPPORTED");
+  ASSERT_EQ(said.size(), 1u) << et::messages(d);
+  EXPECT_EQ(said[0], "Path[item] (node 3, scene.py:13), an in-flow item of Flex[row] (node 2, scene.py:12): its measured "
+                     "box reads the scale of Group[view] (node 1, scene.py:11), the camera's view group, through "
+                     "Path[item] (node 3, scene.py:13) -> Group[view] (node 1, scene.py:11), so its baked box could "
+                     "follow the camera. Take the item out of the flow (LayoutItem.in_flow false, set by no layout "
+                     "pose)");
+  c.p.pkg->composition->nodes[item]->layout_item->in_flow = false;  // the remedy as worded
+  ir::Diagnostics ok;
+  EXPECT_TRUE(layout_only(c.p, ok)) << et::messages(ok);
 }
 
 }  // namespace
