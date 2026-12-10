@@ -708,12 +708,13 @@ def test_c12_a_fade_towards_an_owner_manim_wrote_into_rewrites_both_operands(pld
 
 
 def _pinned(ordered: bool, unpin: bool = False):
-    """The shared case with both branches pinned at 2 s (`unpin`: the second's pin taken
-    off, as the refusal words it)."""
+    """The shared case with both branches pinned at 2 s, each placed in it by the solve
+    (after an elastic hold); `unpin`: the second's pin taken off, as the refusal words
+    it."""
     s, b, c, t = Square(), Circle(), Dot(), Triangle()
     E, m = VGroup(s, b), VGroup(b, c)
-    out = FadeOut(c).at(2)
-    back = FadeIn(m) if unpin else FadeIn(m).at(2)
+    out = Sequential(Hold(), FadeOut(c)).at(2)
+    back = Sequential(Hold(), FadeIn(m)) if unpin else Sequential(Hold(), FadeIn(m)).at(2)
     both = Sequential(out, back) if ordered else Parallel(out, back)
     return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
 
@@ -728,7 +729,7 @@ def test_c13_the_order_remedy_names_the_pins_a_sequential_cannot_keep(pld_ir):
     with pytest.raises(OrderRefused) as e:
         s.to_wire()
     assert [x is back for x in e.value.unpinned] == [True]
-    assert f"taking off the `.at` of the FadeIn at {at(back)}" in str(e.value)
+    assert f"taking off the `.at` of the Sequential at {at(back)}" in str(e.value)
     assert pld_ir.build(_pinned(True)[0]).returncode != 0  # both pins kept: the solve cannot meet them
     _package(pld_ir, _pinned(True, unpin=True)[0])
 
