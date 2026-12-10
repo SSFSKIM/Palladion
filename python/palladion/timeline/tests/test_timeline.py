@@ -525,3 +525,13 @@ def test_an_elastic_run_times_upper_bound_given_as_an_expression_is_refused_by_n
 
     with pytest.raises(TypeError, match=r"FadeOut\.run_time: seconds, not Expr"):
         FadeOut(Square(), run_time=(1, X.time()))
+
+
+@pytest.mark.parametrize("inf", ["float16", "float32", "float64", "longdouble"])
+def test_an_elastic_run_times_upper_bound_may_be_a_numpy_infinity(inf) -> None:
+    import numpy as np
+
+    from palladion.animation import FadeOut
+    from palladion.geometry import Square
+
+    assert FadeOut(Square(), run_time=(1, getattr(np, inf)("inf"))).length == ("elastic", 1, None)

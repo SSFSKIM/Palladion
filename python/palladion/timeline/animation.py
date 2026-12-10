@@ -44,6 +44,7 @@ import contextvars
 import copy as _copy
 import functools
 import math
+import numbers
 from collections.abc import Callable
 from dataclasses import dataclass
 from fractions import Fraction
@@ -78,7 +79,7 @@ def _length(run_time, what: str):
             raise ValueError(f"{what}: an elastic run_time is (lo, hi)")
         lo = _seconds(run_time[0], what)
         hi = run_time[1]  # the unbounded sentinel is a number's: an expression is never compared
-        unbounded = hi is None or isinstance(hi, (int, float)) and not isinstance(hi, bool) and hi == math.inf
+        unbounded = hi is None or isinstance(hi, numbers.Real) and not isinstance(hi, bool) and hi == math.inf
         hi = None if unbounded else _seconds(hi, what)
         if hi is not None and hi < lo:
             raise ValueError(f"{what}: run_time (lo, hi) needs lo <= hi, got {run_time!r}")

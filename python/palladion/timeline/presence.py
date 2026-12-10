@@ -18,7 +18,10 @@ replacement's handle (`replaces`, at the start), take their source's rank, wheth
 the handle is on screen (Manim's `Scene.replace`); of a source that names several nodes, its
 first node's. A source drawn inside an owner (a part of an equation, `eq[0]`) leaves alone,
 the owner and its other members staying drawn, and its handle takes the outermost owner's
-slot, painted directly above it, as does what takes the handle's slot at the end. Named
+slot and band (its `z_index`, and a foreground mobject's band if it is one), painted
+directly above it, as does what takes the handle's slot at the end; what the handle cannot
+carry from the owners is refused (an in-world card's plane, an opacity other than 1), and
+an owner never on screen is kept in the package, off, for what reads the source. Named
 difference: Manim's clean-up `scene.add` draws the target again on top of everything, while
 here a target drawn inside an owner keeps its owner's place in the paint order. A replacement is a removal of the source
 and an introduction of the handle at the item's start, in authored order, so later
@@ -186,6 +189,7 @@ class PresenceMixin:
         after: dict[int, Node] = {}  # a morph's target -> the source whose slot it takes
         frame_only: dict[int, None] = {}
         removed: set[int] = set()
+        band_of: dict[int, tuple] = {}  # a node in an owner's slot -> (it, the owner whose paint band it takes)
 
         def add(n: Node, ev: _Event) -> None:
             nodes[id(n)] = n
@@ -244,22 +248,25 @@ class PresenceMixin:
                     break
             place(n, how, item, iv, which, order)
 
-        def slot_of(source, item: Item) -> Node | None:
-            """The node whose slot a target of `source` takes: its first node's, and for
-            one drawn inside an owner the outermost owner's, so the target paints directly
-            above that owner. Named difference: Manim's clean-up `scene.add` draws the
-            target again on top of everything, while here a target drawn inside an owner
-            keeps its owner's place in the paint order."""
+        def slot_of(source, item: Item) -> tuple:
+            """`(node, owner)`: the node whose slot a target of `source` takes, its first
+            node's, and the owner whose paint band (`z_index`, foreground or not) it takes
+            with it, or None. For a node drawn inside an owner, both are the outermost
+            owner's, so the target paints directly above that owner (the node's own
+            `z_index` orders it among the owner's members only); a target of a node that
+            took an owner's slot takes the same. Named difference: Manim's clean-up
+            `scene.add` draws the target again on top of everything, while here a target
+            drawn inside an owner keeps its owner's place in the paint order."""
             src = family_nodes([source], type(item).__name__) if source is not None else []
             if not src:
-                return None
+                return None, None
             n = src[0]
             while n.parent is not None and n.parent is not self.core.root:
                 n = n.parent
-            return n
+            return n, n if n is not src[0] else band_of.get(id(n), (None, None))[1]
 
         def introduce(h, item: Item, iv, which: str, order: int, source=None) -> None:
-            slot = slot_of(source, item)
+            slot, band = slot_of(source, item)
             for top in family_nodes([h], type(item).__name__):
                 if top.parent is None or top.parent is self.core.root:
                     if slot is not None:  # a morph's target takes its source's rank, as Manim's `Scene.replace`
@@ -280,6 +287,8 @@ class PresenceMixin:
                 slots.setdefault(id(top), (order, len(slots)))
                 if slot is not None:
                     after[id(top)] = slot
+                    if band is not None and (top.parent is None or top.parent is self.core.root):
+                        band_of[id(top)] = (top, band)
                 a = top.parent
                 while a is not None and a is not self.core.root:  # an item's owner: a frame only
                     add(a, _Event(1.0, iv, which, item, order, span=which == "start"))
@@ -351,15 +360,24 @@ class PresenceMixin:
         for item, start_iv, end_iv, start_order, end_order in self.presence_items:
             for h, source in of(item, "replaces"):  # the source leaves as the handle takes its slot
                 # a source drawn inside an owner leaves alone; the handle takes the owner's slot
-                for n in family_nodes([source], type(item).__name__):
-                    for earlier, group in deferred.get(id(n), ()):
-                        if inside(item, group):  # it would come back at the group's end, after this took it off
-                            raise NotImplementedError(
-                                f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, which "
-                                f"{type(earlier).__name__} puts on screen only when the {type(group).__name__} that "
-                                "holds both ends (Manim cleans a group's members up at its end): write the two "
-                                f"in a Sequential, Sequential({type(earlier).__name__}(...), "
-                                f"{type(item).__name__}(...)), which plays as two plays do")
+                src = family_nodes([source], type(item).__name__)
+                ids = {id(n) for n in src}
+                for n in src:
+                    if n.parent is not None and n.parent is not self.core.root and id(n.parent) not in ids:
+                        self._refuse_inner_source(item, n)
+                    x = n  # brought back with it: by its own introduction, or by an owner's
+                    while x is not None and x is not self.core.root:
+                        for earlier, group in deferred.get(id(x), ()):
+                            if inside(item, group):  # it would come back at the group's end, after this took it off
+                                with_owner = "" if x is n else f" with {_name(x)}"
+                                raise NotImplementedError(
+                                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}, "
+                                    f"which {type(earlier).__name__} puts on screen{with_owner} only when the "
+                                    f"{type(group).__name__} that holds both ends (Manim cleans a group's members up "
+                                    "at its end): write the two in a Sequential, "
+                                    f"Sequential({type(earlier).__name__}(...), {type(item).__name__}(...)), which "
+                                    "plays as two plays do")
+                        x = x.parent
                 remove(source, item, start_iv, start_order, "start")
                 introduce(h, item, start_iv, "start", start_order, source)
             for h in of(item, "introduces"):
@@ -409,6 +427,14 @@ class PresenceMixin:
             n = nodes[nid]
             if n.parent is None:
                 self.core.root.add(n)  # attached in its slot below
+            elif nid in removed:  # a member of an owner never on screen: the tree is kept, off, for its readers
+                top = n
+                while top.parent is not None and top.parent is not self.core.root:
+                    top = top.parent
+                if top.parent is None and top is not self.core.root and top.type_name != "Scene" \
+                        and id(top) not in own:
+                    self.core.root.add(top)
+                    top.visible = 0.0
             targets[nid] = self.presence_target(n, authored[nid], id(n) in self.present)
         # Members of a frame-only owner that nothing introduces stay off.
         for oid in frame_only:
@@ -417,9 +443,54 @@ class PresenceMixin:
                     c.visible = 0.0
         for nid in own:
             self.write_presence(targets[nid], events[nid].events, nid in removed)
+        self._band(band_of)
         self.paint_order(slots, after)
         self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _band(self, band_of: dict) -> None:
+        """A node in an owner's slot (`slot_of`) paints in that owner's band: its
+        `z_index` written as the owner's, and a foreground mobject's band if the owner is
+        one (`foreground`)."""
+        fg = self.foreground()
+        banded = set()
+        for nid, (n, owner) in band_of.items():
+            seen = {nid}
+            while id(owner) in band_of and id(owner) not in seen:  # an owner that took another's slot
+                seen.add(id(owner))
+                owner = band_of[id(owner)][1]
+            n.z_index = owner.base("z_index")
+            if id(owner) in fg:
+                banded.add(nid)
+        self._banded_fg = banded
+
+    def _refuse_inner_source(self, item: Item, n: Node) -> None:
+        """A replacement's source `n` drawn inside an owner: its handle is drawn among the
+        scene's own objects, so what its owners give it as it is drawn and the handle
+        cannot carry is refused, naming the rewrite: an owner that places it on an
+        in-world card (or in 3D), and an owner's opacity other than 1 at the start."""
+        where = f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}"
+        screen = (Node.EMBEDDINGS["inherit"], Node.EMBEDDINGS["screen"])
+        a = n.parent
+        while a is not None and a is not self.core.root:
+            if a.embedding not in screen:
+                card = "the in-world card" if a.embedding == Node.EMBEDDINGS["planar_in_world"] else "3D content"
+                raise NotImplementedError(
+                    f"{where}, which is drawn on {card} {_name(a)}: the handle is drawn on the screen, among the "
+                    "scene's own objects, and a camera places the card, so the two have no fixed relation. Replace "
+                    f"{_name(a)} itself, or replace shapes drawn on the screen")
+            a = a.parent
+        a = n.parent
+        while a is not None and a is not self.core.root:
+            held = self.held(a, "opacity", at=item)
+            if held != (1.0,):
+                value = "not a number known at compile" if held is None else f"{held[0]:g}"
+                raise NotImplementedError(
+                    f"{where}, which is drawn inside {_name(a)}, whose opacity at the start is {value}: the handle "
+                    "is drawn among the scene's own objects, without its owners' opacity, so it would jump to full "
+                    f"opacity. Bring {_name(a)} to opacity 1 before the replacement (fade its members instead), or "
+                    f"replace {_name(a)} itself")
+            a = a.parent
 
     def _instant_order(self, e: tuple, f: tuple) -> int:
         """-1 when change `e` is at or before change `f`'s instant and taken before it, 1
@@ -799,7 +870,8 @@ class PresenceMixin:
 
     def foreground(self) -> set[int]:
         """Ids of the top nodes of the scene's foreground mobjects (Manim's: painted above
-        the rest of their z_index, whatever is added or introduced later)."""
+        the rest of their z_index, whatever is added or introduced later), and of the
+        nodes that took the slot of one's part (`_band`)."""
         from palladion.mobject.handle import family_nodes
 
         out = set()
@@ -807,7 +879,7 @@ class PresenceMixin:
             while n.parent is not None and n.parent is not self.core.root:
                 n = n.parent
             out.add(id(n))
-        return out
+        return out | self.__dict__.get("_banded_fg", set())
 
     def never_on_screen(self) -> None:
         from palladion.core import Tracker
