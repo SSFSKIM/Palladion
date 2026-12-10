@@ -8,7 +8,9 @@ any item prepares, and never by a read or an author's edit).
 - Paint set on the typeset alone (`family=False`) is its own, as Manim's parent's is:
   it changes none of the glyphs, declared later or not, and the typeset's own reads
   return it (Manim CE 0.20.1: `MathTex("x^2").set_fill(RED, family=False)` leaves each
-  glyph's fill white, the parent's fill red)."""
+  glyph's fill white, the parent's fill red). A later paint of the whole that reads
+  paint (`fade`, `fade_to`, `match_style`) treats each from its own, as Manim's walk
+  reads each member's."""
 
 from __future__ import annotations
 
@@ -214,4 +216,149 @@ def test_a_background_stroke_of_the_typeset_alone_is_not_the_glyphs(provider) ->
     eq._resolve_for_view()
     for g in eq.family_members_with_points():
         assert _rgb(g.get_stroke_color(background=True)) != _rgb(RED)
+        assert g.get_stroke_opacity(background=True) == 1.0
+
+
+# -- each member painted from its own paint (Manim CE 0.20.1, measured) ---------------------------
+
+def _glyph_paint(subject) -> list:
+    subject._resolve_for_view()
+    return [(_rgb(g.get_fill_color()), float(g.get_fill_opacity()), _rgb(g.get_stroke_color()),
+             float(g.get_stroke_opacity()), float(g.get_stroke_opacity(background=True)))
+            for g in subject.family_members_with_points()]
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+def test_a_fade_of_the_whole_fades_the_typeset_and_its_glyphs_each_from_its_own(make, provider) -> None:
+    """Manim: `Text("ab").set_opacity(0.2, family=False).fade(0.5)` leaves the parent at
+    0.1 (fill, stroke, background) and each glyph at 0.5; a background stroke of the
+    parent alone at 0.4, faded, is 0.2 on it and 0.5 on the glyphs."""
+    def made():
+        return palladion.MathTex("ab") if make == "MathTex" else palladion.Text("ab")
+
+    t = made().set_opacity(0.2, family=False).fade(0.5)
+    assert not t.glyphs_declared
+    assert (float(t.get_fill_opacity()), float(t.get_stroke_opacity()),
+            float(t.get_stroke_opacity(background=True))) == (0.1, 0.1, 0.1)
+    assert {p[1:2] + p[3:] for p in _glyph_paint(t)} == {(0.5, 0.5, 0.5)}
+    assert (float(t.get_fill_opacity()), float(t.get_stroke_opacity())) == (0.1, 0.1)
+
+    t = made().set_stroke(RED, opacity=0.4, background=True, family=False).fade(0.5)
+    assert float(t.get_stroke_opacity(background=True)) == pytest.approx(0.2)
+    assert {p[4] for p in _glyph_paint(t)} == {0.5}
+    assert float(t.get_stroke_opacity(background=True)) == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+def test_fade_to_blends_the_glyphs_from_their_colour_and_leaves_the_typeset_its_own(make, provider) -> None:
+    """Manim: after `set_color(RED, family=False)`, `fade_to(BLUE, 0.5)` leaves the parent
+    red (it has no points) and blends each glyph from white: #ABE1EE. Without a paint of
+    its own the parent's colour stays too."""
+    def made():
+        return palladion.MathTex("ab") if make == "MathTex" else palladion.Text("ab")
+
+    blend = pytest.approx(_rgb("#ABE1EE"), abs=1 / 255)  # Manim's colour is held in 8 bits
+    t = made().set_color(RED, family=False).fade_to(BLUE, 0.5)
+    assert not t.glyphs_declared
+    assert _rgb(t.get_fill_color()) == _rgb(RED) and _rgb(t.get_stroke_color()) == _rgb(RED)
+    assert all(p[0] == blend and p[2] == blend for p in _glyph_paint(t))
+    assert _rgb(t.get_fill_color()) == _rgb(RED)
+
+    t = made()
+    before = _rgb(t.get_fill_color())
+    t.fade_to(BLUE, 0.5)
+    assert _rgb(t.get_fill_color()) == before
+    assert all(p[0] == blend for p in _glyph_paint(t))
+
+
+@pytest.mark.parametrize("make", ["MathTex", "Text"])
+def test_match_style_takes_the_sources_own_paint_and_its_glyphs_paint_apart(make, provider) -> None:
+    """Manim: `Text("cd").match_style(Text("ab").set_color(RED, family=False))` gives a
+    red parent and white glyphs; with `set_opacity(0.3, family=False)`, a parent at 0.3
+    and glyphs at 1."""
+    def made(s):
+        return palladion.MathTex(s) if make == "MathTex" else palladion.Text(s)
+
+    src = made("ab").set_color(RED, family=False)
+    t = made("cd").match_style(src)
+    assert not src.glyphs_declared and not t.glyphs_declared
+    assert _rgb(t.get_fill_color()) == _rgb(RED) and _rgb(t.get_stroke_color()) == _rgb(RED)
+    assert {p[0] for p in _glyph_paint(t)} == {p[2] for p in _glyph_paint(t)} == {_rgb(WHITE)}
+
+    t = made("cd").match_style(made("ab").set_opacity(0.3, family=False))
+    assert float(t.get_fill_opacity()) == pytest.approx(0.3)
+    assert {p[1] for p in _glyph_paint(t)} == {1.0}
+
+
+def test_paint_of_the_typeset_alone_is_refused_at_the_call_as_the_nodes_would_be(provider) -> None:
+    t = palladion.Text("ab")
+    with pytest.raises(TypeError):
+        t.set_fill(opacity="bad", family=False)
+    with pytest.raises(TypeError):
+        t.set_stroke(width="bad", family=False)
+    assert not t.glyphs_declared
+    t._resolve_for_view()  # nothing was kept to fail here
+
+
+# -- the count through views, after a change of the source, and in one ask per count --------------
+
+def test_an_equation_and_its_view_count_its_glyphs_once(provider) -> None:
+    from palladion.animation.creation import Write, _drawn_count
+
+    e = palladion.MathTex("abcdefgh")
+    assert _drawn_count(palladion.VGroup(e, e[0]).live) == 8
+    assert _drawn_count(palladion.VGroup(e.live, e[0])) == 8
+    assert Write(palladion.VGroup(e, e[0]).live).run_time == 1
+    assert not e.glyphs_declared
+    copy = e.copy()
+    assert Write(palladion.VGroup(e, copy)).run_time == 2  # a copy's glyphs are its own: 16
+
+
+def test_a_view_made_before_declaring_counts_the_declared_equation(provider) -> None:
+    from palladion.animation.creation import Write, _drawn_count
+
+    e = palladion.MathTex("abcdefgh")
+    v = e.live
+    e._resolve_for_view()
+    asked = len(provider.asked)
+    assert _drawn_count(v) == 8
+    assert len(provider.asked) == asked, "declared: counted from its glyphs, asking nothing"
+    assert Write(v).run_time == 1
+
+
+def test_the_count_refuses_a_source_changed_behind_the_handle(provider) -> None:
+    from palladion.animation.creation import _drawn_count
+
+    e = palladion.MathTex("x", "+", "y")
+    part = e[0]
+    e.node.source = "y"
+    asked = len(provider.asked)
+    for subject in (e, part):
+        with pytest.raises(ValueError, match="source was changed"):
+            _drawn_count(subject)
+    assert len(provider.asked) == asked
+
+
+def test_one_count_asks_each_equation_once(provider) -> None:
+    from palladion.animation.creation import _drawn_count
+
+    e = palladion.MathTex("a", "b", "c")
+    assert _drawn_count(e[0]) == 1
+    assert len(provider.asked) == 1
+    calls = []
+    assign = e._assign_parts
+    e.__dict__["_assign_parts"] = lambda structure: calls.append(1) or assign(structure)
+    assert _drawn_count(palladion.VGroup(e[0], e[1], e[2], e)) == 3
+    assert len(provider.asked) == 2 and len(calls) == 1
+
+
+def test_a_background_stroke_of_the_whole_after_one_of_the_typeset_alone_reaches_the_glyphs(provider) -> None:
+    eq = palladion.MathTex("x^2")
+    eq.set_stroke(RED, opacity=0.5, background=True, family=False)
+    eq.set_stroke(BLUE, background=True)
+    assert _rgb(eq.get_stroke_color(background=True)) == _rgb(BLUE)
+    assert eq.get_stroke_opacity(background=True) == 0.5
+    eq._resolve_for_view()
+    for g in eq.family_members_with_points():
+        assert _rgb(g.get_stroke_color(background=True)) == _rgb(BLUE)
         assert g.get_stroke_opacity(background=True) == 1.0
