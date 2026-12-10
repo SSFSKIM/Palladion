@@ -661,3 +661,7 @@ def test_a_resume_of_a_dirty_run_refuses_a_moved_head_and_an_unrecorded_run_is_n
     (tmp_path / "resumed/tested").unlink()  # as a gate from before runs recorded it
     r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
     assert r.returncode != 0 and "does not record what its run tested" in r.stderr, r.stderr
+    (tmp_path / "resumed/tested").write_text("")  # as a crash in the middle of writing it might leave
+    r, s, _ = run(world, tmp_path, "build", "--host", "g", "--machine", "g=main", run_dir="resumed")
+    assert r.returncode != 0 and "does not record what its run tested" in r.stderr, r.stderr
+    assert "Traceback" not in r.stderr

@@ -1710,18 +1710,21 @@ def cmd_run(a) -> int:
     # machine (so an edit made while the run goes reaches none of them, and a reused tree's
     # .pld-sync-commit names it); a dirty worktree's files as they are when each machine syncs.
     tested = run_dir / "tested"
-    if a.resume and tested.is_file():
-        was = tested.read_text().split()
+    was = tested.read_text().split() if a.resume and tested.is_file() else []
+    if was:
         if head != was[0] or (was[1:] == ["clean"] and dirty):
             raise GateError(f"--resume: the run tested {was[0][:12]} with a {' '.join(was[1:2]) or 'dirty'} worktree, "
                             "and this worktree is " + (f"at {head[:12]}" if head != was[0] else "no longer clean")
                             + "; one run's record names one commit, so start a new run (without --resume)")
         dirty = was[1:] != ["clean"]
-    elif a.resume and (run_dir / "run-id").is_file():
+    elif a.resume and ((run_dir / "run-id").is_file() or tested.is_file()):  # none recorded, or an empty record
         raise GateError("--resume: this run directory does not record what its run tested (a gate from before "
-                        "runs recorded it), so its passes cannot be reused; start a new run (without --resume)")
+                        "runs recorded it, or a record cut short), so its passes cannot be reused; start a new run "
+                        "(without --resume)")
     else:
-        tested.write_text(f"{head} {'dirty' if dirty else 'clean'}\n")
+        tmp = tested.with_name("tested.tmp")  # renamed into place: a crash never leaves an empty record
+        tmp.write_text(f"{head} {'dirty' if dirty else 'clean'}\n")
+        os.replace(tmp, tested)
     sync_commit = None if dirty else head
     (run_dir / "run-id").write_text(run_id + "\n")
     if not a.run_dir:
