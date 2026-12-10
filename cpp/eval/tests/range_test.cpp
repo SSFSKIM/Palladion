@@ -28,6 +28,7 @@
 #include "palladion/eval/resources.h"
 #include "hand_glyphs.h"
 #include "scene_build.h"
+#include "view_group_scene.h"
 
 namespace palladion::eval {
 // range.cpp's test seam (range.h's friend), declared token for token as range.cpp has it.
@@ -208,11 +209,50 @@ struct Oracle {
   std::vector<std::vector<std::uint32_t>> children;
   std::map<std::int64_t, EvaluatedScene> scenes;
 
+  // The view group (Composition.view_group) and each node's parent: a node below the group is
+  // answered in the group's coordinates (range.h), the locals below it composed top-down as
+  // scene.cpp's relative() composes them.
+  std::uint32_t view = kWorldFrame;
+  std::vector<std::int32_t> parents;
+  std::vector<char> in_view;
+
   Oracle(const Built& b, const SceneEvaluator& ev) : built(b), e(ev) {
-    const auto* nodes = b.container->package()->composition()->nodes();
+    const auto* comp = b.container->package()->composition();
+    const auto* nodes = comp->nodes();
     children.resize(nodes->size());
-    for (std::uint32_t i = 0; i < nodes->size(); ++i)
-      if (nodes->Get(i)->parent() >= 0) children[std::size_t(nodes->Get(i)->parent())].push_back(i);
+    view = comp->view_group();
+    in_view.assign(nodes->size(), 0);
+    for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+      parents.push_back(nodes->Get(i)->parent());
+      if (const std::int32_t p = nodes->Get(i)->parent(); p >= 0) {
+        children[std::size_t(p)].push_back(i);
+        in_view[i] = std::uint32_t(p) == view || in_view[std::size_t(p)];
+      }
+    }
+  }
+  /// scene.cpp's multiply: s = s + (a[k * 4 + r] * b[c * 4 + k]) from s = 0.
+  static Mat4 times(const Mat4& a, const Mat4& b) {
+    Mat4 out{};
+    for (int c = 0; c < 4; ++c)
+      for (int r = 0; r < 4; ++r) {
+        double sum = 0;
+        for (int k = 0; k < 4; ++k) sum = sum + (a[std::size_t(k * 4 + r)] * b[std::size_t(c * 4 + k)]);
+        out[std::size_t(c * 4 + r)] = sum;
+      }
+    return out;
+  }
+  /// `m`'s transform in the coordinates its answers are in: its world, or below the view group.
+  Mat4 placed(const EvaluatedScene& sc, std::uint32_t m) const {
+    if (!in_view[m]) return sc.nodes[m].world;
+    const std::int32_t p = parents[m];
+    return std::uint32_t(p) == view ? sc.nodes[m].local : times(placed(sc, std::uint32_t(p)), sc.nodes[m].local);
+  }
+  /// The factor a length on screen is divided by in the answer's units for `m`: the view
+  /// group's magnification below it (a similarity in these tests), else 1.
+  double units(const EvaluatedScene& sc, std::uint32_t m) const {
+    if (!in_view[m]) return 1;
+    const Mat4& g = sc.nodes[view].world;
+    return std::sqrt(g[0] * g[0] + g[1] * g[1]);
   }
   const EvaluatedScene& at(std::int64_t t) {
     auto it = scenes.find(t);
@@ -233,7 +273,10 @@ struct Oracle {
   }
   /// The PointsBox read of `n` at the instant: subtree_box, as take_reads calls it.
   std::array<double, 6> box(const EvaluatedScene& sc, std::uint32_t n) const {
-    return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); });
+    if (!in_view[n]) return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); });
+    std::map<std::uint32_t, Mat4> held;
+    return subtree_box(n, false, sc, children, [&](std::uint32_t m) { return path(sc, m); },
+                       [&](std::uint32_t m) -> const Mat4& { return held[m] = placed(sc, m); });
   }
 };
 
@@ -441,11 +484,12 @@ void contain(const Built& b, const SceneEvaluator& e, const RangeEvaluator& r, c
             // not complete is not drawn).
             const bool strokes = stroke_shows(stroke_width(en), en[P::StrokeOpacity][0]);
             if (!opacity_shows(en.opacity) || !(fill_shows(en[P::FillOpacity][0]) || strokes)) continue;
-            const double half = strokes ? double(float(stroke_width(en))) / 2 : 0;
+            // On screen; in the group's units below the view group (its magnification divided out).
+            const double half = strokes ? std::abs(double(float(stroke_width(en)))) / 2 / o.units(sc, n) : 0;
             if (en.geometry.path && !en.geometry.path->complete) continue;
             const auto p = o.path(sc, m);
             if (!p) continue;
-            const Mat4& w = sc.nodes[m].world;
+            const Mat4 w = o.in_view[n] ? o.placed(sc, m) : sc.nodes[m].world;  // n's frame, for all of it
             for (std::size_t k = 0; 2 * k + 1 < p->points.size(); ++k) {
               const double x = p->points[2 * k], y = p->points[2 * k + 1];
               if (!std::isfinite(x) || !std::isfinite(y)) continue;
@@ -3642,6 +3686,54 @@ TEST(RangeViewGroup, ATinyStrokeUnderTheGroupIsCounted) {
     s.base(g, P::Scale, constant({2, 0.5, 1}));
   }, 0.0);
   EXPECT_TRUE(none.feet) << messages(none.d);
+}
+
+// The differential test (contain) over view_group_scene.h's content under cameras: every answer for
+// a node below the group, in the group's coordinates, holds what the scene evaluator gives there
+// (its box read framed on the group; each drawn point with its stroke's half width on screen
+// divided by the group's magnification). A morph is left out (a runtime-input camera refuses it).
+TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
+  using Camera = std::function<void(Package&, std::uint32_t)>;
+  const auto sdk = [](Package& s, std::uint32_t g) { s.base(g, P::StrokeScale, expr({abs(self_scale_x(s, g)).id})); };
+  const std::vector<std::pair<const char*, Camera>> cameras = {
+      {"the identity", [](Package&, std::uint32_t) {}},
+      {"a constant zoom of 1e-3 far off, turned",
+       [=](Package& s, std::uint32_t g) {
+         s.base(g, P::Scale, constant({1e-3, 1e-3, 1}));
+         s.base(g, P::Angle, constant({0.4}));
+         s.base(g, P::Translation, constant({500, -300, 0}));
+         sdk(s, g);
+       }},
+      {"an animated mirrored zoom",
+       [=](Package& s, std::uint32_t g) {
+         s.tween(g, P::Scale, 1, constant({-1, -1, 1}), constant({-30, -30, 1}));
+         sdk(s, g);
+       }},
+      {"a slider's zoom",
+       [=](Package& s, std::uint32_t g) {
+         const E z = s.slider("zoom") * 4.0 + 0.5;
+         s.base(g, P::Scale, expr({z.id, z.id, s.b.constant(1).id}));
+         sdk(s, g);
+       }},
+  };
+  Tally tally;
+  for (const auto& [name, camera] : cameras) {
+    SCOPED_TRACE(name);
+    Package s;
+    const std::uint32_t g = s.group();
+    s.pkg->composition->nodes[g]->key = "view";
+    s.pkg->composition->view_group = g;
+    const ViewContent c = view_content(s, g, g, false);
+    camera(s, g);
+    Subject x(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+    ASSERT_TRUE(x.ok());
+    x.check(name, tally, {c.path, c.curve, c.follower});
+  }
+  EXPECT_GT(tally.answers, 0u);
+  EXPECT_GT(tally.checks, 0u);
+  std::printf("FIGURE view group differential: %llu answers, %llu checks, %llu refused\n",
+              static_cast<unsigned long long>(tally.answers), static_cast<unsigned long long>(tally.checks),
+              static_cast<unsigned long long>(tally.refused));
 }
 
 }  // namespace
