@@ -647,7 +647,9 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
   };
   // The 2D camera's view group: the range evaluator answers a node below it in the group's
   // coordinates (range.h), so the node and its obstacles are measured in one frame only where
-  // all lie below it or none does, and no obstacle holds the group.
+  // all lie below it or none does, and no obstacle holds the group. Validation refuses any other
+  // case first (check_view_group, PACKAGE_INVALID); this copy holds for a build that skips it,
+  // as the stage's other refusals of an Avoid do.
   const std::uint32_t view = pkg.composition()->view_group();
   const auto in_view = [&](std::uint32_t i) { return view < count && i != view && ancestor_of(view, i); };
 

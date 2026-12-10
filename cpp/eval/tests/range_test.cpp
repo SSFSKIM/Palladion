@@ -3730,7 +3730,7 @@ TEST(RangeViewGroup, TheContentUnderACameraIsContained) {
     auto e = evaluator(*built);
     auto r = ranges(*built);
     ASSERT_TRUE(e && r);
-    contain(*built, *e, *r, name, tally, {c.path, c.curve, c.follower});
+    contain(*built, *e, *r, name, tally, {c.path, c.follower});  // a curve has a footprint, no box
   }
   EXPECT_GT(tally.answers, 0u);
   EXPECT_GT(tally.checks, 0u);
