@@ -280,7 +280,7 @@ def test_a_dashed_shape_with_members_besides_its_tips_is_refused_and_a_dashed_ar
     # The tip is Manim's fifth member, after the four dashes.
     (f, _), (g, _) = c._ready()
     assert (f.first, f.total) == (0, 5)
-    assert g(c, 0.8) == 0.0 and g(c, 1.0) == 1.0
+    assert g(c, 0.8)[2] == 0.0 and g(c, 1.0)[2] == 1.0  # (animation, p, member progress)
 
 
 class _Offset(Animation):
