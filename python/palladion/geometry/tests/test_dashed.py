@@ -226,3 +226,31 @@ def test_an_offset_that_later_varies_drops_the_cut() -> None:
     m = G.DashedVMobject(G.Rectangle(), num_dashes=3, dash_offset=np.float64(0.25))
     m.node.dash_offset = X.time()
     assert m.manim_dash_cut() is None
+
+
+def test_the_dash_cut_needs_the_same_shape_not_spans_that_round_alike() -> None:
+    from palladion.mobject import VMobject
+
+    m = G.DashedVMobject(G.Rectangle(), num_dashes=3)
+    m.set_points_as_corners([(0, 0, 0), (4, 0, 0), (5.2, 1.6, 0), (1.2, 1.6, 0), (0, 0, 0)])
+    assert m.manim_dash_cut() is None  # cut anew, a dash starts on another curve
+    r = G.DashedVMobject(VMobject().set_points_as_corners([(0, 0, 0), (3, 0, 0), (3, 1, 0)]), num_dashes=2)
+    r.reverse_points()
+    assert r.manim_dash_cut() is None
+
+
+def test_a_far_shift_keeps_the_cut() -> None:
+    cut = G.DashedVMobject(G.Rectangle(), num_dashes=3).manim_dash_cut()
+    far = G.DashedVMobject(G.Rectangle(), num_dashes=3)
+    far.shift((3e8, 0, 0))
+    assert far.manim_dash_cut() == cut
+
+
+def test_no_cut_where_none_is_defined() -> None:
+    nan = G.DashedVMobject(G.Rectangle(), num_dashes=3, dash_offset=0.3)
+    nan.node.dash_offset = float("nan")
+    assert nan.manim_dash_cut() is None
+    flat = G.DashedVMobject(G.Line(), num_dashes=2, dashed_ratio=2)  # a dash period of zero
+    assert flat.manim_dash_cut() is None
+    many = G.DashedVMobject(G.Line(), num_dashes=(1 << 20) + 1)  # past the engine's limit, not expanded
+    assert many.manim_dash_cut() is None

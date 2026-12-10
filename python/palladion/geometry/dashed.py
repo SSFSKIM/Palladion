@@ -155,6 +155,23 @@ def manim_dash_pieces(points: np.ndarray, num_dashes: int, dashed_ratio: float, 
 MAX_DASHES = 1 << 20  # the engine's limit (curve::manim_dashes); past it no dash is drawn
 
 
+def _similar(a: np.ndarray, b: np.ndarray) -> bool:
+    """Whether the points `b` are, point by point, one similarity of the points `a`
+    (`b_i = s Q a_i + t`, `Q` orthogonal, a mirror included, `s >= 0`) to within rounding:
+    1e-9 of the shape's size, and the rounding of coordinates as large as `b`'s."""
+    if a.shape != b.shape or not (np.isfinite(a).all() and np.isfinite(b).all()):
+        return False
+    if len(a) == 0:
+        return True
+    a0, b0 = a - a.mean(axis=0), b - b.mean(axis=0)
+    u, sv, vt = np.linalg.svd(a0.T @ b0)
+    q = u @ vt
+    norm = float((a0 * a0).sum())
+    s = float(sv.sum()) / norm if norm > 0 else 0.0
+    tol = 1e-9 * float(np.abs(b0).max()) + 64 * np.finfo(float).eps * float(np.abs(b).max())
+    return float(np.abs(b0 - s * (a0 @ q)).max()) <= tol
+
+
 def emitted_ends(verbs, points) -> tuple[tuple, tuple] | None:
     """The first and last points of a path as the engine reads them (`curve::Spline`): the
     first point given, and the end of the last verb, a close ending where its subpath began
@@ -254,33 +271,47 @@ class _Dashed:
         # Manim cuts its dashes here, once, and every later edit moves the pieces it cut: the
         # curve each dash starts and ends on, which rounding decides where a dash meets a
         # joint, holds from now on (a shift can move 0.25 to 0.2499999999999999, a sliver of
-        # the curve before). Kept for the reads that need that split (`manim_dash_cut`).
-        self._dash_cut = None
+        # the curve before). The placement it cut by is kept (one copy of the points, no
+        # dash read here) for the reads that need that split (`manim_dash_cut`).
+        self._dash_made = None
         try:
-            spans = self.get_dash_proportions()
+            made = self._dash_placement()
         except (DiagnosticError, TypeError, ValueError):  # points or an offset that vary: no one cut
             return
-        self._dash_cut = tuple(spans)
+        if made is not None:
+            pts = np.array(made[0], dtype=float).reshape(-1, 3)
+            pts.setflags(write=False)
+            self._dash_made = (pts, *made[1:])
 
     def manim_dash_cut(self) -> list[tuple[float, float]] | None:
         """Each dash's `(a, b)` in the path's parameter as Manim cut it when the shape was
         made: the split among the path's curves that its dashes keep through the edits that
-        move the cut pieces (a shift, a turn, a scale). It is given only where the spans read
-        from the path as it stands now (`get_dash_proportions`) are the same to within 1e-9,
-        so they differ by rounding alone; otherwise, after an edit that re-places the dashes
-        (a stretch of equal lengths, points set anew, a reversal, another dash or offset), or
-        where no cut was taken, None."""
-        cut = getattr(self, "_dash_cut", None)
-        if cut is None:
+        move the cut pieces. It is given only while the dash (count, ratio, offset, equal
+        lengths) is the one it was made with and the path's points are, point by point, one
+        similarity of those it was made with (a shift, a turn, a uniform scale, a mirror, to
+        within rounding); otherwise, after an edit that re-places the dashes (a stretch,
+        points set anew, a reversal, another dash or offset), where no cut was taken or none
+        is defined (a count past the engine's limit, a dash period of zero), None."""
+        made = getattr(self, "_dash_made", None)
+        if made is None:
             return None
         try:
-            now = self.get_dash_proportions()
+            now = self._dash_placement()
         except (DiagnosticError, TypeError, ValueError):
             return None
-        if len(now) != len(cut) or any(abs(a - c) > 1e-9 or abs(b - d) > 1e-9
-                                       for (a, b), (c, d) in zip(now, cut, strict=True)):
+        if now is None:
             return None
-        return list(cut)
+        pts0, count, ratio, offset, equal = made
+        pts1 = np.asarray(now[0], dtype=float).reshape(-1, 3)
+        # Exact comparisons of numbers (a NaN offset or ratio equals nothing, so it gives None).
+        if (now[1] != count or not float(now[2]) == float(ratio) or not float(now[3]) == float(offset)
+                or bool(now[4]) is not bool(equal) or count > MAX_DASHES or not _similar(pts0, pts1)):
+            return None
+        try:
+            with np.errstate(all="raise"):
+                return manim_dash_proportions(pts0, count, ratio, offset, equal)
+        except (ZeroDivisionError, FloatingPointError, ValueError):
+            return None
 
     def _dash_placement(self):
         """The path's own points (numbers), the count, the ratio, the offset and equal
