@@ -47,6 +47,9 @@ emitted before the group existed.
   (`Composition.view_group`, `V1`), so the stroke's test of coincident ends reads scene
   units through the transforms below it, and the engine checks what the group holds,
   where its reads are framed and that it and its holders are not laid out or turned.
+- **What the camera's calls write.** Only a uniform, positive, finite `scale` and a
+  `translation`, the relative forms (`frame_changes`' `factor=` and `by=`) included: they
+  write nothing else on the group.
 - **Strokes under zoom.** The pinned Manim thickens strokes as the frame shrinks (its line
   width is in scene units). The engine multiplies a stroke's width by the inherited
   `StrokeScale`, so `emit` writes the zoom read live into the group's `stroke_scale`. A
@@ -321,6 +324,15 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     _mark(scene, g.stored("scale"), g.stored("translation"))
 
 
+def _factor(f) -> float:
+    """A factor of the frame's height: a finite positive number whose inverse is finite."""
+    v = float(f)
+    if not (math.isfinite(v) and v > 0 and math.isfinite(1.0 / v)):
+        raise ValueError(f"the camera's frame is scaled by {f!r}, which is not a finite positive number with a finite "
+                         "inverse: give a factor that is a finite positive number, such as 0.5")
+    return v
+
+
 def _coupled(g: Node, c):
     return -g.read("scale", 0) * c
 
@@ -349,12 +361,15 @@ def _followed(g: Node) -> bool:
     return all(isinstance(x, X.Expr) and x.op == ExprOp.Mul and x.args[0] is neg for x in t[:2])
 
 
-def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
+def frame_changes(scene, *, center=None, height=None, factor=None, by=None, rate=None) -> list:
     """The changes that take the camera's frame from where it is when they start to
     centre `center` and height `height` (either kept where not given), as Manim's
     `camera.frame.animate.move_to(c).set(height=h)` does: Manim interpolates the frame's
     points, so the centre and the height are linear in the (rated) progress, and the
-    magnification `k = H / h` is not. `rate(p)` is that progress (linear when None), one
+    magnification `k = H / h` is not. `factor` gives the end height relative to the start
+    (`factor · h0`, Manim's `frame.animate.scale(factor)`), in place of `height`; `by` the
+    end centre relative to the start (`c0 + by`, `frame.animate.shift(by)`), in place of
+    `center`. `rate(p)` is that progress (linear when None), one
     of `palladion.rate`'s that stay in [0, 1] (`_IN_UNIT`, by identity), so the height
     `(1 - r) h0 + r h1` stays between two positive ones. The group's scale is `(k, k, 1)`
     and its translation `-k · c`, the start read from the group's current values (its
@@ -367,11 +382,20 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
 
     g, H = view_group(scene), frame_height(scene)
     r = (lambda p: p) if rate is None else rate
+    if height is not None and factor is not None:
+        raise ValueError("the camera's frame is given both a height and a factor of its height: give either "
+                         "`height=` or `factor=`")
+    if center is not None and by is not None:
+        raise ValueError("the camera's frame is given both a centre and a shift of its centre: give either "
+                         "`center=` or `by=`")
     h1 = None if height is None else float(height)
     c1 = None if center is None else (float(center[0]), float(center[1]))
+    f1 = None if factor is None else _factor(factor)
+    d1 = None if by is None else (float(by[0]), float(by[1]))
     if h1 is not None:
         _magnification(scene, h1)
-    if h1 is not None and rate is not None and not any(rate is f for f in _IN_UNIT):
+    zooms = h1 is not None or f1 is not None
+    if zooms and rate is not None and not any(rate is f for f in _IN_UNIT):
         raise ValueError(
             f"the camera's frame zooms by the rate {getattr(rate, '__name__', rate)!r}, which is not known to stay in "
             "[0, 1]: its height (1 - r(p)) h0 + r(p) h1 could overshoot through 0, which turns the picture over, and "
@@ -379,10 +403,10 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
             "`rate_func` (Manim's default, `smooth`)")
 
     def k_at(p, k0):
-        if h1 is None:
+        if not zooms:
             return k0
         h0, q = H / k0, r(p)
-        return H / ((1 - q) * h0 + q * h1)
+        return H / ((1 - q) * h0 + q * (h1 if h1 is not None else f1 * h0))
 
     def scale(p, cur):
         k = k_at(p, cur[0])
@@ -394,15 +418,18 @@ def frame_changes(scene, *, center=None, height=None, rate=None) -> list:
         c = [-cur[0] / k0, -cur[1] / k0]
         if c1 is not None:
             c = [c[i] + r(p) * (c1[i] - c[i]) for i in range(2)]
+        elif d1 is not None:
+            c = [c[i] + r(p) * d1[i] for i in range(2)]
         k = k_at(p, k0)
         out = (-k * c[0], -k * c[1], 0.0)
         _mark(scene, *out[:2])
         return out
 
     out = []
-    if h1 is not None:
+    if zooms:
         out.append(Change(g, "scale", scale))
-    if c1 is not None or (h1 is not None and not _followed(g)):  # a followed centre follows the zoom itself
+    moves = c1 is not None or d1 is not None
+    if moves or (zooms and not _followed(g)):  # a followed centre follows the zoom itself
         out.append(Change(g, "translation", translation))
     return out
 
