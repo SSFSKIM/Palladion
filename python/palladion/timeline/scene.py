@@ -474,7 +474,9 @@ class Scene:
         """Settles the scene's tree (every owner's members and the root's children, from
         the handles as they stand now), then what a handle leaves until it is needed (a
         typeset node's centring on its ink box), for every handle the scene was given
-        or the timeline names; then refuses a depth an in-world plane would not draw."""
+        or the timeline names and every owner whose node is emitted above one (`_emitted`:
+        a part introduced alone hands its whole over, as adding the whole would); then
+        refuses a depth an in-world plane would not draw, over the same handles."""
         from palladion.mobject.embed import refuse_off_plane
         from palladion.mobject.handle import settling
         from palladion.mobject.membership import reachable
@@ -489,12 +491,12 @@ class Scene:
                     if fresh and item._adopted is not None and adopted is not None:
                         adopted.append(item)
             self._sync_root()
-            handles = reachable(list(self._handles) + self._timeline_handles())
+            handles = _emitted(list(self._handles) + self._timeline_handles())
             for m in handles:
                 m._hand_over()
             for item in self._timeline_items():
                 item._prepare()
-            handles = reachable(list(self._handles) + self._timeline_handles())  # with what a prepare declared
+            handles = _emitted(list(self._handles) + self._timeline_handles())  # with what a prepare declared
         for m in handles:
             refuse_off_plane(m)
 
@@ -549,3 +551,23 @@ def _restructured(handles: list, gone: set, on_owner=None) -> list:
         else:
             out.extend(_restructured(h._submobjects, gone, on_owner))
     return out
+
+
+def _emitted(handles: list) -> list:
+    """The handles a hand-over settles: each owner whose node holds one of `handles`'
+    reach, up to the root (`membership.owner_of`), outermost first, then what they and
+    `handles` reach (`membership.reachable`), each once. The compile emits an owner's
+    node above any member it emits, so the owner is handed over as if it had been
+    added: a part of an equation introduced alone gets its whole's centring and guards."""
+    from palladion.mobject.membership import owner_of, reachable
+
+    reach = reachable(handles)
+    owners, seen = [], set()
+    for h in reach:
+        chain, o = [], owner_of(h) if getattr(h, "node", None) is not None else None
+        while o is not None and id(o) not in seen:
+            seen.add(id(o))
+            chain.append(o)
+            o = owner_of(o)
+        owners.extend(reversed(chain))  # outermost first, as each chain was walked up
+    return reachable(owners + reach) if owners else reach  # owners before their members, each once
