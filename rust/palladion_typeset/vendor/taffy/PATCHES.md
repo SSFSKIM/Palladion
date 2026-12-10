@@ -172,13 +172,15 @@ Each change is marked `Palladion:` in the source.
      contributions are clamped as Chromium clamps them, which is Chromium compatibility
      rather than a reading of the specification (§9.9.3 defines a contribution by the item's
      min and max sizes, and §9.9.1.3 applies the flex-base clamps to a wrapping container's
-     min-content size too). When an item's flex base size is definite and the item cannot
-     flex toward its contribution, Chromium substitutes its hypothetical main size: an item
-     that cannot grow contributes at most its base, one that cannot shrink at least its base
-     (`flex-basis: content`, or a percentage of the row's indefinite width, does not clamp).
-     And Chromium takes a wrapping row's min-content width as its largest item's contribution
-     unclamped by its base, and its max-content width is at least that. These clamps apply to
-     every row's intrinsic width, as the next entry says.
+     min-content size too, where Chromium does not). When an item's used flex basis is a
+     stated length and the item cannot flex toward its contribution, Chromium substitutes its
+     hypothetical main size: an item that cannot grow contributes at most its base, one that
+     cannot shrink at least its base, each clamped by its min and max widths with the
+     automatic minimum (`flex-basis: content`, a percentage of the row's indefinite width, or
+     a base transferred through an aspect ratio, does not clamp). And Chromium takes a
+     wrapping row's min-content width as its largest item's contribution unclamped by its
+     base, and its max-content width is at least that. The next entry says where else these
+     clamps apply.
   2. A wrapping row whose width was just determined (this way, or under a max-content or
      min-content constraint) collected its lines against the available width, with its items
      measured before it had a width. It is now laid out again at that width, as if its parent
@@ -213,13 +215,35 @@ Each change is marked `Palladion:` in the source.
   comment says matched Chrome and Firefox as of 9 March 2023 (the gentest
   `padding_border_overrides_size_flex_basis_0`), and it clamped a measured or preferred
   contribution by the item's min and max sizes only, so the base clamped it only when the
-  clamps crossed. Current Chromium clamps as the entry above describes, by the definite flex
-  base size alone, with the wrapping row's min-content floor. That rule, which the
-  fit-content width took first, now applies to every row and under every constraint, so a
-  row's `width: max-content` and its fit-content width agree; it is Chromium compatibility,
-  as above. Columns are unchanged. Rows, each `display: flex; width: max-content`, as
+  clamps crossed. Current Chromium clamps as the entry above describes. That rule, which the
+  fit-content width took first, now applies to every row's max-content width and to a
+  single-line row's min-content width, so a row's `width: max-content` is its fit-content
+  width whenever that max-content width fits; it is Chromium compatibility, as above. A
+  wrapping row's max-content width puts all its items on one line, as Chromium measures it,
+  then takes its max width: taffy measured the lines it had collected against that max width.
+  Its floor is its largest item's unclamped min-content contribution alone; taffy floored it
+  by each item's clamped contribution. A wrapping row's min-content width (taffy's
+  `MinContent` arm for a wrapping container) is unchanged: it is its largest flex base size,
+  where Chromium takes its largest min-content contribution. Columns are unchanged. Rows,
+  each `display: flex; width: max-content`, as
   Chromium lays them out, against this taffy before the change: A, one item with
   `flex-basis: 1em; width: 1.5em` is 1 wide, not 1.5; B, one empty item with `flex-basis:
   1em; flex-grow: 1; flex-shrink: 0` is 1 wide, not 0; C, a 0.5-em item, that 1/1.5 item and
   a 3-em item with 0.5-em gaps is 5.5 wide, not 6; D, the same row wrapping, the 1/1.5 item
   alone is 1.5 wide (the floor) with the item at 1, and beside a 3-em item 4 wide, not 4.5.
+- **`src/compute/flexbox.rs`, `determine_flex_base_size`: an item's automatic minimum size left
+  out its aspect ratio.** taffy measured an item's min-content size with the item's known cross
+  size, which a box's content ignores, so an empty item with `height: 1em; aspect-ratio: 2` had
+  an automatic minimum width of 0 and shrank, or kept a smaller flex basis, below 2. Chromium
+  takes the larger of the content's min-content size and the size the aspect ratio transfers
+  from a definite cross size, so the item is at least 2 wide; the automatic minimum now does the
+  same, in both axes. The cross size is a stated one or a stretch in a definite line, not one
+  the ratio itself transferred from the main size, and the minimum bounds the item's
+  hypothetical and final main sizes only: an intrinsic contribution keeps the content's minimum,
+  as Chromium's does. In `intrinsic_main_size`, a row's item stretched to the height the row's
+  style states, which its aspect ratio turns into a width, contributes that width floored by its
+  min-content width, under either constraint, as Chromium measures it; taffy measured its
+  content's max-content width (which the base's clamp capped while it took such an item's flex
+  basis as definite). Examples, as Chromium lays them out: in a 1-em row, that item beside an
+  unshrinkable 1-em item is 2 wide, not 0; with `flex-basis: 1em` in a `width: max-content` row,
+  the item and the row are 2 wide, not 1.
