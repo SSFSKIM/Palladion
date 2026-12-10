@@ -45,6 +45,23 @@ These are timings in milliseconds on `palladion-l4`, a release build. "Build" is
 
 ¹ Tier 0 refuses a frame with more than 65,536 visible draws, the strip format's paint index. This ceiling is inherited by `C2`.
 
+### Glyph choice: no alternates, before and after the binding half (C3 `AD9`, #151)
+
+C1's condition on the glyph-choice member: a package without alternates keeps its bytes and its evaluation cost. The bytes are equal: all four packages have the same sha256 before and after. The cost is measured here.
+- **The arms:** before is cff4a786, `V1`'s stage 1. After is a5253263, `V2`'s binding half on it, where a glyph's prepared item becomes a vector of one per choice.
+- **The block:** in C3's timed block on `palladion-l4`, 2026-12-10, 02:15:17Z to 02:18:05Z. The L4 was held and quiet. The 1-minute load ran 0.20 to 3.86 over the runs.
+- **The runs:** `GlyphCost.DISABLED_ManyEquations` at 715 and 7143 equations, `PLD_GLYPH_STEPS` 1 and 8, 5 repeats each, alternating which arm ran first. Build and evaluator do not depend on the step count, so each cell below pools 10 runs per arm.
+- **The values:** medians in milliseconds, before → after.
+
+| Scene | Build | Evaluator | Snapshot |
+|---|---|---|---|
+| 715 glyph | 154.7 → 190.6 | 110.5 → 129.3 | 17.2 → 18.9 |
+| 715 whole | 20.1 → 21.8 | 9.4 → 10.7 | 1.2 → 1.2 |
+| 7143 glyph | 2029.3 → 1866.0 | 1522.8 → 1366.7 | 237.1 → 220.6 |
+| 7143 whole | 198.4 → 190.4 | 116.3 → 105.9 | 10.2 → 9.8 |
+
+**Reading.** The whole form has no `Glyph` node, so the change cannot reach it, and it serves as the control. It moves with the glyph form in each half of the block: both slower in the 715 runs, both faster in the 7143 runs, by similar fractions. In every cell the before and after ranges overlap. So no cost of the per-choice vector shows beyond the run-to-run spread, and choice 0 stays in the vector.
+
 ### Hidden glyphs (C3 `V6`'s numbers that follow a value)
 
 These rows were measured by `V6`'s executor, using the `PLD_GLYPH_CANDIDATES` and `PLD_GLYPH_STEPS` variant of `GlyphCost.DISABLED_ManyEquations`. That variant is `V6`'s and is committed here by `V2`.
