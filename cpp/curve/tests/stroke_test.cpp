@@ -623,6 +623,22 @@ TEST(StrokeDraw, CairosGridRoundsHalfwayToEven) {
                    plain(apart, st)));
 }
 
+TEST(StrokeDraw, AHandleOnTheSameGridStepAsTheSeamMovesWithIt) {
+  // A square whose last side is a cubic ending, with its last handle, 2^-14 px right of the start:
+  // Cairo puts both on the start, so the curve arrives straight down and the seam is mitred like
+  // the other corners. Moving only the end would leave the handle behind, and the curve would
+  // arrive from the right, turning back on itself at the seam.
+  const float e = 1.0f / 16384;
+  Path p;
+  p.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({0, 32}, {e, 0}, {e, 0});
+  Path q;
+  q.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({0, 32}, {0, 0}, {0, 0}).close();
+  const StrokeStyle st = style(8, Cap::Butt, Join::Miter);
+  EXPECT_TRUE(same(stroke_draw(p, Affine::scale(1.0f / 64), p, st, 1e-3f), plain(q, st)));
+  // The seam's outer corner is there: the area of a closed, mitred square ring.
+  EXPECT_NEAR(area(stroke_draw(p, Affine::scale(1.0f / 64), p, st, 1e-3f), -10, 74), 72.0 * 72 - 56.0 * 56, 0.05);
+}
+
 TEST(StrokeDraw, EverySubpathIsDecidedOnItsOwnEnds) {
   // Three subpaths: one whose ends coincide, one open, and one drawn after a close (which starts
   // at the closed subpath's start) whose ends coincide too.

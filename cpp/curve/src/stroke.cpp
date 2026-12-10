@@ -642,7 +642,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
   // A subpath to close: its last point (snapped onto its first) and the verb after which a Close
   // goes in (none when it ends with its own Close).
   struct Closing {
-    size_t first, last, after_verb;
+    size_t first, last, controls, after_verb;  // controls: the last curve's points before `last`
     bool add_close, snap;
   };
   // Cairo stores device points in 24.8 fixed point: two ends on one 1/256 step are one point to
@@ -655,7 +655,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
            std::nearbyint(double(a.y) * 256) == std::nearbyint(double(b.y) * 256);
   };
   std::vector<Closing> closings;
-  size_t first = 0, last = 0, pt = 0;
+  size_t first = 0, last = 0, controls = 0, pt = 0;
   bool drawn = false;
   auto end_subpath = [&](size_t verb_index, bool has_close) {
     if (!drawn) return;
@@ -664,7 +664,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
     if (!manim_points_equal_2d(f[0], f[1], l[0], l[1])) return;
     const bool snap = !(dp[last] == dp[first]) && one_step(dp[last], dp[first]);
     if (has_close && !snap) return;  // already as it would be made
-    closings.push_back({first, last, verb_index, !has_close, snap});
+    closings.push_back({first, last, controls, verb_index, !has_close, snap});
   };
   for (size_t i = 0; i < verbs.size(); ++i) {
     switch (verbs[i]) {
@@ -678,6 +678,7 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
       default:
         pt += size_t(verb_points(verbs[i]));
         last = pt - 1;
+        controls = size_t(verb_points(verbs[i])) - 1;
         drawn = true;
         break;
     }
@@ -692,7 +693,15 @@ Path stroke_draw(const Path& local, const Affine& to_scene, const Path& device, 
   for (size_t i = 0; i < verbs.size(); ++i) {
     out.push_back(verbs[i]);
     while (next < closings.size() && closings[next].after_verb == i) {
-      if (closings[next].snap) points[closings[next].last] = dp[closings[next].first];
+      const Closing& c = closings[next];
+      if (c.snap) {
+        // The last point onto the first, and with it each control point of the last curve that
+        // Cairo's grid puts there too, so the curve arrives along the tangent Cairo sees and not
+        // along one from a handle the move left behind.
+        points[c.last] = dp[c.first];
+        for (size_t k = c.last - c.controls; k < c.last; ++k)
+          if (one_step(dp[k], dp[c.first])) points[k] = dp[c.first];
+      }
       if (closings[next].add_close) out.push_back(Verb::Close);
       ++next;
     }
