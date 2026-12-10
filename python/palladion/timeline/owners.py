@@ -767,6 +767,9 @@ def _remedy_text(names: _Names, item, rewritten, replacement, named_text, lead: 
         return (f"No group of members stands for `{named_text}` here, as it draws itself beside its members: "
                 f"write its own drawing as a member of a group (`VGroup(Square(), p, r)` in place of "
                 f"`Square().add(p, r)`), so that its members as Manim holds them can be named")
+    if names.template is not None:
+        return (f"{lead}: write `{names.template}`, binding each target named `<...>` to a name at its replacement "
+                "and writing that name")
     if "<" in replacement:
         return (f"{lead}: write `{replacement}` in place of `{named_text}`, binding each target named `<...>` to a "
                 "name at its replacement and writing that name")
@@ -834,6 +837,7 @@ class _Names:
         self.prefix = ""  # how the file names the SDK's classes (`P.` in `P.FadeOut`)
         self.learned: dict[int, tuple] = {}  # id(handle) -> (its text's node, the site of the call it is in)
         self.drawn = False  # a remedy just written groups the members of an owner that draws itself
+        self.template = None  # a remedy just written whose targets need names: the call as it would read
         self.use = None  # the site a remedy is written at: a name is used only where it still names the handle
         owners = getattr(compiler, "owners", None)  # None while the table is made (an `OrderRefused`'s names)
         self.edge_of = {id(e.target): e for e in reversed(owners.edges)} if owners else {}
@@ -1015,7 +1019,7 @@ class _Names:
         is at the item's start (`FadeOut(g, target_position=h)`). Where an owner it writes draws itself
         (`drawn`), a fade names the targets beside it instead (`FadeOut(g, t)`: what
         Manim's `g` holds that was not authored there)."""
-        self.use, self.drawn = item.site, False
+        self.use, self.drawn, self.template = item.site, False, None
         got = self.calls.get(id(item))
         node = got[2][id(root)][1] if got is not None and id(root) in got[2] else None
         named = ast.get_source_segment(got[0], node) if node is not None else self.of(root)
@@ -1025,25 +1029,34 @@ class _Names:
         packed = [m for m in self._packed(item) if m is not root]
         args = [h for h, r in _named(item, type(None)) if r == "its argument" and h is not root
                 and got is not None and id(h) in got[2] and all(h is not m for m in packed)]
+        unnamed = False
         for h, of in [(root, held_of), *((m, held_of) for m in packed), *((a, read) for a in args)]:
-            at = got[2][id(h)][1] if got is not None and id(h) in got[2] else None
             if h is not root and not _reaches(h, lambda x, of=of: (held := of(x)) is not None and held.changed):
                 continue
-            text = ast.get_source_segment(got[0], at) if at is not None else self.of(h)
-            drawn, self.drawn = self.drawn, False
-            new = self.rewrite(h, text, at, got[0] if at is not None else None, of)
-            if self.drawn:
-                added = _added(h, held_of)
-                if not (_plain_fade(item) and at is not None and added is not None) or self._reintroduced(item, h, held_of):
-                    return named, None, None
-                new = f"{text}, " + ", ".join(self.of(m) for m in added)
-            self.drawn = self.drawn or drawn
-            if h is root:
-                replacement = new
-            if at is None or "<" in new:
-                return named, replacement if h is root else None, None
-            edits.append((at, new))
-        return named, replacement, _replaced_all(got[0], got[1], edits)
+            nodes = (getattr(got[2], "all", {}).get(id(h)) or [got[2][id(h)][1]]) \
+                if got is not None and id(h) in got[2] else [None]
+            for at in nodes:  # every place the call writes it (`FadeOut(g, target_position=g)`)
+                text = ast.get_source_segment(got[0], at) if at is not None else self.of(h)
+                drawn, self.drawn = self.drawn, False
+                new = self.rewrite(h, text, at, got[0] if at is not None else None, of)
+                if self.drawn:
+                    added = _added(h, held_of)
+                    if not (_plain_fade(item) and at is not None and added is not None) or \
+                            self._reintroduced(item, h, held_of):
+                        return named, None, None
+                    new = f"{text}, " + ", ".join(self.of(m) for m in added)
+                self.drawn = self.drawn or drawn
+                if h is root and replacement is None:
+                    replacement = new
+                if at is None:
+                    return named, replacement, None
+                unnamed = unnamed or "<" in new
+                edits.append((at, new))
+        whole = _replaced_all(got[0], got[1], edits)
+        if unnamed:  # a target with no name: the call as it would read, its names to bind
+            self.template = whole
+            return named, replacement, None
+        return named, replacement, whole
 
     def _reintroduced(self, item, root, held_of) -> bool:
         """Whether a source replaced in an owner under `root` may be brought back on
@@ -1214,7 +1227,7 @@ def _args(item, call) -> dict:
     attribute of the parameter's name), and keywords read the same way."""
     from palladion.mobject.handle import Mobject
 
-    out: dict = {}
+    out = _Args()
     try:
         params = [p for p in inspect.signature(type(item).__init__).parameters.values()][1:]
     except (TypeError, ValueError):
@@ -1240,7 +1253,8 @@ def _args(item, call) -> dict:
         # `FadeOut(g, d)`: the animation packs its arguments into one group of them
         for m, arg in zip(_members_now(mobjects[0]), plain, strict=True):
             if isinstance(m, Mobject):
-                out.setdefault(id(_real(m)), (_real(m), arg))
+                out.put(_real(m), arg)
+        _keywords(item, call, out)
         _members_of_groups(out)
         return out
     k = 0
@@ -1258,15 +1272,33 @@ def _args(item, call) -> dict:
             break
         k += 1
         if isinstance(got, Mobject):
-            out.setdefault(id(_real(got)), (_real(got), arg))
+            out.put(_real(got), arg)
         if p.kind == inspect.Parameter.VAR_POSITIONAL:
             params.insert(n + 1, p)
+    _keywords(item, call, out)
+    _members_of_groups(out)
+    return out
+
+
+class _Args(dict):
+    """`{id(handle): (handle, its first node)}`, and `all`: every node that writes it, in order."""
+
+    def __init__(self):
+        super().__init__()
+        self.all: dict[int, list] = {}
+
+    def put(self, h, node) -> None:
+        self.setdefault(id(h), (h, node))
+        self.all.setdefault(id(h), []).append(node)
+
+
+def _keywords(item, call, out: _Args) -> None:
+    from palladion.mobject.handle import Mobject
+
     for kw in call.keywords:
         got = item.__dict__.get(kw.arg) if kw.arg is not None else None
         if isinstance(got, Mobject):
-            out.setdefault(id(_real(got)), (_real(got), kw.value))
-    _members_of_groups(out)
-    return out
+            out.put(_real(got), kw.value)
 
 
 def _animate_of(call):
