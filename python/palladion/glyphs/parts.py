@@ -37,7 +37,7 @@ from palladion.expr import call_site
 from palladion.mobject.collection import VGroup
 from palladion.mobject.frame import frame_of
 from palladion.mobject.handle import Mobject, is_taken, is_view, settling, take_with
-from palladion.mobject.typeset import refuse_turned
+from palladion.mobject.typeset import Typeset, refuse_turned
 from palladion.mobject.values import fold
 from palladion.mobject.vector import VectorFamily
 
@@ -66,6 +66,21 @@ def copy_ran(handle) -> bool:
     """Whether `handle`'s own copy hook has run for it (a copy is marked as its hook runs;
     the mark a copy inherits names the handle it was copied from, so it does not count)."""
     return handle.__dict__.get("_copy_ran", Ref())() is handle
+
+
+def settle_whole(glyph) -> None:
+    """Settles the placement of the typeset a glyph belongs to. The scene hands over what
+    its handles and the timeline reach, which is downward: a glyph alone on the timeline,
+    or a part's or selection's (`FadeIn(eq[0])`, `Write(t[0])`), does not reach its
+    typeset, whose node is still emitted as the glyphs' parent. The typeset's own
+    hand-over (`Typeset._hand_over`) places that node: centred on its ink box, measured if
+    it was not yet, or uncentred in a layout container. So the glyph draws where it does
+    in a still scene of the whole. It is that placement alone, not a subclass's checks of
+    the whole (its source, its glyphs' membership, a width reaching a text): those scan
+    the whole, once for each of its glyphs here, and stay with the whole's own hand-over.
+    It is idempotent, and shows, adds and declares nothing."""
+    Typeset._hand_over(glyph._equation)
+
 
 # What a glyph takes from its typeset when declared: the paint and the z-index.
 _PAINT = (P.FillColor, P.FillOpacity, P.StrokeColor, P.StrokeOpacity, P.StrokeWidth, P.ZIndex)
@@ -101,12 +116,16 @@ class TypesetGlyph(VectorFamily, Mobject):
 
     def _hand_over(self) -> None:
         """A glyph its equation no longer has (replaced by a number's `set_value`) is never
-        handed over: its node would stand under an owner that is not its equation."""
+        handed over: its node would stand under an owner that is not its equation. One it
+        has settles its typeset's placement then (`settle_whole`), whether or not the
+        scene holds the typeset itself, so it draws at its place in the whole; a part or a
+        selection is handed over through its glyphs, which the scene reaches through it."""
         super()._hand_over()
         eq, glyphs = self._equation, self._equation._glyphs
         if glyphs is None or not 0 <= self.index < len(glyphs) or glyphs[self.index] is not self:
             raise ValueError(f"{self!r} was replaced when its {type(eq).__name__}'s value was set (set_value): "
                              "take a part or glyph from the number after setting its value")
+        settle_whole(self)
 
     def _copied(self) -> None:
         super()._copied()
