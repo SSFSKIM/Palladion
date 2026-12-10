@@ -831,6 +831,15 @@ def test_a_raise_in_every_order_passes_with_what_follows_unjudged():
     s.to_wire()
 
 
+def test_an_animation_groups_arguments_name_no_handle():
+    """`LaggedStart(rt)`'s argument is an animation: its text names no handle (not the
+    group's member it plays on), so no message or remedy writes `rt` for `x`."""
+    x, t = Square(), Triangle()
+    rt = ReplacementTransform(x, t)
+    s = scene(x, timeline=Sequential(LaggedStart(rt), AnimationGroup(Indicate(t))))
+    assert O._Names(Compiler(s)).texts.get(id(x)) in (None, "x")
+
+
 def test_p1_2_a_member_the_author_adds_after_a_replace_is_manims_too():
     """`g.add(q)` after `s.replace(p, t)`: Manim's `g` is `[t, r, q]`, and the replacement
     of `q` writes `u` into it, so the fade of `g` is refused with Manim's members."""
