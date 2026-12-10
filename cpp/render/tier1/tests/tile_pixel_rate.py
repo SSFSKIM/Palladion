@@ -1,7 +1,8 @@
 """The tile variant shades at pixel rate only while nothing a per-sample fragment computes is a call
-(shaders/tier1/tier1_tile.slang, "Inlining"). Checks, for fsTileBuild and fsTileCard (both must be
-found, as per-sample fragment functions of tile_mtl.mm) and any other fragment function there that
-reads its sample id:
+(shaders/tier1/tier1_tile.slang, "Inlining"). Checks that tile_mtl.mm compiles its library in safe
+math (no fast math: tier1_depth.slang's cardPlaneDepth needs its sums in order), and, for fsTileBuild
+and fsTileCard (both must be found, as per-sample fragment functions of tile_mtl.mm) and any other
+fragment function there that reads its sample id:
 
 1. it is `flatten`; every function it reaches, Slang's or tile_mtl.mm's own, carries no noinline;
    and every function of the Slang module it reaches is a leaf of the emitted MSL (calls no other
@@ -50,6 +51,10 @@ def main():
 
     entries = {n: b for n, b in ours.items() if per_sample_fragment(b[0])}
     errors = [f"{n}: not found as a per-sample fragment function in tile_mtl.mm's MSL" for n in REQUIRED if n not in entries]
+    # The library is compiled without fast math: a card's depth (shaders/tier1/tier1_depth.slang,
+    # cardPlaneDepth) is the same bits in every stage only while no compiler reorders its sums.
+    if not re.search(r"\bco\.mathMode = MTLMathModeSafe;", mm.read_text()):
+        errors.append("tile_mtl.mm does not compile the tile library with MTLMathModeSafe")
 
     def reach(body, seen):  # module functions a body calls, through tile_mtl.mm's own helpers
         for c in re.findall(r"\b(\w+)\(", body):

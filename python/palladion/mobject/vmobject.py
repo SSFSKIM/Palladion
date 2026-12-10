@@ -109,6 +109,14 @@ def _same(p0, p1, dims: int, atol: float, rtol: float = 1.0e-5, alias: frozenset
     return True
 
 
+def _handles_scaled(points, factor):
+    """`points` with each cubic's handles at `factor` of their distance from their anchors."""
+    if len(points) < 4:
+        return points
+    a1, h1, h2, a2 = [points[i::4] for i in range(4)]
+    return _interleave(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2)
+
+
 def _interleave(anchors1, handles1, handles2, anchors2) -> np.ndarray:
     """Manim's `set_anchors_and_handles` array: four points per curve."""
     assert len(anchors1) == len(handles1) == len(handles2) == len(anchors2)
@@ -868,8 +876,24 @@ class VMobject(VectorFamily, Mobject):
     def _scale_handles_own(self, factor: float) -> None:
         if len(self._points) < 4:
             return
-        a1, h1, h2, a2 = [self._points[i::4] for i in range(4)]
-        self._set_points(_interleave(a1, a1 + factor * (h1 - a1), a2 + factor * (h2 - a2), a2), keep=True)
+        self._set_points(_handles_scaled(self._points, factor), keep=True)
+
+    def _function_mapped(self, func, factor: float):
+        """Manim's `VMobject.apply_function` of this path's own points (its handles pulled
+        by the receiver's `factor`, `func` of the n×3 points in the scene's coordinates about the origin,
+        the handles pushed back), computed and refused here but not written: a family's
+        edit writes each member once every member has its points (`_set_function_mapped`)."""
+        from .handle import _guard_edit
+
+        _guard_edit(self)
+        local, _, about = self._affine_in(func, None, np.zeros(3))
+        P = _handles_scaled(self._points, factor)
+        P = local(P - about) + about
+        return self._admit(_handles_scaled(P, 1.0 / factor))
+
+    def _set_function_mapped(self, points) -> None:
+        self._fold()
+        self._set_points(points)
 
     # -- reading points (Manim's names) -------------------------------------------------
     def consider_points_equals(self, p0, p1) -> bool:

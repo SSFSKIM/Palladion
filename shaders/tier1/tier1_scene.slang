@@ -35,7 +35,8 @@ struct DrawRec {
     float4 emission;    // rgb: emitted radiance, pre-exposed; w: roughness
     float4 params;      // x: metalness
     uint4 meta;         // x: flags; y: 1 when the model mirrors (its front faces wind clockwise on screen);
-                        // z: the draw's first slot in the entity table (a card's sub-element k at z + k)
+                        // z: the draw's first slot in the entity table (a card's sub-element k at z + k);
+                        // w: a card's, the record of its depth plane (tier1_card.slang's cardDepth)
 };
 
 struct SceneParams {
