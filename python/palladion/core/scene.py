@@ -33,6 +33,7 @@ from . import timing as T
 
 SDK = "palladion-sdk/0"
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
+_UNBOUND = 0xFFFFFFFF  # GeneratedClip.blob while the asset is unbound
 
 
 class Blob(NamedTuple):
@@ -83,6 +84,7 @@ class Scene:
         self._saved = None  # the transaction's saved state while compiling() runs (`enroll`)
         self._broken: str | None = None  # why a failed compiling() left the scene unusable
         self._narrations: list[tuple[bytes, T.Interval, int, str | None]] = []
+        self._generated: list[tuple[str, T.Interval, int, bytes | None]] = []
         self._layout_poses: list[N.LayoutPose] = []
         _made.append(weakref.ref(self, _made.remove))
 
@@ -148,6 +150,39 @@ class Scene:
         self._intervals.append(iv)
         self._narrations.append((bytes.fromhex(sha256), iv, duration, key))
         return iv
+
+    def generated_clip(self, key: str, interval: T.Interval, *, duration_flicks: int, sha256: str | None = None,
+                       size: int = 0, site=None) -> None:
+        """A generated video's slot on the timeline (package.fbs `GeneratedClip`), one record in
+        Composition.generated per call, in call order. `key` is the request's asset id;
+        `interval` is the caller's leaf of this scene, which the member binds to `duration_flicks`
+        (the clip's length in Flicks) rounded up to the frame grid; `sha256` names the bound
+        output (role "generated-video") with its `size` in bytes, None while unbound. Only the
+        arguments' types and shapes are refused here, naming `site`: the member's rules (the id
+        grammar, a unique key, the leaf's length, a positive duration) are the build's
+        (PACKAGE_INVALID). Draws nothing."""
+        site = T.site_of(site)  # checked before anything changes
+        where = f"generated clip {key!r} at {site[0]}:{site[1]}"
+        if not isinstance(key, str):
+            raise TypeError(f"{where}: the key is a str (an asset id), not {type(key).__name__}")
+        if not isinstance(interval, T.Interval):
+            raise TypeError(f"{where}: the interval is a timing interval of this scene, not "
+                            f"{type(interval).__name__}")
+        duration = duration_flicks
+        if isinstance(duration, bool) or not isinstance(duration, int):
+            raise TypeError(f"{where}: duration_flicks is a whole number of Flicks, not {duration!r}")
+        if isinstance(size, bool) or not isinstance(size, int):
+            raise TypeError(f"{where}: size is a whole number of bytes, not {size!r}")
+        digest = None
+        if sha256 is not None:
+            if not isinstance(sha256, str) or not _DIGEST.match(sha256):
+                raise ValueError(f"{where}: its output is named by its 64-hex-digit SHA-256 digest, not {sha256!r}")
+            held = self._blobs.get(bytes.fromhex(sha256))
+            if held is not None and held[1] not in ("", "generated-video"):
+                raise ValueError(f"{where}: blob {sha256} is already named with role {held[1]!r}, not generated-video")
+            self.blob(sha256, size=size, role="generated-video")
+            digest = bytes.fromhex(sha256)
+        self._generated.append((key, interval, duration, digest))
 
     def frame_offset(self, offset_flicks: int) -> T.Flicks:
         """`offset_flicks` (Flicks) rounded to the nearest whole frame, ties to the later frame,
@@ -256,7 +291,7 @@ class Scene:
     # The scene's own state a compile may change, restored by `compiling()`; the rest
     # of its attributes are fixed at construction (tests enumerate both).
     _RESTORED = ("timeline", "background", "frame_size", "_intervals", "_grouped", "_constraints", "_cues",
-                 "_inputs", "_blobs", "_narrations", "_layout_poses")
+                 "_inputs", "_blobs", "_narrations", "_generated", "_layout_poses")
     _FIXED = ("_frame", "_frame_rate", "root", "_input_owner", "_compiling", "_saved", "_broken")
 
     @contextlib.contextmanager
@@ -876,6 +911,18 @@ class _Emitter:
                 fb.NarrationClipAddKey(b, k_off)
             clip_offsets.append(fb.NarrationClipEnd(b))
 
+        generated = []
+        for key, iv, duration, digest in s._generated:
+            if id(iv) not in self.interval_index:
+                raise ValueError(f"generated clip {key!r}: its interval is not one of this scene's")
+            k_off = self.string(key)
+            fb.GeneratedClipStart(b)
+            fb.GeneratedClipAddKey(b, k_off)
+            fb.GeneratedClipAddInterval(b, self.interval_index[id(iv)])
+            fb.GeneratedClipAddDuration(b, duration)
+            fb.GeneratedClipAddBlob(b, _UNBOUND if digest is None else digests.index(digest))
+            generated.append(fb.GeneratedClipEnd(b))
+
         expr = self.expr_graph()  # after every value has been indexed
         reads = []
         for r in self.graph.reads:
@@ -898,6 +945,7 @@ class _Emitter:
         cues_vec = self.vector(fb.CompositionStartCuesVector, cue_offsets)
         clips_vec = self.vector(fb.CompositionStartNarrationsVector, clip_offsets) if clip_offsets else None
         poses_vec = self.vector(fb.CompositionStartLayoutPosesVector, pose_offsets) if pose_offsets else None
+        generated_vec = self.vector(fb.CompositionStartGeneratedVector, generated) if generated else None
         fb.CompositionStart(b)
         fb.CompositionAddNodes(b, nodes_vec)
         fb.CompositionAddExpr(b, expr)
@@ -911,6 +959,8 @@ class _Emitter:
         fb.CompositionAddReads(b, reads_vec)
         if poses_vec is not None:
             fb.CompositionAddLayoutPoses(b, poses_vec)
+        if generated_vec is not None:
+            fb.CompositionAddGenerated(b, generated_vec)
         composition = fb.CompositionEnd(b)
 
         inputs = []
