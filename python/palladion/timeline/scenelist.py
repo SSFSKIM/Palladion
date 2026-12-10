@@ -46,16 +46,20 @@ which cleans up every animation of a play at the play's end).
 
 **Order.** What the tree orders is applied in that order. The children of a `Par` start
 at one instant, their first set-ups in authored order; past that, two branches are
-ordered by the solve, not the tree. Two edits the solve orders commute when both orders
-give the compile the same answers to everything it takes from the model: where every
-replacement writes (these two and every later one in the timeline) and what every owner
-holds after each play. The order of the scene's list is not something the compile takes
-(paint order is presence's, `presence.py`), so it is compared only through a later
-replacement's search. Each pair of such edits that can change a list and reach a common
-part of the scene (through members, a replacement's source and target, an animation
-group's group, or the foreground list every `add` puts back on top) is applied both ways;
-where they do not commute, `OrderRefused` names the two items and the `Sequential` that
-would order them, in place of their branches of the `Parallel`.
+ordered by the solve, not the tree, unless the `Par` is timed: no anchor under it and
+every length fixed, so each event falls in a window of frames the solve cannot leave
+(`_windows`), and events whose windows do not overlap are ordered by them, as are
+events on one frame for certain, in authored order (the order Manim's one play cleans
+up in). The compile takes from the model where every replacement writes and what every
+owner holds after each play (paint order is presence's, `presence.py`), so two edits
+the solve orders must give the same answers in either order. The model refuses on a
+sufficient condition that cannot fail open (`_check_order`, which states it exactly):
+two such edits are refused when what both can change reaches the part of the scene
+(joined through members) that holds the source or target of one replacement among them
+or after them. `OrderRefused` names the two items, the replacement, the chain of shared
+members that joins each to it, and the `Sequential` that would order them, in place of
+their branches of the `Parallel`. No order is enumerated, so there is no budget to run
+out.
 
 Departures from Manim's source, each where it is ported:
 
@@ -98,7 +102,15 @@ class Unmodelled(NotImplementedError):
 
 
 class OrderRefused(ValueError):
-    """Two list edits the solve orders do not commute."""
+    """Two list edits the solve orders, both reaching the part of the scene a replacement
+    searches (`_check_order`). `items` are the two SDK items (None where not one),
+    `write` the replacement's `Write`, `chains` per item the shortest chain of shared
+    members from what it edits to the replacement's source or target (objects, each
+    joined to the next as owner and member), `remedy` the `Sequential` text."""
+
+    def __init__(self, message: str, *, items=(None, None), write=None, chains=((), ()), remedy=None):
+        super().__init__(message)
+        self.items, self.write, self.chains, self.remedy = tuple(items), write, tuple(chains), remedy
 
 
 # -- objects Manim makes ---------------------------------------------------------------
@@ -189,8 +201,6 @@ class SceneList:
         self._family: dict[int, frozenset] = {}
         self.writes: list[Write] = []
         self._members_key, self._members_ids, self._version = None, set(), 0
-        self._probe = False  # whether replace counts what is order-sensitive (`run`, when it checks the order)
-        self.order_sensitive = 0  # replacements whose search the top-level order could change (`_sensitive`)
         self._marks: dict | None = None  # (id(item), "start" | "cleanup") -> (writes so far, event) (`run`)
         self._event = -1  # the index of the event being applied in the order applied, while `run` marks
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
@@ -314,8 +324,6 @@ class SceneList:
         is found."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
-        if self._probe and self._sensitive(old_mobject, new_mobject):
-            self.order_sensitive += 1
         removed: list = []
 
         def replace_in_list(lst, owner, list_name) -> bool:
@@ -353,21 +361,6 @@ class SceneList:
             replace_in_list(self.foreground_mobjects, None, "foreground_mobjects")
         if not replaced:
             raise ManimRaises(f"Could not find {old_mobject!r} in scene")
-
-    def _sensitive(self, old, new) -> bool:
-        """Whether the order of `mobjects`' entries could change what this replace does:
-        the search stops at the first entry whose members hold `old`, and on its way
-        takes `new` out of each list it visits. A source at the top level, or reached
-        through one entry with the target nowhere else below the top level, is found the
-        same way in any order; the foreground list's order is never the solve's."""
-        if any(e is old for e in self.mobjects):
-            return False
-        holds_old = {id(e) for e in self.mobjects if id(old) in self.family(e)}
-        if not holds_old:
-            return False  # every list of `mobjects` is visited, whatever the order
-        if len(holds_old) > 1:
-            return True
-        return any(id(new) in self.family(e) and e is not new and id(e) not in holds_old for e in self.mobjects)
 
     def restructure_mobjects(self, to_remove, mobject_list_name: str = "mobjects",
                              extract_families: bool = True) -> SceneList:
@@ -421,40 +414,6 @@ class SceneList:
     def clear(self) -> SceneList:
         self.mobjects, self.foreground_mobjects = [], []
         return self
-
-    # -- state, for applying two orders ----------------------------------------------
-    def _state(self):
-        return (list(self.mobjects), list(self.foreground_mobjects), dict(self.edited), len(self.writes))
-
-    def _restore(self, state) -> None:
-        mob, fg, edited, n = state
-        self.mobjects, self.foreground_mobjects = list(mob), list(fg)
-        same = self.edited.keys() == edited.keys() and all(self.edited[k] is edited[k] for k in edited)
-        self.edited = dict(edited)
-        del self.writes[n:]
-        if not same:
-            self._members_changed()
-
-    def _same_up_to_order(self, other_state) -> bool:
-        """The same entries (as a multiset), the same foreground list and the same edited
-        members: the top-level order may differ, which only an order-sensitive replace
-        reads (`_sensitive`)."""
-        mob, fg, edited, _ = other_state
-        ids = lambda xs: [id(x) for x in xs]  # noqa: E731
-        return (sorted(ids(self.mobjects)) == sorted(ids(mob)) and ids(self.foreground_mobjects) == ids(fg)
-                and _same_members(self.edited, edited))
-
-    def _same(self, other_state) -> bool:
-        mob, fg, edited, _ = other_state
-        ids = lambda xs: [id(x) for x in xs]  # noqa: E731
-        return (ids(self.mobjects) == ids(mob) and ids(self.foreground_mobjects) == ids(fg)
-                and _same_members(self.edited, edited))
-
-
-def _same_members(a: dict, b: dict) -> bool:
-    if a.keys() != b.keys():
-        return False
-    return all(a[k] is b[k] or [id(x) for x in a[k]] == [id(x) for x in b[k]] for k in a)
 
 
 # -- the animations (each Manim class's list effects) ----------------------------------
@@ -812,10 +771,67 @@ class Seq:
 
 
 class Par:
-    """Branches that start at one instant; past their first set-ups the solve orders them."""
+    """Branches that start at one instant; past their first set-ups the solve orders them,
+    except where `timed` (the scene's frame, in Flicks): nothing under it is anchored and
+    every length is fixed, so each event's time from the start lies in a window the
+    solve cannot leave (`_windows`), and two events whose windows do not overlap, or
+    that fall on one frame for certain, are ordered by them (the latter in authored
+    order)."""
 
-    def __init__(self, *children, item=None):
+    def __init__(self, *children, item=None, timed: int | None = None):
         self.children, self.item = [c for c in children if c is not None], item
+        self.timed = timed
+
+
+_TIMED = True  # a Parallel whose times are fixed before the solve is ordered by them (`Par.timed`)
+_TIMED_EVENTS = 400  # past this many events a timed Parallel is left to the solve (pairs of windows are compared)
+
+
+def _frames(seconds: float, frame: int) -> tuple[int, int]:
+    """A fixed length's whole frames as the solve may place it: exact where whole, else
+    the floor and ceiling (`core.timing`: a beat that is not whole frames is a window)."""
+    from palladion.core.timing import to_flicks
+
+    n, rest = divmod(to_flicks(seconds), frame)
+    return (n, n) if rest == 0 else (n, n + 1)
+
+
+def _windows(node, t, frame: int) -> list:
+    """A timed `Par`'s events (`t`, its tree of events) with the window of frames each can
+    fall on from the group's start, in authored order: `(event, lo, hi)`. A play's begin
+    at its start, its end a length later, a member's set-up within a frame of Manim's
+    frame for it."""
+    out: list = []
+
+    def walk(n, tn, lo, hi):
+        if isinstance(n, Play):
+            a, b = _frames(n.run_time, frame)
+            for ev in tn:
+                if ev.kind == "begin":
+                    out.append((ev, lo, hi))
+                elif ev.kind == "end":
+                    out.append((ev, lo + a, hi + b))
+                else:  # Manim's frame j of the play; the build places the member within a frame of it
+                    j = ev.data[0]
+                    out.append((ev, lo + max(j - 1, 0), min(hi + j + 1, hi + b)))
+            return lo + a, hi + b
+        if isinstance(n, Seq):
+            for c, tc in zip(n.children, tn, strict=True):
+                lo, hi = walk(c, tc, lo, hi)
+            return lo, hi
+        ends = [walk(c, tc, lo, hi) for c, tc in zip(n.children, tn, strict=True)]
+        return max((e[0] for e in ends), default=lo), max((e[1] for e in ends), default=hi)
+
+    walk(node, t, 0, 0)
+    return out
+
+
+def _flatten(t):
+    for x in t:
+        if isinstance(x, list):
+            yield from _flatten(x)
+        else:
+            yield x
 
 
 @dataclass(eq=False)
@@ -915,6 +931,21 @@ class _Order:
     def _build(self, root, fps):
         tree = _events(root, fps, self.parents)
 
+        timed: dict[int, list] = {}
+
+        def flat(node, t):
+            """A timed Par's events, sorted by the earliest frame each can fall on (ties
+            in authored order): an order every edge `relate` gives agrees with."""
+            got = timed.get(id(node))
+            if got is None:
+                w, first = _windows(node, t, node.timed), {id(e) for e in sources(node, t)}
+                got = timed[id(node)] = [x for _, x in sorted(
+                    enumerate(w), key=lambda kx: (kx[1][1], id(kx[1][0]) not in first, kx[0]))]
+            return got
+
+        def is_timed(node, t):
+            return isinstance(node, Par) and bool(node.timed) and sum(1 for _ in _flatten(t)) <= _TIMED_EVENTS
+
         def sources(node, t):
             if isinstance(node, Play):
                 return [t[0]]
@@ -940,6 +971,8 @@ class _Order:
         def linear(node, t):
             if isinstance(node, Play):
                 return list(t)
+            if is_timed(node, t):
+                return [ev for ev, _, _ in flat(node, t)]
             if isinstance(node, Seq):
                 return [e for c, tc in zip(node.children, t, strict=True) for e in linear(c, tc)]
             src = sources(node, t)
@@ -956,6 +989,25 @@ class _Order:
             if isinstance(node, Play):
                 for a, b in zip(t, t[1:]):
                     edge(a, b)
+                return
+            if is_timed(node, t):
+                for c, tc in zip(node.children, t, strict=True):
+                    relate(c, tc)
+                src = sources(node, t)
+                for a, b in zip(src, src[1:]):
+                    edge(a, b)
+                ids = {id(e) for e in src}
+                if src:  # every branch's first set-up before anything else in the group, as untimed
+                    for e in linear(node, t):
+                        if id(e) not in ids:
+                            edge(src[-1], e)
+                evs = flat(node, t)
+                for k, (b, lo_b, hi_b) in enumerate(evs):
+                    for a, lo_a, hi_a in evs[:k]:
+                        if hi_a < lo_b or lo_a == hi_a == lo_b == hi_b:  # apart, or on one frame for certain
+                            edge(a, b)
+                if sum(1 for c, tc in zip(node.children, t, strict=True) if linear(c, tc)) > 1:
+                    self.concurrent = True
                 return
             for c, tc in zip(node.children, t, strict=True):
                 relate(c, tc)
@@ -1051,82 +1103,12 @@ def _label(x) -> str:
     return repr(x)
 
 
-def _components(order: _Order, scene: SceneList, foreground: list) -> dict:
-    """Per play, the ids of the parts of the scene its list edits can reach: handles joined
-    through members (as authored, and as Manim's replace left them), each animation's
-    handles (a replacement joins its source and target), and the foreground list
-    (`foreground`, as the run began), which every `add` puts back on top."""
-    parent: dict[int, int] = {}
-
-    def find(x):
-        while parent.setdefault(x, x) != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(a, b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[ra] = rb
-
-    seen: set = set()
-
-    def join_family(h):
-        stack = [h]
-        while stack:
-            x = stack.pop()
-            if id(x) in seen:
-                continue
-            seen.add(id(x))
-            find(id(x))
-            authored = x.members if isinstance(x, Made) else scene._authored.get(id(x), ())
-            for m in (*authored, *scene.edited.get(id(x), ())):
-                union(id(x), id(m))
-                stack.append(m)
-
-    per_play: dict[int, list] = {}
-    for play in order.plays:
-        hs = [h for a in _all_animations(play.animations) for h in a._handles() if h is not None]
-        for h in hs:
-            join_family(h)
-        for a, b in zip(hs, hs[1:]):
-            union(id(a), id(b))
-        per_play[id(play)] = hs
-    for h in [*scene.mobjects, *foreground]:
-        join_family(h)
-    fg = {find(id(h)) for h in foreground}
-    return {k: {find(id(h)) for h in hs} | fg for k, hs in per_play.items()}
-
-
-def _differ_from(scene: SceneList, events: list, start_state, plans, fps) -> tuple:
-    """Runs `events` from `start_state` and returns what the order decides: each event's
-    writes, where Manim raises, and the members replace changed."""
-    scene._restore(start_state)
-    plans = {k: _copy_plan(v) for k, v in plans.items()}
-    writes, raised = [], None
-    for ev in events:
-        n = len(scene.writes)
-        try:
-            _apply(ev, scene, plans, fps)
-        except (ManimRaises, Unmodelled) as e:
-            raised = (id(ev), type(e).__name__, str(e))
-            break
-        writes.append((id(ev), tuple(w.key() for w in scene.writes[n:])))
-    return (sorted(writes), raised, dict(scene.edited))
-
-
-def _copy_plan(p: _Plan) -> _Plan:
-    q = _Plan()
-    q.active = dict(p.active)
-    return q
-
-
 def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True,
-        marks: dict | None = None) -> list[PlayResult]:
+        marks: dict | None = None, name=None) -> list[PlayResult]:
     """Plays `timeline` (a `Play`, `Seq` or `Par`, or None) on `scene` and returns one
     `PlayResult` per play, in the order applied. Raises `ManimRaises` where Manim would,
     `Unmodelled` where the play reaches what the model does not port, and `OrderRefused`
-    where two edits the solve orders do not commute (the module's docstring).
+    where two edits the solve orders are not shown to commute (`_check_order`).
 
     `marks`, a dict, is filled with where each animation that stands for an SDK item
     (`Animation.item`) stands in `scene.writes` in the order applied: `(id(item),
@@ -1134,33 +1116,32 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     its subject off (a remover's, a replacement's, `FadeTransform`'s and
     `TransformMatchingShapes`'), with the index of the event (in the order applied) it
     was marked in; `scene.write_events` keeps the event of each write, and
-    `scene.applied` the events and the tree's order of them (`_Order`: `anc`, `desc`)."""
+    `scene.applied` the events and the tree's order of them (`_Order`: `anc`, `desc`).
+    `name(h)`, given, is the text an `OrderRefused` names a handle by."""
     order = _Order(timeline, fps)
     if not order.events:
         return []
     check = check_order and order.concurrent
-    foreground = list(scene.foreground_mobjects)
-    scene._probe = check
+    entries, foreground = list(scene.mobjects), list(scene.foreground_mobjects)
     scene._marks = marks
     if marks is not None:
         scene.applied = order
     try:
-        return _run(scene, order, check, foreground, fps)
+        results, per_event = _run(scene, order, fps)
     finally:
         scene._marks = None
+    if check:
+        _check_order(order, scene, per_event, entries, foreground, name)
+    return results
 
 
-def _run(scene: SceneList, order: _Order, check: bool, foreground: list, fps: float) -> list[PlayResult]:
+def _run(scene: SceneList, order: _Order, fps: float) -> tuple[list[PlayResult], list[tuple]]:
     plans: dict = {}
     results: list[PlayResult] = []
-    states: list = []  # the state before each event, for applying the other order
     play_writes: dict[int, list] = {}
-    sensitive: list[int] = []  # per event, the order-sensitive replaces it made
-    ev_writes: list[tuple] = []  # per event, its writes' keys
+    per_event: list[tuple] = []  # per event, its writes
     for ev in order.events:
-        if check:
-            states.append((scene._state(), {k: _copy_plan(v) for k, v in plans.items()}))
-        n, before = len(scene.writes), scene.order_sensitive
+        n = len(scene.writes)
         scene._event = ev.index
         try:
             _apply(ev, scene, plans, fps)
@@ -1169,155 +1150,137 @@ def _run(scene: SceneList, order: _Order, check: bool, foreground: list, fps: fl
         except Unmodelled as e:
             raise Unmodelled(f"{_label(ev.play)}: {e}") from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
-        sensitive.append(scene.order_sensitive - before)
-        ev_writes.append(tuple(w.key() for w in scene.writes[n:]))
+        per_event.append(tuple(scene.writes[n:]))
         if ev.kind == "end":
             results.append(PlayResult(ev.play, tuple(scene.mobjects), tuple(scene.foreground_mobjects),
                                       tuple(play_writes[id(ev.play)]),
                                       {k: tuple(v) for k, v in scene.edited.items()}, scene))
-    if check:
-        scene._marks = None  # the other orders are probes, not the order applied
-        end_state, writes = scene._state(), list(scene.writes)
-        states.append((end_state, None))
-        try:
-            later = [0] * (len(sensitive) + 1)
-            for k in range(len(sensitive) - 1, -1, -1):
-                later[k] = later[k + 1] + sensitive[k]
-            _check_order(order, scene, states, ev_writes, later, foreground, fps)
-        finally:
-            scene._restore(end_state)
-            scene.writes[:] = writes
-    return results
+    return results, per_event
 
 
-def _check_order(order: _Order, scene: SceneList, states: list, ev_writes: list, later: list, foreground: list,
-                 fps) -> None:
-    """Each pair of events x before y that the tree does not order, both of which can
-    change a list (`_inert`) and whose plays reach a common part of the scene
-    (`_components`), applied both ways in a context the solve can reach: everything the
-    canonical order puts before x, then what y needs of the events between them. The two
-    must write the same. Where they leave different entries, or the same entries in
-    another order while a replacement after x reads the order (`later`,
-    `SceneList._sensitive`), the canonical run is compared with the run that pulls y
-    before x and plays the rest of the timeline after it.
+def _check_order(order: _Order, scene: SceneList, per_event: list, entries: list, foreground: list,
+                 name=None) -> None:
+    """The order rule: two events the tree leaves unordered (in different plays, each
+    able to change a list: `_inert`) are refused when the list edits of **both** involve
+    one relevant replacement. Exactly:
 
-    The context for each x is built once and grown along a branch (what y needs only
-    grows as y advances in its branch), so a pair costs a few events, not the length of
-    the timeline between them."""
-    comps = _components(order, scene, foreground)
+    - The scene's **parts**: every object the run reaches, joined to its members, in any
+      state the run reaches (as authored, with every target a replacement wrote into an
+      owner, and the `Group` a play of an animation group puts on the list over its
+      subjects). A part is closed: an object whose family meets it is in it.
+    - An event's **reach**: the families of the handles its list edits are given
+      (`_edited`: what a begin or a member's set-up can add, what an end's clean-ups and
+      finishes add, remove or replace), and, where it can add (`_adds`), the families of
+      the foreground entries, which each `add` takes out and puts back on top.
+    - A replacement `R` (each write of the run, source `s`, target `t`) is **relevant**
+      to the pair when the tree puts it before neither of the two (it is one of them,
+      after them, or unordered against them). An event **involves** `R` when its reach
+      meets the part that holds `s` or the part that holds `t`.
+
+    Why this cannot let an order-dependent pair through: an edit changes the scene's
+    list, the foreground list, or the members of an entry `restructure_mobjects` splits,
+    which it splits only where the entry's family meets what it removes (an `add` first
+    removes what it adds, and the foreground); all of that is in its reach. So an event
+    that does not involve `R` never adds, removes or splits an entry of `R`'s parts, and
+    never changes whether an object of them is on the scene (all an `add` of a played
+    subject asks). `R`'s search reads only those entries, in their order, and the
+    foreground list, which no event reorders; so swapping that event with a neighbour
+    the tree leaves unordered changes nothing `R` reads, nor what the neighbour does to
+    it. Every order the solve can give is reached from the canonical one by such swaps,
+    and each of the compile's answers (where every replacement writes, whether Manim
+    raises, what every owner holds, which only writes change) is one replacement's. An
+    owner Manim wrote into is in the part of the source it wrote over.
+
+    Not judged: whether the two orders differ. A refused scene whose answers do not
+    depend on the order is an over-refusal: the edits share a part but happen to commute
+    (two removals of one member, say). Its count on the generated timelines, by shape,
+    is in the V3 record."""
     events = order.events
-    live = [not _inert(ev) for ev in events]
-    live_bits = sum(1 << k for k, v in enumerate(live) if v)
-
-    def run_from(state, plans, evs):
-        return _differ_from(scene, evs, state, plans, fps)
-
-    for i, x in enumerate(events):
-        if not live[i]:
-            continue
-        later_than_x = ~((1 << (i + 1)) - 1)
-        bits = live_bits & later_than_x & ~order.desc[i]
-        concurrent = []
-        while bits:
-            low = bits & -bits
-            j = low.bit_length() - 1
-            bits ^= low
-            if events[j].play is not x.play and comps[id(x.play)] & comps[id(events[j].play)]:
-                concurrent.append(j)
-        if not concurrent:
-            continue
-        ctx_bits, ctx = 0, None  # the events applied after states[i], and the state they leave
-        for j in concurrent:
-            y = events[j]
-            need = order.anc[j] & later_than_x & ((1 << j) - 1)
-            if ctx is None or need & ctx_bits != ctx_bits:
-                ctx_bits, base = 0, states[i]
-                scene._restore(base[0])
-                plans = {k: _copy_plan(v) for k, v in base[1].items()}
-            else:
-                scene._restore(ctx[0])
-                plans = {k: _copy_plan(v) for k, v in ctx[1].items()}
-            extra = need & ~ctx_bits
-            while extra:
-                low = extra & -extra
-                _apply(events[low.bit_length() - 1], scene, plans, fps)
-                extra ^= low
-            ctx_bits, ctx = need, (scene._state(), {k: _copy_plan(v) for k, v in plans.items()})
-            a = run_from(ctx[0], ctx[1], [x, y])
-            a_state = scene._state()
-            b = run_from(ctx[0], ctx[1], [y, x])
-            if a[0] != b[0] or a[1] != b[1]:
-                raise OrderRefused(_order_message(order, x, y, a, b))
-            if scene._same(a_state) or (scene._same_up_to_order(a_state) and not later[i + 1]):
-                continue
-            pulled = [events[k] for k in range(i + 1, j) if need >> k & 1]
-            rest = [events[k] for k in range(i + 1, j) if not need >> k & 1]
-            a = (sorted((id(e), ev_writes[e.index]) for e in events[i:]), None, states[-1][0][2])
-            b = run_from(states[i][0], states[i][1], pulled + [y, x] + rest + events[j + 1:])
-            if a[0] != b[0] or a[1] != b[1] or not _same_members(a[2], b[2]):
-                raise OrderRefused(_order_message(order, x, y, a, b))
-    _check_threes(order, scene, states, ev_writes, live, comps, run_from)
-
-
-_THREES = 256  # the orders of three branches checked at most: past it the check stops (the table stays)
-
-
-def _check_threes(order: _Order, scene: SceneList, states: list, ev_writes: list, live: list, comps: dict,
-                  run_from) -> None:
-    """Three events no two of which the tree orders, each of which can change a list, all
-    reaching a common part of the scene, where a replacement writes at or after the first:
-    a pair checked in the canonical context misses an order that moves two of them past
-    the third, so every order of the three is run with the rest of the timeline after it
-    and must write what the canonical order writes."""
-    import itertools
-
-    events = order.events
-    n = len(events)
-    writes_from = [False] * (n + 1)
-    for k in range(n - 1, -1, -1):
-        writes_from[k] = writes_from[k + 1] or bool(ev_writes[k])
-
-    def free(i, j):
-        return not ((order.anc[j] >> i) & 1 or (order.desc[j] >> i) & 1) and events[i].play is not events[j].play \
-            and comps[id(events[i].play)] & comps[id(events[j].play)]
-
-    cand = [k for k in range(n) if live[k]]
-    checked = 0
+    inv = _involvement(order, scene, per_event, entries, foreground)
+    involves, before, every = inv["involves"], inv["before"], inv["every"]
+    cand = [k for k in range(len(events)) if involves[k]]
     for a_i, i in enumerate(cand):
-        if not writes_from[i]:
-            break
-        for b_i in range(a_i + 1, len(cand)):
-            j = cand[b_i]
-            if not free(i, j):
+        for j in cand[a_i + 1:]:
+            if order.anc[j] >> i & 1 or events[i].play is events[j].play:
                 continue
-            for k in cand[b_i + 1:]:
-                if not (free(i, k) and free(j, k)):
-                    continue
-                if checked >= _THREES:
-                    return
-                checked += 1
-                canonical = (sorted((id(e), ev_writes[e.index]) for e in events[i:]), None, states[-1][0][2])
-                for perm in itertools.permutations((i, j, k)):
-                    if perm == (i, j, k):
-                        continue
-                    seq, done = [], {i, j, k}
-                    for m in perm:
-                        need = order.anc[m] & ~((1 << (i + 1)) - 1) & ((1 << m) - 1)
-                        for q in range(i + 1, m):
-                            if need >> q & 1 and q not in done:
-                                done.add(q)
-                                seq.append(events[q])
-                        seq.append(events[m])
-                    rest = [events[q] for q in range(i + 1, n) if q not in done]
-                    got = run_from(states[i][0], states[i][1], seq + rest)
-                    if canonical[0] != got[0] or canonical[1] != got[1] or not _same_members(canonical[2], got[2]):
-                        x, y, z = (events[m] for m in (i, j, k))
-                        raise OrderRefused(
-                            f"{_label(x.play)}, {_label(y.play)} and {_label(z.play)} change Manim's scene list in an "
-                            "order the solve decides (each in a branch of a Parallel that leaves it unordered against "
-                            "the others), and one of their orders makes a later replacement write elsewhere than the "
-                            "order written does. Order them with a Sequential of those branches, in the order Manim "
-                            "should play them")
+            both = involves[i] & involves[j] & every & ~(before[i] | before[j])
+            if both:
+                w = inv["writes"][both.bit_length() - 1][1]
+                chains = tuple(_chain(inv, k, w) for k in (i, j))
+                raise _order_refused(order, events[i], events[j], w, chains, inv["members"], name)
+
+
+def _involvement(order: _Order, scene: SceneList, per_event: list, entries: list, foreground: list) -> dict:
+    """`_check_order`'s terms: `writes` (event index, `Write`), per event the
+    replacements it involves (`involves`, bits over `writes`) and those the tree puts
+    before it (`before`), `every` (all bits), `reach` per event (None for an inert one),
+    `family(x)`, and for `_chain`: `starts` per event, `members` (by id, every state)
+    and `objects` (by id)."""
+    events = order.events
+    writes = [(k, w) for k, ws in enumerate(per_event) for w in ws]
+    members: dict[int, list] = {}
+    objects: dict[int, object] = {}
+
+    def members_of(x) -> list:
+        got = members.get(id(x))
+        if got is None:
+            objects[id(x)] = x
+            got = list(x.members) if isinstance(x, Made) else list(scene._authored.get(id(x)) or scene._read(x))
+            got += scene.edited.get(id(x), ())
+            members[id(x)] = got
+        return got
+
+    for _, w in writes:
+        if w.owner is not None:
+            members_of(w.owner).append(w.target)
+    fam: dict[int, frozenset] = {}
+
+    def family(x) -> frozenset:
+        got = fam.get(id(x))
+        if got is None:
+            out, stack = set(), [x]
+            while stack:
+                y = stack.pop()
+                if id(y) not in out:
+                    out.add(id(y))
+                    stack.extend(members_of(y))
+            got = fam[id(x)] = frozenset(out)
+        return got
+
+    fg = list(foreground) + [w.target for _, w in writes if w.owner is None and w.list_name == "foreground_mobjects"]
+    fg_reach = frozenset().union(*(family(f) for f in fg))
+    for x in entries:  # the scene's entries as the run began: what holds a source may be on no play
+        family(x)
+    reach: list = [None] * len(events)
+    starts: list = [()] * len(events)  # per event, the handles its edits are given (and the foreground's)
+    for k, ev in enumerate(events):
+        if not _inert(ev):
+            hs = _edited(ev)
+            got = frozenset().union(*(family(h) for h in hs))
+            reach[k] = got | fg_reach if _adds(ev) else got
+            starts[k] = tuple(hs) + (tuple(fg) if _adds(ev) else ())
+    parent: dict[int, int] = {}  # the parts of the scene joined through members, in any state
+
+    def find(x: int) -> int:
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for x in list(objects.values()):
+        for m in members_of(x):
+            a, b = find(id(x)), find(id(m))
+            if a != b:
+                parent[a] = b
+    part: dict[int, set] = {}
+    for k in list(parent):
+        part.setdefault(find(k), set()).add(k)
+    holders = [frozenset(part.get(find(id(w.source)), {id(w.source)}) | part.get(find(id(w.target)), {id(w.target)}))
+               for _, w in writes]
+    involves = [0 if r is None else sum(1 << q for q, h in enumerate(holders) if not r.isdisjoint(h)) for r in reach]
+    before = [sum(1 << q for q, (r, _) in enumerate(writes) if order.anc[k] >> r & 1) for k in range(len(events))]
+    return {"writes": writes, "involves": involves, "before": before, "every": (1 << len(writes)) - 1,
+            "reach": reach, "family": family, "starts": starts, "members": members, "objects": objects}
 
 
 def _inert(ev: _Event) -> bool:
@@ -1330,6 +1293,48 @@ def _inert(ev: _Event) -> bool:
         _, _, succession, k = ev.data
         return not _sets_up(succession.animations[k])
     return not any(_cleans_up(a, False) or _finishes(a) for a in ev.play.animations)
+
+
+def _edited(ev: _Event) -> list:
+    """The handles whose families the event's list edits can reach: what a begin or a
+    member's set-up can add (every animation's subject in the play, and
+    TransformMatchingShapes' groups, which its begin binds), and what an end's finishes
+    and clean-ups can add, remove or replace (`_cleaned`)."""
+    anims = list(_all_animations(ev.play.animations))
+    if ev.kind != "end":
+        return [x for a in anims for x in (a._handles() if isinstance(a, TransformMatchingShapes) else [a.mobject])]
+    out: list = []
+    for a in ev.play.animations:
+        out += _cleaned(a, False)
+        if _finishes(a):
+            out += [m.mobject for m in _all_animations(a.animations)]
+    return out
+
+
+def _cleaned(a, remover: bool) -> list:
+    """The handles `a`'s clean-up passes to `add`, `remove` or `replace`."""
+    if isinstance(a, (Wait, Add)):
+        return []
+    if isinstance(a, TransformMatchingShapes):
+        return list(a._handles())
+    if isinstance(a, AnimationGroup):
+        return [h for m in a.animations for h in _cleaned(m, remover or a.is_remover())]
+    out = [a.mobject] if a.is_remover() or remover else []
+    if isinstance(a, FadeTransform):
+        return out + [a.mobject, a.to_add_on_completion]
+    if isinstance(a, Transform) and a.replace_mobject_with_target_in_scene:
+        return out + [a.mobject, a.target_mobject]
+    return out
+
+
+def _adds(ev: _Event) -> bool:
+    """Whether the event can `add` (which takes the foreground list out and puts it back
+    on top): a play's begin, a member's set-up, or an end whose clean-up adds
+    (`FadeTransform`'s, TransformMatchingShapes') or whose finish sets a member up."""
+    if ev.kind != "end":
+        return True
+    return any(isinstance(a, (FadeTransform, TransformMatchingShapes)) or _finishes(a)
+               for a in _all_animations(ev.play.animations))
 
 
 def _sets_up(a) -> bool:
@@ -1360,7 +1365,75 @@ def _finishes(a) -> bool:
     return isinstance(a, AnimationGroup) and any(_finishes(m) for m in a.animations)
 
 
-def _order_message(order: _Order, x: _Event, y: _Event, a, b) -> str:
+def _chain(inv: dict, k: int, write: Write) -> tuple:
+    """The shortest chain of shared members (breadth first over owner and member, in any
+    state the run reaches) from a handle event `k` edits to `write`'s source or target."""
+    members, objects = inv["members"], inv["objects"]
+    adj: dict[int, set] = {}
+    for o, ms in members.items():
+        for m in ms:
+            adj.setdefault(o, set()).add(id(m))
+            adj.setdefault(id(m), set()).add(o)
+            objects.setdefault(id(m), m)
+    goal = {id(write.source), id(write.target)}
+    objects.setdefault(id(write.source), write.source)
+    objects.setdefault(id(write.target), write.target)
+    back: dict[int, int | None] = {}
+    queue = []
+    for h in inv["starts"][k]:
+        objects.setdefault(id(h), h)
+        if id(h) not in back:
+            back[id(h)] = None
+            queue.append(id(h))
+    for x in queue:
+        if x in goal:
+            path = []
+            while x is not None:
+                path.append(objects[x])
+                x = back[x]
+            return tuple(reversed(path))
+        for y in sorted(adj.get(x, ()), key=lambda y: (y not in goal, y)):
+            if y not in back:
+                back[y] = x
+                queue.append(y)
+    return ()
+
+
+def _made_text(h) -> str | None:
+    if not isinstance(h, Made):
+        return None
+    by = h.animation.item if h.animation is not None else None
+    site = getattr(by, "site", None)
+    where = f" of the {type(by).__name__} at {site[0]}:{site[1]}" if site is not None else ""
+    return f"<the {h.kind}{where}>"
+
+
+def _chain_text(chain: tuple, members: dict, name) -> str:
+    """`c` and `b` in `m`, `b` and `s` in `E`: each owner on the chain with the members
+    it joins."""
+    def text(h):
+        return f"`{_made_text(h) or (name(h) if name is not None else repr(h))}`"
+
+    def owns(o, m):
+        return any(x is m for x in members.get(id(o), ()))
+
+    parts, k = [], 0
+    while k + 1 < len(chain):
+        a, b = chain[k], chain[k + 1]
+        if owns(b, a) and k + 2 < len(chain) and owns(b, chain[k + 2]):
+            parts.append(f"{text(a)} and {text(chain[k + 2])} in {text(b)}")
+            k += 2
+        elif owns(b, a):
+            parts.append(f"{text(a)} in {text(b)}")
+            k += 1
+        else:
+            parts.append(f"{text(b)} in {text(a)}")
+            k += 1
+    return ", ".join(parts)
+
+
+def _order_refused(order: _Order, x: _Event, y: _Event, write: Write, chains: tuple, members: dict,
+                   name) -> OrderRefused:
     def chain(node):
         out = []
         while node is not None:
@@ -1374,13 +1447,23 @@ def _order_message(order: _Order, x: _Event, y: _Event, a, b) -> str:
     common = cx[k] if k is not None else None
     bx = cx[k - 1] if k else x.node
     by = cy[[id(n) for n in cy].index(id(common)) - 1] if common is not None else y.node
-    what = "whether Manim raises" if a[1] != b[1] else "where a replacement writes its target" \
-        if a[0] != b[0] or not _same_members(a[2], b[2]) else "what the scene holds after them"
-    where = f"the Parallel {_label(common)}" if common is not None and common.item is not None else "a Parallel"
-    return (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
-            f"(they are in different branches of {where}), and the two orders differ in {what}. Order them "
-            f"with a Sequential: Sequential({_label(bx)}, {_label(by)}) plays the first branch before the second, "
-            "in place of those two branches of the Parallel (or the other way round, as Manim should play them)")
+    by_what = _label(write.animation) if write.animation is not None and write.animation.item is not None \
+        else "a replacement"
+    where = f"the {_label(common)}" if common is not None and common.item is not None else "a Parallel"
+    reached = []
+    for ev, ch in ((x, chains[0]), (y, chains[1])):
+        if len(ch) <= 1:
+            continue
+        reached.append(f"{_label(ev.play)} through {_chain_text(ch, members, name)}")
+    how = f" ({'; '.join(reached)})" if reached else ""
+    remedy = f"Sequential({_label(bx)}, {_label(by)})"
+    msg = (f"{_label(x.play)} and {_label(y.play)} change Manim's scene list in an order the solve decides "
+           f"(they are in different branches of {where}), and the lists both change reach the part of the scene "
+           f"that holds the source or target of {by_what}{how}, whose search reads those lists as the two leave "
+           f"them. Order them with a Sequential: {remedy} plays the first branch before the second, in place of "
+           "those two branches of the Parallel (or the other way round, as Manim should play them)")
+    items = tuple(ev.play.item if ev.play.item is not None else None for ev in (x, y))
+    return OrderRefused(msg, items=items, write=write, chains=chains, remedy=remedy)
 
 
 # -- the SDK's timeline tree -----------------------------------------------------------
@@ -1445,14 +1528,31 @@ def may_replace(item) -> bool:
     return "Transform" in names and hasattr(item, "target_mobject") and bool(replace)
 
 
-def from_timeline(root):
+def _rigid(item) -> bool:
+    """Whether `item`'s times, from its start, are fixed before the solve up to the frame
+    grid: no anchor in it (so no hold the solve sizes), and every leaf a fixed length (a
+    length that is not whole frames the solve places on one of the two frames around it,
+    `_windows`; a narration's length is the solve's)."""
+    from .animation import Animation as SdkAnimation, Parallel, Sequential, played
+
+    item = played(item)
+    if item._at is not None or item._until is not None:
+        return False
+    if isinstance(item, (Sequential, Parallel)):
+        return all(_rigid(c) for c in item.items)
+    return isinstance(item, SdkAnimation) and item.length[0] == "fixed"
+
+
+def from_timeline(root, frame: int | None = None):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
-    `Par` or `Play`, or None when it plays nothing."""
+    `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
+    Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
+    timed (`Par.timed`)."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
     if isinstance(item, Sequential):
-        kids = [from_timeline(c) for c in item.items]
+        kids = [from_timeline(c, frame) for c in item.items]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
     if isinstance(item, Parallel):
@@ -1467,14 +1567,14 @@ def from_timeline(root):
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c)
+                kid = from_timeline(c, frame)
                 if kid is not None:
                     out.append(kid)
         kids = [Play(*(animation_of(a) for a in k), item=k[0] if len(k) == 1 else None) if isinstance(k, list) else k
                 for k in out]
         if not kids:
             return None
-        return kids[0] if len(kids) == 1 else Par(*kids, item=item)
+        return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if _TIMED and frame is not None and all(map(_rigid, item.items)) else None)
     if isinstance(item, SdkAnimation):
         return Play(animation_of(item), item=item)
     return None  # a narration plays nothing on the scene's lists

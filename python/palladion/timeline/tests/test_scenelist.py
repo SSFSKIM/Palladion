@@ -228,41 +228,34 @@ def test_edits_the_solve_orders_must_commute():
 
 
 def test_edits_the_solve_orders_that_commute_build():
-    """Branches that reach different handles, or whose orders write the same, build; the
-    list order the canonical order gives is reported."""
+    """Branches whose edits reach the parts of different replacements, or none, build."""
     scene, g, p, r, t, u = _owned()
     q, s = P.Dot(), P.Square()
     h = P.VGroup(q)
     scene.add(h)
     tree = P.Parallel(P.Sequential(P.Wait(1), P.ReplacementTransform(p, t)),
                       P.Sequential(P.Wait(2), P.ReplacementTransform(q, s)),
-                      P.Sequential(P.Wait(0.5), P.Indicate(r)))
+                      P.Sequential(P.Wait(0.5), P.Indicate(P.Dot())))
     results = SL.run(scene, SL.from_timeline(tree))
     assert results[-1].members(g) == (t, r) and results[-1].members(h) == (s,)
 
 
-# The observable two orders are compared on (the module's docstring): where every
-# replacement writes and what every owner holds; the list's order only through a later
-# replacement's search. (a) and (b) are the two sides of it.
-def test_a_two_orders_that_differ_in_list_order_alone_build(monkeypatch):
-    """(a) The two branches put `a` and `b` on the scene in either order; nothing later
-    reads that order (the group the next play adds takes both off the top level, so the
-    replacement finds `a` in one place). The scene builds, and the pair was compared."""
-    a, b, t = P.Square(), P.Circle(), P.Triangle()
-    group = P.AnimationGroup(P.Indicate(a), P.Indicate(b))
-    tree = P.Sequential(P.Parallel(P.Sequential(P.Wait(1), P.FadeIn(a)), P.Sequential(P.Wait(2), P.FadeIn(b))),
-                        group, P.ReplacementTransform(a, t))
-    compared = []
-    real = SL._differ_from
-    monkeypatch.setattr(SL, "_differ_from", lambda *args, **kw: compared.append(1) or real(*args, **kw))
-    results = SL.run(SL.SceneList(), SL.from_timeline(tree))
-    assert compared
-    [w] = results[-1].writes
-    assert isinstance(w.owner, SL.Made) and w.owner.animation.item is group and (w.source, w.target) == (a, t)
+# The order rule (`scenelist._check_order`): two edits the solve orders are refused when
+# both reach the part of the scene that holds a relevant replacement's source or target.
+# Without a frame, `from_timeline` leaves every Parallel to the solve.
+def test_edits_that_reach_no_replacements_part_build_in_any_order():
+    """`a` and `b` share nothing with the later replacement of `p`: their fades, in two
+    branches, build."""
+    scene, g, p, r, t, u = _owned()
+    a, b = P.Square(), P.Circle()
+    tree = P.Sequential(P.Parallel(P.Sequential(P.Wait(1), P.FadeIn(a, run_time=1)),
+                                   P.Sequential(P.Wait(2), P.FadeIn(b, run_time=2))), P.ReplacementTransform(p, t))
+    results = SL.run(scene, SL.from_timeline(tree))
+    assert results[-1].members(g) == (t, r)
 
 
 def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_the_remedy_builds():
-    """(b) `p` sits in `g` and in `h`. Whichever of them the branches bring on second
+    """`p` sits in `g` and in `h`. Whichever of them the branches bring on second
     breaks the first apart, so the later replacement writes into `h` in one order and into
     `g` in the other. Refused, naming both edits and the Sequential that would order them;
     that Sequential, written as the message words it, builds and writes into `h`."""
@@ -270,8 +263,10 @@ def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_th
     g, h = P.VGroup(p, r), P.VGroup(p, q)
     fade_g, fade_h = P.FadeIn(g), P.FadeIn(h)
     first, second = P.Sequential(P.Wait(1), fade_g), P.Sequential(P.Wait(2), fade_h)
-    tree = P.Sequential(P.Parallel(first, second), P.ReplacementTransform(p, t))
-    with pytest.raises(SL.OrderRefused, match="where a replacement writes its target") as e:
+    rt = P.ReplacementTransform(p, t)
+    tree = P.Sequential(P.Parallel(first, second), rt)
+    with pytest.raises(SL.OrderRefused, match="reach the part of the scene that holds the source or target of "
+                                              f"ReplacementTransform at {rt.site[0]}:{rt.site[1]}") as e:
         SL.run(SL.SceneList(), SL.from_timeline(tree))
     msg = str(e.value)
     assert f"FadeIn at {fade_g.site[0]}:{fade_g.site[1]}" in msg and f"FadeIn at {fade_h.site[0]}:{fade_h.site[1]}" in msg
@@ -282,6 +277,92 @@ def test_b_two_orders_whose_later_replacement_lands_elsewhere_are_refused_and_th
     results = SL.run(SL.SceneList(), SL.from_timeline(P.Sequential(P.Sequential(first, second), rt)))
     [w] = results[-1].writes
     assert (w.owner, w.index, w.source, w.target) == (h, 0, p, t)
+
+
+def _shared(m_holds_b_from_the_start: bool):
+    """The case that refutes "an edit involves only families that hold the source or
+    target": `E = VGroup(s, b)` and `m`, which shares `b` with `E` (as authored, or after
+    `ReplacementTransform(q, b)` wrote `b` into `m`). `FadeOut(c)` splits `m` and holds
+    neither `s` nor `t`; it decides whether `FadeIn(m)` re-adds `m` (which splits `E`), so
+    `ReplacementTransform(s, t)` writes at the top level in one order and into `E` in the
+    other (the pinned Manim's dry run, both orders, as Sequentials)."""
+    s_, b, c, q, t = P.Square(), P.Circle(), P.Dot(), P.Star(), P.Triangle()
+    E = P.VGroup(s_, b)
+    m = P.VGroup(b, c) if m_holds_b_from_the_start else P.VGroup(q, c)
+    out, back = P.FadeOut(c), P.FadeIn(m)
+    lead = [] if m_holds_b_from_the_start else [P.ReplacementTransform(q, b)]
+    branches = P.Sequential(P.Wait(1), out), P.Sequential(P.Wait(2), back)
+    return SL.SceneList().add(m, E), (lead, branches, P.ReplacementTransform(s_, t)), (E, s_, b, t)
+
+
+@pytest.mark.parametrize("authored", [False, True], ids=["written", "authored"])
+def test_an_edit_that_splits_a_group_sharing_a_member_with_the_replacements_part_is_refused(authored):
+    scene, (lead, branches, rt), (E, s_, b, t) = _shared(authored)
+    with pytest.raises(SL.OrderRefused, match="Order them with a Sequential"):
+        SL.run(scene, SL.from_timeline(P.Sequential(*lead, P.Parallel(*branches), rt)))
+    manim = json.loads((Path(__file__).parent / "scenelist_gen" / "owners_manim.json").read_text())["shared"]
+    for order in ("xy", "yx"):  # each order as a Sequential, against the pinned Manim's dry run
+        scene, (lead, branches, rt), (E, s_, b, t) = _shared(authored)
+        results = SL.run(scene, SL.from_timeline(P.Sequential(*lead, *(branches if order == "xy" else branches[::-1]),
+                                                              rt)))
+        names = {id(E): "E", id(s_): "s", id(b): "b", id(t): "t"}
+        got = [names.get(id(x), "?") for x in results[-1].members(E)]
+        assert got == manim[f"{'authored' if authored else 'written'}_{order}"]["E"]
+
+
+def test_the_subjects_of_one_animation_group_play_are_one_part():
+    """An `AnimationGroup` play puts `Group(a, c)` on Manim's list, so a later removal of
+    `c` splits it: an edit of `c` reaches the part of a replacement of `a`."""
+    a, c, t = P.Square(), P.Dot(), P.Triangle()
+    tree = P.Sequential(P.AnimationGroup(P.Indicate(a), P.Indicate(c)),
+                        P.Parallel(P.Sequential(P.Wait(1), P.FadeOut(c)), P.Sequential(P.Wait(2), P.FadeIn(a))),
+                        P.ReplacementTransform(a, t))
+    with pytest.raises(SL.OrderRefused):
+        SL.run(SL.SceneList(), SL.from_timeline(tree))
+    tree = P.Sequential(P.Indicate(a), P.Indicate(c),
+                        P.Parallel(P.Sequential(P.Wait(1), P.FadeOut(c)), P.Sequential(P.Wait(2), P.FadeIn(a))),
+                        P.ReplacementTransform(a, t))
+    SL.run(SL.SceneList(), SL.from_timeline(tree))
+
+
+def test_a_replacement_in_one_of_the_two_branches_is_relevant():
+    """The replacement need not come after both: here it is one of the two edits."""
+    scene, g, p, r, t, u = _owned()
+    tree = P.Parallel(P.Sequential(P.Wait(1), P.ReplacementTransform(p, t)), P.Sequential(P.Wait(2), P.FadeOut(r)))
+    with pytest.raises(SL.OrderRefused):
+        SL.run(scene, SL.from_timeline(tree))
+
+
+FRAME = 705_600_000 // 30
+
+
+def test_a_parallel_of_constant_lengths_is_ordered_by_its_ends():
+    """Given the scene's frame, a Parallel whose lengths are all constants of whole
+    frames and that holds no anchor is played in the order of its times (ties in
+    authored order), as Manim's one play cleans up: the shared case builds, as the
+    branches' times order it. A length that is not whole frames orders only what its
+    window of frames cannot reach; an anchor leaves the Parallel to the solve."""
+    scene, (lead, branches, rt), (E, s_, b, t) = _shared(False)
+    tree = SL.from_timeline(P.Sequential(*lead, P.Parallel(*branches), rt), FRAME)
+    assert tree.children[1].timed
+    results = SL.run(scene, tree)
+    assert results[-1].writes[0].owner is None and results[-1].members(E) == (s_, b)
+    # `FadeOut(c)` ends at 2 s, as `FadeIn(m)` begins: a tie, in authored order, so the
+    # same branches written the other way round play `FadeIn(m)` first
+    scene, (lead, branches, rt), (E, s_, b, t) = _shared(False)
+    results = SL.run(scene, SL.from_timeline(P.Sequential(*lead, P.Parallel(*branches[::-1]), rt), FRAME))
+    assert results[-1].members(E) == (t, b)
+    x, y = P.Indicate(P.Square(), run_time=1), P.Indicate(P.Circle(), run_time=1)
+    tie = SL.from_timeline(P.Parallel(P.Sequential(P.Wait(1), x), P.Sequential(P.Wait(1), y)), FRAME)
+    order = SL._Order(tie, 30)
+    ex, ey = (next(e for e in order.events if e.kind == "end" and e.play.item is a) for a in (x, y))
+    assert order.anc[ey.index] >> ex.index & 1  # one frame for certain: in authored order
+    near = SL._Order(SL.from_timeline(P.Parallel(P.Sequential(P.Wait(1.01), x), P.Sequential(P.Wait(1), y)), FRAME), 30)
+    ex, ey = (next(e for e in near.events if e.kind == "begin" and e.play.item is a) for a in (x, y))
+    assert not (near.anc[ey.index] >> ex.index & 1 or near.anc[ex.index] >> ey.index & 1)  # 30.3 frames: 30 or 31
+    anchored = P.Sequential(P.Wait(2), P.FadeIn(P.Dot()))
+    anchored.items[1].at(0.5)
+    assert not SL.from_timeline(P.Parallel(P.Sequential(P.Wait(1), P.FadeOut(P.Dot())), anchored), FRAME).timed
 
 
 def test_the_model_reads_members_and_never_changes_them():
