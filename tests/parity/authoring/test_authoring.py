@@ -23,7 +23,7 @@ def observed(pld_ir):
     from palladion.glyphs.structure import typeset_tool
 
     if not default_daemon().exists() or typeset_tool() is None:
-        pytest.fail("no palladiond or pld-typeset-corpus built: the grid builds through the daemon, measured by the tool")
+        pytest.fail("no palladiond or pld-measure built: the grid builds through the daemon, measured by the tool")
     return grid.observe(pld_ir)
 
 
@@ -138,7 +138,7 @@ def test_the_position_control_sees_one_picture_in_other_draws_and_not_a_shifted_
     from palladion.glyphs.structure import typeset_tool
 
     if not default_daemon().exists() or typeset_tool() is None:
-        pytest.fail("no palladiond or pld-typeset-corpus built: the grid builds through the daemon, measured by the tool")
+        pytest.fail("no palladiond or pld-measure built: the grid builds through the daemon, measured by the tool")
 
     def still(dx: float):
         ns = cells.namespace()
