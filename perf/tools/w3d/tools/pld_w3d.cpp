@@ -18,11 +18,11 @@
 //                                               content (Tier 0's resolve and the 2D composite alone)
 //
 // --hash FILE: for each frame of --png-frames, one JSON line of BLAKE3 hashes of everything the frame
-// stores, taken in the untimed first pass: the 8-bit target and the entity buffer, Y5 (the overlay's
-// records), and per shutter step every part of Y10 through the capture seam: ow, s, entity and depth;
-// edge as whether the pixel's samples differ, and the store's record of each such pixel in pixel order
-// (which slot a pixel takes depends on the order invocations reach an atomic, so the index itself is
-// not hashed). Two builds whose files are equal stored the same values (K6.f: the identity a change of
+// stores, taken in the untimed first pass (--hash renders the entity buffer, as --entity does): the
+// 8-bit target and the entity buffer, Y5 (the overlay's records), and per shutter step every part of
+// Y10 through the capture seam: ow, s, entity and depth; edge as whether the pixel's samples differ,
+// and the store's record of each such pixel in pixel order (which slot a pixel takes depends on the
+// order invocations reach an atomic, so the index itself is not hashed). Two builds whose files are equal stored the same values (K6.f: the identity a change of
 // shader code must keep).
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
@@ -149,6 +149,11 @@ Args parse(int argc, char** argv) {
   if (!a.flat.empty() && a.flat != "scene" && a.flat != "display" && a.flat.rfind("layers:", 0) != 0 && a.flat.rfind("overlay:", 0) != 0)
     usage("--flat is scene, display, layers:N or overlay:N");
   if (!a.frames || !a.slots || !a.steps) usage("--frames, --steps and --slots are at least 1");
+  if (!a.hash.empty()) {
+    a.entity = true;  // a hash covers the entity buffer, so the frame renders it
+    for (uint32_t f : a.png_frames)
+      if (f >= a.frames) usage("--hash: frame " + std::to_string(f) + " of --png-frames is past --frames");
+  }
   return a;
 }
 
@@ -433,7 +438,7 @@ int argc, char** argv) try {
   if (!a.png.empty()) std::filesystem::create_directories(a.png);
   const auto t_warm = clock::now();
   pass(true);
-  if (hash_file) std::fclose(hash_file);
+  if (hash_file && (std::ferror(hash_file) | std::fclose(hash_file))) throw std::runtime_error("--hash: cannot write " + a.hash);
   hasher.reset();
   const double warm_s = seconds(t_warm);
   const rhi::SyncCounters sync0 = dev->syncCounters();

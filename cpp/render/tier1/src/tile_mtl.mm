@@ -400,12 +400,13 @@ class MtlTilePass final : public TilePass {
     return p;
   }
 
-  // The opaque and build pipelines of a light form, made on its first use (in record).
+  // The opaque and build pipelines of a light form, made on its first use (in record). A creation
+  // that throws leaves the form unmade, and the next use makes only what is missing.
   void ensure_light_form(uint32_t form) {
-    if (opaque_[form]) return;
+    if (opaque_[form] && build_[form]) return;
     const int lights = form == kLightsDynamicForm ? -1 : int(form);
-    opaque_[form] = render("vsMesh", "fsTileOpaque", 0b01u, lights);
-    build_[form] = render("vsMesh", "fsTileBuild", 0b11u, lights);
+    if (!opaque_[form]) opaque_[form] = render("vsMesh", "fsTileOpaque", 0b01u, lights);
+    if (!build_[form]) build_[form] = render("vsMesh", "fsTileBuild", 0b11u, lights);
   }
 
   ~MtlTilePass() override {
