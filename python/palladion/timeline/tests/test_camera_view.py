@@ -1150,3 +1150,30 @@ def test_each_refusal_names_the_placement_the_animation_or_the_fact() -> None:
         s.to_wire()
     assert str(e.value) == ("VMobject 'b' reads the 2D camera's view group (its world), which only the camera's own "
                             "reads may do: the camera's reads are `scene.camera.frame`'s sizes and centre")
+
+
+# -- save_state / Restore on the camera frame -------------------------------------------------
+def test_the_camera_frames_save_state_text_and_its_instruction_built(pld_ir) -> None:
+    """`SAVE_STATE_FRAME`, the text `V7`'s `CameraFrame` raises for `save_state` and
+    `Restore`, applied as worded: the centre and height kept (here `frame_of`, what
+    `frame.get_center()` and `frame.height` read), the frame zoomed away, then played back to
+    them (`frame_changes(center=c, height=h)`, what `frame.animate.move_to(c).set(height=h)`
+    calls): it builds and ends on the kept centre and height."""
+    from palladion.compat.table import SAVE_STATE_FRAME
+
+    assert SAVE_STATE_FRAME == (
+        "`save_state` and `Restore` on the camera frame raise MANIM_IDIOM. Keep the centre and height to come back "
+        "to (`c, h = frame.get_center(), frame.height`) and play `frame.animate.move_to(c).set(height=h)`.")
+    s = TL.Scene(fps=FPS)
+    carrier = square(0.1, at=(-3.0, -2.0), key="carrier")
+    s.add(square(0.2, at=(1.9, -0.1), key="dot"), carrier)
+    V.set_frame(s, center=(1.0, 0.5), height=6.0)
+    c, h = V.frame_of(s)
+    s.timeline = TL.Sequential(Frame(s, carrier, run_time=1.0, center=(3.0, -1.0), height=2.0),
+                               Frame(s, carrier, run_time=1.0, center=c, height=h))
+    ids, frames = _evaluate(pld_ir, s, "restore")
+    away = _world(frames[FPS], ids[V.VIEW_TYPE])
+    np.testing.assert_allclose(away[0, 0], 4.0, atol=1e-12)
+    end = _world(frames[-1], ids[V.VIEW_TYPE])
+    k = 8.0 / 6.0
+    np.testing.assert_allclose((end[0, 0], end[1, 1], end[0, 3], end[1, 3]), (k, k, -k * 1.0, -k * 0.5), atol=1e-12)
