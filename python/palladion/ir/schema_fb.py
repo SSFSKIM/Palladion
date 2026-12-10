@@ -1648,6 +1648,16 @@ def MorphEnd(builder):
 # fraction of a period (Manim's dash_offset). With `pattern` set, on and off
 # lengths in turn, in local units of arc length, repeated along the path; DashOffset
 # shifts it by that length.
+# With `pattern` set, the first and last painted intervals of a subpath that meet at
+# its start are one dash through it when the subpath is closed for dashing: it ends
+# with a Close, or its first point (x0, y0) and last point (x1, y1), in the path's
+# local units as the source gives them (before any transform), satisfy
+# |x0 - x1| <= 1e-6 + 1e-5 |x1| and |y0 - y1| <= 1e-6 + 1e-5 |y1| (Manim's
+# consider_points_equals_2d with its default tolerance, as the SDK decided before it
+# stopped writing Close), compared in binary64 on the source's own values. The decision
+# reads the path's points at each instant and never the node's transform. It decides
+# only where the dashes join: no Close is written for it, so it never closes a stroke,
+# which closes a subpath by its own test on scene units (C1 K5.c).
 # With `pattern` empty and `dash_length` > 0, `count` is not read: at each instant
 # the count is max(2, ceil((L / dash_length) * ratio)), in binary64 in that order, L
 # the distance between the first and last points of the path the dashes are laid
