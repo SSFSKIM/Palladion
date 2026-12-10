@@ -9,6 +9,8 @@
 #include <utility>
 #include <vector>
 
+#include "json.h"
+
 namespace palladion::daemon::cli::args {
 
 /// A non-negative decimal integer, digits only, that fits in int64.
@@ -32,5 +34,23 @@ std::optional<std::int64_t> integer(std::string_view text);
 /// The package hash in a built .pldn's container header (BuildReply.package_hash), as 64
 /// lowercase hex digits; nothing, with `error` set, for a file that is not a built package.
 std::optional<std::string> package_hash(const std::filesystem::path& file, std::string& error);
+
+/// A frame descriptor (C1 FD14), exactly one of two forms: `{"v": 1, "frame": N}`, the index N
+/// (any integer: the daemon refuses one off the grid), or `{"v": 1, "anchor": "<key>", "edge":
+/// "start"|"end", "offset": K}`, K an integer and 0 when absent. Integers are read from their
+/// literals. Any other member, or a mix of the two forms, is no descriptor: a misspelt member
+/// read as absent would name another frame without saying so.
+struct FrameDescriptor {
+  std::optional<std::int64_t> frame;  // the index form
+  std::string anchor;                 // the anchor form, when `frame` is absent
+  bool end = false;                   // its edge: "end" (else "start")
+  std::int64_t offset = 0;
+};
+std::optional<FrameDescriptor> descriptor(const json::Value& v);
+
+/// How a descriptor is written, for usage messages.
+inline constexpr char kDescriptorForms[] =
+    "{\"v\": 1, \"frame\": <index>} or {\"v\": 1, \"anchor\": \"<asset id>\", \"edge\": \"start\"|\"end\", "
+    "\"offset\": <integer, 0 when absent>}";
 
 }  // namespace palladion::daemon::cli::args

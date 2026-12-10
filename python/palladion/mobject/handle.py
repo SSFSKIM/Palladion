@@ -186,6 +186,7 @@ class Mobject(Placement, StyleMixin):
         has taken the handle, its members are the timeline's too (the hand-over settles
         them, as the SDK's own)."""
         _guard_edit(self, membership=True)
+        MEMBERSHIP[0] += 1  # before and after: a read in between keys on neither count
         if _EMITTING[0]:
             raise RuntimeError(f"internal: the members of {self!r} changed while the timeline's clips were being "
                                "written; members (an equation's glyphs) are declared before emission starts, at "
@@ -202,6 +203,8 @@ class Mobject(Placement, StyleMixin):
             link(self, members, old)
             self._sync_members_view()
             raise
+        finally:
+            MEMBERSHIP[0] += 1
 
     def _sync_members_view(self) -> None:
         view = self.__dict__.get("_members_view")
@@ -568,6 +571,17 @@ class _Members(list):
 
     def __reduce_ex__(self, protocol):
         return (list, (list(self),))  # pickled or copied, it is a plain list
+
+
+# Counts the changes of any handle's members through `_set_members`: each change bumps it at least
+# once before and once after (an early raise may leave one bump, which only invalidates). A read that
+# rests on a family's structure (the refusals of `Placement._refuse_point_reads`) holds while it is
+# the same: V7's cache of a number line's ends. Not counted: a new handle's family (a copy, its
+# first members); a lazy glyph selection filling its own members (glyph handles only, never one that
+# refuses a read); a layout item group's `_parents` (an object's parents, not its family: a reader
+# keys the chain of owners above from the state itself, never from this count).
+MEMBERSHIP = [0]
+
 # -- the timeline takes a handle's base (AD2, BASE_EDIT_AFTER_TIMELINE) ---------------------
 _QUIET = [0]  # > 0 while the SDK itself settles a base (the hand-over, a typeset node's centring)
 
@@ -599,7 +613,9 @@ def emitting():
 
 def take(handles, item) -> None:
     """`item` joined a timeline tree: the bases of `handles` and of their families are the
-    timeline's from now on (the first item to take a handle is the one named)."""
+    timeline's from now on (the first item to take a handle is the one named). The mark
+    is on the handles and on their nodes (`_taken_node`), so a second handle made on a
+    taken node (`Mobject(node)`) is refused too."""
     seen, stack = set(), list(handles)
     while stack:  # the family as it stands, without resolving a lazy selection (that asks a provider)
         h = stack.pop()
@@ -608,9 +624,43 @@ def take(handles, item) -> None:
         seen.add(id(h))
         if "_taken_by" not in h.__dict__:
             h._taken_by = item
+        if h.node is not None:
+            _register_taker(h)
         stack.extend(h._taken_with())  # what exists beside its members, taken with it (a lazy equation's parts)
         if not h.__dict__.get("_lazy"):
             stack.extend(h._submobjects)
+
+
+# node -> every taken handle on it, in the order they were taken: weak both ways, so the
+# mark lives while any of them does (its item holds it) and never keeps a node or a dead
+# scene alive, as `_READ_ONLY_NODES`.
+_TAKEN_NODES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def _register_taker(h) -> None:
+    """Records `h` as a taker of its node, after the live ones; a taker's record goes when
+    the taker does (its weak reference's callback), so the list holds only live takers."""
+    node = h.node
+    refs = _TAKEN_NODES.get(node)
+    if refs is None:
+        refs = _TAKEN_NODES[node] = []
+    refs[:] = [r for r in refs if r() is not None]
+    if any(r() is h for r in refs):
+        return
+    node_ref = weakref.ref(node)
+
+    def gone(r, refs=refs, node_ref=node_ref) -> None:
+        if node_ref() is not None and r in refs:
+            refs.remove(r)
+
+    refs.append(weakref.ref(h, gone))
+
+
+def _taken_node(node):
+    """The first live taken handle whose family holds `node` (`take`), else None."""
+    refs = _TAKEN_NODES.get(node)
+    return next((h for h in (r() for r in refs or ()) if h is not None and h.__dict__.get("_taken_by") is not None),
+                None)
 
 
 def is_taken(handle) -> bool:
@@ -702,33 +752,84 @@ def _guard_edit(handle, *, membership: bool = False) -> None:
     timeline has taken: the edit would change the object from the first frame. A change
     of its members (`membership`, or a method of `FAMILY_METHODS`), however the author
     wrote it (`submobjects.append`, ...), names the membership remedy: `.animate` does
-    not change members."""
+    not change members.
+
+    The marks are read on the handle and on its node (`_marked`): a second handle made on
+    a marked node (`Mobject(node)`) writes the node's state, and is refused as the marked
+    one is. Its members are its own, not the node's (unless it is an owner, whose node's
+    children are its members' nodes), so a change of them alone (`membership`, as the
+    caller says: a method that changes members may write a node too, as an equation's
+    `add` converts the incoming node's transform) passes."""
     if _QUIET[0]:
         return
-    if "_read_only" in handle.__dict__:
-        refuse_read_only(handle, f"{_authored_method()}(...)")
-    item = handle.__dict__.get("_taken_by")
-    if item is None:
+    ro, taken = _marked(handle, "_read_only", read_only_node), _marked(handle, "_taken_by", _taken_node)
+    if ro is None and taken is None:
         return
+    from .animate import FAMILY_METHODS
+
+    if membership and not handle._owns_members():  # a change of its own members: only its own marks refuse
+        ro, taken = (ro if ro is handle else None), (taken if taken is handle else None)
+        if ro is None and taken is None:
+            return
+    method = _authored_method()  # words the message; what is written is the caller's to say (`membership`)
+    members = membership or method in FAMILY_METHODS or method in ("set_members", "members_changed")
+    prop = isinstance(getattr(type(handle), method, None), property)
+    what = f"`.{method} = ...`" if prop else f"{method}(...)"
+    if ro is not None:
+        refuse_read_only(ro, what)
+    item = taken.__dict__["_taken_by"]
     from palladion.expr import call_site
     from palladion.ir.diagnostics import DiagnosticError
 
-    from .animate import FAMILY_METHODS
-
     file, line = call_site()
-    method = _authored_method()
     where = f" at {item.site[0]}:{item.site[1]}" if item.site[1] > 0 else ""
-    if membership or method in FAMILY_METHODS or method in ("set_members", "members_changed"):
+    if members:
         how = ("change its members before the timeline names it; to bring a member on screen at a point of the "
                "timeline, add it to the collection before then and introduce it there with `Add(x)` or `FadeIn(x)`")
+    elif method in _NOT_RECORDED:
+        how = _NOT_RECORDED[method]
+    elif prop and method not in _RECORDED_AS:
+        how = f"set `mob.{method}` before the timeline names it"
     else:
-        how = (f"to change it at that point of the timeline, write `mob.animate.{method}(...)` there, or "
-               f"`mob.animate(run_time=0).{method}(...)` to change it at once; to change it from the start, edit "
+        form = _RECORDED_AS.get(method, f"{method}(...)")
+        how = (f"to change it at that point of the timeline, write `mob.animate.{form}` there, or "
+               f"`mob.animate(run_time=0).{form}` to change it at once; to change it from the start, edit "
                "it before the timeline names it")
     raise DiagnosticError(
         "BASE_EDIT_AFTER_TIMELINE",
-        f"{method}(...) edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
+        f"{what} edits the base of {handle!r} after the timeline took it (the {type(item).__name__}{where}): "
         f"it would change the object from the first frame. {how[0].upper()}{how[1:]}.", file, line)
+
+
+# Base edits `.animate` does not record (its view refuses them): the remedy each names.
+_NOT_RECORDED = {
+    "visible": ("visible is the authored base for the whole scene, not a change at a point of it: leave it True; "
+                "for an object that appears later, leave it out of the scene's initial `scene.add` (and out of any "
+                "group added there) and introduce it where it comes on with `FadeIn(mob)` or `Add(mob)`; for one that "
+                "goes, write `FadeOut(mob)` there; to change it from the start, set `mob.visible` before the timeline "
+                "names it"),
+    "z_index": "z_index is not interpolated: set it before the timeline names it",
+    "set_z_index": "z_index is not interpolated: set it before the timeline names it",
+}
+# Manim's attribute forms (a property assignment): the call `.animate` records for it, as the
+# setter makes it (the setters of the paint's opacity and width reach the handle alone).
+_RECORDED_AS = {"color": "set_color(...)", "fill_color": "set_fill(...)", "stroke_color": "set_stroke(...)",
+                "fill_opacity": "set_fill(opacity=..., family=False)",
+                "stroke_opacity": "set_stroke(opacity=..., family=False)",
+                "stroke_width": "set_stroke(width=..., family=False)",
+                "width": "set_width(...)", "height": "set_height(...)", "depth": "set_depth(...)"}
+
+
+def _marked(handle, mark: str, by_node):
+    """The handle carrying `mark` for `handle`: itself, else the marked handle on its node
+    (`by_node`: a second handle made on the node edits what the mark protects). A view
+    (`is_view`) holds its handle's node but records its edits: none."""
+    if mark in handle.__dict__:
+        return handle
+    node = handle.__dict__.get("node")  # an instance attribute; not yet set while a constructor runs
+    if node is None or is_view(handle):
+        return None
+    return by_node(node)
 
 
 def guard_family(handle) -> None:
@@ -738,8 +839,7 @@ def guard_family(handle) -> None:
     if _QUIET[0]:
         return
     for m in handle.get_family():
-        if "_taken_by" in m.__dict__ or "_read_only" in m.__dict__:
-            _guard_edit(m)
+        _guard_edit(m)
 
 
 def _authored_method() -> str:

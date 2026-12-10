@@ -137,7 +137,7 @@ def daemon():
         runner = _bounded_runner()(out=out, stem="cell", project=out)
         tool = typeset_tool()
         if tool is None:
-            raise RuntimeError("no pld-typeset-corpus: the grid measures with the typesetting tool")
+            raise RuntimeError("no pld-measure: the grid measures with the typesetting tool")
         with using_measure_provider(TypesetToolProvider(tool)):
             yield runner, out, runtime
     finally:
