@@ -305,10 +305,16 @@ def check_copied(compiler, item, targets) -> None:
                 if held is not None and _same(held, n.base(prop)):
                     continue
                 whose = "the target" if id(n) in ids else "an owner the target is drawn inside"
+                when = "before it" if before(w, item) else "beside it"
+                what, by = type(item).__name__, type(w).__name__
+                # the one remedy that builds for every writer refused here: played after, a writer
+                # is skipped above whatever it writes (a geometry writer is refused whatever it
+                # ends on, and one whose end is not a number cannot be written into the base)
                 raise NotImplementedError(
-                    f"{type(item).__name__} at {item.site[0]}:{item.site[1]}: {type(w).__name__} changes "
-                    f"{prop} of {whose} before it, and the play fades in a copy of the target as authored: "
-                    "write the change into the target before the timeline, or apply it after the fade")
+                    f"{what} at {item.site[0]}:{item.site[1]}: {by} at {w.site[0]}:{w.site[1]} changes {prop} of "
+                    f"{whose} {when}, and the play fades in a copy of the target as authored (Manim copies it as it "
+                    f"stands): play that {by} after the {what}, in a Sequential (the copy then fades in where the "
+                    "target was authored)")
 
 
 def _delayed(compiler, item) -> bool:
