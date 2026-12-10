@@ -198,7 +198,7 @@ def test_a_test_that_waits_for_ever_fails_by_name_and_the_suite_still_ends(tmp_p
     (tmp_path / "conftest.py").write_text(BLOCKED_CONFTEST.format(core=str(Path(__file__).resolve().parent)))
     (tmp_path / "test_blocked.py").write_text(BLOCKED_TEST)
     env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}  # the run asserted on is this one
-    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)],
+    run = subprocess.run([sys.executable, "-m", "pytest", "-q", "--color=no", "-p", "no:cacheprovider", str(tmp_path)],
                          capture_output=True, text=True, timeout=WAIT, cwd=tmp_path, env=env)
     assert run.returncode == 1 and "1 failed, 2 passed" in run.stdout, run.stdout + run.stderr
     assert "test_blocked.py::test_waits_for_ever: still running after 3 s" in run.stdout, run.stdout
