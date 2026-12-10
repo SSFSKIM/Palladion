@@ -1352,12 +1352,13 @@ void expect_invariant(const Variant& v, const std::function<std::vector<std::uin
   EXPECT_GT(moved_draws, compared / 2);  // the camera did move them on the frame
 }
 
-// Paths, a trimmed and dashed path, glyphs with a trim, a warp and a read of a box under the
-// group: the same bytes but for the transform. The curve is a named exception (its cut and its
-// sampling by octave); the morph is V2's expected failure (MorphBakeDrawnAffine below).
+// Paths, a trimmed and dashed path, glyphs with a trim, a warp, a morph and a read of a box under
+// the group: the same bytes but for the transform. The curve is a named exception (its cut and its
+// sampling by octave). The morph's bake maps its endpoints below the group (morph_bake.cpp
+// drawn_affine), so the camera never enters it.
 TEST(ViewGroup, NoDrawUnderTheGroupDependsOnTheCamera) {
   for (const Variant& v : variants())
-    expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve, c.morph}; });
+    expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve}; });
 }
 
 // The warp alone, at every frame of its clip: its points are taken in the group's coordinates
@@ -1390,7 +1391,7 @@ TEST(ViewGroup, TheCamerasTransformChangesNoStrokeWidth) {
                       s.base(mark, P::StrokeScale, constant({held}));
                     }};
     if (held == 1.0) {
-      expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve, c.morph}; });
+      expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve}; });
       continue;
     }
     // Against a base with the same stroke scale.
@@ -1673,62 +1674,80 @@ TEST(ViewGroup, AWarpsCaptureDoesNotWaitForTheCamera) {
 
 // ------------------------------------------------------------------ other owners' sites: expected failures
 
-// V2's site, morph_bake.cpp drawn_affine (about 726-734, used at 828 and 865): a Screen endpoint is
-// mapped through affine2(world) and back through the inverse of the morph's parent's world, so the
-// camera cancels in exact arithmetic but not bit for bit, and the baked points differ with the
-// camera. Expected failure: when the bake maps endpoints below the view group (relative), the
-// morph's draws join NoDrawUnderTheGroupDependsOnTheCamera and this test is removed.
-TEST(ViewGroup, ExpectedFailureMorphBakeDrawnAffine) {
-  ViewContent c;
-  auto base = camera_scene({}, &c);
-  // Far out and far in: the round trip through the camera loses what float32 holds of the points.
-  auto moved = camera_scene(constant_camera({1e-7, 1e-7, 1}, {3000, -2000, 0}));
-  ASSERT_TRUE(base && moved);
-  auto e0 = evaluator(*base);
-  auto e1 = evaluator(*moved);
-  ASSERT_TRUE(e0 && e1);
-  bool any = false;
-  const std::vector<std::uint32_t> curve = {entity_of(*e0, c.curve)};  // cut to the view: a named exception
-  for (std::int64_t f = 0; f <= 20; ++f) {
-    const auto a = snapshot_of(*e0, f), b = snapshot_of(*e1, f);
-    const auto da = draws_at(root(a), 0, curve), db = draws_at(root(b), 0, curve);
-    ASSERT_EQ(da.size(), db.size());
-    for (std::size_t j = 0; j < da.size(); ++j)
-      if (da[j]->entity() == entity_of(*e0, c.morph)) any = any || !differs(*da[j], *db[j]).empty();
+// The morph's bake under a camera driven by a runtime input: its endpoints are mapped below the
+// view group (morph_bake.cpp drawn_affine), so the camera's transform is not baked, and the
+// binding-time check's walk of their ancestors stops at the group (check_binding_times). It
+// builds, its bake is the same bytes whatever the camera's expression, and what it draws in the
+// morph's own coordinates does not change with the slider.
+TEST(ViewGroup, AMorphUnderACameraDrivenByARuntimeInputIsBakedBelowTheGroup) {
+  // The camera's translation: none, the slider, or the slider moved and scaled far off.
+  enum class Camera { None, Slider, Far };
+  auto build_one = [](Camera camera, std::uint32_t* morph_out) {
+    Package s;
+    const std::uint32_t span = s.frames(10);
+    s.t().root = span;
+    const std::uint32_t mark = s.group();
+    s.pkg->composition->view_group = mark;
+    if (camera != Camera::None) {
+      const E pan = s.slider("pan"), zero = s.b.constant(0.0);
+      const E x = camera == Camera::Slider ? pan : pan * 1e3 + 3000.0;
+      s.base(mark, P::Translation, expr({x.id, zero.id, zero.id}));
+      if (camera == Camera::Far) s.base(mark, P::Scale, constant({1e-7, 1e-7, 1}));
+    }
+    const std::uint32_t holder = s.group(mark);
+    s.base(holder, P::Translation, constant({0.75, -0.5, 0}));
+    s.base(holder, P::Scale, constant({1.25, 0.8, 1}));
+    const std::uint32_t a = s.path(holder, unit_square());
+    s.base(a, P::Translation, constant({0.3, 0.1, 0}));
+    const std::uint32_t z = s.path(mark, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
+    s.base(a, P::Visible, constant({0}));
+    s.base(z, P::Visible, constant({0}));
+    S::MorphT m;
+    m.source = a;
+    m.target = z;
+    m.interval = span;
+    S::Path2DT p;
+    p.source.Set(std::move(m));
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    const std::uint32_t morph = s.add(std::move(k), holder, "Morph");
+    s.base(morph, P::Translation, constant({-0.2, 0.4, 0}));
+    if (morph_out) *morph_out = morph;
+    return build(s);
+  };
+  auto bake = [](const Built& b, std::uint32_t node) {
+    std::vector<std::uint8_t> out;
+    for (const S::MorphBake* m : *b.container->package()->baked()->morphs())
+      if (m->node() == node) {
+        const auto bytes = b.container->resource(m->data()->index());
+        out.assign(bytes.begin(), bytes.end());
+      }
+    return out;
+  };
+  std::uint32_t morph = 0;
+  const auto none = build_one(Camera::None, &morph);
+  const auto slider = build_one(Camera::Slider, nullptr);
+  const auto far = build_one(Camera::Far, nullptr);
+  ASSERT_TRUE(none && slider && far);
+  const auto baked = bake(*none, morph);
+  ASSERT_FALSE(baked.empty());
+  EXPECT_EQ(bake(*slider, morph), baked);
+  EXPECT_EQ(bake(*far, morph), baked);
+  // At two values of the slider, the morph draws the same points in its own coordinates.
+  for (const double pan : {0.0, 0.9}) {
+    SCOPED_TRACE(pan);
+    const double inputs[1] = {pan};
+    auto e = evaluator(*far, inputs);
+    ASSERT_TRUE(e);
+    auto e0 = evaluator(*none);
+    ASSERT_TRUE(e0);
+    for (const std::int64_t f : {0, 4, 10}) {
+      const auto pa = e->evaluate(e->grid().frame_start(f)).nodes[morph].geometry.path;
+      const auto pb = e0->evaluate(e0->grid().frame_start(f)).nodes[morph].geometry.path;
+      ASSERT_TRUE(pa && pb);
+      EXPECT_EQ(pa->points, pb->points) << "frame " << f;
+    }
   }
-  EXPECT_TRUE(any) << "the morph's bake no longer depends on the camera: V2 fixed morph_bake.cpp drawn_affine; "
-                      "move the morph into NoDrawUnderTheGroupDependsOnTheCamera and remove this test";
-}
-
-// V2's site, morph_bake.cpp check_binding_times (about 417-452): its walk of the morph's ancestors
-// reaches the view group, so a camera driven by a runtime input refuses every morph under it as
-// RUNTIME_INPUT_IN_BAKED_SINK. Expected failure: the walk should stop at the view group.
-TEST(ViewGroup, ExpectedFailureMorphBindingTimesWalkPastTheGroup) {
-  Package s;
-  const std::uint32_t span = s.frames(10);
-  s.t().root = span;
-  const std::uint32_t mark = s.group();
-  s.pkg->composition->view_group = mark;
-  const E pan = s.slider("pan"), zero = s.b.constant(0.0);
-  s.base(mark, P::Translation, expr({pan.id, zero.id, zero.id}));
-  const std::uint32_t a = s.path(mark, unit_square());
-  const std::uint32_t z = s.path(mark, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}));
-  s.base(a, P::Visible, constant({0}));
-  s.base(z, P::Visible, constant({0}));
-  S::MorphT m;
-  m.source = a;
-  m.target = z;
-  m.interval = span;
-  S::Path2DT p;
-  p.source.Set(std::move(m));
-  S::NodeKindUnion k;
-  k.Set(std::move(p));
-  s.add(std::move(k), mark, "Morph");
-  ir::Diagnostics d;
-  const bool built = ir::build_package(s.wire(), d).has_value();
-  EXPECT_FALSE(built) << "the morph under a camera driven by a runtime input builds: V2 fixed morph_bake.cpp "
-                         "check_binding_times; turn this test into the property";
-  EXPECT_NE(messages(d).find("RUNTIME_INPUT_IN_BAKED_SINK"), std::string::npos) << messages(d);
 }
 
 /// The range evaluator over view_content under a camera (V8's sites).
