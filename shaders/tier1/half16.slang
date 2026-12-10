@@ -16,6 +16,16 @@
 // Metal compiler to keep, and the tile variant shades at pixel rate (tier1_tile.slang, "Inlining").
 [ForceInline]
 uint f2h(float f) {
+    {   // K6.f arm a2 (measurement only): the device's conversion
+        float c = clamp(f, -65504.0, 65504.0);
+        __target_switch {
+        case spirv:
+            float2 v = float2(c, 0.0);
+            return spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
+        default:
+            return f32tof16(c);
+        }
+    }
     uint x = asuint(min(abs(f), 65504.0)) | (asuint(f) & 0x80000000u);
     uint sign = (x >> 16) & 0x8000u;
     int e = int((x >> 23) & 0xFFu) - 112;
