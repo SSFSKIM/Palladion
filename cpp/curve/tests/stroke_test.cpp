@@ -474,3 +474,240 @@ TEST(Stroke, DegenerateCurvesGiveFiniteOutlines) {
     ASSERT_TRUE(f.min_winding >= 0 || f.max_winding <= 0) << "iteration " << iter;
   }
 }
+
+// --- K5.c: a stroked subpath whose ends coincide is joined, as the pinned Manim draws it ---
+
+namespace {
+
+bool same(const Path& a, const Path& b) { return a.verbs() == b.verbs() && a.points() == b.points(); }
+
+// The draw's stroke with its path in scene units already (`to_scene` the identity) and device
+// units equal to them.
+Path drawn(const Path& p, const StrokeStyle& st) { return stroke_draw(p, Affine{}, p, st, 1e-3f); }
+// The same path through stroke() alone.
+Path plain(const Path& p, const StrokeStyle& st) { return stroke(p, st, 1e-3f); }
+
+}  // namespace
+
+TEST(StrokeDraw, ThePredicateIsManimsPerCoordinateWithTheRelativeTermOnTheSecondPoint) {
+  // consider_points_equals_2d(p0, p1): |p0 - p1| <= 1e-6 + 1e-5 |p1| for x, then for y.
+  const double tiny = std::nextafter(1e-6, 1.0);
+  EXPECT_TRUE(manim_points_equal_2d(0, 0, 0, 0));
+  EXPECT_TRUE(manim_points_equal_2d(1e-6, 0, 0, 0));  // the absolute term alone, at 0
+  EXPECT_FALSE(manim_points_equal_2d(tiny, 0, 0, 0));
+  EXPECT_TRUE(manim_points_equal_2d(0, -1e-6, 0, 0));
+  EXPECT_FALSE(manim_points_equal_2d(0, -tiny, 0, 0));
+  // Each coordinate on its own: x within and y not, and the reverse.
+  EXPECT_FALSE(manim_points_equal_2d(1, 1 + 2e-5, 1, 1));
+  EXPECT_FALSE(manim_points_equal_2d(1 + 2e-5, 1, 1, 1));
+  EXPECT_TRUE(manim_points_equal_2d(1 + 1e-5, 1 + 1e-5, 1, 1));
+  // At large coordinates the relative term carries it: at 1e6 the bound is 10.000001, and the
+  // differences below are exact in double.
+  EXPECT_TRUE(manim_points_equal_2d(1e6 + 10, 0, 1e6, 0));
+  EXPECT_FALSE(manim_points_equal_2d(1e6 + 10.0000015, 0, 1e6, 0));
+  EXPECT_TRUE(manim_points_equal_2d(5, -1e6 - 10, 5, -1e6));
+  EXPECT_FALSE(manim_points_equal_2d(5, -1e6 - 10.0000015, 5, -1e6));
+  // In the other order the bound is the larger point's, 1e-6 + 1e-5 (1e6 + 10.0000015) =
+  // 10.000101: the same two points are one that way only.
+  EXPECT_TRUE(manim_points_equal_2d(1e6, 0, 1e6 + 10.0000015, 0));
+  EXPECT_TRUE(manim_points_equal_2d(5, -1e6, 5, -1e6 - 10.0000015));
+  EXPECT_FALSE(manim_points_equal_2d(1e6, 0, 1e6 + 10.0002, 0));
+}
+
+TEST(StrokeDraw, AnOpenSubpathWhoseEndsCoincideStrokesAsTheSameSubpathClosed) {
+  // A square drawn open, its last point a rounding step short of its first.
+  const float short_by = 1e-6f;  // within 1e-6 + 1e-5 * 10 of the start
+  const Path open = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, short_by}});
+  const Path closed = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}}, true);
+  for (Cap c : {Cap::Butt, Cap::Square, Cap::Round})
+    for (Join j : {Join::Miter, Join::Round, Join::Bevel}) {
+      const StrokeStyle st = style(2, c, j);
+      EXPECT_TRUE(same(drawn(open, st), plain(closed, st))) << int(c) << " " << int(j);
+      EXPECT_FALSE(same(plain(open, st), plain(closed, st)));  // stroke() alone caps it
+    }
+  // The corner at the seam is mitred like the other three: the closed square's area, not the
+  // open one's with two butt caps.
+  EXPECT_NEAR(area(drawn(open, style(2, Cap::Butt, Join::Miter)), -3, 13), 80, 1e-3);
+}
+
+TEST(StrokeDraw, EndsJustOutsideTheToleranceKeepTheirCaps) {
+  // The bound is taken at the last point: at y = 3e-6 it is 1e-6 + 3e-11, so a gap of 3e-6 from a
+  // start at y = 0 is outside it, and the subpath is stroked as it is, capped.
+  const Path open = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {0, 3e-6f}});
+  for (Cap c : {Cap::Butt, Cap::Square, Cap::Round}) {
+    const StrokeStyle st = style(2, c, Join::Miter);
+    EXPECT_TRUE(same(drawn(open, st), plain(open, st))) << int(c);
+  }
+  // The same gap at y = 1 is within 1e-6 + 1e-5 and joins.
+  const Path near_one = line({{0, 1}, {10, 1}, {10, 11}, {0, 11}, {0, 1 + 3e-6f}});
+  const Path closed = line({{0, 1}, {10, 1}, {10, 11}, {0, 11}}, true);
+  EXPECT_TRUE(same(drawn(near_one, style(2, Cap::Butt, Join::Miter)), plain(closed, style(2, Cap::Butt, Join::Miter))));
+}
+
+TEST(StrokeDraw, TheTestIsInSceneUnitsAfterTheDrawsTransformNotInDeviceUnits) {
+  // V5's scale-before-the-reveal case: a square of side 1e-5 in local units whose last point is
+  // 8e-7 short of its first. Within Manim's tolerance where it lies, but the draw scales it by 1e5
+  // into the scene, where the gap is 0.08: Manim leaves it open.
+  const Path local = line({{0, 0}, {1e-5f, 0}, {1e-5f, 1e-5f}, {0, 1e-5f}, {0, 8e-7f}});
+  auto mapped = [&](float px) {  // the path in device units at `px` per local unit
+    std::vector<Point> d;
+    for (Point q : local.points()) d.push_back(Affine::scale(px).apply(q));
+    return Path::from(local.verbs(), d);
+  };
+  auto closed = [&](float px) {  // the same, closed: its last point moved onto its first when the
+                                 // two lie on one step of Cairo's 1/256-pixel grid
+    std::vector<Point> d = mapped(px).points();
+    if (8e-7 * px < 1.0 / 512) d.back() = d.front();
+    std::vector<Verb> v = local.verbs();
+    v.push_back(Verb::Close);
+    return Path::from(v, d);
+  };
+  const StrokeStyle st = style(4, Cap::Butt, Join::Miter);
+  EXPECT_TRUE(same(stroke_draw(local, Affine::scale(1e5f), mapped(2e7f), st, 1e-3f), plain(mapped(2e7f), st)));
+  // Placed in the scene at scale 1 it joins, at every device size: pixels do not enter the test.
+  for (float px : {1.f, 1e3f, 2e7f, 1e9f})
+    EXPECT_TRUE(same(stroke_draw(local, Affine{}, mapped(px), st, 1e-3f), plain(closed(px), st))) << px;
+}
+
+TEST(StrokeDraw, EndsApartOnCairosGridKeepThePlacesAndTheCloseDrawsTheLineBetween) {
+  // Seen from close up (a frame 4e-6 scene units wide at 320 pixels), a line from (0, 0) to
+  // (8e-7, 0) passes Manim's test, and Cairo closes it with a line 64 pixels long back to its start:
+  // the stroke of the closed line, not a point.
+  Path local;
+  local.move_to({0, 0}).line_to({8e-7f, 0});
+  const float px = 8e7f;
+  std::vector<Point> d;
+  for (Point q : local.points()) d.push_back(Affine::scale(px).apply(q));
+  const Path device = Path::from(local.verbs(), d);
+  Path closed = device;
+  closed.close();
+  for (Cap c : {Cap::Butt, Cap::Square, Cap::Round}) {
+    const StrokeStyle st = style(4, c, Join::Miter);
+    const Path out = stroke_draw(local, Affine{}, device, st, 1e-3f);
+    EXPECT_TRUE(same(out, plain(closed, st))) << int(c);
+    EXPECT_FALSE(out.empty());
+  }
+  // A step of the grid apart (1/256 pixel and more) the ends stay; within one they meet.
+  Path near_dev;
+  near_dev.move_to({0, 0}).line_to({10, 0}).line_to({10, 10}).line_to({0, 10}).line_to({0, 1.0f / 1024});
+  Path snapped;
+  snapped.move_to({0, 0}).line_to({10, 0}).line_to({10, 10}).line_to({0, 10}).line_to({0, 0}).close();
+  const StrokeStyle st = style(2, Cap::Butt, Join::Miter);
+  EXPECT_TRUE(same(stroke_draw(near_dev, Affine::scale(1e-5f), near_dev, st, 1e-3f), plain(snapped, st)));
+  Path far_dev = Path::from(near_dev.verbs(), [&] {
+    auto v = near_dev.points();
+    v.back() = {0, 1.0f / 64};
+    return v;
+  }());
+  Path far_closed = far_dev;
+  far_closed.close();
+  EXPECT_TRUE(same(stroke_draw(far_dev, Affine::scale(1e-5f), far_dev, st, 1e-3f), plain(far_closed, st)));
+}
+
+TEST(StrokeDraw, CairosGridRoundsHalfwayToEven) {
+  // Ends half a step apart: 160 and 160 + 1/512 pixels are 40960 and 40960.5 steps, which Cairo
+  // rounds to the same even step, so they meet; 160 + 1/256 + 1/512 rounds up, a step apart.
+  const StrokeStyle st = style(2, Cap::Round, Join::Miter);
+  auto line_to = [](float x) {
+    Path p;
+    p.move_to({160, 5}).line_to({x, 5});
+    return p;
+  };
+  Path dot;
+  dot.move_to({160, 5}).line_to({160, 5}).close();
+  const float half = 160 + 1.0f / 512, step_and_half = 160 + 3.0f / 512;
+  EXPECT_TRUE(same(stroke_draw(line_to(half), Affine::scale(1e-8f), line_to(half), st, 1e-3f), plain(dot, st)));
+  Path apart = line_to(step_and_half);
+  apart.close();
+  EXPECT_TRUE(same(stroke_draw(line_to(step_and_half), Affine::scale(1e-8f), line_to(step_and_half), st, 1e-3f),
+                   plain(apart, st)));
+  // Inside one step (160 + 1/1024 is 40960.25 steps): they meet. On adjacent steps, a hair apart
+  // across the boundary at 40960.5 + ... (160 + 1/512 + 1/4096 is 40960.5625): they stay apart.
+  const float inside = 160 + 1.0f / 1024, across = 160 + 1.0f / 512 + 1.0f / 4096;
+  EXPECT_TRUE(same(stroke_draw(line_to(inside), Affine::scale(1e-8f), line_to(inside), st, 1e-3f), plain(dot, st)));
+  Path adjacent = line_to(across);
+  adjacent.close();
+  EXPECT_TRUE(same(stroke_draw(line_to(across), Affine::scale(1e-8f), line_to(across), st, 1e-3f), plain(adjacent, st)));
+}
+
+TEST(StrokeDraw, AnExplicitlyClosedSubpathWhoseEndsAreOneDevicePointDrawsAsAClosedPoint) {
+  // An allowance under "no change to a path whose ends do not coincide", ruled by the C1 design
+  // session (2026-12-10): ends 2e-6 apart in the scene fail Manim's test, but both lie on one float
+  // in pixels, so the stroker sees a closed point and draws what Cairo draws for one: nothing under
+  // square caps (SVG's rule drew a square), a dot under round caps.
+  Path local;
+  local.move_to({0, 0}).line_to({2e-6f, 0}).close();
+  Path device;
+  device.move_to({160, 90}).line_to({160, 90}).close();
+  EXPECT_FALSE(manim_points_equal_2d(0, 0, 2e-6, 0));
+  EXPECT_TRUE(stroke_draw(local, Affine{}, device, style(4, Cap::Square, Join::Miter), 1e-3f).empty());
+  EXPECT_NEAR(area(stroke_draw(local, Affine{}, device, style(2, Cap::Round, Join::Miter), 1e-3f), 88, 92), kPi, 3e-3);
+}
+
+TEST(StrokeDraw, AHandleOnTheSameGridStepAsTheSeamMovesWithIt) {
+  // A square whose last side is a cubic ending, with its last handle, 2^-14 px right of the start:
+  // Cairo puts both on the start, so the curve arrives straight down and the seam is mitred like
+  // the other corners. Moving only the end would leave the handle behind, and the curve would
+  // arrive from the right, turning back on itself at the seam.
+  const float e = 1.0f / 16384;
+  Path p;
+  p.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({0, 32}, {e, 0}, {e, 0});
+  Path q;
+  q.move_to({0, 0}).line_to({64, 0}).line_to({64, 64}).line_to({0, 64}).cubic_to({0, 32}, {0, 0}, {0, 0}).close();
+  const StrokeStyle st = style(8, Cap::Butt, Join::Miter);
+  EXPECT_TRUE(same(stroke_draw(p, Affine::scale(1.0f / 64), p, st, 1e-3f), plain(q, st)));
+  // The seam's outer corner is there: the area of a closed, mitred square ring.
+  EXPECT_NEAR(area(stroke_draw(p, Affine::scale(1.0f / 64), p, st, 1e-3f), -10, 74), 72.0 * 72 - 56.0 * 56, 0.05);
+}
+
+TEST(StrokeDraw, EverySubpathIsDecidedOnItsOwnEnds) {
+  // Three subpaths: one whose ends coincide, one open, and one drawn after a close (which starts
+  // at the closed subpath's start) whose ends coincide too.
+  Path p;
+  p.move_to({0, 0}).line_to({4, 0}).line_to({4, 4}).line_to({0, 1e-6f});
+  p.move_to({10, 0}).line_to({14, 0}).line_to({14, 4});
+  p.move_to({20, 0}).line_to({24, 0}).close().line_to({20, 4}).line_to({20 + 1e-5f, 0});
+  Path q;
+  q.move_to({0, 0}).line_to({4, 0}).line_to({4, 4}).line_to({0, 0}).close();
+  q.move_to({10, 0}).line_to({14, 0}).line_to({14, 4});
+  q.move_to({20, 0}).line_to({24, 0}).close().line_to({20, 4}).line_to({20, 0}).close();
+  const StrokeStyle st = style(1, Cap::Square, Join::Miter);
+  EXPECT_TRUE(same(drawn(p, st), plain(q, st)));
+}
+
+TEST(StrokeDraw, AClosedSubpathWhoseEndsAlmostMeetEndsExactlyAtItsStart) {
+  // Its own Close would add a closing segment 1e-6 long, in a direction rounding chose; Manim's
+  // camera sees one point there, so the last point is moved onto the first and the close adds
+  // nothing.
+  Path p = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}, {1e-6f, 1e-6f}}, true);
+  const Path closed = line({{0, 0}, {10, 0}, {10, 10}, {0, 10}}, true);
+  for (Join j : {Join::Miter, Join::Round, Join::Bevel})
+    EXPECT_TRUE(same(drawn(p, style(2, Cap::Butt, j)), plain(closed, style(2, Cap::Butt, j)))) << int(j);
+}
+
+TEST(StrokeDraw, ASubpathAllOfOnePointIsADotWithRoundCapsAndNothingOtherwise) {
+  // Manim closes it (its ends are one) and Cairo strokes a closed point as a dot under round caps
+  // and not at all under butt or square caps, whatever the join (rendered with the pinned Manim).
+  Path dot;
+  dot.move_to({5, 5}).cubic_to({5, 5}, {5, 5}, {5, 5});
+  for (Join j : {Join::Miter, Join::Round, Join::Bevel}) {
+    EXPECT_NEAR(area(drawn(dot, style(2, Cap::Round, j)), 3, 7), kPi, 3e-3);
+    EXPECT_TRUE(drawn(dot, style(2, Cap::Square, j)).empty());
+    EXPECT_TRUE(drawn(dot, style(2, Cap::Butt, j)).empty());
+  }
+  // stroke() alone keeps SVG's square for an open point, and Cairo's rule for a closed one.
+  EXPECT_NEAR(area(stroke(dot, style(2, Cap::Square, Join::Miter), 1e-3f), 3, 7), 4, 1e-3);
+  Path closed_dot = dot;
+  closed_dot.close();
+  EXPECT_TRUE(stroke(closed_dot, style(2, Cap::Square, Join::Miter), 1e-3f).empty());
+  // A lone move draws nothing and is not closed into a dot.
+  Path lone;
+  lone.move_to({1, 1});
+  EXPECT_TRUE(drawn(lone, style(2, Cap::Round, Join::Round)).empty());
+}
+
+TEST(StrokeDraw, RefusesADevicePathThatIsNotTheLocalOne) {
+  const Path a = line({{0, 0}, {1, 0}});
+  const Path b = line({{0, 0}, {1, 0}, {2, 0}});
+  EXPECT_THROW(stroke_draw(a, Affine{}, b, style(1, Cap::Butt, Join::Miter), 1e-3f), std::invalid_argument);
+}

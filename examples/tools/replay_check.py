@@ -17,8 +17,9 @@ environment with no Python on the path and no Python variables; and require
   or the replay (FD3's closure), and at least one while building a scene that typesets;
 - zero backend errors;
 - `xbackend` frames: four frames spread over the scene, rendered with no cache by the frame
-  job to PNGs under DIR/<name>/xbackend/ with whether each ran the 3D pass, which
-  `examples_xbackend.py` compares across hosts (FD15);
+  job to PNGs under DIR/<name>/xbackend/ with whether each ran the 3D pass; on the mini, these
+  and the package kept in DIR/<name>/run/ are what `examples_xbackend.py` renders again on the
+  other backend and compares (FD15);
 - where the scene directory has picks.json, the entity-id query (`palladion pick`) naming the
   node key it lists at each point, with the scene's file and a line, and nothing drawn where
   it lists null (`picks.py`).
@@ -120,16 +121,20 @@ def supported() -> list[tuple[str, list[str]]]:
 XBACKEND_FRAMES = 4
 
 
-def xbackend_frames(package: Path, count: int, sized: list[str], env: dict[str, str], dest: Path,
+def xbackend_indices(count: int) -> list[int]:
+    """The XBACKEND_FRAMES frames spread over a scene of `count` frames."""
+    return sorted({round(k * (count - 1) / (XBACKEND_FRAMES - 1)) for k in range(XBACKEND_FRAMES)})
+
+
+def xbackend_frames(package: Path, frames: list[int], sized: list[str], env: dict[str, str], out: Path,
                     result: dict) -> None:
-    """Renders XBACKEND_FRAMES frames spread over the scene to dest/xbackend/<frame>.png, with no
-    cache (so each reports whether it ran the 3D pass), and lists them in frames.json. A frame
-    with Tier-1 content also leaves its entity buffer (r32uint, raw, the PNG's size) as
-    <frame>.entity, which xbackend-3d compares (K4's entity measure); it comes from a render of
-    that one frame with entity ids, since the frame job writes colour only."""
-    out = dest / "xbackend"
+    """Renders `frames` of `package` to out/<frame>.png, with no cache (so each reports whether it
+    ran the 3D pass), and lists them in out/frames.json. A frame with Tier-1 content also leaves
+    its entity buffer (r32uint, raw, the PNG's size) as <frame>.entity, which xbackend-3d compares
+    (K4's entity measure); it comes from a render of that one frame with entity ids, since the
+    frame job writes colour only. examples_xbackend.py calls this too, on the other host, with the
+    package and frames this host's replay left."""
     out.mkdir(parents=True, exist_ok=True)
-    frames = sorted({round(k * (count - 1) / (XBACKEND_FRAMES - 1)) for k in range(XBACKEND_FRAMES)})
     listed = []
     for f in frames:
         q = subprocess.run([str(BIN / "palladion"), "frame", str(package), *sized, "--frame", str(f), "--png",
@@ -265,7 +270,7 @@ def check(scene: str, flags: list[str], scratch: Path, runtime: Path, no_python:
             fail(f"frame {f['frame']}: the cached frame differs from the uncached replay's")
             result["first_differing_cached"] = f["frame"]
             break
-    xbackend_frames(first / "scene.pldn", len(a["frames"]), sized, bare, dest, result)
+    xbackend_frames(first / "scene.pldn", xbackend_indices(len(a["frames"])), sized, bare, dest / "xbackend", result)
     picks = ROOT / "examples" / scene / "picks.json"
     if picks.exists():
         preset = json.loads((first / "report.json").read_text())["preset"]
