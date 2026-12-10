@@ -7,7 +7,7 @@ on to its back.
     python3 perf/tools/cardtie/turning_card.py --build --size 640x360 --out DIR [--no-backing]
 
 --no-backing draws the backing at opacity 0 (a layer that adds nothing): where the equation is the
-front layer at sample 0 without the backing, it must be with it (motion.py --against).
+front layer at sample 0 without the backing, it must be with it (violations.py).
 """
 
 import math
