@@ -59,9 +59,28 @@ class _Mob:
     point: bool = False
 
 
-def tree(handle) -> _Mob:
-    """The family of `handle` as Manim holds it: each member's own points and members."""
-    return _Mob(handle, bool(handle._has_own_points()), [tree(k) for k in handle.submobjects])
+def tree(handle, what: str | None = None) -> _Mob:
+    """The family of `handle` as Manim holds it: each member's own points and members.
+
+    A drawable reached twice (`VGroup(x, VGroup(x, c))`) is refused, naming `what`: Manim's
+    family counts it once, so its aligned families do not zip (the pinned release raises
+    `ValueError: zip() argument ... is longer`), and expanded twice here it would morph
+    twice, drawn by two pairs. A group given one member twice holds it once, as Manim's
+    `add` does, so it never reaches this."""
+    seen: dict[int, object] = {}
+
+    def walk(h, path: str) -> _Mob:
+        points = bool(h._has_own_points())
+        if points:
+            if id(h) in seen:
+                raise ValueError(
+                    f"{what or 'a morph'}: {h!r} is in the family of {handle!r} twice (at {seen[id(h)]} and at "
+                    f"{path}), which Manim's family counts once, so the aligned families do not pair (Manim's "
+                    "zip of them raises): put a copy of it in the second place (`.copy()`), or hold it once")
+            seen[id(h)] = path
+        return _Mob(h, points, [walk(k, f"{path}[{i}]") for i, k in enumerate(h.submobjects)])
+
+    return walk(handle, "the top")
 
 
 def group(*kids: _Mob) -> _Mob:
