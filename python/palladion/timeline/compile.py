@@ -1337,12 +1337,13 @@ class Compiler(PresenceMixin):
             got = got() if got is not None else None
             if got is not None:
                 glyphs = [c for c in h.node.children if isinstance(c, Glyph)]
-                work.append((glyphs or [h.node], *got, getattr(h.node, "site", None)))
+                work.append((glyphs or [h.node], *got, h._base_warp_site))
         if not work:
             return
-        start = self.core.beat(0, label="the edits of outlines before the timeline")
+        site = work[0][3]  # the first edit's line, never the compile's caller's: the package is the scene's alone
+        start = self.core.beat(0, label="the edits of outlines before the timeline", site=site)
         root = self.core.timeline
-        self.core.timeline = start if root is None else self.core.par(start, root, label="the scene")
+        self.core.timeline = start if root is None else self.core.par(start, root, label="the scene", site=site)
         for nodes, fn, smooth, site in work:
             for node in nodes:
                 self._exprs(node.warp(fn, during=start, smooth_handles=smooth, site=site))
