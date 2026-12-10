@@ -13,7 +13,7 @@ and of its value when the animation starts, a path's visible range, a warp, a mo
 
 | Here | Written from (Manim CE 0.20.1) | What changed |
 |---|---|---|
-| `fading.py` | `manim/animation/fading.py` | The fade is the node's opacity; the shift and scale are recorded on the kernel's view of the subject |
+| `fading.py` | `manim/animation/fading.py` | The fade is the node's opacity; the shift and scale are recorded on the kernel's view of the subject. A plain `FadeOut` of a `Transform`'s source fades the transform's results, which the source stands for (`palladion.morph.standing`) |
 | `rotation.py` | `manim/animation/rotation.py` | A turn of each node about the point, read when the animation starts |
 | `creation.py` | `manim/animation/creation.py` | A partial path is the path's visible range (the engine's trim), asked of each drawn member; the outline's style and the opacity set by count are paint on the nodes that draw each member; `SpiralIn`'s path is each shape's translation from reads of the state when it starts |
 | `dashed_reveal.py` | `manim/animation/animation.py` (`get_sub_alpha`), `manim/mobject/types/vectorized_mobject.py` (`DashedVMobject`, `pointwise_become_partial`, `get_subcurve`) | Manim's dashes, drawn one after another as members of the lag, are one dashed path's trim end: where Manim's partial of the dash being drawn ends, mapped back to the path's own parameter |

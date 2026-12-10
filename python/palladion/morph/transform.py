@@ -117,11 +117,16 @@ class Transform(Morphing):
 
     # -- the hand-over ---------------------------------------------------------------
     def _members_needed(self) -> list:
-        standing.listed(self)
+        standing.listed(self, transform=True)
         return super()._members_needed()
 
+    def _mark_read_only(self) -> None:
+        """The results' nodes are written by this transform and by what reads them through
+        the source (a `FadeOut` of it), and `standing.check` refuses any other writer by
+        name; the drawn group's node stays read only (`morph`)."""
+
     def _set_up(self):
-        self._earlier = standing.earlier(self)
+        self._earlier = standing.stands_for(self, self.mobject)
         pairs = super()._set_up()
         if any(_top(n).parent is None for n in family_nodes([self.target_mobject], type(self).__name__)):
             self._hidden()  # where `_keep_target` may keep the target, made before the compile's snapshot

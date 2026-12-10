@@ -112,11 +112,57 @@ class FadeIn(_Fade):
 
 class FadeOut(_Fade):
     """Fades its subjects out to nothing, travelling `shift` (or to `target_position`)
-    and to `scale` times their size, and takes them off screen."""
+    and to `scale` times their size, and takes them off screen.
+
+    After `Transform(a, b)`, a plain `FadeOut(a)` (one subject, no shift, target or
+    scale, no lag) fades what `a` stands for, the transform's results (C3 AD15,
+    `morph.standing`): each result's node by its opacity, as Manim fades each member of
+    its transformed source, and takes them off screen. `a`'s own node stays off."""
 
     def __init__(self, *mobjects, shift=None, target_position=None, scale: float = 1, **kwargs):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
                          remover=True, **kwargs)
+
+    def _plain(self) -> bool:
+        return self.shift_vector is None and not self.point_target and _is_one(self.scale_factor) \
+            and not self.lag_ratio
+
+    def _members_needed(self) -> list:
+        from palladion.morph import standing
+
+        if self._plain():
+            standing.listed(self)
+        return super()._members_needed()
+
+    def _set_up(self):
+        from palladion.morph import standing
+
+        self._standing = standing.stands_for(self, self.mobjects[0]) if self._plain() else None
+        if self._standing is None:
+            return super()._set_up()
+        self.target = None
+        return [(n, 0, 1) for n in standing.results(self._standing)]
+
+    def changes(self) -> list[Change]:
+        if self.__dict__.get("_standing") is None:
+            return super().changes()
+        out = [Change(n, "opacity", lambda p, cur: (cur[0] * (1.0 - self.alpha(p)),)) for n, _, _ in self._ready()]
+        whole = _is_zero(self.alpha(0.0))
+        return [replace(c, finish=_as_it_was if whole else _at_start(c.value)) for c in out]
+
+    def subjects(self):
+        if self.__dict__.get("_standing") is None:
+            return super().subjects()
+        return [n for n, _, _ in self._ready()]
+
+    def removes(self):
+        held = self.__dict__.get("_standing")
+        return super().removes() if held is None else [held._stand()]
+
+    def _copy_tree(self, made: dict):
+        new = super()._copy_tree(made)
+        new.__dict__.pop("_standing", None)  # asked again at the copy's own hand-over
+        return new
 
 
 def _painted(members: list, what: str) -> list:

@@ -8,13 +8,18 @@ for k = 0 .. frames - 1, `finish()`, `clean_up_from_scene`). `Transform` changes
 source in place, so each play aligns what the one before left: the first source's
 curves, subdivided, not the previous target's own. A case's `chain` holds, per play:
 
-- `play`, `frames`, `run_time`, `rate_func`, `lag_ratio` (as constructed);
+- `play`, `kind` (the animation's class), `frames`, `run_time`, `rate_func`, `lag_ratio`
+  (as constructed);
 - `pairs`: how many aligned members `begin()` leaves the source with (its
   `get_all_families_zipped()`'s first column, the source's members with points in
   Manim's order, the i-th aligned pair);
 - `points`: per pair, frames x n x 3; `style`: frames x pairs x 9 (`_v5.style_of`);
 - `after_points`, `after_style`: the source's members with points once the play is
-  cleaned up, what stays on screen in its place.
+  cleaned up, what stays on screen in its place; `present_after`: whether they are on
+  the scene then (a `FadeOut` removes them, and leaves them as its progress 0 shows them).
+
+A play after the transforms that is not one (`FadeOut`, `Indicate` of the source) is
+recorded the same way: Manim's are `Transform`s of the source too.
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/v5_transform_chain.py
 """
@@ -65,9 +70,11 @@ def record(name: str, steps: list, plays: list, frames: list, source: str, add=(
         scene.update_mobjects(0)
         held = objs[source].family_members_with_points()
         family = {id(x) for x in scene.get_mobject_family_members()}
-        if not all(id(m) in family for m in held):
-            sys.exit(f"{name}: after {play}, a member of {source} is not on the scene")
-        chain.append({"play": play, "frames": count, "run_time": float(anim.run_time),
+        present = [id(m) in family for m in held]
+        if len(set(present)) != 1 or present[0] == bool(anim.remover):
+            sys.exit(f"{name}: after {play}, the members of {source} on the scene: {present}")
+        chain.append({"play": play, "kind": type(anim).__name__, "present_after": present[0], "frames": count,
+                      "run_time": float(anim.run_time),
                       "rate_func": anim.rate_func.__name__, "lag_ratio": float(anim.lag_ratio), "pairs": len(units),
                       "points": [f64(np.array(p)) for p in points], "style": f64(np.array(style)),
                       "after_points": [f64(np.array(m.points, dtype=float).reshape(-1, 3)) for m in held],
@@ -104,6 +111,16 @@ GROW_SHRINK = [["new", "a", "Circle"],
                ["new", "c", "Square"],
                transform("t0", "b"), transform("t1", "c")]
 
+# After a transform, the source faded out: Manim fades the transformed source, which is
+# the results here; a padded member (paint at opacity 0) stays invisible through the fade.
+FADED = CIRCLE_TRIANGLE_SQUARE[:4] + [["new", "f", "FadeOut", "$a"]]
+SHRUNK_FADED = [["new", "p", "Triangle"], ["do", "p", "shift", [[-2.0, 0.0, 0.0]]],
+                ["new", "q", "Square", {"side_length": 1.0}],
+                ["new", "r", "RegularPolygon", {"n": 6}], ["do", "r", "shift", [[2.0, 0.0, 0.0]]],
+                ["new", "a", "VGroup", "$p", "$q", "$r"], ["new", "c", "Circle"],
+                transform("t0", "c"), ["new", "f", "FadeOut", "$a"]]
+INDICATED = CIRCLE_TRIANGLE_SQUARE[:4] + [["new", "f", "Indicate", "$a"]]
+
 CASES = [
     dict(name="a circle into a triangle, then into a square", steps=CIRCLE_TRIANGLE_SQUARE, plays=["t0", "t1"],
          frames=[30, 30], source="a", add=["a"]),
@@ -111,6 +128,12 @@ CASES = [
          frames=[30, 60, 30], source="a", add=["a"]),
     dict(name="a family that grows into three, then shrinks into one", steps=GROW_SHRINK, plays=["t0", "t1"],
          frames=[30, 30], source="a", add=["a"]),
+    dict(name="a circle into a triangle, then faded out", steps=FADED, plays=["t0", "f"], frames=[30, 30],
+         source="a", add=["a"]),
+    dict(name="a group of three shrinks into a circle, then fades out", steps=SHRUNK_FADED, plays=["t0", "f"],
+         frames=[30, 30], source="a", add=["a"]),
+    dict(name="a circle into a triangle, then indicated", steps=INDICATED, plays=["t0", "f"], frames=[30, 30],
+         source="a", add=["a"]),
 ]
 
 if __name__ == "__main__":

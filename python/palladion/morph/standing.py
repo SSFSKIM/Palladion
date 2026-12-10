@@ -4,19 +4,21 @@ seam V3's per-item table takes over.
 After `Transform(a, b)` each drawable of `a`'s family stands, for every item the tree
 orders after the transform, for its result: a Morph node of the transform's own, held at
 its end (`Result`). `a` as authored never changes (AD2), and `b` is never `a`'s. This first
-cut answers for one kind of item only, a later `Transform` of the same handle `a`: its
-source is the earlier transform's results (`results_tree`), pair by pair in that
-transform's aligned tree, so the build aligns the earlier morph's aligned points (V2's held
-endpoint). Every other item that names a member of `a`'s family after the transform, or
-beside it, is refused by name (`check`): what such an item reads of `a` is the results,
-and reading them is the per-item lens's (V3's table: `m -> its results` for each item).
+cut answers for two kinds of item that name the handle `a` itself (`stands_for`): a later
+`Transform` of it, whose source is the earlier transform's results (`results_tree`), pair
+by pair in that transform's aligned tree, so the build aligns the earlier morph's aligned
+points (V2's held endpoint); and a plain `FadeOut(a)`, which fades the results by their
+node opacity (`results`). Every other item that names a member of `a`'s family after the
+transform, or beside it, is refused by name (`check`), as is any write on a result's node
+by another item: what such an item reads of `a` is the results, and reading them is the
+per-item lens's (V3's table: `m -> its results` for each item).
 
 **Order at the hand-over.** The hand-over prepares the timeline's items in authored
 order (preorder), after a pass that asks every item `_members_needed`, and with no
-compiler. A transform is stamped when that pass lists it (`listed`) and when it is set up
-(`prepared`), from one counter; a transform of the same handle set up after the later
-one was listed was set up in this hand-over, before it, so it is the earlier link (the
-latest such). The compile then proves the order from the tree (`check`): a link the tree
+compiler. An item that asks is stamped when that pass lists it (`listed`), and a transform also
+when it is set up (`prepared`), from one counter; a transform of the same handle set up
+after the asking item was listed was set up in this hand-over, before it, so it is the
+one the handle stands for (the latest such). The compile then proves the order from the tree (`check`): a link the tree
 does not order after the one it follows is refused, naming both.
 """
 
@@ -31,11 +33,13 @@ _CLOCK = itertools.count(1)
 _LISTED: dict[int, weakref.ref] = {}  # id(transform) -> the transform, while it lives
 
 
-def listed(t) -> None:
-    """Stamps `t` as listed by this hand-over's first pass (`_members_needed`)."""
-    t._listed_at = next(_CLOCK)
-    key = id(t)
-    _LISTED[key] = weakref.ref(t, lambda r, key=key: _LISTED.pop(key, None))
+def listed(item, transform: bool = False) -> None:
+    """Stamps `item` as listed by this hand-over's first pass (`_members_needed`); a
+    `transform` is also one a handle may stand for."""
+    item._listed_at = next(_CLOCK)
+    if transform:
+        key = id(item)
+        _LISTED[key] = weakref.ref(item, lambda r, key=key: _LISTED.pop(key, None))
 
 
 def prepared(t) -> None:
@@ -43,17 +47,17 @@ def prepared(t) -> None:
     t._prepared_at = next(_CLOCK)
 
 
-def earlier(t):
-    """The transform whose results `t.mobject` stands for when `t` begins: the transform
-    of the same handle set up last in this hand-over before `t` (the module's docstring),
-    or None, where `t.mobject` stands for itself."""
-    since = t.__dict__.get("_listed_at")
+def stands_for(item, handle):
+    """The transform whose results `handle` stands for when `item` begins: the transform
+    of that handle set up last in this hand-over before `item` (the module's docstring),
+    or None, where `handle` stands for itself."""
+    since = item.__dict__.get("_listed_at")
     if since is None:
         return None
     best = None
     for ref in list(_LISTED.values()):
         o = ref()
-        if o is None or o is t or getattr(o, "mobject", None) is not t.mobject:
+        if o is None or o is item or getattr(o, "mobject", None) is not handle:
             continue
         at = o.__dict__.get("_prepared_at", 0)
         if at > since and (best is None or at > best._prepared_at):
@@ -101,6 +105,11 @@ class Result:
         return f"the result {self.index} of {type(t).__name__}{at} (of {t.mobject!r})"
 
 
+def results(t) -> list:
+    """`t`'s results' nodes, in Manim's order of its source's members."""
+    return list(t._nodes)
+
+
 def results_tree(t) -> _Mob:
     """`t`'s results as a family for the next link: `t`'s aligned source tree (groups and
     padding as Manim's alignment leaves them), each member with points its pair's
@@ -135,6 +144,21 @@ def check(t, compiler) -> None:
     if prior is not None and not compiler.before(prior, t):
         _unordered(t, prior)
     family = {id(n) for n in family_nodes([a], what)}
+    mine = {id(n) for n in t._nodes}
+    for (nid, prop), writers in compiler.authors.items():  # a result's node is written by its reader only
+        if nid not in mine:
+            continue
+        for w in writers:
+            if w is t or (w is not None and _reader_of(w, t)):
+                continue
+            paint = prop in ("fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width")
+            why = ("paint written on a result after its morph waits for the engine to keep it (V2's paint cure): "
+                   "write ReplacementTransform(a, b) and paint b, its target") if paint else (
+                "a result is reached through its source, which stands for it, and an item other than FadeOut or a "
+                "later Transform of the source waits for the per-item lens (C3 AD15, V3's table): write "
+                "ReplacementTransform(a, b) and animate b, its target")
+            raise NotImplementedError(f"{type(w).__name__}{_at(w)} writes {prop} on a result of {what}{here} "
+                                      f"(of {a!r}): {why}")
     for it in compiler.items:
         if it is t or not isinstance(it, Animation) or getattr(it, "animations", None):
             continue
@@ -147,6 +171,10 @@ def check(t, compiler) -> None:
             if not compiler.before(t, it):
                 _unordered(it, t)
             continue
+        if _reader_of(it, t):  # a FadeOut of the source, of these results
+            if not compiler.before(t, it):
+                _unordered(it, t)
+            continue
         if not compiler.before(t, it):
             _unordered(it, t)
         name = type(it).__name__
@@ -155,6 +183,13 @@ def check(t, compiler) -> None:
             f"{a!r} stands for that morph's results, and an item that reads them, other than a later {what} of "
             f"the same source, waits for the per-item lens (C3 AD15, V3's table). Write ReplacementTransform(a, b) "
             f"for the morph and then {name} on b, its target, which stands where the results do")
+
+
+def _reader_of(item, t) -> bool:
+    """Whether `item` reads `t`'s results through its source (it asked `stands_for` and
+    was answered `t`, or a copy of it that shares its pairs)."""
+    got = item.__dict__.get("_standing")
+    return got is not None and got._nodes is t._nodes
 
 
 def _unordered(it, t) -> None:
@@ -169,4 +204,4 @@ def _at(item) -> str:
     return f" at {site[0]}:{site[1]}" if site is not None and site[1] > 0 else ""
 
 
-__all__ = ["Result", "check", "earlier", "listed", "prepared", "results_tree"]
+__all__ = ["Result", "check", "listed", "prepared", "results", "results_tree", "stands_for"]

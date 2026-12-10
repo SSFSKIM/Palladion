@@ -11,7 +11,11 @@ every frame of it, each aligned member's points and paint with the morph node th
 it (`play<j>.morph`, or `play<j>.morph.<i>` where it has several pairs), on screen; and in
 the wait after it, the source's members as Manim's play leaves them with those same
 nodes, still on screen (the results). The source's own node is off screen from the first
-play on, and no target is ever drawn."""
+play on, and no target is ever drawn.
+
+A later play that is not a `Transform` (`FadeOut`, `Indicate` of the source) acts on the
+results the source stands for: its frames are compared with the same nodes, and after a
+`FadeOut` they are off screen (Manim removes the source)."""
 
 from __future__ import annotations
 
@@ -24,6 +28,9 @@ from . import golden
 from .morph_golden import compare_paint
 
 CASES = golden.load("v5_transform_chain")
+CHAINS = [c for c in CASES if all(link["kind"] == "Transform" for link in c["chain"])]
+FADED = [c for c in CASES if c["chain"][-1]["kind"] == "FadeOut"]
+INDICATED = [c for c in CASES if c["chain"][-1]["kind"] == "Indicate"]
 
 
 def _keys(j: int, pairs: int) -> list[str]:
@@ -62,18 +69,22 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
     own = source.family_members_with_points()
     for i, m in enumerate(own):
         m.node.key = m.node.key or f"source{i}"
-    targets = [m for link in chain for m in objs[link["play"]].target_mobject.family_members_with_points()]
+    targets = [m for link in chain if link["kind"] == "Transform"
+               for m in objs[link["play"]].target_mobject.family_members_with_points()]
     for i, m in enumerate(targets):
         m.node.key = m.node.key or f"target{i}"
     scene = Scene(fps=fps)
     scene.add(*[objs[n] for n in case["add"]])
     scene.timeline = Sequential(*items)
     ev = golden.Evaluated(pld_ir, scene, tmp)
-    last = 0
+    last, keys, drawn_by = 0, [], []
     for j, link in enumerate(chain):
         o, end = ev.spans[f"play{j}"]
         assert end - o == link["frames"], (j, ev.spans[f"play{j}"])
-        keys = _keys(j, link["pairs"])
+        if link["kind"] == "Transform":  # its own morph's nodes, the results from its end on
+            keys = _keys(j, link["pairs"])
+        assert len(keys) == link["pairs"], f"play {j}: {len(keys)} results, Manim's {link['pairs']} members"
+        drawn_by.append(keys)
         style = golden.decode(link["style"])
         for k in range(link["frames"]):
             for i, key in enumerate(keys):
@@ -89,6 +100,9 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
             continue
         held = golden.decode(link["after_style"])
         assert len(link["after_points"]) == len(keys), f"play {j}: {len(keys)} results, Manim's {len(held)} members"
+        if not link["present_after"]:  # removed with the source
+            assert all(not ev.visible(key, f) for key in keys for f in range(end, len(ev.frames))), f"play {j}"
+            continue
         for i, key in enumerate(keys):  # the wait after the play: the results, held
             at = f"{case['name']}: after play {j}, member {i}"
             assert ev.visible(key, end), f"{at}: off screen"
@@ -96,8 +110,10 @@ def compare(case: dict, pld_ir: str, tmp, plays: int | None = None, succession: 
                                        atol=golden.TOL, err_msg=at)
             compare_paint(ev.style(key, end), held[i], at)
     for j in range(1, len(chain)):  # the earlier play's results give way to this play's morph when it starts
+        if chain[j]["kind"] != "Transform":
+            continue
         o = ev.spans[f"play{j}"][0]
-        for key in _keys(j - 1, chain[j - 1]["pairs"]):
+        for key in drawn_by[j - 1]:
             assert ev.visible(key, o - 1) and not ev.visible(key, o), f"play {j - 1}'s {key}"
     for m in own:
         assert all(not ev.visible(m.node.key, f) for f in range(1, last + 1)), f"{m.node.key}: on screen"
@@ -111,7 +127,7 @@ def test_the_first_play_equals_manims_and_its_results_stay_in_the_sources_place(
     compare(case, pld_ir, tmp_path, plays=1)
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+@pytest.mark.parametrize("case", CHAINS, ids=[c["name"] for c in CHAINS])
 def test_each_later_play_morphs_from_the_earlier_ones_results_as_manims_does(case, pld_ir, tmp_path) -> None:
     """The gate (AD15). In the first case a circle (8 curves) becomes a triangle (3), then a
     square (4): Manim's second play aligns the circle's 8 curves, subdivided into the
@@ -122,9 +138,38 @@ def test_each_later_play_morphs_from_the_earlier_ones_results_as_manims_does(cas
     compare(case, pld_ir, tmp_path)
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+@pytest.mark.parametrize("case", CHAINS, ids=[c["name"] for c in CHAINS])
 def test_a_succession_of_transforms_morphs_as_manims_plays_do(case, pld_ir, tmp_path) -> None:
     """A `Succession` begins each member as the one before ends, as Manim's does: each
     later member morphs from the results of the one before it, frame for frame as the
     plays."""
     compare(case, pld_ir, tmp_path, succession=True)
+
+
+@pytest.mark.parametrize("case", FADED, ids=[c["name"] for c in FADED])
+def test_a_fade_out_of_the_source_after_a_transform_fades_its_results_as_manims_does(case, pld_ir, tmp_path) -> None:
+    """`FadeOut(a)` after `Transform(a, b)` fades what `a` stands for, the results, each by
+    its node's opacity, as Manim fades each member of its transformed source, and takes
+    them off screen at its end. A padded member, transparent by paint, stays invisible."""
+    compare(case, pld_ir, tmp_path)
+
+
+def paint_after_a_morph() -> bool:
+    """Whether paint written on a morph's node after the morph ends shows (V2's paint cure:
+    schema version 21, `MORPH_PAINT_DURING`): read from the schema and diagnostics this
+    checkout builds."""
+    from palladion.ir import SCHEMA_VERSION
+
+    cpp = golden.PARITY.parents[1] / "cpp" / "ir"
+    texts = [f.read_text() for f in [*(cpp / "diagnostics").glob("*.toml"), *(cpp / "schema").glob("*.fbs")]]
+    return SCHEMA_VERSION >= 21 and any("MORPH_PAINT_DURING" in t for t in texts)
+
+
+@pytest.mark.xfail(not paint_after_a_morph(), strict=True,
+                   reason="V2's paint cure (schema 21, MORPH_PAINT_DURING) is not in this tree: Indicate's paint "
+                          "on a result would be dropped, so the SDK refuses an Indicate of the source")
+@pytest.mark.parametrize("case", INDICATED, ids=[c["name"] for c in INDICATED])
+def test_an_indicate_of_the_source_after_a_transform_shows_on_its_results(case, pld_ir, tmp_path) -> None:
+    """AD15's gate, its second half: an `Indicate` of the source after the first play shows
+    its colour on the results, as Manim's on its transformed source."""
+    compare(case, pld_ir, tmp_path)

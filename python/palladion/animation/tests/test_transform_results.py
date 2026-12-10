@@ -104,7 +104,7 @@ def _later_items():
     c = Circle(radius=0.3).shift(2 * RIGHT)
     return [
         ("Indicate", lambda x: Indicate(x), ()),
-        ("FadeOut", lambda x: FadeOut(x), ()),
+        ("a FadeOut that moves it", lambda x: FadeOut(x, shift=RIGHT), ()),
         (".animate", lambda x: x.animate.shift(RIGHT), ()),
         ("a FadeOut of a group holding it", lambda x: FadeOut(VGroup(x, c)), (c,)),
         ("a ReplacementTransform of it", lambda x: ReplacementTransform(x, Square(0.5)), ()),
@@ -174,7 +174,7 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     """Paint written on a result after its morph would be dropped (the bake's paint
     overrides the node's at every progress, until V2's paint cure), so every way to it is
     refused by name: through the source (the per-item lens's refusal), through the drawn
-    handle `t.morph`, and on a pair's own node (READ_ONLY_HANDLE)."""
+    handle `t.morph` (READ_ONLY_HANDLE), and on a pair's own node."""
     from palladion import RED, Circle, ReplacementTransform, Square, Triangle, VGroup
     from palladion.morph import Transform
     from palladion.ir.diagnostics import DiagnosticError
@@ -194,7 +194,8 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
     scene.to_wire()  # the pairs' nodes are made at the hand-over, and kept
     leaf = Mobject(t.morph.node.children[1])
     scene.timeline = Sequential(t, leaf.animate.set_fill(RED))
-    with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE.*results of Transform"):
+    with pytest.raises(NotImplementedError, match=r"writes fill_color on a result of Transform.*V2's paint cure.*"
+                                                  r"write ReplacementTransform\(a, b\) and paint b"):
         scene.to_wire()
     a, b = Square(), Circle()
     built(ReplacementTransform(a, b), b.animate.set_color(RED), adds=[a])
@@ -203,7 +204,9 @@ def test_paint_on_a_result_is_refused_on_every_path_and_painting_a_replacements_
 @pytest.mark.parametrize("cls", ["ReplacementTransform", "Transform"])
 def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls, built) -> None:
     """The drawn group's node and each pair's node are the morph's to write: a clip that
-    reaches a pair's node by the node itself is refused, as one through `morph` is."""
+    reaches a pair's node by the node itself is refused, as one through `morph` is (a
+    `Transform`'s results are also written by a `FadeOut` of its source, and any other
+    writer is refused by name)."""
     import palladion.morph as A
     from palladion import FadeOut, Square, Triangle, VGroup
     from palladion.ir.diagnostics import DiagnosticError
@@ -215,8 +218,13 @@ def test_a_clip_on_a_pairs_own_node_is_refused_and_one_on_the_target_builds(cls,
     scene.to_wire()
     leaf = Mobject(m.morph.node.children[0])
     scene.timeline = Sequential(m, FadeOut(leaf))
-    with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: FadeOut's clip on .* writes"):
-        scene.to_wire()
+    if cls == "Transform":
+        with pytest.raises(NotImplementedError, match=r"FadeOut at .* writes opacity on a result of Transform.*"
+                                                      r"write ReplacementTransform\(a, b\) and animate b"):
+            scene.to_wire()
+    else:
+        with pytest.raises(DiagnosticError, match=r"READ_ONLY_HANDLE: FadeOut's clip on .* writes"):
+            scene.to_wire()
     a, b = Square(), VGroup(Triangle(), Square(0.5))
     built(A.ReplacementTransform(a, b), FadeOut(b), adds=[a])
 
