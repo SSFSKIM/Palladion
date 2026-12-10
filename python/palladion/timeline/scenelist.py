@@ -161,6 +161,7 @@ class Write:
     source: object
     target: object
     removed_from: tuple = ()
+    animation: object = None  # the model animation whose clean-up wrote it (its `item` is the SDK's)
 
     def key(self) -> tuple:
         """What the compile reads of it: the owner and the slot, or the top level (whose
@@ -190,6 +191,10 @@ class SceneList:
         self._members_key, self._members_ids, self._version = None, set(), 0
         self._probe = False  # whether replace counts what is order-sensitive (`run`, when it checks the order)
         self.order_sensitive = 0  # replacements whose search the top-level order could change (`_sensitive`)
+        self._marks: dict | None = None  # (id(item), "start" | "cleanup") -> (writes so far, event) (`run`)
+        self._event = -1  # the index of the event being applied in the order applied, while `run` marks
+        self.write_events: list[int] = []  # per write of the order applied, the index of its event
+        self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
 
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
@@ -220,6 +225,14 @@ class SceneList:
 
     def owner(self, key: int):
         return self._objects.get(key)
+
+    def _mark(self, animation, kind: str) -> None:
+        """Where `animation` stands in the writes, for `run`'s `marks`: at its begin
+        ("start") and before a clean-up that takes its subject off ("cleanup"). A count of
+        writes is the whole state of `edited` in one run (only a replace changes it)."""
+        if self._marks is None or animation.item is None:
+            return
+        self._marks.setdefault((id(animation.item), kind), (len(self.writes), self._event))
 
     def family(self, m) -> frozenset:
         """Manim's `get_family`, as ids."""
@@ -287,11 +300,12 @@ class SceneList:
             self.restructure_mobjects(mobjects, list_name, False)
         return self
 
-    def replace(self, old_mobject, new_mobject) -> None:
+    def replace(self, old_mobject, new_mobject, by=None) -> None:
         """Manim's: in `mobjects`, then `foreground_mobjects`, each list visited first takes
         `new_mobject` out, then its entries are searched for `old_mobject`, then each
         entry's members the same way, depth first; the first slot found takes
-        `new_mobject` (a `Write`). `ManimRaises` where none is found."""
+        `new_mobject` (a `Write`, made `by` the animation given). `ManimRaises` where none
+        is found."""
         if old_mobject is None or new_mobject is None:
             raise ValueError("Specified mobjects cannot be None")
         if self._probe and self._sensitive(old_mobject, new_mobject):
@@ -317,7 +331,7 @@ class SceneList:
                     lst[i] = new_mobject
                     if owner is not None:
                         self._put(owner, lst)
-                    self.writes.append(Write(owner, list_name, i, old_mobject, new_mobject, tuple(removed)))
+                    self.writes.append(Write(owner, list_name, i, old_mobject, new_mobject, tuple(removed), by))
                     return True
             for mob in list(lst):
                 if replace_in_list(self.submobjects(mob), mob, "submobjects"):
@@ -457,6 +471,7 @@ class Animation:
 
     def begin(self, scene: SceneList, plan) -> None:
         """Manim's `begin`; only a group's starts what changes a list."""
+        scene._mark(self, "start")
 
     def finish(self, scene: SceneList, plan) -> None:
         """Manim's `finish`; only a `Succession`'s sets up what is left."""
@@ -465,6 +480,7 @@ class Animation:
         """`remover`: an enclosing group's (Manim's `AnimationGroup.clean_up_from_scene`
         sets each member's)."""
         if self.is_remover() or remover:
+            scene._mark(self, "cleanup")
             scene.remove(self.mobject)
 
     def _handles(self) -> list:
@@ -516,7 +532,8 @@ class Transform(Animation):
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
         super().clean_up_from_scene(scene, remover)
         if self.replace_mobject_with_target_in_scene:
-            scene.replace(self.mobject, self.target_mobject)
+            scene._mark(self, "cleanup")
+            scene.replace(self.mobject, self.target_mobject, self)
 
     def _handles(self) -> list:
         return [self.mobject, self.target_mobject]
@@ -574,6 +591,7 @@ class FadeTransform(Transform):
         self.mobject = Made(self.label, "Group", (mobject, copy), animation=self)
 
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
+        scene._mark(self, "cleanup")
         Animation.clean_up_from_scene(self, scene, remover)
         scene.remove(self.mobject)
         scene.add(self.to_add_on_completion)
@@ -618,6 +636,7 @@ class AnimationGroup(Animation):
             anim._setup_scene(scene)
 
     def begin(self, scene, plan) -> None:
+        scene._mark(self, "start")
         for anim in self.animations:
             anim.begin(scene, plan)
 
@@ -654,6 +673,7 @@ class Succession(AnimationGroup):
     def begin(self, scene, plan) -> None:
         if not self.animations:
             raise ValueError(f"Trying to play {self} without animations, this is not supported.")
+        scene._mark(self, "start")
         _activate(self, 0, scene, plan)
 
     def finish(self, scene, plan) -> None:
@@ -743,6 +763,7 @@ class TransformMatchingShapes(AnimationGroup):
         scene._members_changed()
 
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
+        scene._mark(self, "cleanup")
         scene.remove(self.mobject)
         scene.remove(*self.to_remove)
         scene.add(self.to_add)
@@ -1089,17 +1110,36 @@ def _copy_plan(p: _Plan) -> _Plan:
     return q
 
 
-def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True) -> list[PlayResult]:
+def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True,
+        marks: dict | None = None) -> list[PlayResult]:
     """Plays `timeline` (a `Play`, `Seq` or `Par`, or None) on `scene` and returns one
     `PlayResult` per play, in the order applied. Raises `ManimRaises` where Manim would,
     `Unmodelled` where the play reaches what the model does not port, and `OrderRefused`
-    where two edits the solve orders do not commute (the module's docstring)."""
+    where two edits the solve orders do not commute (the module's docstring).
+
+    `marks`, a dict, is filled with where each animation that stands for an SDK item
+    (`Animation.item`) stands in `scene.writes` in the order applied: `(id(item),
+    "start")` at its begin, and `(id(item), "cleanup")` before a clean-up of it that takes
+    its subject off (a remover's, a replacement's, `FadeTransform`'s and
+    `TransformMatchingShapes`'), with the index of the event (in the order applied) it
+    was marked in; `scene.write_events` keeps the event of each write, and
+    `scene.applied` the events and the tree's order of them (`_Order`: `anc`, `desc`)."""
     order = _Order(timeline, fps)
     if not order.events:
         return []
     check = check_order and order.concurrent
     foreground = list(scene.foreground_mobjects)
     scene._probe = check
+    scene._marks = marks
+    if marks is not None:
+        scene.applied = order
+    try:
+        return _run(scene, order, check, foreground, fps)
+    finally:
+        scene._marks = None
+
+
+def _run(scene: SceneList, order: _Order, check: bool, foreground: list, fps: float) -> list[PlayResult]:
     plans: dict = {}
     results: list[PlayResult] = []
     states: list = []  # the state before each event, for applying the other order
@@ -1110,6 +1150,7 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
         if check:
             states.append((scene._state(), {k: _copy_plan(v) for k, v in plans.items()}))
         n, before = len(scene.writes), scene.order_sensitive
+        scene._event = ev.index
         try:
             _apply(ev, scene, plans, fps)
         except ManimRaises as e:
@@ -1117,6 +1158,8 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
         except Unmodelled as e:
             raise Unmodelled(f"{_label(ev.play)}: {e}") from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
+        if scene._marks is not None:
+            scene.write_events.extend([ev.index] * (len(scene.writes) - n))
         sensitive.append(scene.order_sensitive - before)
         ev_writes.append(tuple(w.key() for w in scene.writes[n:]))
         if ev.kind == "end":
@@ -1124,6 +1167,7 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
                                       tuple(play_writes[id(ev.play)]),
                                       {k: tuple(v) for k, v in scene.edited.items()}, scene))
     if check:
+        scene._marks = None  # the other orders are probes, not the order applied
         end_state, writes = scene._state(), list(scene.writes)
         states.append((end_state, None))
         try:
