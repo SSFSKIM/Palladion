@@ -1,6 +1,6 @@
 {
  "manim": "0.20.1",
- "generator": "tests/parity/generators/v2_morph.py",
+ "generator": "tests/parity/generators/v2_morph_chain.py",
  "cases": [
   {
    "name": "circle_square_triangle",

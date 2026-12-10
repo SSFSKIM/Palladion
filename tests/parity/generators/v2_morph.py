@@ -3,8 +3,7 @@
 Run with the pinned release's interpreter, never as a test:
     <manim venv>/bin/python -I tests/parity/generators/v2_morph.py
 It writes tests/parity/goldens/v2_align.json and v2_warp.json, read by
-cpp/curve/tests/morph_test.cpp and warp_test.cpp, and v2_morph_chain.json, read by
-cpp/eval/tests/morph_test.cpp. Every shape here is composed for the mechanism
+cpp/curve/tests/morph_test.cpp and warp_test.cpp. Every shape here is composed for the mechanism
 it checks; the glyph-like outlines are built by hand of lines and quarter-circle cubics, from no
 font. Points are x, y interleaved (z is zero throughout and dropped).
 
@@ -16,12 +15,6 @@ v2_warp.json: outlines under Homotopy at several progresses, for the map WARP be
 warp_test.cpp repeats; "smoothed" is the same followed by make_smooth, which is what
 SmoothedVectorizedHomotopy is written to do (in the pinned release that class raises NameError:
 manim/animation/movement.py imports VMobject for type checking only and asserts on it).
-
-v2_morph_chain.json: chains of Transforms of one object (C3 AD15), played through Manim's own
-Animation API (begin, interpolate, finish), so each link aligns the object as the link before
-left it, padding included. Each case lists its shapes (the first is the object, each later one a
-link's target) with their nine style values, its links (path arc, and the rate function's value
-at the link's end), and samples: the object's points and style at a progress of one link.
 """
 
 import json
@@ -29,12 +22,6 @@ import pathlib
 
 import numpy as np
 from manim import (
-    BLUE,
-    GREEN,
-    PURPLE,
-    RED,
-    WHITE,
-    YELLOW,
     Annulus,
     Arc,
     Circle,
@@ -42,15 +29,12 @@ from manim import (
     Line,
     RegularPolygon,
     Square,
-    Transform,
-    Triangle,
     VMobject,
     LEFT,
     RIGHT,
     UP,
     PI,
     linear,
-    there_and_back,
     __version__,
 )
 
@@ -227,57 +211,6 @@ def warp_cases():
     return cases
 
 
-def style_of(m):
-    """The nine style values of a morph (morph_bake.h): fill rgb and opacity, stroke rgb and
-    opacity, stroke width."""
-    fill, stroke = np.asarray(m.fill_rgbas)[0], np.asarray(m.stroke_rgbas)[0]
-    return [float(v) for v in (*fill, *stroke, np.asarray(m.stroke_width).reshape(-1)[0])]
-
-
-def chain_cases():
-    def circle():
-        return Circle(radius=1).set_fill(BLUE, 0.5).set_stroke(RED, 4, 1)
-
-    def square():
-        return Square(side_length=2).shift(0.25 * UP).set_fill(GREEN, 0.8).set_stroke(YELLOW, 2, 0.75)
-
-    def tri():
-        return Triangle().shift(0.5 * RIGHT).set_fill(PURPLE, 1).set_stroke(WHITE, 6, 0.5)
-
-    def pair():  # two subpaths
-        return joined(Circle(radius=0.4).shift(LEFT), Square(side_length=0.6).shift(RIGHT)).set_fill(
-            RED, 0.3).set_stroke(BLUE, 3, 1)
-
-    half = lambda t: 0.5 * t
-    # (name, shapes, links: (path_arc, rate_func, the rate's value at 1), the links sampled)
-    chains = [
-        ("circle_square_triangle", [circle, square, tri], [(0, linear, 1.0), (0, linear, 1.0)], [1]),
-        ("circle_triangle_square", [circle, tri, square], [(0, linear, 1.0), (0, linear, 1.0)], [1]),
-        ("first_rate_ends_at_0", [circle, square, tri], [(0, there_and_back, 0.0), (0, linear, 1.0)], [1]),
-        ("first_rate_ends_at_half", [circle, square, tri], [(0, half, 0.5), (0, linear, 1.0)], [1]),
-        ("three_links", [circle, square, tri, pair], [(0, linear, 1.0)] * 3, [1, 2]),
-        ("path_arcs", [circle, square, tri], [(PI / 2, linear, 1.0), (-PI / 3, linear, 1.0)], [1]),
-    ]
-    cases = []
-    for name, makers, links, sampled in chains:
-        shapes = [make() for make in makers]
-        case = {"name": name, "shapes": [xy(m.points) for m in shapes], "styles": [style_of(m) for m in shapes],
-                "links": [{"path_arc": arc, "rate_end": end} for arc, _, end in links], "samples": []}
-        a = shapes[0].copy()
-        for k, (arc, rate, end) in enumerate(links):
-            assert rate(1.0) == end, (name, k)
-            anim = Transform(a, shapes[k + 1].copy(), path_arc=arc, rate_func=rate)
-            anim.begin()
-            if k in sampled:
-                for alpha in (0.25, 0.5, 0.75):
-                    anim.interpolate(alpha)
-                    case["samples"].append({"link": k, "alpha": alpha, "points": xy(a.points), "style": style_of(a)})
-            anim.finish()
-        cases.append(case)
-    return cases
-
-
 if __name__ == "__main__":
     write("v2_align.json", align_cases())
     write("v2_warp.json", warp_cases())
-    write("v2_morph_chain.json", chain_cases())

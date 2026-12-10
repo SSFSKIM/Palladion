@@ -1095,7 +1095,7 @@ TEST(Morph, AHeldMorphsClosedContourGainsNoClosingCurve) {
 }
 
 // Chains of Transforms of one object against the pinned Manim's (tests/parity/goldens/
-// v2_morph_chain.json, made by tests/parity/generators/v2_morph.py, through Manim's Animation
+// v2_morph_chain.json, made by tests/parity/generators/v2_morph_chain.py, through Manim's Animation
 // API): each link's object at three progresses, points and style, every curve of Manim's
 // included (its count is the padding the links before gave it), within the 1e-12 of the other
 // morph goldens. The links play one after another over 20 frames each; a link Manim plays with
