@@ -362,16 +362,29 @@ def test_a_flipped_equation_is_bent(boxes) -> None:
     scene.to_wire()
 
 
-@pytest.mark.parametrize("move", [lambda g: g.shift(2 * OUT), lambda g: g.rotate(0.5, axis=RIGHT)],
-                         ids=["a depth", "a tilt"])
+def _tilt(g) -> None:  # a turn out of the plane about the glyph's own origin: no depth of its own
+    g.node.rotation = (float(np.sin(0.25)), 0.0, 0.0, float(np.cos(0.25)))
+    assert float(frame_of(g).t[2]) == 0.0
+
+
+@pytest.mark.parametrize("move", [lambda g: g.shift(2 * OUT), _tilt], ids=["a depth", "a tilt"])
 def test_a_glyph_off_the_equations_plane_is_refused(glyphs, move) -> None:
     """The function reads one depth, the equation's: a glyph at another would be mapped
-    as if it stood at the equation's."""
+    as if it stood at the equation's. The remedy the refusal names, the whole equation
+    moved instead, is bent."""
     eq = MathTex("a+b")
     move(eq.declare_glyphs()[1])
-    with pytest.raises(NotImplementedError, match="bend before moving a glyph out of the plane"):
+    with pytest.raises(NotImplementedError, match="a glyph's own move and a bend cannot be combined .*move the "
+                                                  "whole equation instead"):
         eq.apply_function(lambda p: np.array([p[0] + p[2], p[1], p[2]]))
     assert "_base_warp" not in eq.__dict__
+    whole = MathTex("a+b")
+    whole.declare_glyphs()
+    whole.shift(2 * OUT)
+    whole.apply_function(lambda p: np.array([p[0] + p[2], p[1], p[2]]))
+    scene = Scene(fps=30)
+    scene.add(whole)
+    scene.to_wire()
     eq2 = MathTex("a+b")
     eq2.declare_glyphs()[1].shift(0.5 * UP)  # in the plane: bent where it stands
     eq2.apply_function(lambda p: np.array([p[0] + p[2], p[1], p[2]]))

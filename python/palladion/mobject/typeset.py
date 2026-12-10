@@ -444,8 +444,8 @@ class Typeset(VectorFamily, Mobject):
                 # the function reads the equation's one depth, which this glyph's points do not share
                 raise NotImplementedError(f"{name}: its glyph {g!r} is moved off the equation's plane (a depth or a "
                                           "tilt of its own), and the function reads one depth for every glyph, the "
-                                          "equation's: bend before moving a glyph out of the plane, or move the "
-                                          "whole equation")
+                                          "equation's; a glyph's own move and a bend cannot be combined (its move "
+                                          "after the bend is refused too): move the whole equation instead")
         fx, fy = traced_point_map(function, name, z)  # refused where it would move z at that depth
         inv = np.linalg.inv(C2)
         x, y = X.param(0), X.param(1)
