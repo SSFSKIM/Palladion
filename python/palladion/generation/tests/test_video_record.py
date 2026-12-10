@@ -352,11 +352,11 @@ def test_a_copy_placed_instead_of_its_original_writes_the_one_record(tmp_path) -
 
 
 def _state(s: Scene) -> dict:
-    """Everything a declaration may write to its scene (every attribute, a list by its members'
-    identity) and its blob store's files."""
+    """Every attribute of the scene object (a list by its members' identity), and its requests.
+    The blob store's files are outside the property: an empty `tmp/` or an orphan placeholder
+    under its own digest is inert in a content-addressed store, and a regular file where the
+    store keeps a directory is a damaged store, not a refusal to make graceful."""
     out = {k: tuple(map(id, v)) if isinstance(v, list) else v for k, v in vars(s).items()}
-    root = Path(s.blob_store.root)
-    out["store files"] = sorted(p for p in root.rglob("*")) if root.exists() else []
     out["requests"] = json.dumps(s.requests, sort_keys=True)
     return out
 
@@ -395,6 +395,10 @@ def _refusals():
         ("video: a malformed id", lambda s, o: s.video("Gen/V", "p", **v)),
         ("image: a malformed id", lambda s, o: s.image("Gen/I", "p", **i)),
         ("video: a subclass Animation refuses", lambda s, o: PerFrame(s, "gen/v", "p", **v)),
+        ("video: a negative duration", lambda s, o: s.video("gen/v", "p", duration_s=-2)),
+        ("video: a prompt UTF-8 cannot encode", lambda s, o: s.video("gen/v", "a \ud800 b", **v)),
+        ("image: a prompt UTF-8 cannot encode", lambda s, o: s.image("gen/i", "a \ud800 b", **i)),
+        ("image: an extra keyword UTF-8 cannot encode", lambda s, o: s.image("gen/i", "p", style="\udfff", **i)),
     ]
 
 
@@ -409,17 +413,101 @@ def test_a_refused_declaration_leaves_its_scene_as_it_was(tmp_path, name, how) -
     assert _state(s) == before, name
 
 
-@pytest.mark.parametrize("name, how", [r for r in _refusals() if "duplicate" not in r[0]],
-                         ids=[r[0] for r in _refusals() if "duplicate" not in r[0]])
-def test_a_refused_first_declaration_reads_no_lock_directory(tmp_path, name, how) -> None:
-    """Refused before its binding is read: the scene's lock directory is still the author's to set."""
-    s = scene(tmp_path)
-    if "image as reference video" in name:
-        pytest.skip("needs a declared image, which reads the lock directory")
+FIRST = [r for r in _refusals() if "duplicate" not in r[0] and "image as reference video" not in r[0]]
+
+
+@pytest.mark.parametrize("name, how", FIRST, ids=[r[0] for r in FIRST])
+def test_a_refused_first_declaration_leaves_its_scene_as_it_was(tmp_path, monkeypatch, name, how) -> None:
+    """A scene's first declaration, its store not selected and its lock directory not read:
+    refused, the lock directory is still the author's to set and no store is selected."""
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "default-blobs"))
+    s = Scene(fps=30)
+    s.lock_dir = tmp_path / "scene.lock"
     other = scene(tmp_path / "other")
+    before = _state(s)
     with pytest.raises(Exception):
         how(s, other)
-    assert not s._lock_read and s.generated == [] and s.requests == []
+    assert _state(s) == before, name
+    assert not s._lock_read and s.selected_blob_store is None
+    s.lock_dir = tmp_path / "elsewhere.lock"  # still the author's
+
+
+@pytest.mark.parametrize("fails", ["the binding read", "the placeholder write"])
+@pytest.mark.parametrize("verb", ["image", "video"])
+def test_a_failing_binding_read_or_placeholder_write_leaves_the_scene_as_it_was(tmp_path, monkeypatch, fails,
+                                                                               verb) -> None:
+    import palladion.generation.generation as G
+    import palladion_materializer.plates as plates
+
+    def boom(*a, **k):
+        raise OSError(f"{fails} failed")
+
+    if fails == "the binding read":
+        monkeypatch.setattr(G, "_status", boom)  # after the lock entry is read, as a hash that fails
+    else:
+        monkeypatch.setattr(plates, "plate", boom)
+    monkeypatch.setenv("PALLADION_BLOB_ROOT", str(tmp_path / "default-blobs"))
+    s = Scene(fps=30)
+    s.lock_dir = tmp_path / "scene.lock"
+    before = _state(s)
+    kw = {"model": IMAGE_MODEL} if verb == "image" else {"duration_s": 2}
+    with pytest.raises(OSError, match=fails):
+        getattr(s, verb)("gen/x", "p", **kw)
+    assert _state(s) == before and not s._lock_read and s.selected_blob_store is None
+    monkeypatch.undo()
+    s.lock_dir, s.blob_store = tmp_path / "scene.lock", BlobStore(tmp_path / "blobs")
+    assert getattr(s, verb)("gen/x", "p", **kw).request["id"] == "gen/x"  # the id is free again
+
+
+@pytest.mark.parametrize("where, kw, fixed", [
+    ("request.spec.prompt", {"prompt": "a \ud800 b"}, {"prompt": "a \u2603 b"}),
+    ("request.spec.style", {"prompt": "p", "style": "\udfff"}, {"prompt": "p"}),
+    ("request.id", {"asset_id": "gen/\ud800"}, {"asset_id": "gen/x"}),
+])
+def test_a_string_utf8_cannot_encode_is_refused_by_name_and_its_remedy_builds(tmp_path, where, kw, fixed) -> None:
+    s = scene(tmp_path)
+    args = {"asset_id": "gen/x", "prompt": "p", **kw}
+    line = here(2)
+    with pytest.raises(DiagnosticError) as e:
+        s.image(args.pop("asset_id"), args.pop("prompt"), model=IMAGE_MODEL, **args)
+    assert (e.value.code, Path(e.value.file).name, e.value.line) == ("MANIFEST_INVALID", "test_video_record.py", line)
+    assert f"{where} holds an unpaired surrogate" in str(e.value) and not s._lock_read
+    args = {"asset_id": "gen/x", "prompt": "p", **fixed}
+    s.image(args.pop("asset_id"), args.pop("prompt"), model=IMAGE_MODEL, **args)  # the remedy
+    vid = s.video("gen/v", "a \u2603 b", duration_s=2)
+    s.timeline = vid
+    package(s)
+
+
+def test_a_negative_duration_is_c6s_refusal_naming_duration_s(tmp_path) -> None:
+    s = scene(tmp_path)
+    line = here(2)
+    with pytest.raises(DiagnosticError) as e:
+        s.video("gen/v", "p", duration_s=-2)
+    assert (e.value.code, Path(e.value.file).name, e.value.line) == ("MANIFEST_INVALID", "test_video_record.py", line)
+    assert "duration_s" in str(e.value)
+    s.timeline = s.video("gen/v", "p", duration_s=2)  # the remedy
+    package(s)
+
+
+def test_a_video_added_a_second_time_is_reported_at_the_add(tmp_path) -> None:
+    from palladion import runner
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "palladion.json").write_text(json.dumps({"format": "palladion.project/1", "project": "v3-test"}))
+    s = scene(tmp_path)
+    s.lock_dir = tmp_path / "probe.lock"
+    vid = s.video("gen/clip", "push in", duration_s=2)
+    first = here()
+    s.timeline = Sequential(Wait(1), vid)
+    second = here()
+    s.timeline.add(vid)
+    out = tmp_path / "out"
+    assert runner.run(s, ["--out", str(out)], script=tmp_path / "probe.py") == runner.EXIT_ERROR
+    d = json.loads((out / "report.json").read_text())["diagnostic"]
+    assert d["code"] == "GENERATED_CLIP_PLACED_TWICE" and (Path(d["file"]).name, d["line"]) == (
+        "test_video_record.py", second), d
+    assert f"test_video_record.py:{first})" in d["message"], d
 
 
 def test_a_refused_placement_leaves_its_scene_as_it_was(tmp_path) -> None:
