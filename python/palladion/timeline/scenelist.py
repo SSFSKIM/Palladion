@@ -332,9 +332,11 @@ class SceneList:
 
         def replace_in_list(lst, owner, list_name) -> bool:
             if isinstance(owner, Made) and owner.opaque and id(new_mobject) in self.family(owner):
-                raise Unmodelled(f"Manim's replace of {old_mobject!r} by {new_mobject!r} takes the target out of "
-                                 f"{owner!r}'s internal groups, which depend on shape matching, which this model "
-                                 "does not port")
+                e = Unmodelled(f"Manim's replace of {old_mobject!r} by {new_mobject!r} takes the target out of "
+                               f"{owner!r}'s internal groups, which depend on shape matching, which this model "
+                               "does not port")
+                e.construct = owner.animation
+                raise e
             if any(x is new_mobject for x in lst):
                 if old_mobject is new_mobject:
                     return True  # Manim warns and stops: "replace ... with itself"
@@ -385,9 +387,11 @@ class SceneList:
                 intersect = set_to_remove & self.family(mob)
                 if intersect:
                     if isinstance(mob, Made) and mob.opaque:
-                        raise Unmodelled(f"the play breaks {mob!r} apart, which leaves Manim's internal groups of "
-                                         "TransformMatchingShapes on the scene; they depend on shape matching, "
-                                         "which this model does not port")
+                        e = Unmodelled(f"the play breaks {mob!r} apart, which leaves Manim's internal groups of "
+                                       "TransformMatchingShapes on the scene; they depend on shape matching, "
+                                       "which this model does not port")
+                        e.construct = mob.animation
+                        raise e
                     add_safe_mobjects_from_list(self.submobjects(mob), intersect)
                 else:
                     new_mobjects.append(mob)
@@ -1212,6 +1216,7 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             else:
                 out = Unmodelled(f"{_label(ev.play)}: {e}")
             out.partial = (per_event, present)
+            out.construct, out.event = getattr(e, "construct", None), ev
             raise out from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
         per_event.append(tuple(scene.writes[n:]))

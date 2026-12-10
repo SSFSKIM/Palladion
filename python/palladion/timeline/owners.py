@@ -78,6 +78,17 @@ class OwnerRefused(ValueError):
         self.named, self.replacement, self.rewritten = named, replacement, rewritten
 
 
+class ModelStopped(OwnerRefused):
+    """The model stopped at what it does not port (`scenelist.Unmodelled`:
+    TransformMatchingShapes' internal groups, broken apart by a play), so whether Manim's
+    replace writes into a group the scene names after it is not known. `item` is the
+    construct's SDK item, `rewritten` the call that takes its place (a `FadeTransform`
+    of its source and target), None where its source text is not at hand."""
+
+    def __init__(self, message: str, *, item, site, rewritten=None):
+        super().__init__(message, item=item, site=site, owner=None, members=(), rewritten=rewritten)
+
+
 @dataclass(frozen=True, eq=False)
 class Edge:
     """One edit of Manim's `Scene.replace` of `owner`'s members: `target` took `source`'s
@@ -318,6 +329,8 @@ def refuse(compiler) -> None:
     """The refusal (the module's docstring), raising `OwnerRefused` at the first item, in
     authored order, that uses an owner Manim wrote into."""
     owners: Owners = compiler.owners
+    if isinstance(owners.stopped, SL.Unmodelled):
+        raise _stopped(compiler, owners.stopped)
     if not owners:
         return
     from .composition import AnimationGroup
@@ -359,6 +372,35 @@ def refuse(compiler) -> None:
             if kind == "cleanup" and not (before is not None and before.changed):
                 raise _in_play(names, item, root, role, path, held, before, held_of)
             raise _later(names, item, root, role, path, held, held_of)
+
+
+def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
+    """The refusal of a scene the model stops in (`ModelStopped`): closed by default, as
+    nothing after the stop is judged."""
+    construct = getattr(e, "construct", None)
+    item = getattr(construct, "item", None)
+    ev = getattr(e, "event", None)
+    at = getattr(getattr(ev, "play", None), "item", None)
+    site = item.site if item is not None else at.site if at is not None else ("", 0)
+    what = f"the {type(item).__name__} at {_site(item)}" if item is not None else "a TransformMatchingShapes"
+    rewritten = None
+    if item is not None:
+        got = _Names(compiler).calls.get(id(item))
+        if got is not None and len(got[1].args) == 2:
+            text, call, _ = got
+            prefix = ast.get_source_segment(text, call.func.value) + "." if isinstance(call.func, ast.Attribute) else ""
+            parts = [ast.get_source_segment(text, a) for a in call.args]
+            parts += [ast.get_source_segment(text, k) for k in call.keywords if k.arg in ("run_time", "rate_func")]
+            rewritten = f"{prefix}FadeTransform({', '.join(parts)})"
+    remedy = (f"write `{rewritten}` in its place (its parts cross-fade rather than morph by shape)" if rewritten
+              else "write a `FadeTransform` of its source and target in its place (its parts cross-fade rather "
+                   "than morph by shape)")
+    return ModelStopped(
+        f"{e}. So the model of Manim's scene lists stops at {what}, and whether Manim's replace writes into "
+        "a group this scene names after it is not known: the scene is refused rather than drawn unjudged. "
+        "To build it, "
+        f"{remedy}, or play it where no other play reaches its parts while it plays.",
+        item=item, site=site, rewritten=rewritten)
 
 
 def _real(h):
