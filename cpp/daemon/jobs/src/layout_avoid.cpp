@@ -1097,7 +1097,7 @@ bool layout_avoid(ir::PackageBuild& build, ir::Diagnostics& d, bool avoids, Avoi
       if (const auto c = sinks.camera_read(sinks.closure(sinks.subtree(a.node)))) {
         at(d, pkg, ir::code("LAYOUT_UNSUPPORTED"), a.node,
            named(pkg, a.node) + ": its box reads " + c->clause + ", so its choice could follow the camera." +
-               stroke_fact(*c, a.node) + " Drop its avoid");
+               stroke_fact(*c, a.node) + " Drop its avoid and the re-choice poses on it");
         ok = false;
       }
       for (const std::uint32_t o : a.obstacles)

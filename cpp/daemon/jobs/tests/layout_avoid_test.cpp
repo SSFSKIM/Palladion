@@ -1924,7 +1924,7 @@ TEST(ViewGroupLayout, AnAvoiderWhoseBoxReadsTheCamerasScaleIsRefused) {
   const std::string m = refusal(c.p);
   EXPECT_EQ(m, "Path[label] (node 3, scene.py:13): its box reads the scale of Group[view] (node 1, scene.py:11), the "
                "camera's view group, through Path[label] (node 3, scene.py:13) -> Group[view] (node 1, "
-               "scene.py:11), so its choice could follow the camera. Drop its avoid");
+               "scene.py:11), so its choice could follow the camera. Drop its avoid and the re-choice poses on it");
   c.p.pkg->composition->nodes[label]->avoid.reset();
   builds(c.p);
 }
@@ -1956,7 +1956,7 @@ TEST(ViewGroupLayout, ASinkOutsideTheGroupThatReadsTheCameraIsRefused) {
     avoid(c.p, label, {{0, 0}, {0, 2}}, {o});
     const std::string m = refusal(c.p);
     EXPECT_TRUE(has(m, "Path[label] (node 3, scene.py:13): its box reads the scale of Group[view] (node 1")) << m;
-    EXPECT_TRUE(has(m, "Drop its avoid")) << m;
+    EXPECT_TRUE(has(m, "Drop its avoid and the re-choice poses on it")) << m;
     c.p.pkg->composition->nodes[label]->avoid.reset();
     builds(c.p);
   }
@@ -2006,7 +2006,7 @@ TEST(ViewGroupLayout, AHolderCountsOnlyWhenAReadReachesIt) {
     EXPECT_EQ(m, "Path[label] (node 4, scene.py:14): its box reads the scale of Group[holder] (node 1, scene.py:11), "
                  "which holds the camera's view group Group[view] (node 2, scene.py:12), through "
                  "Path[label] (node 4, scene.py:14) -> Group[holder] (node 1, scene.py:11), so its choice could follow "
-                 "the camera. Drop its avoid");
+                 "the camera. Drop its avoid and the re-choice poses on it");
   }
   et::Package p;
   scene(p, false);
