@@ -247,11 +247,14 @@ class Morphing(ManimAnimation):
         as the drawn group's is (`morph`): a clip that reaches a pair's node by the node
         itself, not through the group, is refused too (`read_only` marks a handle's own
         node and its family's, and the group's handle holds no pair as a member). A node
-        already marked keeps its handle, which takes this owner."""
+        already marked keeps its handle, which takes this owner. One pair drawn on its own
+        is marked by the handle it draws through (`_single`, what `replaces` hands on), so an
+        edit through that handle is refused as an edit of `morph` is."""
         from palladion.mobject.handle import read_only_node
 
         for node in self._nodes:
-            h = read_only_node(node)
+            single = self._single is not None and self._single.node is node
+            h = self._single if single else read_only_node(node)
             if h is None:
                 h = Mobject(node)
                 self._marked.append(h)
