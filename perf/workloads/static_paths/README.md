@@ -19,9 +19,11 @@ From a checkout root inside `tools/env`, with a release build:
 
 **A morph takes the static path** (`c3/v1-morph-static`). Until it, a package holding any morph
 (every `Transform`, every `TransformMatchingTex`) ran without the static path on every frame at
-more than one shutter step, morphing or not. Now only the morph's own steps (its progress, its
-five style steps and its points) and what reads them run again, and only over the frames in
-which its progress moves (the rule is in the header of `cpp/eval/src/static_path.cpp`). Its rows,
+more than one shutter step, morphing or not. Now the morph's own steps (its progress, its five
+style steps and its points) run again only over the frames in which its progress moves, and a node
+that reads the morph varies through what it reads: a live read of its style or box runs again at
+every frame, as any live read of a node with a track does (the rule is in the header of
+`cpp/eval/src/static_path.cpp`). Its rows,
 `w_math_morph` before and after, are to be timed.
 
 On `palladion-l4`, release, `measure.py` under the measurement lock. "Before" is

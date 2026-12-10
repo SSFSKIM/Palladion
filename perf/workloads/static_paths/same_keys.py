@@ -64,15 +64,18 @@ def main() -> int:
         runtime = Path(tempfile.mkdtemp(prefix="pld-sk-", dir="/tmp"))
         env = dict(os.environ, PALLADION_RUNTIME_DIR=str(runtime), PALLADION_CACHE_DIR=str(tmp / "cache"),
                    PYTHONPATH=str(ROOT / "python") + os.pathsep + os.environ.get("PYTHONPATH", ""))
-        packages, failed = ({}, []) if a.no_examples else examples(tmp / "examples", env)
-        wire = tmp / "w_math_morph.wire"
-        measure.w_math_morph(measure.load(ROOT / "cpp/ir/tests/py/bench_builder.py", "bench_builder")).write_wire(wire)
-        packages["w_math_morph"] = tmp / "w_math_morph.pldn"
-        subprocess.run([a.pld_ir, "build", str(wire), "-o", str(packages["w_math_morph"])], check=True,
-                       capture_output=True)
-        for p in a.package:
-            packages[p.stem] = p
-        try:
+        packages, failed = {}, []
+        try:  # from here on this run's own daemon and runtime directory are cleaned up, whatever raises
+            if not a.no_examples:
+                packages, failed = examples(tmp / "examples", env)
+            wire = tmp / "w_math_morph.wire"
+            measure.w_math_morph(measure.load(ROOT / "cpp/ir/tests/py/bench_builder.py", "bench_builder")).write_wire(
+                wire)
+            packages["w_math_morph"] = tmp / "w_math_morph.pldn"
+            subprocess.run([a.pld_ir, "build", str(wire), "-o", str(packages["w_math_morph"])], check=True,
+                           capture_output=True)
+            for p in a.package:
+                packages[p.stem] = p
             for name, pldn in packages.items():
                 for steps in (1, 8):
                     checked = keys(a.pld_ir, pldn, steps, True)
