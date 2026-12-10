@@ -312,6 +312,7 @@ class SceneList:
                 continue
             mob = animation.mobject
             if mob is not None and id(mob) not in curr:
+                self._doing = (animation, "start")
                 self.add(mob)
                 curr |= self.family(mob)
 
@@ -390,7 +391,7 @@ class SceneList:
                         e = Unmodelled(f"the play breaks {mob!r} apart, which leaves Manim's internal groups of "
                                        "TransformMatchingShapes on the scene; they depend on shape matching, "
                                        "which this model does not port")
-                        e.construct = mob.animation
+                        e.construct, e.meet = mob.animation, intersect
                         raise e
                     add_safe_mobjects_from_list(self.submobjects(mob), intersect)
                 else:
@@ -1121,17 +1122,21 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         for a in _all_animations(play.animations):
             if isinstance(a, TransformMatchingShapes):
                 a._bind(scene)
+        scene._doing = (None, "start")  # what a stop names as its cause: the play's adding its subjects
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
+            scene._doing = (a, "start")
             a._setup_scene(scene)
             a.begin(scene, plan)
     elif ev.kind == "frame":
         _, _, succession, k = ev.data
+        scene._doing = (succession, "set-up of a member")
         # Manim's `next_animation`: the active member finishes, the next is set up.
         succession.animations[plan.active.get(id(succession), 0)].finish(scene, plan)
         _activate(succession, k, scene, plan)
     else:
         for a in play.animations:
+            scene._doing = (a, "clean-up")
             a.finish(scene, plan)
             a.clean_up_from_scene(scene)
         del plans[id(play)]  # only an open play keeps a plan
@@ -1200,7 +1205,11 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
     results: list[PlayResult] = []
     play_writes: dict[int, list] = {}
     per_event: list[tuple] = []  # per event, its writes
+    raised, after = None, 0  # the first raise of Manim's, and the events the tree proves after a raise
     for ev in order.events:
+        if after >> ev.index & 1:
+            per_event.append(())
+            continue
         n = len(scene.writes)
         scene._event = ev.index
         if check and _QUIET and ev.kind == "begin" and _quiet(ev.play):
@@ -1210,13 +1219,24 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
         except (ManimRaises, Unmodelled) as e:
             attempt = getattr(e, "attempt", None)
             per_event.append(tuple(scene.writes[n:]) + ((attempt,) if attempt is not None else ()))
-            per_event += [()] * (len(order.events) - len(per_event))
             if isinstance(e, ManimRaises):
-                out = ManimRaises(f"{_label(ev.play)}: in Manim this play raises: {e}")
-            else:
-                out = Unmodelled(f"{_label(ev.play)}: {e}")
+                # Only what the tree proves after the raise is past it in every order: the
+                # rest plays on (and is judged) as if no raise had happened.
+                after |= order.desc[ev.index]
+                if raised is None:
+                    raised = ManimRaises(f"{_label(ev.play)}: in Manim this play raises: {e}")
+                    raised.construct, raised.event = None, ev
+                continue
+            per_event += [()] * (len(order.events) - len(per_event))
+            out = Unmodelled(f"{_label(ev.play)}: {e}")
             out.partial = (per_event, present)
             out.construct, out.event = getattr(e, "construct", None), ev
+            out.cause = getattr(scene, "_doing", (None, ""))
+            source = getattr(out.construct, "source", None)
+            fg = scene._families(scene.foreground_mobjects)
+            meet = getattr(e, "meet", set())
+            out.foreground = [] if source is None else \
+                [m for m in scene.get_family(source) if id(m) in fg and id(m) in meet]
             raise out from None
         play_writes.setdefault(id(ev.play), []).extend(scene.writes[n:])
         per_event.append(tuple(scene.writes[n:]))
@@ -1224,6 +1244,9 @@ def _run(scene: SceneList, order: _Order, fps: float, check: bool = False) -> tu
             results.append(PlayResult(ev.play, tuple(scene.mobjects), tuple(scene.foreground_mobjects),
                                       tuple(play_writes[id(ev.play)]),
                                       {k: tuple(v) for k, v in scene.edited.items()}, scene))
+    if raised is not None:
+        raised.partial = (per_event, present)
+        raise raised
     return results, per_event, present
 
 

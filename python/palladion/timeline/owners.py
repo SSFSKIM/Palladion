@@ -376,30 +376,47 @@ def refuse(compiler) -> None:
 
 def _stopped(compiler, e: SL.Unmodelled) -> ModelStopped:
     """The refusal of a scene the model stops in (`ModelStopped`): closed by default, as
-    nothing after the stop is judged."""
+    nothing after the stop is judged. It names the construct, what takes its internal
+    groups apart, and a member of its source in the foreground list, where one is."""
     construct = getattr(e, "construct", None)
     item = getattr(construct, "item", None)
     ev = getattr(e, "event", None)
     at = getattr(getattr(ev, "play", None), "item", None)
     site = item.site if item is not None else at.site if at is not None else ("", 0)
     what = f"the {type(item).__name__} at {_site(item)}" if item is not None else "a TransformMatchingShapes"
+    doing, phase = getattr(e, "cause", (None, ""))
+    if doing is None:
+        cause = f"the start of the play of {SL._label(ev.play)}, which adds its subjects" if ev is not None \
+            else "a play"
+    elif doing is construct or any(a is construct for a in SL._all_animations([doing])):
+        cause = f"its own {phase}"
+    elif getattr(doing, "item", None) is not None:
+        cause = f"the {phase} of the {type(doing.item).__name__} at {_site(doing.item)}"
+    else:
+        cause = f"the {phase} of a play beside it"
+    names = _Names(compiler)
+    fg = getattr(e, "foreground", ())
+    if fg:
+        listed = ", ".join(f"`{names.called(m)}`" for m in fg)
+        cause += (f", where {listed} of its source {'is' if len(fg) == 1 else 'are'} in the foreground list "
+                  "(Manim puts the foreground back on top at every add, taking it out of the groups that hold it),")
     rewritten = None
     if item is not None:
-        got = _Names(compiler).calls.get(id(item))
+        got = names.calls.get(id(item))
         if got is not None and len(got[1].args) == 2:
             text, call, _ = got
             prefix = ast.get_source_segment(text, call.func.value) + "." if isinstance(call.func, ast.Attribute) else ""
             parts = [ast.get_source_segment(text, a) for a in call.args]
             parts += [ast.get_source_segment(text, k) for k in call.keywords if k.arg in ("run_time", "rate_func")]
             rewritten = f"{prefix}FadeTransform({', '.join(parts)})"
-    remedy = (f"write `{rewritten}` in its place (its parts cross-fade rather than morph by shape)" if rewritten
-              else "write a `FadeTransform` of its source and target in its place (its parts cross-fade rather "
-                   "than morph by shape)")
+    remedy = f"write `{rewritten}` in its place" if rewritten else \
+        "write a `FadeTransform` of its source and target in its place"
     return ModelStopped(
-        f"{e}. So the model of Manim's scene lists stops at {what}, and whether Manim's replace writes into "
-        "a group this scene names after it is not known: the scene is refused rather than drawn unjudged. "
-        "To build it, "
-        f"{remedy}, or play it where no other play reaches its parts while it plays.",
+        f"Manim's internal groups of {what} depend on shape matching, which the model of Manim's scene lists does "
+        f"not port, and {cause} takes them apart (at {SL._label(ev.play) if ev is not None else 'a play'}). So "
+        "the model stops there, and whether Manim's replace writes into a group this scene names after it is not "
+        f"known: the scene is refused rather than drawn unjudged. To build it, {remedy} (its parts cross-fade "
+        "rather than morph by shape).",
         item=item, site=site, rewritten=rewritten)
 
 
