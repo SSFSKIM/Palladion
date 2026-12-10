@@ -16,21 +16,77 @@ def drawn_members(subject, *, inverted: bool = False) -> list:
     """The members of `subject` a reveal draws, one by one: its family members with
     points, in Manim's order (`family_members_with_points`), or, `inverted`, in the order
     Manim's `invert(recursive=True)` leaves the family (each member's members reversed,
-    itself before them). Every walk of drawn members of the reveals comes here, so what
-    a typeset subject must declare first (an equation's glyphs) is asked in one place."""
+    itself before them). An equation's or a text's glyphs are its drawn members, as
+    Manim's glyph paths are, the typeset node itself drawing nothing once they are
+    declared: a reveal names its subject in `_members_needed`, and the hand-over declares
+    it before any item prepares (`Item._members_needed`), so this walk declares nothing.
+    Read outside a hand-over (`Write`'s count of its members at the author's line), the
+    caller declares first (`declared`)."""
     if not inverted:
         return subject.family_members_with_points()
+    return [m for m in _inverted_family(subject) if m._has_own_points()]
+
+
+def _inverted_family(subject) -> list:
+    """The family Manim's `invert(recursive=True)` leaves, on copies of the members'
+    lists: each member's list reversed once per visit, its members first (a part shared
+    by two groups is visited twice, and ends as it began), then the family walked as
+    `get_family` walks it, a member reached twice kept where it is reached last
+    (`remove_list_redundancies`)."""
+    lists: dict = {}
+
+    def members(m) -> list:
+        if id(m) not in lists:
+            lists[id(m)] = list(m._submobjects)
+        return lists[id(m)]
+
+    def invert(m) -> None:
+        for x in list(members(m)):
+            invert(x)
+        members(m).reverse()
+
+    invert(subject)
     out, stack = [], [subject]
-    while stack:  # the family as `get_family` walks it (no member declared), mirrored
+    while stack:  # preorder over the inverted lists
         m = stack.pop()
         out.append(m)
-        stack.extend(m._submobjects)  # popped last first: the opposite order
+        stack.extend(reversed(members(m)))
     seen, kept = set(), []
-    for m in reversed(out):  # Manim's `remove_list_redundancies`: the last occurrence stays
+    for m in reversed(out):  # the last occurrence stays
         if id(m) not in seen:
             seen.add(id(m))
             kept.append(m)
-    return [m for m in reversed(kept) if m._has_own_points()]
+    return kept[::-1]
+
+
+def declared(subject) -> None:
+    """Declares, before a walk of `subject`'s family, every member that declares its
+    members on demand (the kernel's `_resolve_for_view`: an equation or a text its
+    glyphs, a part or selection of one the glyphs it selects), down the family as each
+    declaration makes it. Declaring is not an edit of the picture. At the hand-over the
+    kernel declares what the reveals name (`_members_needed`); this is for a count read
+    before it."""
+    from palladion.mobject.animate import _declares_on_demand
+
+    seen, stack = set(), [subject]
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        if _declares_on_demand(m):
+            m._resolve_for_view()
+        stack.extend(m._submobjects)
+
+
+def paint_nodes(subject) -> list:
+    """The nodes that draw `subject`'s paint (each family member with points asks
+    `_paint_nodes`), as the family stands: nothing is declared for it. What paints a
+    whole member (the count reveals' opacity, `SpiralIn`'s fade) needs no glyph of a
+    typeset member; an undeclared one paints on its own node, a declared one on its
+    glyphs'. Only a reveal's per-glyph progress or `Write`'s count asks for glyphs
+    (`drawn_members`)."""
+    return [n for m in subject.family_members_with_points() for n in m._paint_nodes()]
 
 
 def refuse_typeset_items(subject, what: str) -> None:
@@ -49,4 +105,4 @@ def refuse_typeset_items(subject, what: str) -> None:
                                   "until then fade it in whole, or put the pieces in a group of their own")
 
 
-__all__ = ["drawn_members", "refuse_typeset_items"]
+__all__ = ["declared", "drawn_members", "paint_nodes", "refuse_typeset_items"]

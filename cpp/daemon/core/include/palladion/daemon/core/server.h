@@ -12,7 +12,8 @@ struct ServerOptions {
   std::filesystem::path socket;
   std::string build_id;  // the engine build id, 64 hex digits
   const JobRegistry* jobs = nullptr;
-  // When >= 0, "ready <pid>\n" is written here once the socket listens, and it is closed.
+  // When >= 0, "ready <pid> idle-exit <seconds> <source>\n" is written here once the socket
+  // listens, and it is closed.
   int ready_fd = -1;
   // When >= 0, a descriptor of the start lock (beside the socket) that the starter holds
   // with flock; it is closed once the socket listens, which releases the lock if the
@@ -21,6 +22,8 @@ struct ServerOptions {
   int lock_fd = -1;
   // Exit after this long with no job queued or running; zero never.
   std::chrono::seconds idle_exit{3600};
+  // Where idle_exit came from: "default", "--idle-exit" or "PALLADION_DAEMON_IDLE_EXIT".
+  std::string idle_exit_source = "default";
 };
 
 // Serves until the `shutdown` job, SIGTERM or SIGINT, the idle limit, or the socket path

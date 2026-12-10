@@ -131,10 +131,13 @@ def copy_placed(handle, memo: dict | None = None):
     for orig in [h for h in _handles(handle) if h.node is not None]:
         o = owner_of(orig)
         if id(orig) in before:
-            # Copied earlier in this deep copy and baked as detached; now that its owner is
-            # copied too, it is mapped back into the owner's frame.
+            # Copied earlier in this deep copy and baked as detached; once its owner is
+            # copied too, it is mapped back into the owner's frame. Until then the record
+            # stays, for the visit that copies the owner.
+            if o is None or id(o) not in memo:
+                continue
             baked = memo.pop(("placed", id(orig)), None)
-            if baked is not None and o is not None and id(o) in memo:
+            if baked is not None:
                 A, b = baked
                 Ai = np.linalg.inv(A)
                 _bake(orig, memo, Ai, point(affine_vector(Ai, [-c for c in b], np.zeros(3))), held)

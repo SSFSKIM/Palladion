@@ -104,11 +104,14 @@
 // normally (a readback buffer the failed submission wrote is also refused by its mapRead).
 // Construction throws std::runtime_error when the device cannot run the passes.
 #pragma once
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #include "palladion/render/tier0/gpu_resolve.h"
@@ -149,6 +152,40 @@ struct FrameInput {
   CaptureFn capture;                       // optional: reads of Y10 per step, kept until finish
 };
 
+// The passes a frame's GPU time is split into (FrameOptions::passes, FrameStats::passes). One frame
+// records, in order: Prepass once on a frame with Tier-1 content (the expression pre-pass of its
+// KernelGeometry draws, K8; empty without one), Tier0 once (the overlay's GPU resolve, Y5; in the
+// frame's first recording only), then per
+// shutter step its 3D step (Step3D, when the step has one: tier1::Tier1Pass::record, which holds
+// Opaque, then per band Build and Resolve under abuf_px_cs, or per band Tile and TileDepth under
+// tile) and its Composite. Step3D brackets the whole step, so it contains the passes after it in
+// this list and the clears and copies between them.
+enum class Pass : std::uint8_t { Prepass, Tier0, Step3D, Opaque, Build, Resolve, Tile, TileDepth, Composite };
+inline constexpr std::size_t kPassCount = 9;
+constexpr std::uint32_t pass_bit(Pass p) { return 1u << unsigned(p); }
+inline constexpr std::uint32_t kAllPasses = (1u << kPassCount) - 1;
+// The name tools print: "prepass", "tier0", "step3d", "opaque", "build", "resolve", "tile",
+// "tile_depth", "composite".
+std::string_view pass_name(Pass);
+
+// What became of a GPU time the frame asked its timestamps for.
+enum class GpuTime : std::uint8_t {
+  Off,       // not asked for (FrameOptions), or the device's timestamps do not bracket work (rhi Caps::timestamps)
+  Measured,  // read: the figure holds it
+  Missing,   // asked for and not read: refused by the device (rhi.h readTimestamps: a bracket a queued
+             // wait's time-out broke, an error), or past the frame's share of the device's timestamps
+};
+
+// One pass's GPU time in one recording: every bracket around an instance of it (a step's, a band's),
+// summed. On Metal each timestamp also orders the queue and splits the command buffer (rhi.h,
+// writeTimestamp), so what was bracketed ran without overlapping its neighbours; whole-frame
+// wall-clock without brackets is the reference these are checked against.
+struct PassTime {
+  std::uint64_t ns = 0;         // over the brackets read
+  std::uint32_t measured = 0;   // brackets read
+  std::uint32_t missing = 0;    // brackets asked for and not read (GpuTime::Missing's causes)
+};
+
 struct FrameStats {
   bool tier1 = false;              // the 3D pass ran (the Tier-1 section has content)
   std::uint32_t steps = 1;         // shutter steps composited (the preset's n)
@@ -161,13 +198,18 @@ struct FrameStats {
   std::uint32_t bands = 0;         // A-buffer bands of the last recording
   std::uint64_t cpu_submit_ns = 0; // CPU time in submit: validation, Tier-1 preparation, Tier 0's strips,
                                    // recording, and the device's submit
-  std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last: only with
-                                   // FrameOptions::profile on a device whose timestamps bracket work (rhi
-                                   // Caps::timestamps), else 0
-  std::uint64_t composite_gpu_ns = 0;  // of that, the composite passes' GPU time, each step's pass between
-                                       // timestamps of its own, summed over the steps: under gpu_ns's
-                                       // conditions and not on Metal, whose RHI timestamps (the command
-                                       // buffer's) do not bracket one pass; else 0
+  GpuTime gpu_time = GpuTime::Off;  // what became of gpu_ns (FrameOptions::profile)
+  std::uint64_t gpu_ns = 0;        // GPU time of the last recording, its first command to its last, when
+                                   // gpu_time is Measured; else 0
+  // Per pass (index: Pass), of the last recording, for the passes FrameOptions::passes names on a device
+  // whose timestamps bracket work; all zero otherwise. A frame rendered again after a pool overflow
+  // records Tier0 only in its first recording, so there it has neither a time nor a missing bracket.
+  std::array<PassTime, kPassCount> passes{};
+  // The expression pre-pass's evaluation passes over every recording of the frame, by evaluator
+  // (expr::PrepassStats: tape_dispatches, kernel_dispatches). The two evaluators' frames are
+  // bit-identical, so this is how a caller tells which one ran; both 0 without KernelGeometry draws.
+  std::uint64_t prepass_tape = 0;
+  std::uint64_t prepass_kernel = 0;
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)
 };
 
@@ -193,8 +235,22 @@ struct FrameOptions {
   // GPU timestamps around each recording, for FrameStats::gpu_ns (timing tools: pld-w3d). Off by
   // default, so timing never touches rendering: a frame finished after 256 later submissions of the
   // device has lost its timestamps (rhi.h, readTimestamps), and reading them then counts a device
-  // error; with this off nothing is read.
+  // error; with this off nothing is read. finish reads the frame's timestamps once its submission has
+  // completed; an entry the device has not yet checked (rhi Device::kTimestampNotYet: on Metal, a
+  // recording that ran past 2 s) is read again after waiting for the device's last submission, which
+  // is when the device vouches for it; an entry still unread is Missing, never a time.
   bool profile = false;
+  // A pair of timestamps around every instance of each pass named here (bits pass_bit(Pass); 0: none),
+  // for FrameStats::passes; read as profile's are, and independently of it. Each timestamp costs GPU
+  // time and, on Metal, orders the queue and splits the command buffer (rhi.h, writeTimestamp: 2 to
+  // 21 us a timestamp measured on Apple GPUs), so a split is taken one pass, or a few, at a time and
+  // checked against the frame's time without them. A frame writes at most its share of the device's
+  // timestamps (Caps::maxTimestampsPerSubmission, and Caps::maxTimestampsInFlight over the slots); a
+  // bracket past that is not written and counts as missing, and so is profile's pair where the share is
+  // below two. A capture's timestamps count against the share too: while the frame writes timestamps
+  // of its own, a capture's writeTimestamp returns ~0u where one more would leave no room for the
+  // frame's reserved ones (the closes of open brackets, the frame's last).
+  std::uint32_t passes = 0;
 };
 
 // A frame read back to the CPU (tests, readback sinks).

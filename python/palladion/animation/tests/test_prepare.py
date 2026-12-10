@@ -75,21 +75,40 @@ def test_a_member_added_after_the_animation_is_written_is_in_its_pivot_and_its_s
             assert late.visible(key, frame) == early.visible(key, frame), f"{key}, frame {frame}: on screen"
 
 
-# Each class whose Manim counterpart edits its subject with the subject's own `scale`, and
-# whether it grows it from nothing.
+# The classes whose Manim counterpart edits its subject with the subject's own `scale` and
+# that draw an arrow's by its parts' maps (`_arrow.py`; their frames: `test_arrow_scale.py`).
+BY_PARTS = {
+    "GrowFromPoint": lambda m: GrowFromPoint(m, (1.0, 1.0, 0.0)),
+    "GrowFromCenter": lambda m: GrowFromCenter(m),
+    "GrowFromEdge": lambda m: GrowFromEdge(m, LEFT),
+    "Indicate": lambda m: Indicate(m),
+}
+# Each other class whose Manim counterpart edits its subject with the subject's own `scale`,
+# and whether it grows it from nothing.
 OWN_SCALE = {
-    "GrowFromPoint": (lambda m: GrowFromPoint(m, (1.0, 1.0, 0.0)), True),
-    "GrowFromCenter": (lambda m: GrowFromCenter(m), True),
-    "GrowFromEdge": (lambda m: GrowFromEdge(m, LEFT), True),
     "SpinInFromNothing": (lambda m: SpinInFromNothing(m), True),
     "ScaleInPlace": (lambda m: ScaleInPlace(m, 2.0), False),
     "ShrinkToCenter": (lambda m: ShrinkToCenter(m), False),
-    "Indicate": (lambda m: Indicate(m), False),
     "FadeIn": (lambda m: FadeIn(m, scale=0.5), False),
     "FadeOut": (lambda m: FadeOut(m, scale=0.5), False),
     "Wiggle": (lambda m: Wiggle(m), False),
     "Broadcast": (lambda m: Broadcast(m), False),
 }
+
+
+@pytest.mark.parametrize("name", list(BY_PARTS))
+def test_an_arrows_own_scale_is_drawn_by_its_parts_maps_where_a_class_draws_it(name) -> None:
+    """The arrow's `scale` carries the mark of one that maps each part by its own
+    similarity (`scales_by_parts`), which these classes draw; a group holding an arrow
+    scales its family's points (Manim's group `scale`), and builds as before."""
+    from palladion import Arrow
+
+    for subject in (Arrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0)),
+                    VGroup(Arrow((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0)), Square(0.5))):
+        scene = Scene(fps=FPS)
+        scene.add(subject)
+        scene.timeline = Sequential(BY_PARTS[name](subject))
+        scene.to_wire()
 
 
 @pytest.mark.parametrize("name", list(OWN_SCALE))

@@ -300,6 +300,34 @@ TEST(StaticPath, ExpressionPaths) {
   same_as_reference("expr-paths-high", *built, high);
 }
 
+TEST(StaticPath, AClippedPlotUnderAParentMovingWithinAFrame) {
+  // C3 V7: a plot with far points (1/x, drawn cut to the box about the view; curve_clip.h)
+  // under a parent tweened by 4000 units over three frames, so its cut moves within each
+  // frame's shutter interval: the snapshot's clip reads the world matrix at each step, as
+  // the reference does.
+  Package s;
+  Spans span{s, {}};
+  const auto mover = s.group();
+  s.tween(mover, P::Translation, span(2, 3), constant({0, 0, 0}), constant({300, 4000, 0}));
+  const E t = s.b.param(0);
+  const auto plot = s.curve(mover, t, 1.0 / t, -3, 3);
+  s.base(plot, P::StrokeWidth, constant({0.04}));
+  s.base(plot, P::StrokeOpacity, constant({1}));
+  span.finish(8);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  {  // it is drawn cut: at 8 steps of the moving frame, the steps' drawn polylines differ
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    const std::int64_t frame = e->grid().frame_start(1);  // a quarter and three quarters into frame 2
+    const auto at = [&](std::int64_t flicks) {
+      return *drawn_path(impl_of(*e), e->evaluate(flicks).nodes[plot], plot);
+    };
+    EXPECT_NE(at(2 * frame + frame / 4).points, at(2 * frame + 3 * frame / 4).points);
+  }
+  same_as_reference("clipped-plot", *built);
+}
+
 TEST(StaticPath, ACreateOnAGlyphAndAPath) {
   // Trimmed resources (C3 AD8), drawn by hash only where every step is at the whole range: a
   // Create (TrimEnd 0 to 1 under Manim's smooth) on a path and, lagged, on each glyph of an

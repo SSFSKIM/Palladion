@@ -51,9 +51,10 @@ std::unique_ptr<Built> build_typeset(Package& scene, const std::vector<std::uint
 void style(Package& scene, std::uint32_t node);
 
 /// An Equation node (a Text node when `text`) at (x, y) declaring a Glyph child per item of
-/// `ts` when `glyphs`.
+/// `ts` when `glyphs`; with `alternates`, items 1 to `alternates` are the first glyph's
+/// alternates (C3 AD9) instead of Glyph children of their own.
 std::uint32_t equation(Package& scene, const std::string& tex, const Typeset& ts, bool glyphs, std::string key,
-                       std::array<double, 2> at = {-2, 0}, bool text = false);
+                       std::array<double, 2> at = {-2, 0}, bool text = false, std::uint32_t alternates = 0);
 
 /// The tiling's equation: 14 items.
 extern const std::string kTilingTex;

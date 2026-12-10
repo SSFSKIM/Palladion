@@ -1,0 +1,13 @@
+# examples
+
+Real scenes, each `examples/<name>/scene.py`, run as
+`python3 examples/<name>/scene.py --all --out <dir>` (the flags: `--help`). `SUPPORTED` lists
+the ones the gate runs, with their flags.
+
+A project's lock directory is one per (project, scene), and every example's script is named
+`scene.py`, so two examples under one project file would share a lock directory. An example
+that declares a request, references a file or keeps a lock directory therefore brings its own
+`palladion.json` beside its `scene.py`, with a project id of its own.
+`examples/palladion.json` is `foundation_seams`'s and is not shared; it stays where it is,
+since moving it would re-key assets already paid for. An example that locks nothing needs no
+project file.

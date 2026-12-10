@@ -213,17 +213,23 @@ def placed(handle, what: str, members=None, *, turns: bool = False, scales: bool
     return [(n, index.get(id(n), 0), len(members), f) for n, f in top]
 
 
-def own_scale(handle, what: str, how: str, *, grows: bool = False) -> None:
+def own_scale(handle, what: str, how: str, *, grows: bool = False, by_parts: bool = False) -> bool:
     """Refuses, at the hand-over, an animation whose Manim counterpart edits `handle` with
     its own `scale` (`how`: where Manim calls it) when that `scale` is not known to be the
     plain map of its points (the kernel's `scales_plainly`: one of its own plain
     definitions): Manim's points are then not known to be one transform of its nodes, and
     no form here carries them until the morphs. `grows`: the animation grows its subject
-    from nothing, and `GrowArrow`, which builds, grows an arrow from its start."""
+    from nothing, and `GrowArrow`, which builds, grows an arrow from its start.
+
+    `by_parts`: the caller draws a `scale` that maps each part by a similarity of its own
+    (`_arrow.py`, for the mark `scales_by_parts`, an `Arrow`'s): True where the subject's
+    `scale` carries that mark (and the caller writes that form), False where it is plain."""
     from palladion.mobject.animate import scales_plainly
 
     if scales_plainly(handle):
-        return
+        return False
+    if by_parts and scales_by_parts(handle):
+        return True
     also = (" To grow an arrow from its start instead, `GrowArrow` builds (it scales the tips with the line, as "
             "Manim's `scale_tips=True` does).") if grows else ""
     raise NotImplementedError(f"{what} of {handle!r}: Manim's {what} {how} with the subject's own `scale`, and "
@@ -232,6 +238,14 @@ def own_scale(handle, what: str, how: str, *, grows: bool = False) -> None:
                               f"tips), so Manim's points are not known to be one transform of its nodes. No form here "
                               f"carries that yet: the morph to a copy edited by that `scale` will (V5's morph forms, "
                               f"M3).{also}")
+
+
+def scales_by_parts(handle) -> bool:
+    """Whether `handle`'s own `scale` carries the mark of a scale that maps each of its
+    parts by a similarity of its own (`Arrow.scale.scales_by_parts`, V4's: the line scaled,
+    the tips kept at their size), with the parts' maps to a copy it edits
+    (`_scaled_copy`, `_scale_parts`). A subclass that overrides `scale` loses it."""
+    return bool(getattr(getattr(type(handle), "scale", None), "scales_by_parts", False))
 
 
 def drawn(handle, lag_ratio) -> list | None:
@@ -312,5 +326,5 @@ def _one(v) -> bool:
     return isinstance(v, (int, float)) and v == 1
 
 
-__all__ = ["Frame", "ROOT", "own_scale", "placed", "drawn", "captured_point", "turn_matrix", "about",
+__all__ = ["Frame", "ROOT", "own_scale", "scales_by_parts", "placed", "drawn", "captured_point", "turn_matrix", "about",
            "compose"]

@@ -287,14 +287,20 @@ def test_the_layout_is_asked_once_per_state_of_the_tree(layouts) -> None:
 # -- what has no answer is refused --------------------------------------------------------
 
 def test_an_item_the_request_cannot_describe_is_refused_naming_it(layouts) -> None:
+    from palladion.core import Flex as CoreFlex
     from palladion.core import Group as CoreGroup
+    from palladion.core import Surface
 
     a = rect(1, 1)
-    row = Flex(InWorld(rect(1, 1), key="card"), a, key="row")
-    with pytest.raises(TypeError, match=r"InWorld 'card'.*Flex 'row'"):
-        a.get_center()
-    row = Flex(Mobject(CoreGroup(key="g")), rect(1, 1))
-    with pytest.raises(TypeError, match="Group 'g'"):
+    Flex(InWorld(rect(1, 1), key="card"), a, key="row")  # a group node: one box over its subtree
+    (card,) = [n for n in layout_request(Flex(InWorld(rect(1, 1)), key="r2")).nodes if n.group is not None]
+    assert card.group.extent() == (1.0, 1.0, 0.5, 0.5)
+    row = Flex(Mobject(CoreGroup(CoreFlex(key="f"), key="g")), rect(1, 1), key="row")
+    with pytest.raises(TypeError, match=r"Group 'g', an item of Flex 'row'.*'f'.*a container"):
+        row.get_center()
+    row = Flex(Mobject(Surface(positions=np.zeros((3, 3)), indices=np.array([[0, 1, 2]]), key="s")), rect(1, 1),
+               key="row")
+    with pytest.raises(TypeError, match=r"Surface 's', an item of Flex 'row'.*not one the layout can measure"):
         row.get_center()
 
 

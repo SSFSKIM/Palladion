@@ -14,7 +14,8 @@ using P = schema::PropertyId;
 // strength, a 45-degree perspective camera and an orthographic one 8 units high
 // (Manim's frame), clip planes at 0.1 and 1000 m, exposure 0 EV; a tracker at 0, no
 // stroke scaling, a path's whole visible range, no dash offset, a morph at its
-// source. Geometry has no components: only a warp clip writes it (C3 AD8).
+// source. Geometry has no components: only a warp clip writes it (C3 AD8). A glyph
+// draws its own item, choice 0 (C3 AD9).
 constexpr PropertyInfo kRows[] = {
     {P::Translation, "translation", 3, {0, 0, 0, 0}},
     {P::Rotation, "rotation", 4, {0, 0, 0, 1}},
@@ -46,6 +47,7 @@ constexpr PropertyInfo kRows[] = {
     {P::DashOffset, "dash_offset", 1, {0}},
     {P::MorphProgress, "morph_progress", 1, {0}},
     {P::Geometry, "geometry", 0, {}},
+    {P::Choice, "choice", 1, {0}},
 };
 
 constexpr bool in_order() {
@@ -64,6 +66,14 @@ const PropertyInfo* property_info(schema::PropertyId id) {
 }
 
 std::span<const PropertyInfo> properties() { return kRows; }
+
+namespace {
+// Separate calls, so that the two are never fused into a sincos (expr_ops.cpp's lsin, lcos).
+[[gnu::noinline]] double turn_sin(double x) { return std::sin(x); }
+[[gnu::noinline]] double turn_cos(double x) { return std::cos(x); }
+}  // namespace
+
+Turn turn_of(double angle) { return {turn_cos(angle), turn_sin(angle)}; }
 
 std::array<double, 4> unit_quaternion(std::array<double, 4> q) {
   const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);

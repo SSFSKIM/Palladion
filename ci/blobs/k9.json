@@ -5,6 +5,11 @@
       "name": "narration-s4.wav",
       "blob": "sha256:ab18e2ffcfa04134dbc7d56ff095403ae2bab2b58cccbb5a8e5583c2216e3a0c",
       "size": 2712878
+    },
+    {
+      "name": "circle-area-narration.wav",
+      "blob": "sha256:26e413dc96c8f2aecabb7209003b06669240b335782f5665a872bf0c7ca4d0b7",
+      "size": 528344
     }
   ]
 }

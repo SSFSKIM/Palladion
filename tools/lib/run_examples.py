@@ -137,7 +137,10 @@ def main() -> int:
         cmd = [sys.executable, str(script), "--all", "--preset", a.preset, *flags, "--out", str(run)]
         print(f"examples: {name}: output in {scratch}, removed if the job passes", flush=True)
         print("examples: $ " + shlex.join(cmd), flush=True)
-        if not script.is_file() or subprocess.run(cmd, cwd=ROOT).returncode != 0:
+        # The frame cache in the scratch directory: a checkout's own would gain every commit's
+        # frames (each build has its own render epoch) on every run.
+        env = {**os.environ, "PALLADION_CACHE_DIR": str(scratch / "cache")}
+        if not script.is_file() or subprocess.run(cmd, cwd=ROOT, env=env).returncode != 0:
             failed.append(name)
         elif (ROOT / "examples" / name / "picks.json").is_file():
             picks = [sys.executable, str(ROOT / "examples/tools/picks.py"), str(run),
