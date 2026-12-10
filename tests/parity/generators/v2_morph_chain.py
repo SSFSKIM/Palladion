@@ -77,6 +77,11 @@ def pair():  # two subpaths
         RED, 0.3).set_stroke(BLUE, 3, 1)
 
 
+def reversed_pair():  # the pair's subpaths in the other order: the square first
+    return joined(Square(side_length=0.6).shift(RIGHT), Circle(radius=0.4).shift(LEFT)).set_fill(
+        RED, 0.3).set_stroke(BLUE, 3, 1)
+
+
 def half(t):
     return 0.5 * t
 
@@ -89,6 +94,10 @@ CHAINS = [
     ("first_rate_ends_at_half", [circle, square, tri], [(0, half, 0.5), (0, linear, 1.0)], [1]),
     ("three_links", [circle, square, tri, pair], [(0, linear, 1.0)] * 3, [1, 2]),
     ("path_arcs", [circle, square, tri], [(PI / 2, linear, 1.0), (-PI / 3, linear, 1.0)], [1]),
+    # The held circle carries the null curves of the pair's unmatched subpath into the next link:
+    # with them it holds as many curves as the reversed pair (taken as aligned), where a circle
+    # without them would pair its curves with the square's and align to another count.
+    ("pair_circle_reversed_pair", [pair, circle, reversed_pair], [(0, linear, 1.0), (0, linear, 1.0)], [1]),
 ]
 
 
