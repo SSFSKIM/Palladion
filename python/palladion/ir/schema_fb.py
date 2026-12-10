@@ -4907,6 +4907,88 @@ def NarrationClipEnd(builder):
 
 
 
+# A generated video's slot on the timeline (C3 AD12 `scene.video`; C6 request kind
+# `video`). `interval` is a Leaf under Timing.root whose min, preferred and max are
+# `duration` rounded up to the frame grid, declared whether or not the asset is bound, so
+# the solve is the same before and after materialization. `key` is the request's asset id
+# (C6's id grammar), unique among the package's generated clips. A frame descriptor's
+# `anchor` names it, and the daemon resolves the descriptor against `interval`'s solved
+# span; so, unlike NarrationClip.key, it is inside the package hash: a job's result that
+# resolves an anchor depends on it, and PACKAGE_CHANGED must see a key change. `blob` is the bound output (an index into ScenePackage.blobs, role
+# "generated-video"), or 0xFFFFFFFF while unbound (the build places a placeholder; C6's
+# plates). Nothing here draws: C7's media-in places the clip from this record, extending
+# it, not adding another. Generated clips may overlap each other and narrations (the mix
+# of their audio, if any, is C7's).
+class GeneratedClip(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = GeneratedClip()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsGeneratedClip(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def GeneratedClipBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # GeneratedClip
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # GeneratedClip
+    def Key(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.String(o + self._tab.Pos)
+        return None
+
+    # GeneratedClip
+    def Interval(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # GeneratedClip
+    def Duration(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Int64Flags, o + self._tab.Pos)
+        return 0
+
+    # GeneratedClip
+    def Blob(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 4294967295
+
+def GeneratedClipStart(builder):
+    builder.StartObject(4)
+
+def GeneratedClipAddKey(builder, key):
+    builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(key), 0)
+
+def GeneratedClipAddInterval(builder, interval):
+    builder.PrependUint32Slot(1, interval, 0)
+
+def GeneratedClipAddDuration(builder, duration):
+    builder.PrependInt64Slot(2, duration, 0)
+
+def GeneratedClipAddBlob(builder, blob):
+    builder.PrependUint32Slot(3, blob, 4294967295)
+
+def GeneratedClipEnd(builder):
+    return builder.EndObject()
+
+
+
 # One assignment of a pose: on `node`, the members of `state` named in `fields` take
 # the values `state` gives them, and every other member keeps the value in force.
 # `fields` holds field ids of `state`'s table, strictly ascending; a Value member is
@@ -5344,8 +5426,33 @@ class Composition(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(22))
         return o == 0
 
+    # The scene's generated video clips, in declaration order (GeneratedClip).
+    # Composition
+    def Generated(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = GeneratedClip()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Composition
+    def GeneratedLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Composition
+    def GeneratedIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(24))
+        return o == 0
+
 def CompositionStart(builder):
-    builder.StartObject(10)
+    builder.StartObject(11)
 
 def CompositionAddNodes(builder, nodes):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(nodes), 0)
@@ -5393,6 +5500,12 @@ def CompositionAddLayoutPoses(builder, layoutPoses):
     builder.PrependUOffsetTRelativeSlot(9, flatbuffers.number_types.UOffsetTFlags.py_type(layoutPoses), 0)
 
 def CompositionStartLayoutPosesVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def CompositionAddGenerated(builder, generated):
+    builder.PrependUOffsetTRelativeSlot(10, flatbuffers.number_types.UOffsetTFlags.py_type(generated), 0)
+
+def CompositionStartGeneratedVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def CompositionEnd(builder):
