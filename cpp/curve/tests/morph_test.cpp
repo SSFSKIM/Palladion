@@ -716,3 +716,24 @@ TEST(MorphCheck, OrientationAcrossTheExponentRange) {
     EXPECT_NE(orientation(p, q, off), 0) << e;
   }
 }
+
+// C3 AD15: a path drawn under aligned verbs comes back in Manim's layout a curve per cubic, the
+// pen as each curve's start and a close dropped; so the aligned source of every golden pair
+// comes back a curve per Cubic verb, and no closing curve is added where manim_points adds one.
+TEST(Morph, AlignedManimPointsIsTheResultsLayoutBack) {
+  const PathD square{{0, 3, 3, 4, 0, 3}, {0, 0, 1, 0, 2, 0, 2, 0, 2, 1, 2, 2, 5, 5, 6, 5, 7, 5, 8, 5}};
+  EXPECT_EQ(aligned_manim_points(square),
+            (std::vector<double>{0, 0, 1, 0, 2, 0, 2, 0, 2, 0, 2, 1, 2, 2, 5, 5, 5, 5, 6, 5, 7, 5, 8, 5}));
+  EXPECT_EQ(manim_points(square).size(), aligned_manim_points(square).size() + 8);  // the closing line
+  const auto g = golden("v2_align.json");
+  for (const auto& c : g["cases"].a) {
+    SCOPED_TRACE(c["name"].s);
+    const Aligned out = align(c["a"].numbers(), c["b"].numbers(), MorphRule::Manim);
+    const std::vector<double> back = aligned_manim_points({out.verbs, out.source});
+    ASSERT_EQ(back.size(), std::size_t(count(out.verbs, Verb::Cubic)) * 8);
+    EXPECT_EQ(taken(out.verbs, back), out.source);  // every point the path holds, as it holds it
+  }
+  EXPECT_THROW(aligned_manim_points({{0, 1}, {0, 0, 1, 1}}), std::invalid_argument);  // a line
+  EXPECT_THROW(aligned_manim_points({{3}, {0, 0, 1, 1, 2, 2}}), std::invalid_argument);  // no pen
+  EXPECT_THROW(aligned_manim_points({{0, 3}, {0, 0, 1, 1}}), std::invalid_argument);  // too few points
+}
