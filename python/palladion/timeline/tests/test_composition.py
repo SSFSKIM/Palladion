@@ -1459,6 +1459,48 @@ def test_a_replacement_of_a_node_drawn_on_an_in_world_card_is_refused() -> None:
         s.to_wire()
 
 
+def test_hiding_a_part_of_an_owner_never_on_screen_keeps_the_owner_out_of_the_wire() -> None:
+    """Only a replacement's source, which a morph's bake reads, brings its owner's tree
+    into the package: a removal of a part does not."""
+    h, owner = _owned("src", "sib", src=None, sib=None, a=None)
+    s = TL.Scene(fps=30)
+    s.add(h["a"])
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(h["src"]))
+    assert root_order(s) == ["a"]
+
+
+def test_a_part_with_its_own_screen_embedding_on_an_in_world_card_is_replaced(pld_ir) -> None:
+    """The nearest explicit embedding decides where a node is drawn (the evaluator's
+    rule): a part set to the screen is drawn on the screen, card or not above it."""
+    from palladion.core import Camera, Node
+    from palladion.morph import ReplacementTransform
+
+    h = keyed(src=None, sib=None, tgt=None)
+    h["src"].node.embedding = Node.EMBEDDINGS["screen"]
+    card = M.InWorld(h["src"], h["sib"], key="card")
+    s = TL.Scene(fps=30)
+    s.add(M.Mobject(Camera(key="camera")), card)
+    s.timeline = TL.Sequential(TL.Wait(1), ReplacementTransform(h["src"], h["tgt"]))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_replacement_of_a_released_member_its_container_brings_back_without_it_builds() -> None:
+    """A container's deferred introduction weighs against a part only where it brings the
+    part on: a member released from it before stays off."""
+    from palladion.layout import Flex
+
+    x, y, z = keyed(x=None, y=None, z=None).values()
+    row = Flex(x, y, key="row")
+    s = TL.Scene(fps=30)
+    s.add(row)
+    s.timeline = TL.Sequential(row.animate.remove(y), Hide(row),
+                               TL.Succession(IntroduceAt(row, "front"), Replace(z, y)))
+    model = Model(s.to_wire())
+    ends = [c.end for c in model.clips(model.node("y"), P.Visible)]
+    assert ends and all(e == (0.0,) for e in ends)  # off from the release on: no write brings it back
+
+
 def half(p):
     return 0.5 * p
 

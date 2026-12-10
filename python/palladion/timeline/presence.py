@@ -190,6 +190,7 @@ class PresenceMixin:
         frame_only: dict[int, None] = {}
         removed: set[int] = set()
         band_of: dict[int, tuple] = {}  # a node in an owner's slot -> (it, the owner whose paint band it takes)
+        inner_sources: set[int] = set()  # replacements' sources drawn inside an owner (a morph's bake reads them)
 
         def add(n: Node, ev: _Event) -> None:
             nodes[id(n)] = n
@@ -300,6 +301,18 @@ class PresenceMixin:
                             place(top_a, "top", item, iv, which, order)
                         slots.setdefault(id(top_a), (order, len(slots)))
 
+        def brings_on(top: Node, n: Node, item: Item) -> bool:
+            """Whether `item`'s introduction of `top` brings `n`, a node under it, on: as
+            `introduce` walks it, a member a pose not yet played holds, or one released
+            before `item`, stays off with what it holds."""
+            while n is not top:
+                if id(n) in posed_by and not any(self._before(pose, item) for pose in posed_by[id(n)]):
+                    return False
+                if released_before(id(n), item):
+                    return False
+                n = n.parent
+            return True
+
         def remove(h, item: Item, iv, order: int, which: str = "end") -> None:
             for top in family_nodes([h], type(item).__name__):
                 for n in _subtree(top):  # what an owner draws leaves with it: a later frame-only
@@ -365,9 +378,12 @@ class PresenceMixin:
                 for n in src:
                     if n.parent is not None and n.parent is not self.core.root and id(n.parent) not in ids:
                         self._refuse_inner_source(item, n)
-                    x = n  # brought back with it: by its own introduction, or by an owner's
+                        inner_sources.add(id(n))
+                    x = n  # brought back with it: by its own introduction, or by an owner's that brings it on
                     while x is not None and x is not self.core.root:
                         for earlier, group in deferred.get(id(x), ()):
+                            if x is not n and not brings_on(x, n, earlier):
+                                continue  # a member no longer when the owner comes back: it stays off
                             if inside(item, group):  # it would come back at the group's end, after this took it off
                                 with_owner = "" if x is n else f" with {_name(x)}"
                                 raise NotImplementedError(
@@ -427,7 +443,7 @@ class PresenceMixin:
             n = nodes[nid]
             if n.parent is None:
                 self.core.root.add(n)  # attached in its slot below
-            elif nid in removed:  # a member of an owner never on screen: the tree is kept, off, for its readers
+            elif nid in inner_sources:  # a source in an owner never on screen: kept, off, for the bake to read
                 top = n
                 while top.parent is not None and top.parent is not self.core.root:
                     top = top.parent
@@ -470,16 +486,16 @@ class PresenceMixin:
         cannot carry is refused, naming the rewrite: an owner that places it on an
         in-world card (or in 3D), and an owner's opacity other than 1 at the start."""
         where = f"{type(item).__name__} at {item.site[0]}:{item.site[1]} replaces {_name(n)}"
-        screen = (Node.EMBEDDINGS["inherit"], Node.EMBEDDINGS["screen"])
-        a = n.parent
-        while a is not None and a is not self.core.root:
-            if a.embedding not in screen:
-                card = "the in-world card" if a.embedding == Node.EMBEDDINGS["planar_in_world"] else "3D content"
-                raise NotImplementedError(
-                    f"{where}, which is drawn on {card} {_name(a)}: the handle is drawn on the screen, among the "
-                    "scene's own objects, and a camera places the card, so the two have no fixed relation. Replace "
-                    f"{_name(a)} itself, or replace shapes drawn on the screen")
+        a = n  # the nearest embedding set, the node's own or an owner's, is where it is drawn (the evaluator's)
+        while a is not None and a is not self.core.root and a.embedding == Node.EMBEDDINGS["inherit"]:
             a = a.parent
+        if a is not None and a is not self.core.root and a.embedding in (Node.EMBEDDINGS["planar_in_world"],
+                                                                         Node.EMBEDDINGS["curve_3d"]):
+            card = "the in-world card" if a.embedding == Node.EMBEDDINGS["planar_in_world"] else "3D content"
+            raise NotImplementedError(
+                f"{where}, which is drawn on {card} {_name(a)}: the handle is drawn on the screen, among the "
+                "scene's own objects, and a camera places the card, so the two have no fixed relation. Replace "
+                f"{_name(a)} itself, or replace shapes drawn on the screen")
         a = n.parent
         while a is not None and a is not self.core.root:
             held = self.held(a, "opacity", at=item)
