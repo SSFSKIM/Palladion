@@ -787,7 +787,16 @@ def test_a_box_of_the_root_framed_below_it_is_refused_whether_the_camera_moves_o
     s.add(inner)
     h["b"].node.opacity = 0.1 * s.root.read_box("points", 3, frame=inner[0].node)
     built = pld_ir.build(s, f"root-below-{camera}")
-    assert built.returncode != 0 and "Scene (node 0)" in built.stderr, built.stderr
+    assert built.returncode != 0
+    diagnostics = [json.loads(line) for line in built.stderr.splitlines() if line.startswith("{")]
+    want = {  # still: the frame of a root read is the root or an ancestor of it; moved: V1's rule (b)
+        "still": r"Composition\.reads\[\d+\]: its frame \(Square \(node \d+\)\) is not Scene \(node 0\) or an "
+                 r"ancestor of it",
+        "moved": r"Composition\.view_group: Composition\.reads\[\d+\]: a PointsBox read of Scene \(node 0\), which "
+                 r"holds the view group View \(node \d+\): the box takes in the camera's content, whatever its frame",
+    }[camera]
+    assert [(d["code"], bool(re.fullmatch(want, d["message"]))) for d in diagnostics] == [("PACKAGE_INVALID", True)], \
+        built.stderr
 
 
 @pytest.mark.parametrize("scale", ["mirrored y", "tracker y"])
