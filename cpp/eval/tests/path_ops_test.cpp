@@ -853,6 +853,39 @@ TEST(DashClosure, ASquareWithoutItsCloseDashesAsWithIt) {
   EXPECT_EQ(drawn[0]->points, drawn[1]->points);
 }
 
+TEST(DashClosure, TheSdksUnitSquareIsOneJoinedDashAcrossItsSeam) {
+  // V3's scene (test_handles.py, test_a_dash_across_the_seam_of_a_closed_path_is_one_joined_dash):
+  // set_points_as_corners([ORIGIN, RIGHT, UR, UP, ORIGIN]), four cubics and no Close, perimeter 4.
+  // Pattern (2.5, 1): [0, 2.5] and [3.5, 4] meet at the start, one dash drawn as one run,
+  // [MoveTo, Cubic x 4], as the square with its Close gives. The control, pattern (1, 1), crosses
+  // no seam and is the same either way.
+  auto square = [](bool close) {
+    std::vector<V> verbs{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo};
+    if (close) verbs.push_back(V::Close);
+    const double t = 1.0 / 3.0, u = 2.0 / 3.0;
+    return path_data(verbs, {0, 0, t, 0, u, 0, 1, 0, 1, t, 1, u, 1, 1, u, 1, t, 1, 0, 1, 0, u, 0, t, 0, 0});
+  };
+  auto drawn = [&](bool close, std::vector<double> pattern) {
+    Package s;
+    S::DashT dash;
+    dash.pattern = std::move(pattern);
+    const auto i = dashed_path(s, square(close), std::move(dash));
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    return geometry(e->evaluate(0), i);
+  };
+  const EvaluatedPath open = drawn(false, {2.5, 1.0}), closed = drawn(true, {2.5, 1.0});
+  using U = std::uint8_t;
+  EXPECT_EQ(open.verbs, (std::vector<U>{U(V::MoveTo), U(V::CubicTo), U(V::CubicTo), U(V::CubicTo), U(V::CubicTo)}));
+  EXPECT_EQ(open.verbs, closed.verbs);
+  EXPECT_EQ(open.points, closed.points);
+  const EvaluatedPath a = drawn(false, {1, 1}), c = drawn(true, {1, 1});
+  EXPECT_EQ(a.verbs, c.verbs);
+  EXPECT_EQ(a.points, c.points);
+}
+
 TEST(DashClosure, AnExpressionPathIsClosedWhereItsEndsMeetAtThatInstant) {
   // A known difference from the SDK before K5.c (main's record of what renders differently): the
   // SDK decided an expression path's closure once, by expression identity or a learned alias, so
