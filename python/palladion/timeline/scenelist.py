@@ -1769,6 +1769,7 @@ def _allowed(item) -> bool:
     not."""
     from palladion.rate import linear
 
+    from . import composition
     from .animation import Animation as SdkAnimation, played
 
     item = played(item)
@@ -1778,8 +1779,9 @@ def _allowed(item) -> bool:
     if not (type(item).__module__.startswith("palladion.") and isinstance(item, SdkAnimation)
             and item._at is None and item._until is None and item.length[0] == "fixed"):
         return False
-    if name in _WINDOW_GROUPS:
-        return (item.rate_func is linear and item.lag_ratio == _WINDOW_GROUPS[name] and item.group is None
+    if name in _WINDOW_GROUPS:  # the kind itself, not a subclass of it (`LaggedStartMap` is not on the list)
+        return (type(item) is getattr(composition, name) and item.rate_func is linear
+                and item.lag_ratio == _WINDOW_GROUPS[name] and item.group is None
                 and abs(item.run_time - item.max_end_time) < 1e-9 and all(_allowed(a) for a in item.animations))
     return name in _WINDOW_LEAVES
 
