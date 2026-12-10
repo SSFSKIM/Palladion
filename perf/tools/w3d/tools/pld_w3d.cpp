@@ -26,7 +26,9 @@
 // 8-bit target and the entity buffer, Y5 (the overlay's records), and per shutter step every part of
 // Y10 through the capture seam: ow, s, entity and depth; edge as whether the pixel's samples differ,
 // and the store's record of each such pixel in pixel order (which slot a pixel takes depends on the
-// order invocations reach an atomic, so the index itself is not hashed). Two builds whose files are equal stored the same values (K6.f: the identity a change of
+// order invocations reach an atomic, so the index itself is not hashed). With PLD_W3D_DUMP=DIR in the
+// environment each step's ow, s, entity and depth are also written raw, packed rows, to
+// DIR/f<frame>-s<step>-<name>.bin (a diagnosis of what two builds' differing hashes differ in). Two builds whose files are equal stored the same values (K6.f: the identity a change of
 // shader code must keep).
 //
 // One JSON line a run: the pipelined rate over every frame (K frames in flight), the GPU time of a
@@ -241,6 +243,11 @@ class StoredHash {
         const auto* p = static_cast<const uint8_t*>(dev_.mapRead(st.tex[i]));
         std::vector<uint8_t> packed(px * kBpp[i]);
         for (uint32_t r = 0; r < st.h; ++r) std::memcpy(&packed[size_t(r) * st.w * kBpp[i]], p + size_t(r) * st.row[i], size_t(st.w) * kBpp[i]);
+        if (i != 2 && !dump.empty()) {
+          std::FILE* df = std::fopen((dump + "-s" + std::to_string(k) + "-" + names[i] + ".bin").c_str(), "wb");
+          if (!df || std::fwrite(packed.data(), 1, packed.size(), df) != packed.size()) throw std::runtime_error("PLD_W3D_DUMP: cannot write");
+          std::fclose(df);
+        }
         if (i != 2) {
           o += std::string(i ? ", " : "") + "\"" + names[i] + "\": \"" + hex(packed) + "\"";
           continue;
@@ -265,6 +272,8 @@ class StoredHash {
     }
     return o + "]}";
   }
+
+  std::string dump;  // PLD_W3D_DUMP's DIR/f<frame>, or empty
 
   void clear() {
     for (Step& st : steps_) {
@@ -466,6 +475,7 @@ int argc, char** argv) try {
           palladion::reference::write_png((std::filesystem::path(a.png) / ("w3d-" + a.transparency + "-" + std::to_string(f) + ".png")).string(), img);
         }
         if (hashing && hasher) {
+          if (const char* d = std::getenv("PLD_W3D_DUMP")) hasher->dump = std::string(d) + "/f" + std::to_string(f);
           std::fprintf(hash_file, "{\"frame\": %u, \"transparency\": \"%s\", \"steps\": %u, \"hashes\": %s}\n", f, a.transparency.c_str(),
                        a.steps, hasher->json(c).c_str());
           hasher->clear();
