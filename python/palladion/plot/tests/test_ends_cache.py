@@ -19,6 +19,7 @@ import gc
 import pstats
 import random
 import re
+import weakref
 
 import numpy as np
 import pytest
@@ -29,7 +30,7 @@ from palladion.geometry.arc import TipableVMobject
 from palladion.mobject import Group, Owner, ValueTracker
 from palladion.layout import Flex
 from palladion.mobject.handle import settling
-from palladion.plot import Axes
+from palladion.plot import Axes, NumberLine
 from palladion.plot.number_line import ends_cache
 
 SEEDS = (1, 2, 3, 4, 5)
@@ -317,3 +318,62 @@ def _ends_after_reuse(on: bool) -> list:
 
 def test_a_collected_object_whose_id_is_reused_is_a_miss() -> None:
     assert _ends_after_reuse(True) == _ends_after_reuse(False)
+
+
+def _outcome(f):
+    try:
+        return np.asarray(f()).tobytes()
+    except Exception as e:  # noqa: BLE001
+        return (type(e).__name__, str(e))
+
+
+class _Emptied(NumberLine):
+    """A line whose override says when it has points."""
+
+    empty = False
+
+    def has_points(self) -> bool:
+        return not self.empty and super().has_points()
+
+
+class _ChildTip(NumberLine):
+    """A line whose tip is a property over a member."""
+
+    @property
+    def tip(self):
+        return self.__dict__.get("_held_tip")
+
+    @tip.setter
+    def tip(self, value) -> None:
+        self.__dict__["_held_tip"] = value
+
+
+def _overrides(on: bool) -> list:
+    out = []
+    with ends_cache(on):
+        line = _Emptied(x_range=(0, 4, 1))
+        out.append(_outcome(line.get_end))
+        line.empty = True
+        out.append(_outcome(line.get_end))
+        line = _ChildTip(x_range=(0, 4, 1), include_tip=True)
+        out.append(_outcome(line.get_end))
+        line.tip.shift((1.0, 0.0, 0.0))
+        out.append(_outcome(line.get_end))
+    return out
+
+
+def test_a_subclass_that_reads_its_own_way_is_read_afresh() -> None:
+    assert _overrides(True) == _overrides(False)
+
+
+def test_an_expression_in_the_state_is_not_kept() -> None:
+    """A tip's authored translation reading another node, kept in an entry, would keep the
+    axes alive after the author dropped them."""
+    a = Axes()
+    a.x_axis.tip.node.translation = (a.y_axis.live.get_center()[0], 0.0, 0.0)
+    a.x_axis.get_start()
+    a.x_axis.tip.node.translation = (0.0, 0.0, 0.0)
+    gone = weakref.ref(a)
+    del a
+    gc.collect()
+    assert gone() is None

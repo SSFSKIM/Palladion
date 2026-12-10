@@ -98,17 +98,18 @@ def _defining(cls, name: str):
 
 # What a placed end is read through: a class that reaches any of these through other
 # code than the line's or a plain path's reads ends the cache can't follow.
-_READS = ("_refuse_point_reads", "throw_error_if_no_points", "get_num_points", "_scene_groups", "_point_groups",
-          "_view", "_points", "_T", "_carries", "_geometry_children", "_base_box", "_refuses_point_reads",
-          "_owns_members", "__iter__", "split", "submobjects", "_submobjects", "__contains__", "__eq__")
+_READS = ("_refuse_point_reads", "throw_error_if_no_points", "has_points", "has_no_points", "get_num_points",
+          "_scene_groups", "_point_groups", "_view", "_points", "_T", "_carries", "_geometry_children", "_base_box",
+          "_refuses_point_reads", "_owns_members", "__iter__", "split", "submobjects", "_submobjects", "__contains__",
+          "__eq__")
 _PLAIN: dict = {}
 
 
 def _plain(cls, line: bool) -> bool:
     got = _PLAIN.get((cls, line))
     if got is None:
-        if line:
-            names = _READS + ("get_start", "get_end", "has_tip", "has_start_tip")
+        if line:  # and its tips are the instance's own attributes, as the state reads them
+            names = _READS + ("get_start", "get_end", "has_tip", "has_start_tip", "tip", "start_tip")
             got = all(_defining(cls, n) is _defining(NumberLine, n) for n in names)
         else:
             got = (issubclass(cls, VMobject) and _defining(cls, "get_start") is Placement
@@ -169,6 +170,12 @@ def _placement_state(line) -> list | None:
         if t is not None and not _handle_state(t, out, False):
             return None
     return out
+
+
+def _holds_no_expr(state: list) -> bool:
+    """Whether a state holds no expression (an authored value of a tip the read did not
+    use may: one that reads another node would keep its owners alive in the cache)."""
+    return not any(type(v) is tuple and any(isinstance(c, Expr) for c in v) for v in state)
 
 
 def _same_state(a: list, b: list) -> bool:
@@ -351,7 +358,7 @@ class NumberLine(Line):
         if kept is not None and kept[i] is not None:
             return kept[i].copy()
         value = read(self)
-        if type(value) is np.ndarray and value.dtype == np.float64:
+        if type(value) is np.ndarray and value.dtype == np.float64 and _holds_no_expr(state):
             after = _placement_state(self)  # a read that changed what it reads keeps nothing
             if after is not None and _same_state(state, after):
                 if kept is None:
