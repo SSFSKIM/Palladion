@@ -182,7 +182,11 @@ class Stretch(Flip):
         return [Change(self.g, "scale", lambda p, cur: (cur[0] * (1 + p), cur[1] * (1 + p), 1.0))]
 
 
-CAMERA_ONLY = "move the camera with set_frame or frame_changes"
+# The three refusals' words. The author's surface is `V7`'s (`scene.camera.frame`, not on this
+# base): a remedy here is applied through `set_frame` and `frame_changes`, what that surface calls.
+STATED = "set the camera through `scene.camera.frame`"
+ANIMATED = "animate the camera through `scene.camera.frame.animate`"
+READ_FACT = "which only the camera's own reads may do"
 
 
 @pytest.mark.parametrize("write", ["uneven", "zero", "mirrored", "deep", "stretch clip", "flip clip"])
@@ -200,7 +204,7 @@ def test_a_scale_written_on_the_group_but_by_the_cameras_calls_is_refused(write)
         s.timeline = TL.Sequential(TL.Wait(1 / FPS), made(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         s.to_wire()
-    assert CAMERA_ONLY in str(e.value)
+    assert (STATED if write in values else ANIMATED) in str(e.value)
     s, h = follower_scene()  # the remedy as worded
     V.set_frame(s, center=(-0.25, 0.125), height=4.0)
     s.timeline = TL.Sequential(TL.Wait(1 / FPS), Pan(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
@@ -564,7 +568,7 @@ def test_a_read_naming_the_group_is_refused(camera, read) -> None:
     h["b"].node.z_index = 0.0 * value
     with pytest.raises(NotImplementedError, match="reads the 2D camera's view group") as e:
         s.to_wire()
-    assert CAMERA_ONLY in str(e.value)
+    assert READ_FACT in str(e.value) and "scene.camera.frame" in str(e.value)
     h["b"].node.z_index = 0.0  # the remedy as worded: the camera moved by its calls, the group not read
     s.to_wire()
 
@@ -650,7 +654,7 @@ def test_a_clip_on_the_group_but_the_cameras_is_refused() -> None:
     V.view_group(s).follow("translation", lambda p: (t.get_value(), 0.0, 0.0), during=s.core.beat(1))
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         s.to_wire()
-    assert CAMERA_ONLY in str(e.value)
+    assert ANIMATED in str(e.value)
     s, _ = follower_scene()  # the remedy as worded
     V.set_frame(s, center=(-t.get_value() / 2, 0.0))
     s.to_wire()
@@ -669,7 +673,7 @@ def test_a_zoom_written_on_the_group_is_not_kept() -> None:
     g.scale = (k, k, 1.0)
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         V.set_frame(s, center=(0.0, 0.0))
-    assert CAMERA_ONLY in str(e.value)
+    assert STATED in str(e.value)
     s.timeline = TL.Sequential(t.animate(run_time=1.0).set_value(-1.0), Frame(s, h["a"], run_time=1.0, height=4.0))
     with pytest.raises(NotImplementedError, match="the 2D camera's view group"):
         s.to_wire()
@@ -745,7 +749,7 @@ def test_a_translation_written_on_a_following_camera_is_refused() -> None:
     g.tween("translation", to=(-3.0, 0.0, 0.0), during=s.core.beat(1))
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         s.to_wire()
-    assert CAMERA_ONLY in str(e.value)
+    assert ANIMATED in str(e.value)
     s, h = follower_scene()
     g = V.view_group(s)
     g.translation = (-t.get_value(), 0.0, 0.0)
@@ -775,7 +779,7 @@ def test_the_frame_is_read_from_the_group_and_nothing_else() -> None:
     V.view_group(s).translation = (-4.0, 0.0, 0.0)
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         V.frame_of(s)
-    assert CAMERA_ONLY in str(e.value)
+    assert STATED in str(e.value)
 
 
 @pytest.mark.parametrize("camera", ["still", "moved"])
@@ -808,7 +812,7 @@ def test_a_scale_written_by_hand_is_not_kept_by_set_frame(scale) -> None:
     g.scale = (2.0, -1.0, 1.0) if scale == "mirrored y" else (2.0, P.ValueTracker(1.0).get_value(), 1.0)
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         V.set_frame(s, center=(0.5, 0.0))
-    assert CAMERA_ONLY in str(e.value)
+    assert STATED in str(e.value)
     s, _ = follower_scene()  # the remedy as worded
     V.set_frame(s, center=(0.5, 0.0), height=4.0)
     s.to_wire()
@@ -830,7 +834,7 @@ def test_a_clip_on_the_group_reading_a_tracker_that_reads_another_is_refused() -
 
     with pytest.raises(NotImplementedError, match="the 2D camera's view group") as e:
         scene(False).to_wire()
-    assert CAMERA_ONLY in str(e.value)
+    assert ANIMATED in str(e.value)
     scene(True).to_wire()
 
 
@@ -1101,3 +1105,48 @@ def test_the_s14_zoom_in_and_back_draws_what_manim_draws(pld_ir) -> None:
                                    err_msg=f"frame {k}")
     end = _world(frames[-1], ids[V.VIEW_TYPE])
     np.testing.assert_allclose(end[:2, :2], np.identity(2), atol=1e-12)
+
+
+# -- the refusals keyed by site (V7's names) -------------------------------------------------
+def test_each_refusal_names_the_placement_the_animation_or_the_fact() -> None:
+    """A value stated on the group names what wrote it and where, with the one instruction
+    to set the camera through `scene.camera.frame`; a clip names its animation and where,
+    with the one instruction to animate it through `scene.camera.frame.animate`; a read
+    states the fact, with no remedy. (The author's surface is `V7`'s; the remedies are
+    applied here through `set_frame` and `frame_changes`, what it calls.)"""
+    import inspect
+    import re as _re
+
+    from palladion.mobject import Mobject
+
+    here = __file__
+    s, h = follower_scene(camera="moved")
+    V.view_group(s).scale = (2.0, 1.0, 1.0); line = inspect.currentframe().f_lineno  # noqa: E702
+    with pytest.raises(NotImplementedError) as e:
+        s.to_wire()
+    assert str(e.value) == (f"the 2D camera's view group has its scale written by an assignment at {here}:{line}: "
+                            f"{STATED}")
+    s, h = follower_scene(camera="moved")
+    Mobject(V.view_group(s)).rotate(0.4, axis=C.RIGHT, about_point=C.ORIGIN); line = inspect.currentframe().f_lineno  # noqa: E702,E501
+    with pytest.raises(NotImplementedError) as e:
+        s.to_wire()
+    assert _re.fullmatch(rf"the 2D camera's view group has its rotation written by \w+\.rotate at "
+                         rf"{_re.escape(here)}:{line}: {_re.escape(STATED)}", str(e.value)), str(e.value)
+    s, h = follower_scene()
+    V.set_frame(s, center=(0.5, 0.0), height=4.0)  # the remedy as worded
+    s.to_wire()
+    s, h = follower_scene()
+    line = inspect.currentframe().f_lineno + 1
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Stretch(s, h["a"], run_time=1.0), TL.Wait(1 / FPS))
+    with pytest.raises(NotImplementedError) as e:
+        s.to_wire()
+    assert str(e.value) == (f"the 2D camera's view group has a progress clip of its scale written by Stretch at "
+                            f"{here}:{line}: {ANIMATED}")
+    s.timeline = TL.Sequential(TL.Wait(1 / FPS), Frame(s, h["a"], run_time=1.0, factor=0.5))  # as worded
+    s.to_wire()
+    s, h = follower_scene(camera="moved")
+    h["b"].node.z_index = 0.0 * V.view_group(s).read_world(12)
+    with pytest.raises(NotImplementedError) as e:
+        s.to_wire()
+    assert str(e.value) == ("VMobject 'b' reads the 2D camera's view group (its world), which only the camera's own "
+                            "reads may do: the camera's reads are `scene.camera.frame`'s sizes and centre")
