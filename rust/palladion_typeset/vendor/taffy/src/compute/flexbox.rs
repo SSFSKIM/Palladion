@@ -61,10 +61,20 @@ struct FlexItem {
     flex_grow: f32,
     /// Whether the item's used flex basis is definite (rather than derived from the item's content)
     flex_basis_is_definite: bool,
+    /// Palladion: whether the used flex basis is a stated length or a resolved percentage or
+    /// `stretch`, the flex basis by which Chromium clamps a row's intrinsic contribution: one
+    /// transferred through an aspect ratio is definite above, but not this
+    flex_basis_clamps: bool,
 
     /// The minimum size of the item. This differs from min_size above because it also
     /// takes into account content based automatic minimum sizes
     resolved_minimum_main_size: f32,
+    /// Palladion: the automatic minimum by the content alone, which an intrinsic contribution
+    /// takes: `resolved_minimum_main_size` without the size an aspect ratio transfers
+    intrinsic_minimum_main_size: f32,
+    /// Palladion: whether the item's cross size is definite and not transferred from its main
+    /// size, so that an aspect ratio transfers it to the main axis
+    ratio_cross_size_is_definite: bool,
 
     /// The `position: relative` offset of this item, resolved to (width, height) in the
     /// container's coordinate space (zero for non-relative items)
@@ -232,6 +242,9 @@ struct AlgoConstants {
     /// size, which a content-size measurement leaves out of the known dimensions; used only to
     /// collect a column's lines under a min-content main size (vendor/taffy/PATCHES.md)
     stated_main_size: Option<f32>,
+    /// Palladion: whether the container's own style states a cross size that resolves, rather
+    /// than its cross size being known only from a measurement of its content
+    cross_size_is_stated: bool,
 
     /// The size of the virtual container containing the flex items.
     container_size: Size<f32>,
@@ -820,6 +833,9 @@ fn compute_constants(
         .main(dir)
         .maybe_clamp(min_size.main(dir), max_size.main(dir));
 
+    let cross_size_is_stated =
+        style.size().maybe_resolve(parent_size, |val, basis| tree.calc(val, basis)).cross(dir).is_some();
+
     AlgoConstants {
         dir,
         layout_direction,
@@ -852,6 +868,7 @@ fn compute_constants(
         has_definite_main_size,
         has_definite_cross_size,
         stated_main_size,
+        cross_size_is_stated,
         container_size,
         inner_container_size,
     }
@@ -963,12 +980,15 @@ fn generate_anonymous_flex_items(
                 flex_grow: child_style.flex_grow(),
                 flex_shrink: child_style.flex_shrink(),
                 flex_basis_is_definite: false,
+                flex_basis_clamps: false,
                 flex_basis: 0.0,
                 inner_flex_basis: 0.0,
                 violation: 0.0,
                 frozen: false,
 
                 resolved_minimum_main_size: 0.0,
+                intrinsic_minimum_main_size: 0.0,
+                ratio_cross_size_is_definite: false,
                 hypothetical_inner_size: Size::zero(),
                 hypothetical_outer_size: Size::zero(),
                 target_size: Size::zero(),
@@ -1109,6 +1129,9 @@ fn determine_flex_base_size(
 
         // Known dimensions for child sizing
         let mut child_cross_size_is_definite = child.size.cross(dir).is_some();
+        // Palladion: whether the cross size is definite and not itself transferred from the main size
+        // through the aspect ratio, the cross size the automatic minimum transfers (below)
+        let mut ratio_cross_size_is_definite = child_cross_size_is_definite && !child.size_style.cross(dir).is_auto();
         let child_known_dimensions = {
             let mut ckd = child.size.with_main(dir, None);
             // Clamp the definite cross size by the cross min/max sizes so that sizes
@@ -1129,6 +1152,7 @@ fn determine_flex_base_size(
                 // cross size (https://www.w3.org/TR/css-flexbox-1/#definite-sizes)
                 child_cross_size_is_definite =
                     !constants.is_wrap && constants.has_definite_cross_size && cross_axis_parent_size.is_some();
+                ratio_cross_size_is_definite = child_cross_size_is_definite;
             }
             ckd
         };
@@ -1177,14 +1201,19 @@ fn determine_flex_base_size(
                 ) {
                     Some(SizingKeywordResolution::Exact(size)) => {
                         child.flex_basis_is_definite = true;
+                        child.flex_basis_clamps = true;
                         break 'flex_basis size;
                     }
                     Some(SizingKeywordResolution::Measure(available)) => Some(available),
                     None => None,
                 }
             } else {
+                let flex_basis_style_resolved = flex_basis.is_some();
                 if let Some(flex_basis) = flex_basis.or(main_size.filter(|_| flex_basis_style.is_auto())) {
                     child.flex_basis_is_definite = true;
+                    // (a main size transferred from the cross size through an aspect ratio is
+                    // `child.size`'s, not the style's: in Chromium that basis is content)
+                    child.flex_basis_clamps = flex_basis_style_resolved || !child.size_style.main(dir).is_auto();
                     break 'flex_basis flex_basis;
                 };
 
@@ -1199,6 +1228,7 @@ fn determine_flex_base_size(
                     ) {
                         Some(SizingKeywordResolution::Exact(size)) => {
                             child.flex_basis_is_definite = true;
+                            child.flex_basis_clamps = true;
                             break 'flex_basis size;
                         }
                         Some(SizingKeywordResolution::Measure(available)) => Some(available),
@@ -1295,28 +1325,51 @@ fn determine_flex_base_size(
         let style_min_main_size =
             child.min_size.or(child.overflow.map(Overflow::maybe_into_automatic_min_size).into()).main(dir);
 
-        child.resolved_minimum_main_size = style_min_main_size.unwrap_or_else(|| {
-            let min_content_main_size = {
-                let child_available_space = Size::MIN_CONTENT.with_cross(dir, cross_axis_available_space);
+        let (resolved_minimum_main_size, intrinsic_minimum_main_size) = match style_min_main_size {
+            Some(min) => (min, min),
+            None => {
+                let min_content_main_size = {
+                    let child_available_space = Size::MIN_CONTENT.with_cross(dir, cross_axis_available_space);
 
-                debug_log!("COMPUTE CHILD MIN SIZE:");
-                tree.measure_child_size(
-                    child.node,
-                    child_known_dimensions,
-                    child_parent_size,
-                    child_available_space,
-                    SizingMode::ContentSize,
-                    dir.main_axis(),
-                    Line::FALSE,
-                )
-            };
+                    debug_log!("COMPUTE CHILD MIN SIZE:");
+                    tree.measure_child_size(
+                        child.node,
+                        child_known_dimensions,
+                        child_parent_size,
+                        child_available_space,
+                        SizingMode::ContentSize,
+                        dir.main_axis(),
+                        Line::FALSE,
+                    )
+                };
 
-            // 4.5. Automatic Minimum Size of Flex Items
-            // https://www.w3.org/TR/css-flexbox-1/#min-size-auto
-            let clamped_min_content_size =
-                min_content_main_size.maybe_min(child.size.main(dir)).maybe_min(transferred_max_size.main(dir));
-            clamped_min_content_size.maybe_max(padding_border_axes_sums.main(dir))
-        });
+                // Palladion: an item with an aspect ratio and a definite cross size (stated, or
+                // stretched in a definite line, not transferred from its main size) is at least as long
+                // as that size transferred through the ratio, as its content size suggestion: Chromium
+                // takes the larger of the content's min-content size and the aspect ratio's. This
+                // minimum bounds the item's hypothetical and final main sizes; its intrinsic
+                // contribution keeps taffy's, the content's alone, as Chromium's contribution does not
+                // take the automatic minimum (vendor/taffy/PATCHES.md).
+                let ratio_min_main_size = match (child.aspect_ratio, child_known_dimensions.cross(dir)) {
+                    (Some(ratio), Some(cross)) if ratio_cross_size_is_definite => {
+                        Some(if dir.is_row() { cross * ratio } else { cross / ratio })
+                    }
+                    _ => None,
+                };
+
+                // 4.5. Automatic Minimum Size of Flex Items
+                // https://www.w3.org/TR/css-flexbox-1/#min-size-auto
+                let clamp = |min_content_main_size: f32| {
+                    let clamped_min_content_size =
+                        min_content_main_size.maybe_min(child.size.main(dir)).maybe_min(transferred_max_size.main(dir));
+                    clamped_min_content_size.maybe_max(padding_border_axes_sums.main(dir))
+                };
+                (clamp(min_content_main_size.maybe_max(ratio_min_main_size)), clamp(min_content_main_size))
+            }
+        };
+        child.resolved_minimum_main_size = resolved_minimum_main_size;
+        child.intrinsic_minimum_main_size = intrinsic_minimum_main_size;
+        child.ratio_cross_size_is_definite = ratio_cross_size_is_definite;
 
         // Sizes transferred through the aspect ratio clamp the hypothetical main size,
         // but do not participate in resolving flexible lengths or clamping the final size.
@@ -1718,7 +1771,6 @@ fn determine_container_main_size(
                             lines,
                             constants,
                             IntrinsicLines::LargestUnclamped,
-                            true,
                         )
                     });
                     let max_content = intrinsic_main_size(
@@ -1727,7 +1779,6 @@ fn determine_container_main_size(
                         lines,
                         constants,
                         IntrinsicLines::One,
-                        true,
                     )
                     .maybe_max(wrap_min_content);
                     let available = main_axis_available_space + main_content_box_inset;
@@ -1741,7 +1792,6 @@ fn determine_container_main_size(
                                 lines,
                                 constants,
                                 IntrinsicLines::One,
-                                true,
                             )
                         });
                         f32_min(max_content, f32_max(min_content, available))
@@ -1779,8 +1829,23 @@ fn determine_container_main_size(
                     .unwrap_or(0.0);
                 longest_line_length + main_content_box_inset
             }
+            AvailableSpace::MinContent | AvailableSpace::MaxContent if constants.is_row && constants.is_wrap => {
+                // Palladion: a wrapping row's max-content width puts all its items on one line, as
+                // Chromium measures it, and is at least its min-content width, its largest item's
+                // contribution unclamped; the lines collected against a max width are its layout's
+                // (vendor/taffy/PATCHES.md)
+                let max_content = intrinsic_main_size(tree, available_space, lines, constants, IntrinsicLines::One);
+                let min_content = intrinsic_main_size(
+                    tree,
+                    available_space.with_main(dir, AvailableSpace::MinContent),
+                    lines,
+                    constants,
+                    IntrinsicLines::LargestUnclamped,
+                );
+                f32_max(max_content, min_content)
+            }
             AvailableSpace::MinContent | AvailableSpace::MaxContent => {
-                intrinsic_main_size(tree, available_space, lines, constants, IntrinsicLines::AsCollected, false)
+                intrinsic_main_size(tree, available_space, lines, constants, IntrinsicLines::AsCollected)
             }
         }
     });
@@ -1810,16 +1875,14 @@ enum IntrinsicLines {
 
 /// A flex container's min- or max-content main size under the available space's main-axis
 /// constraint (css-flexbox-1 §9.9.1), from its items' content contributions and flex
-/// fractions, its lines measured as `mode` says. With `chromium_clamps`, a row item's
-/// contribution is clamped by its flex base size as Chromium clamps it, and a wrapping row's
-/// max-content size is at least its min-content size; without, as taffy measures it.
+/// fractions, its lines measured as `mode` says. A row item's contribution is clamped by its
+/// flex base size as Chromium clamps it.
 fn intrinsic_main_size(
     tree: &mut impl LayoutFlexboxContainer,
     available_space: Size<AvailableSpace>,
     lines: &mut [FlexLine<'_>],
     constants: &AlgoConstants,
     mode: IntrinsicLines,
-    chromium_clamps: bool,
 ) -> f32 {
     let dir = constants.dir;
     let main_content_box_inset = constants.content_box_inset.main_axis_sum(dir);
@@ -1836,10 +1899,8 @@ fn intrinsic_main_size(
             let style_preferred = item.size.main(constants.dir);
             let style_max = item.max_size.main(constants.dir);
 
-            // The spec seems a bit unclear on this point (my initial reading was that the `.maybe_max(style_preferred)` should
-            // not be included here), however for row containers this matches both Chrome and Firefox as of 9th March 2023.
-            // For column containers the flex base size alone is the clamping basis (as the spec says): a column item's
-            // `height` must not inflate the container's max-content size beyond the item's flex-basis.
+            // The flex base size alone is the clamping basis, as the spec says: a column item's `height` must
+            // not inflate the container's max-content size beyond the item's flex-basis.
             //
             // Spec: https://www.w3.org/TR/css-flexbox-1/#intrinsic-item-contributions
             // Spec modification: https://www.w3.org/TR/css-flexbox-1/#change-2016-max-contribution
@@ -1847,33 +1908,35 @@ fn intrinsic_main_size(
             // Gentest: padding_border_overrides_size_flex_basis_0.html
             // Gentest: blockflex_min_content_ignores_own_height_as_percentage_basis.html
             //
-            // Palladion: with `chromium_clamps` a row's item is clamped by its flex base size alone, as
-            // current Chromium does: an item with `flex-basis: 1em; width: 3em` that cannot grow
-            // contributes 1 em; an indefinite flex basis does not clamp. A wrapping row's min-content
-            // size takes contributions the flex base size does not clamp (vendor/taffy/PATCHES.md).
-            let clamping_basis = if mode == IntrinsicLines::LargestUnclamped {
-                None
-            } else if constants.is_row && !chromium_clamps {
-                Some(item.flex_basis).maybe_max(style_preferred)
-            } else if constants.is_row && !item.flex_basis_is_definite {
-                // Chromium clamps only by a definite flex basis: `flex-basis: content`, or a
-                // percentage of an indefinite width, does not clamp
-                None
-            } else {
-                Some(item.flex_basis)
-            };
+            // Palladion: taffy clamped a row's item by the larger of its flex base size and its preferred
+            // width, which its comment said matched Chrome and Firefox as of 9th March 2023. Current
+            // Chromium measures a row's item by its min and max sizes alone, then, when its used flex
+            // basis is a stated length (`flex_basis_clamps`) and the item cannot flex toward that
+            // contribution, substitutes its hypothetical main size: an item with `flex-basis: 1em;
+            // width: 3em` that cannot grow contributes 1 em, and `flex-basis: content` or a percentage
+            // of an indefinite width does not clamp. A wrapping row's min-content size takes
+            // contributions unclamped (vendor/taffy/PATCHES.md).
+            let substitutes = constants.is_row && mode != IntrinsicLines::LargestUnclamped && item.flex_basis_clamps;
+            let clamping_basis =
+                if mode == IntrinsicLines::LargestUnclamped || constants.is_row { None } else { Some(item.flex_basis) };
             let flex_basis_min = clamping_basis.filter(|_| item.flex_shrink == 0.0);
             let flex_basis_max = clamping_basis.filter(|_| item.flex_grow == 0.0);
 
             let min_main_size = style_min
                 .maybe_max(flex_basis_min)
                 .or(flex_basis_min)
-                .unwrap_or(item.resolved_minimum_main_size)
-                .max(item.resolved_minimum_main_size);
+                .unwrap_or(item.intrinsic_minimum_main_size)
+                .max(item.intrinsic_minimum_main_size);
             let max_main_size =
                 style_max.maybe_min(flex_basis_max).or(flex_basis_max).unwrap_or(f32::INFINITY);
 
             let content_contribution = match (min_main_size, style_preferred, max_main_size) {
+                // Palladion: an item that can neither grow nor shrink contributes its hypothetical
+                // main size whatever its content, so it is not measured
+                _ if substitutes && item.flex_grow == 0.0 && item.flex_shrink == 0.0 => {
+                    item.hypothetical_inner_size.main(dir) + margin_sum
+                }
+
                 // If the clamping values are such that max <= min, then we can avoid the expensive step of computing the content size
                 // as we know that the clamping values will override it anyway
                 (min, Some(pref), max) if max <= min || max <= pref => pref.min(max).max(min) + margin_sum,
@@ -1891,13 +1954,10 @@ fn intrinsic_main_size(
                     let item_pb_main = item.padding.main_axis_sum(constants.dir)
                         + item.border.main_axis_sum(constants.dir);
                     let inner_main_size = pref.max(item_pb_main);
-                    if constants.is_row && chromium_clamps {
-                        // Palladion: clamped by the flex base size as well as the min and max sizes,
-                        // as css-flexbox-1 §9.9.1 says and Chromium does; taffy clamps by the min and
-                        // max sizes alone (vendor/taffy/PATCHES.md)
+                    if constants.is_row {
+                        // Palladion: clamped by the min and max sizes and the automatic minimum, as
+                        // a measured contribution is
                         inner_main_size.min(max_main_size).max(min_main_size) + margin_sum
-                    } else if constants.is_row {
-                        (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
                     } else {
                         (inner_main_size.max(item.flex_basis) + margin_sum)
                             .maybe_clamp(style_min, style_max)
@@ -1965,6 +2025,20 @@ fn intrinsic_main_size(
                     // Either the min- or max- content size depending on which constraint we are sizing under.
                     // TODO: Optimise by using already computed values where available
                     debug_log!("COMPUTE CHILD BASE SIZE (for intrinsic main size):");
+                    // Palladion: a row's item whose aspect ratio sets its width from a definite
+                    // height (a stretch in a line whose height the row's style states) contributes
+                    // that width floored by its min-content width, under either constraint, as
+                    // Chromium measures it (vendor/taffy/PATCHES.md)
+                    let child_available_space = if constants.is_row
+                        && item.aspect_ratio.is_some()
+                        && item.ratio_cross_size_is_definite
+                        && constants.cross_size_is_stated
+                        && child_known_dimensions.cross(dir).is_some()
+                    {
+                        child_available_space.with_main(dir, AvailableSpace::MinContent)
+                    } else {
+                        child_available_space
+                    };
                     let measured_main_size = tree.measure_child_size(
                         item.node,
                         child_known_dimensions,
@@ -1996,16 +2070,24 @@ fn intrinsic_main_size(
                     //
                     // Ultimately, this was not found by reading the spec, but by trial and error fixing tests to align with Webkit/Firefox output.
                     // (see the `flex_basis_unconstraint_row` and `flex_basis_uncontraint_column` generated tests which demonstrate this)
-                    if constants.is_row && chromium_clamps {
-                        // Palladion: clamped by the flex base size too, as above
+                    if constants.is_row {
+                        // Palladion: clamped by the min and max sizes and the automatic minimum
                         inner_main_size.min(max_main_size).max(min_main_size) + margin_sum
-                    } else if constants.is_row {
-                        (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
                     } else {
                         (inner_main_size.max(item.flex_basis) + margin_sum)
                             .maybe_clamp(style_min, style_max)
                     }
                 }
+            };
+            // Palladion: Chromium's substitution of the hypothetical main size, as above
+            let content_contribution = if substitutes && {
+                let contribution = content_contribution - margin_sum;
+                (contribution > item.flex_basis && item.flex_grow == 0.0)
+                    || (contribution < item.flex_basis && item.flex_shrink == 0.0)
+            } {
+                item.hypothetical_inner_size.main(dir) + margin_sum
+            } else {
+                content_contribution
             };
             item.content_flex_fraction = {
                 let diff = content_contribution - margin_sum - item.flex_basis;
@@ -2038,9 +2120,10 @@ fn intrinsic_main_size(
         // then clamp that result by the max main size floored by the min main size.
         //
         // The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line.
-        // A wrapping row container is at least as large as its largest item (which matters when another item
-        // has a negative margin). This matches Chrome. Firefox does not apply this floor.
-        let floor_by_largest_item = (constants.is_wrap && constants.is_row) || mode == IntrinsicLines::LargestUnclamped;
+        // Palladion: a wrapping row container is at least as large as its largest item's min-content
+        // contribution, unclamped (which matters when another item has a negative margin), as
+        // Chromium measures it (`LargestUnclamped`); taffy floored by each item's clamped size.
+        let floor_by_largest_item = mode == IntrinsicLines::LargestUnclamped;
         let mut largest_item_size = 0.0f32;
         let (mut line_length, mut line_items) = (0.0f32, 0usize);
         let item_main_size_sum = line
@@ -2087,26 +2170,6 @@ fn intrinsic_main_size(
         IntrinsicLines::AsCollected => main_size,
         IntrinsicLines::One => f32_max(largest_item, one_line_length),
         IntrinsicLines::LargestUnclamped => largest_item,
-    };
-    // Palladion: in Chromium a wrapping row's max-content size is at least its min-content size,
-    // its largest item's contribution unclamped by the flex base size (vendor/taffy/PATCHES.md)
-    let main_size = if chromium_clamps
-        && constants.is_row
-        && constants.is_wrap
-        && available_space.main(dir) == AvailableSpace::MaxContent
-        && mode == IntrinsicLines::AsCollected
-    {
-        let min_content = intrinsic_main_size(
-            tree,
-            available_space.with_main(dir, AvailableSpace::MinContent),
-            lines,
-            constants,
-            IntrinsicLines::LargestUnclamped,
-            chromium_clamps,
-        );
-        f32_max(main_size, min_content - main_content_box_inset)
-    } else {
-        main_size
     };
     main_size + main_content_box_inset
 }
