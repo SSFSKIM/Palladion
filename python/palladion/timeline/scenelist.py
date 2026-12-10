@@ -1748,31 +1748,81 @@ def may_replace(item) -> bool:
     return "Transform" in names and hasattr(item, "target_mobject") and bool(replace)
 
 
-def _rigid(item) -> bool:
+# The kinds whose times the windows were checked against the build's solve over the
+# recorded scenes (`test_the_windows_order_events_as_the_build_solves_them`): a Parallel is
+# timed only where its tree, and the path to it from the root, is made of these alone.
+_WINDOW_LEAVES = frozenset({"FadeIn", "FadeOut", "ReplacementTransform", "TransformFromCopy", "FadeTransform",
+                            "FadeTransformPieces", "TransformMatchingShapes", "Indicate", "Wait"})
+
+
+def _plain(item) -> bool:
+    """A plain `Sequential` or `Parallel` with no anchor of its own."""
+    from .animation import Parallel, Sequential
+
+    return type(item) in (Sequential, Parallel) and item._at is None and item._until is None
+
+
+def _allowed(item) -> bool:
     """Whether `item`'s times, from its start, are fixed before the solve up to the frame
-    grid: no anchor in it (so no hold the solve sizes), and every leaf a fixed length (a
-    length that is not whole frames the solve places on one of the two frames around it,
-    `_windows`; a narration's length is the solve's)."""
-    from .animation import Animation as SdkAnimation, Parallel, Sequential, played
+    grid, by an allow-list: plain `Sequential`s and `Parallel`s of leaves of the kinds
+    `_WINDOW_LEAVES` names exactly (no subclass), each a fixed length (a length that is not
+    whole frames the solve places on one of the two frames around it, `_windows`), and no
+    anchor anywhere in it. Anything else (an anchor, a `Hold`, an animation group, a
+    `Succession` or `LaggedStart`, whose rate function moves its members' set-ups, a
+    narration) is not."""
+    from .animation import Animation as SdkAnimation, played
 
     item = played(item)
-    if item._at is not None or item._until is not None:
-        return False
-    if isinstance(item, (Sequential, Parallel)):
-        return all(_rigid(c) for c in item.items)
-    return isinstance(item, SdkAnimation) and item.length[0] == "fixed"
+    if _plain(item):
+        return all(_allowed(c) for c in item.items)
+    return (type(item).__name__ in _WINDOW_LEAVES and type(item).__module__.startswith("palladion.")
+            and isinstance(item, SdkAnimation) and item._at is None and item._until is None
+            and item.length[0] == "fixed")
 
 
-def from_timeline(root, frame: int | None = None):
+def _anchor_targets(root) -> set:
+    """The ids of the items any anchor in the tree under `root` points at."""
+    from palladion.timeline.animation import TimePoint, played
+
+    out, stack = set(), [root]
+    while stack:
+        it = played(stack.pop())
+        for k in ("_at", "_until"):
+            p = getattr(it, k, None)
+            if isinstance(p, TimePoint):
+                out.add(id(played(p.item)))
+                out.add(id(p.item))
+        stack.extend(getattr(it, "items", ()))
+        stack.extend(getattr(it, "animations", ()))
+    return out
+
+
+def _subtree(item) -> list:
+    from .animation import played
+
+    out, stack = [], [item]
+    while stack:
+        it = stack.pop()
+        out += [it, played(it)]
+        stack.extend(getattr(played(it), "items", ()))
+        stack.extend(getattr(played(it), "animations", ()))
+    return out
+
+
+def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
-    timed (`Par.timed`)."""
+    timed (`Par.timed`): its tree is allowed (`_allowed`), so is every node on the path
+    from the root down to it, and no anchor anywhere points into it."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
+    if _targets is None:
+        _targets = _anchor_targets(root)
+    path = _path and _plain(item)
     if isinstance(item, Sequential):
-        kids = [from_timeline(c, frame) for c in item.items]
+        kids = [from_timeline(c, frame, path, _targets) for c in item.items]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
     if isinstance(item, Parallel):
@@ -1787,14 +1837,16 @@ def from_timeline(root, frame: int | None = None):
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c, frame)
+                kid = from_timeline(c, frame, path, _targets)
                 if kid is not None:
                     out.append(kid)
         kids = [Play(*(animation_of(a) for a in k), item=k[0] if len(k) == 1 else None) if isinstance(k, list) else k
                 for k in out]
         if not kids:
             return None
-        return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if _TIMED and frame is not None and all(map(_rigid, item.items)) else None)
+        timed = _TIMED and frame is not None and path and _allowed(item) and \
+            not any(id(x) in _targets for x in _subtree(item))
+        return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if timed else None)
     if isinstance(item, SdkAnimation):
         return Play(animation_of(item), item=item)
     return None  # a narration plays nothing on the scene's lists
