@@ -7,7 +7,7 @@ use crate::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, Contain,
     JustifyContent, LengthPercentageAuto, Overflow, Position,
 };
-use crate::style::{CoreStyle, FlexDirection, FlexboxContainerStyle, FlexboxItemStyle};
+use crate::style::{CompactLength, CoreStyle, FlexDirection, FlexboxContainerStyle, FlexboxItemStyle};
 use crate::style_helpers::{TaffyMaxContent, TaffyMinContent};
 use crate::tree::{
     AxisStaticAlign, AxisStaticEdge, AxisStaticPosition, LayoutFlexboxContainer, LayoutPartialTreeExt, NodeId,
@@ -483,7 +483,7 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     let balance = constants.is_balance;
     #[cfg(not(feature = "flexbox_balance"))]
     let balance = false;
-    if determined && constants.is_wrap && constants.is_row && !balance {
+    if determined && constants.is_wrap && constants.is_row && !balance && relayout_changes(tree, &constants, &flex_lines) {
         return compute_preliminary(
             tree,
             node,
@@ -1347,6 +1347,68 @@ fn stated_column_line_space(constants: &AlgoConstants, available_space: Size<Ava
     constants.stated_main_size.map(|size| AvailableSpace::Definite((size - inset).max(0.0)))
 }
 
+/// Whether laying a wrapping row out again at the width just determined for it would change
+/// anything: whether an item's style resolves a percentage or calc against that width, or
+/// whether its lines, collected against that width, would break otherwise than the lines it
+/// has (vendor/taffy/PATCHES.md).
+fn relayout_changes(tree: &impl LayoutFlexboxContainer, constants: &AlgoConstants, lines: &[FlexLine<'_>]) -> bool {
+    fn varies(length: CompactLength) -> bool {
+        length.uses_percentage() || length.has_calc()
+    }
+    let resolves_against_width = lines.iter().flat_map(|line| line.items.iter()).any(|item| {
+        let style = tree.get_flexbox_child_style(item.node);
+        let size = style.size();
+        let (min, max) = (style.min_size(), style.max_size());
+        let (margin, padding, border, inset) = (style.margin(), style.padding(), style.border(), style.inset());
+        [size.width.into_raw(), size.height.into_raw(), style.flex_basis().into_raw()].into_iter().any(varies)
+            || [min.width, min.height, max.width, max.height].into_iter().any(|l| varies(l.into_raw()))
+            || [margin.left, margin.right, margin.top, margin.bottom, inset.left, inset.right, inset.top, inset.bottom]
+                .into_iter()
+                .any(|l| varies(l.into_raw()))
+            || [padding.left, padding.right, padding.top, padding.bottom, border.left, border.right, border.top, border.bottom]
+                .into_iter()
+                .any(|l| varies(l.into_raw()))
+    });
+    if resolves_against_width {
+        return true;
+    }
+    // the lines the row would collect at its width, as `collect_flex_lines` collects them,
+    // compared with those it has
+    let outer = constants.container_size.main(constants.dir);
+    let inset = constants.content_box_inset.main_axis_sum(constants.dir);
+    let gap = constants.gap.main(constants.dir);
+    let mut collected = lines.iter().map(|line| line.items.len());
+    let (mut line_length, mut count) = (0.0f32, 0usize);
+    for item in lines.iter().flat_map(|line| line.items.iter()) {
+        let next = line_length + (item.hypothetical_outer_size.main(constants.dir) + if count == 0 { 0.0 } else { gap });
+        if count > 0 && next + inset > outer {
+            if collected.next() != Some(count) {
+                return true;
+            }
+            line_length = item.hypothetical_outer_size.main(constants.dir);
+            count = 1;
+        } else {
+            line_length = next;
+            count += 1;
+        }
+    }
+    count > 0 && (collected.next() != Some(count) || collected.next().is_some())
+}
+
+/// Whether a line of the given length overflows a definite main-axis space. Palladion: a row
+/// whose border-box width is known compares the line plus its content-box inset with that
+/// width, as its fit-content width was computed (a line plus the inset), rather than the line
+/// with the inner width that subtracting the inset again rounds; a row exactly as wide as its
+/// line then keeps it on one line (vendor/taffy/PATCHES.md).
+fn line_overflow(constants: &AlgoConstants, available: f32) -> impl Fn(f32) -> bool {
+    let inset = constants.content_box_inset.main_axis_sum(constants.dir);
+    let outer = constants.node_outer_size.main(constants.dir).filter(|_| constants.is_row && constants.has_definite_main_size);
+    move |line_length: f32| match outer {
+        Some(outer) => line_length + inset > outer,
+        None => line_length > available,
+    }
+}
+
 /// Collect flex items into flex lines.
 ///
 /// # [9.3. Main Size Determination](https://www.w3.org/TR/css-flexbox-1/#main-sizing)
@@ -1435,6 +1497,7 @@ fn collect_flex_lines<'a>(
                 let mut lines = new_vec_with_capacity(1);
                 let mut flex_items = &mut flex_items[..];
                 let main_axis_gap = constants.gap.main(constants.dir);
+                let overflows = line_overflow(constants, main_axis_available_space);
 
                 while !flex_items.is_empty() {
                     // Find index of the first item in the next line
@@ -1448,7 +1511,7 @@ fn collect_flex_lines<'a>(
                             // So first item in the line does not contribute a gap to the line length
                             let gap_contribution = if idx == 0 { 0.0 } else { main_axis_gap };
                             line_length += child.hypothetical_outer_size.main(constants.dir) + gap_contribution;
-                            line_length > main_axis_available_space && idx != 0
+                            overflows(line_length) && idx != 0
                         })
                         .map(|(idx, _)| idx)
                         .unwrap_or(flex_items.len());
@@ -1644,6 +1707,18 @@ fn determine_container_main_size(
                     // else its min-content size floored by the available width. taffy took its
                     // items' flex bases on one line, and with several lines the larger of that
                     // and the inner available width (vendor/taffy/PATCHES.md).
+                    // A wrapping row's min-content size (its largest item, unclamped) floors its
+                    // max-content size, so it is measured first and once.
+                    let wrap_min_content = constants.is_wrap.then(|| {
+                        intrinsic_main_size(
+                            tree,
+                            available_space.with_main(dir, AvailableSpace::MinContent),
+                            lines,
+                            constants,
+                            IntrinsicLines::LargestUnclamped,
+                            true,
+                        )
+                    });
                     let max_content = intrinsic_main_size(
                         tree,
                         available_space.with_main(dir, AvailableSpace::MaxContent),
@@ -1651,19 +1726,22 @@ fn determine_container_main_size(
                         constants,
                         IntrinsicLines::One,
                         true,
-                    );
+                    )
+                    .maybe_max(wrap_min_content);
                     let available = main_axis_available_space + main_content_box_inset;
                     if max_content <= available {
                         max_content
                     } else {
-                        let min_content = intrinsic_main_size(
-                            tree,
-                            available_space.with_main(dir, AvailableSpace::MinContent),
-                            lines,
-                            constants,
-                            if constants.is_wrap { IntrinsicLines::LargestUnclamped } else { IntrinsicLines::One },
-                            true,
-                        );
+                        let min_content = wrap_min_content.unwrap_or_else(|| {
+                            intrinsic_main_size(
+                                tree,
+                                available_space.with_main(dir, AvailableSpace::MinContent),
+                                lines,
+                                constants,
+                                IntrinsicLines::One,
+                                true,
+                            )
+                        });
                         f32_min(max_content, f32_max(min_content, available))
                     }
                 } else if lines.len() > 1 {
@@ -1769,12 +1847,16 @@ fn intrinsic_main_size(
             //
             // Palladion: with `chromium_clamps` a row's item is clamped by its flex base size alone, as
             // current Chromium does: an item with `flex-basis: 1em; width: 3em` that cannot grow
-            // contributes 1 em. A wrapping row's min-content size takes contributions the flex base
-            // size does not clamp (vendor/taffy/PATCHES.md).
+            // contributes 1 em; an indefinite flex basis does not clamp. A wrapping row's min-content
+            // size takes contributions the flex base size does not clamp (vendor/taffy/PATCHES.md).
             let clamping_basis = if mode == IntrinsicLines::LargestUnclamped {
                 None
             } else if constants.is_row && !chromium_clamps {
                 Some(item.flex_basis).maybe_max(style_preferred)
+            } else if constants.is_row && !item.flex_basis_is_definite {
+                // Chromium clamps only by a definite flex basis: `flex-basis: content`, or a
+                // percentage of an indefinite width, does not clamp
+                None
             } else {
                 Some(item.flex_basis)
             };
@@ -2010,7 +2092,7 @@ fn intrinsic_main_size(
         && constants.is_row
         && constants.is_wrap
         && available_space.main(dir) == AvailableSpace::MaxContent
-        && mode != IntrinsicLines::LargestUnclamped
+        && mode == IntrinsicLines::AsCollected
     {
         let min_content = intrinsic_main_size(
             tree,

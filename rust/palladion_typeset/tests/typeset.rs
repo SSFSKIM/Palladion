@@ -2642,3 +2642,35 @@ fn a_fit_content_wrapping_row_wraps_a_line_that_overflows_by_a_hair() {
     assert_eq!((b[3].left, b[3].top), (0.0, 1.0));
     assert_eq!(b[4].top, 2.0);
 }
+
+#[test]
+fn a_fit_content_wrapping_row_keeps_a_line_exactly_as_wide_as_itself() {
+    // 0.1- and 0.2-em items behind 1 em of left padding: the row is as wide as its one line
+    // plus the padding, and the line still fits it when it is laid out at that width
+    let b = layout(vec![
+        LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: center; width: 6em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "display: flex; flex-wrap: wrap; padding: 0em 0em 0em 1em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 0.1em; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(1), style: "width: 0.2em; height: 1em", ..Default::default() },
+        LayoutNode { parent: Some(0), style: "width: 1em; height: 1em", ..Default::default() },
+    ]);
+    assert!(close(b[1].width, 1.3, 1e-5), "{}", b[1].width);
+    assert_eq!((b[1].height, b[3].top, b[4].top), (1.0, 0.0, 1.0));
+}
+
+#[test]
+fn an_indefinite_flex_basis_does_not_cap_a_fit_content_rows_item() {
+    // `width: 2em` with `flex-basis: content` (an empty item) or `flex-basis: 0%` (of the row's
+    // indefinite width) beside a 0.5-em item: the basis is not definite, so it does not cap the
+    // item's 2-em contribution and the row is 2.5 wide
+    for basis in ["flex-basis: content", "flex-basis: 0%"] {
+        let style = format!("width: 2em; {basis}; height: 1em");
+        let b = layout(vec![
+            LayoutNode { parent: None, style: "display: flex; flex-direction: column; align-items: center; width: 6em", ..Default::default() },
+            LayoutNode { parent: Some(0), style: "display: flex", ..Default::default() },
+            LayoutNode { parent: Some(1), style: &style, ..Default::default() },
+            LayoutNode { parent: Some(1), style: "width: 0.5em; height: 1em", ..Default::default() },
+        ]);
+        assert_eq!((b[1].left, b[1].width), (1.75, 2.5), "{basis}");
+    }
+}

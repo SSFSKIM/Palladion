@@ -164,14 +164,15 @@ Each change is marked `Palladion:` in the source.
   under a definite available width, and its width is fit-content (css-sizing-3 §2.1): its
   max-content width if that fits the available width, else its min-content width floored by
   the available width. taffy summed its items' flex bases (floored by their min widths), and
-  with several lines took the larger of that and the inner available width. Four changes:
+  with several lines took the larger of that and the inner available width. Five changes:
   1. The row measures both widths with taffy's own intrinsic algorithm (css-flexbox-1
      §9.9.1, factored out as `intrinsic_main_size`): each item's max-content contribution,
      then its flex base size plus its own flex fraction times its flex factor, without
      §9.9.1.1's shared line fraction (as Chromium does), all items on one line. In this path
      an item's contribution is clamped by its flex base size alone, as §9.9.1 says and
      Chromium does: one that cannot grow contributes at most its base and one that cannot
-     shrink at least its base. taffy's intrinsic arm, which other paths keep, clamps a row's
+     shrink at least its base, when the base is definite (`flex-basis: content`, or a
+     percentage of the row's indefinite width, does not clamp). taffy's intrinsic arm, which other paths keep, clamps a row's
      item by the larger of its base and its preferred width, and its measured contribution by
      its min and max widths only. A wrapping row's min-content width is its largest item's
      contribution unclamped by its base, and its max-content width is at least that.
@@ -181,11 +182,18 @@ Each change is marked `Palladion:` in the source.
      had handed it down (as a single-line column already is, above), so its lines are
      collected against its own inner width (css-flexbox-1 §9.3), its items' percentages
      resolve against it, and the height it reports is the one its parent's layout of it
-     produces. A wrapping row's line is summed in the order `collect_flex_lines` sums it, so a
-     row exactly as wide as a line keeps it on one line.
-  3. `collect_flex_lines` clamped a row's definite inner width by its min width, a border-box
+     produces. The restart is skipped when it would change nothing: no item's style resolves
+     a percentage or calc against the row's width, and its lines collected at that width break
+     as the lines it has.
+  3. A row exactly as wide as one of its lines keeps it on one line. Its width was computed
+     as the line plus its content-box inset; laid out at that border-box width, taffy took the
+     inner width as the width minus the inset, which rounding can leave short of the line (a
+     line of 0.1 and 0.2 behind 1 em of padding wrapped). `collect_flex_lines` now compares a
+     row's line plus its inset with its known border-box width, the same sum, and a wrapping
+     row's intrinsic sizes add up a line item by item as `collect_flex_lines` does.
+  4. `collect_flex_lines` clamped a row's definite inner width by its min width, a border-box
      size, when it had a max width; a definite main size is already clamped, and is not again.
-  4. Columns are unchanged: a column's automatic height is its max-content height.
+  5. Columns are unchanged: a column's automatic height is its max-content height.
 
   Examples, each as Chromium lays it out, in a column with `align-items: center`: in a 3-em
   column, a row holding an empty item with `flex-basis: 4em` is 0 wide, not 4; a row holding
