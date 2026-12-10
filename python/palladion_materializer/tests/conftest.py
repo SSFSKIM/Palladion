@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -105,3 +108,32 @@ def s3_server():
 
     yield {"endpoint": endpoint, "make_bucket": make_bucket, "port": port, "creds": creds, "server": server}
     server.stop()
+
+
+ENGINE_CLI = PACKAGE.parents[1] / "build" / "release" / "bin" / "palladion"
+
+
+@pytest.fixture(scope="session")
+def engine_runtime_dir():
+    """The runtime directory of the daemon the ``engine`` tests start, their own, and the daemon
+    stopped in it when the session ends.
+
+    A test environment drops every ``PALLADION_*`` variable (``helpers.Env``), the gate run's
+    runtime directory among them, so without this the daemon would be the user's shared one,
+    outside anything the gate stops, idling for an hour. It is stopped through its own directory,
+    never by name: other sessions' daemons run on the same machine. The path is short, since a
+    socket path has a platform limit that pytest's temporary directories exceed on macOS.
+    """
+    d = Path(tempfile.mkdtemp(prefix="pld-c6-", dir="/tmp"))
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("PALLADION_")}, "PALLADION_RUNTIME_DIR": str(d)}
+    try:
+        yield str(d)
+    finally:
+        left = ""
+        if ENGINE_CLI.is_file():
+            subprocess.run([str(ENGINE_CLI), "daemon", "stop"], env=env, capture_output=True, text=True, timeout=120)
+            status = subprocess.run([str(ENGINE_CLI), "daemon", "status"], env=env, capture_output=True, text=True,
+                                    timeout=120).stdout
+            left = status if status.startswith("running") else ""
+        shutil.rmtree(d, ignore_errors=True)
+        assert not left, f"the engine tests' daemon outlived them: {left}"
