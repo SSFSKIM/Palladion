@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/curve/scene_map.h"
 #include "palladion/curve/stroke.h"
 
 namespace palladion::render::tier0 {
@@ -147,7 +148,7 @@ void overlay_lists(const S::FrameSnapshot& snap, int width, int height, const Pa
         try {
           // Joined where the pinned Manim joins, decided in frame units (curve::stroke_draw).
           out.paths.push_back(
-              curve::stroke_draw(*local, affine(*d->transform()), transformed(*local, to_px), style, tolerance));
+              curve::stroke_draw(*local, curve::scene_map(*d), transformed(*local, to_px), style, tolerance));
         } catch (const std::exception& e) {
           fail(at, std::string("stroke: ") + e.what());
         }

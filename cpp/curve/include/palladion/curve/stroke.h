@@ -58,8 +58,10 @@ bool manim_points_equal_2d(double x0, double y0, double x1, double y1);
 // a Close follows it unless one already does; its corner is then joined, not capped. A subpath
 // begins at a move, or at a drawing verb after a close (at the closed subpath's start).
 //
-// `local` is the path in its own units as the package carries it; `to_scene` the draw's
-// transform to scene units (the overlay's frame units, origin at the frame's centre); `device`
+// `local` is the path in its own units as the package carries it; `to_scene` the map from those
+// units to scene units, which a caller takes from curve::scene_map (scene_map.h) and nowhere else:
+// today the draw's transform, and with any 2D camera divided out once one exists, since Manim
+// tests the points before its camera (the interface ledger's row on Draw2D.transform); `device`
 // the same path mapped by the caller into the units the outline is wanted in, with `local`'s
 // verbs and one point per point of `local`. When no subpath is closed by the test, the result is
 // stroke(device, style, tolerance) itself. Throws as stroke() does, and std::invalid_argument

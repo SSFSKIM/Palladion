@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "palladion/curve/scene_map.h"
 #include "palladion/curve/stroke.h"
 
 namespace palladion::daemon::lint {
@@ -293,10 +294,9 @@ std::vector<std::uint8_t> overlay_pdl(const S::FrameSnapshot& snap, const Resour
       // The renderer's own decision of which subpaths join (curve::stroke_draw), on the points as
       // it reads them: float32 in path-local units, placed by the draw's transform.
       for (std::size_t i = 0; i < lp.size(); ++i) lp[i] = {float(local[2 * i]), float(local[2 * i + 1])};
-      const curve::Affine to_frame{m.Get(0), m.Get(1), m.Get(2), m.Get(3), m.Get(4), m.Get(5)};
       curve::Path outline;
       try {
-        outline = curve::stroke_draw(curve::Path::from(cv, lp), to_frame, curve::Path::from(cv, cp), style,
+        outline = curve::stroke_draw(curve::Path::from(cv, lp), curve::scene_map(*d), curve::Path::from(cv, cp), style,
                                      float(opt.stroke_tolerance_px));
       } catch (const std::invalid_argument& e) {
         refuse(at, std::string("stroke: ") + e.what());
