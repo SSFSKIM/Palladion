@@ -62,7 +62,7 @@ shape was.**
 
 | backend | fastest exact Tier 0 found | margin | what limits it | status |
 |---|---|---|---|---|
-| Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-1.7 CPU core-ms a frame | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), 1080p / 4K: W-illus-flat **1.6x / 1.5x** (4.14 / 7.91 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.41 against 10); W-math level / **1.9x** (0.385 / 0.758 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 3.9x / 3.3x, 3.7x, 1.8x / 1.4x | The fine pass is 77-90% of a heavy frame (W-illus-flat 3.19 / 6.14 ms, S-60k 7.18), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.083 / 0.248 ms) | timed at 2^-8 (17:39Z); the timed retake at 2^-10 is pending |
+| Vulkan (L4) | **G2**: resident paths to RGBA8 in seven dispatches, 0.01-1.7 CPU core-ms a frame | **Against the CPU path's throughput** (spike B: a worker per core, one-thread C0+ builds, fused resolve), 1080p / 4K: W-illus-flat **1.6x / 1.5x** (4.14 / 7.91 ms against 6.7 / 11.8); S-60k **1.2x** at 1080p (8.41 against 10); W-math level / **1.9x** (0.385 / 0.758 against 0.38 / 1.44, where the CPU path is GPU-bound). **Against production as built** (pipelined, retaken): 3.9x / 3.3x, 3.7x, 1.8x / 1.4x | The fine pass is 77-90% of a heavy frame (W-illus-flat 3.19 / 6.14 ms, S-60k 7.18), spread over every edged (tile, draw) entry and dearest in 64-sample pixels. On W-math, the fixed passes (an empty frame costs 0.083 / 0.248 ms) | timed at 2^-8 (17:39Z) and at 2^-10 (21:05Z): at 2^-10, W-illus-flat 3.87 / 7.51 ms (1.7x / 1.6x the CPU path; 4.2x / 3.5x production), S-60k 8.11 (1.2x; 3.9x), W-math 0.334 / 0.677 (1.1x / 2.1x; 2.1x / 1.5x) |
 | Vulkan, frames that reuse | G2's composite-only entry for paint-only frames (split form); tiles served from a pinned reference frame where shapes move | Paint-only W-illus-flat 0.6 / 1.2 ms with no CPU work, about half the CPU path's fused resolve or less. A frame of the move class (`W-illus-flat-move40`) costs 41-47% less than the same frame in full, with the reference up to 28 frames back | Records take 17.8 MB (W-illus-flat) and 31.9 MB (S-60k) per pinned 4K frame. On S-60k few tiles repeat (10-52%) | untimed |
 | Metal (mini) | **The CPU executor, then G2's split composite on the GPU**, with no mixing. Byte-identical to the L4's frames | A whole render, W-illus-flat 1080p / 4K: 58-62 / 34-37 fps, against production as built at 46 / 22 (1.3x / 1.7x; indicative, untimed against timed). Level with round one's C0+ and `cs8b` (63 / 37) | The executor's ARM cost on S-60k: 22-27% under round one as a whole render, 10-26% dearer than C0+ per core, being worked. G2 in full on Metal is 3.4-14x slower than this path, and mixing the two halves it | untimed; the executor's rows timed |
 | CPU, any host | **C0+** for production's function; **the CPU executor** for G2's | The executor against C0+, frame-per-core cost (one thread), timed on the mini at 2^-10: W-illus-flat 9-14% less; W-math 1-19% more; S-60k 10-24% more. On palladion-cpu (x86) after the overhead fix: 0.69-1.05x on all three | S-60k on ARM, as above | timed on the mini and the L4 (W-math); palladion-cpu untimed |
@@ -82,10 +82,9 @@ What the numbers say, in order of weight:
 
 - **On the L4 the GPU path wins, with the CPU free.** On heavy frames G2 runs at 1.2-1.6x the CPU path's throughput
   on all 28 threads, using 0.2-1.7 ms of one core. On W-math both are GPU-bound: level at 1080p, G2 1.9x at 4K.
-  Running both executors at once adds more (section 18; untimed, indicative; every frame byte-checked). Mixing
-  gives 15-35% over G2 alone on W-illus-flat and 3-42% on S-60k. W-illus-flat 1080p reaches 296 fps, about 2x spike
-  B's CPU path. A CPU frame still costs the GPU 1.0-3.1 ms of upload and composite, and on S-60k the device thread's
-  packing limits it.
+  Running both executors at once adds more (section 18; timed; every checked frame byte-equal). Over G2's own timed
+  GPU rate, mixing adds 13-27% on the heavy frames (W-illus-flat 4K, S-60k) and nothing at W-illus-flat 1080p. A CPU
+  frame still costs the GPU 1.0-3.1 ms of upload and composite, and on S-60k the device thread's packing limits it.
 - **On the Mac the answer is the CPU executor plus G2's split composite.** G2's full GPU builder runs every phase
   10-20x slower on the M2 Pro than on the L4, so the GPU there should only composite. Two things made that possible:
   - The split composite, which runs simple pixels and complex pixels in separate kernels (complex pixels compacted
@@ -130,8 +129,8 @@ Production defects found, all of performance:
 2. Withdrawn: a 38.6 ms pipelined W-illus-flat frame, taken under this spike's own load. Retaken quiet, it is 16.2 ms.
 
 **Provisional, and why:**
-- G2's timed figures are at 2^-8. Their retake at 2^-10, with the exact 32-bit products and the split composite, is pending. Every reuse, composite-only, mixed and round-two Metal
-  figure is untimed, taken on shared hosts.
+- G2's figures and the L4 mixed rows are timed at 2^-10 (section 15.1, section 18). The reuse, composite-only and
+  mixed figures quoted from development runs, and every round-two Metal figure, are untimed, from shared hosts.
 - The Mac's whole-render rows are untimed and compared with production's timed ones.
 - The executor's S-60k cost on ARM is being worked.
 - The float boundary rests on an argument, plus tests that pass on every executor, Metal included, where the rules
@@ -589,6 +588,7 @@ CPU-bound.
 | L4 | G2 (kernels equal to 504eb0a34's; binary sha256 `af423914326f5c45…`) | 977eec4fc | 17:39-17:41Z, same call; under 2.2; no other GPU process | `results/tier0n-g2-timed-l4-1739Z.jsonl` |
 | L4 | the CPU executor on W-math (no GPU work) | ae1384afe | 18:33:27-18:34:49Z; 1.7-2.7 | `results/tier0n-cpux-wmath-l4-1833Z.jsonl` |
 | mini | the CPU executor and C0+ (no GPU work) | 5095b5e05 | 18:36:01-18:37:30Z; 2.55 at start, rising to 5.5 under its own threads | `results/tier0n-cpux-mini-1836Z.jsonl` |
+| L4 | G2 at 2^-10 (mul32, split composite; binary `7c649d328e097626`), then the mixed rows (`tier0n-mixed` `89afd8a6ce151b6a`, 9e6c6a800), under one `tools/measure` in one hold | 8c768d488 | 21:05:21-21:09:15Z; 0.02 at start, under 0.3 through G2's batch, rising to 13 under the mixed rows' own workers; foreign CPU 0-0.16 cores | `results/tier0n-g2-timed-l4-g10-2104Z.jsonl`, `results/tier0n-cpux-mixed-l4-timed-g10-2107Z.jsonl` |
 | mini | the CPU executor at 2^-10 and C0+ (no GPU work), after the overhead fix | 28608e518 | 20:18:42-20:21:46Z; 2.16 at start; foreign CPU 0.5-1.2 cores | `results/tier0n-cpux-mini-g10-2018Z.jsonl` |
 
 From 18:40Z on, every timed row also records the CPU time of processes other than ours (the foreign-CPU column); the
@@ -987,6 +987,34 @@ No checked output has met either case; every Metal check equals the model byte f
 ## 15. G2's costs
 
 ### 15.1 On the L4 [timed]
+
+**At 2^-10, the function as ruled** (L4, 21:05-21:07Z, one `tools/measure` with the mixed rows after it; 8c768d488
+with the exact 32-bit products and the split composite; load 0.02-0.26, foreign CPU 0-0.16 cores;
+`results/tier0n-g2-timed-l4-g10-2104Z.jsonl`). GPU ms a frame at batch 1; batch 8 is within 0.2 ms:
+
+| workload | G2, 1080p / 4K | of which the fine pass | CPU core-ms | the CPU path's bound (spike B) | G2 against it | production as built (pipelined) |
+|---|---|---|---|---|---|---|
+| empty frame | 0.087 / 0.264 | 0.06 / 0.20 | 0.01 | | | |
+| W-math | 0.334 / 0.677 | 0.13 / 0.32 | 0.06 | 0.38 / 1.44 (GPU) | 1.1x / 2.1x | 0.69 / 1.03 (2.1x / 1.5x) |
+| W-illus-flat | 3.87 / 7.51 | 3.16 / 6.10 | 0.37 / 0.39 | 6.7 / 11.8 (cores) | 1.7x / 1.6x | 16.2 / 26.2 (4.2x / 3.5x) |
+| S-60k | 8.11 / 15.68 | 7.11 / 14.46 | 3.3 / 3.6 | 10 (cores) / — | 1.2x | 31.3 at 1080p (3.9x) |
+
+Writing `b_s` as well: W-math 0.343 / 0.842, W-illus-flat 4.01 / 8.03. S-60k's CPU time is the host packing of its
+60,000 draws.
+
+Frames that reuse, in the same batch, each byte-checked against the model:
+
+| frame | composite only, split | composite only, tg | the same frame in full |
+|---|---|---|---|
+| W-math-paint f1 | 0.054 / 0.174 | 0.077 / 0.319 | 0.342 / 0.688 |
+| W-illus-flat-paint f1 | 0.78 / 1.71 | 1.03 / 2.83 | 5.27 / 11.50 |
+| S-60k-paint f1 | 0.72 / 1.39 | 0.90 / 2.30 | 8.19 / 15.88 |
+| W-illus-flat-move40 f1, tiles from R one back | 2.18 / 4.71 (with reference) | | 3.91 / 7.56 |
+
+Against the 2^-8 rows below, taken at 17:39Z before the exact 32-bit products and the split composite, the frame is 3-13%
+cheaper. The grid itself changes the work by under 0.1% (the model's counts).
+
+**At 2^-8, as first timed** (the rows the earlier figures in this report use):
 
 L4, 17:39-17:41Z, in one `tools/measure` call after production's retake (section 11). GPU ms a frame at batch 1;
 batch 8 is within 0.05 ms.
@@ -1401,6 +1429,20 @@ place:
 | W-illus-flat 4K | 128 | 88 | 165 | 193 | +29% (+30%, +31%, +35%) |
 | S-60k 1080p | 121 | 61 | 126 | 171 | +4% (+3%, +14%, +15%) |
 | S-60k 4K | 56 | 41 | 78 | 95 | +39% (+28%, +42%, +14%) |
+
+**Timed** (L4, 21:07-21:09Z, in the same `tools/measure` as G2's batch above; 4 x 7 workers, split composite in place,
+three slots; check passes first, every checked frame equal to the model; load rising from 2.1 to 13 under our own
+workers, foreign CPU 0-0.03 cores; `results/tier0n-cpux-mixed-l4-timed-g10-2107Z.jsonl`). Frames per second:
+
+| workload | G2 alone | CPU path alone | mixed (GPU / CPU frames) | ceiling | mixed against G2 alone in the same run | against G2's timed GPU rate |
+|---|---|---|---|---|---|---|
+| W-illus-flat 1080p | 227 | 149 | 260 (548 / 352) | 363 | +14% | +1% (258) |
+| W-illus-flat 4K | 126 | 91 | 166 (569 / 331) | 195 | +32% | +25% (133) |
+| S-60k 1080p | 111 | 60 | 139 (494 / 306) | 170 | +25% | +13% (123) |
+| S-60k 4K | 63 | 40 | 81 (490 / 310) | 96 | +28% | +27% (64) |
+
+In this pass G2 alone ran W-illus-flat 1080p 12% under its timed GPU rate (227 against 258 fps), which the run does
+not explain. Against that rate, mixing adds nothing at W-illus-flat 1080p and 13-27% elsewhere.
 
 **On the L4, mixing pays.** It adds 15-35% over G2 alone on W-illus-flat, reaching 80-88% of the ceiling, and 3-42%
 on S-60k. W-illus-flat 1080p reaches 296 fps, about 2x spike B's CPU path (150). On S-60k at 1080p the device thread
