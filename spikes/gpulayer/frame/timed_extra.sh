@@ -22,11 +22,12 @@ frames=(--repeat 5); [ "$dry" = --dry ] && frames=(--frames 0-1 --repeat 1)
 if [ "$(uname)" = Darwin ]; then memgb=$(( $(sysctl -n hw.memsize) / 3 / 1073741824 )); tgt=buffer-readback; else memgb=14; tgt=buffer; fi
 row() { local label="$1"; shift; "$bin" --label "$label" "$@" "${frames[@]}" --mem-gb "$memgb" >> "$log" || echo "{\"label\": \"$label\", \"failed\": $?}" >> "$log"; }
 for s in 1 2; do
-  base=(--pdl "$pdl" --scale "$s" --path layer --threads 0 --pool 1 --depth 2 --wait none --upload direct --binding root --target "$tgt")
-  row "s$s.X.allon-p1" "${base[@]}" --pack 1 --delivery copy
-  row "s$s.X.allon-p2" "${base[@]}" --pack 2 --delivery copy
-  row "s$s.X.fused-p1" "${base[@]}" --pack 1 --fused --delivery copy
-  row "s$s.X.fused-p1.nodelivery" "${base[@]}" --pack 1 --fused --delivery none
-  row "s$s.X.nv12-fused-p1.nodelivery" "${base[@]}" --pack 1 --fused --output nv12 --delivery none
+  base=(--pdl "$pdl" --scale "$s" --path layer --threads 0 --pool 1 --wait none --upload direct --binding root)
+  row "s$s.X.allon-p1" "${base[@]}" --target "$tgt" --pack 1 --depth 2 --delivery copy
+  row "s$s.X.allon-p2" "${base[@]}" --target "$tgt" --pack 2 --depth 1 --delivery copy
+  row "s$s.X.fused-p1" "${base[@]}" --target "$tgt" --pack 1 --depth 2 --fused --delivery copy
+  row "s$s.X.fused-p1.nodelivery" "${base[@]}" --target "$tgt" --pack 1 --depth 2 --fused --delivery none
+  # The NV12 chain composites into a texture the conversion reads.
+  row "s$s.X.nv12-fused-p1.nodelivery" "${base[@]}" --target texture --pack 1 --depth 2 --fused --output nv12 --delivery none
 done
 echo "timed_extra.sh: $(wc -l < "$log") lines in $log"
