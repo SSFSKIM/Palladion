@@ -75,8 +75,10 @@ double tick_hz() {  // ticks a second, against the steady clock over 50 ms (once
   return hz;
 }
 #endif
-enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, kPBin, kPSlots };
-const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin"};
+enum { kPGather, kPRowEdges, kPCentre, kPRecords, kPComplex, kPFlatten, kPSnap, kPBin, kPBounds, kPBinSort, kPGeomAll,
+       kPSlots };
+const char* kPNames[kPSlots] = {"tile_total", "row_edges", "centre", "records", "complex", "flatten", "snap", "bin",
+                                "bounds", "bin_sort", "geometry_draws"};
 thread_local uint64_t tl_prof[kPSlots];
 thread_local uint64_t tl_cnt[8];  // entries, -, row edges, touched px
 std::atomic<uint64_t> g_prof[kPSlots], g_cnt[8];
@@ -416,6 +418,7 @@ struct Executor::Impl {
     w.visible = !(d.color[3] == 0.f || d.path->empty());
     w.segs.clear();
     if (!w.visible) return;
+    const uint64_t gb0 = tick();
     for (int k = 0; k < 4; ++k) w.fixed[size_t(k)] = t0::to_fixed(d.color[size_t(k)] == 0.f ? 0.f : d.color[size_t(k)]);
     w.alpha = d.color[3] == 0.f ? 0.f : d.color[3];
     w.opaque = d.color[3] == 1.f;
@@ -453,6 +456,7 @@ struct Executor::Impl {
       w.visible = false;
       return;
     }
+    PT(kPBounds, gb0);
     w.raw.clear();
     curve::Bounds bb;
     uint64_t g0 = tick();
@@ -512,6 +516,8 @@ struct Executor::Impl {
         w.backdrop[size_t(r * bw + c)] = acc;
       }
     }
+    PT(kPBin, g0);
+    g0 = tick();
     // incidences by path tile, each tile's in segment order (a stable counting sort of the pairs)
     w.first.assign(npt + 1, 0);
     for (size_t pt = 0; pt < npt; ++pt) w.first[pt + 1] = w.first[pt] + w.cnt[pt];
@@ -535,7 +541,7 @@ struct Executor::Impl {
       }
       w.ent_row[size_t(r) + 1] = uint32_t(w.ents.size());
     }
-    PT(kPBin, g0);
+    PT(kPBinSort, g0);
   }
 
   // ---- the coverage of one tile
@@ -1381,11 +1387,13 @@ struct Executor::Impl {
       const size_t b = size_t(ch) * size_t(kChunk), e = std::min(vis.size(), b + size_t(kChunk));
 #ifdef CPUX_PROF
       for (auto& x : tl_prof) x = 0;
+      const uint64_t ga = tick();
 #endif
       for (size_t k = b; k < e; ++k)
         geometry(dl.draws[vis[k]], draws[vis[k]], grid, view, TX, TY, tolerance, fbuf[size_t(tid)]);
 #ifdef CPUX_PROF
-      for (int k = kPFlatten; k <= kPBin; ++k) g_prof[k] += tl_prof[k];
+      tl_prof[kPGeomAll] = tick() - ga;
+      for (int k = kPFlatten; k <= kPGeomAll; ++k) g_prof[k] += tl_prof[k];
 #endif
     });
     const double t1 = now_ms();
