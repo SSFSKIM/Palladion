@@ -27,7 +27,7 @@ A span runs from the scene's start or an `AddUpdater` to a removal or the scene'
 updaters, classes each write and declares to the compile what it steps (`stepped`) and
 what a live play leaves to the updater (`live`). `emit`, once the animations' clips are
 written, splits each step clip around the spans the compile's freeze holds
-(`freeze_spans`), checks it against the animations that write the same property
+(`suspension_spans`), checks it against the animations that write the same property
 (`compiler.writers`) and writes it.
 
 **What an updater writes.** The updater runs once, at the compile, on views of the
@@ -106,8 +106,9 @@ own objects) is taken as a constant, its value at the compile.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
-what span, for classing them (`suspenders`); the spans the compile's freeze holds of a
-stepped property, which a step clip is split around (`freeze_spans`); the live rule that
+what span, for classing them (`suspenders`); the spans over which Manim's suspension
+holds an object, clustered as the freeze clusters, which a step clip is split around
+(`suspension_spans`); the live rule that
 drops an animation's own change of a property an updater writes through its argument
 (`live`); the compile leaving alone a property it would hold under a suspension where a
 step clip runs through it (`follows`, V3's `Compiler.stepped`). An animation beside an
@@ -144,7 +145,7 @@ class WaitsForV3(NotImplementedError):
 
 
 WAITING = {name: type(f"WaitsForV3_{name}", (WaitsForV3,), {"seam": name})
-           for name in ("suspenders", "freeze_spans", "live", "beside", "follows")}
+           for name in ("suspenders", "suspension_spans", "live", "beside", "follows")}
 
 
 class UpdaterRefused(ValueError):
@@ -169,21 +170,22 @@ def suspenders(compiler, node, prop=None) -> list:
                                 "Compiler.suspenders (AD7)")
 
 
-def freeze_spans(compiler, node, prop) -> list:
-    """`(items, interval)` for each span over which the compile's freeze holds, or would
-    hold, `node`'s `prop` (`items` a tuple of the items held together): V3's
-    `Compiler.freeze_spans(node, prop)`, the gaps a step clip of a property declared
-    `stepped` is split around (clusters, leaves with no frames and unordered leaves as the
-    freeze itself treats them). Asked in the emit phase only, and only of a write that
-    some suspension splits (this module's docstring); answered here only where nothing
-    names the node."""
-    read = getattr(compiler, "freeze_spans", None)
+def suspension_spans(compiler, node, prop=None) -> list:
+    """`(items, interval)` for each span over which Manim's suspension holds `node`'s
+    updaters, clustered as the compile's freeze clusters (`items` a tuple of the items it
+    stands for): V3's `Compiler.suspension_spans(node, prop=None)`, every suspending leaf
+    of a frame or more that holds the node, those writing `prop` included, less those
+    declared `live` for `node.prop`. A step clip of `node.prop` is split around them.
+    Asked in the emit phase only, and only of a write that some suspension splits (this
+    module's docstring); answered here only where nothing names the node."""
+    read = getattr(compiler, "suspension_spans", None)
     if read is not None:
         return list(read(node, prop))
     if not _named_by_any(compiler, node):
         return []
-    raise WAITING["freeze_spans"](f"the spans over which the compile holds {_node_name(node)}'s {prop}, which its "
-                                  "step clip is split around, wait for V3's Compiler.freeze_spans (AD7)")
+    raise WAITING["suspension_spans"](f"the spans over which Manim's suspension holds {_node_name(node)}, which "
+                                      f"its step clip of {prop} is split around, wait for V3's "
+                                      "Compiler.suspension_spans (AD7)")
 
 
 def _declare_stepped(compiler, node, prop, across, upd: str) -> None:
@@ -1277,7 +1279,7 @@ def plan(compiler, handles) -> None:
 def emit(compiler, handles) -> None:
     """The emit phase, which the compile asks through `Mobject._emit_updaters(compiler,
     handles)` once the animations' clips are written: splits each planned write around
-    the spans the compile's freeze holds of its property (`freeze_spans`), checks each
+    the spans over which Manim's suspension holds its object (`suspension_spans`), checks each
     piece against the animations that write the same property (`compiler.writers`), and
     writes the step clips, one `Updater` per handle in update order."""
     from palladion.core import Updater
@@ -1487,22 +1489,23 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
 
 def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
     """The spans `pw`'s clip is split around, as `(start, end, items)`. A write of the
-    suspended object's family: the spans of the compile's freeze over the suspensions that
-    split it (`_Planned.splits`), as the freeze holds them (`freeze_spans`: a tuple of
-    items held together and its interval). Any other write (another object's, a value kept
-    in Python) the freeze does not hold: it stops while the updater does, over the frozen
-    plays on the object as `suspenders` gives them."""
+    suspended object's family: the object's suspension spans (`suspension_spans`: a tuple
+    of items clustered together and its interval) that meet a suspension splitting this
+    write (`_Planned.splits`: an increment through the argument under live copies steps
+    through them). Any other write (another object's, a value kept in Python) stops while
+    the updater does, over the frozen plays on the object as `suspenders` gives them."""
     if not pw.splits:
         return []
     w = pw.write
     if not pw.mine:
         # INTERIM (C3, 2026-12-11): one span per suspension, not the freeze's clustering. Replaced by
-        # V3's read of the carrier's clustered spans (asked with the `freeze_spans` fix); gone before
+        # V3's read of the carrier's clustered spans (a carrier-live declaration with
+        # `suspension_spans(node)`); gone before
         # head 1's review.
         return sorted(((_Pt(g, "start", giv), _Pt(g, "end", giv), (g,)) for g, giv in pw.splits),
                       key=functools.cmp_to_key(lambda p, q: -1 if clock.le(p[1], q[0]) else 1))
     out = []
-    for items, iv in freeze_spans(compiler, w.node, w.prop):
+    for items, iv in suspension_spans(compiler, w.node, w.prop):
         a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
         if any(not (clock.le(_Pt(g, "end", giv), a) or clock.le(b, _Pt(g, "start", giv))) for g, giv in pw.splits):
             out.append((a, b, items))
@@ -1733,5 +1736,5 @@ def _lines(lines: list) -> str:
 
 
 __all__ = ["ITEMS", "LATER_ITEMS", "WAITING", "Trace", "UpdaterRefused", "WaitsForV3", "Write", "add_updater",
-           "clear_updaters", "emit", "freeze_spans", "plan", "remove_updater", "resume_updating", "suspend_updating",
-           "suspenders", "trace", *ITEMS.values()]
+           "clear_updaters", "emit", "plan", "remove_updater", "resume_updating", "suspend_updating",
+           "suspenders", "suspension_spans", "trace", *ITEMS.values()]

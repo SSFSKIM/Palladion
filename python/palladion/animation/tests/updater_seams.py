@@ -9,8 +9,8 @@ V3's read returns, so that the switch is a deletion.
 - `classing`: `updaters.suspenders` answered as V3's `Compiler.suspenders(node, prop=None)`:
   each leaf whose suspension holds the node, with the interval it suspends over (a lagged
   group's member answers as its group, with the group's span).
-- `suspending`: `classing`, and `updaters.freeze_spans` answered as V3's
-  `Compiler.freeze_spans(node, prop)` where each suspension is held on its own: `((item,),
+- `suspending`: `classing`, and `updaters.suspension_spans` answered as V3's
+  `Compiler.suspension_spans(node, prop=None)` where no two suspensions cluster: `((item,),
   interval)` per suspender."""
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ def suspenders_as_v3(compiler, node, prop=None) -> list:
     return [(a, iv) for a, iv in pairs if id(node) in compiler._suspended_ids(a)]
 
 
-def freeze_spans_as_v3(compiler, node, prop) -> list:
-    """V3's `Compiler.freeze_spans` where each suspension of `node` is held on its own."""
+def suspension_spans_as_v3(compiler, node, prop=None) -> list:
+    """V3's `Compiler.suspension_spans` where no two suspensions of `node` cluster."""
     return [((a,), iv) for a, iv in suspenders_as_v3(compiler, node)]
 
 
@@ -62,4 +62,4 @@ def classing(monkeypatch, emitting):
 
 @pytest.fixture
 def suspending(monkeypatch, classing):
-    monkeypatch.setattr(updaters, "freeze_spans", freeze_spans_as_v3)
+    monkeypatch.setattr(updaters, "suspension_spans", suspension_spans_as_v3)

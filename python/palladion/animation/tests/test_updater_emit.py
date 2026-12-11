@@ -309,14 +309,14 @@ def test_a_group_member_through_the_seam(emitting):
     scene(d, timeline=Sequential(AnimationGroup(Indicate(d)))).to_wire()
 
 
-@pending("freeze_spans")
+@pending("suspension_spans")
 def test_a_group_members_split_through_the_seam(classing):
     d = dot("d")
     d.add_updater(mover())
     scene(d, timeline=Sequential(Wait(0.5), LaggedStart(Indicate(d), lag_ratio=0.5), Wait(0.5))).to_wire()
 
 
-@pending("freeze_spans")
+@pending("suspension_spans")
 def test_a_captured_writes_split_through_the_seam(classing):
     d = dot("d")
     d.add_updater(lambda m, dt: d.shift(C.RIGHT * 4 * dt))
