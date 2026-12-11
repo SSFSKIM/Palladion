@@ -389,10 +389,13 @@ class PresenceMixin:
                 kept.append((h, was_on))
             pre[k][-1] = (sdk_item, iv, order, kept)
 
+        fg_now = self.foreground()
+
         def readd(sdk_item, iv, order, handles, setup: bool) -> None:
             for h, was_on in handles:
                 n = h.node
-                top_level = n.parent is None or n.parent is self.core.root
+                top_level = (n.parent is None or n.parent is self.core.root) and id(n) not in fg_now  # Manim's add
+                # re-adds the foreground after what it adds: a foreground node keeps its place
                 if setup:  # an introducer's own: its introduction placed what was off; bring the rest in order
                     if top_level:
                         place_again(n, "top", sdk_item, iv, "start", order)
@@ -556,8 +559,8 @@ class PresenceMixin:
                     for y in sl.submobjects(x):
                         walk(y)
                     return
-                if getattr(x, "node", None) is not None:
-                    got.append((x, id(x) in curr))
+                if getattr(x, "node", None) is not None and any(sl.has_points(y) for y in sl.get_family(x)):
+                    got.append((x, id(x) in curr))  # what draws nothing is no change to the picture
                 if not x._owns_members():
                     for y in sl.submobjects(x):
                         walk(y)
