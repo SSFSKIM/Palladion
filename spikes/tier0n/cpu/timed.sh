@@ -12,8 +12,8 @@
 #   1 production as built: pld-tier0-gpu replay (hybrid64, wide tiles 64): CPU strip time, GPU resolve at a
 #     sustained clock, pipelined rate through production's RHI (writeBuffer)
 #   2 per-stage CPU: production's builder with stage timers against C0+'s builder (equality checked), 1/8/all
-#   3 upload variants (L4): staging (production's packing + copy) with production's and C0+'s builder; host
-#     memory, device-local host-visible (ReBAR) and the transfer queue with C0+'s builder; heaps listed
+#   3 upload variants (L4), C0+'s builder: staging (production's packing + copy), host memory, device-local
+#     host-visible (ReBAR) and the transfer queue; heaps listed
 #   4 frame classes with coverage reuse: nothing changed, paint only, geometry changed; production's builder
 #     and C0+'s behind the cache, resident path hashes, and C0+'s with every path rehashed each frame
 set -euo pipefail
@@ -79,14 +79,14 @@ for w in "${ws[@]}"; do
 done
 mark "2 stages"
 
-# 3 upload variants with production's resolve shader (Vulkan; once, all threads): staging is production's packing
-# and copy (with production's builder and with C0+'s); host, rebar and transfer need C0+'s builder (its sink)
+# 3 upload variants with production's resolve shader (Vulkan; once, all threads, C0+'s builder): staging is
+# production's packing and copy; host, rebar and transfer are written in place by the builder (its sink).
+# Production's own end to end (its builder, packing and RHI upload) is section 1. S-60k's delivery (32 MB) is
+# W-illus-flat 1080p's size, so it is not repeated here.
 if [[ -x "$bin/tier0n-cpu-upload" ]]; then
-  for w in "${ws[@]}"; do
+  for w in "W-math 1" "W-math 2" "W-illus-flat 1" "W-illus-flat 2"; do
     set -- $w
-    "$bin/tier0n-cpu-upload" "$data/$1.pdl" --name "$1" --scale "$2" --threads "$full" --variants staging \
-      --builder prod --commit "$commit" --token "$token" 2>&1 | tag upload
-    "$bin/tier0n-cpu-upload" "$data/$1.pdl" --name "$1" --scale "$2" --threads "$full" \
+    "$bin/tier0n-cpu-upload" "$data/$1.pdl" --name "$1" --scale "$2" --threads "$full" --samples 4 --reps 4 \
       --variants staging,host,rebar,transfer --builder fast --commit "$commit" --token "$token" 2>&1 | tag upload
   done
   mark "3 upload"
