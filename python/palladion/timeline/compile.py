@@ -766,12 +766,38 @@ class Compiler(PresenceMixin):
             cache[id(item)] = {id(n) for n in self.suspended(item)}
         return cache[id(item)]
 
+    def suspenders(self, node: Node, prop: str | None = None) -> list[tuple[Item, T.Interval]]:
+        """The items whose updater suspension holds `node` (AD7: it is a node of a frozen
+        subject's subtree, `suspended`), each with the span it suspends over, in the
+        compile's order of leaves. Answers from `Animation._plan` on: the leaves and a
+        Succession's remapped members are known once the timeline's intervals are made.
+
+        A span is the core interval the item's clips are written over: under the default
+        frame clock the animation's own interval (a leaf's, or a remapped Succession
+        member's), not its play's. Its `start` and `end` are the solver's anchors, which a
+        clip placed against them follows (`during=`), not numbers: no time is solved while
+        the compile runs. `prop` is accepted and not yet read: today an item suspends every
+        followed property of the nodes it holds (`frozen`, per node)."""
+        del prop  # per node until the live and frozen rule makes it per property (AD7)
+        spans = self.__dict__.get("_suspender_spans")
+        if spans is None:
+            spans = self.__dict__["_suspender_spans"] = dict(self._suspending())
+        return [(a, spans[id(a)][1]) for a in self._suspenders(node)]
+
+    def _suspending(self) -> list:
+        """`(id(item), (item, interval))` for every leaf whose clips may suspend a node:
+        the leaves, then a Succession's remapped members (what `emit_leaves` writes)."""
+        if "leaves" not in self.__dict__:
+            raise RuntimeError("internal: the suspending leaves are read before the timeline's intervals are made "
+                               "(ask from Animation._plan on)")
+        return [(id(a), (a, iv)) for a, iv in self.leaves] + [(id(a), (a, iv)) for *_, a, iv in self.remapped]
+
     def _suspenders(self, node: Node) -> list:
         """The suspending leaves whose suspension holds `node`, indexed once per compile."""
         index = self.__dict__.get("_suspenders_of")
         if index is None:
             index = self.__dict__["_suspenders_of"] = {}
-            for a, _ in self.suspending:
+            for _, (a, _iv) in self._suspending():
                 for nid in self._suspended_ids(a):
                     index.setdefault(nid, []).append(a)
         return index.get(id(node), [])
@@ -1491,7 +1517,7 @@ class Compiler(PresenceMixin):
         for g, _, _, a, _ in self.remapped:
             _rate_traces(g)
             _rate_traces(a)
-        self.suspending = [(a, iv) for a, iv in self.leaves] + [(a, iv) for *_, a, iv in self.remapped]
+        self.suspending = [pair for _, pair in self._suspending()]
         for a, iv in self.leaves:
             self.current = a
             a.emit(self, iv)

@@ -410,3 +410,63 @@ def test_suspenders_are_found_by_node_not_by_scanning_every_leaf(monkeypatch) ->
 
     small, large = work(100), work(400)
     assert large <= 5 * small  # linear in the fades, not quadratic
+
+
+class _Asks(Fade):
+    """A fade that asks, from its plan, who suspends `ask`'s node (`Compiler.suspenders`),
+    and records the interval its own clips are written over."""
+
+    def __init__(self, mob, ask, **kwargs):
+        super().__init__(mob, **kwargs)
+        self.ask, self.got, self.written = ask, None, {}
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        self.got = compiler.suspenders(self.ask.node, "opacity")
+        self.compiler = compiler
+
+    def emit(self, compiler, interval) -> None:
+        _WRITTEN[id(self)] = interval
+        super().emit(compiler, interval)
+
+
+_WRITTEN: dict = {}
+
+
+class _Logged(Fade):
+    def emit(self, compiler, interval) -> None:
+        _WRITTEN[id(self)] = interval
+        super().emit(compiler, interval)
+
+
+def test_suspenders_names_each_suspending_item_with_the_interval_its_clips_are_written_over() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    probe = _Asks(a, a, run_time=0.5)
+    beside, other = _Logged(a), _Logged(b)
+    not_suspending = _Unsuspending(a, (1.0, 0.0, 0.0))
+    s.timeline = TL.Sequential(probe, TL.Parallel(beside, not_suspending), other)
+    _WRITTEN.clear()
+    s.to_wire()
+    assert [x for x, _ in probe.got] == [probe, beside]  # not `other` (b's), not the unsuspending writer
+    for item, span in probe.got:  # under the default clock: the animation's own interval, as an anchor pair
+        assert span is _WRITTEN[id(item)]
+        assert span is not probe.compiler.intervals[id(s.timeline)]
+    assert probe.compiler.suspenders(b.node) == [(other, _WRITTEN[id(other)])]
+
+
+def test_suspenders_gives_a_succession_member_its_own_window_not_the_successions() -> None:
+    from palladion.rate import smooth
+
+    a = square()
+    s = TL.Scene(fps=30)
+    s.add(a)
+    first, second = Fade(a, run_time=0.5), Fade(a, run_time=0.5)
+    probe = _Asks(a, a, run_time=0.5)
+    s.timeline = TL.Sequential(probe, TL.Succession(first, second, rate_func=smooth))
+    s.to_wire()
+    members = {id(m): iv for *_, m, iv in probe.compiler.remapped}
+    assert set(members) == {id(first), id(second)}  # a rate function other than linear remaps them
+    spans = dict((id(x), iv) for x, iv in probe.got)
+    assert spans[id(first)] is members[id(first)] and spans[id(second)] is members[id(second)]
