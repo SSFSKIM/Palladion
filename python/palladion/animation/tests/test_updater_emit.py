@@ -169,6 +169,19 @@ def test_a_removal_on_the_handle_undoes_only_an_attachment_on_the_handle(emittin
     assert x(ev, "d", 5) == 0.0 and x(ev, "d", 10) == pytest.approx(2.0, abs=1e-12)
 
 
+def test_remove_updater_during_the_scene_matches_a_fresh_bound_method(emitting, steps, pld_ir, tmp_path):
+    class Rover(Dot):
+        def roll(self, m, dt):
+            m.shift(C.RIGHT * 4 * dt)
+
+    r = Rover()
+    r.node.key = "r"
+    s = scene(r, timeline=Sequential(Wait(0.5), AddUpdater(r, r.roll), Wait(0.5), RemoveUpdater(r, r.roll),
+                                     Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert x(ev, "r", 10) == pytest.approx(2.0, abs=1e-12) and x(ev, "r", 15) == pytest.approx(2.0, abs=1e-12)
+
+
 def test_clear_updaters_during_the_scene_reaches_the_members(emitting, steps, pld_ir, tmp_path):
     a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
     a.add_updater(mover())

@@ -258,9 +258,11 @@ def _node_name(node) -> str:
 
 
 # -- the attach surface: Manim's names on the handle --------------------------------------
-# The record is the handle's own (`__dict__[_LOG]`), a list of events in call order, so
-# `copy()` carries it as Manim's copy carries `updaters`, and a copy's updaters are the
-# original's (their captured names still name what they named).
+# The record is the handle's own (`__dict__[_LOG]`), a list of `(event, the handle a method
+# is bound to or None)` in call order, so `copy()` carries it as Manim's copy carries
+# `updaters`: the copy's captured names still name what they named, and a method bound to
+# the handle itself is bound to the copy (the copy maps the handle in the pair to itself,
+# as Manim's deep copy rebinds `__self__`).
 
 _LOG = "_updaters"
 
@@ -274,7 +276,18 @@ class _Event:
 
 
 def _record(handle, event: _Event) -> None:
-    handle.__dict__.setdefault(_LOG, []).append(event)
+    own = event.fn.__self__ if isinstance(event.fn, types.MethodType) and event.fn.__self__ is handle else None
+    handle.__dict__.setdefault(_LOG, []).append((event, own))
+
+
+def _events(handle) -> list:
+    """The handle's record as events, a method bound to the handle bound to this one."""
+    out = []
+    for e, own in handle.__dict__.get(_LOG, ()):
+        if own is not None and e.fn.__self__ is not own:
+            e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site)
+        out.append(e)
+    return out
 
 
 def _takes_dt(fn) -> bool:
@@ -383,14 +396,14 @@ def _attached_now(handle) -> list:
     """The updaters the handle's calls leave attached and running at the scene's start, in
     order (Manim's `updaters` before the first play), or none while suspended there."""
     fns, suspended = [], False
-    for e in handle.__dict__.get(_LOG, ()):
+    for e in _events(handle):
         if e.kind == "add":
             if e.index is None:
                 fns.append(e.fn)
             else:
                 fns.insert(e.index, e.fn)
         elif e.kind == "remove":
-            fns = [f for f in fns if f is not e.fn]
+            fns = [f for f in fns if not f == e.fn]  # Manim's `remove_updater` matches by `==`
         elif e.kind == "clear":
             fns = []
         else:
@@ -1371,7 +1384,7 @@ def _timed(clock: _Clock, handles) -> dict:
 
     out: dict = {}
     for h in handles:
-        for e in h.__dict__.get(_LOG, ()):
+        for e in _events(h):
             out.setdefault(id(h), []).append((e, START))
     kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else []
     for i, k in enumerate(kids):
@@ -1439,7 +1452,7 @@ def _windows(clock: _Clock, timed: list) -> list:
             hi = keys[i] if i < len(keys) else lo + 2
             attached.insert(i, [(lo + hi) / 2, e.fn, None if suspended else at, e.site])
         elif e.kind == "remove":
-            for entry in [a for a in attached if a[1] is e.fn]:
+            for entry in [a for a in attached if a[1] == e.fn]:  # Manim matches by `==`
                 close(entry)
                 attached.remove(entry)
         elif e.kind == "clear":

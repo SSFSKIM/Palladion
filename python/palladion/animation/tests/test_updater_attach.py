@@ -157,3 +157,29 @@ def test_clear_and_suspend_reach_the_members_with_recursive(emitting) -> None:
     assert updaters._attached_now(a) == [_shift]
     g.clear_updaters()
     assert updaters._attached_now(a) == [] and updaters._attached_now(b) == []
+
+
+class _Rover(Dot):
+    def roll(self, m, dt):
+        m.shift(C.RIGHT * dt)
+
+
+def test_a_fresh_bound_method_removes_its_updater(emitting) -> None:
+    """Manim's `remove_updater` matches by `==`: `r.roll is r.roll` is False, `==` True
+    (C3's run, docs/doperpowers/ledgers/2026-12-11-p1-c3-updater-path-runs/)."""
+    r = _Rover()
+    r.add_updater(r.roll)
+    r.remove_updater(r.roll)
+    assert updaters._attached_now(r) == []
+
+
+def test_a_copy_of_a_bound_method_updater_is_bound_to_the_copy(emitting) -> None:
+    """Manim's copy deep-copies the updaters, so a method bound to the object is bound to
+    the copy (`c.copy().updaters[0].__self__ is copy`)."""
+    r = _Rover()
+    r.add_updater(r.roll)
+    c = r.copy()
+    (fn,) = updaters._attached_now(c)
+    assert fn.__self__ is c and fn.__func__ is _Rover.roll
+    (fn,) = updaters._attached_now(r)
+    assert fn.__self__ is r
