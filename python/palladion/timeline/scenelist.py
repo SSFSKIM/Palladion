@@ -2176,6 +2176,15 @@ def _subtree(item) -> list:
     return out
 
 
+def _no_play(item) -> bool:
+    """Whether the SDK's `item` is a call Manim makes between plays, not a play: a class of
+    the `palladion` package that says so (`_no_play`: `add_updater`, `remove_updater`,
+    `clear_updaters`). Manim's lists are what they were across it, and it is no boundary,
+    so the model passes over it. An author's class cannot claim it: the closed table
+    (`listpresence.table`) stays the model's only way to a play."""
+    return getattr(type(item), "_no_play", False) is True and type(item).__module__.startswith("palladion.")
+
+
 def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
@@ -2186,6 +2195,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
+    if _no_play(item):
+        return None  # a call between plays: no play and no list change (`_no_play`)
     if _targets is None:
         _targets = _anchor_targets(root)
     path = _path and _plain(item)
@@ -2198,6 +2209,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
         together: dict = {}
         for c in item.items:
             c = played(c)
+            if _no_play(c):
+                continue
             if isinstance(c, SdkAnimation) and c._at is None and c._until is None and c.length[0] == "fixed":
                 got = together.get(c.length[1])
                 if got is None:

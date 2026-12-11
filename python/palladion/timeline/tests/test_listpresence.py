@@ -174,7 +174,7 @@ def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
 
 def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path) -> None:
     """The table's admission: for each row, a recorded case of the differential against
-    the pinned release (the scene-list, owners, lagged, padding and ported records) whose
+    the pinned release (the scene-list, owners, lagged, padding, ported and rows records) whose
     SDK script plays that exact class, played as the row's model class, and whose
     compile's model leaves Manim's lists and members after every play
     (`test_owners._compiled_as_in_manim`)."""
@@ -196,7 +196,7 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     table = LP.table()
     left = dict(table)
     records = [(RECORD["cases"], 30), (TO.MANIM["cases"], 30), (TO.LAGGED["cases"], 30), (TO.PADDING["cases"], 30),
-               (TO.PORTED["cases"], 60)]
+               (TO.PORTED["cases"], 60), (TO.ROWS["cases"], 30)]
     for cases, fps in records:
         for case in cases:
             if not left:
@@ -222,6 +222,35 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
             for cls in rows:
                 del left[cls]
     assert left == {}, f"rows no recorded case plays with Manim's lists: {sorted(c.__name__ for c in left)}"
+
+
+def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch) -> None:
+    """`rows.json`'s `zero`: Manim plays an `Add` at its default run time of 0 beside a
+    longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
+    `Parallel` makes the `Add` a play of its own beside the other's, with no proven order
+    between them, and in `zero_beside_indicate` the lists come out otherwise in authored
+    order. The model's replay of Manim's one play leaves Manim's lists; the compile's model
+    stops at each (the owners' refusal, which the replacement after meets first on the
+    default path, turned off)."""
+    import runpy
+
+    import palladion.timeline.owners as owners
+
+    from . import test_owners as TO
+    from .test_scenelist import Replay
+
+    for case in TO.ROWS["zero"]:
+        Replay(case).run(guard=True)
+    with pytest.raises(AssertionError):  # the SDK's plays, unordered, in authored order: not Manim's lists
+        TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
+    monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
+    monkeypatch.setattr(owners, "refuse", lambda compiler: None)
+    stops = {}
+    for case in TO.ROWS["zero"]:
+        path = tmp_path / f"{case['name']}.py"
+        path.write_text(TO.Script(case).source()[0])
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
+    assert len(stops) == 4 and all(v.startswith("two edits with no proven order: ") for v in stops.values()), stops
 
 
 def test_a_succession_holding_a_succession_is_a_stop() -> None:
@@ -285,6 +314,10 @@ def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_sourc
 
 # -- stops --------------------------------------------------------------------------------
 def _stop_of(scene) -> str | None:
+    return _verdicts_of(scene).stop
+
+
+def _verdicts_of(scene) -> LP.Verdicts:
     import palladion.timeline.presence as PR
 
     got = {}
@@ -299,7 +332,7 @@ def _stop_of(scene) -> str | None:
         scene.to_wire()
     finally:
         PR.PresenceMixin.presence = real
-    return got["v"].stop
+    return got["v"]
 
 
 def _own_introduces(self):
@@ -313,6 +346,45 @@ def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
     a = P.Square()
     s.timeline = TL.Sequential(P.FadeIn(a, run_time=1))
     assert _stop_of(s) == "FadeIn declares its own introduces"
+
+
+class _Between(TL.Animation):
+    """A call Manim makes between plays (as the SDK's `add_updater`): a class of the
+    `palladion` package (this test package) that says so, of no length."""
+
+    __module__ = "palladion.timeline.tests.test_listpresence"  # as the package names it, however pytest imports it
+    _no_play = True
+
+    def __init__(self):
+        super().__init__(run_time=0)
+
+
+def test_a_call_between_plays_is_passed_over_with_no_stop_and_no_boundary() -> None:
+    from palladion.timeline import scenelist as SL
+
+    def scene(between: bool):
+        s = TL.Scene(fps=30)
+        a, b = P.Square(), P.Circle()
+        s.add(a)
+        s.timeline = TL.Sequential(P.FadeIn(b), *([_Between()] if between else []), P.FadeOut(a))
+        return s
+
+    assert _Between.__module__.startswith("palladion.") and SL._no_play(_Between())
+    assert LP._unported(_Between()) is None and SL.from_timeline(TL.Sequential(_Between())) is None
+    got, plain = _verdicts_of(scene(True)), _verdicts_of(scene(False))
+    assert got.stop is None
+    assert not any(isinstance(x, _Between) for st in got.steps for x in (st.item, *st.play))
+    assert [(st.kind, type(st.item).__name__) for st in got.steps] == \
+        [(st.kind, type(st.item).__name__) for st in plain.steps]
+
+
+def test_a_class_outside_the_sdk_that_claims_no_play_is_a_stop() -> None:
+    Outside = type("Outside", (_Between,), {"__module__": "authors"})
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(Outside(), P.FadeOut(a))
+    assert (_stop_of(s) or "").startswith("Outside is not a class the model plays")
 
 
 def test_a_layout_call_is_a_stop() -> None:

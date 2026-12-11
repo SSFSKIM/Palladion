@@ -492,9 +492,11 @@ def table() -> dict:
     structure, not plays, and are no rows."""
     global _TABLE
     if _TABLE is None:
+        from palladion.animation.add import Add
         from palladion.animation.creation import ShowSubmobjectsOneByOne, Unwrite, Write
         from palladion.animation.fading import FadeIn, FadeOut
         from palladion.animation.indication import Indicate
+        from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
         from palladion.morph.matching import TransformMatchingShapes
@@ -511,6 +513,7 @@ def table() -> dict:
             ClockwiseTransform: SL.Transform, CounterclockwiseTransform: SL.Transform,
             ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: SL.ReversedWrite, Unwrite: SL.ReversedWrite,
             AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
+            AnimationBuilder: SL.Animation, Add: SL.Add,
         }
     return _TABLE
 
@@ -526,9 +529,9 @@ def _unported(item) -> str | None:
 
     it = played(item)
     name = type(it).__name__
-    if type(it) in (Sequential, Parallel, Narration):
+    if type(it) in (Sequential, Parallel, Narration) or SL._no_play(it):
         return None
-    if getattr(it, "_layout_calls", None):  # named before the table, which holds no `.animate`
+    if getattr(it, "_layout_calls", None):  # before the table: its `.animate` row plays no layout call
         return f"{name} makes a layout call, which the model does not follow"
     if list(getattr(it, "_structural", list)()):
         return f"{name} poses a member of a layout container, which the model does not follow"
