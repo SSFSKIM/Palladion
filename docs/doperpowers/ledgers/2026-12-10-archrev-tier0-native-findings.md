@@ -1300,6 +1300,14 @@ t_cpu_frame) / t_g2, is provisional (the per-frame composite-plus-upload time co
 
 The driver now measures each kind of submission alone, before the passes, and writes the ceiling beside each row.
 
+**The retake at 2^-10** [untimed; L4, 20:20-20:25Z, three slots, foreign CPU 0-0.5 cores;
+`results/tier0n-cpux-mixed-l4-g10-2020Z.jsonl`]. Every checked frame equals the model, 414 frames from both sides, the
+2^-10 kernels' first run in this harness. The device thread is busy 16-27% of the time on W-illus-flat and 43-64% on
+S-60k, so it is not the limit. G2 alone still costs 5.0 / 11.7 ms a frame in the harness against its standalone 4.10 /
+8.06, because every frame was copied out to host memory, rate passes included, about 25 / 100 MB a frame over PCIe.
+Against G2's standalone rate the mixed rows are +0-5% at 1080p and -10-16% at 4K. A rerun with rate passes that copy
+nothing out is pending.
+
 Host costs on the device thread limit mixed mode on S-60k. Uploading a CPU frame's records takes 3.3-3.6 / 7.1-7.5 ms
 of its time, and packing G2's frame (`set_frame`) 3.1-5.9 ms. On W-illus-flat these are 1.2-2.9 ms and 0.35 ms. An
 entry that lets the executor emit straight into mapped staging, at offsets relative to a base G2 gives, would remove
