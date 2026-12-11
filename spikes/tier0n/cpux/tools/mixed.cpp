@@ -218,8 +218,17 @@ void upload(g2::Gpu& gc, tier0n::gpu::Encoder* e, const g2::GpuFrame& f, const c
 #endif
 }
 
+double med(std::vector<double> v) {
+  if (v.empty()) return 0;
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+
 struct Run {
   double wall_s = 0, foreign_cores = 0, self_cores = 0;
+  double gpu_s = 0;                                  // GPU time of every submission (timestamps), summed
+  std::vector<double> g2_gpu_ms, compose_gpu_ms;     // per submission: G2 in full; upload copy + composite
+  std::vector<double> upload_host_ms, set_frame_ms;  // the device thread's host work per frame
   int gpu_frames = 0, cpu_frames = 0, checked = 0, equal = 0;
   std::vector<double> worker_ms;
 };
@@ -236,6 +245,7 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
     g2::GpuFrame f;
     int frame;
     bool compose;
+    uint32_t ts0, ts1;  // the submission's first and last timestamps
   };
   std::deque<Fl> gq;       // G2-in-full frames in flight, oldest first
   std::deque<Fl> cq;       // compose frames in flight
@@ -244,6 +254,14 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
   std::vector<uint16_t> bsh;
   auto complete = [&](Fl& x) {
     dev.wait(x.serial);
+    {
+      const std::vector<double> ns = dev.timestamps(x.serial);
+      if (ns.size() > x.ts1) {
+        const double ms = (ns[x.ts1] - ns[x.ts0]) * 1e-6;
+        run.gpu_s += ms * 1e-3;
+        (x.compose ? run.compose_gpu_ms : run.g2_gpu_ms).push_back(ms);
+      }
+    }
     g2::GpuCounts c;
     g2::Gpu& g = x.compose ? gc : gf;
     if (g.finish(x.f, c)) throw std::runtime_error("tier0n-mixed: overflow after warming");
@@ -268,21 +286,31 @@ Run pass(tier0n::gpu::Device& dev, g2::Gpu& gf, g2::Gpu& gc, Workers* wk, const 
           cq.pop_front();
           ++done;
         }
+        const double h0 = now_s();
         g2::GpuFrame f = gc.set_frame(dls[size_t(x->frame)], bg);
+        const double h1 = now_s();
         auto* e = dev.begin();
+        const uint32_t ts0 = e->timestamp();
         upload(gc, e, f, x->kept);
+        const double h2 = now_s();
         gc.record_compose(e, f);
-        cq.push_back({dev.submit(e), f, x->frame, true});
+        const uint32_t ts1 = e->timestamp();
+        cq.push_back({dev.submit(e), f, x->frame, true, ts0, ts1});
+        run.set_frame_ms.push_back((h1 - h0) * 1e3), run.upload_host_ms.push_back((h2 - h1) * 1e3);
         run.worker_ms.push_back(x->ms);
         wk->release(x);
         moved = true;
       }
     // hand out frames: a free GPU slot first, then idle workers
     while (next < seq.size() && use_gpu && gq.size() < S) {
+      const double h0 = now_s();
       g2::GpuFrame f = gf.set_frame(dls[size_t(seq[next])], bg);
+      run.set_frame_ms.push_back((now_s() - h0) * 1e3);
       auto* e = dev.begin();
+      const uint32_t ts0 = e->timestamp();
       gf.record(e, f);
-      gq.push_back({dev.submit(e), f, seq[next], false});
+      const uint32_t ts1 = e->timestamp();
+      gq.push_back({dev.submit(e), f, seq[next], false, ts0, ts1});
       ++next;
       moved = true;
     }
@@ -351,6 +379,7 @@ int main(int argc, char** argv) {
       gfo.slots = uint32_t(std::stoi(get("--slots", "2")));
       g2::GpuOptions gco = gfo;
       gco.keep = true, gco.keep_mb = uint32_t(std::stoi(get("--keep-mb", "128")));
+      gco.slots = uint32_t(std::stoi(get("--compose-slots", "2")));  // two banks: at most 2 uploads in flight
       g2::Gpu gf(*dev, file.paths, gfo), gc(*dev, file.paths, gco);
       Workers wk(nwork, wthreads);
       wk.dls = &dls, wk.bg = bg;
@@ -380,12 +409,15 @@ int main(int argc, char** argv) {
                     "\"mode\": \"%s\", \"frames\": %zu, \"wall_s\": %.3f, \"fps\": %.2f, \"gpu_frames\": %d, "
                     "\"cpu_frames\": %d, \"workers\": %d, \"worker_threads\": %d, \"worker_ms_median\": %.2f, "
                     "\"slots\": %zu, \"checked\": %d, \"equal\": %d, \"check_gpu_frames\": %d, \"check_cpu_frames\": %d, "
+                    "\"gpu_busy\": %.3f, \"g2_gpu_ms\": %.3f, \"compose_gpu_ms\": %.3f, \"upload_host_ms\": %.3f, "
+                    "\"set_frame_ms\": %.3f, \"compose_slots\": %u, "
                     "\"foreign_cores\": %.2f, \"self_cores\": %.2f, \"ncpu\": %ld, "
                     "\"backend\": \"%s\", \"adapter\": \"%s\", \"load\": %s, \"untimed\": true}\n",
                     name.c_str(), dls[0].width, dls[0].height, mode.c_str(), seq.size(), r.wall_s,
                     double(seq.size()) / r.wall_s, r.gpu_frames, r.cpu_frames, nwork, wk.w[0]->ex->threads(),
                     wm.empty() ? 0.0 : wm[wm.size() / 2], size_t(gf.slots()), chk.checked, chk.equal, chk.gpu_frames,
-                    chk.cpu_frames, r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
+                    chk.cpu_frames, r.gpu_s / r.wall_s, med(r.g2_gpu_ms), med(r.compose_gpu_ms), med(r.upload_host_ms),
+                    med(r.set_frame_ms), gc.slots(), r.foreign_cores, r.self_cores, sysconf(_SC_NPROCESSORS_ONLN), info.backend.c_str(), info.adapter.c_str(), load().c_str());
         std::fflush(stdout);
         if (check && chk.equal != chk.checked) return 1;
       }

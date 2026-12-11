@@ -4,7 +4,8 @@
 # composite-only entry) and mixed (each next frame to whichever side is free); every frame of a check pass read back
 # and compared with G2's model, then a pass that reads nothing back for the rate. From the checkout root:
 #   mixed.sh <data dir> <out.jsonl> <commit> <backend: vulkan|metal> <host alias> [workers x threads ...]
-# Worker layouts default to "1x0" (one executor with every core) and "4x0" (four sharing them). Every line carries
+# Worker layouts default to "1x0" (one executor with every core) and "4x0" (four sharing them); LOOPS (W-illus-flat,
+# default 20) and LOOPS_S (S-60k, 40) set the rate pass's length in loops of the frame list, SLOTS G2's frames in flight. Every line carries
 # the host, the commit, the boot id and the one-minute load.
 set -euo pipefail
 data="${1:?usage: mixed.sh <data dir> <out.jsonl> <commit> <backend> <host> [WxT ...]}"
@@ -22,8 +23,9 @@ uptime >&2
 for w in W-illus-flat S-60k; do
   case "$w" in W-illus-flat) frames="--every 4" ;; *) frames="--every 1" ;; esac
   for l in "${layouts[@]}"; do
-    "$bin" "$data/$w.pdl" --backend "$backend" $frames --scales 1,2 --loops "${LOOPS:-3}" --modes gpu,cpu,mixed \
-      --workers "${l%x*}" --worker-threads "${l#*x}" --check 1 |
+    case "$w" in W-illus-flat) loops="${LOOPS:-20}" ;; *) loops="${LOOPS_S:-40}" ;; esac
+    "$bin" "$data/$w.pdl" --backend "$backend" $frames --scales 1,2 --loops "$loops" --modes gpu,cpu,mixed \
+      --workers "${l%x*}" --worker-threads "${l#*x}" --slots "${SLOTS:-2}" --check 1 |
       python3 -c '
 import json, sys
 host, commit, token = sys.argv[1:4]
