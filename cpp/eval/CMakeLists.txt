@@ -73,6 +73,9 @@ set_tests_properties(pld_eval_sampled_package PROPERTIES
 add_test(NAME pld_eval_sampled COMMAND pld_eval_sampled_test "${_sampled}")
 set_tests_properties(pld_eval_sampled PROPERTIES FIXTURES_REQUIRED sampled_package ENVIRONMENT "PATH=")
 
+# C3 V7's plane lattice under the 2D camera, end to end: snapshot, Tier 0's lists and the CPU mirror.
+pld_test(pld_eval_lattice_stability_test SOURCES tests/lattice_stability_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
+
 # C3 V7's moving regions drawn through the CPU mirror against their constant, polygon-clipped form.
 pld_test(pld_eval_region_render_test SOURCES tests/plot_region_render_test.cpp DEPS pld_ir_build pld_render_tier0_overlay)
 
